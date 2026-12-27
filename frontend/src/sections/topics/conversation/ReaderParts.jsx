@@ -8,7 +8,7 @@ import React, {
 import PropTypes from "prop-types";
 import { Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { useGoesOn } from "src/sections/common/SafeMarkdown/reading";
+import useGoesOn from "src/sections/common/SafeMarkdown/useGoesOn";
 import { hideUntilFound, useReader } from "./readerContext";
 import { ASKED } from "./readerCounts";
 import { lettered, markClass, stretches } from "./readerMarks";

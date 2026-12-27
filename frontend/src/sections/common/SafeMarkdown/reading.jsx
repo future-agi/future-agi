@@ -4,7 +4,7 @@
 // tables scroll in themselves and fade where they go on; headings keep under
 // those of the page they stand in; every block runs the way its first letter
 // does. The rules of the body stay: no raw HTML, no remote image.
-import React, { useLayoutEffect, useMemo, useRef } from "react";
+import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import Markdown from "react-markdown";
 import { Box, ButtonBase } from "@mui/material";
@@ -16,6 +16,7 @@ import {
   remarkReadingLines,
   textOf,
 } from "./markdownModel";
+import useGoesOn from "./useGoesOn";
 
 const NUMBERED_FROM = 5;
 const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
@@ -25,27 +26,6 @@ const directionOf = (node) => {
   if (!letter) return undefined;
   return RTL.test(letter) ? "rtl" : "ltr";
 };
-
-/** Whether a box goes on to the right of what it shows, kept as
- * `data-more` on it: `[ref, onScroll]`. */
-export function useGoesOn() {
-  const ref = useRef(null);
-  const look = () => {
-    const el = ref.current;
-    if (!el) return;
-    const more = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
-    el.toggleAttribute("data-more", more);
-  };
-  useLayoutEffect(() => {
-    look();
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(look);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, look];
-}
 
 // The lines alone, without the buttons that stand between folded ones.
 const sourceOf = (node) =>
