@@ -172,12 +172,20 @@ def count_system_filter_values(
 
 
 def with_value_counts(options: list[dict], counts: dict[str, int]) -> list[dict]:
-    """``options`` ({value, label, …}) with each listed value's count; a
-    value no session carried this week counts 0 once any value was
-    counted."""
+    """``options`` ({value, label, …}) with each counted value's count.
+
+    Values absent from ``counts`` (such as retained values older than the
+    7-day count window) omit ``count`` instead of reporting ``0``.
+    """
     if not counts:
         return options
-    return [
-        {**option, "count": counts.get(str(option.get("value")), 0)}
-        for option in options
-    ]
+    enriched: list[dict] = []
+    for option in options:
+        value = option.get("value")
+        key = None if value is None else str(value)
+        count = counts.get(key) if key is not None else None
+        if count is not None and count > 0:
+            enriched.append({**option, "count": count})
+        else:
+            enriched.append(option)
+    return enriched
