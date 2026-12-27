@@ -49,7 +49,7 @@ def test_org_level_label_annotators_are_scoped_to_requested_project(
         project=None,
         organization=organization,
         type=AnnotationTypeChoices.NUMERIC.value,
-        settings={"min": 0, "max": 10},
+        settings={"min": 0, "max": 10, "step_size": 1, "display_type": "slider"},
     )
 
     # Collector-ingested trace score in Project A (no PG Trace row required).
