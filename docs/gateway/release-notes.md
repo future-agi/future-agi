@@ -7,6 +7,22 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A company's settings arrive when one of its apps has left the list
+
+- An app can leave the connector list with an update, or change so much that its stored key
+  no longer fits (another major version). Only that server is not served then. The
+  company's other servers stay, also where the app changed: there they were all gone.
+- All other settings of the company count: a push of them (`PUT /-/orgs/{org_id}/config` and
+  `POST /-/orgs/configs/bulk`) is taken and was refused as a whole. The answer names the
+  server in `mcp_servers_not_served`; its status and the log say why. Every other reason to
+  refuse a push is as before.
+
+**Who notices:** companies with a server of such an app: a changed limit or budget counts at
+once. **What to do:** remove the server, or add the app again from the current list.
+
+Proof: `TestAPushWithAnAppThatIsGoneCounts`,
+`TestAServerWhoseAppChangedTakesNoOtherAway`.
+
 ### A call on an own key keeps its cost where only the model's vendor has a price
 
 - Some hosts serve models of another vendor: Grok or Claude on Azure, Claude or DeepSeek
