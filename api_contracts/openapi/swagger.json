@@ -375947,6 +375947,11 @@
                     "items": {
                         "$ref": "#/definitions/WidgetAnalysis"
                     }
+                },
+                "rerun": {
+                    "title": "Rerun",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },

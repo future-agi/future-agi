@@ -77551,6 +77551,7 @@ export interface TriggerAnalysisApi {
   trace_id: string;
   project_id: string;
   widgets: WidgetAnalysisApi[];
+  rerun?: boolean;
 }
 
 export type InsightConfigPatchApiLens =
