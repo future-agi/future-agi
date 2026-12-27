@@ -146,8 +146,11 @@ const OVER_LIMIT_LINE = 20;
 // What a waiting tag budget does (waitingTagText): up to five lines.
 const WAITING_LINES = 76;
 const BASE_ROW = ROW_HEIGHT.twoLine;
+// The "Save it again" advice of a level that was never enforced wraps once more.
+const SAVE_AGAIN_LINES = 32;
 const rowHeightOf = (row) =>
   (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
+  (row?.saveAgain ? SAVE_AGAIN_LINES : 0) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
   (row?.waitsForSave ? WAITING_LINES : 0) +
   (pastLimitText(row) && !row.waitsForSave ? 48 : 0) +
@@ -183,6 +186,9 @@ function throttleText(row) {
 // saved last (budgetLevels.orgEntryInForce); the other says so.
 function notInForceText(row) {
   if (!row.overriddenBy) return null;
+  if (row.saveAgain) {
+    return `Not in force: the ${row.overriddenBy} budget is enforced instead. Save it again to enforce this one.`;
+  }
   return row.laterSave
     ? `Not in force: the later ${row.overriddenBy} save is enforced instead.`
     : `Not in force: the ${row.overriddenBy} budget is enforced instead.`;

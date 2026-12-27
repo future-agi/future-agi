@@ -246,6 +246,7 @@ from agentcc.services.mcp_credentials import (
     without_kept_secret,
 )
 from agentcc.services.mcp_server_health import server_status
+from agentcc.services.org_budget import mark_org_budget_in_force
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     contains_plaintext_guardrail_secret,
@@ -469,7 +470,8 @@ def _set_budget_level_config(budgets, level, budget_config):
 
     The gateway enforces an org's budgets only while budgets.enabled is true,
     so setting a limit also turns enforcement on: the first limit an org sets
-    applies from then on, even when its budgets started out disabled.
+    applies from then on, even when its budgets started out disabled. The
+    organization-wide budget saved last is the one in force.
     """
     if not isinstance(budgets, dict):
         budgets = {}
@@ -481,7 +483,7 @@ def _set_budget_level_config(budgets, level, budget_config):
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
     budgets["enabled"] = True
-    return budgets
+    return mark_org_budget_in_force(budgets, normalized_level)
 
 
 def _remove_budget_level_config(budgets, level):
