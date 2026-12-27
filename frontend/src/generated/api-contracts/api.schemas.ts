@@ -77455,8 +77455,8 @@ export interface TrendMetricApi {
 export interface ScoreTrendApi {
   /** @minLength 1 */
   label: string;
-  current: number;
-  prev: number;
+  current: number | null;
+  prev: number | null;
   sparkline: number[];
 }
 
