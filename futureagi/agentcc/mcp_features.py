@@ -133,7 +133,11 @@ def enabled(name: str) -> bool:
     if name in _DEFAULT_ON_SELF_HOSTED:
         value = os.environ.get(name)
         if value is None:
-            return not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+            # Any sign of a hosted deployment keeps it off, as feature_enabled reads it.
+            return not (
+                is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+                or is_hosted_deployment()
+            )
         return value.strip().lower() in {"true", "1", "yes", "on"}
     return getattr(settings, name, False) is True
 

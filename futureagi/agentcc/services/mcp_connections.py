@@ -47,6 +47,7 @@ ORG_OAUTH_APP = "org_oauth_app"
 PLATFORM_OAUTH_APP = "platform_oauth_app"
 OAUTH_CLIENT_UNREADABLE = "oauth_client_unreadable"
 CLIENT_NOT_CONFIRMED = "client_not_confirmed"
+REGISTERS_BY_ITSELF = "registers_by_itself"
 MCP_OFF = "mcp_off"
 PER_USER_CHANNEL_OFF = "per_user_channel_off"
 SERVER_CHANGED = "server_changed"
@@ -148,8 +149,17 @@ def _listed(server_id: object, entry: object) -> bool:
     return (
         isinstance(credential, dict)
         and credential.get("mode") == "per_user"
-        and not has_catalog_ref_key(entry)
+        and (not has_catalog_ref_key(entry) or _signs_in(entry))
     )
+
+
+def _signs_in(entry: dict) -> bool:
+    """Whether a catalogue app connects each person's account by a sign-in
+    that was set up through its OAuth app."""
+    # Lazy to avoid the connect/catalogue import cycle.
+    from agentcc.services.connector_mcp_oauth_app import is_catalog_oauth
+
+    return is_catalog_oauth(entry)
 
 
 def _server(entry: object) -> _Server:
@@ -284,5 +294,7 @@ def _readiness(
     except OrgClientUnreadable:
         return NEEDS_ADMIN, OAUTH_CLIENT_UNREADABLE
     if not found:
+        if connect.confirmed_host(org, server_id):
+            return READY, REGISTERS_BY_ITSELF
         return UNKNOWN, CLIENT_NOT_CONFIRMED
     return READY, ORG_OAUTH_APP

@@ -97,6 +97,7 @@ from agentcc.services import (
     mcp_revisions,
     unreachable_hosts,
 )
+from agentcc.services.mcp_shared_oauth import is_admin as is_shared_account_admin
 from agentcc.services.org_config_writer import (
     GATEWAY_SYNC_FAILED,
     is_gateway_synced,
@@ -2468,6 +2469,9 @@ def _connection_facts(card: dict, row: AgentccMCPCredential | None) -> None:
         card["key_hint"] = hint
 
 
+_SIGN_IN_PATH = "/agentcc/mcp/connect/"
+
+
 def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
     """The org's servers that name a catalog app, by app id, each with
     whether it is connected for ``user``: one that needs no credential while
@@ -2534,6 +2538,23 @@ def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
             card["tools"] = tools
         if mode == "shared" and connected:
             _connection_facts(card, pushed[0])
+        if mode == "shared" and mcp_credentials.is_shared_oauth(entry):
+            card["shared_oauth"] = True
+            card["accounts"] = [
+                {
+                    "id": str(row.pk),
+                    "scope": AgentccMCPCredential.Scope.SHARED,
+                    "label": "",
+                    "mine": row.created_by_id == getattr(user, "pk", None),
+                    "status": row.status,
+                    **(
+                        {"disconnect_url": f"{_SIGN_IN_PATH}{server_id}/?mode=shared"}
+                        if is_shared_account_admin(user, org)
+                        else {}
+                    ),
+                }
+                for row in (pushed if connected else [])
+            ]
         # The customer-set parts it was added with (plain org config, never
         # a secret), so the drawer can name the host it is connected to.
         part_values = entry.get("part_values")

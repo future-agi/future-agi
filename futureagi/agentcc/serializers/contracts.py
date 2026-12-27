@@ -380,6 +380,21 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    upstream_oauth = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether people can sign in to connector apps and MCP servers with "
+            "an account at the vendor."
+        ),
+    )
+    k2_apps = serializers.BooleanField(
+        required=False,
+        help_text="Whether the Google and Microsoft sign-in apps are offered.",
+    )
+    connector_oauth_callback_v2 = serializers.BooleanField(
+        required=False,
+        help_text="Whether a finished sign-in leads back to the app it was for.",
+    )
     tool_call_explorer = serializers.BooleanField(
         required=False,
         help_text="Whether this deployment lists MCP tool calls in the Call log.",

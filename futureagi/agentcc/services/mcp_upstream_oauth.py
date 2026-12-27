@@ -1018,7 +1018,7 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
-    if uses_client_document(found, _confirmed_host(org, server_id)):
+    if uses_client_document(found, confirmed_host(org, server_id)):
         return connect_clients.Client(
             app_client_metadata_url(org, found.scopes)
             if hosted
@@ -1042,14 +1042,14 @@ def choose_client(
     )
 
 
-def uses_client_document(found: Discovery, confirmed_host: str | None) -> bool:
+def uses_client_document(found: Discovery, registers_at: str | None) -> bool:
     """Whether a sign-in that uses no OAuth app of the organization's names our
     client metadata document. Where a vendor cannot read it, the client is
-    registered instead, if an admin confirmed where (``confirmed_host``). A
+    registered instead, if an admin confirmed where (``registers_at``). A
     server without that yes keeps the document: it may be in our network."""
     return found.cimd_supported and (
         client_document_is_public()
-        or not (found.registration_endpoint and confirmed_host)
+        or not (found.registration_endpoint and registers_at)
     )
 
 
@@ -1138,7 +1138,9 @@ def confirm_registration_host(org, server_id: str, found: Discovery, actor=None)
     )
 
 
-def _confirmed_host(org, server_id: str) -> str | None:
+def confirmed_host(org, server_id: str) -> str | None:
+    """Where the organization's admin confirmed that clients for ``server_id``
+    are registered, or None for a server that was not set up that way."""
     return (  # type: ignore[no-any-return]
         AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
         .values_list("host", flat=True)
@@ -1149,7 +1151,7 @@ def _confirmed_host(org, server_id: str) -> str | None:
 def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
     """Refuse a registration at sign-in unless the registration endpoint
     discovery returns now is on the host the admin confirmed."""
-    confirmed = _confirmed_host(org, server_id)
+    confirmed = confirmed_host(org, server_id)
     host = _registration_authority(found.registration_endpoint)
     if not confirmed or host != confirmed:
         logger.info("mcp_connect_registration_host_refused", server_id=server_id)
