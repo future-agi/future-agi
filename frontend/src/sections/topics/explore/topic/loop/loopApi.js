@@ -75,6 +75,27 @@ export function useRefreshLoop(projectId, topicId) {
     queryClient.invalidateQueries({ queryKey: loopKey(projectId, topicId) });
 }
 
+/**
+ * How many of the project's sessions Topics read in the past week, for what a
+ * day of them is where the page shows less than one.
+ */
+export function useProjectWeek({ projectId, lens, enabled }) {
+  return useQuery({
+    queryKey: [KEY, "week", projectId, lens],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const { data } = await axios.get(apiPath("/tracer/topics/rate/"), {
+        params: { project_id: projectId, lens },
+        signal,
+      });
+      return data?.result?.source === "live" ? data.result.n : null;
+    },
+    staleTime: 10 * 60_000,
+    retry: 1,
+    meta: { errorHandled: true },
+  });
+}
+
 // The most ids the topic's sessions read gives at once.
 const IDS_MAX = 5000;
 

@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   loop: {},
   refetch: vi.fn(),
   refresh: vi.fn(),
+  week: 183_736,
   cases: {},
   createDataset: vi.fn(),
   deleteDataset: vi.fn(),
@@ -72,6 +73,7 @@ vi.mock("../loopApi", async (importOriginal) => ({
     ...h.loop,
   }),
   useRefreshLoop: () => h.refresh,
+  useProjectWeek: (asked) => ({ data: asked.enabled ? h.week : undefined }),
   useTopicCases: () => ({ refetch: vi.fn(), ...h.cases }),
   createTopicDataset: (...args) => h.createDataset(...args),
   deleteDataset: (...args) => h.deleteDataset(...args),
@@ -721,6 +723,16 @@ describe("Create eval", () => {
     // It answers every new session: the project's 1,200 over 7 days.
     expect(
       within(panel).getByText("Runs on ~171 sessions a day"),
+    ).toBeVisible();
+  });
+
+  it("takes the running rate from the past week where the page shows an hour", async () => {
+    const { panel } = await openEval({
+      topic: { ...topic, share: 0.1 },
+      window: { ...range, start: "2026-12-13T23:00:00.000Z" },
+    });
+    expect(
+      within(panel).getByText("Runs on ~26,248 sessions a day"),
     ).toBeVisible();
   });
 

@@ -42,6 +42,7 @@ import {
   cancelEvalRun,
   deleteEvalTask,
   replaceEvalTask,
+  useProjectWeek,
   useRefreshLoop,
 } from "./loopApi";
 import {
@@ -223,8 +224,19 @@ export default function EvalStep({
   const ruled = made?.sampling_rate === null;
   const cases = caseCounts(topic, lens);
   const confirming = open && loop.isSuccess && (!made || changing);
-  // It answers every new session, so it runs at the project's rate.
-  const daily = projectPerDay(topic, window);
+  // It answers every new session, so it runs at the project's rate: the page's
+  // own, or, where it shows less than a day, that of the past week.
+  const short = underADay(window);
+  const week = useProjectWeek({
+    projectId,
+    lens,
+    enabled: confirming && short,
+  });
+  const daily = short
+    ? week.data > 0
+      ? week.data / 7
+      : null
+    : projectPerDay(topic, window);
   const scope = useMemo(
     () =>
       makeScope({
