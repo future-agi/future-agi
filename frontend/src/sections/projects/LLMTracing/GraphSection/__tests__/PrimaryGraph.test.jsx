@@ -543,6 +543,24 @@ describe("PrimaryGraph", () => {
     expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("topic");
   });
 
+  it("says why a topic too large for a chart has none, and asks once", async () => {
+    const message = "This topic has more than 200,000 sessions.";
+    axios.post.mockRejectedValue({
+      statusCode: 400,
+      code: "topic_too_large",
+      message,
+    });
+    renderWithQueryClient(
+      <PrimaryGraph observeIdOverride="project-override" topic="want:t1" />,
+    );
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(
+      screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
+    ).not.toBeInTheDocument();
+    expect(axios.post).toHaveBeenCalledTimes(1);
+  });
+
   it("hands the topic an eval's chart is of to Explain change", async () => {
     window.history.pushState({}, "", "/observe/p1");
     const point = { timestamp: "2026-08-03T01:00:00Z", value: 0.8 };

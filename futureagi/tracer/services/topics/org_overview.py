@@ -11,6 +11,12 @@ Everything is read through the Topics store and the overview's analytics,
 recomputed on the units the filters keep. At most 50 live projects are read
 (the busiest); the rest are listed without numbers. An answer is kept for
 five minutes.
+
+While a project's nightly run is under way (``night``) its own row stays as it
+was: the reads it is made of are kept until the run ends
+(``analytics.shared_read``). The page is built as ever, so every other
+project's row, and what a person sets for any of them, follows as on any other
+day.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from tracer.services.topics import freshness, pg_memory, scope
+from tracer.services.topics import freshness, night, pg_memory, scope
 
 logger = structlog.get_logger(__name__)
 
@@ -281,11 +287,12 @@ def _resolution(outcomes: dict, total: int) -> float | None:
     return outcomes["resolved"] / total if total else None
 
 
-def _cache_key(projects, window, compare, filters) -> str:
-    """Where the page's copy is kept, and its last build with it
-    (``_page``). No lens's data stamp is in it, so what the page shows of a
-    new batch or an edit follows once its copy goes; sessions a job moved
-    between topics do at once (``analytics.note_moved``)."""
+def _cache_key(projects, window, compare, filters, *, shown: bool = False) -> str:
+    """Where the page's copy is kept. No lens's data stamp is in it, so what
+    the page shows of a new batch or an edit follows once its copy goes;
+    sessions a job moved between topics do at once (``analytics.note_moved``).
+    ``shown`` is for its last build (``_page``), which is still shown when
+    they were moved by a nightly run, while the next is read."""
     moved_stamp = getattr(getattr(_modules(), "analytics", None), "moved_stamp", None)
     raw = json.dumps(
         [
@@ -296,7 +303,7 @@ def _cache_key(projects, window, compare, filters) -> str:
             window[1].isoformat()[:16],
             compare,
             sorted(json.dumps(item, sort_keys=True, default=str) for item in filters),
-            moved_stamp(projects) if moved_stamp is not None else None,
+            moved_stamp(projects, shown=shown) if moved_stamp is not None else None,
         ]
     )
     return "topics-org:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()
@@ -500,7 +507,10 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
     (``analytics.short_of_last``)."""
     analytics = getattr(_modules(), "analytics", None)
     last_key = getattr(analytics, "last_key", None)
-    last = last_key("org", "all", {"key": key}) if last_key is not None else None
+    last = None
+    if last_key is not None:
+        shown = _cache_key(projects, window, compare, filters, shown=True)
+        last = last_key("org", "all", {"key": shown})
     short_of_last = getattr(analytics, "short_of_last", None)
 
     def build() -> tuple[dict, bool]:
@@ -1008,6 +1018,7 @@ def _topic_reads(
     mods,
     want_context=None,
     totals_of=None,
+    before_of=None,
 ) -> tuple[dict, Callable]:
     """The row's Topics reads (What users want, Where it falls short and the
     hero card) as calls to run beside its counts, and the card's call. The
@@ -1016,7 +1027,9 @@ def _topic_reads(
     card read for filters whose units Topics never read is dropped once the
     counts say so. ``want_context`` is What users want's (``_lens_context``)
     when read already; ``totals_of`` (``_totals_of``) gives both lists the
-    window's units. Both lists, and the card's own list, are read without
+    window's units, and ``before_of`` them and the card the compare window's:
+    each would else pass over those the filters keep once more. Both lists,
+    and the card's own list, are read without
     the users and the daily series (``_context["lean"]``): neither the row
     nor the card shows them, and the users are a pass over every unit of
     the window (the 14 days' series the card and the sparklines draw is
@@ -1033,6 +1046,9 @@ def _topic_reads(
         narrowed["prev_unit_ids"] = previous_ids
     shared = _accepts(rows_of, "_context")
 
+    def units_before() -> int:
+        return int(before_of()["matched"])
+
     def rows(lens: str) -> Callable:
         def read() -> list:
             kwargs = dict(narrowed)
@@ -1044,6 +1060,8 @@ def _topic_reads(
                 )
                 if totals_of is not None:
                     context["matched_of"] = lambda: totals_of()["matched"]
+                if before_of is not None:
+                    context["before_of"] = units_before
                 context["lean"] = True
                 kwargs["_context"] = context
             return list(
@@ -1068,6 +1086,8 @@ def _topic_reads(
     same: dict[str, Any] = {}
     if want_context is not None and _accepts(cards_of, "_stamp"):
         same["_stamp"] = want_context.get("stamp")
+    if before_of is not None and _accepts(cards_of, "_before_of"):
+        same["_before_of"] = units_before
 
     def card():
         with freshness.fresh():
@@ -1215,6 +1235,7 @@ def _live_row(
             mods=mods,
             want_context=want_context,
             totals_of=totals_of,
+            before_of=before_of,
         )
         series = _series_ahead(mods, project, unit, filters, window, stamp, spans)
     # The longest first: a reader short of threads starts on the card.
@@ -1262,13 +1283,12 @@ def _live_row(
                 min_points=0.01,
             )
         )
-    suggested = (
-        None
-        if counts_only
-        else TopicReviewItem._base_manager.filter(
+    suggested = None
+    if not counts_only:
+        items = TopicReviewItem._base_manager.filter(
             project_id=project.id, deleted=False, state="open"
-        ).count()
-    )
+        )
+        suggested = night.from_before(project, items).count()
     row.update(
         {
             "matched": (not filters) or sessions > 0,
@@ -1799,9 +1819,14 @@ def overview(
             built: dict = build()[0]
         return built
     # Once its copy has lived CACHE_SECONDS, the page's last build is served
-    # while one read in the background builds the next.
+    # while one read in the background builds the next, also once the nightly
+    # run of a project has ended that had something to show.
     analytics = _modules().analytics
     page: dict = analytics.serve_last(
-        last, lambda: _cache_get(key), build, analytics.refreshing
+        last,
+        lambda: _cache_get(key),
+        build,
+        analytics.refreshing,
+        since=night.last_end(projects),
     )
     return page

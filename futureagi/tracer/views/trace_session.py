@@ -200,6 +200,7 @@ from tracer.services.simulation_recordings import (
     strict_mode_payload,
 )
 from tracer.services.topics.observe_filter import (
+    TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
     chart_topic_filters,
@@ -2543,6 +2544,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:

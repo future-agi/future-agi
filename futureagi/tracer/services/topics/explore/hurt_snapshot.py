@@ -41,7 +41,7 @@ import structlog
 from django.core.cache import cache
 from django.utils import timezone
 
-from tracer.services.topics import freshness, pg_memory
+from tracer.services.topics import freshness, night, pg_memory
 from tracer.services.topics.explore import MAP_ONLY_LENS, rows_lens
 
 logger = structlog.get_logger(__name__)
@@ -172,7 +172,7 @@ def topics_digest(project, row_lens: str) -> str:
     from tracer.models.topics import Topic
 
     rows = (
-        Topic.objects.filter(project=project, lens=row_lens)
+        night.in_sight(Topic.objects.filter(project=project, lens=row_lens))
         .order_by("id")
         .values_list("id", "name", "status", "expected_handoff")
     )
@@ -377,14 +377,25 @@ def _storable(result: object) -> bool:
     return not (isinstance(extra, dict) and extra.get("partial"))
 
 
-def _fresh(snapshot: HurtSnapshot | None, digest: str, now: datetime) -> bool:
+def _fresh(
+    snapshot: HurtSnapshot | None,
+    digest: str,
+    now: datetime,
+    stands: night.Standing | None = None,
+) -> bool:
+    """Whether the copy need not be read again yet: for nearly as long as it is
+    kept while a nightly run holds it as it is (``night``), and not at all from
+    before its end, when it moved sessions between the topics."""
     if snapshot is None or snapshot.get("topics") != digest:
         return False
     computed = _parse(snapshot.get("computed_at"))
     if computed is None:
         return False
+    if stands is not None and computed.timestamp() < stands.since:
+        return False
     age = (_aware(now) - computed).total_seconds()
-    return age < REFRESH_S
+    held = stands is not None and stands.holds(computed.timestamp())
+    return age < (TTL_S - REFRESH_S if held else REFRESH_S)
 
 
 def _tried(
@@ -447,6 +458,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
     work: topics that change meanwhile leave a copy that no longer matches,
     never a stale one that does."""
     due: list[Due] = []
+    stands = night.standing(project)
     digests: dict[str, str | None] = {}
     wanted = targets(project, config)
     for days in SPANS_DAYS:
@@ -470,7 +482,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
                 snapshot_key = key(project.id, row_lens, measure_id, days, end)
                 if not force and (
                     _tried(project.id, row_lens, measure_id, days, end)
-                    or _fresh(_read(snapshot_key), digest, now)
+                    or _fresh(_read(snapshot_key), digest, now, stands)
                 ):
                     continue
                 due.append((row_lens, measure_id, days, window, digest))

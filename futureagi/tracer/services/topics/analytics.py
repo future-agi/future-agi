@@ -38,6 +38,7 @@ from tracer.services.topics import (
     growth,
     hour_counts,
     measures,
+    night,
     pg_memory,
     stats,
 )
@@ -76,11 +77,14 @@ OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # the counts a kept row holds (one missing from an older copy would read as 0)
 # and with what a copy is kept under.
 SHARED_CACHE_PREFIX = "topics-shared:v5"
-# A read that finds the same read already running waits for its copy this
-# long (polling every SHARED_POLL_S) before reading by itself.
-SHARED_WAIT_S = 30.0
+# A read that finds the same read already running waits for its copy (polling
+# every SHARED_POLL_S) for as long as that read may hold its lock, and never
+# starts the same one beside it: on a database that is behind, where a read
+# takes minutes, every person who opened the page would add one more. A read
+# whose process died holds its lock LOCK_LIFE_S at most.
+SHARED_LOCK_S = 600
+SHARED_WAIT_S = float(SHARED_LOCK_S)
 SHARED_POLL_S = 0.05
-SHARED_LOCK_S = 120
 # A page's last build (``serve_last``) is served while one read in the
 # background builds the next, so nobody waits for a build of a page someone
 # read lately. Never one with anything in it read more than STALE_MAX_S ago
@@ -383,45 +387,77 @@ def shared_read(
     and the lens's ``data_stamp``, so the Topics list and its change cards
     (read beside each other on one window) and a switch of measure, compare
     or order read each grouped read once. A read that finds the same read
-    running waits up to SHARED_WAIT_S for its copy instead of reading the
+    running waits for its copy (up to SHARED_WAIT_S) instead of reading the
     same rows again; a cache outage only costs the read. The copy says when
     the oldest of it was read, and any part it is short of
     (``mark_degraded``), for the page built from it, and is kept for the
-    shorter time those leave it (``freshness``)."""
+    shorter time those leave it (``freshness``). While the project's nightly
+    run is under way it is kept until that ends (``night``), so that a page
+    built meanwhile has the numbers of those built before."""
     raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
-    found = _kept_copy(key)
+    stands = night.standing(project)
+    found = _kept_copy(key, stands)
     if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
-    token, taken = _take(lock, LOCK_LIFE_S)
-    if taken is False:
-        deadline = time.monotonic() + SHARED_WAIT_S
-        while time.monotonic() < deadline:
-            time.sleep(SHARED_POLL_S)
-            # Read before the copy: a lock seen gone was let go after its copy
-            # was kept, so that copy is found below.
-            held = _cache_call("get", lock) is not None
-            found = _kept_copy(key)
-            if found is not None:
-                return cast(_T, found["value"])
-            if not held:
-                break
+    deadline = time.monotonic() + SHARED_WAIT_S
+    waited = False
+    while True:
+        # None (the cache is down): nobody can be waited for.
+        token, taken = _take(lock, LOCK_LIFE_S)
+        if taken is not False or time.monotonic() >= deadline:
+            break
+        found = _await_copy(key, lock, deadline, stands)
+        if found is not None:
+            return cast(_T, found["value"])
+        # That read failed, or its process died: those that waited for it take
+        # turns, one reading while the others wait for its copy.
+        waited = True
     with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
+        # Another that waited may have read it before this one's turn.
+        found = _kept_copy(key, stands) if waited else None
+        if found is not None:
+            return cast(_T, found["value"])
         with freshness.building() as made_of:
             value = compute()
         kept = made_of.entry(value=value)
         _cache_call("set", key, kept, made_of.life(OVERVIEW_CACHE_S))
+        if not made_of.degraded:
+            night.keep_on(key, stands, made_of.since)
     return value
 
 
-def _kept_copy(key: str) -> dict | None:
+def _await_copy(
+    key: str, lock: str, deadline: float, stands: night.Standing
+) -> dict | None:
+    """The copy (``_kept_copy``) of the read that holds ``lock``, once it is
+    there. None when the lock is let go without one, or at ``deadline``."""
+    while time.monotonic() < deadline:
+        time.sleep(SHARED_POLL_S)
+        # Read before the copy: a lock seen gone was let go after its copy
+        # was kept, so that copy is found below.
+        reading = _cache_call("get", lock) is not None
+        found = _kept_copy(key, stands)
+        if found is not None or not reading:
+            return found
+    return None
+
+
+def _kept_copy(key: str, stands: night.Standing) -> dict | None:
     """The copy ``shared_read`` kept under ``key``, or None. The read that
     finds it is as old as it is, and short of the same parts
-    (``freshness.note_kept``)."""
+    (``freshness.note_kept``). A whole copy that a night holds (``stands``) is
+    kept until it ends, and does not age; one that none does is kept no longer
+    than any other (``night.left_over``)."""
     found = _cache_call("get", key)
     if not isinstance(found, dict) or "value" not in found:
+        return None
+    read_at = found.get("at")
+    if not found.get("degraded") and night.keep_on(key, stands, read_at):
+        return found
+    if night.left_over(key, read_at, OVERVIEW_CACHE_S):
         return None
     freshness.note_kept(found, OVERVIEW_CACHE_S)
     return found
@@ -445,6 +481,8 @@ def serve_last(
     current: Callable[[], _T | None],
     build: Callable[[], tuple[_T, bool]],
     behind: Callable[[_T], _T] | None = None,
+    project=None,
+    since: float = 0.0,
 ) -> _T:
     """A page's copy (``current()``, None when there is none), else its last
     build (under ``last``, ``last_key``) while one read in the background
@@ -471,23 +509,46 @@ def serve_last(
 
     A read ahead (``freshness.fresh``) is not answered with a build before
     it: it leaves this read's own copy in the cache, building it here once a
-    build under way is done, unless that build was of the same copy."""
+    build under way is done, unless that build was of the same copy.
+
+    While the nightly run of the ``project`` the page is of is under way
+    (``night``), its last build is the page as it is, for a read ahead too: it
+    is answered unmarked, however long the night takes, and nothing is built.
+    A page without one is built here, once. While the night moves its sessions
+    at the end both are marked by ``behind``, though nothing is built yet. After
+    it a last build from before is behind, and the next is read in the
+    background as ever.
+    So is one begun before ``since``, for a page of many projects: no night
+    holds that (``org_overview``)."""
     from django.db import connection
 
     found = current()
     if found is not None:
-        return found
+        return marked_while_ending(project, found, behind)
     if last is None or connection.in_atomic_block:
         with freshness.building():
             return build()[0]
     lock = f"{last}:building"
+    stands = night.standing(project)
+    since = max(since, stands.since)
+    kept = _last_build(last, stands)
+    began = 0.0 if kept is None else float(kept.get("began") or 0)
+    # While the night ends, what it moved is in a page in part, or not yet.
+    ending = behind if behind is not None and stands.ending else None
+    held = stands.left > 0 and began > since
+    if kept is not None and held and stands.removal_after(kept["at"]) is None:
+        # Until the night ends, and then while the next is built.
+        _cache_call("touch", last, stands.left + STALE_MAX_S)
+        page = cast(_T, kept["value"])
+        return page if ending is None else ending(page)
     fresh = freshness.wanted()
-    kept = None if fresh else _last_build(last)
+    if fresh:
+        kept = None
     if kept is not None:
-        if time.time() - float(kept.get("began") or 0) < REBUILD_EVERY_S:
+        if began > since and time.time() - began < REBUILD_EVERY_S:
             return _shown(kept)
         if tried_lately(last) or _rebuild_later(
-            lock, lambda: build_and_keep(last, build)
+            lock, lambda: build_and_keep(last, build, stands.left)
         ):
             return _shown(kept, behind)
     # Every read of the page waits on one build, whatever each one's own
@@ -517,9 +578,19 @@ def serve_last(
         # LOCK_LIFE_S): the reads that waited for it take turns, one building
         # while the others wait for it.
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
-        value, whole = _build_now(last, build)
-    kept = None if whole or kept is None else _last_build(last)
-    return value if kept is None else _shown(kept, behind)
+        value, whole = _build_now(last, build, stands.left)
+    kept = None if whole or kept is None else _last_build(last, stands)
+    if kept is not None:
+        return _shown(kept, behind)
+    return value if ending is None else ending(value)
+
+
+def marked_while_ending(project, page: _T, behind: Callable[[_T], _T] | None) -> _T:
+    """A page's own copy, marked by ``behind`` while the project's nightly run
+    moves its sessions (``night.ENDING``), as its last build is."""
+    if behind is None or not night.standing(project).ending:
+        return page
+    return behind(page)
 
 
 def _shown(kept: dict, behind: Callable[[_T], _T] | None = None) -> _T:
@@ -541,14 +612,14 @@ def refreshing_result(kept: dict) -> dict:
     return {**kept, "result": refreshing(kept["result"])}
 
 
-def _last_build(last: str) -> dict | None:
+def _last_build(last: str, stands: night.Standing | None = None) -> dict | None:
     """The page's last build (``{"value", "at"}``) while it may be served:
-    ``at`` is when the oldest of it was read, at most STALE_MAX_S ago."""
+    ``at`` is when the oldest of it was read, at most STALE_MAX_S ago, or
+    longer as the page ``stands`` to a nightly run (``Standing.shows``)."""
     kept = _cache_call("get", last)
-    if not isinstance(kept, dict) or "value" not in kept:
+    if not isinstance(kept, dict) or "value" not in kept or not kept.get("at"):
         return None
-    age = time.time() - float(kept.get("at") or 0)
-    return kept if age <= STALE_MAX_S else None
+    return kept if (stands or night.Standing()).shows(float(kept["at"])) else None
 
 
 def _await_build(last: str, lock: str, deadline: float) -> dict | None:
@@ -576,18 +647,24 @@ def _await_release(lock: str, deadline: float) -> None:
         time.sleep(FIRST_BUILD_POLL_S)
 
 
-def build_and_keep(last: str, build: Callable[[], tuple[_T, bool]]) -> _T:
+def build_and_keep(
+    last: str, build: Callable[[], tuple[_T, bool]], held: int = 0
+) -> _T:
     """``build()`` now, kept as the page's last build (``serve_last``) for
-    as long as the oldest of what it read may be shown. One short of a part
-    another read may find (``mark_degraded``) never takes the last build's
-    place: it is only handed to the reads waiting for it. It says when it was
-    begun too: the oldest of what it read may be a copy read long before."""
-    return _build_now(last, build)[0]
+    as long as the oldest of what it read may be shown, or through a night that
+    holds the page for ``held`` more seconds. One short of a part another read
+    may find (``mark_degraded``) never takes the last build's place: it is only
+    handed to the reads waiting for it. It says when it was begun too: the
+    oldest of what it read may be a copy read long before."""
+    return _build_now(last, build, held)[0]
 
 
-def _build_now(last: str, build: Callable[[], tuple[_T, bool]]) -> tuple[_T, bool]:
+def _build_now(
+    last: str, build: Callable[[], tuple[_T, bool]], held: int = 0
+) -> tuple[_T, bool]:
     """``build_and_keep``, and whether the build was kept: that one was not,
-    or failed, is noted (``note_tried``)."""
+    or failed, is noted (``note_tried``). ``held`` is for how many more
+    seconds a night holds the page (``serve_last``)."""
     began = time.time()
     try:
         with freshness.building() as made_of:
@@ -598,7 +675,8 @@ def _build_now(last: str, build: Callable[[], tuple[_T, bool]]) -> tuple[_T, boo
     whole = keep and not made_of.degraded
     made = made_of.entry(value=value, began=began)
     if whole:
-        _cache_call("set", last, made, freshness.left(made_of.since))
+        left = freshness.left(made_of.since)
+        _cache_call("set", last, made, held + STALE_MAX_S if held else left)
     else:
         _cache_call("set", f"{last}:handed", made, HANDOVER_S)
         note_tried(last)
@@ -2322,18 +2400,66 @@ def topic_rows(
 
     def read_before() -> int:
         """How many units the compare window held in all, in a topic or not:
-        under the list's own filters, on a topic's page too. Not read for a
-        caller that leaves the window's own out (``matched`` 0)."""
+        under the list's own filters, on a topic's page too. A caller that
+        reads that window's units anyway says how (``before_of``): filtered,
+        the hour counts cannot, and it is a pass over them of its own. Not
+        read for one that leaves the window's own out (``matched`` 0)."""
         if prior is None or (_context or {}).get("matched") == 0:
             return 0
+        before_of = (_context or {}).get("before_of")
+        if before_of is not None:
+            return int(before_of())
         every = (_context or {}).get("list_unit_ids", prior_ids)
         counts = _prior_counts(project, lens, _unit(config), prior, every, stamp)
         return int(counts.get("_units") or 0)
 
+    def alone(now: dict, prev: dict) -> tuple[dict[int, float], list[int]]:
+        """``{row: q}`` of the changes that can be tested, judged among each
+        other, and those of them that pass there."""
+        p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
+        tested = [i for i, p in enumerate(p_values) if p is not None]
+        known = [p for p in p_values if p is not None]
+        q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+        passes = [
+            index
+            for index in tested
+            if _change(
+                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
+            )["significant"]
+        ]
+        return q_values, passes
+
+    def read_listed(now: dict, prev: dict) -> dict[str, float]:
+        """Read by itself (its page), a change is judged as the list judges
+        it, among every topic's, and a sub-topic's among its topic's others
+        (``listed_q``): alone it would be told from chance more easily. Only
+        one that passes alone can pass there, so nothing is read for others."""
+        if not topic_ids or prior is None or not alone(now, prev)[1]:
+            return {}
+        every = (_context or {}).get("list_unit_ids", unit_ids)
+        return listed_q(
+            project,
+            lens,
+            agg_measure,
+            (window, every),
+            (prior, every),
+            parent=topics[0].parent_id if under else None,
+            stamp=stamp,
+        )
+
     if stamp is not None:
         # Kept under the stamp, the grouped reads run at once; each is then
         # read from its copy.
-        prefetch([read_now, read_prev, read_series, read_before])
+        calls: list[Callable[[], object]] = [
+            read_now,
+            read_prev,
+            read_series,
+            read_before,
+        ]
+        if topic_ids and prior is not None:
+            # As soon as the topic's own change is in, beside its series.
+            calls.append(lambda: read_listed(read_now(), read_prev()))
+        prefetch(calls)
     now = read_now()
     prev = read_prev()
     all_before = read_before()
@@ -2358,35 +2484,11 @@ def topic_rows(
         top_cost[1] if spend and top_cost[0] >= COSTS_MOST_SHARE * spend else None
     )
 
-    p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
-    tested = [i for i, p in enumerate(p_values) if p is not None]
-    known = [p for p in p_values if p is not None]
-    q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
-    if topic_ids and prior is not None:
-        # Read by itself (its page), a change is judged as the list judges it,
-        # among every topic's, and a sub-topic's among its topic's others:
-        # alone it would be told from chance more easily. Only one that passes
-        # alone can pass there.
-        passes = [
-            index
-            for index in tested
-            if _change(
-                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
-            )["significant"]
-        ]
-        if passes:
-            every = (_context or {}).get("list_unit_ids", unit_ids)
-            listed = listed_q(
-                project,
-                lens,
-                agg_measure,
-                (window, every),
-                (prior, every),
-                parent=topics[0].parent_id if under else None,
-                stamp=stamp,
-            )
-            for index in passes:
-                q_values[index] = listed.get(ids[index], q_values[index])
+    q_values, passes = alone(now, prev)
+    listed = read_listed(now, prev)
+    if listed:
+        for index in passes:
+            q_values[index] = listed.get(ids[index], q_values[index])
 
     series = read_series()
     seen = first_seen.read(project, lens, ids)
@@ -2665,19 +2767,28 @@ def _lens_sorting(config, lens: str) -> dict | None:
 
 
 def _latest_read(project):
+    """When the project's newest read was made; while its nightly run holds
+    the pages, the newest when that began to (``night.newest_read``)."""
     # Only the read watermark is needed to identify the cached overview.
     # Population counting and ClickHouse scope resolution belong to config.
     from tracer.models.topics import TopicSessionFact
 
-    return (
-        TopicSessionFact.no_workspace_objects.filter(project=project)
-        .order_by("-read_at")
-        .values_list("read_at", flat=True)
-        .first()
-    )
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    newest = facts.order_by("-read_at").values_list("read_at", flat=True)
+    return night.newest_read(project, newest.first)
 
 
 def _taxonomy_version(project, lens: str) -> int:
+    """The lens's newest taxonomy version; while the project's nightly run is
+    under way, the newest when that began: what a person makes meanwhile shows
+    in ``topics_stamp``."""
+    mark = night.mark_of(project)
+    if mark is not None:
+        return int(mark["versions"].get(lens, 0))
+    return _newest_version(project, lens)
+
+
+def _newest_version(project, lens: str) -> int:
     from tracer.models.topics import TopicTaxonomyVersion
 
     versions = TopicTaxonomyVersion.all_objects.filter(project=project, lens=lens)
@@ -2690,13 +2801,14 @@ def topics_stamp(project, lens: str) -> str:
     first seen and sorting progress, plus the newest edit (a session moved
     by hand changes no topic row), the project's settings and its releases
     (a compare names one). It is read from the rows, so it catches changes
-    however they were written, queryset.update() included."""
+    however they were written, queryset.update() included. The topics of a
+    night under way are out of sight, and out of it (``night``)."""
     from tracer.models.topics import Topic, TopicConfig, TopicEdit
     from tracer.models.why import ChangeMarker
 
     digest = hashlib.sha1(usedforsecurity=False)
     rows = (
-        Topic.objects.filter(project=project, lens=lens)
+        night.in_sight(Topic.objects.filter(project=project, lens=lens))
         .order_by("id")
         .values_list(
             "id",
@@ -2768,20 +2880,28 @@ def note_moved(project) -> None:
     )
     said = uuid.uuid4().hex
     # Once the move can be read: a copy made before that is of before it.
-    transaction.on_commit(
-        lambda: _cache_call("set", _moved_key(project), said, MOVED_KEPT_S)
-    )
+    transaction.on_commit(lambda: say_moved(project, said))
+
+
+def say_moved(project, said: str) -> None:
+    _cache_call("set", _moved_key(project), said, MOVED_KEPT_S)
 
 
 def _moved_key(project) -> str:
     return f"{MOVED_PREFIX}:{_pid_of(project)}"
 
 
-def moved_stamp(projects) -> str | None:
+def moved_stamp(projects, *, shown: bool = False) -> str | None:
     """What ``note_moved`` last said of any of the projects, None when it has
-    said nothing of them lately."""
+    said nothing of them lately. ``shown`` is for where a page's last build is
+    kept (``serve_last``): what the end of a night said is left out of it, so
+    the build from before is found (``night.shown_moved``)."""
     said = _cache_call("get_many", [_moved_key(project) for project in projects])
-    return "|".join(sorted(said.values())) if said else None
+    if said and shown:
+        by_key = {_moved_key(project): project for project in projects}
+        said = {key: night.shown_moved(by_key[key], one) for key, one in said.items()}
+    found = sorted(one for one in (said or {}).values() if one is not None)
+    return "|".join(found) if found else None
 
 
 def _cache_key(project, lens, payload, last_sorted_at) -> str:
@@ -3094,9 +3214,20 @@ def overview(
 
     # A new batch of reads (the newest read moved) serves the build before
     # it while the next is read; a topic, taxonomy or settings change does
-    # not (its stamp is in the request), so it reads again at once.
-    last = last_key("overview", project.id, {"lens": lens, **request})
-    cached = serve_last(last, current, build, refreshing_result)
+    # not (its stamp is in the request), so it reads again at once. What the
+    # nightly run changed is shown as a new batch is (``night.shown``).
+    shown_version, shown_topics = night.shown(project, lens, version, topics)
+    last = last_key(
+        "overview",
+        project.id,
+        {
+            "lens": lens,
+            **request,
+            "taxonomy_version": shown_version,
+            "topics": shown_topics,
+        },
+    )
+    cached = serve_last(last, current, build, refreshing_result, project)
     result = cast(dict, cached["result"])
     result["topics"] = sort_rows(
         result["topics"], sort, measures.higher_is_better(measure_id)

@@ -31,6 +31,7 @@ from tracer.services.clickhouse.graph_dispatch import (
     _GRAPH_SEED_PROBE_ERRORS,
     OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
     _pending_graph_payload,
+    _refuse_large_topic,
     _require_rollup_result_shape,
     _snapshot_keeps_coarse_interval,
     _without_exact_bucket_interval,
@@ -1042,6 +1043,8 @@ def fetch_session_graph_ch(
         # A refresh is scheduled, and a snapshot read or refreshed, only for a
         # request that carries both its organization and its workspace.
         can_schedule = bool(organization_id and workspace_id)
+        if not can_schedule:
+            _refuse_large_topic(str(project_id), filters)
 
         def accept_snapshot(payload: Any) -> bool:
             # A latency snapshot not marked as the mean is a miss, and a

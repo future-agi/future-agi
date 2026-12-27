@@ -316,9 +316,15 @@ def test_a_topic_that_is_gone_draws_nothing(store, worker, monkeypatch, refunds)
 def test_a_topic_with_more_traces_than_a_chart_reads_draws_none(
     store, worker, monkeypatch, refunds
 ):
-    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    ran = _inline._enqueue_runs_the_worker(worker, monkeypatch)
     monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 99)
 
+    with pytest.raises(observe_filter.TopicTooLarge, match="more than 99"):
+        _chart(store.database, f"want:{refunds.id}", "traffic", hours=8)
+    assert ran == []
+
+    # One that grew too large since that was looked at fails, and says so.
+    monkeypatch.setattr(observe_filter, "refuse_too_large", lambda *_: None)
     chart = _chart(store.database, f"want:{refunds.id}", "traffic", hours=8)
 
     assert chart["query_status"] != "complete", chart
@@ -488,9 +494,14 @@ def test_a_split_by_skill_version_reads_the_topics_traces(monkeypatch, refunds):
 
 
 def test_a_split_of_a_topic_too_large_to_chart_is_refused(monkeypatch, refunds):
-    """As a graph that cannot be read (503), not as a server error."""
+    """In the words of every chart of it. One that grew too large since that was
+    looked at is a graph that cannot be read (503), not a server error."""
     monkeypatch.setattr(observe_filter, "CHART_MAX_IDS", 99)
 
+    with pytest.raises(observe_filter.TopicTooLarge, match="more than 99"):
+        _split(refunds)
+
+    monkeypatch.setattr(observe_filter, "refuse_too_large", lambda *_: None)
     with pytest.raises(BoundedGraphReadError) as refused:
         _split(refunds)
 

@@ -27,6 +27,7 @@ import contextvars
 import hashlib
 import math
 import threading
+import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
@@ -54,7 +55,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import first_seen, growth, pg_memory
+from tracer.services.topics import first_seen, growth, night, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -114,6 +115,10 @@ DID_CAPTION = "Showing what the AI did · Group by still applies to the other vi
 # The region of a What the AI did group whose units often fail with no error
 # logged (map_lobes.regions_for).
 QUIET = "failed_quietly"
+# Per project: whether its last map of What the AI did had such a group
+# (``_quiet_expected``).
+QUIET_SEEN = "topics-map-quiet:v1"
+QUIET_SEEN_S = 7 * 24 * 3600
 # The feelings a user's words can show (tracer.models.topics.Feeling); neutral
 # is none.
 FELT = ("satisfied", "confused", "frustrated")
@@ -154,11 +159,12 @@ SUBTOPIC_COUNTS = "_subtopic_counts"
 # (``_pair_counts``), kept with a build for a topic page's counted parts
 # (``_focus``) and taken off every answer.
 PAIR_COUNTS = "_pair_counts"
-# Which build this is, as its fresh stamp names it, and the exact end of its
-# window (its key holds the hour alone).
+# Which build this is, as its fresh stamp names it, the exact end of its
+# window (its key holds the hour alone), and when it was begun.
 BUILD_ID = "_build"
 BUILT_TO = "_built_to"
-PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO})
+BUILT_AT = "_built_at"
+PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO, BUILT_AT})
 REBUILD_STAMP = "rebuild"
 REBUILD_SLOT_S = 300
 # Background rebuilds at once in one process (``_start_rebuild``); a lapsed
@@ -514,15 +520,24 @@ def _build_key(project, lens, layout, end) -> str:
     merged or ignored is no longer an island, and a renamed, hidden or merged
     topic reads as it is now: a read after an edit or a decision is never
     served the map from before it."""
-    edits = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    edits = _edits(project, lens)
     return f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+
+
+def _edits(project, lens, *, held: bool = True) -> str:
+    """The part of ``_build_key`` that says how the grouping is now: while a
+    nightly run is under way, without what that adds (``night``), unless
+    ``held`` is off."""
+    suggestions = _open_suggestions(project, lens, held=held)
+    return f"{suggestions}:{_topics_changed(project, lens)}"
 
 
 def _topics_changed(project, lens: str) -> str:
     """A short fingerprint of the grouping's topics and of the edits made to
     it (how many, and the latest), two indexed aggregates, so a cached map
     never outlives a rename, hide, merge, move, undo or decided suggestion.
-    Edits are only ever added, an undo too."""
+    Edits are only ever added, an undo too. The topics of a night under way
+    are out of sight (``night``)."""
     from django.db.models import Max
 
     from tracer.models.topics import Topic, TopicEdit
@@ -530,6 +545,8 @@ def _topics_changed(project, lens: str) -> str:
     parts = []
     for model, field in ((Topic, "updated_at"), (TopicEdit, "at")):
         rows = model.no_workspace_objects.filter(project=project, lens=lens)
+        if model is Topic:
+            rows = night.in_sight(rows)
         found = rows.aggregate(n=Count("id"), at=Max(field))
         at = found.get("at")
         parts.append(f"{found.get('n') or 0}-{at.isoformat() if at else '-'}")
@@ -744,25 +761,13 @@ def _felt(topic: str, feeling: str) -> Q:
     return Q(**{f"{topic}__isnull": False}) | Q(**{f"{feeling}__in": FELT})
 
 
-def _quiet_failures(project, clusters, window, resolve) -> dict | None:
-    """``{"n", "name", "share"}``: the units of ``window`` that failed with no
-    error logged (a fact's ``silent_failure``) in the groups whose region says
-    so, and the request most of them came with (``LINK_LENS``) with its share
-    of them; no name where most came with none of the topics. None without
-    such a group. A group gets that region from a part of its units, so its
-    size counts the ones that went well too. One given it when it was named
-    ("Said done while it said pending") is of that failure: every unit in it
-    that fell short counts."""
+def _short_counts(project, window) -> list[tuple]:
+    """The units of ``window`` that fell short, by what the AI did and what
+    was asked for (``LINK_LENS``): ``(did topic id, asked topic id, units, of
+    them with no error logged)``, for ``_quiet_failures``."""
     from django.db.models import FilteredRelation
 
-    from tracer.models.topics import Topic
     from tracer.services.topics import store
-
-    groups = {
-        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
-    }
-    if not groups:
-        return None
 
     def sorted_in(lens: str) -> FilteredRelation:
         return FilteredRelation(
@@ -776,12 +781,6 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
             ),
         )
 
-    named_so = {
-        resolve(str(pk))
-        for pk in Topic.no_workspace_objects.filter(
-            project=project, lens="did", origin_ref__region=QUIET
-        ).values_list("pk", flat=True)
-    }
     fell_short = Q(silent_failure=True) | Q(failure_present=True)
     rows = (
         store.facts(project, window=window)
@@ -792,8 +791,63 @@ def _quiet_failures(project, clusters, window, resolve) -> dict | None:
         .values_list("did__topic_id", "asked__topic_id")
         .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
     )
+    return list(rows)
+
+
+def _named_quiet(project) -> list[str]:
+    """The behaviours that were given the region ``QUIET`` when they were
+    named."""
+    from tracer.models.topics import Topic
+
+    return [
+        str(pk)
+        for pk in Topic.no_workspace_objects.filter(
+            project=project, lens="did", origin_ref__region=QUIET
+        ).values_list("pk", flat=True)
+    ]
+
+
+def _quiet_expected(project) -> bool:
+    """Whether the map being built is likely to have a group that failed
+    quietly: the last one had, or a behaviour was named so. Which groups did
+    is known only from their dots, so this only says whether their failures
+    are worth counting (``_short_counts``) beside the map's other counts."""
+    try:
+        seen = cache.get(f"{QUIET_SEEN}:{project.id}")
+    except Exception:  # noqa: BLE001 - counted after the dots then
+        logger.warning("topics_map_quiet_unreadable", exc_info=True)
+        seen = None
+    return bool(_named_quiet(project)) if seen is None else bool(seen)
+
+
+def _note_quiet(project, had: bool) -> None:
+    try:
+        cache.set(f"{QUIET_SEEN}:{project.id}", had, QUIET_SEEN_S)
+    except Exception:  # noqa: BLE001 - the next build looks at the names
+        logger.warning("topics_map_quiet_unwritable", exc_info=True)
+
+
+def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
+    """``{"n", "name", "share"}``: the week's units that failed with no error
+    logged (a fact's ``silent_failure``, in the rows ``short_counts`` gives:
+    ``_short_counts``) in the groups whose region says so, and the request
+    most of them came with (``LINK_LENS``) with its share of them; no name
+    where most came with none of the topics. None without such a group, and
+    nothing is counted then. A group gets that region from a part of its
+    units, so its size counts the ones that went well too. One given it when
+    it was named ("Said done while it said pending") is of that failure: every
+    unit in it that fell short counts."""
+    from tracer.models.topics import Topic
+
+    groups = {
+        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
+    }
+    _note_quiet(project, bool(groups))
+    if not groups:
+        return None
+    named_so = {resolve(pk) for pk in _named_quiet(project)}
     asked: Counter = Counter()
-    for did_topic, asked_topic, short, silent in rows:
+    for did_topic, asked_topic, short, silent in short_counts():
         group = resolve(str(did_topic))
         n = short if group in named_so else silent
         if group in groups and n:
@@ -1099,16 +1153,23 @@ def _vectors(base, lens: str, fact_ids: list) -> dict:
     return {row["fact_id"]: row["vector"] for row in rows}
 
 
-def _open_suggestions(project, lens: str) -> str:
-    """A short fingerprint of the lens's open suggestions (one indexed
-    read), so the cached map changes when one is decided."""
+def _open_items(project, lens: str, *, held: bool = True):
+    """The lens's open suggestions; while a nightly run is under way, those
+    there were when it began (``night``), unless ``held`` is off."""
     from tracer.models.topics import TopicReviewItem
 
+    rows = TopicReviewItem.no_workspace_objects.filter(
+        project=project, lens=lens, state="open"
+    )
+    return night.from_before(project, rows) if held else rows
+
+
+def _open_suggestions(project, lens: str, *, held: bool = True) -> str:
+    """A short fingerprint of the lens's open suggestions (one indexed
+    read), so the cached map changes when one is decided."""
     if lens != "want":
         return "-"
-    ids = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).values_list("id", flat=True)
+    ids = _open_items(project, lens, held=held).values_list("id", flat=True)
     joined = "\n".join(sorted(str(pk) for pk in ids))
     return hashlib.sha256(joined.encode()).hexdigest()[:12]
 
@@ -1116,15 +1177,11 @@ def _open_suggestions(project, lens: str) -> str:
 def _emerging_items(project, lens, config) -> list[dict]:
     """Open suggestions of the lens whose centroid was built with the
     embedding model the lens uses now."""
-    from tracer.models.topics import TopicReviewItem
-
     embed_model = getattr(config, "embed_model", "") or ""
     if lens != "want" or not embed_model:
         return []
     items = []
-    rows = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).order_by("-sessions", "created_at")
+    rows = _open_items(project, lens).order_by("-sessions", "created_at")
     for item in rows:
         if (getattr(item, "embed_model", "") or "") != embed_model:
             continue
@@ -1700,20 +1757,30 @@ def _hour_build(
     one of the same key (``KEPT_S``) while one rebuild runs in the
     background (``_revalidate``); ``rebuild`` is that rebuild. A build an
     edit, a decision or a new layout overtook while it ran is not kept: its
-    key is never read again, and the one that replaced it stays."""
+    key is never read again, and the one that replaced it stays. While a
+    nightly run is under way the build that is kept is the map as it is, also
+    for a warm; once it is over, that build is the last one until the next is
+    made (``night``)."""
     key = _build_key(project, lens, layout, end)
+    stands = night.standing(project)
+    if not rebuild:
+        held = _held_build(stands, key, end)
+        if held is not None:
+            return held
     read: str | None = None
     if warm:
         # Read before the build: sessions read meanwhile leave a stamp
         # older than the build, so the next warm builds again.
         read = _newest_read(project)
-        kept = None if read is None else _warm_kept(key, read)
+        kept = None if read is None else _warm_kept(key, read, stands.since)
         if kept is not None:
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
     if result is not None:
         fresh, storing = _freshness(key, result)
-        if fresh:
+        # Sessions a nightly run moved between topics are in no part of the
+        # key: a build from before its end has lapsed by that.
+        if fresh and _built_at(result) >= stands.since:
             return result
         if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
             # Lapsed. The same key holds the same hour, topics and
@@ -1727,7 +1794,13 @@ def _hour_build(
         # with no thread allowed to build the next: this read's own is built
         # here, as once the build was gone.
         result = None
+    elif not (warm or rebuild):
+        older = _from_before_the_night(project, lens, layout, end)
+        if older is not None and _may_rebuild():
+            _revalidate(project, config, lens, unit, layout, end, key)
+            return {**older, "meta": {**older["meta"], "refreshing": True}}
     if result is None:
+        began = time.time()
         result = _build(
             project,
             config,
@@ -1758,6 +1831,7 @@ def _hour_build(
             ttl = 60 if sorting else (WARM_TTL_S if warm else CACHE_SECONDS)
             result[BUILD_ID] = uuid.uuid4().hex
             result[BUILT_TO] = end.isoformat()
+            result[BUILT_AT] = began
             # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves
             # both. The stamp goes first, so no read finds the build without
             # it and rebuilds what was just built.
@@ -1771,6 +1845,58 @@ def _hour_build(
             # Not drawable now: the last build is not served in its place.
             _drop_build(key)
     return result
+
+
+def _built_at(result: dict) -> float:
+    """When what ``result`` was built from was read (``time.time()``)."""
+    return float(result.get(BUILT_AT) or 0.0)
+
+
+def _held_build(stands: night.Standing, key: str, end) -> dict | None:
+    """The build kept under ``key`` while a nightly run holds it as it is
+    (``night.Standing.holds``), kept on until that is over; None without one,
+    and for a map with a topic still sorting in, which follows that as ever."""
+    if not stands.left:
+        return None
+    found = _whole(_kept_build(key), end)
+    if found is None or any(c["flags"].get("sorting") for c in found["clusters"]):
+        return None
+    if not stands.holds(found.get(BUILT_AT)):
+        return None
+    try:
+        cache.touch(key, max(stands.left, KEPT_S))
+    except Exception:  # noqa: BLE001 - it lapses, and is built again
+        logger.warning("topics_map_build_unheld", exc_info=True)
+    if stands.ending:
+        # The next is on its way, as on every page (``analytics.serve_last``).
+        return {**found, "meta": {**found["meta"], "refreshing": True}}
+    return found
+
+
+def _from_before_the_night(project, lens: str, layout, end) -> dict | None:
+    """The build of the map from before the nightly run changed it last; None
+    where a person did since, or none is kept."""
+    edits = night.shown_map(project, lens, _edits(project, lens))
+    if edits is None:
+        return None
+    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+    return _whole(_kept_build(key), end)
+
+
+def _kept_build(key: str) -> dict | None:
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - it is built again
+        logger.warning("topics_map_build_unreadable", exc_info=True)
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _whole(found: dict | None, end) -> dict | None:
+    """``found`` when it is of the window that ends at ``end``."""
+    if found is None or found.get(BUILT_TO) != end.isoformat():
+        return None
+    return found
 
 
 def _freshness(key: str, result: dict) -> tuple[bool, bool]:
@@ -1969,11 +2095,11 @@ def _note_warm_build(key: str, read: str | None) -> None:
         logger.warning("topics_map_warm_stamp_unwritable", exc_info=True)
 
 
-def _warm_kept(key: str, read: str) -> dict | None:
+def _warm_kept(key: str, read: str, since: float) -> dict | None:
     """The build a warm keeps as it is, for WARM_TTL_S more: its own last
-    build of the key, on the same newest read, younger than WARM_REBUILD_S
-    and still named by its fresh stamp. None means build again (any doubt, a
-    cache outage included)."""
+    build of the key, on the same newest read, younger than WARM_REBUILD_S,
+    not from before ``since`` (``night.Standing``) and still named by its fresh
+    stamp. None means build again (any doubt, a cache outage included)."""
     stamp_key = f"{key}:{WARM_STAMP}"
     try:
         stamp = cache.get(stamp_key)
@@ -1984,6 +2110,8 @@ def _warm_kept(key: str, read: str) -> dict | None:
             return None
         result = cache.get(key)
         if not isinstance(result, dict) or not _freshness(key, result)[0]:
+            return None
+        if _built_at(result) < since:
             return None
         if not cache.touch(f"{key}:{FRESH_STAMP}", WARM_TTL_S):
             return None
@@ -2514,9 +2642,22 @@ def _build(
         # From the hour counts, as the Topics list: a few hundred rows.
         got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
 
+    def read_quiet() -> None:
+        got["quiet"] = _short_counts(project, (this_start, end))
+
+    def short_counts() -> list[tuple]:
+        if "quiet" not in got:
+            read_quiet()
+        rows: list[tuple] = got["quiet"]
+        return rows
+
     reads = {"counts": read_counts, "pairs": read_pairs}
     if lens == "short":
         reads["fell_short"] = read_fell_short
+    elif lens == "did" and _quiet_expected(project):
+        # Beside the counts: read after the dots, which say whether a group
+        # failed quietly at all, it was most of the time added.
+        reads["quiet"] = read_quiet
     analytics.prefetch(list(reads.values()))
     for part, read_part in reads.items():
         if part not in got:
@@ -2762,7 +2903,7 @@ def _build(
         else None
     )
     quiet = (
-        _quiet_failures(project, clusters, (this_start, end), resolve)
+        _quiet_failures(project, clusters, short_counts, resolve)
         if lens == "did"
         else None
     )

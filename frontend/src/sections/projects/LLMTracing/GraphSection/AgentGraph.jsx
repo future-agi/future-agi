@@ -1160,6 +1160,7 @@ const AgentGraphInner = ({
   data,
   isLoading,
   isError,
+  refusal,
   pollingPaused,
   direction = "LR",
   onNodeClick,
@@ -1285,7 +1286,8 @@ const AgentGraphInner = ({
         }}
       >
         <Typography variant="body2" sx={{ fontSize: 11 }}>
-          We couldn&apos;t load the agent graph. Please retry in a moment.
+          {refusal ||
+            "We couldn't load the agent graph. Please retry in a moment."}
         </Typography>
       </Box>
     );
@@ -1426,6 +1428,7 @@ AgentGraphInner.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,
@@ -1454,6 +1457,7 @@ AgentGraph.propTypes = {
   data: PropTypes.object,
   isLoading: PropTypes.bool,
   isError: PropTypes.bool,
+  refusal: PropTypes.string,
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,

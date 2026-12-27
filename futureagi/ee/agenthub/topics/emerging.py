@@ -35,7 +35,7 @@ from django.utils import timezone
 
 from ee.agenthub.topics import assign, embed
 from ee.agenthub.topics.naming import is_leftover
-from tracer.services.topics import store
+from tracer.services.topics import night, store
 
 logger = structlog.get_logger(__name__)
 
@@ -54,7 +54,6 @@ QUOTES_KEPT = 2
 QUOTE_CHARS = 200
 KEYWORDS = 3
 LANGUAGE_CHARS = 40
-OPEN_STATUSES = ("active", "candidate")
 _WORD = re.compile(r"[a-z0-9][a-z0-9'-]*", re.I)
 _STOP = frozenset(
     "a an and are as at be but by can did do does for from had has have he her "
@@ -296,7 +295,7 @@ def _nearest_topic(project, lens: str, centre: np.ndarray, model: str):
     best = None
     for row in centroids:
         topic = row.topic
-        if topic is None or topic.deleted or topic.status not in OPEN_STATUSES:
+        if topic is None or not night.is_sorted_into(topic):
             continue
         if (row.embed_model or "") != model:
             continue

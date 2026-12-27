@@ -34,6 +34,8 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tracer.models.monitor import UserAlertMonitor
@@ -2240,6 +2242,66 @@ def test_a_filtered_pages_row_is_set_against_the_week_before(
     assert strip["sessions"]["previous"] == 40
 
 
+@pytest.mark.parametrize("measure", ["resolution_rate", "cost_per_session"])
+def test_a_filtered_page_counts_the_week_before_in_the_pass_over_the_week(
+    observe_project, config, monkeypatch, measure
+):
+    """What the topic's growth is set against: the filter's units of the week
+    before were a pass of their own, as long as the one over the week's."""
+    from tracer.services.topics import analytics, scope
+
+    page, refunds, ids, _ = _filtered_page(observe_project, monkeypatch)
+    ctx = topic_detail._Context(
+        observe_project,
+        refunds,
+        window=window(),
+        compare="prev7",
+        measure_id=measure,
+        unit_ids=scope.UnitIds(ids),
+    )
+    by_itself = topic_detail._summary(ctx.scope_now, [measure], scope=True)
+    before = analytics.unit_counts(observe_project, ctx.unit, ctx.prev_window, ids)
+
+    with CaptureQueriesContext(connection) as asked:
+        found = ctx._filtered_scope()
+
+    assert len(asked) == 1
+    assert found == {**by_itself, "before": before["_units"]}
+    assert (found["n"], found["before"]) == (67 + 41, 40)
+
+    # The page says what it did with a pass for each, and makes no second one.
+    whole = page(pick=True)
+    with monkeypatch.context() as apart:
+        apart.setattr(topic_detail._Context, "_filtered_scope", lambda self: None)
+        assert page(pick=True) == whole
+    monkeypatch.setattr(analytics, "_prior_counts", None)
+    assert page(pick=True) == whole
+
+
+def test_a_compare_that_reaches_into_the_window_is_counted_by_itself(
+    observe_project, config, monkeypatch
+):
+    """The days before a release can be days of the window too: a unit of
+    both is in both counts."""
+    from tracer.services.topics import analytics, scope
+
+    _, refunds, ids, _ = _filtered_page(observe_project, monkeypatch)
+    ctx = topic_detail._Context(
+        observe_project,
+        refunds,
+        window=window(),
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=scope.UnitIds(ids),
+    )
+    start, end = ctx.window
+    ctx.prev_window = (start - timedelta(days=3), end)
+    assert ctx._filtered_scope() is None
+    assert "before" not in ctx.summary_scope
+    both = analytics.unit_counts(observe_project, ctx.unit, ctx.prev_window, ids)
+    assert ctx.n_scope == 108 and ctx.n_before == both["_units"] == 148
+
+
 def test_the_lens_own_other_topic_keeps_the_filters_units(
     observe_project, config, monkeypatch
 ):
@@ -2312,6 +2374,62 @@ def test_a_change_is_as_real_on_its_page_as_in_the_list(
     assert row["significant"] is listed()["significant"] is False
     assert metric(among, "measure")["significant"] is False
     assert "got_worse" not in among["topic"]["chips"]
+
+
+def test_the_list_a_change_is_judged_by_is_read_beside_the_topics_series(
+    observe_project, config, monkeypatch
+):
+    """Begun once the topic's row was read, it made a filtered page of a topic
+    that changed wait for it alone. It is read for no topic that held."""
+    from tracer.services.topics import analytics
+
+    code = make_topic(observe_project, "Code Writing")
+    steady = make_topic(observe_project, "Steady")
+    for topic, before, after in ((code, 60, 20), (steady, 40, 40)):
+        for resolved, days_ago in ((before, 9), (after, 1)):
+            add_facts(
+                observe_project,
+                topic,
+                80,
+                days_ago=days_ago,
+                outcome=lambda i, n=resolved: "resolved" if i < n else "unresolved",
+            )
+    ahead, inside = [], []
+    prefetch, listed_q = analytics.prefetch, analytics.listed_q
+
+    def at_once(calls, **kwargs):
+        inside.append(1)
+        try:
+            return prefetch(calls, **kwargs)
+        finally:
+            inside.pop()
+
+    def judged(*args, **kwargs):
+        ahead.append(bool(inside))
+        return listed_q(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "prefetch", at_once)
+    monkeypatch.setattr(analytics, "listed_q", judged)
+
+    def row(topic) -> dict:
+        ahead.clear()
+        [found] = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            topic_ids=[str(topic.id)],
+            _context={"stamp": f"judged-{topic.id}"},
+        )
+        return found["measure"]
+
+    assert row(code)["significant"] is True
+    # Then once more, from the copies that left.
+    assert ahead == [True, False]
+    assert row(steady)["significant"] is False
+    assert ahead == []
 
 
 @pytest.mark.parametrize("filtered", [False, True])

@@ -210,7 +210,7 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
                 topic_id=topic_id,
                 params=params,
             )
-            found = explore.kept(keep_as)
+            found = explore.kept(keep_as, project)
             # The E2E fault switch fails the calculation itself: an armed
             # view is read, never served from a kept answer.
             if found is not None and not faults.armed("explore", project.id, view=view):

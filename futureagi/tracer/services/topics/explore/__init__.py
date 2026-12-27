@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from tracer.services.topics import freshness, pg_memory
+from tracer.services.topics import freshness, night, pg_memory
 
 logger = structlog.get_logger(__name__)
 
@@ -34,7 +34,8 @@ logger = structlog.get_logger(__name__)
 # sweep worked out ahead (``explore.ahead``), is served without reading the
 # rows again. New reads, an edit or a new taxonomy give a new stamp. As every
 # Topics copy, it shows nothing read longer ago than ``freshness`` allows.
-RESULT_PREFIX = "topics-explore-result:v1"
+# v2: the copy says when the oldest of the answer was read.
+RESULT_PREFIX = "topics-explore-result:v2"
 RESULT_TTL_S = freshness.MAX_AGE_S
 KEPT_STATES = ("ok", "weak")
 # The request's own parameters that change a view's answer.
@@ -351,9 +352,11 @@ def result_key(
     return f"{RESULT_PREFIX}:{project.pk}:{view}:{digest}"
 
 
-def kept(key: str | None) -> dict | None:
+def kept(key: str | None, project=None) -> dict | None:
     """The answer kept under ``key``; None when there is none (or the cache
-    is down)."""
+    is down). While the nightly run of its ``project`` is under way it is kept
+    until that ends, unless it is short of a part; once that is over, no longer
+    than any other (``night.left_over``)."""
     if not key:
         return None
     from django.core.cache import cache
@@ -363,7 +366,16 @@ def kept(key: str | None) -> dict | None:
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unreadable", exc_info=True)
         return None
-    return found if isinstance(found, dict) else None
+    if not isinstance(found, dict) or "answer" not in found:
+        return None
+    read_at = found["at"]
+    held = not found.get("degraded") and night.keep_on(
+        key, night.standing(project), read_at
+    )
+    if not held and night.left_over(key, read_at, RESULT_TTL_S):
+        return None
+    answer: dict = found["answer"]
+    return answer
 
 
 def storable(out: dict) -> bool:
@@ -388,7 +400,7 @@ def keep(key: str | None, out: dict, made_of: freshness.Build) -> bool:
     from django.core.cache import cache
 
     try:
-        cache.set(key, out, ttl)
+        cache.set(key, made_of.entry(answer=out), ttl)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_explore_result_unwritable", exc_info=True)
         return False

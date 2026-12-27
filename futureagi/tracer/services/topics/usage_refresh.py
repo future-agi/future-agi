@@ -6,8 +6,15 @@ Only what a unit used is read: no text, and no model, so nothing is charged
 and no reading, topic or outcome changes. A unit is read once: its numbers are
 marked as they are written. One whose spans are gone keeps the numbers it has,
 marked as its roots' (``ROOTS``), and is not asked for again. Its hours are
-marked with it (``_write``), so the hour counts follow, and the pages' kept
-copies are left behind (``analytics.note_moved``).
+marked with it (``_write``), so the hour counts follow. The pages' kept copies
+are left behind (``analytics.note_moved``) once the project is read through:
+left behind after every pass, its pages were each built again, with someone
+waiting, every few minutes for the hours a large project takes. Meanwhile they
+follow as their copies end (``freshness.MAX_AGE_S``).
+
+A pass goes on where the last one stopped (``_Place``). At the oldest unit it
+looks from the newest once more, for those stored or left since, before the
+project is taken as read through.
 
 A batch that can't be read holds back neither the older units nor the other
 projects. It is halved until what is left of it can be read; a unit that can't
@@ -76,10 +83,14 @@ WHERE f.id = mine.id
 @dataclass
 class _Place:
     """What one pass over a project leaves the next: the batch it could read,
-    and the units it passed over ({fact id: until when, epoch seconds})."""
+    the units it passed over ({fact id: until when, epoch seconds}), the last
+    unit it read (when it started, its fact's id; None at the end), and whether
+    it wrote numbers the pages were not told of."""
 
     size: int
     passed: dict[str, float] = field(default_factory=dict)
+    before: tuple[datetime, uuid.UUID] | None = None
+    untold: bool = False
 
     @classmethod
     def of(cls, project_id: str) -> _Place:
@@ -87,6 +98,7 @@ class _Place:
         if not isinstance(kept, dict):
             return cls(size=BATCH)
         now = time.time()
+        before = kept.get("before")
         return cls(
             size=min(BATCH, max(1, int(kept.get("size") or BATCH))),
             passed={
@@ -94,13 +106,28 @@ class _Place:
                 for pk, until in (kept.get("passed") or {}).items()
                 if until > now
             },
+            before=(
+                (datetime.fromisoformat(before[0]), uuid.UUID(before[1]))
+                if before
+                else None
+            ),
+            untold=bool(kept.get("untold")),
         )
 
     def keep(self, project_id: str) -> None:
         newest = sorted(self.passed.items(), key=lambda item: item[1])[-PASSED_MAX:]
         cache.set(
             f"{PLACE_PREFIX}:{project_id}",
-            {"size": self.size, "passed": dict(newest)},
+            {
+                "size": self.size,
+                "passed": dict(newest),
+                # As text: a worker with a key of its own cannot read a value
+                # the cache had to sign.
+                "before": [self.before[0].isoformat(), str(self.before[1])]
+                if self.before
+                else None,
+                "untold": self.untold,
+            },
             DONE_S,
         )
 
@@ -188,20 +215,22 @@ def _write(project_id: str, patches: dict[str, dict], started) -> int:
 
 
 def refresh(project, unit: str, *, until: float | None = None) -> dict:
-    """Reads the project's units again, newest first, until none is left or
-    ``until`` (``time.monotonic``). Returns ``{"read", "left"}``: how many were
-    written, and whether some may be left. One passed over is not: it is asked
-    for again when the project is next looked through."""
+    """Reads the project's units again, newest first and from where the last
+    pass stopped, until none is left or ``until`` (``time.monotonic``). Returns
+    ``{"read", "left"}``: how many were written, and whether some may be left.
+    One passed over is not: it is asked for again when the project is next
+    looked through."""
     from tracer.services.topics import analytics
 
     pid = str(project.pk)
     place = _Place.of(pid)
+    # Whether units newer than where this pass begins are still to be looked for.
+    resumed = place.before is not None
     # A size that failed in this pass is not tried again in it.
     most = BATCH
     in_a_row = 0
     written = 0
     left = False
-    before = None
     try:
         while True:
             ms = READ_MS
@@ -213,10 +242,14 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
             units = _unread(project, unit)
             if place.passed:
                 units = units.exclude(pk__in=list(place.passed))
-            if before is not None:
+            if place.before is not None:
+                started_at, pk = place.before
+                # An index is read from a bound on its own column, never from
+                # an OR: with that alone, every unit read already is walked
+                # past again for each batch.
                 units = units.filter(
-                    Q(started_at__lt=before[0])
-                    | Q(started_at=before[0], pk__lt=before[1])
+                    Q(started_at__lt=started_at) | Q(started_at=started_at, pk__lt=pk),
+                    started_at__lte=started_at,
                 )
             batch = list(
                 units.order_by("-started_at", "-pk").values_list(
@@ -224,7 +257,11 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
                 )[: place.size]
             )
             if not batch:
-                break
+                place.before = None
+                if not resumed:
+                    break
+                resumed = left = False
+                continue
             began = time.monotonic()
             try:
                 found = _read(
@@ -261,7 +298,7 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
             if time.monotonic() - began < QUICK * READ_MS / 1000:
                 place.size = max(place.size, min(most, place.size * 2))
             in_a_row = 0
-            before = (batch[-1][0], batch[-1][1])
+            place.before = (batch[-1][0], batch[-1][1])
             done = _write(
                 pid,
                 {
@@ -279,9 +316,11 @@ def refresh(project, unit: str, *, until: float | None = None) -> dict:
     except Exception:  # noqa: BLE001 - the rest waits for the next pass
         logger.exception("topics_usage_refresh_failed", project_id=pid)
         left = True
-    place.keep(pid)
-    if written:
+    place.untold = place.untold or written > 0
+    if place.untold and not left:
         analytics.note_moved(project)
+        place.untold = False
+    place.keep(pid)
     if written or place.passed:
         logger.info(
             "topics_usage_read",

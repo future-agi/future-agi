@@ -1085,6 +1085,82 @@ def test_failed_quietly_counts_the_sessions_that_did(live_project):
 
 
 @pytest.mark.django_db
+def test_the_quiet_failures_are_counted_beside_the_maps_other_counts(
+    live_project, monkeypatch
+):
+    """A pass over the week's sessions: after the others, it made the map of
+    What the AI did wait for it alone."""
+    from tracer.services.topics import analytics
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    layout(live_project, "did")
+    group(live_project, "did", wrote, 9, prefix="w", silent_failure=True)
+    inside, counted = [], []
+    prefetch, short_counts = analytics.prefetch, map_read._short_counts
+
+    def at_once(calls, **kwargs):
+        inside.append(len(calls))
+        try:
+            return prefetch(calls, **kwargs)
+        finally:
+            inside.pop()
+
+    def short(project, window):
+        counted.append(list(inside))
+        return short_counts(project, window)
+
+    monkeypatch.setattr(analytics, "prefetch", at_once)
+    monkeypatch.setattr(map_read, "_short_counts", short)
+
+    def told():
+        cache.delete_many(_built(live_project))
+        return model_for(live_project, "did")["meta"]["answer"]["text"]
+
+    # Nothing says yet that a group failed quietly: once the dots do.
+    assert told().startswith("Failed quietly · 9 sessions")
+    assert counted == [[]]
+    # From then on once, as one of three reads at once.
+    counted.clear()
+    assert told().startswith("Failed quietly · 9 sessions")
+    assert counted == [[3]]
+
+
+def _built(project):
+    """Where the builds of the map of What the AI did are kept."""
+    kept = cache.get(f"{map_read.NEWEST_BUILDS}:{project.id}:did") or {}
+    return list(kept.values())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", [False, True])
+def test_a_map_without_a_quiet_failure_does_not_count_them(
+    live_project, monkeypatch, named
+):
+    """Unless a behaviour was named for it: then it is counted at once."""
+    from tracer.tests._topics import topic
+
+    wrote = topic(live_project, "Wrote code", lens="did")
+    if named:
+        pending = topic(live_project, "Said done while pending", lens="did")
+        pending.origin_ref = {"region": map_read.QUIET}
+        pending.save(update_fields=["origin_ref"])
+    layout(live_project, "did")
+    group(live_project, "did", wrote, 9, prefix="w", silent_failure=False)
+    counted = []
+    monkeypatch.setattr(
+        map_read, "_short_counts", lambda *asked: counted.append(asked) or []
+    )
+
+    result = model_for(live_project, "did")
+
+    assert {c["name"]: c["region"] for c in result["clusters"]}["Wrote code"] == (
+        "worked"
+    )
+    assert len(counted) == int(named)
+
+
+@pytest.mark.django_db
 def test_a_group_named_for_failing_quietly_counts_all_that_fell_short(live_project):
     """Its name says how its sessions failed, so each that did counts, also
     one merged into it; the ones that went well do not."""
