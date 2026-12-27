@@ -155,13 +155,12 @@ def _org_uses_v2_pricing(org_id: str | None) -> bool:
     """Return False only when Cloud billing confirms ``org_id`` is on a legacy V1 plan."""
     if not org_id:
         return True
+    from tfc.ee_gating import org_uses_v2_first
+
     try:
-        from ee.cloud.billing.consumer import _org_uses_v2_first
-    except ImportError:
-        return True
-    try:
-        return bool(_org_uses_v2_first(str(org_id)))
+        return org_uses_v2_first(str(org_id))
     except Exception:  # noqa: BLE001 - fall back to V2 catalog if org lookup unavailable
+        logger.warning("v2_pricing_lookup_failed org_id=%s", org_id, exc_info=True)
         return True
 
 
@@ -298,24 +297,15 @@ _SIMULATION_TIME_DIMENSIONS = frozenset({"sandbox_vcpu_hours", "sandbox_ram_gib_
 
 
 def _has_simulation_time_free(org_id: str | None) -> bool:
-    """Whether the machine time of a simulation is on no invoice of this organization:
-    it was there before Pricing V2 and nobody has decided otherwise. The usage consumer
-    asks the same question before it counts the time."""
+    """Return True when simulation compute time is excluded from invoicing for ``org_id``."""
     if not org_id:
         return False
+    from tfc.ee_gating import org_has_simulation_time_free
+
     try:
-        from ee.cloud.billing.consumer import _org_uses_v2_first
-        from ee.cloud.billing.existing_companies import Companies
-    except ImportError:
-        return False
-    try:
-        companies = Companies([str(org_id)])
-        return bool(
-            companies.has_simulation_time_free(
-                str(org_id),
-                timezone.now().strftime("%Y-%m"),
-                on_new_names=_org_uses_v2_first(str(org_id), None, companies),
-            )
+        return org_has_simulation_time_free(
+            str(org_id),
+            timezone.now().strftime("%Y-%m"),
         )
     except Exception:  # noqa: BLE001 - a price is shown rather than none when the plan cannot be read
         logger.warning(

@@ -456,3 +456,67 @@ class TestCheckEECanCreate:
             "current_usage": 11,
             "limit": 10,
         }
+
+
+class TestCloudBillingBoundaryPorts:
+    def test_oss_defaults_without_cloud_billing(self):
+        from tfc.ee_gating import (
+            org_has_simulation_time_free,
+            org_stores_logs_as_before,
+            org_uses_v2_first,
+        )
+
+        with patch("tfc.ee_gating.is_oss", return_value=True):
+            assert org_stores_logs_as_before("org-1") is False
+            assert org_uses_v2_first("org-1") is True
+            assert org_has_simulation_time_free("org-1", "2026-12") is False
+
+    def test_delegates_to_cloud_billing_when_present(self):
+        import sys
+        from types import SimpleNamespace
+
+        from tfc.ee_gating import (
+            org_has_simulation_time_free,
+            org_stores_logs_as_before,
+            org_uses_v2_first,
+        )
+
+        class FakeCompanies:
+            def __init__(self, org_ids):
+                self.org_ids = org_ids
+
+            def has_simulation_time_free(self, org_id, month, *, on_new_names):
+                return (
+                    org_id == "org-legacy" and month == "2026-12" and not on_new_names
+                )
+
+        fake_existing = SimpleNamespace(
+            stores_logs_as_before=lambda oid: oid == "org-legacy",
+            Companies=FakeCompanies,
+        )
+        fake_consumer = SimpleNamespace(
+            _org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
+                oid != "org-legacy"
+            )
+        )
+        fake_billing = SimpleNamespace(
+            consumer=fake_consumer, existing_companies=fake_existing
+        )
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=fake_billing),
+                    "ee.cloud.billing": fake_billing,
+                    "ee.cloud.billing.consumer": fake_consumer,
+                    "ee.cloud.billing.existing_companies": fake_existing,
+                },
+            ),
+        ):
+            assert org_stores_logs_as_before("org-legacy") is True
+            assert org_stores_logs_as_before("org-v2") is False
+            assert org_uses_v2_first("org-legacy") is False
+            assert org_uses_v2_first("org-v2") is True
+            assert org_has_simulation_time_free("org-legacy", "2026-12") is True
+            assert org_has_simulation_time_free("org-v2", "2026-12") is False
