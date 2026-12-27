@@ -319,6 +319,37 @@ _ROLLUP_METRIC_PLAN: dict[str, tuple[str, str, str]] = {
 }
 
 
+def rollup_scan_window(
+    filters: list[dict[str, Any]],
+) -> tuple[datetime, datetime] | None:
+    """Return the hour-aligned ``(rollup_scan_start, rollup_scan_end)`` window.
+
+    Returns ``None`` when ``start_date >= end_date`` (the empty window the
+    rollup skips) or when the aligned bounds are empty.
+    """
+    start_date, end_date = BaseQueryBuilder.parse_time_range(
+        filters,
+        strict=True,
+    )
+    if start_date >= end_date:
+        return None
+    scan_start = start_date.replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    scan_end = end_date.replace(
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    if scan_end < end_date:
+        scan_end += timedelta(hours=1)
+    if scan_start >= scan_end:
+        return None
+    return scan_start, scan_end
+
+
 class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     """Build an interactive date-only graph from retained session states.
 
@@ -383,18 +414,22 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
         )
         self.params["start_date"] = self.start_date
         self.params["end_date"] = self.end_date
-        rollup_scan_start = self.start_date.replace(
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        rollup_scan_end = self.end_date.replace(
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        if rollup_scan_end < self.end_date:
-            rollup_scan_end += timedelta(hours=1)
+        window = rollup_scan_window(self.filters)
+        if window is not None:
+            rollup_scan_start, rollup_scan_end = window
+        else:
+            rollup_scan_start = self.start_date.replace(
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            rollup_scan_end = self.end_date.replace(
+                minute=0,
+                second=0,
+                microsecond=0,
+            )
+            if rollup_scan_end < self.end_date:
+                rollup_scan_end += timedelta(hours=1)
         self.params["rollup_scan_start"] = rollup_scan_start
         self.params["rollup_scan_end"] = rollup_scan_end
         if self.excluded_session_ids:
