@@ -10,22 +10,81 @@ server needs the organization's own OAuth app.
 
 import posixpath
 import re
+import unicodedata
 from collections.abc import Iterator, Mapping
-from urllib.parse import unquote, urlsplit
+from urllib.parse import SplitResult, unquote, urlsplit
+
+import idna
 
 from agentcc.services import connector_catalog_oauth as catalog
-from agentcc.services.connector_oauth_discovery import ConnectRefused
+from agentcc.services.connector_oauth_discovery import (
+    ConnectRefused,
+    is_canonical_endpoint_url,
+)
+
+_STRIP_ENDS = re.compile(r"^[\x00-\x20]+|[\x00-\x20]+$")
+_REMOVE_INNER = re.compile(r"[\t\r\n]+")
+_HTTP_SCHEME = re.compile(r"^(https?):[/\\]*(.*)$", re.I)
+
+
+def _parse_lenient(url: object) -> SplitResult | None:
+    """Parse an http(s) URL after normalizing leading slashes, backslashes,
+    and ASCII control whitespace so non-canonical authority spellings still
+    resolve to their host and path."""
+    if not isinstance(url, str) or not url:
+        return None
+    cleaned = _REMOVE_INNER.sub("", _STRIP_ENDS.sub("", url))
+    match = _HTTP_SCHEME.match(cleaned)
+    if match is None:
+        return None
+    scheme, rest = match.group(1).lower(), match.group(2)
+    cut = len(rest)
+    for sep in ("?", "#"):
+        idx = rest.find(sep)
+        if idx != -1 and idx < cut:
+            cut = idx
+    head = rest[:cut].replace("\\", "/")
+    normalized = f"{scheme}://{head}{rest[cut:]}"
+    try:
+        return urlsplit(normalized)
+    except ValueError:
+        return None
+
+
+def _normalize_host(raw_host: str) -> str:
+    """Percent-decode and IDNA-normalize a hostname to lowercase ASCII."""
+    decoded = unquote(raw_host)
+    if not decoded:
+        return ""
+    if decoded.isascii():
+        return decoded.lower().rstrip(".")
+    try:
+        return idna.encode(decoded, uts46=True).decode("ascii").lower().rstrip(".")
+    except (idna.IDNAError, UnicodeError):
+        pass
+    try:
+        return (
+            unicodedata.normalize("NFKC", decoded)
+            .encode("idna")
+            .decode("ascii")
+            .lower()
+            .rstrip(".")
+        )
+    except UnicodeError:
+        return decoded.lower().rstrip(".")
 
 
 def _host(url: object) -> str:
-    try:
-        return (
-            (urlsplit(url).hostname or "").lower().rstrip(".")
-            if isinstance(url, str)
-            else ""
-        )
-    except ValueError:
+    parts = _parse_lenient(url)
+    if parts is None or not parts.hostname:
         return ""
+    return _normalize_host(parts.hostname)
+
+
+def _strict_host(url: object) -> str:
+    if not isinstance(url, str) or not is_canonical_endpoint_url(url, allow_http=False):
+        return ""
+    return (urlsplit(url).hostname or "").lower().removesuffix(".")
 
 
 def _normalize_path(path: str) -> str:
@@ -47,21 +106,31 @@ def _endpoint_key(
     fold_path: bool = False,
 ) -> tuple[str, str] | None:
     """Lowercase host (without port or trailing dot) and normalized path for an
-    http(s) URL; None for any other input."""
-    if not isinstance(url, str) or not url:
-        return None
-    try:
+    http(s) URL; None for any other input. When ``require_https`` is set, only
+    canonical HTTPS URLs are accepted."""
+    if require_https:
+        if not isinstance(url, str) or not is_canonical_endpoint_url(
+            url, allow_http=False
+        ):
+            return None
         parts = urlsplit(url)
-    except ValueError:
+        host = (parts.hostname or "").lower().removesuffix(".")
+        if not host:
+            return None
+        path = parts.path.rstrip("/")
+        if fold_path:
+            path = path.lower()
+        return host, path
+    parts = _parse_lenient(url)
+    if parts is None or not parts.hostname:
         return None
-    scheme = parts.scheme.lower()
-    allowed_schemes = ("https",) if require_https else ("http", "https")
-    if scheme not in allowed_schemes or not parts.hostname:
+    host = _normalize_host(parts.hostname)
+    if not host:
         return None
     path = _normalize_path(parts.path)
     if fold_path:
         path = path.lower()
-    return parts.hostname.lower().rstrip("."), path
+    return host, path
 
 
 def _same_url(
@@ -106,14 +175,11 @@ def _sign_ins(bundle, app_id: str) -> Iterator[tuple[str, str]]:
 
 
 def _address(url: str) -> tuple[str, str]:
-    """The host, with its port, and the path of an https ``url``; two empty strings
-    for any other, and for one whose host each customer fills in."""
-    try:
-        parts = urlsplit(url)
-    except ValueError:
+    """The host, with its port, and the path of a canonical https ``url``; two
+    empty strings for any other, and for one whose host each customer fills in."""
+    if not is_canonical_endpoint_url(url, allow_http=False):
         return "", ""
-    if parts.scheme != "https" or "{" in parts.netloc:
-        return "", ""
+    parts = urlsplit(url)
     return parts.netloc.lower().removesuffix(":443"), parts.path.rstrip("/")
 
 
@@ -150,7 +216,7 @@ def _matches_provider_strict(
     found,
 ) -> bool:
     """Whether every OAuth endpoint of ``found`` strictly matches the catalogue
-    provider at ``url`` (HTTPS required, no mixed-vendor endpoints)."""
+    provider at ``url`` (canonical HTTPS required, no mixed-vendor endpoints)."""
     from agentcc.services import mcp_upstream_oauth as connect
 
     if found is None:
@@ -175,9 +241,9 @@ def _matches_provider_strict(
             )
     if not page or not _same_url(page, auth, require_https=True):
         return False
-    allowed_hosts = {_host(page), _host(token_url)} - {""}
+    allowed_hosts = {_strict_host(page), _strict_host(token_url)} - {""}
     return all(
-        _host(u) in allowed_hosts or _under(_host(u), domains)
+        _strict_host(u) in allowed_hosts or _under(_strict_host(u), domains)
         for u in (issuer, auth, token)
     )
 
@@ -240,7 +306,7 @@ def _endpoint_hosts(found) -> tuple[str, ...]:
 
 
 def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
-    endpoints, server = _endpoint_hosts(found), _host(server_url)
+    endpoints, server = _endpoint_hosts(found), _strict_host(server_url)
     if not endpoints:
         return None
     try:
@@ -252,7 +318,7 @@ def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
         if _under(server, domains):
             continue
         # A vendor's own server or page may be on a host that it does not list.
-        hosts = {_host(url) for sign_in in sign_ins for url in sign_in} - {""}
+        hosts = {_strict_host(url) for sign_in in sign_ins for url in sign_in} - {""}
         matched = next(
             (host for host in endpoints if _under(host, domains) or host in hosts),
             None,
