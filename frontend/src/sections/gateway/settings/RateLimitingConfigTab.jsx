@@ -168,26 +168,31 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
               </Typography>
               <Typography typography="s1" color="text.secondary">
                 Limits count per minute; gateway replicas share the counts when
-                the gateway runs with Redis. Before a request runs, its tokens
-                are estimated: the prompt plus its max_completion_tokens or
-                max_tokens, or, when it sets neither and output tokens assumed
-                per request is set, plus the model&apos;s maximum output capped
-                at that number (and at most 1024 for a model the gateway does
-                not know); with it unset, the prompt alone, with no output
-                tokens. Embeddings and token-count requests are estimated from
-                their input alone. A request is let through only when that
-                estimate fits in what is left of this minute&apos;s token limit.
-                When it finishes, the estimate is replaced by the tokens it
-                used, so a request that uses more than its estimate can still
-                take the minute over the limit. A refused request gets 429: on
-                chat completions, completions, embeddings and Responses it is
+                the gateway runs with Redis. A request is let through while this
+                minute&apos;s tokens are under the limit, whatever its size, and
+                the tokens it used are counted when it finishes. So one request
+                can take the minute over the limit, and the next one is refused.
+                While a chat request runs, its prompt and its max_tokens are
+                held against the limits of the organization, so requests at the
+                same time can be refused. A refused request gets 429: on chat
+                completions, completions, embeddings and Responses it is
                 rate_limit_exceeded naming the field that refused it, with
                 Retry-After; on Anthropic Messages and Gemini it is that
                 API&apos;s own error, whose message names the field and the
-                seconds to wait. A request whose estimate alone is larger than a
-                token limit can never fit: it is refused at once, with no
-                Retry-After, and retrying it does not help. Set max_tokens on
-                such requests, or lower the output tokens assumed per request.
+                seconds to wait.
+              </Typography>
+              <Typography typography="s1" color="text.secondary">
+                When output tokens assumed per request is set, a request is let
+                through only when its estimate fits in what is left of this
+                minute&apos;s token limit. The estimate is the prompt plus its
+                max_completion_tokens or max_tokens, or, when it sets neither,
+                plus the model&apos;s maximum output capped at that number (and
+                at most 1024 for a model the gateway does not know). A request
+                whose estimate alone is larger than a token limit can never fit:
+                it is refused at once, with no Retry-After, and retrying it does
+                not help.
+              </Typography>
+              <Typography typography="s1" color="text.secondary">
                 An answer served from the response cache is not counted against,
                 or refused by, any rate limit.
               </Typography>
@@ -263,7 +268,7 @@ const RateLimitingConfigTab = ({ rateLimiting, onChange }) => {
               value={config.default_output_tokens}
               onValidChange={(next) => update("default_output_tokens", next)}
               negativeHelperText="Must be 0 or greater. Empty or 0 = none."
-              helperText="A request that sets neither max_completion_tokens nor max_tokens is estimated at its prompt plus the model's maximum output, capped at this many tokens. A lower value lets such requests fit under a small token limit. Empty or 0 = none: such a request is estimated at its prompt alone."
+              helperText="Empty or 0 = none: token limits count what requests used, and refuse none for its size. With a number, a request goes through only when its prompt plus its max_completion_tokens or max_tokens fits in what is left of the minute; one that sets neither counts with the model's maximum output, capped at this number. Coding agents send a large max_tokens: keep the token limits above it."
             />
           </Box>
         </Stack>

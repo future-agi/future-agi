@@ -220,7 +220,7 @@ func TestModelLimitKeepsAModelOfAnotherProviderApart(t *testing.T) {
 			directFree bool // no limit holds for the model at the direct provider
 		}{
 			{"requests", tenant.RateLimitConfig{PerModelRPM: 1}, false},
-			{"tokens", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
+			{"tokens", tenant.RateLimitConfig{DefaultOutputTokens: 1, Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{TPM: 10}}}, false},
 			{"requests at the same time", tenant.RateLimitConfig{Defaults: &tenant.RateLimitDefaults{Model: &tenant.RateLimitBucket{MaxConcurrent: 1}}}, false},
 			{"a limit for the name both can mean", tenant.RateLimitConfig{Models: limits{full: {RPM: 1}}}, true},
 		} {

@@ -4455,7 +4455,7 @@ Providers**.
 
 Proof: `futureagi/agentic_eval/tests/test_org_rule_refusals.py`.
 
-### Org rate limits: embeddings counted, the user header everywhere, token limits admit by estimate
+### Org rate limits: embeddings counted, the user header everywhere, token limits by estimate when you choose it
 
 These changes to the org config's `rate_limiting` (Org Config > Rate
 Limiting) replace parts of C66:
@@ -4467,21 +4467,30 @@ Limiting) replace parts of C66:
   Gemini included; without one, chat completions, completions, embeddings
   and Responses use the body's `user`. A request that names no user is still
   not limited per user, and the key's owner is still not a user here.
-- `global_tpm` and `per_key_tpm` now admit a request only when its estimate
-  fits in what is left of the minute. The estimate is the prompt plus
-  `max_completion_tokens` or `max_tokens`. When the request sets neither,
-  the prompt alone is held, as before, unless the organization sets the new
-  `default_output_tokens`: then the model's maximum output capped at that
-  number is added (at most 1024 for a model the gateway does not know). A
-  key's own `rate_limit_tpm` adds no output for such a request. When the
-  request finishes, the estimate is replaced by the usage it reports, and a
-  request that failed with no answer counts none.
-- A request whose estimate alone is larger than a token limit is refused at
+- **A limit of tokens per minute refuses no request for its size**, as before. While the
+  minute's tokens are under the limit a request goes through, however long its prompt is
+  and whatever its `max_tokens`, and it counts the tokens it used when it finishes. One
+  request can take the minute over the limit, and the next one is refused with a
+  `Retry-After`. That holds for `global_tpm`, `per_key_tpm`, a key's own `rate_limit_tpm`,
+  and the new limits of a team, a user, a model and a provider.
+- **New, when you choose it:** with `default_output_tokens` ("Output tokens assumed per
+  request") each of these limits admits a request only when its estimate fits in what is
+  left of the minute. The estimate is the prompt plus `max_completion_tokens` or
+  `max_tokens`. When the request sets neither, the model's maximum output is added, capped
+  at that number (at most 1024 for a model the gateway does not know); a key's own
+  `rate_limit_tpm` adds none when the organization has no limits. When the request
+  finishes, the estimate is replaced by the usage it reports, and a request that failed
+  with no answer counts none.
+- Then a request whose estimate alone is larger than a token limit is refused at
   once with 429 `rate_limit_exceeded` (on Anthropic Messages and Gemini,
   that API's own error), metadata `retryable: false` and
   `estimated_tokens`, and no `Retry-After`: it can never fit.
+- With Redis and `default_output_tokens`, the replicas count a key's own `rate_limit_tpm`
+  together. Without that setting each counts for itself, as before.
 
-Proof: `internal/plugins/ratelimit` `TestStrictTPMRejectsSingleOversizedRequest`,
+Proof: `internal/plugins/ratelimit` `TestATokenLimitActsOnWhatWasUsed`,
+`TestManyCallsAtOnceUnderATokenLimit`, `TestAKeysOwnTokenLimitBesideThatOfEachKey`,
+`TestAKeysOwnTokensAreCountedByEachReplica`, `TestStrictTPMRejectsSingleOversizedRequest`,
 `TestMultiScope_NativePassThroughTPMEstimationAndCap4096` (with
 `default_output_tokens` 4096), `TestMultiScope_UnsetDefaultOutputTokensReservesPromptOnly`,
 `TestTokenLimit_KeyOwnLimitReservesNoOutputWithoutMaxTokens`,
@@ -4490,14 +4499,11 @@ among the counted routes), `TestR7RoutesNotCounted`, `TestR7RoutesPerUserRPM`,
 `internal/tenant` `TestRateLimitConfig*`; console
 `settings/RateLimitingConfigTab.R7Limits.test.jsx`.
 
-**Who notices:** an organization with a token limit whose requests set a
-`max_tokens` (or a prompt) larger than the limit: those are now refused every
-time. A config saved before `default_output_tokens` existed keeps its
-meaning: requests without `max_tokens` still hold their prompt only. An
-organization that sets "Output tokens assumed per request"
-(`default_output_tokens`) in the Rate Limiting tab opts into holding that
-output too, and its requests without `max_tokens` are refused every time
-when the prompt plus that number is above its token limit.
+**Who notices:** an organization that sets "Output tokens assumed per request"
+(`default_output_tokens`) in the Rate Limiting tab: its requests whose prompt plus
+`max_tokens`, or plus that number, is above its token limit are refused every time.
+Coding agents always send a large `max_tokens`. **What to do:** leave it empty, or
+set the token limit above the largest request. Without it, token limits do what they did.
 Embeddings traffic now counts against the organization's limits.
 
 ### After a restart, budgets of every period wait for their recorded spend
@@ -10921,9 +10927,9 @@ neither served nor named is dropped, as before.
   for a provider of another format); a Responses request, or a Messages or
   Gemini request passed to a provider of its own format, holds none and
   counts its reported usage when it finishes. Without Redis each replica
-  counts on its own. The org's token limits now also admit a request only
-  when its estimate fits, and refuse for good one whose estimate alone is
-  over the limit (Unreleased, "Org rate limits").
+  counts on its own. With `default_output_tokens` a token limit admits a
+  request only when its estimate fits, and refuses for good one whose estimate
+  alone is over the limit (Unreleased, "Org rate limits").
 - **An organization's rate limits do not cover every route** (C66). They
   count and limit chat completions, completions, embeddings
   (`/v1/embeddings`), Responses, Anthropic Messages and Gemini (`/v1beta`)

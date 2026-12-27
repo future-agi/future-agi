@@ -153,17 +153,23 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
   it("says how tokens are counted and how a refusal reads", () => {
     render(<RateLimitingConfigTab rateLimiting={enabled} onChange={vi.fn()} />);
 
-    // Strict admission: the estimate must fit before the request runs.
+    // Token limits act on what was used (TestATokenLimitActsOnWhatWasUsed).
     expect(
       screen.getByText(
-        /A request is let through only when that estimate fits in what is left of this minute's token limit/,
+        /A request is let through while this minute's tokens are under the limit, whatever its size, and the tokens it used are counted when it finishes/,
+      ),
+    ).toBeInTheDocument();
+    // The estimate must fit before the request runs only when that is chosen.
+    expect(
+      screen.getByText(
+        /When output tokens assumed per request is set, a request is let through only when its estimate fits in what is left of this minute's token limit/,
       ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText(
-        /A request is let through while this minute's tokens are under the limit/,
+      screen.getByText(
+        /Empty or 0 = none: token limits count what requests used, and refuse none for its size/,
       ),
-    ).toBeNull();
+    ).toBeInTheDocument();
     // A request whose estimate alone is over a token limit is refused for
     // good, with no Retry-After (multiscope strict TPM tests).
     expect(

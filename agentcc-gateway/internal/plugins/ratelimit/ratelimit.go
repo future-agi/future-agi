@@ -252,6 +252,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 	orgID := requestOrgID(rc)
 	orgRL := p.resolveOrgConfig(rc, orgID)
+	byEstimate := p.admitsByEstimate(orgID)
 
 	// Determine key ID and the key's own limits.
 	keyID := rc.Metadata["auth_key_id"]
@@ -271,11 +272,18 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		keyID = "global"
 	}
 
-	// Legacy custom mock TokenLimiter path (only when caller injected a
-	// non-MultiLimiter custom mock implementing TokenLimiter).
-	if !p.unifiedKeyTPM && keyOwnTPM > 0 {
-		if res := p.checkLegacyTokens(rc, keyID, keyOwnTPM); res.Error != nil {
+	// A key's own token limit acts on what its calls have used: it is read here and
+	// charged when the call is done, each replica for itself, and the organization's
+	// per_key_tpm holds beside it. With default_output_tokens a call has to fit in it
+	// first, together with the other limits below. A limiter that callers inject and that
+	// counts one thing at a time (a mock) is always asked here.
+	if keyOwnTPM > 0 && !(byEstimate && p.unifiedKeyTPM) {
+		if res := p.checkUsedTokens(rc, keyID, keyOwnTPM); res.Error != nil {
 			return res
+		}
+		p.getOrInitState(rc).chargesKey = true
+		if !byEstimate {
+			keyOwnTPM = 0
 		}
 	}
 
@@ -285,7 +293,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		return p.processMultiScope(ctx, rc, orgID, orgRL, keyID, realKeyID, int64(keyOwnRPM), int64(keyOwnTPM))
 	}
 
-	if p.unifiedKeyTPM && keyOwnTPM > 0 {
+	if p.unifiedKeyTPM && keyOwnTPM > 0 { // and byEstimate
 		return p.processKeyOnlyLimits(ctx, rc, orgID, keyID, int64(keyOwnRPM), int64(keyOwnTPM))
 	}
 
@@ -354,7 +362,7 @@ func LimitsOfKey(cfg config.RateLimitConfig, orgRL *tenant.RateLimitConfig, key 
 	if rpm == 0 {
 		rpm = everyRPM
 	}
-	if tpm == 0 {
+	if tpm == 0 || !orgRL.AdmitsByEstimate() && everyTPM > 0 && everyTPM < tpm { // both hold then
 		tpm = everyTPM
 	}
 	return rpm, tpm
@@ -368,11 +376,8 @@ func unlessLooser(own, every int) int {
 	return own
 }
 
-// requestWindowKey and tokenWindowKey namespace a standalone key's request and
-// token budgets under the same Redis Cluster hash tag so AllowN never hits
-// CROSSSLOT when both RPM and TPM are checked atomically.
-func requestWindowKey(keyID string) string { return "{key:" + redisstate.KeyPart(keyID) + "}:rpm" }
-func tokenWindowKey(keyID string) string   { return "{key:" + redisstate.KeyPart(keyID) + "}:tpm" }
+// tokenWindowKey is the count of a key's own tokens, apart from that of its requests.
+func tokenWindowKey(keyID string) string { return "{key:" + redisstate.KeyPart(keyID) + "}:tpm" }
 
 // tokenLimit is the key's own token-per-minute limit (rate_limit_tpm), 0 when
 // it has none.
@@ -384,8 +389,23 @@ func (p *Plugin) tokenLimit(keyID string) int {
 	return tpm
 }
 
-// checkLegacyTokens handles custom non-MultiLimiter TokenLimiter mocks.
-func (p *Plugin) checkLegacyTokens(rc *models.RequestContext, keyID string, tpm int) pipeline.PluginResult {
+// admitsByEstimate reports whether the organization has chosen that a call has to fit under
+// a token limit before it goes out (tenant.RateLimitConfig.AdmitsByEstimate).
+func (p *Plugin) admitsByEstimate(orgID string) bool {
+	p.mu.RLock()
+	store := p.tenantStore
+	p.mu.RUnlock()
+	if store == nil || orgID == "" {
+		return false
+	}
+	org := store.Get(orgID)
+	return org != nil && org.RateLimiting.AdmitsByEstimate()
+}
+
+// checkUsedTokens refuses a call of a key whose own tokens of the minute are used up. What
+// this call uses is charged when it is done (chargeKeyTokens), so one call can pass the
+// limit before the next is refused.
+func (p *Plugin) checkUsedTokens(rc *models.RequestContext, keyID string, tpm int) pipeline.PluginResult {
 	limiter, ok := p.limiter.(TokenLimiter)
 	if !ok {
 		p.warnNoTokenBudget()
@@ -419,13 +439,14 @@ func (p *Plugin) warnNoTokenBudget() {
 // in-flight concurrency leases (both request-level and provider-level).
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	p.finalizeRequest(rc)
-	if !p.unifiedKeyTPM {
-		p.chargeLegacyKeyTokens(rc)
+	if st, ok := rc.RateLimitState.(*requestState); ok && st != nil && st.chargesKey {
+		p.chargeKeyTokens(rc)
 	}
 	return pipeline.ResultContinue()
 }
 
-func (p *Plugin) chargeLegacyKeyTokens(rc *models.RequestContext) {
+// chargeKeyTokens adds the tokens of an answered call to its key's own minute.
+func (p *Plugin) chargeKeyTokens(rc *models.RequestContext) {
 	if !p.cfg.Enabled || rc.Flags.CacheHit {
 		return
 	}

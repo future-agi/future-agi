@@ -841,6 +841,13 @@ func (c *RateLimitConfig) EffectiveDefaultOutputTokens() int {
 	return 0
 }
 
+// AdmitsByEstimate reports whether a call has to fit under each limit of tokens per minute
+// before it goes out. The organization has chosen so with default_output_tokens. Without it
+// such a limit acts on what was used, as it did before that setting existed.
+func (c *RateLimitConfig) AdmitsByEstimate() bool {
+	return c != nil && c.Enabled && c.DefaultOutputTokens > 0
+}
+
 // HasAnyLimits reports whether the org has rate limiting enabled with at least
 // one positive limit configured across any scope or entity.
 func (c *RateLimitConfig) HasAnyLimits() bool {

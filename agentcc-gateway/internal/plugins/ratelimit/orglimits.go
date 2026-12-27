@@ -99,6 +99,7 @@ type requestState struct {
 	requestHold               *requestHold
 	providerHold              *ProviderHold
 	providerRejectionRecorded bool
+	chargesKey                bool // the key's own token limit counts what the call uses
 }
 
 type requestHold struct {
@@ -106,7 +107,7 @@ type requestHold struct {
 	tpmKeys         []string
 	estimate        int64
 	decision        redisstate.LimitDecision
-	remaining       int64
+	remaining       int64 // after estimate: below 0 when that is more than was left
 	setKeyTokenMeta bool
 
 	leaseKeys     []string
@@ -641,9 +642,10 @@ func bucketOr(b *tenant.RateLimitBucket, other tenant.RateLimitBucket) tenant.Ra
 	}
 }
 
-// processKeyOnlyLimits enforces config-file key limits (rate_limit_rpm and
-// rate_limit_tpm) through MultiLimiter so key-level TPM is shared in Redis
-// across replicas and emits x-ratelimit-*-tokens headers.
+// processKeyOnlyLimits enforces a key's own limits (rate_limit_rpm and
+// rate_limit_tpm) for an organization that has no limits, but default_output_tokens,
+// through MultiLimiter so key-level TPM is shared in Redis across replicas and emits
+// x-ratelimit-*-tokens headers.
 func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestContext, orgID, keyID string, keyOwnRPM, keyOwnTPM int64) pipeline.PluginResult {
 	var checks []redisstate.LimitCheck
 	var metas []checkMeta
@@ -659,12 +661,8 @@ func (p *Plugin) processKeyOnlyLimits(ctx context.Context, rc *models.RequestCon
 		rpm, rpmName = int64(p.cfg.GlobalRPM), limitNodeRPM
 	}
 	scopeHeader := "key:" + keyID
-	rpmKey := requestWindowKey(keyID)
-	tpmKey := tokenWindowKey(keyID)
-	if orgID != "" {
-		rpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
-		tpmKey = redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "tpm")
-	}
+	rpmKey := redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "rpm")
+	tpmKey := redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeKey, keyID, "tpm")
 
 	if rpm > 0 {
 		checks = append(checks, redisstate.LimitCheck{
@@ -745,6 +743,7 @@ func (p *Plugin) processMultiScope(
 	var leaseChecks []redisstate.LeaseCheck
 	var leaseMetas []leaseMeta
 
+	byEstimate := orgRL.AdmitsByEstimate()
 	addCounter := func(key string, limit, cost, windowSec int64, meta checkMeta) {
 		if limit <= 0 {
 			return
@@ -754,7 +753,7 @@ func (p *Plugin) processMultiScope(
 			Limit:         limit,
 			Cost:          cost,
 			WindowSeconds: windowSec,
-			Strict:        meta.dimension == dimTPM,
+			Strict:        byEstimate && meta.dimension == dimTPM,
 		})
 		metas = append(metas, meta)
 	}
@@ -829,7 +828,7 @@ func (p *Plugin) processMultiScope(
 	needsTPM := orgBucket.TPM > 0 || teamBucket.TPM > 0 || effKeyTPM > 0 || userBucket.TPM > 0 || hasModelTPM
 	var estimate int64
 	if needsTPM {
-		estimate = p.estimateTokens(ctx, rc, orgRL)
+		estimate = p.heldTokens(ctx, rc, orgRL, byEstimate)
 	}
 
 	// 1. Org scope.
@@ -995,7 +994,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 			if metas[i].keyTokenMeta {
 				setKeyTokenMeta = true
 			}
-			if tpmIdx < 0 || checks[i].Remaining < checks[tpmIdx].Remaining {
+			if tpmIdx < 0 || checks[i].Limit-checks[i].Used < checks[tpmIdx].Limit-checks[tpmIdx].Used {
 				tpmIdx = i
 			}
 		case dimRPS:
@@ -1059,7 +1058,7 @@ func (p *Plugin) applyAdmittedHeadersAndHold(
 
 	var tpmRemaining int64
 	if tpmIdx >= 0 {
-		tpmRemaining = checks[tpmIdx].Remaining
+		tpmRemaining = checks[tpmIdx].Limit - checks[tpmIdx].Used
 	}
 	hold := &requestHold{
 		plugin:          p,
@@ -1087,6 +1086,29 @@ func (p *Plugin) getModelDB() *modeldb.ModelDB {
 		return nil
 	}
 	return fn()
+}
+
+// heldTokens is what a call holds against the limits of tokens while it runs: the estimate
+// that has to fit under them, when the organization has chosen that, else what the call
+// asks for at most, so that the calls which come meanwhile see it. Then a call that goes to
+// the provider as it came holds nothing, and counts its usage when it is done.
+func (p *Plugin) heldTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig, byEstimate bool) int64 {
+	if byEstimate {
+		return p.estimateTokens(ctx, rc, orgRL)
+	}
+	switch {
+	case rc.Request != nil:
+		held := int64(tokenizer.EstimateTokens(rc.Request.RequiredMessages()))
+		for _, asked := range []*int{rc.Request.MaxCompletionTokens, rc.Request.MaxTokens} {
+			if asked != nil && *asked > 0 {
+				return held + int64(*asked)
+			}
+		}
+		return held
+	case rc.EmbeddingRequest != nil:
+		return estimateEmbeddingTokens(rc.EmbeddingRequest)
+	}
+	return 0
 }
 
 // estimateTokens computes the pre-request token reservation for TPM limits
