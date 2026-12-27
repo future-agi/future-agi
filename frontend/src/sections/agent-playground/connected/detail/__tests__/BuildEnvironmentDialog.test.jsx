@@ -9,6 +9,8 @@ import {
   within,
 } from "src/utils/test-utils";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { topicWaits } from "src/sections/simulate/environments/workspace/__tests__/topicWaits";
+import { readReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -532,9 +534,12 @@ describe("BuildEnvironmentDialog", () => {
       { target: { value: "Check refund eligibility." } },
     );
     expect(screen.getByText("Select Knowledge Base")).toBeInTheDocument();
+    topicWaits();
     fireEvent.click(buildButton());
 
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+    // The page it opens leads back to the topic that waits for it.
+    expect(readReturnToTopic()?.environmentId).toBe("job-9");
     const [payload, key] = mockCreateJob.mock.calls[0];
     expect(payload.test_focus).toBe("Check refund eligibility.");
     expect(payload.runtime).toBeUndefined();

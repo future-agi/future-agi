@@ -57,6 +57,7 @@ import BuildSourceFields from "src/sections/simulate/environments/buildDrawer/fo
 import useBuildSources from "src/sections/simulate/environments/buildDrawer/forms/shared/useBuildSources";
 import usePrefersReducedMotion from "src/sections/simulate/environments/components/usePrefersReducedMotion";
 import { valuesToUpdate } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
+import { takeReturnToTopic } from "src/sections/simulate/environments/workspace/returnToTopic";
 import { AGENT_PROMPT_MAX_CHARS } from "src/sections/agents/constants";
 import { LabeledField } from "./bits";
 import { MONO } from "./format";
@@ -822,6 +823,7 @@ export default function BuildEnvironmentDialog({
         queryKey: agentDetailQueryKey(agent.id),
       });
       onBuilding?.(dto.job.job_id);
+      takeReturnToTopic(dto.job.job_id);
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
