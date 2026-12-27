@@ -250,7 +250,7 @@ def _step_of_the_night(project_id):
 
     if night.left_behind([project_id]):
         end_night(project_id)
-    return night.running(project_id)
+    return night.running(project_id, LENS_TIMEOUT.total_seconds())
 
 
 def run_refit_lens(project_id, lens: str) -> dict:
@@ -301,7 +301,7 @@ def end_night(project_id) -> dict:
     one stopped."""
     from tracer.services.topics import night
 
-    with night.ending(project_id):
+    with night.ending(project_id, END_TIMEOUT.total_seconds()):
         night.settle(project_id)
         handoffs = _handoffs(project_id)
         _count_hours(project_id)

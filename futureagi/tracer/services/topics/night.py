@@ -165,23 +165,30 @@ def _cache_call(method: str, *args) -> Any:
 
 # ─── The mark ────────────────────────────────────────────────────────────────
 @contextmanager
-def running(project) -> Iterator[None]:
+def running(project, seconds: float | None = None) -> Iterator[None]:
     """A step of the night, while it runs: the night has begun, and is said to
-    be under way every RENEW_S until the step is done."""
+    be under way every RENEW_S until the step is done, or until the ``seconds``
+    it may take are over."""
     begin(project)
-    with going_on(project):
+    with going_on(project, seconds=seconds):
         yield
 
 
 @contextmanager
-def going_on(project, how: str = RUNNING) -> Iterator[None]:
+def going_on(
+    project, how: str = RUNNING, seconds: float | None = None
+) -> Iterator[None]:
     """Says every RENEW_S that the night is under way, from a thread of its
     own, which goes with the process: nobody says it for a worker that is
-    gone."""
+    gone. Nor for a step that hangs: ``seconds`` after it began nothing waits
+    for it any more."""
     over = threading.Event()
+    until = None if seconds is None else time.monotonic() + seconds
 
     def say() -> None:
         while not over.wait(RENEW_S):
+            if until is not None and time.monotonic() >= until:
+                return
             _say_going_on(project, how)
 
     threading.Thread(target=say, name="topics-night", daemon=True).start()
@@ -192,12 +199,12 @@ def going_on(project, how: str = RUNNING) -> Iterator[None]:
 
 
 @contextmanager
-def ending(project) -> Iterator[None]:
-    """The last step of the night, while it runs: ENDING when it has something
-    to show."""
+def ending(project, seconds: float | None = None) -> Iterator[None]:
+    """The last step of the night, while it runs (``running``): ENDING when it
+    has something to show."""
     how = ENDING if _found_any(project) else RUNNING
     _say_going_on(project, how)
-    with going_on(project, how):
+    with going_on(project, how, seconds):
         yield
 
 

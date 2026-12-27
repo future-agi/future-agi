@@ -14,6 +14,7 @@ import sys
 import time
 import types
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
@@ -295,6 +296,42 @@ def test_a_step_that_waited_long_for_its_turn_begins_the_night_anew(
     assert _statuses(a_night) == ["active", "hidden"]
     assert a_night.holds[1] > 0 and held.mark_of(pid)["began"] > first["began"]
     assert night.end_night(pid) == {"topics": 1}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("which", ["a lens's", "the last"])
+def test_a_step_that_hangs_says_no_longer_that_the_night_goes_on(
+    observe_project, a_night, monkeypatch, which
+):
+    """Its workflow was ended from outside: with somebody saying that the night
+    is under way, nobody else ended it."""
+    held, pid = a_night.held, str(observe_project.id)
+    monkeypatch.setattr(held, "RENEW_S", 0.02)
+    monkeypatch.setattr(night, "LENS_TIMEOUT", timedelta(seconds=0.5))
+    monkeypatch.setattr(night, "END_TIMEOUT", timedelta(seconds=0.5))
+    said, say = [], held._say_going_on
+
+    def saying(*args):
+        said.append(time.monotonic())
+        say(*args)
+
+    monkeypatch.setattr(held, "_say_going_on", saying)
+
+    def hangs(*args, **kwargs):
+        time.sleep(1)
+        said_until = len(said)
+        assert said_until > 5
+        time.sleep(0.5)
+        assert len(said) == said_until
+
+    if which == "the last":
+        night.run_refit_lens(pid, "want")
+        said.clear()
+        monkeypatch.setattr(held, "settle", hangs)
+        night.end_night(pid)
+    else:
+        with night._step_of_the_night(pid):
+            hangs()
 
 
 @pytest.mark.django_db(transaction=True)
