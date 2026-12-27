@@ -27,6 +27,7 @@ from ee.usage.services.unsent_usage import Unsent, UnsentUsage
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 from tfc.logging.sentry import capture_message
+from tfc.utils.request_redis import RequestRedis, answers_requests
 
 logger = structlog.get_logger(__name__)
 
@@ -39,11 +40,16 @@ STREAM_TIMEOUT_SECONDS = 5
 
 
 def get_redis() -> redis.Redis:
-    """Get or create the Redis client singleton."""
+    """Get or create the Redis client singleton. In a web process it gives up on a
+    Redis that does not answer; the counting job waits for it."""
     global _redis_client
     if _redis_client is None:
         redis_url = getattr(settings, "REDIS_URL", "redis://localhost:6379/0")
-        _redis_client = redis.Redis.from_url(redis_url, decode_responses=True)
+        _redis_client = (
+            RequestRedis.at(redis_url)
+            if answers_requests()
+            else redis.Redis.from_url(redis_url, decode_responses=True)
+        )
     return _redis_client
 
 

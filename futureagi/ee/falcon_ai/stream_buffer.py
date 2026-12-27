@@ -4,6 +4,8 @@ import os
 import redis
 import structlog
 
+from tfc.utils.request_redis import RequestRedis
+
 logger = structlog.get_logger(__name__)
 
 # Standalone points FALCON_STREAM_REDIS_URL at the evicting cache Redis, so
@@ -25,13 +27,13 @@ class StreamBuffer:
     emitted while the socket was down.
     """
 
-    _pool = None
+    _client = None
 
     @classmethod
     def _get_redis(cls):
-        if cls._pool is None:
-            cls._pool = redis.ConnectionPool.from_url(REDIS_URL, decode_responses=True)
-        return redis.Redis(connection_pool=cls._pool)
+        if cls._client is None:
+            cls._client = RequestRedis.at(REDIS_URL)
+        return cls._client
 
     def __init__(self, conversation_id):
         self.conversation_id = str(conversation_id)
