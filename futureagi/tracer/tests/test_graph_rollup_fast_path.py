@@ -184,8 +184,10 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
     )
 
     exact_read.assert_not_called()
-    # The look for hours that hold deleted spans, then the one rollup query.
-    look, call = analytics.execute_ch_query.call_args_list
+    # The look for hours that hold deleted spans, the one rollup query, and the
+    # traces that began, which the hourly states cannot count.
+    look, call, traces = analytics.execute_ch_query.call_args_list
+    assert "uniqExact(trace_id) AS traffic_count" in traces.args[0]
     assert "is_deleted = 1" in look.args[0]
     assert (
         0
@@ -224,7 +226,7 @@ def test_trace_primary_date_only_uses_one_interactive_rollup_query(
     assert response["query_sampled"] is False
     assert response["query_exact"] is False
     assert response["query_provenance"] == "materialized_rollup"
-    assert response["query_count"] == 2
+    assert response["query_count"] == 3
 
 
 _ROLLUP_COLUMNS = sorted(graph_dispatch._TRACE_ROLLUP_RESULT_COLUMNS)

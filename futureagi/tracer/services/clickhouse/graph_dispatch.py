@@ -113,7 +113,9 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # Sessions cost and token snapshots that summed root spans only; those charts
 # now sum the billable usage of every live member span.
 # 6: retires snapshots where Month on windows over 90 days was bucketed weekly.
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 6
+# 7: retires snapshots whose averages were 0 where nothing ran, whose bars
+# counted spans as traces, and that ended with a bucket after the window.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -681,11 +683,14 @@ def _remaining_timeout_ms(
     return min(cap_ms, remaining_ms)
 
 
-def _result_metric_value(point: dict[str, Any], fields: tuple[str, ...]) -> float | int:
+def _result_metric_value(
+    point: dict[str, Any], fields: tuple[str, ...]
+) -> float | int | None:
+    """``None`` where the point says itself that it has no value."""
     for field in fields:
         if point.get(field) is not None:
             return point[field]
-    return 0
+    return None if any(field in point for field in fields) else 0
 
 
 _SYSTEM_METRIC_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -1819,6 +1824,94 @@ def _rollup_with_hours_replayed(
         return None
 
 
+def _root_traffic_query(
+    *, project_id: str, interval: str, start_date: datetime, end_date: datetime
+) -> tuple[str, dict[str, Any]]:
+    """The traces that began in each bucket of an unfiltered window.
+
+    Hourly states have no parent dimension. With no membership filters, read
+    just the root projection's scalar columns in the output window; do not scan
+    children or materialize money/Maps. The other columns are 0: only the
+    traffic of the answer is used.
+    """
+
+    query = f"""
+            SELECT
+                {BaseQueryBuilder.time_bucket_expr(interval)}(start_time) AS time_bucket,
+                0 AS avg_latency,
+                0 AS total_tokens,
+                0 AS avg_cost,
+                uniqExact(trace_id) AS traffic_count,
+                0 AS prompt_tokens,
+                0 AS completion_tokens,
+                0 AS error_rate
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(start_date)s
+              AND start_time < %(end_date)s
+            WHERE is_deleted = 0
+              AND (parent_span_id IS NULL OR parent_span_id = '')
+            GROUP BY time_bucket
+            ORDER BY time_bucket
+            """
+    return query, {
+        "project_id": project_id,
+        "start_date": start_date,
+        "end_date": end_date,
+    }
+
+
+def _trace_traffic_beside_rollup(
+    *, analytics: Any, builder: TimeSeriesQueryBuilder, started: float, wall_ms: int
+) -> list[dict[str, Any]]:
+    """The bars of a trace graph whose line comes from the hourly states.
+
+    Those count spans, so the traces are read beside them, in what is left of
+    the request. Where that fails the bars have no value; the line stands.
+    """
+
+    assert builder.start_date is not None and builder.end_date is not None
+    query, params = _root_traffic_query(
+        project_id=str(builder.project_id),
+        interval=builder.interval,
+        start_date=builder.start_date,
+        end_date=builder.end_date,
+    )
+    rows: list[Any] = []
+    fill: int | None = 0
+    try:
+        timeout_ms = _remaining_timeout_ms(started, wall_ms, wall_deadline_ms=wall_ms)
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=timeout_ms,
+            settings=GRAPH_READ_SETTINGS,
+            server_execution_cap_ms=timeout_ms,
+        )
+        rows = list(result.data or [])
+        _require_rollup_result_shape(
+            rows,
+            list(result.columns or []),
+            expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
+        )
+    except (*_GRAPH_SEED_PROBE_ERRORS, BoundedGraphReadError) as exc:
+        logger.warning("graph_trace_count_unavailable", error_type=type(exc).__name__)
+        rows, fill = [], None
+    return builder.format_time_series(
+        rows=[
+            (row["time_bucket"], row["traffic_count"])
+            if isinstance(row, dict)
+            else (row[0], row[4])
+            for row in rows
+        ],
+        columns=["time_bucket", "traffic"],
+        interval=builder.interval,
+        start_date=builder.start_date,
+        end_date=builder.end_date,
+        fill=fill,
+    )
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: Any,
@@ -1903,10 +1996,16 @@ def _fetch_rollup_system_metric_graph(
             columns,
             expected_columns=_TRACE_ROLLUP_RESULT_COLUMNS,
         )
-    response = format_system_metric_graph(
-        builder.format_result(rows, columns),
-        metric_id,
-    )
+    metrics = builder.format_result(rows, columns, gaps=True)
+    if observe_type == "trace" and query_count:
+        metrics["traffic"] = _trace_traffic_beside_rollup(
+            analytics=analytics,
+            builder=builder,
+            started=started,
+            wall_ms=interactive_deadline_ms,
+        )
+        query_count += 1
+    response = format_system_metric_graph(metrics, metric_id)
     response.update(
         _complete_metadata(
             started=started,
@@ -2023,34 +2122,12 @@ def _fetch_direct_raw_system_metric_graph(
         query_count = 0
     else:
         if root_traffic_only:
-            # Hourly states have no parent dimension. With no membership
-            # filters, read just the root projection's scalar columns in the
-            # output window; do not scan children or materialize money/Maps.
-            # Other metric columns are unused by this Traffic-only response.
-            query = f"""
-            SELECT
-                {BaseQueryBuilder.time_bucket_expr(interval)}(start_time) AS time_bucket,
-                0 AS avg_latency,
-                0 AS total_tokens,
-                0 AS avg_cost,
-                uniqExact(trace_id) AS traffic_count,
-                0 AS prompt_tokens,
-                0 AS completion_tokens,
-                0 AS error_rate
-            FROM spans
-            PREWHERE project_id = toUUID(%(project_id)s)
-              AND start_time >= %(start_date)s
-              AND start_time < %(end_date)s
-            WHERE is_deleted = 0
-              AND (parent_span_id IS NULL OR parent_span_id = '')
-            GROUP BY time_bucket
-            ORDER BY time_bucket
-            """
-            params = {
-                "project_id": project_id,
-                "start_date": start_date,
-                "end_date": end_date,
-            }
+            query, params = _root_traffic_query(
+                project_id=project_id,
+                interval=interval,
+                start_date=start_date,
+                end_date=end_date,
+            )
         else:
             query, params = builder.build()
         elapsed_ms = int((monotonic() - started) * 1000)
@@ -2092,7 +2169,7 @@ def _fetch_direct_raw_system_metric_graph(
         )
         query_count = seed_probe_count + 1
     response = format_system_metric_graph(
-        builder.format_result(rows, columns),
+        builder.format_result(rows, columns, gaps=True),
         metric_id,
     )
     response.update(

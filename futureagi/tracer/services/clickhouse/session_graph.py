@@ -251,7 +251,7 @@ def _fetch_rollup_system_metric_graph(
         )
         query_count = 1
     response = format_system_metric_graph(
-        builder.format_result(rows, columns),
+        builder.format_result(rows, columns, gaps=True),
         metric_id,
     )
     response.update(
@@ -605,11 +605,12 @@ def _aggregate_session_candidates(
         }:
             value = sum(values)
         else:
-            value = sum(values) / max(len(values), 1)
+            # The average of no session is no value.
+            value = sum(values) / len(values) if values else None
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                "value": round(value, 9),
+                "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic.get(timestamp, 0),
             }
         )

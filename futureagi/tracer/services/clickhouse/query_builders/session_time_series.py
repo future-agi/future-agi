@@ -217,20 +217,24 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
         self,
         rows: list[tuple],
         columns: list[str],
+        *,
+        gaps: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
         """Post-process ClickHouse rows into the standard response dict.
 
         Returns the same keys as TimeSeriesQueryBuilder (latency, tokens,
-        cost, traffic, error_rate, etc.) plus session-specific keys.
+        cost, traffic, error_rate, etc.) plus session-specific keys. With
+        ``gaps`` an average has no value where a bucket holds no session.
         """
         assert self.start_date is not None and self.end_date is not None
+        of_nothing = None if gaps else 0
 
         def _get(r, key, idx, default=0):
             if isinstance(r, dict):
                 return r.get(key, default)
             return r[idx] if len(r) > idx else default
 
-        def _build(key_or_idx, val_keys=None):
+        def _build(key_or_idx, val_keys=None, fill=0):
             """Helper to build a time-series for a given column."""
             if val_keys is None:
                 val_keys = ["value"]
@@ -245,21 +249,22 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
                 start_date=self.start_date,
                 end_date=self.end_date,
                 value_keys=val_keys,
+                fill=fill,
             )
 
         # Standard trace-compatible metrics
-        latency_data = _build("avg_latency", ["value", "latency"])
+        latency_data = _build("avg_latency", ["value", "latency"], of_nothing)
         tokens_data = _build("total_tokens", ["value", "tokens"])
-        cost_data = _build("avg_cost", ["value", "cost"])
+        cost_data = _build("avg_cost", ["value", "cost"], of_nothing)
         traffic_data = _build("traffic_count", ["traffic"])
         prompt_tokens_data = _build("prompt_tokens", ["value"])
         completion_tokens_data = _build("completion_tokens", ["value"])
-        error_rate_data = _build("error_rate", ["value"])
+        error_rate_data = _build("error_rate", ["value"], of_nothing)
 
         # Session-specific metrics
         session_count_data = _build("session_count", ["value"])
-        avg_duration_data = _build("avg_duration", ["value"])
-        avg_traces_data = _build("avg_traces_per_session", ["value"])
+        avg_duration_data = _build("avg_duration", ["value"], of_nothing)
+        avg_traces_data = _build("avg_traces_per_session", ["value"], of_nothing)
         total_cost_sum_data = _build("total_cost_sum", ["value"])
 
         return {
