@@ -1787,7 +1787,9 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
         assert label.deleted is True
         assert score.deleted is False
 
-        archived_resp = auth_client.get("/model-hub/annotations-labels/?archived=true")
+        archived_resp = auth_client.get(
+            "/model-hub/annotations-labels/?archived=true&include_usage_count=true"
+        )
         assert archived_resp.status_code == status.HTTP_200_OK
         archived_result = get_result(archived_resp)
         items = (
@@ -1863,9 +1865,11 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
     ):
         """Archiving in workspace A then restoring as an owner with no
         workspace bound still returns the preserved score."""
-        from conftest import WorkspaceAwareAPIClient
+        from rest_framework.test import APIClient
+
         from model_hub.models.annotation_queues import QueueItemSourceType
         from model_hub.models.score import Score
+        from model_hub.views.develop_annotations import AnnotationsLabelsViewSet
         from tfc.middleware.workspace_context import workspace_context
 
         label = AnnotationsLabels.objects.create(
@@ -1889,17 +1893,26 @@ class TestObservationSpanDeleteAnnotationLabelAPI:
         )
         assert del_resp.status_code == status.HTTP_200_OK
 
-        owner_client = WorkspaceAwareAPIClient()
+        owner_client = APIClient()
         owner_client.force_authenticate(user=user)
-        try:
-            with workspace_context(None, organization=organization, user=user):
-                restore_resp = owner_client.post(
-                    f"/model-hub/annotations-labels/{label.id}/restore/",
-                    {},
-                    format="json",
-                )
-        finally:
-            owner_client.stop_workspace_injection()
+        original_initial = AnnotationsLabelsViewSet.initial
+
+        def bind_org_without_workspace(view_self, request, *args, **kwargs):
+            request.organization = organization
+            request.workspace = None
+            return original_initial(view_self, request, *args, **kwargs)
+
+        with (
+            patch.object(
+                AnnotationsLabelsViewSet, "initial", bind_org_without_workspace
+            ),
+            workspace_context(None, organization=organization, user=user),
+        ):
+            restore_resp = owner_client.post(
+                f"/model-hub/annotations-labels/{label.id}/restore/",
+                {},
+                format="json",
+            )
 
         assert restore_resp.status_code == status.HTTP_200_OK
         scores_resp = auth_client.get(
