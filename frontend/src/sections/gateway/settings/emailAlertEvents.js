@@ -1,5 +1,6 @@
 export const EVENT_OPTIONS = [
   { value: "budget.exceeded", label: "Budget exceeded" },
+  { value: "budget.warning", label: "Budget warning" },
   { value: "error.occurred", label: "Error occurred" },
   { value: "error.rate_spike", label: "Error rate spike" },
   { value: "guardrail.triggered", label: "Guardrail triggered" },
