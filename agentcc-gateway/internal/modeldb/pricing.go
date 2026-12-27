@@ -80,6 +80,11 @@ func (p PricingInfo) forPrompt(tokens int) PricingInfo {
 		}
 		if t.Write != nil {
 			p.writeRate = t.Write
+			// The one-hour price of a shorter prompt is not this step's. Where the step
+			// states none, such a write costs no less than its five-minute one.
+			if p.hourWriteRate != nil && *p.hourWriteRate < *t.Write {
+				p.hourWriteRate = nil
+			}
 		}
 		if t.HourWrite != nil {
 			p.hourWriteRate = t.HourWrite

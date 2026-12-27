@@ -109,6 +109,7 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 	if cfg == nil || cfg.MCP == nil || !cfg.MCP.Enabled {
 		return specs, errs
 	}
+	changed := cfg.MCPServersOfChangedApps(cat)
 	for id, raw := range cfg.MCP.Servers {
 		if raw == nil {
 			continue
@@ -117,11 +118,10 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 		if !s.Enabled || (!catalogEnabled && s.CatalogRef != "") {
 			continue
 		}
-		if !savedRefInCatalog(s, cat) {
+		if why := changed[id]; why != "" {
 			// Not a load error: one would hold the org's whole pool at its
 			// last known good. The server is simply not served.
-			slog.Info("mcp server not served: its catalog record is not in this gateway's catalog",
-				"server", id, "catalog_ref", s.CatalogRef)
+			slog.Info("mcp server not served", "server", id, "catalog_ref", s.CatalogRef, "reason", why)
 			continue
 		}
 		sp, err := orgSpec(id, s, cat)
@@ -132,26 +132,6 @@ func orgSpecsForRelease(cfg *tenant.OrgConfig, cat credtemplate.Catalog, catalog
 		specs[id] = sp
 	}
 	return specs, errs
-}
-
-// savedRefInCatalog reports whether a server's catalog record is served here.
-// It is false for a server saved from a record that this gateway's loaded
-// catalog does not hold, when AGENTCC_ALLOW_TEST_CONNECTORS is not 1. The
-// loaded catalog holds a test-only app (lifecycle status test) only with that
-// flag, so a server saved from a staging mock app while the flag was on is not
-// live once it is off: nothing is built for it and no call reaches its
-// upstream. A server added by URL, one with no catalog loaded (cat nil) and
-// every server with the flag at 1 are unaffected.
-func savedRefInCatalog(s tenant.MCPServerSettings, cat credtemplate.Catalog) bool {
-	if s.CatalogRef == "" || cat == nil || config.AllowTestConnectors() {
-		return true
-	}
-	ref, err := credtemplate.ParseRef(s.CatalogRef)
-	if err != nil {
-		return true // an unreadable ref is refused where the credential is placed
-	}
-	_, _, ok := cat.CredentialParts(ref.App, ref.Provider)
-	return ok
 }
 
 // orgSpec validates one org server: an operator-only stdio upstream, a
