@@ -300,6 +300,53 @@ class ImageInitTests(unittest.TestCase):
             "9dd4e461268c8034f5c8564e155c67a6hi\n",
         )
 
+    def test_javascript_can_write_to_this_at_the_top(self):
+        """As a file of node can: `this` is its exports. Libraries that are pasted in do."""
+        for code, reason in (
+            ("this.twice = (n) => n * 2;\nconst own = this;", "own.twice(2)"),
+            ("(function (root) { root.twice = (n) => n * 2; })(this);\nconst own = this;", "own.twice(2)"),
+            ("(function () { this.four = 4; }).call(this);\nconst own = module.exports;", "own.four"),
+        ):
+            with self.subTest(code=code):
+                answer = self.run_code(
+                    "javascript",
+                    code + "\nfunction evaluate() { return {score: 1, reason: String(" + reason + ")}; }",
+                )
+                self.assertEqual(answer["reason"], "4")
+                self.doCleanups()
+
+    def test_a_file_of_the_executor_put_over_the_images_own_is_used(self):
+        """A repair may be a mounted file or a COPY on top of the image. Python must not
+        go on with what the image has compiled."""
+        with tempfile.TemporaryDirectory() as folder:
+            os.chmod(folder, 0o755)
+            mine = Path(folder) / "mine.py"
+            mine.write_text("print('mine')\n")
+            mine.chmod(0o644)
+            for module in ("server", "egress_runtime"):
+                ran = subprocess.run(
+                    ["docker", "run", "--rm", "--entrypoint", "python",
+                     "-v", f"{mine}:/sandbox/{module}.py:ro",
+                     os.environ["CODE_EXECUTOR_TEST_IMAGE"], "-c",
+                     f"import sys; sys.path.insert(0, '/sandbox'); import {module}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(ran.stdout, "mine\n", ran.stderr)
+
+    def test_a_run_does_not_see_the_file_that_kubernetes_puts_into_dev(self):
+        with tempfile.NamedTemporaryFile() as there:
+            os.chmod(there.name, 0o666)
+            options = (*self.OPTIONS, "-v", f"{there.name}:/dev/termination-log")
+            code = (
+                "def evaluate():\n"
+                "    with open('/dev/termination-log', 'w') as f: f.write('x')\n"
+                "    return {'score': 1, 'reason': repr(open('/dev/termination-log').read())}\n"
+            )
+            self.assertEqual(self.run_code("python", code, options=options)["reason"], "''")
+            self.assertEqual(Path(there.name).read_text(), "")
+
     def test_a_python_run_can_use_asyncio(self):
         code = (
             "import asyncio\n"

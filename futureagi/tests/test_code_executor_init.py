@@ -528,6 +528,21 @@ class JailCommandTests(unittest.TestCase):
         )
         self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[9:])
 
+    def test_a_run_does_not_see_the_file_that_kubernetes_puts_into_dev(self):
+        with tempfile.NamedTemporaryFile() as there:
+
+            def with_the_file(server):
+                server.TERMINATION_LOG = there.name
+                return server._execute_python_nsjail(
+                    "def evaluate():\n    return 1", {}, 5
+                )
+
+            flags, _ = self.jail_flags(with_the_file)
+            self.assertEqual(
+                self.pairs(flags)[:2],
+                [("-R", "/"), ("-R", f"/dev/null:{there.name}")],
+            )
+
     def test_the_javascript_jail_gives_node_the_address_space_it_needs_to_start(self):
         """node 22 maps about 730 MB of address space before it runs anything and
         aborts under the 512 MB limit ("Failed to reserve virtual memory for CodeRange",

@@ -177,8 +177,14 @@ OLD_FILES = (
 )
 
 
+# server.py writes it once a run has worked. A container that is started again finds out anew.
+A_RUN_HAS_WORKED = "/tmp/fa-code-executor.a-run-has-worked"
+
+
 def initialize():
     require_sandbox()
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(A_RUN_HAS_WORKED)
     status = process_status()
     if (
         os.getuid() != EVAL_UID

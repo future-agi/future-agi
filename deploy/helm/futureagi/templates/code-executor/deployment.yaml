@@ -58,12 +58,14 @@ spec:
             {{- with $e.extraEnv }}
             {{- include "futureagi.envMap" . | nindent 12 }}
             {{- end }}
+          # /readyz runs one short evaluation first: a pod on a node where none can
+          # start takes no traffic, and a rolling update keeps the one that works.
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /health

@@ -611,6 +611,9 @@ def _nsjail_command(
     ] + command
 
 
+TERMINATION_LOG = "/dev/termination-log"
+
+
 def _jail_mounts(script_path: str, jail_script: str) -> list:
     """nsjail flags for one run's file system. The root is the container's, read only.
     The run gets its own empty /tmp and /dev/shm, a scripts directory that holds only
@@ -629,6 +632,9 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
         for folder in ("/sys/fs/cgroup", "/sys/firmware"):
             if os.path.isdir(folder):
                 covers += ["-m", f"none:{folder}:tmpfs:size=4096,mode=0555"]
+    elif os.path.exists(TERMINATION_LOG):
+        # Kubernetes puts this file into the container, for its server.
+        covers = ["-R", f"/dev/null:{TERMINATION_LOG}"]
     return [
         "-R",
         "/",
@@ -1299,7 +1305,7 @@ def _build_js_script(code: str, input_data: dict, status_fd: int | None = None) 
     const _MARKER = Symbol('eval_outcome');
     let _outcome;
     try {{
-        _outcome = _runner(inputData, _MARKER, require, module, exports, __filename, __dirname);
+        _outcome = _runner.call(module.exports, inputData, _MARKER, require, module, exports, __filename, __dirname);
     }} catch (e) {{
         _reportStatus("script_error");
         _write(_stringify({{status: "error", data: "Runtime error: " + (e && e.message ? e.message : String(e))}}) + "\\n");
@@ -1545,23 +1551,29 @@ class HealthResource:
         }
 
 
-# Whether this process has seen a run work.
-_a_run_has_worked = False
+# There once a run has worked in this container. In the server's own /tmp, which no run
+# sees; executor_init.py removes it at each start.
+A_RUN_HAS_WORKED = "/tmp/fa-code-executor.a-run-has-worked"
 
 
 def _sandbox_works() -> bool:
-    """Whether a run can start on this host, found out by one. Asked again until it
-    has worked once."""
-    global _a_run_has_worked
-    if not _a_run_has_worked and NSJAIL_AVAILABLE:
-        result = _execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
-        _a_run_has_worked = result.get("status") == "success"
-        if not _a_run_has_worked:
-            logging.getLogger("gunicorn.error").error(
-                "sandbox_unavailable: not ready, because no evaluation can run here: %s",
-                result.get("data"),
-            )
-    return _a_run_has_worked
+    """Whether a run can start on this host, found out by one. Asked again until it has
+    worked once, and then no more: a server process that takes the place of another one
+    under full load must not make the container look unready."""
+    if os.path.exists(A_RUN_HAS_WORKED):
+        return True
+    if not NSJAIL_AVAILABLE:
+        return False
+    result = _execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
+    if result.get("status") != "success":
+        logging.getLogger("gunicorn.error").error(
+            "sandbox_unavailable: not ready, because no evaluation can run here: %s",
+            result.get("data"),
+        )
+        return False
+    with contextlib.suppress(OSError):
+        open(A_RUN_HAS_WORKED, "w").close()
+    return True
 
 
 class ReadyResource:
@@ -1581,6 +1593,13 @@ class ReadyResource:
         if refusal is not None:
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
             resp.media = refusal
+            return
+        if _MISSING_EXTRA_MODULES:
+            resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")
+            resp.media = {
+                "status": "error",
+                "missing_extra_modules": _MISSING_EXTRA_MODULES,
+            }
             return
         if not _sandbox_works():
             resp.status = getattr(falcon, "HTTP_503", "503 Service Unavailable")

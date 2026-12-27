@@ -26,10 +26,12 @@ What is proven where:
   as fa-code-executor.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -304,9 +306,20 @@ class ReadyWithoutATokenTests(unittest.TestCase):
         self.assertEqual(resp.media["status"], "executor_token_unconfigured")
         self.assertFalse(resp.media["token_configured"])
 
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.mark = os.path.join(folder.name, "a-run-has-worked")
+
     def ready(self, server, *runs):
-        """The answers to one readiness question for each run, and how many ran."""
+        """The answers to three readiness questions in a new container, and how many ran."""
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self.mark)
+        return self.ask(server, *runs)
+
+    def ask(self, server, *runs):
         with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
             mock.patch.object(server, "_prepare_network", return_value=None),
             mock.patch.object(server, "NSJAIL_AVAILABLE", True),
             mock.patch.object(
@@ -332,9 +345,33 @@ class ReadyWithoutATokenTests(unittest.TestCase):
             ([("503", "sandbox_unavailable")] * 3, 3),
         )
 
+    def test_a_server_process_that_takes_the_place_of_another_asks_no_run(self):
+        """Under full load its run would be ended by the time limit, and three misses take
+        the container out of traffic."""
+        self.ready(load_server(), {"status": "success"})
+        self.assertEqual(self.ask(load_server()), ([("200", "ok")] * 3, 0))
+
+    def test_a_new_start_finds_out_anew(self):
+        init = (EXECUTOR / "executor_init.py").read_text(encoding="utf-8")
+        self.assertIn(f'A_RUN_HAS_WORKED = "{load_server().A_RUN_HAS_WORKED}"', init)
+        self.assertIn("os.unlink(A_RUN_HAS_WORKED)", init)
+
+    def test_not_ready_while_a_listed_module_is_missing(self):
+        """As /health says it: the chart asks here."""
+        server = load_server()
+        with (
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "_sandbox_works", return_value=True),
+            mock.patch.object(server, "_MISSING_EXTRA_MODULES", ["yaml"]),
+        ):
+            resp = answer(server.ReadyResource(), "on_get", request())
+        self.assertEqual(resp.status[:3], "503")
+        self.assertEqual(resp.media["missing_extra_modules"], ["yaml"])
+
     def test_the_cause_is_in_the_log_and_not_in_the_answer(self):
         server = load_server()
         with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
             mock.patch.object(server, "_prepare_network", return_value=None),
             mock.patch.object(server, "NSJAIL_AVAILABLE", True),
             mock.patch.object(
@@ -353,6 +390,7 @@ class ReadyWithoutATokenTests(unittest.TestCase):
     def test_never_ready_without_a_sandbox(self):
         server = load_server()
         with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
             mock.patch.object(server, "_prepare_network", return_value=None),
             mock.patch.object(server, "NSJAIL_AVAILABLE", False),
         ):
