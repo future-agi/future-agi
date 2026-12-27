@@ -1,42 +1,45 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { createTheme, ThemeProvider } from "@mui/material/styles";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { palette } from "src/theme/palette";
-import { typography } from "src/theme/typography";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
-import ConversationReader from "src/sections/topics/conversation/ConversationReader";
-import { long } from "../../reading/__tests__/conversations";
+import { readingOver } from "../../reading/readingModel";
+import { long, talkOf } from "../../reading/__tests__/conversations";
+import { stillAt } from "../useReaderPlace";
+import { Talk, Themed } from "./Talk";
 
 // The words in a page that has heights: jsdom gives none, so here a turn is
-// 300 px high, every other row of the words 30, and the drawer 800.
+// 300 px high, every other row of the words 30, and the screen 800.
 
 // It scrolls in real time, and draws a good deal while it does.
 vi.setConfig({ testTimeout: 90000 });
 
 const HEIGHT = 800;
 let height = HEIGHT;
+const STILL = stillAt(HEIGHT);
+const column = () => document.querySelector(".col");
 const talk = () => document.querySelector(".talk");
 const turn = (n) => document.querySelector(`#turn-${n}`);
 const turns = () => [...document.querySelectorAll(".turn")];
 const heightOf = (el) => (el.classList.contains("turn") ? 300 : 30);
 const sum = (rows) => rows.reduce((all, el) => all + heightOf(el), 0);
-// What scrolls: the words beside the claim, or all of it in one column.
-let width = 960;
-const isTalk = (el) => Boolean(el.matches?.(width < 900 ? ".sheet" : ".talk"));
+const isTalk = (el) => Boolean(el.matches?.(".talk"));
 let scrolled = 0;
 
 function rectOf(el) {
-  const column = el.closest?.(".col");
-  if (!column || el === column) return { top: 0, bottom: height };
-  const rows = [...column.children];
+  const col = el.closest?.(".col");
+  if (!col || el === col) return { top: 0, bottom: height };
+  const rows = [...col.children];
   const at = rows.findIndex((row) => row.contains(el));
   const top = sum(rows.slice(0, at)) - scrolled;
   return { top, bottom: top + heightOf(rows[at]) };
 }
+const all = () =>
+  Math.max(
+    sum([...column().children]),
+    parseFloat(column().style.minHeight) || 0,
+  );
 
 const before = new Map();
 const define = (name, how) => {
@@ -50,13 +53,6 @@ const define = (name, how) => {
 beforeEach(() => {
   scrolled = 0;
   height = HEIGHT;
-  width = 960;
-  const all = () => sum([...document.querySelector(".col").children]);
-  define("clientWidth", {
-    get() {
-      return this.matches?.(".reader") ? width : 0;
-    },
-  });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
     function rect() {
       return { left: 0, right: 0, width: 0, height: 0, ...rectOf(this) };
@@ -119,32 +115,56 @@ const runsInSight = () =>
     (el) => rectOf(el).bottom > 0 && rectOf(el).top < HEIGHT,
   ).length;
 
-const ui = (id, data) => (
-  <MemoryRouter>
-    <ThemeProvider
-      theme={createTheme({ palette: palette("light"), typography })}
-    >
-      <ConversationReader
-        id={id}
-        status="ready"
-        data={data}
-        opened={new Set()}
-        actions={[]}
-        more={[]}
-        onOpen={() => {}}
-        onOpened={() => {}}
-        onClose={() => {}}
-        onRetry={() => {}}
+// A conversation of `n` turns that broke in turn `home`, opened there.
+const open = async (n, home, kept = {}) => {
+  const { exchanges, reading } = talkOf(long(n, home));
+  const over = readingOver(exchanges, reading);
+  const move = {};
+  const page = render(
+    <Themed>
+      <Talk
+        exchanges={exchanges}
+        over={over}
+        home={home}
+        kept={kept}
+        at={move}
       />
-    </ThemeProvider>
-  </MemoryRouter>
-);
-const button = (name) => screen.getByRole("button", { name });
-const press = (name) => fireEvent.click(button(name), { detail: 1 });
+    </Themed>,
+  );
+  await act(async () => {});
+  return { move, page };
+};
 
-describe("a drawer that changes its size", () => {
-  // Gives the drawer another size: `resize(height, width)`.
-  const drawer = () => {
+describe("where the words that broke stand", () => {
+  it("is the same height in every conversation", async () => {
+    for (const [n, home] of [
+      [12, 5],
+      [500, 253],
+    ]) {
+      const { page } = await open(n, home);
+      expect(rectOf(turn(home)).top).toBe(STILL);
+      // Turns that come in above leave it there.
+      await rest();
+      expect(rectOf(turn(home)).top).toBe(STILL);
+      page.unmount();
+    }
+  });
+
+  it("is that height for the last turn too, with room left under it", async () => {
+    await open(12, 12);
+    expect(rectOf(turn(12)).top).toBe(STILL);
+    await rest();
+    expect(turn(8)).not.toBeNull();
+    expect(rectOf(turn(12)).top).toBe(STILL);
+  });
+
+  it("is the beginning for one that broke at once, with nothing above it", async () => {
+    await open(12, 1);
+    expect(scrolled).toBe(0);
+    expect(column().style.paddingTop).toBe("");
+  });
+
+  it("follows the screen's size until somebody scrolls", async () => {
     const seen = [];
     vi.stubGlobal(
       "ResizeObserver",
@@ -160,89 +180,49 @@ describe("a drawer that changes its size", () => {
         disconnect() {}
       },
     );
-    return async (to, wide = 960) => {
+    const resize = async (to) => {
       height = to;
-      width = wide;
-      const contentRect = { width, height };
+      const contentRect = { width: 960, height };
       act(() =>
         seen
-          .filter(([el]) => el.matches(".reader") && el.isConnected)
+          .filter(([el]) => el.matches(".reader"))
           .forEach(([, tell]) => tell([{ contentRect }])),
       );
       await rest(50);
     };
-  };
-
-  it("stays at the turn being read when two columns become one, and back", async () => {
-    const resize = drawer();
-    render(ui("a", long(12, 2)));
+    await open(12, 6);
     await resize(HEIGHT);
-    fireEvent.click(button(/^Turn 8:/), { detail: 1 });
-    await rest(50);
-    expect(rectOf(turn(8)).top).toBe(14);
-    // A third of it has gone by.
-    await scrollBy(114);
-    scrolled = 0;
-    await resize(HEIGHT, 600);
-    const now = () => document.querySelector("[aria-current]").dataset.go;
-    expect(now()).toBe("8");
-    // Under the bars of one column, less that third.
-    expect(rectOf(turn(8)).top).toBe(100 - 114);
-    scrolled = 0;
-    await resize(HEIGHT);
-    expect(now()).toBe("8");
-    expect(rectOf(turn(8)).top).toBe(14 - 114);
-  });
-
-  it("opens anew in the other layout while nobody has read on", async () => {
-    const resize = drawer();
-    render(ui("a", long(12, 4)));
-    await resize(HEIGHT);
-    await resize(HEIGHT, 600);
-    expect(scrolled).toBe(0);
-    await resize(HEIGHT);
-    expect(rectOf(turn(4)).top).toBe(216 - 48);
-  });
-
-  it("puts the break in its place again, until somebody scrolls", async () => {
-    const resize = drawer();
-    render(ui("a", long(6, 3)));
-    await resize(HEIGHT);
-    // A quarter of the way down, below the bar of 48 px.
-    expect(rectOf(turn(3)).top).toBe(216 - 48);
-    await resize(700);
-    expect(rectOf(turn(3)).top).toBe(189 - 48);
+    expect(rectOf(turn(6)).top).toBe(STILL);
+    await resize(740);
+    expect(stillAt(740)).not.toBe(STILL);
+    expect(rectOf(turn(6)).top).toBe(stillAt(740));
     await scrollBy(200);
     await resize(HEIGHT);
-    expect(rectOf(turn(3)).top).toBe(189 - 48 - 200);
+    expect(rectOf(turn(6)).top).toBe(stillAt(740) - 200);
   });
 });
 
-describe("every reply of five hundred turns", () => {
-  it("opens around the turn being read, which stands still", async () => {
-    render(ui("a", long(500, 253)));
-    const { top } = rectOf(turn(253));
-    press("Show replies");
+describe("five hundred turns", () => {
+  it("open around the turn being read, which stands still", async () => {
+    const { move } = await open(500, 253);
+    act(() => move.toggleAll());
     expect(turn(253).querySelector(".reply.open")).not.toBeNull();
     expect(turn(254).querySelector(".reply.open")).not.toBeNull();
     expect(turns().length).toBeLessThan(30);
-    expect(rectOf(turn(253)).top).toBe(top);
-    expect(button("Fold replies")).toBeVisible();
+    expect(rectOf(turn(253)).top).toBe(STILL);
     // The next ones are there before one gets to them, on both sides.
     await rest();
     expect(turn(249)).not.toBeNull();
     expect(turn(258)).not.toBeNull();
-    expect(rectOf(turn(253)).top).toBe(top);
+    expect(rectOf(turn(253)).top).toBe(STILL);
     expect(runsInSight()).toBe(0);
-    press("Fold replies");
+    act(() => move.toggleAll());
     expect(document.querySelectorAll(".reply.open")).toHaveLength(1);
-    expect(rectOf(turn(253)).top).toBe(top);
-    expect(button(/turns between/)).toHaveTextContent("Show 20");
+    expect(rectOf(turn(253)).top).toBe(STILL);
   });
 
-  it("brings turns in as one scrolls, moves none in sight and lets far ones go", async () => {
-    render(ui("a", long(500, 253)));
-    press("Show replies");
+  it("come in as one scrolls, move none in sight, and far ones go", async () => {
+    await open(500, 253);
     await rest();
     const go = async (by, times) => {
       for (let k = 0; k < times; k += 1) {
@@ -250,7 +230,6 @@ describe("every reply of five hundred turns", () => {
         const { top } = rectOf(middle);
         await scrollBy(by);
         expect(rectOf(middle).top).toBe(top - by);
-        expect(middle.querySelector(".reply.open")).not.toBeNull();
         expect(runsInSight()).toBe(0);
         expect(turns().length).toBeLessThan(45);
       }
@@ -258,58 +237,63 @@ describe("every reply of five hundred turns", () => {
     await go(750, 8);
     expect(Number(at(60).dataset.x)).toBeGreaterThan(270);
     expect(turn(258)).toBeNull();
-    // The turn that broke stays, and with it the button for all replies.
+    // The turn it opened on stays.
     expect(turn(253)).not.toBeNull();
     await go(-750, 12);
     expect(Number(at(60).dataset.x)).toBeLessThan(245);
     expect(turn(270)).toBeNull();
-    expect(button("Fold replies")).toBeVisible();
   });
 
-  it("goes to either end in one step, though the way there is not drawn", async () => {
-    render(ui("a", long(500, 253)));
-    press("Show replies");
+  it("have their ends one step away, though the way there is not drawn", async () => {
+    const { move } = await open(500, 253);
     await rest();
-    // `false`: the key was taken.
-    expect(fireEvent.keyDown(talk(), { key: "End" })).toBe(false);
+    // Fewer turns end where the browser goes by itself.
+    act(() => expect(move.toEnd(1)).toBe(true));
     fireEvent.scroll(talk());
     await rest();
     expect(rectOf(turn(500)).bottom).toBeLessThanOrEqual(HEIGHT);
     expect(turn(495)).not.toBeNull();
     expect(runsInSight()).toBe(0);
-    const up = { key: "ArrowUp", metaKey: true };
-    expect(fireEvent.keyDown(talk(), up)).toBe(false);
+    act(() => expect(move.toEnd(-1)).toBe(true));
     fireEvent.scroll(talk());
     await rest();
     expect(rectOf(turn(1)).top).toBe(0);
     expect(turn(6)).not.toBeNull();
-    // Where all is drawn the browser goes there by itself.
-    press("Fold replies");
-    expect(fireEvent.keyDown(talk(), { key: "End" })).toBe(true);
   });
 
-  it("gives whoever stands on the line of the next turns the first of them", async () => {
-    render(ui("a", long(500, 253)));
-    button(/later turns/).focus();
-    fireEvent.click(button("Show replies"));
+  it("give whoever stands on the line of the next turns the first of them", async () => {
+    const { move } = await open(500, 253);
+    document.querySelector(".run[data-to='500'] button").focus();
+    const next = document.activeElement.closest(".run").dataset.from;
+    await act(async () => move.go(Number(next) - 3, undefined, { stay: true }));
+    fireEvent.scroll(talk());
     await rest();
-    expect(document.activeElement).toHaveAttribute("data-x", "257");
+    expect(document.activeElement).toHaveAttribute("data-x", next);
   });
 
-  it("draws fewer of them on coming back, at the same place", async () => {
-    const first = long(500, 253);
-    const { rerender } = render(ui("a", first));
-    for (let k = 0; k < 3; k += 1) press(/later turns/);
-    expect(turns().length).toBeGreaterThan(80);
-    await scrollBy(12000);
-    const was = at(60);
-    const { top } = rectOf(was);
-    rerender(ui("b", long(3, 1)));
+  it("are found at the same place when one comes back", async () => {
+    const kept = {};
+    const { page } = await open(500, 253, kept);
+    await rest();
+    await scrollBy(4000);
+    const was = at(60).dataset.x;
+    const { top } = rectOf(turn(was));
+    page.unmount();
+    scrolled = 0;
+    await open(500, 253, kept);
     await rest(50);
-    expect(turns()).toHaveLength(3);
-    rerender(ui("a", first));
-    await rest(50);
-    expect(turns().length).toBeLessThan(30);
-    expect(rectOf(turn(was.dataset.x)).top).toBe(top);
+    expect(rectOf(turn(was)).top).toBe(top);
+  });
+});
+
+describe("a short conversation", () => {
+  it("never loses a turn from the page, however far one scrolls", async () => {
+    await open(24, 12);
+    await scrollBy(-6000);
+    await rest();
+    expect(turns()).toHaveLength(24);
+    await scrollBy(9000);
+    await rest();
+    expect(turns()).toHaveLength(24);
   });
 });

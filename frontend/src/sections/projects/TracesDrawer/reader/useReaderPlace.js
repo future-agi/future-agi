@@ -1,35 +1,39 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
-import { noOf, placeOf, turnName } from "./conversationModel";
-import { cutMessages, isCutOff } from "./readerCut";
+import { MANY, placeOf, turnName } from "./conversationModel";
 import { tidy } from "./readerText";
+import { WHO } from "./words";
 
-// Where the reader stands in the words: opening on the break, going to a
-// turn or a quote, which turn is being read, and keeping the words still
-// under the eye when something above them unfolds. All of it measures the
-// page and writes to it before it is painted, so nothing is seen to jump.
+// Where one is in the words: opening, going to a turn or to marked words,
+// which turn is being read, and keeping the words still under the eye when
+// something above them changes. All of it measures the page and writes to it
+// before it is painted, so nothing is seen to jump.
 //
-// The break stands still. In two columns "Broke here" always lands at the
-// same height, about a quarter of the way down, and all else is laid around
-// it: with J, J, J the words that broke change in place and the eye does not
-// search. Above it stands the question, more of the reply before it, and
-// earlier turns as far as they fit whole; what is left stays white only where
-// the conversation begins there. In one column the claim comes first and
-// nothing moves.
+// Opened at its beginning a conversation starts at the top. Opened at a turn
+// something is said of, that stands still: in two columns "Broke here" always
+// lands at the same height, about a third of the way down, and all else is
+// laid around it. With J, J, J the words that broke change in place and the
+// eye does not search. Above it stands the question, more of the reply before
+// it, and earlier turns as far as they fit whole. No room is made above the
+// first turn: one that broke there begins at the top like every other.
 
-const BAR = 48;
-const STUCK = 36;
 const LINE = 22;
 const BUBBLE = 16;
-const TOP = 20;
+const FOOT = 48;
 const EARLIER_LINE = 18;
 const EARLIER_TURN = 40;
 const MOST_EARLIER = 12;
 const FAR = 4000;
-// With every reply open a long conversation comes in as one scrolls: so many
-// turns at a time, while they are still this far out of sight, above not
-// before the scroll has come to rest or they are close. Turns far away leave
-// again, for what a page costs to draw grows with everything that is in it.
+// A long conversation comes in as one scrolls: so many turns at a time, while
+// they are still this far out of sight, above not before the scroll has come
+// to rest or they are close. Turns far away leave again, for what a page
+// costs to draw grows with everything that is in it.
 const NEXT_TURNS = 4;
 const AHEAD = 1400;
 const CLOSE = 500;
@@ -37,32 +41,29 @@ const REST = 200;
 const AWAY = 3000;
 const MOST_FAR = 16;
 
-export const isLow = () =>
-  typeof window !== "undefined" &&
-  Boolean(window.matchMedia?.("(max-height: 480px)")?.matches);
-const isCalm = () =>
-  Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-
-/** The height at which "Broke here" stands in a drawer this high. */
-export const stillAt = (height) =>
-  Math.round(Math.max(176, Math.min(264, height * 0.27))) - BAR;
-
-/**
- * Where the break lands: `spot` from the top of the words, given how far down
- * its first quoted words end (`need`). Where they would fall below the lower
- * edge the block moves up until they are there, at most until "Broke here" is
- * the first line. `lines`: how many the reply before the break may have.
- */
-export function placeBreak({ height, room, need }) {
-  const at = stillAt(height);
-  const spot = Math.max(16, Math.min(at, room - BAR - need));
-  return { spot, give: at - spot };
-}
+const matches = (query) =>
+  typeof window !== "undefined" && Boolean(window.matchMedia?.(query)?.matches);
+/** A window this low (400 % zoom) scrolls as one page. */
+export const isLow = () => matches("(max-height: 480px)");
+const isCalm = () => matches("(prefers-reduced-motion: reduce)");
 
 const topOf = (el) => el.getBoundingClientRect().top;
 const bottomOf = (el) => el.getBoundingClientRect().bottom;
 
-/** Lights a quote and its letter at both ends. */
+/** The height at which "Broke here" stands in a screen this high whose words
+ * begin `under` its bars. */
+export const stillAt = (height, under = 0) =>
+  Math.round(Math.max(232, Math.min(294, height * 0.325))) - under;
+
+/**
+ * Where the words that broke land, from the top of the words, given how far
+ * down their first quote ends (`need`): where that would fall below the lower
+ * edge they move up until it is there, at most until they are the first line.
+ */
+export const spotOf = ({ still, room, need }) =>
+  Math.max(BUBBLE, Math.min(still, room - FOOT - need));
+
+/** Lights a quote and its letter wherever they stand. */
 export function light(root, v) {
   root?.querySelectorAll("[data-v]").forEach((el) => {
     el.toggleAttribute("data-lit", v !== null && el.dataset.v === v);
@@ -77,57 +78,62 @@ function flash(el) {
   el.setAttribute("data-flash", "");
 }
 
+// Presses what folds these words away; false where nothing does.
+function unfold(el) {
+  const hidden = el.closest("[hidden]");
+  const block = el.closest("[data-hide]");
+  const button = block
+    ? el
+        .closest("[data-m]")
+        ?.querySelector(`[data-fold="${block.dataset.hide}"]`)
+    : hidden?.previousElementSibling;
+  if (!hidden || !button?.matches("button")) return false;
+  flushSync(() => button.click());
+  return true;
+}
+
 /**
- * `root` is the reader's element, `view` what is open in the conversation and
- * `setView` changes it; `kept` is where this conversation keeps its place
- * while the drawer is open, `startAt` a turn a link opened, `say` tells a
- * screen reader where a jump ended.
+ * `root`: the screen's element. `turns`: those of the model (readConversation)
+ * and `shown` the numbers of those in the page, which `setShown` changes.
+ * `home`: the number of the turn it opened at, null for its beginning.
+ * `over`: what is laid over the words. `openTurn(n)` opens a turn's reply and
+ * shows its marks in full. `all`: the others come in as one scrolls; `stays`:
+ * none of them leaves the page, as while one searches. `ready`: the words are
+ * there. `kept` is where the conversation keeps its place while the screen is
+ * open. `say` tells a screen reader where a jump ended. `onAway(id)` is asked
+ * for the words of a quote whose turn is not loaded, `onTell` to open the
+ * claim over the words in one column.
  */
 export default function useReaderPlace({
   root,
-  model,
   wide,
-  view,
-  setView,
-  told,
-  setTold,
+  turns,
+  shown,
+  setShown,
+  home = null,
+  over = null,
+  openTurn,
+  all = true,
+  stays = false,
+  ready = true,
   kept,
-  startAt,
   say,
+  onAway,
+  onTell,
 }) {
   const [reading, setReading] = useState(
-    () => kept.reading || startAt || model.home || 1,
+    () => kept.reading ?? (home ?? turns[0]?.n ?? 1) - 1,
   );
-  const [, draw] = useState(0);
+  // How many lines the question above the break may have (UserWords).
+  const [rows, setRows] = useState(null);
   const now = useRef(reading);
-  const pending = useRef(
-    startAt
-      ? { kind: "turn", n: startAt, jump: true }
-      : kept.top === undefined && kept.carry,
-  );
-  // The turn a jump went to, and the place it ended at: it stays lit until
-  // one scrolls on. `first`: nobody has scrolled since the opening.
+  // The turn a jump went to, and the place it ended at: it stays lit until one
+  // scrolls on. `first`: nobody has scrolled since the opening.
   const aim = useRef(null);
-  const again = useRef(null);
-  const comesBack = useRef(kept.top !== undefined);
-  const settling = useRef(comesBack.current ? null : { tries: 0 });
   const frame = useRef(0);
-  const from = useRef(null);
-  const filling = useRef(null);
   const filled = useRef(0);
   const scrolledAt = useRef(-Infinity);
-  const soon = () => {
-    if (!view.all) return;
-    cancelAnimationFrame(filled.current);
-    filled.current = requestAnimationFrame(() => filling.current());
-  };
-  useLayoutEffect(
-    () => () => {
-      cancelAnimationFrame(filled.current);
-      cancelAnimationFrame(frame.current);
-    },
-    [],
-  );
+  const given = useRef(0);
 
   const find = (selector) => root.current?.querySelector(selector) ?? null;
   const box = (n) => find(`#turn-${n}`);
@@ -135,57 +141,35 @@ export default function useReaderPlace({
     if (isLow()) return root.current;
     return root.current?.querySelector(wide ? ".talk" : ".sheet") ?? null;
   }, [root, wide]);
-
-  // What has to stand still: "Broke here"; in a conversation without a break
-  // the reply the reading quotes, else the last.
+  const still = () => {
+    const talk = find(".talk");
+    if (!talk) return 0;
+    return stillAt(
+      root.current.clientHeight,
+      topOf(talk) - topOf(root.current),
+    );
+  };
+  // What has to stand still: the line above the reply something is said of,
+  // else that reply.
   const stand = () => {
-    if (!wide || isLow() || model.unread || !model.turns.length) return null;
-    const turn = box(model.home);
+    if (!wide || isLow() || home === null) return null;
+    const turn = box(home);
     return (
       turn?.querySelector(".here") ?? turn?.querySelector(".reply") ?? null
     );
   };
 
-  // How many lines a message of the user may have: half as many before the
-  // break, where it is context. The question of the turn that broke gets
-  // what is left above "Broke here", so that it stays on the screen.
-  const rowsOf = (ask, n) => {
-    if (!wide || n < model.home) return 4;
-    if (n > model.home || isLow() || !model.brokeAt) return 8;
-    const turn = box(n);
-    const here = turn?.querySelector(".here");
-    if (!here || topOf(here) < topOf(ask)) return 8;
-    const besides = topOf(here) - topOf(turn) - ask.offsetHeight;
-    const still = stillAt(root.current.clientHeight);
-    const free = still - BUBBLE - besides - BUBBLE - 24;
-    return Math.max(2, Math.min(8, Math.floor(free / LINE)));
+  const upper = () => {
+    const sc = scroller();
+    return sc ? topOf(sc) : 0;
   };
-
-  // Cuts the long messages of the user. One that would lose less than three
-  // lines stands whole, but above the break, where the room is what it is.
-  const heights = useRef(new WeakMap());
-  const letters = useRef(0);
-  const cutLong = () => {
-    const asks = [...(root.current?.querySelectorAll(".talk .ask") ?? [])];
-    const list = asks.map((ask) => {
-      const n = Number(ask.closest(".turn").dataset.x);
-      const tied = wide && n === model.home && Boolean(model.brokeAt);
-      return {
-        ask,
-        rows: rowsOf(ask, n),
-        slack: tied && !isLow() ? LINE + 4 : 3 * LINE - 4,
-      };
-    });
-    const stamp = `${scroller()?.clientWidth}-${letters.current}`;
-    cutMessages(list, { heights: heights.current, stamp });
-  };
-
+  // The bars that stand over the words in one column.
   const headroom = () => {
     if (isLow()) return 12;
     if (wide) return 14;
-    return BAR + STUCK + (find(".rail")?.offsetHeight ?? 0) + 16;
+    const bars = [...root.current.querySelectorAll(".stuck[data-on], .rail")];
+    return bars.reduce((sum, el) => sum + el.offsetHeight, 0) + 12;
   };
-  const upper = () => topOf(isLow() || !wide ? root.current : scroller());
   // Scrolls until `el` stands under the bars, `below` px further down.
   const bring = (el, { jump = false, below = 0 } = {}) => {
     const sc = scroller();
@@ -196,330 +180,166 @@ export default function useReaderPlace({
         sc.scrollTop + topOf(el) - upper() - headroom() - below,
       ),
     );
-    const near = Math.abs(top - sc.scrollTop) < FAR;
     // Turns that come in on the way would move the place it goes to.
-    const grows = view.all && find(".run");
-    const smooth = !jump && near && !grows && !isCalm();
-    if (sc.scrollTo) sc.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    const grows = all && find(".run");
+    const near = Math.abs(top - sc.scrollTop) < FAR;
+    const behavior = jump || grows || !near || isCalm() ? "auto" : "smooth";
+    if (sc.scrollTo) sc.scrollTo({ top, behavior });
     else sc.scrollTop = top;
     return top;
   };
 
-  const read = (n) => {
-    if (n === now.current) return;
-    now.current = n;
-    setReading(n);
+  const read = (index) => {
+    kept.reading = index;
+    if (index === now.current) return;
+    now.current = index;
+    setReading(index);
   };
 
-  // Which turn is being read: the one at the height where "Broke here"
-  // stands, as far as there is anything above it.
+  // Which turn is being read: the one at the height where "Broke here" stands,
+  // as far as there is anything above it, else a little under the upper edge.
   const look = () => {
     const sc = scroller();
     if (!sc) return;
     kept.top = sc.scrollTop;
-    if (wide) sc.toggleAttribute("data-under", sc.scrollTop > 4);
-    const claim = find(".claim");
-    if (!wide && !isLow() && claim) {
-      const gone = bottomOf(claim) <= topOf(root.current) + BAR + STUCK + 1;
-      find(".stuck")?.toggleAttribute("data-on", gone);
+    if (wide) sc.toggleAttribute("data-under", sc.scrollTop > 2);
+    const claim = find(".claimed");
+    const stuck = find(".stuck");
+    if (!wide && !isLow() && claim && stuck) {
+      const gone = bottomOf(claim) <= upper() + stuck.offsetHeight + 1;
+      stuck.toggleAttribute("data-on", gone);
     }
-    const N = model.turns.length;
-    if (!N || !sc.clientHeight) return;
-    const still = stillAt(root.current.clientHeight);
+    const there = [...root.current.querySelectorAll(".turn")];
+    if (!there.length || !sc.clientHeight) return;
+    const eye = home === null ? 40 : Math.min(sc.scrollTop, still() - 40);
     const line = wide
-      ? topOf(sc) + (isLow() ? 56 : 40 + Math.min(sc.scrollTop, still - 40))
+      ? upper() + (isLow() ? 56 : 40 + eye)
       : bottomOf(find(".rail") ?? sc) + 56;
-    const turns = [...root.current.querySelectorAll(".turn")];
-    let n = Number(turns.find((el) => bottomOf(el) > line)?.dataset.x || N);
     const end = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4;
-    if (end && sc.scrollTop > 60) n = N;
+    let at = there.find((el) => bottomOf(el) > line) ?? there.at(-1);
+    if (end && sc.scrollTop > 60) at = there.at(-1);
+    let index = Number(at.dataset.x) - 1;
     if (aim.current && Math.abs(aim.current.top - sc.scrollTop) < 4) {
-      n = aim.current.n;
+      index = aim.current.index;
     }
-    read(n);
-    // Where the turn being read stands: with it one finds the place again
-    // when fewer turns are drawn, and in the other layout, where a turn is
-    // higher or lower: how much of it has gone by.
-    const turn = turns.find((el) => Number(el.dataset.x) === n);
-    kept.at = turn ? topOf(turn) - topOf(sc) : undefined;
-    const by = turn ? upper() + headroom() - topOf(turn) : 0;
-    kept.part = by > 0 ? by / (bottomOf(turn) - topOf(turn) || 1) : 0;
-    const { first, top } = aim.current ?? {};
-    kept.still = Boolean(first) && Math.abs(top - sc.scrollTop) < 4;
+    read(index);
   };
 
-  // Lays everything around the line at which the break stands. Adding an
-  // earlier turn needs another drawing: then this goes on after it.
+  // ---- Opening ----
+
+  const roomFor = (here, n) => {
+    const turn = box(n);
+    const ask = turn?.querySelector(".ask");
+    if (!ask || topOf(here) < topOf(ask)) return null;
+    const besides = topOf(here) - topOf(turn) - ask.offsetHeight;
+    const free = still() - BUBBLE - besides - BUBBLE;
+    return Math.max(3, Math.min(8, Math.floor(free / LINE)));
+  };
+
+  // Lays everything around the line at which "Broke here" stands.
   const settle = () => {
     const sc = scroller();
     const col = find(".talk > .col");
-    const here = stand();
-    if (!sc) return;
-    if (col) {
-      col.style.paddingTop = "";
-      col.style.minHeight = "";
-      col.style.setProperty("--lead", 1);
-    }
+    if (!sc || !col) return;
+    col.style.paddingTop = "";
+    col.style.minHeight = "";
+    col.style.setProperty("--lead", 1);
     sc.scrollTop = 0;
-    cutLong();
+    given.current = 0;
     let top = 0;
-    let give = 0;
-    if (here && sc.clientHeight) {
-      const y = (edge) => edge - topOf(sc) + sc.scrollTop;
-      const quote = here.parentElement.querySelector(".q:not(.door)");
-      const need = quote ? Math.max(0, bottomOf(quote) - topOf(here)) : 72;
-      const place = placeBreak({
-        height: root.current.clientHeight,
+    if (stand() && sc.clientHeight) {
+      const lines = roomFor(stand(), home);
+      if (lines) {
+        flushSync(() =>
+          setRows(new Map([[home - 1, { rows: lines, slack: 50 }]])),
+        );
+      }
+      const y = (edge) => edge - upper() + sc.scrollTop;
+      const quote = stand().parentElement.querySelector(".q:not(.door)");
+      const spot = spotOf({
+        still: still(),
         room: sc.clientHeight,
-        need,
+        need: quote ? Math.max(0, bottomOf(quote) - topOf(stand())) : 72,
       });
-      give = place.give;
-      const free = () => place.spot - y(topOf(here));
+      given.current = still() - spot;
+      const free = () => spot - y(topOf(stand()));
       if (find(".folded.prior") && free() >= EARLIER_LINE) {
         const more = Math.floor(free() / EARLIER_LINE);
         col.style.setProperty("--lead", Math.min(4, 1 + more));
       }
-      const state = settling.current;
-      const lowest = Math.min(...view.shown);
-      if (state.trying === lowest && free() < 0) {
-        state.trying = null;
-        state.full = true;
-        setView((was) => ({
-          ...was,
-          shown: new Set([...was.shown].filter((n) => n !== lowest)),
-        }));
-        return;
-      }
-      if (
-        !state.full &&
-        lowest > 1 &&
-        state.tries < MOST_EARLIER &&
-        free() >= EARLIER_TURN
-      ) {
-        state.tries += 1;
-        state.trying = lowest - 1;
-        setView((was) => ({
-          ...was,
-          shown: new Set(was.shown).add(lowest - 1),
-        }));
-        return;
+      const first = () => Number(find(".turn")?.dataset.x ?? 1);
+      for (let k = 0; k < MOST_EARLIER; k += 1) {
+        const n = first() - 1;
+        if (free() < EARLIER_TURN || !turns.some((turn) => turn.n === n)) break;
+        flushSync(() => setShown((was) => new Set(was).add(n)));
+        if (free() < 0) {
+          flushSync(() =>
+            setShown((was) => new Set([...was].filter((one) => one !== n))),
+          );
+          break;
+        }
       }
       const left = Math.round(free());
+      const begins = first() === (turns[0]?.n ?? 1);
+      if (left > 0 && !begins) {
+        const padding = parseFloat(getComputedStyle(col).paddingTop) || 0;
+        col.style.paddingTop = `${padding + left}px`;
+      }
       top = Math.max(0, -left);
-      col.style.paddingTop = `${TOP + Math.max(0, left)}px`;
-      col.style.minHeight = `${top + sc.clientHeight}px`;
+      if (begins && top < FOOT) top = 0;
+      if (top) col.style.minHeight = `${top + sc.clientHeight}px`;
       sc.scrollTop = top;
     }
-    settling.current = null;
-    kept.give = give;
-    kept.style = col?.getAttribute("style") ?? "";
-    aim.current = { n: model.home, top, first: true };
+    aim.current = { index: (home ?? turns[0]?.n ?? 1) - 1, top, first: true };
     look();
   };
 
-  // ---- What waits for the next drawing ----
-  const arrive = (el, n, options) => {
-    const still = n === model.home ? stand() : null;
-    aim.current = {
-      n,
-      top: still
-        ? bring(still, {
-            ...options,
-            below: stillAt(root.current.clientHeight) - 16 - (kept.give ?? 0),
-          })
-        : bring(el, options),
-    };
-    read(n);
-    flash(el);
-  };
-  const run = {
-    turn(wait) {
-      const turn = box(wait.n);
-      if (!turn) return true;
-      const reply = turn.querySelector(".here") ?? turn.querySelector(".reply");
-      arrive(wait.at === "reply" && reply ? reply : turn, wait.n, wait);
-      const x = model.turns[wait.n - 1];
-      const goal = wait.focus ? find(wait.focus) : turn;
-      // A line or a turn that takes the focus says its own name: only where
-      // the focus stays is the place said here.
-      if (goal === document.activeElement) say(turnName(model, x));
-      if (goal) goal.focus({ preventScroll: true });
-      else pending.current = { kind: "focus", focus: wait.focus };
-      return true;
-    },
-    quote(wait) {
-      const e = placeOf(model, wait.v);
-      const { index, x: n, role } = e.msg;
-      const el = find(`[data-m="${index}"] .q[data-v="${wait.v}"]`);
-      const win = el?.closest(".ask[data-cut]")?.querySelector(".win");
-      const hidden = win && isCutOff(win, el);
-      const folded = el?.closest("[hidden], .folded");
-      if ((!el || hidden || folded) && !wait.tried) {
-        // Its words are in a part that is folded: that part opens.
-        wait.tried = true;
-        const line = Boolean(folded?.matches(".folded"));
-        setView((was) => ({
-          ...was,
-          open: hidden ? was.open : new Set(was.open).add(n),
-          whole:
-            hidden || (folded && !line)
-              ? new Set(was.whole).add(index)
-              : was.whole,
-        }));
-        return false;
-      }
-      if (!el) return run.turn({ n });
+  // The newest of both, for what runs later.
+  const settling = useRef(settle);
+  settling.current = settle;
+  const looking = useRef(look);
+  looking.current = look;
+  const opened = useRef(false);
+  useLayoutEffect(() => {
+    if (!ready || opened.current) return;
+    opened.current = true;
+    const was = kept.top;
+    // The microtask runs once the turns have cut their long messages and the
+    // screen's element is known, and before the page is painted.
+    queueMicrotask(() => {
       const sc = scroller();
-      const view1 = (wide ? sc : root.current).getBoundingClientRect();
-      const turn = box(n);
-      const out =
-        topOf(el) < view1.top + headroom() || bottomOf(el) > view1.bottom - BAR;
-      if (out) {
-        // The turn stands at the top when its words are then on the screen,
-        // else the words themselves do.
-        const fits =
-          bottomOf(el) - topOf(turn) <= view1.height - headroom() - BAR;
-        aim.current = {
-          n,
-          top: fits ? bring(turn) : bring(el, { below: 72 }),
-        };
+      if (!sc) return;
+      if (was === undefined) {
+        settling.current();
+        return;
       }
-      // A name of the sentence has no letter: its turn takes the focus.
-      const letter = find(`[data-m="${index}"] .fn[data-v="${wait.v}"]`);
-      const own = wait.mouse ? turn : letter ?? turn;
-      const goal = wait.focus ? find(wait.focus) : own;
-      goal?.focus({ preventScroll: true });
-      // In a wide table or a long line of code the words may stand to the
-      // right of what is in sight.
-      const end = letter ?? el;
-      const side = end.closest(".md-scroll, pre");
-      if (side) {
-        const s = side.getBoundingClientRect();
-        const l = end.getBoundingClientRect();
-        if (l.right > s.right - 8 || l.left < s.left) {
-          side.scrollLeft += l.left - s.left - s.width / 2;
-        }
-      }
-      light(root.current, wait.v);
-      root.current
-        .querySelectorAll(`.q[data-v="${wait.v}"]`)
-        .forEach((one) => flash(one));
-      // The line of the turns the arrows are on has these words in its name,
-      // a letter in the words has not.
-      if (!wait.focus) {
-        const who = { user: "User", agent: "Agent", tool: "Tool" }[role];
-        say(`Turn ${noOf(model, n)}, ${who}: ${tidy(e.q)}`);
-      }
-      return true;
-    },
-    // From the words back to the claim. In one column it may have scrolled
-    // away: then it opens in place, and the words one came from stand just
-    // under it.
-    claim(wait) {
-      const letter = find(
-        wait.inPlace
-          ? `.told .fn[data-v="${wait.v}"]`
-          : `.claim [data-v="${wait.v}"]:not(.door)`,
-      )?.closest("button");
-      if (wait.inPlace && from.current?.el) {
-        const under =
-          bottomOf(find(".told")) + 12 - (topOf(from.current.el) - LINE);
-        if (under > 0) scroller().scrollTop -= under;
-      }
-      if (!letter) return true;
-      flash(letter);
-      (wait.back ?? letter).focus({ preventScroll: true });
-      if (wide) letter.scrollIntoView?.({ block: "nearest" });
-      // Both ends stay lit, though the focus may be on neither.
-      light(root.current, wait.v);
-      return true;
-    },
-    // The drawer went from two columns to one, or back: the turn being read
-    // stands under the bars, or as much of it has gone by as before.
-    carry({ n, part }) {
-      const turn = box(n);
-      if (!turn) return true;
-      const gone = part * (bottomOf(turn) - topOf(turn));
-      aim.current = { n, top: bring(turn, { jump: true, below: -gone }) };
-      look();
-      return true;
-    },
-    // What is to have the focus was not drawn yet.
-    focus(wait) {
-      find(wait.focus)?.focus({ preventScroll: true });
-      return true;
-    },
-    // Something opened or folded above the words being read: they stay where
-    // they were.
-    keep(wait) {
-      const el = find(wait.anchor);
-      const moved = el ? topOf(el) - wait.top : 0;
-      if (moved) {
-        scroller().scrollTop += moved;
-        if (aim.current) {
-          const { n, top } = aim.current;
-          aim.current = { n, top: top + moved };
-        }
-      }
-      if (wait.focus) find(wait.focus)?.focus({ preventScroll: true });
-      if (wait.show && el && topOf(el) < topOf(scroller()) + headroom()) {
-        bring(el, { jump: true });
-      }
-      look();
-      return true;
-    },
-  };
-
-  useLayoutEffect(() => {
-    if (settling.current) {
-      settle();
-      if (settling.current) return;
-    } else cutLong();
-    const wait = pending.current;
-    if (wait) {
-      pending.current = null;
-      if (!run[wait.kind](wait)) pending.current = wait;
-    }
-    soon();
-  });
-
-  // Coming back to a conversation finds the same place.
-  useLayoutEffect(() => {
-    const sc = scroller();
-    if (!comesBack.current || !sc) return;
-    const { top, at, still } = kept;
-    if (kept.style) find(".talk > .col")?.setAttribute("style", kept.style);
-    sc.scrollTop = top;
-    const turn = at === undefined ? null : box(now.current);
-    const off = turn ? topOf(turn) - topOf(sc) - at : 0;
-    if (off) sc.scrollTop += off;
-    aim.current = { n: now.current, top: sc.scrollTop, first: still };
-    look();
+      // Coming back to a conversation finds the same place.
+      sc.scrollTop = was;
+      aim.current = { index: now.current, top: sc.scrollTop };
+      looking.current();
+    });
     // Only when the conversation is opened.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [ready]);
 
-  // The drawer changed its size, or its letters arrived: the break is put in
-  // its place again, but only while nobody has scrolled.
-  const settleAgain = () => {
+  // The screen changed its size, or its letters arrived: what stands still is
+  // put in its place again, but only while nobody has scrolled.
+  const again = useRef(null);
+  again.current = () => {
     const sc = scroller();
-    const first = aim.current?.first;
-    if (!first || !sc || Math.abs(aim.current.top - sc.scrollTop) > 4) return;
-    settling.current = { tries: MOST_EARLIER, full: true };
-    draw((n) => n + 1);
+    if (!aim.current?.first || !sc) return;
+    if (Math.abs(aim.current.top - sc.scrollTop) <= 4) settle();
   };
-  again.current = settleAgain;
-  useLayoutEffect(() => {
+  // After the layout: only then is the screen's element known in what is drawn
+  // inside of it.
+  useEffect(() => {
     let live = true;
-    document.fonts?.ready?.then(() => {
-      if (!live) return;
-      letters.current += 1;
-      again.current();
-    });
+    document.fonts?.ready?.then(() => live && again.current());
     if (typeof ResizeObserver === "undefined") return () => (live = false);
     let size = null;
     const observer = new ResizeObserver(([entry]) => {
-      const next = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+      const { width, height } = entry.contentRect;
+      const next = `${Math.round(width)}x${Math.round(height)}`;
       if (size && size !== next) again.current();
       size = next;
     });
@@ -530,124 +350,200 @@ export default function useReaderPlace({
     };
   }, [root]);
 
-  const wait = (what, change) => {
-    pending.current = what;
-    if (change) setView(change);
-    draw((n) => n + 1);
-  };
-  const revealed = (was, n) => {
-    if (was.shown.has(n)) return was.shown;
-    const shown = new Set(was.shown);
-    const last = Math.min(model.turns.length, n + 6);
-    for (let k = Math.max(1, n - 3); k <= last; k += 1) shown.add(k);
-    return shown;
+  // ---- Moving ----
+
+  const reveal = (n) =>
+    setShown((was) => {
+      if (was.has(n)) return was;
+      const next = new Set(was);
+      turns
+        .filter((turn) => turn.n >= n - 3 && turn.n <= n + 6)
+        .forEach((turn) => next.add(turn.n));
+      return next;
+    });
+
+  // Changes what is in the page while `el`, or the turn one reads, stays where
+  // it is.
+  const keep = (change, selector = `#turn-${now.current + 1}`) => {
+    const before = find(selector);
+    const top = before && topOf(before);
+    flushSync(change);
+    const after = find(selector);
+    const sc = scroller();
+    if (sc && after && top !== null) {
+      const moved = topOf(after) - top;
+      if (Math.abs(moved) > 0.5) {
+        // The room that lets the last turn stand still ends where it did.
+        const col = find(".talk > .col");
+        const least = parseFloat(col?.style.minHeight);
+        if (least) col.style.minHeight = `${least + moved}px`;
+        sc.scrollTop += moved;
+      }
+      if (aim.current) aim.current = { ...aim.current, top: aim.current.top + moved };
+    }
+    look();
   };
 
-  const place = {
-    scroller,
-    focusWords: () => scroller()?.focus({ preventScroll: true }),
-    onScroll: (onMoved) => {
-      cancelAnimationFrame(frame.current);
-      frame.current = requestAnimationFrame(look);
-      scrolledAt.current = performance.now();
-      soon();
-      const sc = scroller();
-      if (aim.current && Math.abs(aim.current.top - sc.scrollTop) > 60) {
-        onMoved?.();
-      }
-    },
-    /** Goes to a turn; `at="reply"` to its reply, `open` opens that too. */
-    go: (n, { at, open = at === "reply", focus } = {}) =>
-      wait({ kind: "turn", n, at, focus }, (was) => ({
-        ...was,
-        shown: revealed(was, n),
-        open: open ? new Set(was.open).add(n) : was.open,
-      })),
-    /** Goes to the words of a quote. The focus goes to its letter there, to
-     * `focus`, or pressed with the `mouse` to the turn. */
-    toWords: (v, { focus, mouse = false } = {}) => {
-      const e = placeOf(model, v);
-      if (!e?.msg) return;
-      setTold(false);
-      wait({ kind: "quote", v, focus, mouse }, (was) => ({
-        ...was,
-        shown: revealed(was, e.msg.x),
-      }));
-    },
-    /** Goes from a letter in the words (`el`) back to the claim. */
-    toClaim: (v, el, { mouse = false } = {}) => {
-      const there = find(`.claim [data-v="${v}"]:not(.door)`)?.closest(
-        "button",
-      );
-      const gone =
-        !wide &&
-        !isLow() &&
-        (!there || topOf(there) < topOf(root.current) + BAR);
-      if (gone && !told) {
-        from.current = { el, top: scroller().scrollTop };
-        setTold(true);
-      }
-      const back = mouse && !gone && !told ? el?.closest(".turn") : null;
-      wait({ kind: "claim", v, inPlace: gone || told, back });
-    },
-    /** Goes to the first or the last turn in one step, where turns would come
-     * in on the way there; false where the browser does it by itself. */
-    toEnd: (way) => {
-      if (!view.all || !find(".run")) return false;
-      const sc = scroller();
-      sc.scrollTop = way < 0 ? 0 : sc.scrollHeight;
-      return true;
-    },
-    /** Changes what is shown without moving `anchor` under the eye. */
-    keep: (anchor, change, more = {}) => {
-      const el = find(anchor);
-      wait(
-        el ? { kind: "keep", anchor, top: topOf(el), ...more } : null,
-        change,
-      );
-    },
-    /** Closes the claim that was opened in place; `back` gives the letter one
-     * came from and the place in the words. */
-    untell: (back) => {
-      if (!told) return false;
-      setTold(false);
-      const was = from.current;
-      from.current = null;
-      if (back) {
-        if (was) scroller().scrollTop = was.top;
-        const goal = was?.el?.isConnected ? was.el : find(".st");
-        goal?.focus({ preventScroll: true });
-      }
-      return true;
-    },
+  /** Goes to a turn, `at="reply"` to its reply, which is opened then. `stay`:
+   * pressed with a key, the focus stays where it is. */
+  const go = (index, at, { stay = false } = {}) => {
+    const n = index + 1;
+    const broke = over?.turns.get(index)?.here;
+    flushSync(() => {
+      reveal(n);
+      if (at === "reply" || broke) openTurn(n);
+    });
+    const turn = box(n);
+    if (!turn) return false;
+    const line = turn.querySelector(".here");
+    const reply = line ?? turn.querySelector(".reply");
+    const el = at === "reply" && reply ? reply : turn;
+    const held = n === home ? stand() : null;
+    let top;
+    if (held) {
+      top = bring(held, { below: still() - headroom() - given.current });
+    } else if (line && wide && !isLow()) {
+      top = bring(line, { below: still() - headroom() });
+    } else top = bring(el);
+    aim.current = { index, top };
+    read(index);
+    flash(el);
+    const name = turnName(
+      turns.find((one) => one.n === n),
+      turns.at(-1).n,
+      over?.turns.get(index),
+    );
+    // A turn that takes the focus says its own name.
+    if (stay) say(name);
+    else turn.focus({ preventScroll: true });
+    return true;
   };
 
+  /** Goes to the words that carry this letter. The focus goes to the letter
+   * there, pressed with the `mouse` to the turn; `stay` leaves it. */
+  const toWords = (id, { mouse = false, stay = false } = {}) => {
+    const place = placeOf(over, id);
+    if (!place) {
+      onAway?.(id);
+      return;
+    }
+    const n = place.index + 1;
+    flushSync(() => {
+      reveal(n);
+      openTurn(n);
+    });
+    const turn = box(n);
+    const words = () =>
+      turn.querySelector(`.q[data-v="${id}"]:not(.around .q, .line .q)`) ??
+      turn.querySelector(`.q[data-v="${id}"]`);
+    // Its words may be in a part that is folded, inside another one.
+    for (let k = 0; k < 3 && words() && unfold(words()); k += 1);
+    const el = words();
+    if (!el) {
+      go(place.index, "reply", { stay });
+      return;
+    }
+    const view = (wide ? scroller() : root.current).getBoundingClientRect();
+    const out =
+      topOf(el) < view.top + headroom() || bottomOf(el) > view.bottom - FOOT;
+    if (out) {
+      // The turn stands at the top when its words are then on the screen, else
+      // the words themselves do.
+      const fits = bottomOf(el) - topOf(turn) <= view.height - headroom() - FOOT;
+      const top = fits ? bring(turn) : bring(el, { below: 72 });
+      aim.current = { index: place.index, top };
+    }
+    // A name of the sentence has no letter: its turn takes the focus.
+    const letter = turn.querySelector(`.fn[data-v="${id}"]`);
+    if (!stay) (mouse ? turn : letter ?? turn).focus({ preventScroll: true });
+    // In a wide table or a long line of code the words may stand to the right
+    // of what is in sight.
+    const end = letter ?? el;
+    const side = end.closest(".md-scroll, pre, .mono");
+    if (side) {
+      const s = side.getBoundingClientRect();
+      const l = end.getBoundingClientRect();
+      if (l.right > s.right - 8 || l.left < s.left) {
+        side.scrollLeft += l.left - s.left - s.width / 2;
+      }
+    }
+    light(root.current, id);
+    root.current
+      .querySelectorAll(`.q[data-v="${id}"]`)
+      .forEach((one) => flash(one));
+    const quote = over.quotes.find((v) => v.n === id);
+    const said = quote ? `, ${WHO[quote.at.role]}: ${tidy(quote.text)}` : "";
+    say(`Turn ${n}${said}`);
+  };
+
+  /** Goes from a letter in the words (`el`) back to where it is explained. In
+   * one column that may have scrolled away: then it opens over the words, and
+   * the words one came from stand just under it. */
+  const from = useRef(null);
+  const toClaim = (id, el, { mouse = false } = {}) => {
+    const there = () => find(`.claimed [data-v="${id}"]:not(.door)`);
+    const claim = there()?.closest("button");
+    const gone = !wide && !isLow() && (!claim || topOf(claim) < upper() + 36);
+    if (gone && onTell) {
+      from.current = { el, top: scroller().scrollTop };
+      flushSync(() => onTell(true));
+      const told = find(`.told [data-v="${id}"]:not(.door)`)?.closest("button");
+      const under = bottomOf(find(".told") ?? el) + 12 - (topOf(el) - LINE);
+      if (under > 0) scroller().scrollTop -= under;
+      flash(told);
+      told?.focus({ preventScroll: true });
+    } else if (claim) {
+      flash(claim);
+      const back = mouse ? el?.closest(".turn") : null;
+      (back ?? claim).focus({ preventScroll: true });
+      if (wide) claim.scrollIntoView?.({ block: "nearest" });
+    }
+    light(root.current, id);
+  };
+  /** Back to the letter one came from, once the claim over the words is
+   * closed. */
+  const comeBack = () => {
+    const was = from.current;
+    from.current = null;
+    if (was) scroller().scrollTop = was.top;
+    const goal = was?.el?.isConnected ? was.el : find(".st");
+    goal?.focus({ preventScroll: true });
+  };
+
+  // ---- Turns that come and go as one scrolls ----
+
+  const soon = () => {
+    if (!all) return;
+    cancelAnimationFrame(filled.current);
+    filled.current = requestAnimationFrame(() => fill.current());
+  };
   // Adds the next turns where a run of them comes near, beside the turn being
   // read: that one stands still, whichever side they come in. One batch a
   // frame, drawn at once, so no scroll falls between measuring and drawing.
-  const fill = () => {
+  const fill = useRef(null);
+  fill.current = () => {
     const sc = scroller();
-    if (!view.all || !sc?.clientHeight || settling.current || pending.current) {
-      return;
-    }
+    if (!all || !sc?.clientHeight) return;
     const edge = (wide ? sc : root.current).getBoundingClientRect();
     const within = (el, far) =>
       bottomOf(el) > edge.top - far && topOf(el) < edge.bottom + far;
-    const all = (selector) => [...root.current.querySelectorAll(selector)];
+    const every = (selector) => [...root.current.querySelectorAll(selector)];
     const focused = document.activeElement;
-    const N = model.turns.length;
-    const runs = all(".run").filter((el) => within(el, AHEAD));
-    // The ends stay, for the keys that go there, and the turn that broke, for
-    // the button under it.
-    const far = all(".turn")
-      .filter((el) => !within(el, AWAY) && !el.contains(focused))
-      .map((el) => Number(el.dataset.x))
-      .filter((n) => n > 3 && n < N - 2 && n !== model.home);
+    const last = turns.at(-1)?.n ?? 0;
+    const runs = every(".run").filter((el) => within(el, AHEAD));
+    // The ends stay, for the keys that go there, and what stands still.
+    const far =
+      stays || turns.length <= MANY
+        ? []
+        : every(".turn")
+            .filter((el) => !within(el, AWAY) && !el.contains(focused))
+            .map((el) => Number(el.dataset.x))
+            .filter((n) => n > 3 && n < last - 2 && n !== home);
     if (!runs.length && !far.length) return;
     // What changes above the words in sight moves the scroll by as much, and
     // that would stop one that is still on its way: it waits for the rest.
     const rests = performance.now() - scrolledAt.current > REST;
-    const isAbove = (el) => Number(el.dataset.to) < now.current;
+    const isAbove = (el) => Number(el.dataset.to) < now.current + 1;
     const next =
       runs.find((el) => !isAbove(el)) ??
       runs.find((el) => rests || within(el, CLOSE));
@@ -657,28 +553,87 @@ export default function useReaderPlace({
     }
     let come = [];
     if (next) {
-      const from = Number(next.dataset.from);
-      const to = Number(next.dataset.to);
+      const a = Number(next.dataset.from);
+      const b = Number(next.dataset.to);
       come = Array.from({ length: NEXT_TURNS }, (_, k) =>
-        isAbove(next) ? to - k : from + k,
-      ).filter((n) => n >= from && n <= to);
+        isAbove(next) ? b - k : a + k,
+      ).filter((n) => n >= a && n <= b);
     }
-    const isBelow = (n) => n > now.current;
+    const isBelow = (n) => n > now.current + 1;
     const many = far.length - far.filter(isBelow).length > MOST_FAR;
     const leave = rests || many ? far : far.filter(isBelow);
-    flushSync(() =>
-      place.keep(
-        `#turn-${now.current}`,
-        (was) => {
-          const shown = new Set([...was.shown, ...come]);
-          leave.forEach((n) => shown.delete(n));
-          return { ...was, shown };
-        },
-        // Whoever stands on the line of the run goes on to the turn beside it.
-        next?.contains(focused) ? { focus: `#turn-${come[0]}` } : {},
-      ),
+    const held = next?.contains(focused);
+    keep(() =>
+      setShown((was) => {
+        const now1 = new Set([...was, ...come]);
+        leave.forEach((n) => now1.delete(n));
+        return now1;
+      }),
     );
+    // Whoever stands on the line of the run goes on to the turn beside it.
+    if (held) box(come[0])?.focus({ preventScroll: true });
+    soon();
   };
-  filling.current = fill;
-  return { reading, place };
+  useLayoutEffect(
+    () => () => {
+      cancelAnimationFrame(filled.current);
+      cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (ready) soon();
+    // When the turns that are there change, others may have to come.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, turns, shown.size]);
+
+  const onScroll = () => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => looking.current());
+    scrolledAt.current = performance.now();
+    soon();
+  };
+  const scrolled = useRef(onScroll);
+  scrolled.current = onScroll;
+  useEffect(() => {
+    const el = root.current;
+    const listener = (event) => {
+      if (event.target === scroller()) scrolled.current();
+    };
+    el.addEventListener("scroll", listener, { capture: true, passive: true });
+    return () => el.removeEventListener("scroll", listener, { capture: true });
+  }, [root, scroller]);
+
+  /** Goes to the first or the last turn in one step, where turns would come in
+   * on the way there; false where the browser does it by itself. */
+  const toEnd = (way) => {
+    if (!all || !find(".run")) return false;
+    const last = way < 0 ? turns.slice(0, NEXT_TURNS) : turns.slice(-NEXT_TURNS);
+    flushSync(() =>
+      setShown((was) => new Set([...was, ...last.map((turn) => turn.n)])),
+    );
+    const sc = scroller();
+    sc.scrollTop = way < 0 ? 0 : sc.scrollHeight;
+    return true;
+  };
+
+  return {
+    reading,
+    rows,
+    scroller,
+    focusWords: () => scroller()?.focus({ preventScroll: true }),
+    go,
+    keep,
+    toWords,
+    toClaim,
+    comeBack,
+    toEnd,
+    /** The turns that are in sight, by their place. */
+    inSight: () => {
+      const view = (scroller() ?? root.current).getBoundingClientRect();
+      return [...root.current.querySelectorAll(".turn")]
+        .filter((el) => bottomOf(el) > view.top && topOf(el) < view.bottom)
+        .map((el) => Number(el.dataset.x) - 1);
+    },
+  };
 }

@@ -1,100 +1,68 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cutMessages, partOf } from "../readerCut";
+import { describe, expect, it } from "vitest";
+import { cutsOf, USUAL } from "../readerCut";
 
 const LINE = 22;
 
-describe("the part a cut message shows", () => {
-  const rows = 5;
+// A message as it is drawn: every line of it is one line high.
+const message = (lines) => {
+  const text = lines.join("\n");
+  const lineAt = (k) => text.slice(0, k).split("\n").length;
+  return { text, tall: lines.length * LINE, bottom: (k) => lineAt(k) * LINE };
+};
+const numbered = (n) => Array.from({ length: n }, (_, k) => `Line ${k + 1}`);
+// What stays of it, and how many lines each fold says it hides.
+const drawn = (lines, options) => {
+  const { text, tall, bottom } = message(lines);
+  const cuts = cutsOf({ text, tall, bottom, ...options });
+  let at = 0;
+  const parts = [];
+  cuts.forEach(({ from, to, lines: n }) => {
+    parts.push(...text.slice(at, from).trim().split("\n"), n);
+    at = to;
+  });
+  const rest = text.slice(at).trim();
+  return [...parts, ...(rest ? rest.split("\n") : [])];
+};
 
-  it("is its beginning where the quoted words stand there", () => {
-    const eye = { top: 2 * LINE, bottom: 3 * LINE };
-    expect(partOf({ full: 20 * LINE, rows, eye })).toEqual({
-      from: 0,
-      off: false,
-    });
+describe("the part of a long message that stays", () => {
+  const five = { rows: 5, slack: 0 };
+
+  it("is its first lines, for they say what it is, and its last, for they ask", () => {
+    expect(drawn(numbered(20), five)).toEqual([
+      ...["Line 1", "Line 2", 16],
+      ...["Line 19", "Line 20"],
+    ]);
+    expect(drawn(numbered(20), { rows: 8, slack: 0 })).toEqual([
+      ...["Line 1", "Line 2", "Line 3", 13],
+      ...["Line 17", "Line 18", "Line 19", "Line 20"],
+    ]);
   });
 
-  it("is the quoted words, two lines before them and one after", () => {
-    const eye = { top: 10 * LINE, bottom: 11 * LINE };
-    expect(partOf({ full: 20 * LINE, rows, eye })).toEqual({
-      from: 8 * LINE,
-      off: true,
-    });
-    // Long ones take the room there is, from their first line.
-    const long = { top: 10 * LINE, bottom: 14 * LINE };
-    expect(partOf({ full: 20 * LINE, rows, eye: long }).from).toBe(10 * LINE);
-    // At the end nothing is left empty under them.
-    const last = { top: 19 * LINE, bottom: 20 * LINE };
-    expect(partOf({ full: 20 * LINE, rows, eye: last }).from).toBe(16 * LINE);
-    // Where the last line is higher than the others it begins with a whole
-    // one all the same.
-    expect(partOf({ full: 20 * LINE + 5, rows, eye: last })).toEqual({
-      from: 16 * LINE,
-      off: true,
-      more: 5,
-    });
+  it("is the quoted words in the place of its last lines", () => {
+    const quote = 9 * LINE;
+    expect(drawn(numbered(20), { ...five, quote })).toEqual([
+      ...["Line 1", "Line 2", 7],
+      ...["Line 10", "Line 11", 9],
+    ]);
+    // Words that stand in its first lines are there already.
+    expect(drawn(numbered(20), { ...five, quote: 0 })).toEqual(
+      drawn(numbered(20), five),
+    );
+    // At its end nothing more is folded after them.
+    expect(drawn(numbered(20), { ...five, quote: 18 * LINE }).at(-1)).toBe(
+      "Line 20",
+    );
   });
 
-  it("is its end without any, for there one asks; of code its beginning", () => {
-    expect(partOf({ full: 20 * LINE, rows })).toEqual({
-      from: 16 * LINE,
-      off: true,
-    });
-    expect(partOf({ full: 20 * LINE, rows, head: true }).from).toBe(0);
-    expect(partOf({ full: 5 * LINE, rows }).off).toBe(false);
-  });
-});
-
-describe("cutting in the page", () => {
-  const restore = [];
-  const define = (name, get) => {
-    const was = Object.getOwnPropertyDescriptor(Element.prototype, name);
-    Object.defineProperty(Element.prototype, name, {
-      configurable: true,
-      get,
-    });
-    restore.push(() => Object.defineProperty(Element.prototype, name, was));
-  };
-  afterEach(() => {
-    vi.restoreAllMocks();
-    restore.splice(0).forEach((back) => back());
-    document.body.innerHTML = "";
+  it("is all of it where a fold would hide half a dozen lines", () => {
+    const high = Math.floor((USUAL.rows * LINE + USUAL.slack) / LINE);
+    expect(drawn(numbered(high), USUAL)).toEqual(numbered(high));
+    expect(drawn(numbered(high + 1), USUAL)).toHaveLength(8);
   });
 
-  const message = (lines, attributes = "") => {
-    const ask = document.createElement("div");
-    ask.className = "ask";
-    if (attributes) ask.setAttribute(attributes, "");
-    ask.innerHTML = `<div class="win" data-lines="${lines}">words</div><span class="hides"></span>`;
-    document.body.appendChild(ask);
-    return ask;
-  };
-
-  it("leaves whole what would lose less than three lines, and what one opened", () => {
-    define("scrollHeight", function high() {
-      return Number(this.dataset?.lines ?? 0) * LINE;
-    });
-    const near = message(6);
-    const long = message(12);
-    const opened = message(12, "data-whole");
-    const heights = new WeakMap();
-    const slack = 3 * LINE - 4;
-    const cut = () =>
-      cutMessages(
-        [near, long, opened].map((ask) => ({ ask, rows: 4, slack })),
-        { heights, stamp: "480" },
-      );
-    cut();
-    expect(near).not.toHaveAttribute("data-cut");
-    expect(near).not.toHaveAttribute("data-long");
-    expect(long).toHaveAttribute("data-cut");
-    expect(long).toHaveAttribute("data-off");
-    expect(long.querySelector(".win").scrollTop).toBe(9 * LINE);
-    expect(opened).toHaveAttribute("data-long");
-    expect(opened).not.toHaveAttribute("data-cut");
-    // As typed it is measured once for a width: cut, it is lower.
-    long.querySelector(".win").dataset.lines = "3";
-    cut();
-    expect(long).toHaveAttribute("data-cut");
+  it("does not count empty lines", () => {
+    const lines = numbered(20);
+    const spaced = lines.flatMap((one, k) => (k === 9 ? [one, "", ""] : [one]));
+    expect(drawn(spaced, five)[2]).toBe(16);
   });
 });

@@ -1,20 +1,20 @@
-// How the conversation reader looks, as one sheet on its root: a long
-// conversation has thousands of small elements, and one sheet costs the same
-// for all of them. Four sizes of text (title 18/25, reading 14/22, side
-// 12/18, small 11/16), and every colour a token.
+// How the words of a conversation look, and the list of its turns, as one
+// sheet on the screen's root: a long conversation has thousands of small
+// elements, and one sheet costs the same for all of them. Four sizes of text
+// (title 18/25, reading 14/22, side 12/18, small 11/16), and every colour a
+// token. What stands around the words has a sheet of its own, and so has what
+// is said of them.
 //
-// `data-wide` on the root: two columns, by the drawer's own width.
-// `data-tight`: a drawer narrower than 440 px.
+// `data-wide` on the root: two columns, by the screen's own width.
+// `data-tight`: a screen narrower than 440 px.
 // `data-lit` on a quote and its letter: the pointer or the focus is on one of
-// the two. `data-flash`: a jump just ended there.
-
-// Spacing numbers here are steps of 8 px: a conversation is read, not
-// scanned, so it does not take the denser steps of the theme (`onGrid`).
+// the two. `data-flash`: a jump just ended there. Sizes are in pixels.
 
 const icon = "var(--ds-icon-default)";
 const strongIcon = "var(--ds-icon-strong)";
 const fast = "var(--ds-duration-fast)";
 const RADIUS = { sm: "4px", md: "6px", lg: "8px", xl: "12px" };
+const tabular = { fontVariantNumeric: "tabular-nums" };
 const cut = {
   overflow: "hidden",
   whiteSpace: "nowrap",
@@ -29,25 +29,6 @@ const lines = (n) => ({
 // A box that goes on to the right fades there.
 const fade = "linear-gradient(to right, black calc(100% - 32px), transparent)";
 const goesOn = { maskImage: fade, WebkitMaskImage: fade };
-// One that goes on above and below, by so much.
-const faded = (top, bottom) => {
-  const both = `linear-gradient(transparent, black ${top}, black calc(100% - ${bottom}), transparent)`;
-  return { maskImage: both, WebkitMaskImage: both };
-};
-const SPACED = new Set(
-  "p px py pt pb pl pr m mx my mt mb ml mr gap".split(" "),
-);
-const onGrid = (sx) =>
-  Object.fromEntries(
-    Object.entries(sx).map(([key, value]) => {
-      if (typeof value === "number" && SPACED.has(key)) {
-        return [key, `${value * 8}px`];
-      }
-      return [key, value && typeof value === "object" ? onGrid(value) : value];
-    }),
-  );
-// What lies over the words: the claim opened in place, the list as a sheet.
-const floating = (theme) => theme.customShadows?.dropdown;
 // A larger place to press than what is seen.
 const spread = (inset) => ({
   content: '""',
@@ -55,16 +36,11 @@ const spread = (inset) => ({
   inset,
 });
 const COARSE = "@media (pointer: coarse)";
-// A window this low (400 % zoom): the bars scroll away with the page.
-const LOW = "@media (max-height: 480px)";
 const CALM = "@media (prefers-reduced-motion: reduce)";
 const CONTRAST = "@media (forced-colors: active)";
 
 const frame = {
   position: "relative",
-  height: "100%",
-  display: "flex",
-  flexDirection: "column",
   overflowWrap: "anywhere",
   typography: "reading_side",
   color: "text.primary",
@@ -110,12 +86,10 @@ const frame = {
     clipPath: "inset(50%)",
     whiteSpace: "nowrap",
   },
-  // What one copies is what was said: not the letters, the numbers of the
-  // turns, the buttons and the heads of the reader. Where words are folded a
-  // sign says so.
-  "& .fn, & .no, & .foot, & .allrow, & .more, & .folded, & .md-codehead": {
-    userSelect: "none",
-  },
+  // What one copies is what was said: not the letters, the heads of the turns
+  // and the buttons. Where words are folded a sign says so.
+  "& .fn, & .th, & .what, & .cmp, & .foot, & .later, & .more, & .folded, & .md-codehead, & .talk .sr":
+    { userSelect: "none" },
   "& .skips": {
     position: "absolute",
     width: "1px",
@@ -128,7 +102,7 @@ const frame = {
 };
 
 const controls = {
-  // A word that leads somewhere in the conversation, or to Observe.
+  // A word that leads somewhere in the conversation.
   "& .ref": {
     position: "relative",
     color: "inherit",
@@ -139,18 +113,18 @@ const controls = {
     "&:hover": { textDecorationColor: "currentColor" },
     [COARSE]: { "&::after": { inset: "-10px -6px" } },
   },
-  // Quiet words to press: Raw, Copy link, Show replies.
+  // Quiet words to press: Open trace, Show replies, Remove.
   "& .text": {
     typography: "label_md",
     height: 24,
-    px: 0.75,
+    px: "6px",
     borderRadius: RADIUS.sm,
     color: "text.secondary",
     whiteSpace: "nowrap",
     textDecoration: "none",
     display: "inline-flex",
     alignItems: "center",
-    gap: 0.5,
+    gap: "4px",
     "& > svg, & > .iconify": { flex: "none" },
     "&:hover": { color: "text.primary", bgcolor: "action.hover" },
     "&[aria-pressed='true']": {
@@ -159,15 +133,28 @@ const controls = {
     },
     [COARSE]: { minHeight: 36 },
   },
+  "& .press.text": { px: "6px" },
+  // Only an icon.
+  "& .ib": {
+    flex: "none",
+    display: "inline-grid",
+    placeItems: "center",
+    width: 24,
+    height: 24,
+    borderRadius: RADIUS.md,
+    color: icon,
+    "&:hover": { color: strongIcon, bgcolor: "action.hover" },
+    [COARSE]: { width: 36, height: 36 },
+  },
   // Everything folded: an arrow that points at what is inside, down when it
   // is open, then its name.
   "& .more": {
     typography: "label_md",
     display: "inline-flex",
     alignItems: "center",
-    gap: 0.5,
+    gap: "4px",
     minHeight: 24,
-    pr: 0.75,
+    pr: "6px",
     color: "text.secondary",
     "&:hover": {
       color: "text.primary",
@@ -179,13 +166,25 @@ const controls = {
   },
   "& .arrow": { transition: `transform ${fast}` },
   "& [aria-expanded='true'] > .arrow": { transform: "rotate(90deg)" },
+  // A result beside a name.
+  "& .chip": {
+    display: "inline-flex",
+    alignItems: "center",
+    height: 18,
+    px: "4px",
+    borderRadius: RADIUS.sm,
+    typography: "label_sm",
+    whiteSpace: "nowrap",
+    boxShadow: (theme) => `inset 0 0 0 1px ${theme.palette.border.default}`,
+    color: "text.secondary",
+  },
 };
 
 const under = (color, px) =>
   `linear-gradient(to top, ${color} ${px}px, transparent ${px}px)`;
 
 // The mark: an underline and a letter. Red and filled only for what broke; an
-// outline for every other quote.
+// outline for every other quote. What is searched for has the accent.
 const marks = {
   "& .q": {
     bgcolor: "action.selected",
@@ -208,8 +207,8 @@ const marks = {
     textDecorationColor: (theme) => theme.palette.status.danger.solid,
     textDecorationThickness: "1.5px",
   },
-  // A name or a number the sentence holds: the thinnest line, no tint, here
-  // and there, until one of the two is pointed at.
+  // A name or a number that is also said elsewhere: the thinnest line, no
+  // tint, here and there, until one of the two is pointed at.
   "& .q.door": {
     background: "none",
     cursor: "inherit",
@@ -277,182 +276,64 @@ const marks = {
     boxShadow: (theme) =>
       `0 0 0 2px ${theme.palette.background.paper}, 0 0 0 3px ${theme.palette.status.danger.solid}`,
   },
+  // What stands between backquotes.
+  "& .tk": {
+    fontFamily: "inherit",
+    fontSize: "0.92em",
+    p: "1px 3px",
+    borderRadius: RADIUS.sm,
+    bgcolor: "background.muted",
+  },
+  "& .hit": {
+    color: "inherit",
+    bgcolor: "var(--ds-accent-subtle)",
+    boxShadow: "0 0 0 1px var(--ds-accent-border)",
+    borderRadius: "2px",
+    "&[data-active='true']": {
+      bgcolor: "var(--ds-accent-border)",
+      boxShadow: "0 0 0 1.5px var(--ds-accent-solid)",
+    },
+  },
   "@keyframes reader-flash": {
     from: { backgroundColor: "var(--ds-bg-pressed)" },
   },
   "& [data-flash]": {
     animation: "reader-flash 900ms var(--ds-easing-exit)",
   },
+  // A whole turn or reply is too large for that.
+  "& .turn[data-flash], & .reply[data-flash]": { animation: "none" },
 };
 
-const bar = {
-  "& .bar": {
-    position: "relative",
-    zIndex: 6,
-    flex: "none",
-    display: "flex",
-    alignItems: "center",
-    gap: 0.75,
-    height: 48,
-    pl: 2,
-    pr: 1.5,
-    borderBottom: "1px solid",
-    borderBottomColor: "border.subtle",
-    bgcolor: "background.paper",
-    "& .MuiIconButton-root": {
-      width: 28,
-      height: 28,
-      color: strongIcon,
-      flex: "none",
-    },
-    "& .MuiButton-root, & .MuiButton-root .iconify": { flex: "none" },
-    [COARSE]: {
-      // The theme's own least height for touch would fill the bar.
-      "& .MuiButton-root, & .nth": { height: 36, minHeight: 36 },
-      "& .MuiIconButton-root": { width: 36, height: 36 },
-    },
-  },
-  "& .nth": {
-    typography: "label_md",
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 0.5,
-    height: 28,
-    px: 1,
-    borderRadius: RADIUS.md,
-    fontVariantNumeric: "tabular-nums",
-    whiteSpace: "nowrap",
-    "&:hover": { bgcolor: "action.hover" },
-    "& svg, & .iconify": { color: icon },
-  },
-  "& .topic": {
-    ...cut,
-    flex: 1,
-    minWidth: 0,
-    color: "text.tertiary",
-  },
-  "&[data-wide] .bar": { gap: 1, px: 2 },
-  "&[data-wide] .topic": { pl: 0.5 },
-  // Its room stays, its words go; where there is no room the counter gives way
-  // before the buttons do.
-  "&[data-tight] .bar": { gap: 0.5 },
-  "&[data-tight] .topic": { visibility: "hidden" },
-  "&[data-tight] .nth": {
-    minWidth: 0,
-    px: 0.5,
-    "& > span": { ...cut, minWidth: 0 },
-  },
-};
-
-const claim = {
-  "& .sheet": {
-    flex: 1,
-    minHeight: 0,
-    overflow: "auto",
-    overscrollBehavior: "contain",
-    // What opens above the words is put back by hand, once.
-    overflowAnchor: "none",
-  },
-  "& .read": { p: "16px 16px 12px" },
-  "& h2": { typography: "title_md", textWrap: "balance" },
-  "& .why": { typography: "reading", mt: 0.75, textWrap: "pretty" },
-  // Of one that was not read nothing else is said.
-  "& .why.alone": { pb: 1.5 },
-  "& .nums": {
-    whiteSpace: "nowrap",
-    [COARSE]: { "& .fn": { marginInlineStart: "20px" } },
-  },
-  "& .state": {
-    typography: "s1",
-    color: "text.tertiary",
-    display: "flex",
-    alignItems: "center",
-    minHeight: 26,
-    mt: 1,
-  },
-  "& .audit": {
-    mt: 1.25,
-    display: "grid",
-    gap: 0.5,
-    fontWeight: 500,
-    "& li": { display: "flex", gap: 0.75 },
-    "& svg, & .iconify": { flex: "none", mt: "2px", color: strongIcon },
-  },
-  // None of the quotes is in the text: that comes first, and the claim steps
-  // back.
-  "& .none": {
-    mt: 0.75,
-    display: "flex",
-    gap: 0.75,
-    fontWeight: 500,
-    "& svg, & .iconify": { flex: "none", mt: "2px", color: strongIcon },
-  },
-  "&[data-unfounded]": {
-    "& .claim h2, & .why, & .st": { color: "text.secondary" },
-  },
-  "& dl": { mt: 1.5, display: "grid", gap: 0.75 },
-  "& dt, & dd": { display: "inline" },
-  "& dt": { fontWeight: 500, marginInlineEnd: "2px" },
-  "& dd": { color: "text.secondary" },
-  "& dd strong": { fontWeight: 500, color: "text.primary" },
-  "& .facts": {
-    typography: "s1",
-    color: "text.tertiary",
-    fontVariantNumeric: "tabular-nums",
-    "& span": { whiteSpace: "nowrap" },
-    "& p > span:not(:last-child)::after": { content: '"\\00a0·"' },
-    // A long name of a model or a prompt gives way, how many more there are
-    // does not.
-    "& .about": {
-      display: "inline-flex",
-      maxWidth: "100%",
-      verticalAlign: "bottom",
-      "& > :first-of-type": { ...cut, minWidth: 0 },
-      "& > :not(:first-of-type)": { flex: "none", whiteSpace: "pre" },
-    },
-  },
-  "& .read > .facts": { mt: 1.75 },
-  "& .actions": {
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: 0.75,
-    "& .quietly:not(.Mui-disabled)": { color: "text.secondary" },
-  },
-  "& .moved": {
-    my: -0.5,
-    display: "flex",
-    gap: 1.5,
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    width: "100%",
-    color: "text.secondary",
-    "& > span": { display: "grid", minWidth: 0 },
-    "& .tn": cut,
-    "& .ref": {
-      flex: "none",
-      whiteSpace: "nowrap",
-      color: "text.primary",
-      fontWeight: 500,
-    },
-  },
-};
-
-// The turns in the user's own words: number, words, letter.
+// The turns in the user's own words: number, words, letter, and at the right
+// end what is known of each.
 const turnLines = {
   "& .lh": {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 1,
+    gap: "8px",
     minHeight: 28,
     "& h3": { typography: "reading_side", fontWeight: 600 },
+  },
+  "& .fh": {
+    typography: "s1",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "3px",
+    color: "text.tertiary",
+  },
+  "& .press.fh": {
+    typography: "s1",
+    fontWeight: 400,
+    mr: "-6px",
+    color: "text.tertiary",
+    "&:hover": { color: "text.primary" },
   },
   "& .tl": {
     display: "flex",
     alignItems: "center",
     width: "calc(100% + 16px)",
-    mx: -1,
+    mx: "-8px",
     my: 0,
     p: "3px 8px",
     typography: "reading_side",
@@ -467,9 +348,9 @@ const turnLines = {
   "& .tl[aria-current]": { bgcolor: "action.selected" },
   "& .tl:focus-visible": { outlineOffset: "-2px", borderRadius: RADIUS.md },
   "& .tl .n": {
+    ...tabular,
     display: "flex",
     flex: "0 0 28px",
-    fontVariantNumeric: "tabular-nums",
     color: "text.tertiary",
   },
   "& .far .tl .n": { flexBasis: "34px" },
@@ -487,29 +368,71 @@ const turnLines = {
   "& .press.tl.qt": { py: "2px" },
   "& .tl.skip": { color: "text.tertiary" },
   "& .tl.dim .t": { color: "text.secondary" },
-  "& .tl.bare, & .tl.bare .n": { color: "text.secondary", fontWeight: 500 },
-  "& .tl.bare.red, & .tl.bare.red .n": { color: "status.danger.fg" },
+  "& .tl.miss .t, & .tl.miss .n": { color: "text.tertiary" },
+  "& .tl.pick:hover, & .tl.pick:focus-visible": {
+    boxShadow: (theme) => `inset 0 0 0 1px ${theme.palette.border.focus}`,
+  },
+  "& .tl.pf": {
+    "& .n": { color: icon },
+    "& .t": {
+      typography: "s1",
+      fontFamily: "var(--ds-font-mono)",
+      lineHeight: "20px",
+      color: "text.secondary",
+    },
+  },
   "& .tl.two": {
     alignItems: "flex-start",
     "& .n": { pt: "1px" },
     "& .t": { ...lines(2), whiteSpace: "normal", lineHeight: "19px" },
   },
+  "& .ends": {
+    flex: "none",
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "6px",
+    ml: "auto",
+    pl: "8px",
+    typography: "s1",
+  },
+  "& .tl > .sq + .ends": { pl: "6px" },
+  "& .fg": {
+    ...tabular,
+    minWidth: 40,
+    textAlign: "right",
+    color: "text.tertiary",
+    "&.most": { fontWeight: 600, color: "text.primary" },
+  },
+  "& .bk": {
+    fontWeight: 500,
+    color: "text.tertiary",
+    "&.red": { fontWeight: 600, color: "status.danger.fg" },
+  },
+  "& .fl": { display: "inline-grid", color: "status.warning.fg" },
+  "& .hc": {
+    ...tabular,
+    typography: "label_sm",
+    lineHeight: "16px",
+    minWidth: 16,
+    px: "4px",
+    borderRadius: RADIUS.sm,
+    bgcolor: "var(--ds-accent-subtle)",
+    color: "var(--ds-accent-fg)",
+    textAlign: "center",
+  },
 };
 
-// One column: the same turns as numbers, and the claim's title in a thin bar
-// once the claim has scrolled away. The bar appears where the numbers stick,
-// so nothing jumps.
-const oneColumn = {
+// One column: the same turns as numbers.
+const rail = {
   "& .rail": {
     position: "sticky",
-    top: 36,
+    top: 0,
     zIndex: 4,
     display: "flex",
     alignItems: "center",
-    gap: 1,
+    gap: "8px",
     height: 40,
-    pl: 2,
-    pr: 1.25,
+    p: "0 10px 0 16px",
     bgcolor: "background.paper",
     borderBottom: "1px solid",
     borderBottomColor: "border.subtle",
@@ -526,21 +449,21 @@ const oneColumn = {
     },
     "& li": { flex: "none", display: "flex" },
     "& ol button": {
+      ...tabular,
       display: "inline-flex",
       alignItems: "center",
       justifyContent: "center",
-      gap: 0.5,
+      gap: "4px",
       minWidth: 28,
       height: 28,
       px: "5px",
       borderRadius: RADIUS.md,
       typography: "reading_side",
       fontWeight: 500,
-      fontVariantNumeric: "tabular-nums",
       color: "text.secondary",
       [COARSE]: { height: 36, minWidth: 36 },
     },
-    "& ol button:has(.sq)": { px: 0.75 },
+    "& ol button:has(.sq)": { px: "6px" },
     "& ol button:hover": { bgcolor: "action.hover" },
     "& ol button[aria-current]": {
       bgcolor: "action.selected",
@@ -551,118 +474,86 @@ const oneColumn = {
       borderRadius: RADIUS.md,
     },
     "& ol button.skip": { minWidth: 24, p: 0, color: "text.tertiary" },
+    "& ol .has": { boxShadow: "inset 0 0 0 1px var(--ds-accent-border)" },
+    "& ol .pick": {
+      boxShadow: (theme) => `inset 0 0 0 1px ${theme.palette.border.strong}`,
+    },
     "& .red .no1, & .red em": {
       color: "status.danger.fg",
       fontWeight: 600,
       fontStyle: "normal",
     },
     "& ol .sq": { width: 14, height: 14, lineHeight: "14px" },
-    "& .miss": {
-      width: 20,
-      textAlign: "center",
-      lineHeight: "26px",
-      color: "text.tertiary",
-    },
   },
   "& .lab": { color: "text.tertiary" },
-  "& .stuck": {
-    position: "absolute",
-    zIndex: 5,
-    inset: "48px 0 auto",
-    height: 36,
-    display: "flex",
-    alignItems: "center",
-    pl: 2,
-    pr: 1.5,
-    bgcolor: "background.paper",
-    visibility: "hidden",
-    "&[data-on]": { visibility: "visible" },
-  },
-  "& .st": {
-    flex: "0 1 auto",
-    minWidth: 0,
-    display: "flex",
-    alignItems: "center",
-    gap: 0.5,
-    height: 28,
-    typography: "reading_side",
-    fontWeight: 600,
-    "& span": cut,
-    "& svg, & .iconify": { flex: "none", color: icon },
-    "&[aria-expanded='true'] > .chevron": { transform: "rotate(180deg)" },
-  },
-  "& .told": {
-    position: "absolute",
-    inset: "36px 0 auto",
-    p: "0 16px 16px",
-    maxHeight: "60vh",
-    overflow: "auto",
-    bgcolor: "background.paper",
-    borderBottom: "1px solid",
-    borderBottomColor: "border.default",
-    boxShadow: floating,
-    clipPath: "inset(0 0 -40px)",
-    "& .why": { mt: 0 },
-    "& .state": { mt: 1.5 },
-  },
-  "&:not([data-wide])": {
-    "& .read, & .col": { maxWidth: 552, mx: "auto" },
-    "& .told > *": { maxWidth: 520, mx: "auto" },
-    "& .rail, & .stuck": { px: "max(16px, calc(50% - 260px))" },
-    "&[data-one] .rail": { display: "none" },
-    "& .claim": {
-      borderBottom: "1px solid",
-      borderBottomColor: "border.subtle",
-    },
-  },
+  "&:not([data-wide]) .rail": { px: "max(16px, calc(50% - 260px))" },
 };
 
 const words = {
-  "& .col": { p: "12px 16px 24px" },
   "& .turn": {
     position: "relative",
-    pb: "28px",
-    "&:not(:has(.foot))": { pb: 2 },
-    "&:has(> .reply:not(.open))": { pb: 1.5 },
+    pb: "30px",
+    "&:has(> .reply:not(.open))": { pb: "16px" },
     "&:focus-visible": { outlineOffset: "6px" },
     "& > * + *": { mt: "10px" },
-    "& > .sr + *": { mt: 0 },
+    "& > .sr + *, & > .sr": { mt: 0 },
+    "& > .th + *": { mt: "6px" },
+    "& > .later + .th": { mt: "6px" },
   },
-  "& .no": {
-    position: "relative",
-    flex: "none",
+  // Where a turn begins: one quiet line, the same on every turn.
+  "& .th": {
     display: "flex",
-    gap: 0.75,
-    whiteSpace: "nowrap",
+    alignItems: "center",
+    gap: "8px",
+    height: 20,
     color: "text.tertiary",
-    typography: "s1",
-    lineHeight: "38px",
-    fontVariantNumeric: "tabular-nums",
+    [COARSE]: { height: 36 },
     "& b": {
+      ...tabular,
+      flex: "none",
       typography: "reading_side",
       fontWeight: 600,
-      lineHeight: "inherit",
-      color: "text.secondary",
+      color: "text.primary",
     },
-    "& .quiet": {
-      position: "absolute",
-      right: "100%",
-      mr: 0.75,
+    "& .facts": {
+      ...cut,
+      ...tabular,
+      flex: "0 1 auto",
+      minWidth: 0,
+      typography: "s1",
+      "& span:not(:last-child)::after": { content: '"\\00a0·"' },
+    },
+    "& .acts": {
+      flex: "none",
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "2px",
+      ml: "auto",
+      mr: "-6px",
+    },
+    "& .late": {
+      display: "inline-flex",
       opacity: 0,
       transition: `opacity ${fast}`,
+      [COARSE]: { opacity: 1 },
+    },
+    // The match one is on stands in the source of this turn, not in what one
+    // reads of it.
+    "&[data-now]": {
+      borderRadius: RADIUS.sm,
+      boxShadow:
+        "0 0 0 4px var(--ds-accent-subtle), 0 0 0 5px var(--ds-accent-border)",
     },
   },
-  "& .turn:hover .quiet, & .turn:focus-within .quiet": { opacity: 1 },
-  "& .turn > .no": { lineHeight: "18px" },
-  "& .allrow": {
-    position: "relative",
-    zIndex: 1,
-    display: "flex",
-    justifyContent: "flex-end",
-    height: 24,
-    m: "-32px -6px 8px 0",
-    "&.first": { mt: 0 },
+  "& .turn:hover .late, & .turn:focus-within .late, & .turn:hover .cp, & .turn:focus-within .cp":
+    { opacity: 1 },
+  "& .cp": {
+    position: "absolute",
+    opacity: 0,
+    transition: `opacity ${fast}`,
   },
+  "& .say > .cp": { right: "100%", top: "7px", mr: "4px" },
+  "& .reply > .cp": { left: "100%", top: "-1px", ml: "8px" },
   "& .mono": {
     typography: "reading_side",
     fontFamily: "var(--ds-font-mono)",
@@ -674,26 +565,48 @@ const words = {
     scrollbarWidth: "none",
     "&[data-more]": goesOn,
     "&:focus-visible": { outlineOffset: "-2px" },
+    "&.wraps": { whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
   },
-  "& .own": { color: "text.secondary" },
+  "& .own": {
+    color: "text.secondary",
+    "&.bad": {
+      display: "flex",
+      gap: "6px",
+      "& > svg, & > .iconify": {
+        flex: "none",
+        mt: "2px",
+        color: "status.warning.fg",
+      },
+    },
+  },
   "& .some": { ...lines(5), typography: "reading", textAlign: "start" },
   "& .note, & .empty, & .later": { color: "text.tertiary" },
   "& .later": { typography: "s1", textAlign: "center" },
   "& .empty": { typography: "reading" },
   "& .say .empty": { lineHeight: "38px" },
+  // A shortened preview in the place of the message.
+  "& .pv": {
+    display: "flex",
+    gap: "6px",
+    mt: "8px",
+    color: "text.secondary",
+    "& > svg, & > .iconify": {
+      flex: "none",
+      mt: "2px",
+      color: "status.warning.fg",
+    },
+  },
   // Who speaks is told by form: the user in a bubble at the right, the agent
   // as plain text at the left.
   "& .ask": {
     display: "flex",
     flexDirection: "column",
     alignItems: "flex-end",
-    "& > .more": { display: "none" },
-    "&[data-long] > .more": { display: "inline-flex" },
   },
   "& .say": {
+    position: "relative",
     display: "flex",
     justifyContent: "flex-end",
-    gap: 1.25,
     maxWidth: "100%",
   },
   "& .bub": {
@@ -704,33 +617,33 @@ const words = {
     typography: "reading",
     textAlign: "start",
     whiteSpace: "pre-wrap",
-  },
-  // Cut: the part that matters, moved there by its scroll, without its empty
-  // lines, and above it the first line where that part begins further in.
-  "& .ask[data-cut]": {
-    "& .blank": { display: "none" },
-    "& .win": { maxHeight: "calc(var(--rows) * 22px)", overflow: "hidden" },
-    "&[data-off] .bub::before": {
-      content: 'attr(data-first) " …"',
-      display: "block",
-      ...cut,
-      color: "text.secondary",
+    // As it was typed, sign for sign.
+    "&.typed": {
+      typography: "reading_side",
+      fontFamily: "var(--ds-font-mono)",
+      p: "10px 14px",
     },
-    "&[data-off] .win": {
-      maxHeight: "calc((var(--rows) - 1) * 22px + var(--more, 0px))",
-      ...faded("6px", "0px"),
+    // What is cut out of its middle.
+    "& .mid": {
+      position: "relative",
+      display: "flex",
+      minHeight: 22,
+      my: 0,
+      whiteSpace: "normal",
+      "&::after": spread("-2px 0"),
     },
-    "&[data-goes-on] .win": faded("0px", "26px"),
-    "&[data-off][data-goes-on] .win": faded("6px", "26px"),
+    // Hidden until found works on a box, not on words in a line.
+    "& .tucked": { display: "block" },
   },
-  "& .here": { position: "relative", mb: 0.75 },
+  "& .reply": { position: "relative" },
+  "& .here": { position: "relative", mb: "6px" },
   "& .what": {
     position: "relative",
     typography: "reading",
     fontWeight: 500,
     textWrap: "pretty",
     paddingInlineStart: "22px",
-    "& svg, & .iconify": {
+    "& > svg, & > .iconify": {
       position: "absolute",
       insetInlineStart: 0,
       top: "3px",
@@ -739,32 +652,35 @@ const words = {
     "& strong": { fontWeight: 600, color: "status.danger.fg" },
   },
   "& .here.off .what": {
-    "& svg, & .iconify": { color: strongIcon },
-    "& strong": { color: "text.primary" },
-  },
-  "& .cmp": {
-    position: "relative",
+    fontWeight: 400,
     color: "text.secondary",
-    mt: "2px",
-    paddingInlineStart: "22px",
-    "&.ok": { color: "text.primary", fontWeight: 500 },
-    "& > svg, & > .iconify": {
-      position: "absolute",
-      insetInlineStart: "1px",
-      top: "2px",
-      color: strongIcon,
-    },
+    "& > svg, & > .iconify": { color: strongIcon },
+    "& strong": { fontWeight: 500, color: "text.secondary" },
   },
+  "& .cmp": { color: "text.secondary", mt: "2px" },
+  "& .here .cmp": { paddingInlineStart: "22px" },
   "& .reply > .cmp": { m: "0 0 6px" },
+  // What came under the eye: a sign in the margin, and no letter.
+  "& .soft .fn": { display: "none" },
+  "& .sign": {
+    position: "absolute",
+    top: "3px",
+    left: "-22px",
+    width: 16,
+    height: 16,
+    color: "status.danger.fg",
+    "&::after": spread("-5px"),
+  },
+  "&[data-wide] .sign": { left: "-26px" },
   "& .raw": {
-    typography: "reading",
-    fontFamily: "inherit",
+    typography: "reading_side",
+    fontFamily: "var(--ds-font-mono)",
     whiteSpace: "pre-wrap",
   },
   "& .around": {
     typography: "reading",
     "& p": { textAlign: "start" },
-    "& p + p": { mt: 0.75 },
+    "& p + p": { mt: "6px" },
   },
   "& .some + .more, & .around + .more": { mt: "2px" },
   "& .foot": {
@@ -773,31 +689,23 @@ const words = {
     flexWrap: "wrap",
     gap: "0 10px",
     minHeight: 24,
-    mt: "6px !important",
+    mt: "8px !important",
   },
-  "& .acts": {
-    display: "inline-flex",
-    gap: "2px",
-    opacity: 0,
-    transition: `opacity ${fast}`,
-    [COARSE]: { opacity: 1 },
-  },
-  "& .turn:hover .acts, & .turn:focus-within .acts": { opacity: 1 },
-  "& .col > .note": { pb: 2.5 },
-  "& .run": { pb: 1.75 },
-  "& .run + .run": { mt: -1 },
+  "& .tev": { display: "flex", flexWrap: "wrap", gap: "4px" },
+  "& .run": { pb: "14px" },
+  "& .run + .run": { mt: "-8px" },
 };
 
 const folds = {
   "& .folded": {
     display: "flex",
     alignItems: "center",
-    gap: 0.75,
+    gap: "6px",
     width: "calc(100% + 16px)",
-    mx: -1,
+    mx: "-8px",
     my: 0,
     minHeight: 24,
-    px: 1,
+    px: "8px",
     borderRadius: RADIUS.md,
     color: "text.secondary",
     typography: "reading_side",
@@ -814,8 +722,21 @@ const folds = {
     },
     [COARSE]: { minHeight: 40 },
   },
-  "& .press.folded": { px: 1 },
-  // The reply right before the break: up to four lines where there is room.
+  "& .press.folded": { px: "8px" },
+  "& .press.folded.calls": {
+    display: "inline-flex",
+    width: "auto",
+    "& .line": {
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "6px",
+      "& svg, & .iconify": { flex: "none", color: icon },
+    },
+    "& .bad svg, & .bad .iconify": { color: "status.warning.fg" },
+  },
+  "& .called > * + *": { mt: "6px" },
+  // The reply right above the turn it opened on: up to four lines where there
+  // is room.
   "& .press.folded.prior": {
     alignItems: "flex-start",
     py: "3px",
@@ -827,15 +748,14 @@ const folds = {
     "& > svg, & > .iconify": { mt: "3px" },
     "& .size": { pt: "1px" },
   },
-  "& .turn > .reply:not(.open) > .folded": { mt: -0.75 },
   "& .md ol": { listStyle: "decimal" },
   "& .md ul": { listStyle: "disc" },
   "& .md ul ul": { listStyle: "circle" },
   "& .md li.gap": { listStyle: "none", marginInlineStart: "-24px" },
   "& .gap .more": { my: "2px" },
   "& .tuck": { marginInline: "2px 6px", p: 0, verticalAlign: "baseline" },
-  "& .tucked": { display: "inline-block" },
-  "& .tucked:not([data-hide])": { display: "inline" },
+  "& .md .tucked": { display: "inline-block" },
+  "& .md .tucked:not([data-hide])": { display: "inline" },
   "& .seg": { display: "block" },
   "& .more.lines": {
     position: "sticky",
@@ -850,7 +770,8 @@ const folds = {
   "& .ln.named, & .ln.whole": {
     position: "sticky",
     left: 0,
-    width: "calc(100cqi - 24px)",
+    width: "auto",
+    maxWidth: "calc(100cqi - 60px)",
     whiteSpace: "pre-wrap",
   },
   "& .ln.named": { bgcolor: "action.selected" },
@@ -873,15 +794,15 @@ const tools = {
     },
     "& > .more": {
       width: "100%",
-      gap: 1.25,
+      gap: "10px",
       p: "4px 10px",
       "&:focus-visible": { outlineOffset: "-2px" },
     },
   },
-  "& .head": {
+  "& .tools .head": {
     display: "flex",
     alignItems: "center",
-    gap: 1,
+    gap: "8px",
     width: "100%",
     minHeight: 32,
     p: "6px 10px",
@@ -922,7 +843,7 @@ const tools = {
       whiteSpace: "pre-wrap",
       "&:focus-visible": { outlineOffset: "-2px" },
     },
-    "& pre + p": { mt: 1 },
+    "& pre + p": { mt: "8px" },
   },
   "&[data-tight]": {
     "& .args": { display: "none" },
@@ -931,24 +852,13 @@ const tools = {
 };
 
 const states = {
-  "& .end": {
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "flex-start",
-    gap: 1.75,
-    color: "text.tertiary",
-    "& .claimed": { display: "grid", gap: 1.75 },
-    "& .MuiButton-root": { maxWidth: "100%" },
-    "& > .MuiButton-root": { height: 32 },
-    "& .nx": { ...cut, minWidth: 0 },
-  },
   "& .gone": {
     display: "grid",
-    gap: 1.25,
+    gap: "10px",
     justifyItems: "start",
     typography: "reading",
     maxWidth: 480,
-    pt: 1.5,
+    pt: "12px",
     "& p": { color: "text.secondary" },
     "& .lead": {
       typography: "reading",
@@ -956,15 +866,6 @@ const states = {
       letterSpacing: 0,
       color: "text.primary",
     },
-    "& + .end": { mt: "28px" },
-  },
-  "& .kept": {
-    display: "grid",
-    gap: 1.5,
-    mt: 0.5,
-    "& li": { display: "grid", gridTemplateColumns: "28px 1fr" },
-    "& .sq": { mt: "3px" },
-    "& .dim": { typography: "s1", color: "text.tertiary", ml: 0.75 },
   },
   "& .sk": {
     display: "block",
@@ -974,221 +875,49 @@ const states = {
   // The next conversation is often there at once: grey lines only when it
   // takes a while.
   "@keyframes reader-late": { from: { visibility: "hidden" } },
-  "& .late": { animation: "reader-late 600ms step-end" },
-  "& .wait > .sk + .sk": { mt: 1.25 },
-  "& .turns .wait > .sk": { m: "0 0 14px 28px" },
-  "& .bubble": { width: 260, height: 38, borderRadius: RADIUS.xl },
-  "& .col.wait .ask": { mb: "18px" },
-  "& .col.wait .sk + .ask": { mt: "28px" },
+  "& .late1": { animation: "reader-late 600ms step-end" },
 };
 
-// The conversations of the topic: in the place of the claim, or a sheet over
-// the words in one column.
-const list = {
-  "& .list": {
-    position: "absolute",
-    zIndex: 9,
-    top: 42,
-    left: 16,
-    right: 16,
-    p: 1,
-    maxHeight: "min(520px, 72vh)",
-    overflow: "auto",
-    borderRadius: RADIUS.lg,
-    bgcolor: "background.overlay",
-    boxShadow: floating,
-    // Its head stays while the rows scroll under it; a row that is brought
-    // into sight stops below it. It begins two pixels above the list's edge,
-    // or a row shows through between them at a zoom of 125 %.
-    "& .lh": {
-      position: "sticky",
-      zIndex: 1,
-      top: "-10px",
-      m: "-10px -8px 0",
-      p: "10px 8px 4px 16px",
-      bgcolor: "inherit",
-      color: "text.secondary",
-      typography: "label_md",
-    },
-    // All of them, or those that ended badly.
-    "& .which": {
-      position: "sticky",
-      zIndex: 1,
-      top: "-10px",
-      m: "-10px -8px 0",
-      p: "12px 8px 0 14px",
-      minHeight: 40,
-      bgcolor: "inherit",
-    },
-    // A pixel over each other: at a zoom of 125 % the two leave a gap.
-    "& .which + .lh": { top: "29px", m: "-1px -8px 0", pt: "5px" },
-    // The rows fade out under it, as the words do under the bar.
-    "& .lh::after": {
-      content: '""',
-      position: "absolute",
-      inset: "100% 0 auto",
-      height: 12,
-      bgcolor: "inherit",
-      maskImage: "linear-gradient(black, transparent)",
-      pointerEvents: "none",
-    },
-    "& .row": { scrollMarginBlock: "84px 8px" },
-    "& .edge": { display: "flex", justifyContent: "center", py: 0.5 },
-  },
-  "&[data-wide] .list": {
-    top: 48,
-    left: 0,
-    right: "auto",
-    bottom: 0,
-    width: 368,
-    maxHeight: "none",
-    p: "12px 12px 24px",
-    borderRadius: 0,
-    boxShadow: "none",
-    bgcolor: "background.paper",
-    borderRight: "1px solid",
-    borderRightColor: "border.subtle",
-    "& .lh": { top: "-14px", m: "-14px -12px 0", p: "14px 12px 4px 20px" },
-    "& .which": { top: "-14px", m: "-14px -12px 0", p: "14px 12px 0 18px" },
-    "& .which + .lh": { top: "25px", m: "-1px -12px 0", pt: "5px" },
-  },
-};
-
-/** One row of a list of conversations: its name, how it ended, what the user
- * asked and the words that broke. The row in sight is open: its sentence
- * stands in the place of what was asked, which one sees beside the list. */
-export const rowSx = onGrid({
-  "& .row": {
-    display: "grid",
-    gridTemplateColumns: "minmax(0, 1fr) auto",
-    gap: "1px 10px",
-    width: "100%",
-    p: 1,
-    textAlign: "left",
-    borderRadius: RADIUS.md,
-    typography: "reading_side",
-    "&:hover": { bgcolor: "action.hover" },
-    "&[aria-current]": { bgcolor: "action.selected" },
-    "&:focus-visible": { outlineOffset: "-2px" },
-    "& .t": { ...cut, fontWeight: 600 },
-    "&.was .t": { fontWeight: 400 },
-    "& .o": {
-      typography: "s1",
-      lineHeight: "18px",
-      color: "text.secondary",
-      "&.usual": { color: "text.tertiary" },
-    },
-    "& .a, & .s": {
-      ...cut,
-      gridColumn: "1 / -1",
-      unicodeBidi: "plaintext",
-      lineHeight: "20px",
-    },
-    "& .s": { color: "text.secondary" },
-    "& .q": { textUnderlineOffset: "3px", p: 0 },
-    "& .q:not(.red)": { background: "none" },
-    "& .y": {
-      display: "none",
-      gridColumn: "1 / -1",
-      p: "1px 0 3px",
-      textWrap: "pretty",
-    },
-    "&[aria-current] .y, &:focus-visible .y": { display: "block" },
-    "&[aria-current] .y ~ .s, &:focus-visible .y ~ .s": { pt: "1px" },
-    "&[aria-current]:has(.y) .a, &:focus-visible:has(.y) .a": {
-      display: "none",
-    },
-    "&[aria-current] .s": { ...lines(2), whiteSpace: "normal" },
-    "&[aria-current] .t": { whiteSpace: "normal" },
-  },
-});
-
-/** The mark and its letter, for the cards and lists outside the reader. */
-export const markSx = onGrid(marks);
-
+// Two columns: arrows of folds hang in the margin, so their words start where
+// all others do; code, tables and tool calls take the room there is.
 const twoColumns = {
   "&[data-wide]": {
-    "& .sheet": {
-      display: "grid",
-      gridTemplateColumns: "368px minmax(0, 1fr)",
-      overflow: "hidden",
-    },
-    "& .sheet.bare": { gridTemplateColumns: "1fr" },
-    "& .claim": {
-      display: "flex",
-      flexDirection: "column",
-      overflow: "auto",
-      borderRight: "1px solid",
-      borderRightColor: "border.subtle",
-      overscrollBehavior: "contain",
-    },
-    "& .read": { flex: "1 0 auto", p: "24px 24px 20px" },
-    "& .turns": { mt: 2.5 },
-    "& .ways": {
-      display: "grid",
-      position: "sticky",
-      bottom: 0,
-      p: "12px 24px",
-      bgcolor: "background.paper",
-      borderTop: "1px solid",
-      borderTopColor: "border.subtle",
-    },
-    // The claim runs on under the row at its foot: a soft edge says so.
-    "& .claim[data-on] > .ways::before": {
-      content: '""',
-      position: "absolute",
-      inset: "-25px 0 auto",
-      height: 24,
-      background: (theme) =>
-        `linear-gradient(transparent, ${theme.palette.background.paper})`,
-      pointerEvents: "none",
-    },
-    "& .ways .quietly": { ml: "auto", mr: -1, px: 1 },
-    "& .talk": {
-      overflow: "auto",
-      overscrollBehavior: "contain",
-      overflowAnchor: "none",
-    },
-    // What was scrolled under the bar fades out there, as the claim does above
-    // its foot, for a line cut in half looks like a mistake.
-    "& .talk[data-under]::before": {
-      content: '""',
-      display: "block",
-      position: "sticky",
-      zIndex: 3,
-      top: "-2px",
-      height: 30,
-      mb: "-30px",
-      background: (theme) =>
-        `linear-gradient(${theme.palette.background.paper} 8px, transparent)`,
-      pointerEvents: "none",
-    },
-    "& .col": { maxWidth: 592, p: "20px 56px 32px" },
-    // The arrow of a fold hangs in the margin, so its words start where all
-    // others do.
-    "& .col .press.folded": {
+    "& .col .press.folded:not(.calls)": {
       marginInline: "-26px -8px",
       width: "calc(100% + 34px)",
     },
+    "& .col .press.folded.calls": { ml: "-26px" },
     "& .col .gap .more, & .foot > .more:first-of-type, & .around + .more, & .some + .more":
       { marginInlineStart: "-18px" },
-    // Code and tool calls take part of the margin: their icons and numbers
-    // hang in it, their words start near the text.
-    "& .col .md > .md-code, & .col .tools": { marginInline: "-32px" },
-    "& .col .md > .md-table": { marginInline: "-11px -32px" },
+    "& .col .md": {
+      display: "grid",
+      gridTemplateColumns: "minmax(0, 1fr)",
+      "& > *": { minWidth: 0 },
+      "& > .md-code, & > .md-table": {
+        justifySelf: "center",
+        width: "max-content",
+        mx: 0,
+        maxWidth: "calc(100cqi - 48px)",
+      },
+      "& > .md-code": { minWidth: "calc(100% + 64px)", containerType: "normal" },
+      "& > .md-table": { minWidth: "calc(100% + 22px)" },
+    },
+    "& .col .tools": {
+      marginInline: "calc((100% - min(100cqi - 48px, 760px)) / 2)",
+    },
+    // Code a user pasted runs up to 200 px further to the left.
+    "& .col .ask:has(.mono)": {
+      marginInlineStart:
+        "calc(-1 * clamp(0px, 50cqi - var(--m, 560px) / 2 - 56px, 200px))",
+    },
+    "& .ln.named, & .ln.whole": { maxWidth: "calc(100cqi - 74px)" },
+  },
+  "&:not([data-wide])": {
+    "& .col .cp, & .th .late": { display: "none" },
   },
 };
 
 const media = {
-  [LOW]: {
-    display: "block",
-    overflow: "auto",
-    "& .sheet": { display: "block !important", overflow: "visible" },
-    "& .talk, & .claim": { overflow: "visible" },
-    "& .rail, & .ways": { position: "static" },
-    "& .stuck": { display: "none" },
-    "& .ways": { borderBottom: "1px solid", borderColor: "border.subtle" },
-  },
   [CALM]: {
     "& *, & *::before": {
       animation: "none !important",
@@ -1212,28 +941,28 @@ const media = {
       color: "Canvas",
       forcedColorAdjust: "none",
     },
+    "& .hit": { background: "Highlight", color: "HighlightText" },
     "& .bub": { border: "1px solid" },
-    "& .tl[aria-current], & .rail [aria-current], & .row[aria-current]": {
+    "& .tl[aria-current], & .rail [aria-current]": {
       outline: "1px solid",
       outlineOffset: "-1px",
     },
   },
 };
 
-export const readerSx = onGrid({
+/** The mark and its letter, for the cards and lists outside the screen. */
+export const markSx = marks;
+
+export const readerSx = {
   ...frame,
   ...controls,
   ...marks,
-  ...bar,
-  ...claim,
   ...turnLines,
-  ...oneColumn,
+  ...rail,
   ...words,
   ...folds,
   ...tools,
   ...states,
-  ...list,
-  ...rowSx,
   ...twoColumns,
   ...media,
-});
+};

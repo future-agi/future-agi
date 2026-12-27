@@ -28,38 +28,52 @@ export const inWords = (list) =>
 
 // ---- Numbers and times ----
 
+/** What something cost, to two digits that count: "$0.0097", "$1.20". */
 export function money(value) {
   if (!value) return null;
   if (value < 0.0001) return "under $0.0001";
   if (value >= 0.995) return `$${value.toFixed(2)}`;
-  if (value >= 0.0095) return `$${value.toFixed(3).replace(/0$/, "")}`;
   return `$${Number(value.toPrecision(2)).toFixed(
     Math.min(8, 1 - Math.floor(Math.log10(value))),
   )}`;
 }
 
+/** The same to the last digit that was recorded. */
+export const exactMoney = (value) =>
+  value ? `$${Number(value.toFixed(8))}` : null;
+
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
+const inTwo = (many, rest, a, b) =>
+  `${many} ${a}${rest ? ` ${rest} ${b}` : ""}`;
 
-/** How long: "45 s", "19 min", "2 h 5 min"; in days from a day on. */
+/** How long, in two parts: "2.4 s", "45 s", "5 min 21 s", "2 h 5 min"; in
+ * days from a day on. */
 export function lasted(ms) {
-  if (ms < 1.5 * MINUTE) return `${Math.round(ms / 1000)} s`;
-  const minutes = Math.round(ms / MINUTE);
-  if (minutes < 60) return `${minutes} min`;
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))} ms`;
+  if (ms < 9950) return `${Number((ms / 1000).toFixed(1))} s`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) {
+    return inTwo(Math.floor(seconds / 60), seconds % 60, "min", "s");
+  }
   if (ms >= DAY) return count(Math.round(ms / DAY), "day");
-  const rest = minutes % 60;
-  return `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+  const minutes = Math.round(ms / MINUTE);
+  return inTwo(Math.floor(minutes / 60), minutes % 60, "h", "min");
 }
 
 /** The time between two turns: "40 min later", "6 hours later". */
-export const later = (ms) =>
-  ms > 3 * HOUR && ms < DAY
-    ? `${Math.round(ms / HOUR)} hours later`
-    : `${lasted(ms)} later`;
+export function later(ms) {
+  if (ms < HOUR) return `${Math.round(ms / MINUTE)} min later`;
+  if (ms > 3 * HOUR && ms < DAY) return `${Math.round(ms / HOUR)} hours later`;
+  return `${lasted(ms)} later`;
+}
 
 export const clock = (date) =>
   date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+/** With its seconds, as every turn says when it began. */
+export const time = (date) => date.toLocaleTimeString("en-GB");
 export const dayOf = (date) =>
   date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 export const sameDay = (a, b) => a.toDateString() === b.toDateString();
