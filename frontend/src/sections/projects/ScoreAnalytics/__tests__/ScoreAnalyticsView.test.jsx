@@ -214,9 +214,7 @@ describe("Annotation scores", () => {
   ])(
     "moves it to what is said of an opened score without answers, last given %s",
     (lastAt, said) => {
-      hook.list = ok(
-        overview([overviewRow("t")], { unscored: [label("s")] }),
-      );
+      hook.list = ok(overview([overviewRow("t")], { unscored: [label("s")] }));
       hook.report = ok(
         starReport([0, 0, 0, 0, 0], { details: { last_at: lastAt } }),
       );
