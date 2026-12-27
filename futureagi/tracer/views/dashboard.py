@@ -6803,7 +6803,7 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                     deleted=False,
                     position__gt=instance.position,
                 ).update(position=F("position") + 1)
-                max_len = DashboardWidget._meta.get_field("name").max_length
+                max_len = DashboardWidget._meta.get_field("name").max_length or 255
                 suffix = " (Copy)"
                 new_widget = DashboardWidget.objects.create(
                     dashboard=instance.dashboard,
