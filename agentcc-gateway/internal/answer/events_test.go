@@ -160,7 +160,7 @@ func TestALargeEventKeepsItsPartUntilTheClientHasIt(t *testing.T) {
 			}
 			next(large[200_000:])
 			check("it is here", false, true)
-			if held := e.share.Held(); held != 7*300_000 {
+			if held := e.share.Held(); held != eventWeight*300_000 {
 				t.Errorf("300,000 bytes hold %d", held)
 			}
 			next(large)

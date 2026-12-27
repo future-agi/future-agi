@@ -187,6 +187,40 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 	}
 }
 
+// A stream whose time ends while it waits for memory says nothing about the schema that the
+// gateway added to its request: the next one goes out with it.
+func TestAWaitForMemoryBeforeTheFirstWordsKeepsTheSchema(t *testing.T) {
+	for _, client := range []string{"Messages", "GenAI"} {
+		t.Run(client, func(t *testing.T) {
+			event := `data: {"id":"c","object":"chat.completion.chunk","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":%q}}]}` + "\n\n"
+			upstream := newSchemaServer(t, chatAnswer, chatStream, func(w http.ResponseWriter, _ bool) bool {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, event, "")
+				w.(http.Flusher).Flush()
+				_, _ = fmt.Fprintf(w, event, largeAnswer)
+				_, _ = io.WriteString(w, chatStream)
+				return true
+			})
+			memory := answer.NewMemory(1)
+			gateway := answersTakeMemory(memory)(gatewayTo(t, upstream, "gpt-4o", nil).httpServer.Handler)
+			path, body := citiesFor(client, "gpt-4o", "where?", true)
+			ask := func(want int) {
+				t.Helper()
+				req, w := bridgeRequest(path, body), httptest.NewRecorder()
+				req.Header.Set("x-agentcc-timeout", "300ms")
+				if gateway.ServeHTTP(w, req); w.Code != want {
+					t.Fatalf("status %d: %.300s", w.Code, w.Body)
+				}
+				upstream.wantCalls(t, true)
+			}
+			free := fillTexts(t, memory)
+			ask(http.StatusGatewayTimeout)
+			free()
+			ask(http.StatusOK)
+		})
+	}
+}
+
 // The error of a stream that a limit cuts says whether it waited for memory then, for every
 // reader that asks whose failure it was, like the account of a pool.
 func TestAStreamCutWhileItWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
