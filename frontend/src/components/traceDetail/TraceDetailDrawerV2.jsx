@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
 } from "react";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import PropTypes from "prop-types";
@@ -1022,6 +1023,16 @@ const TraceDetailDrawerV2 = ({
     open && sharedToken ? traceId : null,
     ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
+  const asked = sharedToken ? sharedTrace : ownTrace;
+  // Closed it asks for nothing any more. What it showed stays in it until it
+  // has slid out.
+  const last = useRef(null);
+  if (open) last.current = { traceId, asked };
+  const [isOut, setIsOut] = useState(!open);
+  useEffect(() => {
+    if (open) setIsOut(false);
+  }, [open]);
+  const slides = !open && !isOut && last.current?.traceId === traceId;
   const {
     data: traceData,
     isLoading,
@@ -1029,7 +1040,7 @@ const TraceDetailDrawerV2 = ({
     error,
     isFetching,
     refetch,
-  } = sharedToken ? sharedTrace : ownTrace;
+  } = slides ? last.current.asked : asked;
   // A failed refresh must not present cached spans or totals as current data.
   const data = isError ? undefined : traceData;
   // Skills loaded in this trace (SKILL-TRACES §7.2), behind skillTraces.
@@ -1442,6 +1453,7 @@ const TraceDetailDrawerV2 = ({
         onClose={onClose}
         focusBack={focusBack}
         variant="persistent"
+        SlideProps={{ onExited: () => setIsOut(true) }}
         PaperProps={{
           ...(takesFocus && {
             ref: setPanel,
