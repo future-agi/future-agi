@@ -26,7 +26,10 @@ While the mark stands:
   then, and shows the topics the others show.
 
 What a person does (a rename, a merge, a new grouping, the settings) moves the
-stamps as it ever does, and everybody sees it at once.
+stamps as it ever does, and everybody sees it at once. Removing a session
+moves none: it is noted (``note_removed``), and nothing read before is held any
+more. It goes when it would have on any other day, and is shown to nobody for
+longer than ``freshness`` allows (``Standing``).
 
 These are the pages of one project. All projects is of many, whose settings,
 first sorts and new sessions go on: it is built as ever, and only the row of a
@@ -43,6 +46,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -67,6 +71,12 @@ OUT_OF_SIGHT = {"removed": True, KEY: True}
 OPEN_STATUSES = ("active", "candidate")
 # Beside a copy's own key: that a night kept it on (``keep_on``).
 KEPT_ON = "kept-on"
+# When sessions of a project were removed lately (``note_removed``), for as
+# long as a page from before may still be shown; those less than
+# REMOVED_EVERY_S apart are noted as one.
+REMOVED_PREFIX = "topics-removed:v1"
+REMOVED_KEPT_S = 2 * LASTS_S
+REMOVED_EVERY_S = 60
 
 
 def _pid(project) -> str:
@@ -79,6 +89,10 @@ def _mark_key(project) -> str:
 
 def _ended_key(project) -> str:
     return f"{ENDED_PREFIX}:{_pid(project)}"
+
+
+def _removed_key(project) -> str:
+    return f"{REMOVED_PREFIX}:{_pid(project)}"
 
 
 def _cache_call(method: str, *args) -> Any:
@@ -170,22 +184,93 @@ def note_handoff(project, topic_id) -> bool:
 
 
 # ─── What the pages keep ─────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Standing:
+    """How a project's pages stand to its nightly runs at one moment
+    (``standing``). ``left``: for how many more seconds one holds them, 0 for
+    none. ``since``: a page built before that is behind (``last_end``).
+    ``removed``: when sessions of the project were removed lately."""
+
+    left: int = 0
+    since: float = 0.0
+    removed: tuple[float, ...] = ()
+
+    def removal_after(self, read_at: float | None) -> float | None:
+        """When a session was first removed that what was read at ``read_at``
+        may still show (None: when that was is not known)."""
+        for at in self.removed:
+            if read_at is None or read_at < at + REMOVED_EVERY_S:
+                return max(at, read_at or 0.0)
+        return None
+
+    def holds(self, read_at: float | None) -> bool:
+        """Whether a night holds what was read at ``read_at`` as it is. Not
+        once a session was removed since: that goes as on any other day."""
+        return self.left > 0 and self.removal_after(read_at) is None
+
+    def shows(self, read_at: float) -> bool:
+        """Whether a page read at ``read_at`` may be shown while the next is
+        built: for MAX_AGE_S, and longer by a night's length while one holds
+        the page and just after its end; but no longer than MAX_AGE_S after a
+        session was removed that may be in it."""
+        now = time.time()
+        if now - read_at <= freshness.MAX_AGE_S:
+            return True
+        removal = self.removal_after(read_at)
+        if removal is not None and now - removal > freshness.MAX_AGE_S:
+            return False
+        held = self.left > 0 or now - self.since < freshness.MAX_AGE_S
+        return held and now - read_at <= LASTS_S + freshness.MAX_AGE_S
+
+
+def standing(project) -> Standing:
+    if project is None:
+        return Standing()
+    keys = [_mark_key(project), _ended_key(project), _removed_key(project)]
+    found = _cache_call("get_many", keys) or {}
+    mark, ended, removed = (found.get(key) for key in keys)
+    return Standing(
+        left=max(0, int(mark["until"] - time.time())) if isinstance(mark, dict) else 0,
+        since=float(ended["at"]) if isinstance(ended, dict) else 0.0,
+        removed=tuple(removed or ()),
+    )
+
+
 def holds(project) -> int:
     """For how many more seconds the project's night holds its pages; 0 for
     no night."""
-    mark = mark_of(project)
-    return 0 if mark is None else max(0, int(mark["until"] - time.time()))
+    return standing(project).left
 
 
-def keep_on(key: str, left: int) -> None:
-    """Keeps the copy under ``key`` for the ``left`` seconds a night has
-    (``holds``), and notes that it did, for ``left_over``."""
-    _cache_call("touch", key, left)
-    _cache_call("set", f"{key}:{KEPT_ON}", True, left)
+def note_removed(project) -> None:
+    """Sessions of the project were removed: a page or a copy from before is
+    not held as it is any more (``Standing``). Said once the removal can be
+    read."""
+    from django.db import transaction
+
+    def say() -> None:
+        now = time.time()
+        found = _cache_call("get", _removed_key(project)) or []
+        times = [at for at in found if now - at < REMOVED_KEPT_S]
+        if not times or now - times[-1] >= REMOVED_EVERY_S:
+            _cache_call("set", _removed_key(project), [*times, now], REMOVED_KEPT_S)
+
+    transaction.on_commit(say)
+
+
+def keep_on(key: str, stands: Standing, read_at: float | None) -> bool:
+    """Whether a night holds the copy under ``key``, of what was read at
+    ``read_at``, as it is. It is then kept until the night may end at the
+    latest, and it is noted that it was, for ``left_over``."""
+    if not stands.holds(read_at):
+        return False
+    _cache_call("touch", key, stands.left)
+    _cache_call("set", f"{key}:{KEPT_ON}", True, stands.left)
+    return True
 
 
 def left_over(key: str, read_at: float | None, seconds: float) -> bool:
-    """Whether the copy found under ``key``, with no night under way, is there
+    """Whether the copy found under ``key``, which no night holds, is there
     only because one kept it on (``keep_on``): of what was read at ``read_at``
     (None when it does not say), and kept for ``seconds`` by itself. It is
     then taken away, to be read again as it would have been by now. How long
@@ -206,15 +291,6 @@ def last_end(projects) -> float:
     found = _cache_call("get_many", [_ended_key(project) for project in projects])
     ends = (one["at"] for one in (found or {}).values() if isinstance(one, dict))
     return float(max(ends, default=0.0))
-
-
-def max_age(held: int, behind: float) -> int:
-    """How long ago what a page's last build shows may have been read: longer
-    by a night's length while one holds the page (``holds``), and just after
-    one ended (``last_end``), while the next build is under way."""
-    if held or time.time() - behind < freshness.MAX_AGE_S:
-        return LASTS_S + freshness.MAX_AGE_S
-    return freshness.MAX_AGE_S
 
 
 def shown(project, lens: str, version: int, topics: str) -> tuple[int, str]:

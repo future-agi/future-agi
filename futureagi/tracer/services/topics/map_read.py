@@ -27,6 +27,7 @@ import contextvars
 import hashlib
 import math
 import threading
+import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
@@ -158,11 +159,12 @@ SUBTOPIC_COUNTS = "_subtopic_counts"
 # (``_pair_counts``), kept with a build for a topic page's counted parts
 # (``_focus``) and taken off every answer.
 PAIR_COUNTS = "_pair_counts"
-# Which build this is, as its fresh stamp names it, and the exact end of its
-# window (its key holds the hour alone).
+# Which build this is, as its fresh stamp names it, the exact end of its
+# window (its key holds the hour alone), and when it was begun.
 BUILD_ID = "_build"
 BUILT_TO = "_built_to"
-PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO})
+BUILT_AT = "_built_at"
+PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO, BUILT_AT})
 REBUILD_STAMP = "rebuild"
 REBUILD_SLOT_S = 300
 # Background rebuilds at once in one process (``_start_rebuild``); a lapsed
@@ -1795,6 +1797,7 @@ def _hour_build(
             _revalidate(project, config, lens, unit, layout, end, key)
             return {**older, "meta": {**older["meta"], "refreshing": True}}
     if result is None:
+        began = time.time()
         result = _build(
             project,
             config,
@@ -1825,6 +1828,7 @@ def _hour_build(
             ttl = 60 if sorting else (WARM_TTL_S if warm else CACHE_SECONDS)
             result[BUILD_ID] = uuid.uuid4().hex
             result[BUILT_TO] = end.isoformat()
+            result[BUILT_AT] = began
             # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves
             # both. The stamp goes first, so no read finds the build without
             # it and rebuilds what was just built.
@@ -1841,17 +1845,19 @@ def _hour_build(
 
 
 def _held_build(project, key: str, end) -> dict | None:
-    """The build kept under ``key`` while a nightly run holds the project's
-    pages, kept on until that is over; None without one, and for a map with a
-    topic still sorting in, which follows that as ever."""
-    left = night.holds(project)
-    if not left:
+    """The build kept under ``key`` while a nightly run holds it as it is
+    (``night.Standing.holds``), kept on until that is over; None without one,
+    and for a map with a topic still sorting in, which follows that as ever."""
+    stands = night.standing(project)
+    if not stands.left:
         return None
     found = _whole(_kept_build(key), end)
     if found is None or any(c["flags"].get("sorting") for c in found["clusters"]):
         return None
+    if not stands.holds(found.get(BUILT_AT)):
+        return None
     try:
-        cache.touch(key, max(left, KEPT_S))
+        cache.touch(key, max(stands.left, KEPT_S))
     except Exception:  # noqa: BLE001 - it lapses, and is built again
         logger.warning("topics_map_build_unheld", exc_info=True)
     return found

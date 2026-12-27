@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.core.cache import cache
+from django.db import transaction
 
 from tracer.models.project import Project
 from tracer.models.topics import (
@@ -34,6 +35,7 @@ from tracer.services.topics import (
     add_preview,
     analytics,
     changes,
+    erasure,
     explore,
     freshness,
     map_read,
@@ -44,6 +46,7 @@ from tracer.services.topics import (
     store,
     topic_detail,
 )
+from tracer.services.topics.explore import hurt_snapshot
 from tracer.tests import test_topics_overview_2_reads as reads
 from tracer.tests._topics import live, topic
 from tracer.tests.test_topics_overview_2_reads import NOW, WINDOW, at, by_name, fact
@@ -335,6 +338,128 @@ def test_an_edit_during_the_run_is_seen_at_once(world, rebuilds, change, refunds
     assert set(rows) - {name} == before - {"Refunds"}
 
 
+# ─── A session that is removed ───────────────────────────────────────────────
+def _one_of_refunds(world) -> str:
+    rows = TopicAssignment.no_workspace_objects.filter(
+        topic=world["refunds"], started_at=at(days=2)
+    )
+    return str(rows.get().unit_id)
+
+
+@pytest.mark.parametrize("remove", [store.tombstone_units, store.erase_units])
+@pytest.mark.parametrize("which", PAGES)
+def test_a_session_removed_in_the_run_goes_as_on_any_other_day(
+    world, rebuilds, clock, which, remove
+):
+    """It was shown until the run was over, unmarked, and while the next page
+    was built: for up to an hour."""
+    read = PAGES[which]
+    before = read(world)
+    night.begin(world["project"])
+    for minutes in (0, 20):
+        clock(minutes * 60)
+        assert read(world) == before
+
+    assert remove(str(world["project"].pk), [_one_of_refunds(world)]) == 1
+    clock(night.REMOVED_EVERY_S)
+    assert read(world) == {**before, "refreshing": True}
+    rebuilds.pop()()
+    after = read(world)
+    assert "refreshing" not in after
+    # The pinned week has no card, before or after.
+    assert (after == before) is (which == "the cards")
+    # The page without it is the one the run holds from then on.
+    clock(20 * 60)
+    assert read(world) == after and rebuilds == []
+
+
+def test_a_removed_session_is_shown_for_no_longer_than_on_any_other_day(
+    world, rebuilds, clock
+):
+    before = _list(world)
+    night.begin(world["project"])
+    assert _list(world) == before
+    clock(10 * 60)
+    store.tombstone_units(str(world["project"].pk), [_one_of_refunds(world)])
+    # Nobody asked for the page meanwhile.
+    clock(freshness.MAX_AGE_S - 1)
+    assert _list(world) == {**before, "refreshing": True}
+    clock(2)
+    listed = _list(world)
+    assert "refreshing" not in listed
+    assert listed["totals"]["sessions"] == before["totals"]["sessions"] - 1
+
+
+def test_no_copy_from_before_a_removal_is_kept_on(world, clock):
+    project = world["project"]
+    end = WINDOW[1]
+    ids = scope.UnitIds({"a", "b"})
+    ids.read_at = time.time()
+    scope._keep("ids", ids)
+    with freshness.building() as made_of:
+        assert explore.keep("answer", {"state": "ok", "extra": {}}, made_of)
+        release_attribution._keep("release", [{"id": "m1"}], made_of)
+    built = {"clusters": [], map_read.BUILT_TO: end.isoformat()}
+    cache.set("map", {**built, map_read.BUILT_AT: time.time()}, map_read.KEPT_S)
+    hit = {"topics": "d", "computed_at": datetime.now(UTC).isoformat()}
+    reads: list = []
+
+    def read():
+        reads.append(1)
+        return len(reads)
+
+    def held():
+        stands = night.standing(project)
+        later = datetime.now(UTC) + timedelta(minutes=20)
+        return [
+            scope._kept("ids", stands) is not None,
+            explore.kept("answer", project) is not None,
+            release_attribution._kept("release", project) is not None,
+            map_read._held_build(project, "map", end) is not None,
+            hurt_snapshot._fresh(hit, "d", later, stands),
+            analytics.shared_read("test", project, "want", {}, read, stamp="s") == 1,
+        ]
+
+    held()
+    night.begin(project)
+    for minutes in (0, 4, 8, 8):
+        clock(minutes * 60)
+        assert held() == [True] * 6
+    # A pass that finds nothing to remove lets nothing go.
+    assert store.tombstone_units(str(project.pk), ["nobody"]) == 0
+    assert held() == [True] * 6
+
+    with transaction.atomic():
+        store.tombstone_units(str(project.pk), [_one_of_refunds(world)])
+        # Nobody can see yet that it is gone.
+        assert night.standing(project).removed == ()
+    assert held() == [False] * 6
+    # What is read from then on is held as before.
+    clock(night.REMOVED_EVERY_S)
+    analytics.shared_read("test", project, "want", {"n": 2}, read, stamp="s")
+    clock(20 * 60)
+    kept = analytics.shared_read("test", project, "want", {"n": 2}, read, stamp="s")
+    assert kept == len(reads) == 3
+
+
+def test_removals_one_after_the_other_are_noted_a_minute_apart(world, clock):
+    """Retention takes thousands of sessions, a batch at a time."""
+    project = world["project"]
+    for _ in range(30):
+        night.note_removed(project)
+        clock(10)
+    began = time.time() - 300
+    removed = night.standing(project).removed
+    assert [round(one - began) for one in removed] == [0, 60, 120, 180, 240]
+    stands = night.standing(project)
+    assert stands.removal_after(began + 100) == pytest.approx(began + 100)
+    assert stands.removal_after(began - 9) == pytest.approx(began)
+    assert stands.removal_after(time.time() + 1) is None
+    clock(night.REMOVED_KEPT_S)
+    night.note_removed(project)
+    assert len(night.standing(project).removed) == 1
+
+
 # ─── All projects ────────────────────────────────────────────────────────────
 @pytest.fixture
 def org(world, rebuilds, clock, organization, workspace):
@@ -413,6 +538,20 @@ def test_all_projects_holds_only_the_row_of_the_project_in_its_run(world, org):
     mine, _, _ = org.rows(org.built())
     assert mine["sessions"] == before[0]["sessions"] + 1
     assert (before[0]["suggested"], mine["suggested"]) == (0, 1)
+
+
+def test_a_project_erased_during_anothers_run_leaves_all_projects(world, org):
+    """Its row, its counts and its topics' names stayed until that was over."""
+    found = org.page()
+    assert org.rows(found)[1]["sessions"] == 1
+    night.begin(world["project"])
+    TopicConfig.objects.filter(project=org.busy).update(enabled=False, status="off")
+    assert erasure.erase_project(org.busy.pk, accept_loss=True)
+    assert night.standing(org.busy).removed
+    found = org.next()
+    row = org.rows(found)[1]
+    assert (row["status"], row["sessions"]) == ("off", None)
+    assert "Returns" not in str(found)
 
 
 def test_all_projects_follows_the_end_of_a_run_while_another_goes_on(world, org):
@@ -561,13 +700,11 @@ def test_the_units_a_filter_keeps_stay_the_same_through_the_run(world, clock):
     key = scope._cache_key(project, "sessions", [{"column_id": "x"}], *WINDOW, None)
     scope._keep(key, scope.UnitIds({"a", "b"}))
     clock(200)
-    held = night.holds(project)
-    assert not held
+    assert not night.holds(project)
     night.begin(project)
-    held = night.holds(project)
-    assert scope._kept(key, held) == {"a", "b"}
+    assert scope._kept(key, night.standing(project)) == {"a", "b"}
     clock(30 * 60)
-    kept = scope._kept(key, night.holds(project))
+    kept = scope._kept(key, night.standing(project))
     assert kept == {"a", "b"} and kept.read_at == time.time()
 
 
@@ -607,10 +744,10 @@ def test_a_copy_the_run_kept_on_is_not_found_after_it(world, clock, found):
         return len(reads)
 
     def copies():
-        held = night.holds(project)
+        stands = night.standing(project)
         return [
-            scope._kept("dated", held),
-            scope._kept("undated", held),
+            scope._kept("dated", stands),
+            scope._kept("undated", stands),
             explore.kept("answer", project),
             analytics.shared_read("test", project, "want", {}, read, stamp="s"),
         ]

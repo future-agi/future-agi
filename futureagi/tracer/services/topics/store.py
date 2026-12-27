@@ -1254,6 +1254,8 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
             metrics={},
             signals={},
         )
+        if changed:
+            night.note_removed(project_id)
     return changed
 
 
@@ -1282,6 +1284,8 @@ def erase_units(project_id: str, unit_ids: list[str]) -> int:
         # As in ``tombstone_units``: the facts before what hangs off them.
         list(rows.select_for_update().order_by("pk").values_list("pk", flat=True))
         _, per_model = rows.delete()
+        if fact_ids:
+            night.note_removed(project_id)
         TopicAssignment._base_manager.filter(
             project_id=project_id, unit_id__in=ids
         ).delete()

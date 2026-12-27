@@ -342,21 +342,21 @@ def _once(key: str, read: Callable[[], list[dict]], project=None) -> list[dict]:
 
 def _kept(key: str, project=None, *, behind: bool = False) -> list[dict] | None:
     """A topic's attribution kept under ``key``, noted as read when it was
-    in the page built from it (``freshness``). While the project's nightly run
-    is under way it is kept until that ends, and does not age. One the run
-    kept on is found after it only for a page from before its end (``behind``,
+    in the page built from it (``freshness``). One the project's nightly run
+    holds is kept until that ends, and does not age. One it kept on is found
+    after it only for a page from before its end (``behind``,
     ``night.left_over``)."""
-    held = cache.get(key)
-    if not isinstance(held, dict):
+    found = cache.get(key)
+    if not isinstance(found, dict):
         return None
-    left = 0 if project is None else night.holds(project)
-    if left and not held.get("degraded"):
-        night.keep_on(key, left)
-    elif not behind and night.left_over(key, held.get("at"), ATTRIBUTION_TTL_S):
+    items: list[dict] = found["items"]
+    read_at = found.get("at")
+    stands = night.standing(project)
+    if not found.get("degraded") and night.keep_on(key, stands, read_at):
+        return items
+    if not behind and night.left_over(key, read_at, ATTRIBUTION_TTL_S):
         return None
-    else:
-        freshness.note_kept(held, ATTRIBUTION_TTL_S)
-    items: list[dict] = held["items"]
+    freshness.note_kept(found, ATTRIBUTION_TTL_S)
     return items
 
 

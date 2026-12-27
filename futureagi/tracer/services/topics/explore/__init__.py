@@ -368,10 +368,11 @@ def kept(key: str | None, project=None) -> dict | None:
         return None
     if not isinstance(found, dict) or "answer" not in found:
         return None
-    held = 0 if project is None else night.holds(project)
-    if held and not found.get("degraded"):
-        night.keep_on(key, held)
-    elif night.left_over(key, found["at"], RESULT_TTL_S):
+    read_at = found["at"]
+    held = not found.get("degraded") and night.keep_on(
+        key, night.standing(project), read_at
+    )
+    if not held and night.left_over(key, read_at, RESULT_TTL_S):
         return None
     answer: dict = found["answer"]
     return answer

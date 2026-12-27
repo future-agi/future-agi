@@ -378,16 +378,20 @@ def _storable(result: object) -> bool:
 
 
 def _fresh(
-    snapshot: HurtSnapshot | None, digest: str, now: datetime, held: bool = False
+    snapshot: HurtSnapshot | None,
+    digest: str,
+    now: datetime,
+    stands: night.Standing | None = None,
 ) -> bool:
     """Whether the copy need not be read again yet: for nearly as long as it is
-    kept while a nightly run holds the project's pages (``night``)."""
+    kept while a nightly run holds it as it is (``night``)."""
     if snapshot is None or snapshot.get("topics") != digest:
         return False
     computed = _parse(snapshot.get("computed_at"))
     if computed is None:
         return False
     age = (_aware(now) - computed).total_seconds()
+    held = stands is not None and stands.holds(computed.timestamp())
     return age < (TTL_S - REFRESH_S if held else REFRESH_S)
 
 
@@ -451,7 +455,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
     work: topics that change meanwhile leave a copy that no longer matches,
     never a stale one that does."""
     due: list[Due] = []
-    held = bool(night.holds(project))
+    stands = night.standing(project)
     digests: dict[str, str | None] = {}
     wanted = targets(project, config)
     for days in SPANS_DAYS:
@@ -475,7 +479,7 @@ def _due(project, config, now: datetime, *, force: bool) -> list[Due]:
                 snapshot_key = key(project.id, row_lens, measure_id, days, end)
                 if not force and (
                     _tried(project.id, row_lens, measure_id, days, end)
-                    or _fresh(_read(snapshot_key), digest, now, held)
+                    or _fresh(_read(snapshot_key), digest, now, stands)
                 ):
                     continue
                 due.append((row_lens, measure_id, days, window, digest))

@@ -397,8 +397,8 @@ def shared_read(
     raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
-    held = night.holds(project)
-    found = _kept_copy(key, held)
+    stands = night.standing(project)
+    found = _kept_copy(key, stands)
     if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
@@ -409,7 +409,7 @@ def shared_read(
         token, taken = _take(lock, LOCK_LIFE_S)
         if taken is not False or time.monotonic() >= deadline:
             break
-        found = _await_copy(key, lock, deadline, held)
+        found = _await_copy(key, lock, deadline, stands)
         if found is not None:
             return cast(_T, found["value"])
         # That read failed, or its process died: those that waited for it take
@@ -417,49 +417,49 @@ def shared_read(
         waited = True
     with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
         # Another that waited may have read it before this one's turn.
-        found = _kept_copy(key, held) if waited else None
+        found = _kept_copy(key, stands) if waited else None
         if found is not None:
             return cast(_T, found["value"])
         with freshness.building() as made_of:
             value = compute()
         kept = made_of.entry(value=value)
-        life = made_of.life(OVERVIEW_CACHE_S)
-        _cache_call("set", key, kept, life if made_of.degraded else max(life, held))
-        if held and not made_of.degraded:
-            night.keep_on(key, held)
+        _cache_call("set", key, kept, made_of.life(OVERVIEW_CACHE_S))
+        if not made_of.degraded:
+            night.keep_on(key, stands, made_of.since)
     return value
 
 
-def _await_copy(key: str, lock: str, deadline: float, held: int = 0) -> dict | None:
-    """The copy (``_kept_copy``, as is ``held``) of the read that holds
-    ``lock``, once it is there. None when the lock is let go without one, or
-    at ``deadline``."""
+def _await_copy(
+    key: str, lock: str, deadline: float, stands: night.Standing
+) -> dict | None:
+    """The copy (``_kept_copy``) of the read that holds ``lock``, once it is
+    there. None when the lock is let go without one, or at ``deadline``."""
     while time.monotonic() < deadline:
         time.sleep(SHARED_POLL_S)
         # Read before the copy: a lock seen gone was let go after its copy
         # was kept, so that copy is found below.
         reading = _cache_call("get", lock) is not None
-        found = _kept_copy(key, held)
+        found = _kept_copy(key, stands)
         if found is not None or not reading:
             return found
     return None
 
 
-def _kept_copy(key: str, held: int = 0) -> dict | None:
+def _kept_copy(key: str, stands: night.Standing) -> dict | None:
     """The copy ``shared_read`` kept under ``key``, or None. The read that
     finds it is as old as it is, and short of the same parts
-    (``freshness.note_kept``). While a night holds the pages (for ``held``
-    more seconds) a whole copy is kept until it ends, and does not age; once
-    it is over, no longer than any other (``night.left_over``)."""
+    (``freshness.note_kept``). A whole copy that a night holds (``stands``) is
+    kept until it ends, and does not age; one that none does is kept no longer
+    than any other (``night.left_over``)."""
     found = _cache_call("get", key)
     if not isinstance(found, dict) or "value" not in found:
         return None
-    if held and not found.get("degraded"):
-        night.keep_on(key, held)
-    elif night.left_over(key, found.get("at"), OVERVIEW_CACHE_S):
+    read_at = found.get("at")
+    if not found.get("degraded") and night.keep_on(key, stands, read_at):
+        return found
+    if night.left_over(key, read_at, OVERVIEW_CACHE_S):
         return None
-    else:
-        freshness.note_kept(found, OVERVIEW_CACHE_S)
+    freshness.note_kept(found, OVERVIEW_CACHE_S)
     return found
 
 
@@ -527,18 +527,18 @@ def serve_last(
         with freshness.building():
             return build()[0]
     lock = f"{last}:building"
-    held = 0
-    if project is not None:
-        held = night.holds(project)
-        since = max(since, night.last_end([project]))
-    fresh = freshness.wanted() and not held
-    kept = None if fresh else _last_build(last, night.max_age(held, since))
+    stands = night.standing(project)
+    since = max(since, stands.since)
+    kept = _last_build(last, stands)
+    began = 0.0 if kept is None else float(kept.get("began") or 0)
+    if kept is not None and began > since and stands.holds(kept["at"]):
+        # Until the night ends, and then while the next is built.
+        _cache_call("touch", last, stands.left + STALE_MAX_S)
+        return cast(_T, kept["value"])
+    fresh = freshness.wanted()
+    if fresh:
+        kept = None
     if kept is not None:
-        began = float(kept.get("began") or 0)
-        if held and began > since:
-            # Until the night ends, and then while the next is built.
-            _cache_call("touch", last, held + STALE_MAX_S)
-            return cast(_T, kept["value"])
         if began > since and time.time() - began < REBUILD_EVERY_S:
             return _shown(kept)
         if tried_lately(last) or _rebuild_later(
@@ -572,8 +572,8 @@ def serve_last(
         # LOCK_LIFE_S): the reads that waited for it take turns, one building
         # while the others wait for it.
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
-        value, whole = _build_now(last, build, held)
-    kept = None if whole or kept is None else _last_build(last)
+        value, whole = _build_now(last, build, stands.left)
+    kept = None if whole or kept is None else _last_build(last, stands)
     return value if kept is None else _shown(kept, behind)
 
 
@@ -596,15 +596,14 @@ def refreshing_result(kept: dict) -> dict:
     return {**kept, "result": refreshing(kept["result"])}
 
 
-def _last_build(last: str, max_age: int = STALE_MAX_S) -> dict | None:
+def _last_build(last: str, stands: night.Standing | None = None) -> dict | None:
     """The page's last build (``{"value", "at"}``) while it may be served:
-    ``at`` is when the oldest of it was read, at most ``max_age`` seconds ago
-    (``night.max_age``)."""
+    ``at`` is when the oldest of it was read, at most STALE_MAX_S ago, or
+    longer as the page ``stands`` to a nightly run (``Standing.shows``)."""
     kept = _cache_call("get", last)
-    if not isinstance(kept, dict) or "value" not in kept:
+    if not isinstance(kept, dict) or "value" not in kept or not kept.get("at"):
         return None
-    age = time.time() - float(kept.get("at") or 0)
-    return kept if age <= max_age else None
+    return kept if (stands or night.Standing()).shows(float(kept["at"])) else None
 
 
 def _await_build(last: str, lock: str, deadline: float) -> dict | None:
