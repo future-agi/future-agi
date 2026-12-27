@@ -709,7 +709,7 @@ def cards(
         )
         made = freshness.entry(result=result, why_rows=why_rows)
         built.append(made)
-        if analytics.short_of_last(last):
+        if analytics.short_of_last(last, project):
             return made, True
         try:
             cache.set(key, made, freshness.life(CARDS_CACHE_S))

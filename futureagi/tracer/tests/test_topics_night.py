@@ -1349,6 +1349,38 @@ def test_an_answer_of_explore_is_kept_through_the_run_unless_it_is_short(world, 
     assert explore.kept("short", project) is None
 
 
+BODIES = {
+    "the list": (analytics, "_overview_body"),
+    "the cards": (changes, "_cards_body"),
+    "a topic": (topic_detail, "_detail_body"),
+}
+
+
+@pytest.mark.parametrize("which", PAGES)
+def test_a_page_short_of_a_part_after_the_run_leaves_the_whole_one_before_it(
+    world, rebuilds, clock, monkeypatch, which
+):
+    """The run had held that one for longer than a page is shown on any other
+    day: it was taken for gone, and the one without the part was shown."""
+    read = PAGES[which]
+    before = read(world)
+    night.begin(world["project"])
+    assert clock.asked(40 * 60, lambda: read(world)) == before
+    _add_a_topic(world)
+    night.end(world["project"])
+    assert read(world) == {**before, "refreshing": True}
+    module, name = BODIES[which]
+    body = getattr(module, name)
+
+    def short(*args, **kwargs):
+        freshness.mark_degraded("part")
+        return body(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, short)
+    rebuilds.pop()()
+    assert read(world) == {**before, "refreshing": True}
+
+
 @pytest.mark.parametrize("found", [True, False], ids=["topics", "nothing"])
 def test_a_copy_the_run_kept_on_is_not_found_after_it(world, clock, found):
     """Whether the run found anything or not, a copy is kept no longer than
