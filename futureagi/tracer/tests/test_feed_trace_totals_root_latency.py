@@ -392,6 +392,7 @@ def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
     org, project = _make_project_and_cluster(cluster_id, tid)
     pid = str(project.id)
     oid = str(org.id)
+    t0 = timezone.now() - timedelta(minutes=5)
 
     ch_seed(
         [
@@ -404,6 +405,7 @@ def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
                 latency_ms=2000,
                 prompt_tokens=10,
                 completion_tokens=5,
+                created_at=t0,
             ),
             _span_row(
                 trace_id=tid,
@@ -413,6 +415,7 @@ def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
                 latency_ms=1500,
                 prompt_tokens=20,
                 completion_tokens=7,
+                created_at=t0,
             ),
         ]
     )
