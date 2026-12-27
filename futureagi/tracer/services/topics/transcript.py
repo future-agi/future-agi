@@ -759,57 +759,69 @@ def in_broken_reply(quotes: list[dict], turns: list[dict]) -> list[dict]:
     return sorted(marked, key=lambda q: not q["broke"])
 
 
-def was_deleted(project_id, unit: str, unit_id: str) -> bool:
-    """Whether a unit whose text is gone was deleted, rather than aged out or
-    never kept: it is marked deleted in Postgres, or every span ClickHouse
-    still holds of it is a tombstone (a trace sent by a collector has no
-    Postgres row). A session is looked for under its merged ids too. Raises
-    when either can't be read."""
-    from tracer.services.analysis_retention import (
-        deleted_source_ids,
-        equivalent_session_ids,
-    )
+def deleted_units(project_id, unit: str, unit_ids, *, live=()) -> set[str]:
+    """Which of these units were deleted, rather than aged out or never kept:
+    they are marked deleted in Postgres, or every span ClickHouse still holds
+    of them is a tombstone (a trace sent by a collector has no Postgres row).
+    A session is looked for under its merged ids too. One look at each store
+    for a whole list; ClickHouse is not asked about the ones that are ``live``,
+    whose text was just read there. Raises when either can't be read."""
+    from tracer.services.analysis_retention import stored_session_ids
     from tracer.services.clickhouse.v2 import collector_tombstones
 
-    whole_session = unit != "traces"
+    ids = {str(unit_id) for unit_id in unit_ids if unit_id}
+    gone = _marked(project_id, unit, ids)
+    left = sorted(ids - gone - {str(unit_id) for unit_id in live})
+    if not left or not collector_tombstones.clickhouse_reads_enabled():
+        return gone
+    if unit == "traces":
+        stored = {unit_id: [unit_id] for unit_id in left}
+        counts = collector_tombstones.span_counts(project_id, trace_ids=left)
+    else:
+        stored = stored_session_ids(left)
+        every = {one for spellings in stored.values() for one in spellings}
+        counts = collector_tombstones.span_counts(
+            project_id, session_ids=sorted(every)
+        )
+    return gone | {
+        unit_id
+        for unit_id, spellings in stored.items()
+        if collector_tombstones.every_span_deleted(
+            counts[one] for one in spellings if one in counts
+        )
+    }
+
+
+def was_deleted(project_id, unit: str, unit_id: str) -> bool:
+    """``deleted_units`` for one unit."""
+    return bool(deleted_units(project_id, unit, [unit_id]))
+
+
+def _marked(project_id, unit: str, ids: set[str]) -> set[str]:
+    """Which of these units are marked deleted in Postgres."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
+    if not ids:
+        return set()
     traces, sessions = deleted_source_ids(
         project_id,
-        trace_ids=[] if whole_session else [unit_id],
-        session_ids=[unit_id] if whole_session else [],
+        trace_ids=sorted(ids) if unit == "traces" else [],
+        session_ids=[] if unit == "traces" else sorted(ids),
     )
-    if traces or sessions:
-        return True
-    if not collector_tombstones.clickhouse_reads_enabled():
-        return False
-    if not whole_session:
-        return collector_tombstones.every_span_deleted(project_id, trace_ids=[unit_id])
-    merged = {str(uuid.UUID(value)) for value in equivalent_session_ids([unit_id])}
-    return collector_tombstones.every_span_deleted(
-        project_id, session_ids=sorted(merged)
-    )
+    gone = {str(value) for value in (traces if unit == "traces" else sessions)}
+    return {one for one in ids if canonical_unit_id(unit, one).lower() in gone}
 
 
 def marked_deleted(project_id, unit: str, unit_ids) -> set[str]:
-    """Which of these units are marked deleted in Postgres: one check for a
-    whole list, where ``was_deleted`` asks ClickHouse too for one unit. All of
-    them when it can't be told."""
-    from tracer.services.analysis_retention import deleted_source_ids
-
+    """Which of these units are marked deleted in Postgres, where
+    ``deleted_units`` asks ClickHouse too. All of them when it can't be
+    told."""
     ids = {str(unit_id) for unit_id in unit_ids}
-    if not ids:
-        return set()
-    whole_session = unit != "traces"
     try:
-        traces, sessions = deleted_source_ids(
-            project_id,
-            trace_ids=[] if whole_session else sorted(ids),
-            session_ids=sorted(ids) if whole_session else [],
-        )
+        return _marked(project_id, unit, ids)
     except Exception:  # noqa: BLE001 - not known to be there, so not shown
         logger.warning("topic_units_deletion_unread", project_id=str(project_id))
         return ids
-    gone = {str(value) for value in (sessions if whole_session else traces)}
-    return {unit_id for unit_id in ids if canonical_unit_id(unit, unit_id) in gone}
 
 
 def _stamp(value: datetime) -> str:

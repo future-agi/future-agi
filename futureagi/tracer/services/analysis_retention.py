@@ -174,6 +174,15 @@ def merged_ids(session_ids, aliases: dict[str, str]) -> tuple[list[str], list[st
     )
 
 
+def stored_session_ids(session_ids) -> dict[str, list[str]]:
+    """``{session: every id its spans can carry}``, its own and those merged
+    with it, in one read. An id that is no UUID is left out. Raises when
+    ClickHouse can't say."""
+    given = [str(value) for value in session_ids if _uuids([value])]
+    aliases = _session_aliases(given)
+    return {value: _uuids(merged_ids([value], aliases)[0]) for value in given}
+
+
 def deleted_source_ids(
     project_id, trace_ids=(), session_ids=(), *, sessions_resolved=False
 ) -> tuple[set[str], set[str]]:

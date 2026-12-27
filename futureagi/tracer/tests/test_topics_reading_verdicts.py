@@ -359,13 +359,12 @@ def test_there_is_nothing_to_say_without_a_reading(
     # Marked deleted, its reading not removed yet: nothing is said or shown.
     going = reading(observe_project, refunds, 2)
     say(auth_client, going, "right")
-    monkeypatch.setattr(transcript, "marked_deleted", lambda *args: {going.unit_id})
+    monkeypatch.setattr(transcript, "_marked", lambda *args: {going.unit_id})
     assert said(auth_client, going).status_code == status.HTTP_404_NOT_FOUND
     assert say(auth_client, going, "wrong").status_code == status.HTTP_404_NOT_FOUND
     assert TopicReadingVerdict.objects.get().verdict == "right"
-    [card] = read_sessions(auth_client, observe_project, refunds.id).json()["result"][
-        "rows"
-    ][1:]
+    listed = read_sessions(auth_client, observe_project, refunds.id).json()["result"]
+    [card] = listed["rows"]
     assert card["unit_id"] == basic.unit_id and card["diagnosis"]["verdict"] is None
 
 

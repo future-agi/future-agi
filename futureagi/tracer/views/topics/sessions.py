@@ -233,28 +233,44 @@ def pick_examples(facts: list) -> list:
     )
 
 
-def _diagnoses(project, unit: str, facts: list, said: dict | None = None) -> dict:
+class DeletionsUnread(Exception):
+    """Which units of a list were deleted can't be told right now."""
+
+
+def _still_there(project, unit: str, facts: list, loaded=()) -> list:
+    """The facts whose unit was not deleted: the reading of a deleted one
+    holds its words until the clean-up has run, so it is no row of a list.
+    ``loaded``: the units whose text was just read. Raises DeletionsUnread
+    rather than showing words of a unit that may be gone."""
+    ids = [fact.unit_id for fact in facts]
+    live = [one for one in ids if transcript.canonical_unit_id(unit, one) in loaded]
+    try:
+        gone = transcript.deleted_units(project.id, unit, ids, live=live)
+    except Exception as exc:  # noqa: BLE001 - any read failure is a retryable 503
+        logger.warning("topic_units_deletion_unread", project_id=str(project.id))
+        raise DeletionsUnread from exc
+    return [fact for fact in facts if str(fact.unit_id) not in gone]
+
+
+def _diagnoses(project, facts: list, said: dict | None = None) -> dict:
     """What each fact's reading found, by the fact's id, with the newest word
-    of a person on it (``said``: ``verdicts.newest``); None for a unit marked
-    deleted, whose reading is on its way out too."""
-    gone = transcript.marked_deleted(project.id, unit, [f.unit_id for f in facts])
-    kept = [fact for fact in facts if str(fact.unit_id) not in gone]
-    names = transcript.eval_names(project, kept)
-    found = {
+    of a person on it (``said``: ``verdicts.newest``)."""
+    names = transcript.eval_names(project, facts)
+    return {
         fact.pk: {
             **transcript.diagnosis(fact, names),
             "verdict": (said or {}).get(fact.pk),
         }
-        for fact in kept
+        for fact in facts
     }
-    return {fact.pk: found.get(fact.pk) for fact in facts}
 
 
 def _example_cards(
     project, unit: str, facts: list, said: dict | None = None
 ) -> list[dict]:
-    """The cards with the ask and the reply read from each unit's text;
-    a unit that can't be read keeps its reading's words."""
+    """The cards of the units that were not deleted, with the ask and the
+    reply read from each unit's text; a unit that can't be read keeps its
+    reading's words."""
     try:
         loaded = transcript.load_turns(project.id, unit, [f.unit_id for f in facts])
     except Exception:  # noqa: BLE001 - an unread transcript falls back to the reading
@@ -262,7 +278,8 @@ def _example_cards(
             "topic_examples_unread", project_id=str(project.id), units=len(facts)
         )
         loaded = {}
-    diagnoses = _diagnoses(project, unit, facts, said)
+    facts = _still_there(project, unit, facts, loaded)
+    diagnoses = _diagnoses(project, facts, said)
     cards = []
     for fact in facts:
         text = loaded.get(transcript.canonical_unit_id(unit, fact.unit_id))
@@ -280,8 +297,7 @@ def _example_cards(
         )
         call = transcript.holds_call(text["content"])
         ask, reply, _ = transcript.ask_and_reply(turns, call=call)
-        if found is not None:
-            found["quotes"] = transcript.in_broken_reply(found["quotes"], turns)
+        found["quotes"] = transcript.in_broken_reply(found["quotes"], turns)
         cards.append(
             example_card(
                 fact,
@@ -342,19 +358,30 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             rows = rows.filter(fact__outcome__in=ENDED_BADLY)
         return rows
 
+    def _unread(self, project, config):
+        many = _unit_label(project, config)["many"]
+        return self._gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"The {many} of this topic couldn't be read right now. Try again.",
+            code="topics_unavailable",
+        )
+
     @topics_gated
     @validated_request(
         query_serializer=TopicSessionsQuerySerializer,
         responses={
             200: TopicSessionsResponseSerializer,
             409: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
             **ERROR_RESPONSES,
         },
     )
     def get(self, request, topic_id):
         """A topic's units in the window: three examples that cover how they
         end, every unit newest first, the units that ended badly with 14 days
-        of counts, or just their ids."""
+        of counts, or just their ids. A unit that was deleted is no row, also
+        while its reading is not removed yet; the page and the ids keep its
+        place."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
@@ -403,15 +430,15 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             )
             facts = [row.fact for row in pool if row.fact is not None]
             picks = pick_examples(facts)
+            said = verdicts.newest(project, topic.lens, picks, request.user)
+            try:
+                cards = _example_cards(project, unit, picks, said)
+            except DeletionsUnread:
+                return self._unread(project, config)
             return self._gm.success_response(
                 {
                     "total": rows.count(),
-                    "rows": _example_cards(
-                        project,
-                        unit,
-                        picks,
-                        verdicts.newest(project, topic.lens, picks, request.user),
-                    ),
+                    "rows": cards,
                     "next_cursor": None,
                     "daily": None,
                 }
@@ -450,11 +477,15 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
                 next_cursor = encode_cursor(last.started_at, last.id)
         facts = [row.fact for row in page if row.fact is not None]
         said = verdicts.newest(project, topic.lens, facts, request.user)
-        if data["words"]:
-            cards = _example_cards(project, unit, facts, said)
-        else:
-            found = _diagnoses(project, unit, facts, said)
-            cards = [example_card(fact, diagnosis=found[fact.pk]) for fact in facts]
+        try:
+            if data["words"]:
+                cards = _example_cards(project, unit, facts, said)
+            else:
+                facts = _still_there(project, unit, facts)
+                found = _diagnoses(project, facts, said)
+                cards = [example_card(fact, diagnosis=found[fact.pk]) for fact in facts]
+        except DeletionsUnread:
+            return self._unread(project, config)
         return self._gm.success_response(
             {
                 "total": total,

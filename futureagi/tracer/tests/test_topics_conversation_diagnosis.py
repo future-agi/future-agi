@@ -504,7 +504,7 @@ def test_a_row_says_which_quotes_are_in_the_reply_that_broke(
 
 
 @pytest.mark.django_db
-def test_a_row_of_a_unit_marked_deleted_has_no_diagnosis(
+def test_a_unit_marked_deleted_is_no_row(
     topics_on, auth_client, observe_project, monkeypatch
 ):
     from tracer.models.trace_session import TraceSession
@@ -518,21 +518,48 @@ def test_a_row_of_a_unit_marked_deleted_has_no_diagnosis(
     TraceSession._base_manager.filter(pk=gone.pk).update(deleted=True)
     monkeypatch.setattr(transcript, "load_turns", lambda *args, **kwargs: {})
 
-    for query in ({"kind": "all"}, {"kind": "all", "words": "true"}):
+    for query in (
+        {"kind": "all"},
+        {"kind": "all", "words": "true"},
+        {"kind": "examples"},
+    ):
         response = listed.read(auth_client, observe_project, refunds.id, **query)
-        rows = response.json()["result"]["rows"]
-        found = {row["unit_id"]: row["diagnosis"] for row in rows}
-        assert found[str(gone.pk)] is None
-        assert found[str(kept.pk)] is not None
+        [row] = response.json()["result"]["rows"]
+        assert (row["unit_id"], row["summary"]) == (str(kept.pk), "Summary 2")
+        assert row["diagnosis"] is not None
+        assert "Summary 1" not in response.content.decode()
 
 
-def test_a_list_whose_deletions_cannot_be_checked_shows_no_diagnosis(monkeypatch):
+@pytest.mark.django_db
+def test_a_list_whose_deletions_cannot_be_checked_says_so(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    """Never a list with no words in it, nor one with words of a unit that may
+    be gone: it can't be read right now."""
     from tracer.services import analysis_retention
+
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    listed.reading(observe_project, refunds, 1)
+    monkeypatch.setattr(transcript, "load_turns", lambda *args, **kwargs: {})
 
     def unreachable(*args, **kwargs):
         raise ConnectionError("down")
 
     monkeypatch.setattr(analysis_retention, "deleted_source_ids", unreachable)
+
+    for query in (
+        {"kind": "all"},
+        {"kind": "all", "words": "true"},
+        {"kind": "examples"},
+    ):
+        response = listed.read(auth_client, observe_project, refunds.id, **query)
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert response.json()["code"] == "topics_unavailable"
+        assert "Summary 1" not in response.content.decode()
+    # Only which there are, and how many: no word of any of them.
+    ids = listed.read(auth_client, observe_project, refunds.id, kind="ids")
+    assert ids.json()["result"]["ids"] == [listed.sid(1)]
 
     assert transcript.marked_deleted("p1", "sessions", [SID]) == {SID}
     assert transcript.marked_deleted("p1", "sessions", []) == set()

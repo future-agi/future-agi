@@ -2310,12 +2310,12 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the session delete took from Project.no_workspace_objects"
             ),
         ),
-        "every_span_deleted": filed(
+        "span_counts": filed(
             PROJECT_SET,
             why=(
-                "counts live and deleted spans of one Topics unit in the project "
-                "the transcript view took from project_queryset_for_request, "
-                "which uses Project.no_workspace_objects"
+                "counts live and deleted spans of the Topics units of one page in "
+                "the project the transcript and list views took from "
+                "project_queryset_for_request, which uses Project.no_workspace_objects"
             ),
         ),
     },
