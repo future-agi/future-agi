@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type {
   CaptureCoverageApi,
   TopicDiagnosisApi,
@@ -99,6 +99,10 @@ export interface Walk {
   which?: string;
   prevId: string | null;
   nextId: string | null;
+  /** The next one is no session (a list of what was scored holds traces and
+   * spans too): the opener shows it in a drawer of its own, and nothing of it
+   * is read ahead. */
+  nextIsOther?: boolean;
   /** The next one is not read yet, or could not be. */
   waiting?: boolean;
   failed?: boolean;
@@ -143,6 +147,9 @@ export interface SessionScreenProps {
   navigationContext?: object | null;
   /** ... unless the opener knows that. Without either there is no list. */
   walk?: Walk | null;
+  /** Why it is open, in the opener's words: it stands under the bar, and its
+   * keys are the screen's. */
+  notice?: ReactNode;
   /** Told which session is shown, also after Prev and Next. */
   onShow?(id: string): void;
   userIdForUserMode?: string;

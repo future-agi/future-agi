@@ -309,6 +309,51 @@ describe("Prev and Next", () => {
     expect(onShow.mock.calls).toEqual([[A], [B]]);
   });
 
+  it("go through a list that holds more than sessions, and say why this one is open", async () => {
+    const server = serve(three());
+    const onOpen = vi.fn();
+    const onClose = vi.fn();
+    render(
+      drawer({
+        onClose,
+        ariaLabel: "Helpful, 1 of 2",
+        notice: (
+          <div tabIndex={-1} data-testid="why">
+            Asha and Ben differ
+            <input aria-label="Why" />
+          </div>
+        ),
+        walk: {
+          index: 0,
+          total: 2,
+          prevId: null,
+          nextId: "a trace",
+          nextIsOther: true,
+          onOpen,
+        },
+      }),
+    );
+    await showsTurns([1, 2, 3]);
+    expect(
+      screen.getByRole("dialog", { name: "Helpful, 1 of 2" }),
+    ).toHaveTextContent("Asha and Ben differ");
+    // The first of the list: nothing before it.
+    expect(button("Prev")).toBeDisabled();
+    // A letter in its field is a letter, and Escape leads out of the field.
+    const field = screen.getByRole("textbox", { name: "Why" });
+    field.focus();
+    fireEvent.keyDown(field, { key: "j" });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(screen.getByTestId("why")).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+    // From there the keys are the screen's.
+    fireEvent.keyDown(screen.getByTestId("why"), { key: "j" });
+    expect(onOpen.mock.calls).toEqual([["a trace"]]);
+    // A trace is not read ahead as a session.
+    expect(server.words()).toEqual(["page 0 of 0"]);
+  });
+
   it("begin anew at the row that is pressed in the page behind, also at the same one", async () => {
     serve(three());
     const Page = () => {

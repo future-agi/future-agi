@@ -25316,7 +25316,7 @@ export const ModelHubAnnotationQueuesAutomationRulesListResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -25503,7 +25503,7 @@ export const ModelHubAnnotationQueuesAutomationRulesCreateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -25672,7 +25672,7 @@ export const ModelHubAnnotationQueuesAutomationRulesReadResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -25848,7 +25848,7 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -26013,7 +26013,7 @@ export const ModelHubAnnotationQueuesAutomationRulesUpdateResponse = zod.object(
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -26196,7 +26196,7 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateBody =
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -26371,7 +26371,7 @@ export const ModelHubAnnotationQueuesAutomationRulesPartialUpdateResponse =
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -26962,7 +26962,7 @@ export const ModelHubAnnotationQueuesItemsAddItemsBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -40343,7 +40343,7 @@ export const ModelHubDevelopsGetRowDataCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -51749,7 +51749,7 @@ export const ModelHubGetEvalMetricsCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -54496,7 +54496,7 @@ export const ModelHubProjectsAutomationRulesListResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -54684,7 +54684,7 @@ export const ModelHubProjectsAutomationRulesCreateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -54853,7 +54853,7 @@ export const ModelHubProjectsAutomationRulesReadResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55030,7 +55030,7 @@ export const ModelHubProjectsAutomationRulesUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55194,7 +55194,7 @@ export const ModelHubProjectsAutomationRulesUpdateResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55371,7 +55371,7 @@ export const ModelHubProjectsAutomationRulesPartialUpdateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55535,7 +55535,7 @@ export const ModelHubProjectsAutomationRulesPartialUpdateResponse = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -55717,7 +55717,7 @@ export const ModelHubProjectsAutomationRulesEvaluateBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -59521,6 +59521,12 @@ export const ModelHubScoresCreateBody = zod.object({
     .enum(["human", "api", "auto", "imported", "end_user"])
     .default(modelHubScoresCreateBodyScoreSourceDefault),
   queue_item_id: zod.guid().optional(),
+  project_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Tracer project the trace / span was opened from. The same id can exist in several projects; when supplied, the score is written to that project's copy.",
+    ),
 });
 
 export const modelHubScoresCreateResponseStatusDefault = true;
@@ -117468,7 +117474,7 @@ export const SimulateApiHarnessEnvironmentsEditEvaluationBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -117562,7 +117568,7 @@ export const SimulateApiHarnessEnvironmentsEditEvaluationResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -118932,7 +118938,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -143639,7 +143645,7 @@ export const SimulateApiRunTestsListResponseItem = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -143734,7 +143740,7 @@ export const SimulateApiRunTestsListResponseItem = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -145215,7 +145221,7 @@ export const SimulatePromptTemplatesSimulationsListResponse = zod.object({
                         filter_type: zod
                           .string()
                           .describe(
-                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                           ),
                         filter_op: zod
                           .string()
@@ -145312,7 +145318,7 @@ export const SimulatePromptTemplatesSimulationsListResponse = zod.object({
                         filter_type: zod
                           .string()
                           .describe(
-                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                            "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                           ),
                         filter_op: zod
                           .string()
@@ -145508,7 +145514,7 @@ export const SimulatePromptTemplatesSimulationsCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -145709,7 +145715,7 @@ export const SimulatePromptTemplatesSimulationsReadResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -145804,7 +145810,7 @@ export const SimulatePromptTemplatesSimulationsReadResponse = zod.object({
                   filter_type: zod
                     .string()
                     .describe(
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                     ),
                   filter_op: zod
                     .string()
@@ -146020,7 +146026,7 @@ export const SimulatePromptTemplatesSimulationsPartialUpdateResponse =
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -146115,7 +146121,7 @@ export const SimulatePromptTemplatesSimulationsPartialUpdateResponse =
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -146413,7 +146419,7 @@ export const SimulateRunTestsListResponse = zod.object({
                       filter_type: zod
                         .string()
                         .describe(
-                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                         ),
                       filter_op: zod
                         .string()
@@ -146508,7 +146514,7 @@ export const SimulateRunTestsListResponse = zod.object({
                       filter_type: zod
                         .string()
                         .describe(
-                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                          "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                         ),
                       filter_op: zod
                         .string()
@@ -146689,7 +146695,7 @@ export const SimulateRunTestsCreateCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146900,7 +146906,7 @@ export const SimulateRunTestsReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -146995,7 +147001,7 @@ export const SimulateRunTestsReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147195,7 +147201,7 @@ export const SimulateRunTestsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147290,7 +147296,7 @@ export const SimulateRunTestsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147560,7 +147566,7 @@ export const SimulateRunTestsComponentsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147655,7 +147661,7 @@ export const SimulateRunTestsComponentsPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -147840,7 +147846,7 @@ export const SimulateRunTestsEvalConfigsCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -148042,7 +148048,7 @@ export const SimulateRunTestsEvalConfigsUpdateCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -161546,7 +161552,7 @@ export const TracerDashboardQueryBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -161617,7 +161623,7 @@ export const TracerDashboardQueryBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -162717,7 +162723,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -162794,7 +162800,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
             filter_type: zod
               .string()
               .describe(
-                "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
               ),
             filter_op: zod
               .string()
@@ -164728,7 +164734,7 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -173519,7 +173525,7 @@ export const TracerEvalTaskListResponse = zod.object({
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -173596,7 +173602,7 @@ export const TracerEvalTaskListResponse = zod.object({
                     filter_type: zod
                       .string()
                       .describe(
-                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                        "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                       ),
                     filter_op: zod
                       .string()
@@ -174170,7 +174176,7 @@ export const TracerEvalTaskCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -174245,7 +174251,7 @@ export const TracerEvalTaskCreateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -174811,7 +174817,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -174886,7 +174892,7 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -176774,7 +176780,7 @@ export const TracerEvalTaskSamplingPreviewBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -176849,7 +176855,7 @@ export const TracerEvalTaskSamplingPreviewBody = zod.object({
               filter_type: zod
                 .string()
                 .describe(
-                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                 ),
               filter_op: zod
                 .string()
@@ -177740,7 +177746,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -177815,7 +177821,7 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178086,7 +178092,7 @@ export const TracerEvalTaskReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178161,7 +178167,7 @@ export const TracerEvalTaskReadResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178674,7 +178680,7 @@ export const TracerEvalTaskUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -178749,7 +178755,7 @@ export const TracerEvalTaskUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179249,7 +179255,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179324,7 +179330,7 @@ export const TracerEvalTaskUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179845,7 +179851,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -179920,7 +179926,7 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -180454,7 +180460,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -180529,7 +180535,7 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
                 filter_type: zod
                   .string()
                   .describe(
-                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                    "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
                   ),
                 filter_op: zod
                   .string()
@@ -184091,7 +184097,7 @@ export const TracerInstantEvalEstimateCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -184860,7 +184866,7 @@ export const TracerInstantEvalStartCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -188037,7 +188043,7 @@ export const TracerObservationSpanGetGraphMethodsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -190387,7 +190393,7 @@ export const TracerObserveFilterCountCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -192032,7 +192038,7 @@ export const TracerProjectGetUserGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -192194,7 +192200,7 @@ export const TracerProjectGetUserMetricsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -192303,7 +192309,7 @@ export const TracerProjectGetUsersAggregateGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -197235,8 +197241,12 @@ export const TracerSavedViewsDuplicateResponse = zod.object({
   }),
 });
 
+export const scoreAnalyticsRetrieveQueryCategoryMax = 1000;
+
 export const scoreAnalyticsRetrieveQueryBinsDefault = 10;
 export const scoreAnalyticsRetrieveQueryBinsMax = 50;
+
+export const scoreAnalyticsRetrieveQueryTimezoneMax = 64;
 
 export const ScoreAnalyticsRetrieveQueryParams = zod.object({
   project_id: zod.guid(),
@@ -197251,11 +197261,27 @@ export const ScoreAnalyticsRetrieveQueryParams = zod.object({
     .enum(["trace", "observation_span", "trace_session"])
     .optional(),
   annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsRetrieveQueryCategoryMax)
+    .optional()
+    .describe(
+      "Of a categorical score: the category the headline, the change, the people and the trend are about. Without it, or where the score has no such category, the one given most often.",
+    ),
   bins: zod
     .number()
     .min(1)
     .max(scoreAnalyticsRetrieveQueryBinsMax)
     .default(scoreAnalyticsRetrieveQueryBinsDefault),
+  timezone: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsRetrieveQueryTimezoneMax)
+    .optional()
+    .describe(
+      "IANA time zone the days of the trend are in, for example Asia/Kolkata. When left out, the UTC offset of start_date.",
+    ),
 });
 
 export const ScoreAnalyticsRetrieveResponse = zod.object({
@@ -197271,71 +197297,831 @@ export const ScoreAnalyticsRetrieveResponse = zod.object({
     start: zod.iso.datetime({ offset: true }),
     end: zod.iso.datetime({ offset: true }),
   }),
-  distribution: zod.object({
-    label: zod.object({
-      id: zod.guid(),
-      name: zod.string().min(1),
-      type: zod.string().min(1),
+  distribution: zod.union([
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      kind: zod.enum(["numeric", "categorical", "text"]),
+      n: zod.number(),
+      mean: zod.union([zod.number(), zod.null()]),
+      min: zod.union([zod.number(), zod.null()]),
+      max: zod.union([zod.number(), zod.null()]),
+      buckets: zod.array(
+        zod.object({
+          lower: zod.number(),
+          upper: zod.number(),
+          count: zod.number(),
+        }),
+      ),
+      categories: zod.array(
+        zod.object({
+          value: zod.string().min(1),
+          count: zod.number(),
+        }),
+      ),
+      categories_truncated: zod.boolean(),
+      bucket_items: zod
+        .array(
+          zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        )
+        .describe("One entry per bucket, in the same order."),
+      category_items: zod
+        .array(
+          zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        )
+        .describe("One entry per category, in the same order."),
     }),
-    kind: zod.enum(["numeric", "categorical", "text"]),
-    n: zod.number(),
-    mean: zod.number(),
-    min: zod.number(),
-    max: zod.number(),
-    buckets: zod.array(
-      zod.object({
-        lower: zod.number(),
-        upper: zod.number(),
-        count: zod.number(),
-      }),
-    ),
-    categories: zod.array(
-      zod.object({
-        value: zod.string().min(1),
-        count: zod.number(),
-      }),
-    ),
-    categories_truncated: zod.boolean(),
-  }),
+    zod.null(),
+  ]),
   trend: zod.array(
     zod.object({
       date: zod.iso.date(),
       n: zod.number(),
-      mean: zod.number(),
+      mean: zod.union([zod.number(), zod.null()]),
       ratios: zod.array(
         zod.object({
           value: zod.string().min(1),
           ratio: zod.number(),
         }),
       ),
+      start: zod.iso.datetime({ offset: true }),
+      end: zod.iso.datetime({ offset: true }),
+      items: zod
+        .object({
+          traces: zod.number(),
+          spans: zod.number(),
+          sessions: zod.number(),
+        })
+        .describe("One entry per bucket, in the same order."),
+      unusual: zod
+        .boolean()
+        .describe(
+          "Whether the average, or the share of the headline's category, is further from the other points than chance would explain.",
+        ),
     }),
   ),
-  agreement: zod.object({
-    label: zod.object({
+  trend_step: zod.enum(["day", "week"]),
+  counted_from: zod.union([
+    zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "Set when the range holds more answers than are read: the report covers those given from then on, and ``window`` starts there.",
+      ),
+    zod.null(),
+  ]),
+  agreement: zod.union([
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      kind: zod.enum(["numeric", "categorical", "incompatible"]),
+      status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
+      n: zod.number(),
+      min_overlap: zod.number(),
+      pearson: zod.union([zod.number(), zod.null()]),
+      spearman: zod.union([zod.number(), zod.null()]),
+      kappa: zod.union([zod.number(), zod.null()]),
+      accuracy: zod.union([zod.number(), zod.null()]),
+      labels: zod.array(zod.string().min(1)),
+      matrix: zod.array(zod.array(zod.number())),
+      points: zod.array(
+        zod.object({
+          x: zod.number(),
+          y: zod.number(),
+          trace_id: zod.union([zod.string().min(1), zod.null()]),
+          span_id: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      points_truncated: zod.boolean(),
+      pairs: zod
+        .array(
+          zod
+            .object({
+              a: zod.string().min(1),
+              b: zod.string().min(1),
+              trace_id: zod.union([zod.string().min(1), zod.null()]),
+              span_id: zod.union([zod.string().min(1), zod.null()]),
+            })
+            .describe(
+              "Of two categorical scores: the items that have both, those on which they differ first.",
+            ),
+        )
+        .describe(
+          "Of two categorical scores: the items that have both, those on which they differ first.",
+        ),
+    }),
+    zod.null(),
+  ]),
+  details: zod.union([
+    zod.object({
+      headline: zod.object({
+        value: zod.union([zod.number(), zod.null()]),
+        category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
+      }),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      form: zod.object({
+        choices: zod
+          .array(zod.string().min(1))
+          .describe("The options of a categorical score."),
+        multi_choice: zod.boolean(),
+        step: zod.number(),
+        allow_notes: zod.boolean(),
+      }),
+      items: zod
+        .object({
+          traces: zod.number(),
+          spans: zod.number(),
+          sessions: zod.number(),
+        })
+        .describe("One entry per bucket, in the same order."),
+      before: zod.union([
+        zod.object({
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      before_window: zod.object({
+        start: zod.iso.datetime({ offset: true }),
+        end: zod.iso.datetime({ offset: true }),
+      }),
+      before_too_many: zod.boolean(),
+      before_shares: zod
+        .array(zod.number())
+        .describe(
+          "The share of the answers of the period before for each star or category of the distribution, in the same order. Empty where there is no such answer, and for other kinds of score.",
+        ),
+      change: zod.union([
+        zod.object({
+          delta: zod.number(),
+          clear: zod
+            .boolean()
+            .describe(
+              "Whether the change is larger than chance would explain.",
+            ),
+          better: zod.union([
+            zod
+              .boolean()
+              .describe(
+                "Null where no direction is known to be good, or none is clear.",
+              ),
+            zod.null(),
+          ]),
+        }),
+        zod.null(),
+      ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
+      people: zod.array(
+        zod.object({
+          score_source: zod.string().min(1),
+          annotator_id: zod.union([zod.string().min(1), zod.null()]),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+          apart: zod
+            .object({
+              n: zod
+                .number()
+                .describe("How many items this person and others have scored."),
+              delta: zod
+                .number()
+                .describe(
+                  "How far this person's answers are from the others' on these.",
+                ),
+            })
+            .describe(
+              "Set for a person whose answers are further from the others' on the same items than chance would explain.",
+            ),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          last_at: zod.iso.datetime({ offset: true }),
+        }),
+      ),
+      people_total: zod.number(),
+      given_by: zod
+        .array(
+          zod
+            .object({
+              score_source: zod.string().min(1),
+              annotator_id: zod.union([zod.string().min(1), zod.null()]),
+              name: zod.union([zod.string().min(1), zod.null()]),
+              n: zod.number(),
+            })
+            .describe("Everyone who gave this score in the range, unfiltered."),
+        )
+        .describe("Everyone who gave this score in the range, unfiltered."),
+      reviewers: zod.union([
+        zod.object({
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          min_overlap: zod.number(),
+          agreed: zod.number(),
+          expected: zod.union([
+            zod
+              .number()
+              .describe(
+                "How many would be the same if the answers were dealt at random.",
+              ),
+            zod.null(),
+          ]),
+          alpha: zod.union([
+            zod.number().describe("Krippendorff's alpha."),
+            zod.null(),
+          ]),
+          beyond_chance: zod
+            .boolean()
+            .describe("Whether they agree more than chance would explain."),
+          typical_gap: zod.union([zod.number(), zod.null()]),
+          random_gap: zod.union([zod.number(), zod.null()]),
+          differ: zod.number(),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
+        }),
+        zod.null(),
+      ]),
+      end_users: zod.union([
+        zod.object({
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+          same: zod
+            .number()
+            .describe(
+              "On how many the reviewers and the end user all said the same.",
+            ),
+          differ: zod.number(),
+          tied: zod
+            .number()
+            .describe(
+              "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+            ),
+          reviewers_mean: zod.union([zod.number(), zod.null()]),
+          end_users_mean: zod.union([zod.number(), zod.null()]),
+          opposed: zod
+            .array(
+              zod
+                .object({
+                  reviewers: zod.array(zod.string().min(1)),
+                  end_user: zod.array(zod.string().min(1)),
+                  n: zod.number(),
+                })
+                .describe(
+                  "Where every reviewer gave one answer and the end user another.",
+                ),
+            )
+            .describe(
+              "Where every reviewer gave one answer and the end user another.",
+            ),
+          differences: zod
+            .array(
+              zod
+                .object({
+                  item: zod.object({
+                    source_type: zod.enum([
+                      "trace",
+                      "observation_span",
+                      "trace_session",
+                    ]),
+                    trace_id: zod.union([zod.string().min(1), zod.null()]),
+                    span_id: zod.union([zod.string().min(1), zod.null()]),
+                    session_id: zod.union([zod.string().min(1), zod.null()]),
+                    title: zod.union([zod.string().min(1), zod.null()]),
+                  }),
+                  at: zod.iso.datetime({ offset: true }),
+                  gap: zod.union([zod.number(), zod.null()]),
+                  majority: zod.object({
+                    value: zod.number(),
+                    values: zod.array(zod.string().min(1)),
+                    n: zod.number(),
+                  }),
+                  answers: zod.array(
+                    zod.object({
+                      id: zod.guid(),
+                      score_source: zod.string().min(1),
+                      annotator_id: zod.union([
+                        zod.string().min(1),
+                        zod.null(),
+                      ]),
+                      name: zod.union([zod.string().min(1), zod.null()]),
+                      value: zod.union([zod.number(), zod.null()]),
+                      values: zod.array(zod.string().min(1)),
+                      comment: zod.union([zod.string().min(1), zod.null()]),
+                    }),
+                  ),
+                })
+                .describe(
+                  "Those without a majority first, then the furthest apart.",
+                ),
+            )
+            .describe(
+              "Those without a majority first, then the furthest apart.",
+            ),
+        }),
+        zod.null(),
+      ]),
+      said_most: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          n: zod.number(),
+          items: zod
+            .object({
+              traces: zod.number(),
+              spans: zod.number(),
+              sessions: zod.number(),
+            })
+            .describe("One entry per bucket, in the same order."),
+        }),
+      ),
+      written: zod.array(
+        zod.object({
+          text: zod.string().min(1),
+          value: zod.union([zod.number(), zod.null()]),
+          values: zod.array(zod.string().min(1)),
+          score_source: zod.string().min(1),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          at: zod.iso.datetime({ offset: true }),
+          item: zod.object({
+            source_type: zod.enum([
+              "trace",
+              "observation_span",
+              "trace_session",
+            ]),
+            trace_id: zod.union([zod.string().min(1), zod.null()]),
+            span_id: zod.union([zod.string().min(1), zod.null()]),
+            session_id: zod.union([zod.string().min(1), zod.null()]),
+            title: zod.union([zod.string().min(1), zod.null()]),
+          }),
+        }),
+      ),
+      written_total: zod.number(),
+      compare_with: zod.array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+          n: zod.union([
+            zod
+              .number()
+              .describe(
+                "How many traces and spans have both; null where the range holds too many scores to count them.",
+              ),
+            zod.null(),
+          ]),
+        }),
+      ),
+      items_from: zod.union([
+        zod.iso
+          .datetime({ offset: true })
+          .describe(
+            "When the first of the scored traces, spans and sessions began: from when on a list has to look to hold them. Null when it is unknown.",
+          ),
+        zod.null(),
+      ]),
+      last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    }),
+    zod.null(),
+  ]),
+});
+
+/**
+ * Every score of the project in one answer: what was said, how it
+spreads, the change against the period before and who gave it.
+ */
+export const ScoreAnalyticsOverviewQueryParams = zod.object({
+  project_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+});
+
+export const ScoreAnalyticsOverviewResponse = zod.object({
+  window: zod.object({
+    start: zod.iso.datetime({ offset: true }),
+    end: zod.iso.datetime({ offset: true }),
+  }),
+  before_window: zod.object({
+    start: zod.iso.datetime({ offset: true }),
+    end: zod.iso.datetime({ offset: true }),
+  }),
+  labels_truncated: zod.boolean(),
+  n: zod.number(),
+  items: zod
+    .object({
+      traces: zod.number(),
+      spans: zod.number(),
+      sessions: zod.number(),
+    })
+    .describe("One entry per bucket, in the same order."),
+  people: zod.number(),
+  sources: zod.array(
+    zod.object({
+      score_source: zod.string().min(1),
+      n: zod.number(),
+    }),
+  ),
+  given_by: zod
+    .array(
+      zod
+        .object({
+          score_source: zod.string().min(1),
+          annotator_id: zod.union([zod.string().min(1), zod.null()]),
+          name: zod.union([zod.string().min(1), zod.null()]),
+          n: zod.number(),
+        })
+        .describe("Everyone who gave this score in the range, unfiltered."),
+    )
+    .describe("Everyone who gave a score in the range, unfiltered."),
+  counted_from: zod.union([
+    zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "Set when the range holds more scores than are read: the numbers cover those given from then on.",
+      ),
+    zod.null(),
+  ]),
+  before_counted: zod.boolean(),
+  scores: zod.array(
+    zod.object({
+      label: zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+      }),
+      kind: zod.enum(["numeric", "categorical", "text"]),
+      n: zod.number(),
+      headline: zod.object({
+        value: zod.union([zod.number(), zod.null()]),
+        category: zod.union([zod.string().min(1), zod.null()]),
+        second: zod
+          .object({
+            value: zod.number(),
+            category: zod.string().min(1),
+          })
+          .describe(
+            "The category given next most often, where chance alone could have put it first: neither stands out then.",
+          ),
+      }),
+      said_most: zod
+        .object({
+          text: zod.string().min(1),
+          n: zod.number(),
+        })
+        .describe(
+          "Of a text score: what was written most often, or the latest where nothing was written twice (``n`` is 1).",
+        ),
+      scale: zod.object({
+        min: zod.union([zod.number(), zod.null()]),
+        max: zod.union([zod.number(), zod.null()]),
+      }),
+      spread: zod.array(
+        zod.object({
+          value: zod.union([zod.string().min(1), zod.null()]),
+          lower: zod.union([zod.number(), zod.null()]),
+          upper: zod.union([zod.number(), zod.null()]),
+          count: zod.number(),
+        }),
+      ),
+      before: zod.union([
+        zod.object({
+          n: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      change: zod.union([
+        zod.object({
+          delta: zod.number(),
+          clear: zod
+            .boolean()
+            .describe(
+              "Whether the change is larger than chance would explain.",
+            ),
+          better: zod.union([
+            zod
+              .boolean()
+              .describe(
+                "Null where no direction is known to be good, or none is clear.",
+              ),
+            zod.null(),
+          ]),
+        }),
+        zod.null(),
+      ]),
+      moved_answer: zod
+        .object({
+          answer: zod
+            .string()
+            .min(1)
+            .describe("The category, or the number of stars: 1, 2 and so on."),
+          now: zod.number(),
+          before: zod.number(),
+          better: zod
+            .boolean()
+            .describe("Set for the lowest and the highest star alone."),
+        })
+        .describe(
+          "The one that was given more or less often than before by more than chance explains, where ``change`` is not clear.",
+        ),
+      people: zod.number(),
+      differ: zod
+        .number()
+        .describe(
+          "On how many traces, spans and sessions the people who scored them gave different answers.",
+        ),
+      tied: zod
+        .number()
+        .describe(
+          "On how many of the items they differ on no answer was given by more than half of them: another answer settles those.",
+        ),
+      sources: zod.array(
+        zod.object({
+          score_source: zod.string().min(1),
+          n: zod.number(),
+        }),
+      ),
+      last_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+  unscored: zod.array(
+    zod.object({
       id: zod.guid(),
       name: zod.string().min(1),
       type: zod.string().min(1),
     }),
-    kind: zod.enum(["numeric", "categorical", "incompatible"]),
-    status: zod.enum(["ok", "insufficient_overlap", "incompatible"]),
-    n: zod.number(),
-    min_overlap: zod.number(),
-    pearson: zod.number(),
-    spearman: zod.number(),
-    kappa: zod.number(),
-    accuracy: zod.number(),
-    labels: zod.array(zod.string().min(1)),
-    matrix: zod.array(zod.array(zod.number())),
-    points: zod.array(
-      zod.object({
-        x: zod.number(),
-        y: zod.number(),
-        trace_id: zod.string().min(1),
-        span_id: zod.string().min(1),
-      }),
+  ),
+  last_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+});
+
+/**
+ * The result of one score by the attributes of the scored traces (a
+topic, a model): each value against the rest, now and before.
+ */
+export const scoreAnalyticsWhereQueryCategoryMax = 1000;
+
+export const ScoreAnalyticsWhereQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  category: zod
+    .string()
+    .min(1)
+    .max(scoreAnalyticsWhereQueryCategoryMax)
+    .optional()
+    .describe("Of a categorical score: the category the results are about."),
+});
+
+export const ScoreAnalyticsWhereResponse = zod.object({
+  status: zod
+    .enum(["ok", "no_result", "too_few", "too_many", "unavailable"])
+    .describe(
+      "Why nothing is sorted: the score is text, has too few answers about traces, or too many traces to read, or the read failed.",
     ),
-    points_truncated: zod.boolean(),
-  }),
+  tried: zod
+    .number()
+    .describe(
+      "How many comparisons were made: a finding has to be unlikely among all of them.",
+    ),
+  keys: zod
+    .array(
+      zod
+        .object({
+          key: zod.string().min(1),
+          values: zod.array(
+            zod.object({
+              value: zod.string().min(1),
+              now: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              rest_before: zod.object({
+                n: zod.number(),
+                value: zod.union([zod.number(), zod.null()]),
+              }),
+              differs: zod
+                .boolean()
+                .describe(
+                  "Whether the result differs from that of the rest by more than chance explains, with all that were tried counted in.",
+                ),
+              moved: zod
+                .boolean()
+                .describe(
+                  "Whether it moved otherwise than the rest since the period before, in the same sense.",
+                ),
+              items: zod.object({
+                traces: zod
+                  .number()
+                  .describe("Traces that were scored themselves."),
+                of_spans: zod
+                  .number()
+                  .describe("Traces of which a span was scored."),
+              }),
+            }),
+          ),
+        })
+        .describe("The attribute with what stands out most first."),
+    )
+    .describe("The attribute with what stands out most first."),
+  top: zod
+    .object({
+      key: zod.string().min(1),
+      value: zod.string().min(1),
+    })
+    .describe("What stands out most, where anything does."),
+});
+
+/**
+ * The written answers of a text score, or the comments left beside
+the answers of any other: the latest first, a page at a time.
+ */
+export const scoreAnalyticsWrittenQuerySearchDefault = ``;
+export const scoreAnalyticsWrittenQuerySearchMax = 200;
+
+export const scoreAnalyticsWrittenQueryOffsetDefault = 0;
+export const scoreAnalyticsWrittenQueryOffsetMin = 0;
+export const scoreAnalyticsWrittenQueryOffsetMax = 10000;
+
+export const scoreAnalyticsWrittenQueryLimitDefault = 20;
+export const scoreAnalyticsWrittenQueryLimitMax = 50;
+
+export const ScoreAnalyticsWrittenQueryParams = zod.object({
+  project_id: zod.guid(),
+  label_id: zod.guid(),
+  start_date: zod.iso.datetime({ offset: true }).optional(),
+  end_date: zod.iso.datetime({ offset: true }).optional(),
+  score_source: zod
+    .enum(["human", "api", "auto", "imported", "end_user"])
+    .optional(),
+  source_type: zod
+    .enum(["trace", "observation_span", "trace_session"])
+    .optional(),
+  annotator_id: zod.guid().optional(),
+  search: zod
+    .string()
+    .max(scoreAnalyticsWrittenQuerySearchMax)
+    .default(scoreAnalyticsWrittenQuerySearchDefault)
+    .describe("Only answers or comments that contain this text."),
+  offset: zod
+    .number()
+    .min(scoreAnalyticsWrittenQueryOffsetMin)
+    .max(scoreAnalyticsWrittenQueryOffsetMax)
+    .default(scoreAnalyticsWrittenQueryOffsetDefault),
+  limit: zod
+    .number()
+    .min(1)
+    .max(scoreAnalyticsWrittenQueryLimitMax)
+    .default(scoreAnalyticsWrittenQueryLimitDefault),
+});
+
+export const ScoreAnalyticsWrittenResponse = zod.object({
+  total: zod.number(),
+  written: zod.array(
+    zod.object({
+      text: zod.string().min(1),
+      value: zod.union([zod.number(), zod.null()]),
+      values: zod.array(zod.string().min(1)),
+      score_source: zod.string().min(1),
+      name: zod.union([zod.string().min(1), zod.null()]),
+      at: zod.iso.datetime({ offset: true }),
+      item: zod.object({
+        source_type: zod.enum(["trace", "observation_span", "trace_session"]),
+        trace_id: zod.union([zod.string().min(1), zod.null()]),
+        span_id: zod.union([zod.string().min(1), zod.null()]),
+        session_id: zod.union([zod.string().min(1), zod.null()]),
+        title: zod.union([zod.string().min(1), zod.null()]),
+      }),
+    }),
+  ),
 });
 
 /**
@@ -199004,7 +199790,7 @@ export const TracerTopicsConfigListResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -199201,7 +199987,7 @@ export const TracerTopicsConfigUpdateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -199329,7 +200115,7 @@ export const TracerTopicsConfigUpdateResponse = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -199462,7 +200248,7 @@ export const TracerTopicsCrossCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -199596,7 +200382,7 @@ export const TracerTopicsCrossCellCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -200082,7 +200868,7 @@ export const TracerTopicsGridCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -201655,7 +202441,7 @@ export const TracerTopicsSetupPreviewCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -201881,7 +202667,7 @@ export const TracerTopicsSplitSuggestCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -202048,7 +202834,7 @@ export const TracerTopicsSplitCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -203659,7 +204445,7 @@ export const TracerTraceSessionGetSessionGraphDataBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -205217,7 +206003,7 @@ export const TracerTraceGetGraphMethodsBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -206595,7 +207381,7 @@ export const TracerTraceSkillProjectionCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()
@@ -213492,7 +214278,7 @@ export const TracerWhyExplanationsCreateBody = zod.object({
           filter_type: zod
             .string()
             .describe(
-              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
             ),
           filter_op: zod
             .string()

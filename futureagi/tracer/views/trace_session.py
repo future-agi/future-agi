@@ -192,6 +192,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     SpanEvidence,
@@ -4716,31 +4717,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             sid = str(score.trace_session_id)
             lid = str(score.label_id)
             label_type = score.label.type
-            val = score.value
 
-            # Extract the display value from the Score JSON
-            if label_type in (
-                AnnotationTypeChoices.NUMERIC.value,
-                AnnotationTypeChoices.STAR.value,
-            ):
-                display = (
-                    val.get("value") or val.get("rating")
-                    if isinstance(val, dict)
-                    else val
-                )
-                try:
-                    display = float(display)
-                except (TypeError, ValueError):
-                    display = None
-            elif label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-                raw = val.get("value") if isinstance(val, dict) else val
-                display = raw
-            elif label_type == AnnotationTypeChoices.CATEGORICAL.value:
-                display = val.get("selected") if isinstance(val, dict) else val
-            elif label_type == AnnotationTypeChoices.TEXT.value:
-                display = val.get("text") if isinstance(val, dict) else val
-            else:
-                display = val
+            # The answer as the Annotation scores page reads it; a stored value
+            # that holds none is not counted there and not shown here.
+            display = list_cell(score.value, label_type)
+            if display is None:
+                continue
+            if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+                display = "up" if display else "down"
 
             # A categorical row-level score is a per-choice count map, the
             # shape the traces and spans lists send; each annotator's own
