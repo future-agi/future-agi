@@ -11,6 +11,12 @@ Everything is read through the Topics store and the overview's analytics,
 recomputed on the units the filters keep. At most 50 live projects are read
 (the busiest); the rest are listed without numbers. An answer is kept for
 five minutes.
+
+While a project's nightly run is under way (``night``) its own row stays as it
+was: the reads it is made of are kept until the run ends
+(``analytics.shared_read``). The page is built as ever, so every other
+project's row, and what a person sets for any of them, follows as on any other
+day.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ import structlog
 from django.core.cache import cache
 from django.db.models import Count, Q
 
-from tracer.services.topics import freshness, pg_memory, scope
+from tracer.services.topics import freshness, night, pg_memory, scope
 
 logger = structlog.get_logger(__name__)
 
@@ -518,9 +524,7 @@ def _page(key: str, projects, *, window, compare, filters, keep_for: int) -> tup
 
 def _read_ahead(projects, *, window, compare, filters) -> None:
     """Reads the page as it is now and keeps it, as the page's copy (past
-    the next warm) and as its last build, whatever is kept already: but for a
-    page that a nightly run of one of the projects holds (``night``), which
-    stays as it is."""
+    the next warm) and as its last build, whatever is kept already."""
     last, build = _page(
         _cache_key(projects, window, compare, filters),
         projects,
@@ -533,9 +537,7 @@ def _read_ahead(projects, *, window, compare, filters) -> None:
         with freshness.building():
             build()
         return
-    analytics = _modules().analytics
-    if not analytics.held_as_it_is(last, projects):
-        analytics.build_and_keep(last, build)
+    _modules().analytics.build_and_keep(last, build)
 
 
 @pg_memory.parallel_fallback()
@@ -1281,13 +1283,12 @@ def _live_row(
                 min_points=0.01,
             )
         )
-    suggested = (
-        None
-        if counts_only
-        else TopicReviewItem._base_manager.filter(
+    suggested = None
+    if not counts_only:
+        items = TopicReviewItem._base_manager.filter(
             project_id=project.id, deleted=False, state="open"
-        ).count()
-    )
+        )
+        suggested = night.from_before(project, items).count()
     row.update(
         {
             "matched": (not filters) or sessions > 0,
@@ -1818,9 +1819,14 @@ def overview(
             built: dict = build()[0]
         return built
     # Once its copy has lived CACHE_SECONDS, the page's last build is served
-    # while one read in the background builds the next.
+    # while one read in the background builds the next, also once the nightly
+    # run of a project has ended that had something to show.
     analytics = _modules().analytics
     page: dict = analytics.serve_last(
-        last, lambda: _cache_get(key), build, analytics.refreshing, projects=projects
+        last,
+        lambda: _cache_get(key),
+        build,
+        analytics.refreshing,
+        since=night.last_end(projects),
     )
     return page

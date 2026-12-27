@@ -3403,11 +3403,7 @@ def detail(
             # A new batch of reads serves the page built before it while
             # the next is read; a topic or taxonomy change reads again.
             result = serve_last(
-                last,
-                lambda: _kept(key),
-                build,
-                analytics.refreshing,
-                projects=[project],
+                last, lambda: _kept(key), build, analytics.refreshing, project
             )
         if result is made.get("result"):
             markers = made["markers"]

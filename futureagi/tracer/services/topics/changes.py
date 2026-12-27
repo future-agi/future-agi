@@ -737,7 +737,7 @@ def cards(
         },
     )
     cached = analytics.serve_last(
-        last, current, build, analytics.refreshing_result, projects=[project]
+        last, current, build, analytics.refreshing_result, project
     )
     result: dict = cached["result"]
     if built and cached is built[0]:

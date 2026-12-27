@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, TypeVar, cast
@@ -481,7 +481,8 @@ def serve_last(
     current: Callable[[], _T | None],
     build: Callable[[], tuple[_T, bool]],
     behind: Callable[[_T], _T] | None = None,
-    projects: Iterable = (),
+    project=None,
+    since: float = 0.0,
 ) -> _T:
     """A page's copy (``current()``, None when there is none), else its last
     build (under ``last``, ``last_key``) while one read in the background
@@ -510,13 +511,13 @@ def serve_last(
     it: it leaves this read's own copy in the cache, building it here once a
     build under way is done, unless that build was of the same copy.
 
-    While the nightly run of any of the ``projects`` the page is of is under
-    way (``night``), its last build is the page as it is, for a read ahead
-    too: it is answered unmarked, however long the night takes, and nothing is
-    built. A page without one is built here, once. After a night, and after an
-    edit during one, a last build from before is behind
-    (``night.behind_since``), and the next is read in the background as
-    ever."""
+    While the nightly run of the ``project`` the page is of is under way
+    (``night``), its last build is the page as it is, for a read ahead too: it
+    is answered unmarked, however long the night takes, and nothing is built.
+    A page without one is built here, once. After the night a last build from
+    before its end is behind, and the next is read in the background as ever.
+    So is one begun before ``since``, for a page of many projects: no night
+    holds that (``org_overview``)."""
     from django.db import connection
 
     found = current()
@@ -526,18 +527,19 @@ def serve_last(
         with freshness.building():
             return build()[0]
     lock = f"{last}:building"
-    projects = tuple(projects)
-    held = night.holds(*projects)
-    behind_since = night.behind_since(*projects)
+    held = 0
+    if project is not None:
+        held = night.holds(project)
+        since = max(since, night.last_end([project]))
     fresh = freshness.wanted() and not held
-    kept = None if fresh else _last_build(last, night.max_age(held, behind_since))
+    kept = None if fresh else _last_build(last, night.max_age(held, since))
     if kept is not None:
         began = float(kept.get("began") or 0)
-        if held and began > behind_since:
+        if held and began > since:
             # Until the night ends, and then while the next is built.
             _cache_call("touch", last, held + STALE_MAX_S)
             return cast(_T, kept["value"])
-        if began > behind_since and time.time() - began < REBUILD_EVERY_S:
+        if began > since and time.time() - began < REBUILD_EVERY_S:
             return _shown(kept)
         if tried_lately(last) or _rebuild_later(
             lock, lambda: build_and_keep(last, build)
@@ -603,18 +605,6 @@ def _last_build(last: str, max_age: int = STALE_MAX_S) -> dict | None:
         return None
     age = time.time() - float(kept.get("at") or 0)
     return kept if age <= max_age else None
-
-
-def held_as_it_is(last: str, projects: Iterable) -> bool:
-    """Whether the page has a last build that the nightly run of one of its
-    ``projects`` holds (``serve_last``): it is then not read ahead either."""
-    projects = tuple(projects)
-    held = night.holds(*projects)
-    kept = _last_build(last, night.max_age(held, 0.0)) if held else None
-    if kept is None or float(kept.get("began") or 0) <= night.behind_since(*projects):
-        return False
-    _cache_call("touch", last, held + STALE_MAX_S)
-    return True
 
 
 def _await_build(last: str, lock: str, deadline: float) -> dict | None:
@@ -3225,7 +3215,7 @@ def overview(
             "topics": shown_topics,
         },
     )
-    cached = serve_last(last, current, build, refreshing_result, projects=[project])
+    cached = serve_last(last, current, build, refreshing_result, project)
     result = cast(dict, cached["result"])
     result["topics"] = sort_rows(
         result["topics"], sort, measures.higher_is_better(measure_id)

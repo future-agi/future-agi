@@ -1159,8 +1159,7 @@ def _open_items(project, lens: str, *, held: bool = True):
     rows = TopicReviewItem.no_workspace_objects.filter(
         project=project, lens=lens, state="open"
     )
-    began = night.began(project) if held else None
-    return rows if began is None else rows.filter(created_at__lt=began)
+    return night.from_before(project, rows) if held else rows
 
 
 def _open_suggestions(project, lens: str, *, held: bool = True) -> str:

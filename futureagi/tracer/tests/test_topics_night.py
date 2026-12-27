@@ -117,12 +117,7 @@ def _everywhere(world, compare="prev7"):
     return org_overview.overview([world["project"]], window=WINDOW, compare=compare)
 
 
-PAGES = {
-    "the list": _list,
-    "the cards": _cards,
-    "a topic": _page,
-    "all projects": _everywhere,
-}
+PAGES = {"the list": _list, "the cards": _cards, "a topic": _page}
 
 
 def _new_batch(world, minutes=5) -> None:
@@ -310,9 +305,9 @@ def _move(world):
     _edit(world, "move_session")
 
 
-def _edit(world, op, **fields):
+def _edit(world, op):
     TopicEdit.no_workspace_objects.create(
-        project=world["project"], lens="want", op=op, payload={}, **fields
+        project=world["project"], lens="want", op=op, payload={}
     )
 
 
@@ -340,43 +335,96 @@ def test_an_edit_during_the_run_is_seen_at_once(world, rebuilds, change, refunds
     assert set(rows) - {name} == before - {"Refunds"}
 
 
-def test_all_projects_follows_an_edit_and_the_end_of_another_projects_run(
-    world, rebuilds, clock, organization, workspace
-):
-    """It is kept under neither: held through one project's run, it would miss
-    both for as long as that takes."""
-    first = world["project"]
-    second = Project.objects.create(
-        name="Another",
-        organization=organization,
-        workspace=workspace,
-        model_type=first.model_type,
-        trace_type="observe",
-    )
-    live(second)
+# ─── All projects ────────────────────────────────────────────────────────────
+@pytest.fixture
+def org(world, rebuilds, clock, organization, workspace):
+    """The page of the world's project, a busy one and one whose Topics is
+    off. ``next()`` is the page once its copy has gone, built behind the one
+    before it as on any other day."""
 
-    def read():
-        # Its copy lives five minutes, during a run too.
+    def project(name):
+        return Project.objects.create(
+            name=name,
+            organization=organization,
+            workspace=workspace,
+            model_type=world["project"].model_type,
+            trace_type="observe",
+        )
+
+    busy, off = project("Busy"), project("Off")
+    live(busy)
+    returns = topic(busy, "Returns", first_seen_at=at(days=30))
+    fact(busy, returns, at(days=1))
+    projects = [world["project"], busy, off]
+
+    def page():
+        return org_overview.overview(projects, window=WINDOW, compare="prev7")
+
+    def rows(found):
+        by_id = {row["project_id"]: row for row in found["projects"]}
+        return [by_id[str(one.pk)] for one in projects]
+
+    def following():
         clock(org_overview.CACHE_SECONDS + 1)
-        return org_overview.overview([first, second], window=WINDOW, compare="prev7")
+        return built()
 
-    before = read()
-    night.begin(first)
-    night.begin(second)
-    assert read() == before and rebuilds == []
+    def built():
+        assert page()["refreshing"]
+        rebuilds.pop()()
+        found = page()
+        assert "refreshing" not in found and rebuilds == []
+        return found
 
-    _edit(world, "rename", at=datetime.fromtimestamp(time.time(), UTC))
-    assert read() == {**before, "refreshing": True}
-    rebuilds.pop()()
-    now = read()
-    assert "refreshing" not in now and rebuilds == []
+    org = types.SimpleNamespace(busy=busy, off=off, topic=returns)
+    org.page, org.rows, org.next, org.built = page, rows, following, built
+    return org
 
+
+def test_all_projects_holds_only_the_row_of_the_project_in_its_run(world, org):
+    """The page was held for the run of any one of its projects: Topics turned
+    on for another read as off, and its first sort stood still."""
+    before = org.rows(org.page())
+    assert before[2]["status"] == "off"
+    night.begin(world["project"])
     _add_a_topic(world)
-    night.end(first)
-    assert night.holds(first, second)
-    assert read() == {**now, "refreshing": True}
-    rebuilds.pop()()
-    assert "refreshing" not in read() and rebuilds == []
+    _new_batch(world)
+    TopicReviewItem.no_workspace_objects.create(
+        project=world["project"], lens="want", proposed_name="Refund by phone"
+    )
+    read = fact(org.busy, org.topic, at(days=2))
+    TopicSessionFact.no_workspace_objects.filter(pk=read.pk).update(read_at=NOW)
+    org.busy.name = "Renamed"
+    org.busy.save()
+    config = live(org.off)
+    first_sort = TopicConfig.objects.filter(pk=config.pk)
+    first_sort.update(status="backfilling", backfill_progress={"done": 1, "total": 4})
+
+    mine, busy, off = org.rows(org.next())
+    assert mine == before[0]
+    assert busy["sessions"] == before[1]["sessions"] + 1
+    assert busy["name"] == "Renamed"
+    assert (off["status"], off["sorting_pct"]) == ("backfilling", 0.25)
+    first_sort.update(backfill_progress={"done": 3, "total": 4})
+    mine, _, off = org.rows(org.next())
+    assert mine == before[0] and off["sorting_pct"] == 0.75
+
+    assert night.end(world["project"]) == 1
+    # At once, however new the page is.
+    mine, _, _ = org.rows(org.built())
+    assert mine["sessions"] == before[0]["sessions"] + 1
+    assert (before[0]["suggested"], mine["suggested"]) == (0, 1)
+
+
+def test_all_projects_follows_the_end_of_a_run_while_another_goes_on(world, org):
+    org.page()
+    night.begin(world["project"])
+    night.begin(org.busy)
+    org.next()
+    _add_a_topic(world)
+    night.end(world["project"])
+    assert night.holds(org.busy)
+    org.built()
+    assert "refreshing" not in org.page()
 
 
 def test_a_new_grouping_during_the_run_is_seen_at_once(world, rebuilds):
@@ -493,7 +541,9 @@ def test_trying_the_first_step_again_keeps_the_mark(world, clock):
 
 
 # ─── The other reads that are kept ───────────────────────────────────────────
-def test_all_projects_is_not_read_ahead_over_the_page_it_shows(world, monkeypatch):
+def test_all_projects_read_ahead_in_the_run_shows_the_project_as_it_was(
+    world, monkeypatch
+):
     project = world["project"]
     page = _everywhere(world)
     night.begin(project)
@@ -501,13 +551,8 @@ def test_all_projects_is_not_read_ahead_over_the_page_it_shows(world, monkeypatc
     _new_batch(world)
     asked = {"window": WINDOW, "compare": "prev7", "filters": []}
     org_overview._read_ahead([project], **asked)
-    cache.delete(org_overview._cache_key([project], WINDOW, "prev7", []))
-    assert _everywhere(world) == page
-    # One that nobody had kept is.
-    asked["compare"] = "none"
-    org_overview._read_ahead([project], **asked)
     monkeypatch.setattr(org_overview, "_compute", None)
-    assert _everywhere(world, compare="none")["projects"]
+    assert _everywhere(world) == page
 
 
 def test_the_units_a_filter_keeps_stay_the_same_through_the_run(world, clock):

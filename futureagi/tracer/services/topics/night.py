@@ -28,6 +28,11 @@ While the mark stands:
 What a person does (a rename, a merge, a new grouping, the settings) moves the
 stamps as it ever does, and everybody sees it at once.
 
+These are the pages of one project. All projects is of many, whose settings,
+first sorts and new sessions go on: it is built as ever, and only the row of a
+project in its night stays as it was, as the reads it is made of are kept
+(``org_overview``).
+
 ``end`` puts the night's topics in sight in one write. The pages from before it
 answer until the ones after it are built, as after a new batch of reads
 (``shown``). Topics of a night that never got there are found by the sweep
@@ -136,12 +141,6 @@ def latest_read(mark: dict) -> datetime | None:
     return None if mark["read"] is None else datetime.fromisoformat(mark["read"])
 
 
-def began(project) -> datetime | None:
-    """When the night under way began; None without one."""
-    mark = mark_of(project)
-    return None if mark is None else datetime.fromtimestamp(mark["began"], UTC)
-
-
 def _amend(project, mark: dict, **told) -> None:
     left = int(mark["until"] - time.time())
     if left > 0:
@@ -171,14 +170,11 @@ def note_handoff(project, topic_id) -> bool:
 
 
 # ─── What the pages keep ─────────────────────────────────────────────────────
-def holds(*projects) -> int:
-    """For how many more seconds a night holds the pages of any of the
-    ``projects``; 0 for none."""
-    if not projects:
-        return 0
-    now = time.time()
-    ends = [mark["until"] - now for mark in _marks(projects).values()]
-    return max(0, int(max(ends, default=0)))
+def holds(project) -> int:
+    """For how many more seconds the project's night holds its pages; 0 for
+    no night."""
+    mark = mark_of(project)
+    return 0 if mark is None else max(0, int(mark["until"] - time.time()))
 
 
 def keep_on(key: str, left: int) -> None:
@@ -203,36 +199,19 @@ def left_over(key: str, read_at: float | None, seconds: float) -> bool:
     return True
 
 
-def behind_since(*projects) -> float:
-    """Since when a build of a page of the ``projects`` is behind, whatever is
-    held (``time.time()``; 0 for never): the last end of a night of any of
-    them that had something to show, and the last edit a person made while one
-    is under way. Most pages are kept under both and are not found again. All
-    projects is not: its other projects' nights, and edits, are seen there by
-    this."""
-    from tracer.models.topics import TopicEdit
-
-    if not projects:
-        return 0.0
+def last_end(projects) -> float:
+    """When a night of any of the ``projects`` last ended that had something
+    to show (``time.time()``; 0 for never): a page built before that is
+    behind."""
     found = _cache_call("get_many", [_ended_key(project) for project in projects])
-    since = [
-        float(ended["at"])
-        for ended in (found or {}).values()
-        if isinstance(ended, dict)
-    ]
-    for pid, mark in _marks(projects).items():
-        edited = TopicEdit.no_workspace_objects.filter(
-            project_id=pid, at__gte=datetime.fromtimestamp(mark["began"], UTC)
-        ).aggregate(latest=Max("at"))["latest"]
-        if edited is not None:
-            since.append(edited.timestamp())
-    return max(since, default=0.0)
+    ends = (one["at"] for one in (found or {}).values() if isinstance(one, dict))
+    return float(max(ends, default=0.0))
 
 
 def max_age(held: int, behind: float) -> int:
     """How long ago what a page's last build shows may have been read: longer
     by a night's length while one holds the page (``holds``), and just after
-    one ended (``behind_since``), while the next build is under way."""
+    one ended (``last_end``), while the next build is under way."""
     if held or time.time() - behind < freshness.MAX_AGE_S:
         return LASTS_S + freshness.MAX_AGE_S
     return freshness.MAX_AGE_S
@@ -279,6 +258,15 @@ def in_sight(topics):
     """Those of ``topics`` (a queryset) that the pages show, or could: not the
     ones of a night under way."""
     return topics.exclude(origin_ref__has_key=KEY)
+
+
+def from_before(project, items):
+    """Those of the project's suggestions ``items`` (a queryset) that a night
+    under way did not make."""
+    mark = mark_of(project)
+    if mark is None:
+        return items
+    return items.filter(created_at__lt=datetime.fromtimestamp(mark["began"], UTC))
 
 
 def is_tonights(topic) -> bool:
