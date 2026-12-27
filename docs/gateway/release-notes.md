@@ -7,6 +7,24 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### An organization's budget keeps to what Set budget was given
+
+- **Throttle:** past the limit the gateway allows the requests a minute that were set.
+  It allowed 1, whatever the number was.
+- **Alert threshold:** the warning starts at the percentage that was set, not always at
+  80 %. Team, user, key and tag budgets keep the threshold they had.
+- **Organization and Hard limit:** the one saved last is enforced, as the page says.
+  Beside an Organization budget a Hard limit was stored and never enforced.
+- Budgets that are stored already stay as they were enforced until now. The page names a
+  Hard limit that is not in force; saving it again puts it in force.
+
+**Who notices:** organizations with a budget that throttles, with another alert
+threshold than 80 %, or with both budgets. **What to do:** look at Budgets once. Save the
+one that should be in force again when the page says that it is not.
+
+Proof: `TestR7BudgetThrottle`, `TestR7BudgetAlertThreshold`, `TestR7BudgetHardLimitLatest`,
+`futureagi/agentcc/tests/test_org_budget_in_force.py`.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
