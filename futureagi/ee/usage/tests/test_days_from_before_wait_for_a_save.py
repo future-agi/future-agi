@@ -354,3 +354,118 @@ def test_non_enterprise_contract_per_stream_days_are_not_clamped(
     assert eval_row.days_saved_at is not None
     assert sim_row.retention_days == 365
     assert sim_row.days_saved_at is None
+
+
+@pytest.mark.parametrize("plan_key", ["enterprise", "custom"])
+def test_stale_subfloor_row_on_enterprise_or_custom_contract_warns_and_preserves_data(
+    billing,  # noqa: F811
+    cloud,  # noqa: F811
+    plan_key,
+):
+    """An active Enterprise or Custom 730d contract carrying a stale clamped or
+    pre-upgrade Developer 14d row (with days_saved_at set) must not treat 14d as
+    customer-saved, must make retention_report warn DO NOT TURN THE DELETION ON
+    when a 14d window is reported, and must leave 20d/200d/400d data untouched on
+    a RETENTION_DELETES_DATA=true night."""
+    company = _company(f"stale-14d-{plan_key}")
+    org = company[0]
+    now = timezone.now()
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key=plan_key,
+        status=ContractStatusChoices.ACTIVE,
+        observe_retention_days=730,
+        contract_start_date=now.date() - timedelta(days=90),
+        contract_end_date=now.date() + timedelta(days=200),
+    )
+    OrganizationRetentionPolicy.objects.filter(organization=org).update(
+        retention_days=14, days_saved_at=now
+    )
+
+    for kind in KINDS:
+        assert rp.days_saved_in_the_product(str(org.pk), kind, strict=True) is None
+        assert rp.get_effective_retention_days(str(org.pk), kind, strict=True) == 730
+    assert _days_shown(org) == dict.fromkeys(KINDS, 730)
+
+    lines = [Expired(str(org.pk), kind, 14, 1, None, 0) for kind in KINDS]
+    with patch.object(gw_retention, "expired_request_logs", return_value=lines):
+        report_json = [json.loads(r) for r in _report("--json").splitlines()]
+        report_text = _report()
+    matched = [
+        r
+        for r in report_json
+        if r.get("organization_id") == str(org.pk)
+        and r.get("data") in KINDS
+        and r.get("days") == 14
+    ]
+    assert len(matched) == 2
+    assert all(
+        r["days_are_saved"] is False and r["contract_days"] == 730 for r in matched
+    )
+    do_not_line = report_text.partition("DO NOT TURN THE DELETION ON")[2].partition(
+        "\n"
+    )[0]
+    assert str(org.pk) in do_not_line
+    assert str(org.pk) not in report_text.partition("fewer days are saved")[2]
+
+    # Nightly deletion with RETENTION_DELETES_DATA=true leaves 20d/200d/400d intact.
+    assert _night()[:2] == (False, False)
+    assert _others_left(company) == ALL
+
+
+def test_enterprise_floor_and_bounds_for_saved_days(
+    billing,  # noqa: F811
+    cloud,  # noqa: F811
+):
+    """Enterprise/Custom saved-day validation rejects stale 30d and out-of-range
+    >3650d rows, accepts valid >=90d rows (100d, 365d), and honors a lower
+    contract-negotiated window."""
+    org = _company("ent-bounds")[0]
+    now = timezone.now()
+    contract = OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key="enterprise",
+        status=ContractStatusChoices.ACTIVE,
+        observe_retention_days=730,
+        contract_start_date=now.date() - timedelta(days=90),
+        contract_end_date=now.date() + timedelta(days=200),
+    )
+
+    for bad_days in (14, 30, 89, 5000):
+        OrganizationRetentionPolicy.objects.filter(
+            organization=org, data_type="eval_results"
+        ).update(retention_days=bad_days, days_saved_at=now)
+        assert (
+            rp.days_saved_in_the_product(str(org.pk), "eval_results", strict=True)
+            is None
+        )
+
+    for good_days in (90, 100, 365):
+        OrganizationRetentionPolicy.objects.filter(
+            organization=org, data_type="eval_results"
+        ).update(retention_days=good_days, days_saved_at=now)
+        assert (
+            rp.days_saved_in_the_product(str(org.pk), "eval_results", strict=True)
+            == good_days
+        )
+        assert (
+            rp.get_effective_retention_days(str(org.pk), "eval_results", strict=True)
+            == good_days
+        )
+
+    # Explicitly negotiated shorter 30d contract lowers the floor to 30d (not 14d).
+    contract.observe_retention_days = 30
+    contract.save(update_fields=["observe_retention_days"])
+    OrganizationRetentionPolicy.objects.filter(
+        organization=org, data_type="eval_results"
+    ).update(retention_days=30, days_saved_at=now)
+    assert rp.days_saved_in_the_product(str(org.pk), "eval_results", strict=True) == 30
+    OrganizationRetentionPolicy.objects.filter(
+        organization=org, data_type="eval_results"
+    ).update(retention_days=14, days_saved_at=now)
+    assert (
+        rp.days_saved_in_the_product(str(org.pk), "eval_results", strict=True) is None
+    )
+    assert (
+        rp.get_effective_retention_days(str(org.pk), "eval_results", strict=True) == 30
+    )

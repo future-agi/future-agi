@@ -737,7 +737,7 @@ def _effective_days_for_row(
         days = policy.pending_days
     else:
         days = policy.retention_days
-    if days < base_included and not plan_cfg.allow_custom_days:
+    if days < _min_allowed_days(plan_cfg, base_included):
         return base_included
     return min(days, max(_max_allowed_days(plan_cfg), base_included))
 
@@ -1414,6 +1414,16 @@ def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
     )
 
 
+def _min_allowed_days(plan_cfg: PlanRetentionConfig, included: int) -> int:
+    """Lowest retention window allowed under ``plan_cfg`` for a stream whose
+    included window is ``included`` (matching ``_validate_days_for_plan``)."""
+    if not plan_cfg.allow_custom_days:
+        return included
+    if plan_cfg.allowed_windows:
+        return min(*plan_cfg.allowed_windows, included)
+    return included
+
+
 def _resolve_plan_config_for_org_id(
     org_id: str, row=None, *, strict: bool = False
 ) -> PlanRetentionConfig | None:
@@ -1490,7 +1500,7 @@ def _active_contract_retention_bounds(
     if raw_observe is None:
         raw_observe = extra.get("observe_retention_days")
     custom_included: int | None = None
-    if raw_observe is not None:
+    if raw_observe is not None and not isinstance(raw_observe, bool):
         try:
             parsed = int(raw_observe)
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
@@ -1519,6 +1529,8 @@ def _active_contract_retention_bounds(
         for raw_dt, raw_val in per_type.items():
             canonical = normalize_retention_data_type(str(raw_dt))
             if not canonical:
+                continue
+            if isinstance(raw_val, bool):
                 continue
             try:
                 parsed = int(raw_val)
@@ -1755,16 +1767,18 @@ def days_saved_in_the_product(
         if row.pending_days is not None and due is not None and due <= timezone.now()
         else row.retention_days
     )
+    if saved < 1:
+        return None
     plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row, strict=strict)
     if plan_cfg is not None:
-        if saved > _max_allowed_days(plan_cfg):
+        included = _resolve_stream_included_days(
+            str(org_id), canonical, plan_cfg, strict=strict
+        )
+        max_allowed = max(_max_allowed_days(plan_cfg), included)
+        if saved > max_allowed:
             return None
-        if not plan_cfg.allow_custom_days:
-            included = _resolve_stream_included_days(
-                str(org_id), canonical, plan_cfg, strict=strict
-            )
-            if saved < included:
-                return None
+        if saved < _min_allowed_days(plan_cfg, included):
+            return None
     return saved
 
 
@@ -1909,6 +1923,21 @@ def get_effective_retention_days(
             str(org_id), effective, plan_cfg, shortened=shortened, strict=strict
         ):
             return agreed
+    elif plan_cfg is not None:
+        plan_floor = (
+            min(plan_cfg.allowed_windows)
+            if plan_cfg.allow_custom_days and plan_cfg.allowed_windows
+            else plan_cfg.included_days
+        )
+        if (
+            effective < plan_floor
+            and _active_contract_retention_bounds(str(org_id)) is not None
+        ):
+            included = _resolve_stream_included_days(
+                str(org_id), canonical, plan_cfg, strict=strict
+            )
+            if effective < _min_allowed_days(plan_cfg, included):
+                effective = included
     return int(effective) if effective is not None else None
 
 
