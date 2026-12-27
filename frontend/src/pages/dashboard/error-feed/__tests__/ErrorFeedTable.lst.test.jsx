@@ -124,7 +124,7 @@ describe("Error Feed table and store semantics", () => {
       project_id: "proj-1",
       project: "Support Bot",
       modality: "text",
-      error: { name: "Timeout", type: "TimeoutError" },
+      error: { name: "Upstream request failed", type: "ToolFailureError" },
       source: "scanner",
       severity: "high",
       status: "for_review",
@@ -139,7 +139,8 @@ describe("Error Feed table and store semantics", () => {
       total: 1,
     });
     expect(screen.getByText("Upstream times out.")).toBeTruthy();
-    expect(screen.queryByText("TimeoutError")).toBeNull();
+    expect(screen.queryByText("Tool Failure")).toBeNull();
+    expect(screen.queryByText("Scanner")).toBeNull();
     unmount();
 
     renderTable({
@@ -147,6 +148,7 @@ describe("Error Feed table and store semantics", () => {
       total: 1,
     });
     expect(screen.queryByText("Upstream times out.")).toBeNull();
-    expect(screen.getByText("TimeoutError")).toBeTruthy();
+    expect(screen.getByText("Tool Failure")).toBeTruthy();
+    expect(screen.getByText("Scanner")).toBeTruthy();
   });
 });
