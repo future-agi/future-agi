@@ -24,7 +24,9 @@ import {
   counted,
   daysWords,
   emailsOf,
+  errorStart,
   isEmail,
+  isOver,
   lineProblem,
   makerWords,
   pastLine,
@@ -121,7 +123,8 @@ export default function WatchStep({
   const targetMeasure = errors ? "error_share" : "resolution_rate";
 
   // A goal worked out from a page of a few sessions says nothing: it starts
-  // from the one of the days the check reads.
+  // from the one of the days the check reads. So does an alert on errors, of
+  // which the page may have more than its usual line already.
   const start = useAlertLevel(
     {
       projectId,
@@ -134,10 +137,10 @@ export default function WatchStep({
         open &&
         !filtered &&
         !shownAlert &&
-        shows === "resolution" &&
-        topic.sessions < JUDGED_UNITS,
+        (errors || (shows === "resolution" && topic.sessions < JUDGED_UNITS)),
     },
   );
+  const errorLine = errors ? errorStart(start.data?.value) : null;
   const from = Number.isFinite(start.data?.goal)
     ? {
         now: start.data.value,
@@ -148,7 +151,7 @@ export default function WatchStep({
   const startThreshold = () => {
     if (counts)
       return String(Math.round(shownAlert?.threshold ?? count?.goal ?? 1));
-    const share = shownAlert?.threshold ?? (errors ? 0.05 : watchStart(from));
+    const share = shownAlert?.threshold ?? errorLine ?? watchStart(from);
     return String(Math.round(100 * share));
   };
   const [threshold, setThreshold] = useState(startThreshold);
@@ -160,6 +163,7 @@ export default function WatchStep({
     from.goal,
     from.behind,
     count?.goal,
+    errorLine,
   ];
   const [startSeen, setStartSeen] = useState(startsFrom);
   if (startsFrom.some((value, i) => !Object.is(value, startSeen[i]))) {
@@ -259,23 +263,27 @@ export default function WatchStep({
   const past = counts ? null : pastLine(held, lineOf, above);
   const outOfReach = past !== null && !past.within;
   const tooFew = level !== null && (!level.judged || outOfReach);
+  // One made while the rate is clearly over its line waits for the next rise.
+  const over = above && !counts && isOver(held, lineOf, reads);
   // A few sessions tell a rate from its line only so far from it: the form, the
   // message and the alert's view name the rate it is told from.
   const tellsAt =
-    past?.within && Math.abs(past.percent - lineOf) > 1
+    !over && past?.within && Math.abs(past.percent - lineOf) > 1
       ? `from ${past.percent}% ${above ? "on" : "down"}`
       : null;
   const lineNote = quiet
     ? `All ${units.many} are down, so the line counts as ${daily(quiet)} now.`
     : tellsAt
       ? `It tells you ${tellsAt}: with ${counted(level.units, units)} over ${daysWords(level.days)}, a rate closer to ${lineOf}% could be chance.`
-      : null;
+      : over
+        ? `It is over ${lineOf}% already, so it tells you once it was under that and rises above it again.`
+        : null;
   const watchNote =
     kind === COUNT_KIND
       ? [lineNote, "The alert sends once it stayed under this for a day."]
           .filter(Boolean)
           .join(" ")
-      : tellsAt
+      : tellsAt || over
         ? null
         : kind === "measure_above"
           ? errors
@@ -503,9 +511,11 @@ export default function WatchStep({
                   ? `Tell me about ${topic.name}`
                   : `Tell me when ${condition}`}
               </Typography>
-              {tellsAt && !problem && !crossed && (
+              {(tellsAt || over) && !problem && !crossed && (
                 <Typography variant="s1" color="text.secondary">
                   {lineNote}
+                  {over &&
+                    ` To be told of a rise from here, set a line above ${formatPercent(reads)}.`}
                 </Typography>
               )}
               {rateNow && !problem && (

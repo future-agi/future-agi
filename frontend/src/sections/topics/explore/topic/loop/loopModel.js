@@ -775,6 +775,15 @@ export function watchStart({ now, goal, behind }) {
   return goal ?? 0.9;
 }
 
+/**
+ * The share a new alert on errors starts at: 5%, or, where as many have one
+ * already, the next 5 points at least 3 over today, for it tells of a rise.
+ */
+export function errorStart(now) {
+  const today = Number.isFinite(now) ? 100 * now : 0;
+  return Math.min(95, Math.max(5, 5 * Math.ceil((today + 3) / 5))) / 100;
+}
+
 // The alert a count goal saves: back under N units a day.
 export const COUNT_KIND = "volume_below";
 const LEVEL_KINDS = new Set(["measure_below", "measure_above"]);
@@ -914,6 +923,15 @@ export function pastLine(level, value, above) {
     : Math.ceil(value - margin) - 1;
   return { percent, within: percent >= 0 && percent <= 100 };
 }
+
+/**
+ * Whether a rate of `now` (a share) is clearly over a line of `value` percent
+ * already, so an alert on its rise waits until it was under it once.
+ */
+export const isOver = (level, value, now) =>
+  Boolean(level?.judged) &&
+  Number.isFinite(level.margin_over) &&
+  now > value / 100 + level.margin_over;
 
 /**
  * Why an alert that is on tells nothing for now, `{state, words}`, or null

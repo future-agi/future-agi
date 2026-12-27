@@ -1919,6 +1919,33 @@ describe("Track", () => {
     });
   });
 
+  it("offers a line over the errors there are, and says what a lower one waits for", async () => {
+    h.level.mockImplementation(({ threshold }) => ({
+      value: 0.11,
+      level: {
+        judged: true,
+        units: 400,
+        days: 3,
+        margin_over: threshold ? 0.033 : null,
+        margin_under: threshold ? 0.033 : null,
+      },
+      ...(threshold ? {} : { goal: 0.05, behind: false }),
+    }));
+    mount({ basic: true });
+    fireEvent.click(tile("Track"));
+    const panel = await drawer("Track");
+    const field = within(panel).getByLabelText("Error rate above (%)");
+    expect(field).toHaveValue(15);
+    expect(panel).toHaveTextContent("It tells you from 19% on");
+    // As the check takes it: a rise it can't have seen is none.
+    fireEvent.change(field, { target: { value: "5" } });
+    expect(panel).toHaveTextContent(
+      "It is over 5% already, so it tells you once it was under that and rises above it again. To be told of a rise from here, set a line above 11%.",
+    );
+    expect(panel).not.toHaveTextContent("It tells you from");
+    expect(panel).not.toHaveTextContent("The alert sends once");
+  });
+
   it("keeps saying so once saved, as the check itself reads it", () => {
     h.alerts.mockReturnValue({
       data: {

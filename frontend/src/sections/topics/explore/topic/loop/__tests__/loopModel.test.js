@@ -13,6 +13,7 @@ import {
   defaultTestFocus,
   emailsOf,
   environmentSituation,
+  errorStart,
   evalName,
   evalQuestion,
   expectedCases,
@@ -604,6 +605,13 @@ describe("Track", () => {
         units: { one: "call", many: "calls" },
       }),
     ).toBe("Made it up is back under 1 call a day");
+  });
+
+  it("starts an alert on errors over what there is, for it tells of a rise", () => {
+    expect([undefined, 0, 0.02].map(errorStart)).toEqual([0.05, 0.05, 0.05]);
+    expect([0.04, 0.11, 0.13, 0.94].map(errorStart)).toEqual([
+      0.1, 0.15, 0.2, 0.95,
+    ]);
   });
 
   it("knows its own alert among all on the topic", () => {
