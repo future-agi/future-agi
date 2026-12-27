@@ -611,6 +611,21 @@ with guardrails: such options are sent and checked now, so a blocked word in an 
 as `instructions` refuses the call. **What to do:** a program that sends `stream: true` with
 a picture or a transcript and reads the answer as one JSON object leaves `stream` out.
 
+### Your metadata names `userId`, `labelId` and `edge_region` stay on the request
+
+- A request's metadata lost the names `userId`, `labelId`, `edge_region`,
+  `edge_worker_version` and `async_request`: the call ran, but the names did not reach the
+  request log. They are yours again, as in 1.68.
+- The gateway keeps its own marks of an edge worker and of an async job under names that
+  begin with `edge_cache`, which a caller cannot set.
+
+Proof: `TestCallerUserIDAndLabelIDMetadataLand`,
+`TestCallerEdgeDimensionsLandBesideTheServersMarkers`,
+`TestCallerEdgeDimensionsDoNotChangeEdgeCaching`,
+`TestReleaseNotesCallerMetadataNamesAreNotReserved`.
+
+**Who notices:** companies that send one of these names. **What to do:** nothing.
+
 ### One agent run is found at once in a large request log
 
 - Opening one agent run read every request of the organization, and stopping one read
@@ -8905,24 +8920,25 @@ logs. Rename a dimension of your own that uses one.
   `complexity_tier`, `edge_cache`, `edge_cache_control`, `edge_cache_etag`,
   `edge_cache_vary`, `endpoint_format`, `endpoint_type`,
   `failover_attempts`, `failover_original_provider`, `fallback_model`,
-  `fallback_provider`, `images_generated`, `input_characters`,
+  `fallback_provider`, `gateway_timeout_ms`, `if_none_match`,
+  `images_generated`, `input_characters`,
   `input_token_warning`, `input_tokens`, `model_alias`, `model_deprecated`,
   `model_map_matched`, `model_map_provider`, `model_max_output_tokens`,
   `no_perf_disclosure`, `original_model`, `original_provider`,
   `output_tokens`, `privacy_mode`, `privacy_redacted`, `prompt_tokens`,
   `provider_lock_target`, `provider_locked`, `quality`,
+  `queued_org_provider`,
   `request_unavailable`, `response_content_type`, `response_size_bytes`,
   `routing_rule`, `routing_strategy`, `routing_strategy_applied`,
   `tools_filtered`, `tools_requested`, `translation_drops`,
   `vector_stores_operation`, `video_cost_usd`, `video_global_scopes`,
   `video_id` and `x-guardrail-policy`. C6 lists the names reserved before.
 - Still yours, although the gateway uses them too: `provider_lock` (the
-  metadata form of `x-agentcc-provider-lock`, checked like the header),
-  `if_none_match` and `edge_cache_opt_in` (edge-cache requests about your
-  own response), and `customer_id`, `license_id`, `instance_id`,
-  `thread_id`, `message_id` and `assistant_id`. The gateway sets those six
-  itself only under license authentication or on an Assistants route whose
-  URL names one, and there its value replaces yours.
+  metadata form of `x-agentcc-provider-lock`, checked like the header), and
+  `customer_id`, `instance_id`, `thread_id`, `message_id` and
+  `assistant_id`. The gateway sets those five itself only under license
+  authentication or on an Assistants route whose URL names one, and there
+  its value replaces yours.
 - `privacy_mode` in request metadata no longer changes how the request log
   or a trace export redacts the request. To keep less of a request in the
   log, send the `x-agentcc-log-content` header (N4).
