@@ -469,13 +469,17 @@ def in_sight(topics):
     return topics.exclude(origin_ref__has_key=KEY)
 
 
+def began_at(project) -> datetime | None:
+    """When the project's night began that is not over (``mark_of``)."""
+    mark = mark_of(project)
+    return None if mark is None else datetime.fromtimestamp(mark["began"], UTC)
+
+
 def from_before(project, items):
     """Those of the project's suggestions ``items`` (a queryset) that a night
     under way did not make."""
-    mark = mark_of(project)
-    if mark is None:
-        return items
-    return items.filter(created_at__lt=datetime.fromtimestamp(mark["began"], UTC))
+    began = began_at(project)
+    return items if began is None else items.filter(created_at__lt=began)
 
 
 def is_tonights(topic) -> bool:
@@ -641,16 +645,20 @@ def _is_hidden(topic) -> bool:
 
 
 def _show(project) -> None:
-    """The topics the night made come in sight, in one write."""
+    """The topics the night made come in sight, in one write. They are new from
+    now on, for what tells people of the topics made since it last looked
+    (``alerts``): it may have looked while they were out of sight."""
     from django.utils import timezone
 
     from tracer.models.topics import TopicStatus
 
     hidden = _waiting(project).filter(origin_ref__has_key=REMOVED)
+    now = timezone.now()
     hidden.exclude(origin_ref__has_key=INTO).update(
         status=TopicStatus.ACTIVE,
         origin_ref=_without(REMOVED),
-        updated_at=timezone.now(),
+        created_at=now,
+        updated_at=now,
     )
 
 
