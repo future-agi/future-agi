@@ -248,12 +248,97 @@ class TestClustering:
         assert sum(len(s.members) for s in subs) == len(items)
         assert {s.parent_id for s in subs} <= {t.id for t in tops}
 
+    def test_each_item_goes_to_the_named_group_it_fits(self, monkeypatch):
+        """Clusters hold what is worded alike. Once they are named, an item
+        goes to the one it fits, one that fits none stays, and a cluster with
+        no theme is no category."""
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        orders = [f"agent asked for the order number again {i}" for i in range(12)]
+        accounts = [
+            f"agent changed the account email without checks {i}" for i in range(12)
+        ]
+        loose = [f"weather poem riddle number {i} was odd" for i in range(12)]
+        # Worded as the orders are, about an account; and one of no group.
+        astray = "agent asked for the order number again to close the account"
+        alone = "agent asked for the order number again in a rude tone"
+        texts = [*orders, astray, alone, *accounts, *loose]
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 3)
+
+        def fake_chat(system, prompt, *, tier, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                ids = {
+                    line.split('": ')[1].split(":")[0]: line.split('"')[1]
+                    for line in prompt.splitlines()
+                    if line.startswith('- "')
+                }
+                # Never offered as a category to sort into.
+                assert set(ids) == {"Orders", "Accounts"}
+                fits = {}
+                for line in prompt.split("Statements:\n")[1].splitlines():
+                    number, _, text = line.partition(". ")
+                    if text == astray or text in accounts or text == loose[0]:
+                        fits[number] = ids["Accounts"]
+                    elif text in orders:
+                        fits[number] = ids["Orders"]
+                return {"assignments": fits}
+            inside = prompt.split("Nearby statements")[0]
+            for word, name in (("riddle", "Mixed"), ("email", "Accounts")):
+                if word in inside:
+                    return {"name": name, "description": "about"}
+            return {"name": "Orders", "description": "about"}
+
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        items = [clustering.Item(key=text, text=text) for text in texts]
+        tops, subs, _ = clustering.discover(items, context="c", spend=llm.Spend())
+
+        held = {sub.name: set(sub.members) for sub in subs}
+        assert set(held) == {"Orders", "Accounts"}
+        assert {astray, loose[0], *accounts} <= held["Accounts"]
+        assert {alone, *orders} <= held["Orders"]
+        # Every item is in one group still, also of the group that went.
+        assert sorted([*held["Orders"], *held["Accounts"]]) == sorted(texts)
+        assert {top.name: set(top.members) for top in tops} == held
+
+    def test_the_named_groups_stand_where_the_model_does_not_sort(self, monkeypatch):
+        """One reply that can't be used does not cost the report what was read
+        and named. A setup that no call can work with still ends it."""
+        from agentic_eval.core.embeddings import serving_client
+
+        monkeypatch.setattr(serving_client, "serving_available", lambda: False)
+        orders = [f"agent asked for the order number again {i}" for i in range(12)]
+        accounts = [
+            f"agent changed the account email without checks {i}" for i in range(12)
+        ]
+        monkeypatch.setattr(clustering, "base_cluster_count", lambda n: 2)
+        failure = llm.InsightModelError("No usable answer", unavailable=True)
+
+        def fake_chat(system, prompt, *, tier, **_):
+            if system == clustering._CLASSIFY_SYSTEM:
+                raise failure
+            inside = prompt.split("Nearby statements")[0]
+            name = "Accounts" if "email" in inside else "Orders"
+            return {"name": name, "description": "about"}
+
+        monkeypatch.setattr(clustering, "chat_json", fake_chat)
+        items = [clustering.Item(key=text, text=text) for text in [*orders, *accounts]]
+        tops, _, _ = clustering.discover(items, context="c", spend=llm.Spend())
+        held = {top.name: sorted(top.members) for top in tops}
+        assert held == {"Orders": sorted(orders), "Accounts": sorted(accounts)}
+
+        failure = llm.InsightModelSetupError("No model", llm.MODEL_SETUP)
+        with pytest.raises(llm.InsightModelSetupError):
+            clustering.discover(items, context="c", spend=llm.Spend())
+
     def test_classify_maps_unknown_answers_to_none(self, monkeypatch):
-        monkeypatch.setattr(
-            clustering,
-            "chat_json",
-            lambda *a, **k: {"assignments": {"1": "s1", "2": "made-up", "3": "none"}},
-        )
+        rooms = []
+
+        def answer(*_args, max_tokens, **_kwargs):
+            rooms.append(max_tokens)
+            return {"assignments": {"1": "s1", "2": "made-up", "3": "none"}}
+
+        monkeypatch.setattr(clustering, "chat_json", answer)
         items = [clustering.Item(key=k, text="t") for k in ("a", "b", "c")]
         out = clustering.classify(
             items,
@@ -262,6 +347,8 @@ class TestClustering:
             spend=llm.Spend(),
         )
         assert out == {"a": "s1", "b": clustering.NONE, "c": clustering.NONE}
+        # Room for the fast model to think first, as for a reading.
+        assert rooms == [800 + llm.THINKING_TOKENS]
 
     @pytest.mark.parametrize(
         "reply",

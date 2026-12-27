@@ -109,8 +109,16 @@ def test_trace_text_without_a_marker_is_turn_one():
 
 
 def test_messages_are_clipped():
-    turns = transcript.parse_turns("User: " + "x" * 5000)
+    turns = transcript.parse_turns("User: " + "x" * (transcript.TEXT_CHARS + 1000))
     assert len(turns[0]["text"]) == transcript.TEXT_CHARS
+
+
+def test_a_message_the_loaders_kept_whole_is_shown_whole():
+    units = pytest.importorskip("ee.agenthub.insights.units")
+    reply = "The answer goes on. " * 1000
+    assert len(reply) < units.SESSION_CHARS <= transcript.TEXT_CHARS
+    turns = transcript.parse_turns(f"User: Explain it.\nAssistant: {reply}")
+    assert turns[1]["text"] == reply.strip()
 
 
 def test_timeline_statuses():
@@ -320,7 +328,9 @@ def _reading(project, unit_id, *, broke_turn=2, attrs=None):
     )
 
 
-def _loaded(monkeypatch, texts):
+def _loaded(monkeypatch, texts, *, deleted=False):
+    """The unit texts there are; ``deleted``: whether a unit with none was
+    deleted, not aged out."""
     calls = []
 
     def load_turns(project_id, unit, unit_ids):
@@ -332,6 +342,7 @@ def _loaded(monkeypatch, texts):
         }
 
     monkeypatch.setattr(transcript, "load_turns", load_turns)
+    monkeypatch.setattr(transcript, "was_deleted", lambda *args: deleted)
     return calls
 
 
@@ -397,6 +408,37 @@ def test_e12_an_unsorted_unit_has_no_topic(
 
 
 @pytest.mark.django_db
+def test_e12_a_call_broke_at_the_reply_its_reading_quotes(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    fact = _reading(observe_project, SID, broke_turn=1)
+    fact.quotes = [{"quote": "You get 90 back.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    call = [
+        transcript.CALL_NOTE,
+        "User: Where is my refund?",
+        "Assistant: You get 90 back.",
+        "User: No, I paid 40.",
+        "Assistant: Thank you for calling, goodbye.",
+    ]
+    _loaded(monkeypatch, {SID: "\n\n".join(call)})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok", "broke", "ok", "ok"]
+    assert [t["text"] for t in result["turns"] if t["broke"]] == ["You get 90 back."]
+
+    # No quote holds the agent's words: no reply is said to be where it broke.
+    fact.quotes = [{"quote": "No, I paid 40.", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    result = read(auth_client, observe_project, SID).json()["result"]
+    assert [t["status"] for t in result["timeline"]] == ["ok"] * 4
+
+
+@pytest.mark.django_db
 def test_e12_a_unit_with_no_text_is_not_found(
     topics_on, auth_client, observe_project, monkeypatch
 ):
@@ -437,6 +479,61 @@ def test_e12_a_reading_whose_text_is_gone_shows_what_it_recorded(
         "did": "it said the refund was done",
         "quotes": ["Where is my refund?"],
     }
+
+
+@pytest.mark.django_db
+def test_e12_a_deleted_unit_shows_nothing_its_reading_recorded(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    """Between a delete and the removal of its reading (a cascade that is
+    retried) the reading is still stored: none of it is served."""
+    live(observe_project)
+    fact = _reading(observe_project, SID)
+    fact.quotes = [{"quote": "Where is my refund?", "turn": 1}]
+    fact.save(update_fields=["quotes"])
+    _loaded(monkeypatch, {}, deleted=True)
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    body = response.content.decode()
+    assert "no longer available" in body
+    assert "refund" not in body
+
+
+@pytest.mark.django_db
+def test_e12_a_unit_that_may_have_been_deleted_is_not_shown(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID)
+    _loaded(monkeypatch, {})
+
+    def unreachable(*args):
+        raise ConnectionError("clickhouse down")
+
+    monkeypatch.setattr(transcript, "was_deleted", unreachable)
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "transcript_unavailable"
+    assert "refund" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("unit", ["sessions", "traces"])
+def test_a_unit_marked_deleted_was_deleted(observe_project, unit):
+    """Its own marker in Postgres is enough: ClickHouse is not asked."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    trace = Trace.objects.create(project=observe_project, name="t")
+    row = session if unit == "sessions" else trace
+    type(row)._base_manager.filter(pk=row.pk).update(deleted=True)
+
+    assert transcript.was_deleted(observe_project.id, unit, str(row.pk)) is True
 
 
 @pytest.mark.django_db

@@ -63,6 +63,7 @@ from tracer.serializers.project import (
     ProjectDetailResponseSerializer,
     ProjectGraphDataQuerySerializer,
     ProjectGraphDataResponseSerializer,
+    ProjectIdListQuerySerializer,
     ProjectIdListResponseSerializer,
     ProjectListQuerySerializer,
     ProjectListResponseSerializer,
@@ -2002,7 +2003,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "User graph data could not be loaded"
             )
 
-    @validated_request(responses={200: ProjectIdListResponseSerializer})
+    @validated_request(
+        query_serializer=ProjectIdListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+        responses={200: ProjectIdListResponseSerializer},
+    )
     @action(detail=False, methods=["get"])
     def list_project_ids(self, request, *args, **kwargs):
         """
@@ -2026,7 +2031,16 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                             tags.append(tag)
                 return self._gm.success_response({"projects": [], "tags": tags})
             projects = self.get_queryset().values("id", "name", "trace_type")
-            return self._gm.success_response({"projects": list(projects)})
+            limit = request.validated_query_data.get("limit")
+            if limit is None:
+                return self._gm.success_response({"projects": list(projects)})
+            limited_rows = list(projects[: limit + 1])
+            return self._gm.success_response(
+                {
+                    "projects": limited_rows[:limit],
+                    "has_more": len(limited_rows) > limit,
+                }
+            )
         except Exception as e:
             logger.exception(f"Error in listing projects: {str(e)}")
 

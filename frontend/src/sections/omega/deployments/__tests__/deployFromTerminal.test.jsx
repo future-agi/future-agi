@@ -124,7 +124,7 @@ describe("New deployment", () => {
     expect(command()).toContain("--secret 'SHOP_KEY'");
     expect(command()).not.toMatch(/STORE_REGION|redacted/);
     expect(screen.getByTestId("terminal-not-kept")).toHaveTextContent(
-      "The command does not keep this variable of the version that runs now: STORE_REGION. Add --env NAME=value for each one that the project still needs.",
+      "The command does not name this variable of the version that runs now: STORE_REGION. The new version may start without it. Add --env NAME=value for each one that the project still needs.",
     );
   });
 });

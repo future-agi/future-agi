@@ -141,6 +141,102 @@ def test_trace_units_name_their_session(reader):
     assert found["tr2"]["session_id"] == ""
 
 
+def _in_postgres(project):
+    """A live session with two traces, one of them deleted, and a trace whose
+    session was deleted."""
+    from tracer.models.trace import Trace
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=project)
+    ended = TraceSession.objects.create(project=project, deleted=True)
+    return SimpleNamespace(
+        session=str(session.pk),
+        ended=str(ended.pk),
+        left=str(Trace.objects.create(project=project, session=session).pk),
+        gone=str(
+            Trace.objects.create(project=project, session=session, deleted=True).pk
+        ),
+        last=str(Trace.objects.create(project=project, session=ended).pk),
+    )
+
+
+@pytest.mark.django_db
+def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
+    observe_project, reader, monkeypatch
+):
+    monkeypatch.setattr(
+        "tracer.services.analysis_retention._session_aliases",
+        lambda ids: {value: value for value in ids},
+    )
+    monkeypatch.setattr(unit_data, "project_eval_config_ids", lambda pid: ["e1"])
+    asked = []
+
+    def eval_rows(trace_ids, config_ids, window, deadline):
+        asked.extend(trace_ids)
+        return []
+
+    monkeypatch.setattr(unit_data, "_eval_rows", eval_rows)
+    of = _in_postgres(observe_project)
+    reader(
+        [
+            span(of.left, of.session, attrs_string={"channel": "chat"}),
+            span(of.gone, of.session, minutes=5, attrs_string={"channel": "phone"}),
+            span(of.last, of.ended),
+        ]
+    )
+    project_id = str(observe_project.pk)
+
+    of_sessions = (project_id, "sessions", [of.session, of.ended], WINDOW)
+    metrics = unit_data.metrics_for_units(*of_sessions)
+    assert set(metrics) == {of.session}
+    assert (metrics[of.session]["traces"], metrics[of.session]["tokens"]) == (1, 100)
+    attrs = unit_data.attrs_for_units(*of_sessions)
+    assert set(attrs) == {of.session}
+    assert attrs[of.session]["channel"] == "chat"
+    unit_data.evals_for_units(*of_sessions)
+    assert asked == [of.left]
+
+    of_traces = (project_id, "traces", [of.left, of.gone, of.last], WINDOW)
+    assert set(unit_data.metrics_for_units(*of_traces)) == {of.left}
+    assert set(unit_data.attrs_for_units(*of_traces)) == {of.left}
+    asked.clear()
+    unit_data.evals_for_units(*of_traces)
+    assert of.left in asked
+    assert of.gone not in asked
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "read", ["metrics_for_units", "attrs_for_units", "evals_for_units"]
+)
+def test_units_are_not_read_while_what_was_deleted_cannot_be_told(
+    observe_project, reader, monkeypatch, read
+):
+    """Which ids a deleted session was merged with is asked of ClickHouse.
+    With no answer the read fails, and a sort never takes that for a unit
+    with no data: it stops, to be tried again."""
+    from tracer.services import analysis_retention
+
+    def down(ids):
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(analysis_retention, "_session_aliases", down)
+    monkeypatch.setattr(unit_data, "project_eval_config_ids", lambda pid: ["e1"])
+    of = _in_postgres(observe_project)
+    reader([span(of.left, of.session)])
+    units = (str(observe_project.pk), "sessions", [of.session], WINDOW)
+
+    with pytest.raises(analysis_retention.AnalysisSourceExpired):
+        getattr(unit_data, read)(*units)
+
+    drain = pytest.importorskip("ee.agenthub.topics.drain")
+    attribute_lens = pytest.importorskip("ee.agenthub.topics.attribute_lens")
+    enable = pytest.importorskip("tfc.temporal.topics.enable")
+    for reading in (drain._unit_data, enable._unit_data, attribute_lens.stored_attrs):
+        with pytest.raises(analysis_retention.AnalysisSourceExpired):
+            reading(*units)
+
+
 def test_long_strings_are_not_kept():
     attrs = unit_data.scalar_attrs(
         span("t1", attrs_string={"short": "ok", "long": "x" * 300})
@@ -209,6 +305,15 @@ def test_metrics_of_a_session(reader):
     assert (
         metrics["last_seen_at"] == (T0 + timedelta(minutes=10, seconds=30)).isoformat()
     )
+
+
+def test_a_units_times_carry_their_zone(reader):
+    """The spans' reader gives UTC times without a zone."""
+    start = T0.replace(tzinfo=None)
+    reader([span("t1", "s1", start_time=start, end_time=start)])
+    metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert metrics["started_at"] == T0.isoformat()
+    assert metrics["last_seen_at"] == T0.isoformat()
 
 
 def test_metrics_of_a_trace_count_one_turn(reader):

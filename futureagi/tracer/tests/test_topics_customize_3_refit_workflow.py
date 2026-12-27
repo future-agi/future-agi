@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import types
 import uuid
 
@@ -21,8 +22,13 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from tfc.temporal.topics import refit as night
-from tracer.models.topics import TopicConfig, TopicConfigStatus
-from tracer.tests._topics import live, switch_on
+from tracer.models.topics import (
+    TopicConfig,
+    TopicConfigStatus,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import store
+from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -243,20 +249,27 @@ def test_the_lens_steps_call_refit_and_emerging(
 ):
     live(observe_project)
     calls = []
-    fake_refit = types.SimpleNamespace(
-        refit=lambda project_id, lens: (
-            calls.append(("refit", lens))
-            or {"version": 2, "drifted": False, "topics": 3}
-        )
-    )
+    clock = []
+
+    def refit(project_id, lens):
+        clock.append(time.monotonic())
+        calls.append(("refit", lens))
+        return {"version": 2, "drifted": False, "topics": 3}
+
+    def grow(project_id, lens, *, model_allowed=True, began=None):
+        clock.insert(0, began)
+        calls.append(("grow", lens, model_allowed))
+        return 4
+
+    fake_refit = types.SimpleNamespace(refit=refit)
     fake_emerging = types.SimpleNamespace(
         find_emerging=lambda project_id, lens, *, model_allowed=True: (
             calls.append(("emerging", lens, model_allowed)) or ["a", "b"]
         )
     )
-    monkeypatch.setattr(
-        night, "_ee", lambda module: fake_refit if module == "refit" else fake_emerging
-    )
+    fake_grow = types.SimpleNamespace(grow=grow)
+    modules = {"refit": fake_refit, "grow": fake_grow, "emerging": fake_emerging}
+    monkeypatch.setattr(night, "_ee", modules.__getitem__)
     monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
 
     pid = str(observe_project.id)
@@ -264,9 +277,117 @@ def test_the_lens_steps_call_refit_and_emerging(
         "version": 2,
         "drifted": False,
         "topics": 3,
+        "grown": 4,
     }
     assert night.run_emerging_lens(pid, "want") == {"items": 2}
-    assert calls == [("refit", "want"), ("emerging", "want", False)]
+    # The topics a lens lacks come before the suggestions on what is left.
+    assert calls == [
+        ("refit", "want"),
+        ("grow", "want", False),
+        ("emerging", "want", False),
+    ]
+    # Its time counts from before the refit: one activity runs both.
+    began, refitted_at = clock
+    assert began <= refitted_at
+
+
+@pytest.fixture
+def new_model_night(observe_project, topics_on, monkeypatch):
+    """Two lenses of one topic each, sorted with model m1 on a night when m2
+    is the model. ``changes`` is how many of the "want" lens's plans a
+    person's topic is sorted into the lens during; ``plans``, how many the
+    lens has had."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    live(observe_project, embed_model="m1")
+    night_of = types.SimpleNamespace(changes=0, plans=0)
+    lenses = ("want", "short")
+    centroids = {
+        lens: [{"topic_id": topic(observe_project, "Refunds", lens=lens).pk}]
+        for lens in lenses
+    }
+
+    def sort_in(lens):
+        for row in centroids[lens]:
+            row["vector"] = [1.0, 0.0]
+        store.write_centroids(observe_project, lens, 1, centroids[lens], "m1")
+
+    def embed_texts(texts, **_):
+        return [[1.0, 0.0] for _ in texts], "m2"
+
+    rebuilt = refit._rebuilt_vector
+
+    def planning(project, lens, planned, *args, **options):
+        if lens == "want" and str(planned.pk) == str(centroids[lens][0]["topic_id"]):
+            night_of.plans += 1
+            if night_of.plans <= night_of.changes:
+                added = topic(project, f"Added {night_of.plans}", origin="user")
+                centroids[lens].append({"topic_id": added.pk})
+                sort_in(lens)
+        return rebuilt(project, lens, planned, *args, **options)
+
+    for lens in lenses:
+        TopicTaxonomyVersion.objects.create(
+            project=observe_project, lens=lens, version=1
+        )
+        sort_in(lens)
+    monkeypatch.setattr(refit.embed, "embed_texts", embed_texts)
+    monkeypatch.setattr(refit, "_rebuilt_vector", planning)
+    return night_of
+
+
+def _models(project, lens):
+    _, rows = store.active_centroids(project, lens)
+    return [row.embed_model for row in rows]
+
+
+@pytest.mark.django_db
+def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
+    observe_project, new_model_night
+):
+    """The project has one embedding model, and every lens refitted moves it:
+    a lens left on the old one would place none of the units read since."""
+    from ee.agenthub.topics import assign
+
+    new_model_night.changes = 1
+    pid = str(observe_project.id)
+
+    want = night.run_refit_lens(pid, "want")
+    night.run_refit_lens(pid, "short")
+
+    assert want == {"version": 2, "drifted": True, "topics": 2, "grown": 0}
+    assert new_model_night.plans == 2
+    assert _models(observe_project, "want") == ["m2", "m2"]
+    assert _models(observe_project, "short") == ["m2"]
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.embed_model == "m2"
+    fact = store.upsert_fact(
+        observe_project,
+        "sessions",
+        "s1",
+        lens_readings={
+            lens: {"label": "", "answer": "A late refund"} for lens in ("want", "short")
+        },
+        failure_present=True,
+        embeddings={"want": [1.0, 0.0], "short": [1.0, 0.0]},
+        embed_model=config.embed_model,
+    )
+    placed = assign.assign_fact(observe_project, fact, ["want", "short"])
+    # A lens left on the old model would be passed over. The two topics of
+    # "want" are as near as each other, so the unit is in neither.
+    assert set(placed) == {"want", "short"} and placed["short"]
+
+
+@pytest.mark.django_db
+def test_a_lens_that_changes_every_time_is_left_to_the_next_night(
+    observe_project, new_model_night
+):
+    new_model_night.changes = night.REFIT_TRIES + 1
+
+    done = night.run_refit_lens(str(observe_project.id), "want")
+
+    assert done["skipped"] == "changed"
+    assert new_model_night.plans == night.REFIT_TRIES == 3
+    assert set(_models(observe_project, "want")) == {"m1"}
 
 
 @pytest.mark.django_db

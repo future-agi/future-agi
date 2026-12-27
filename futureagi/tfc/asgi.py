@@ -53,6 +53,9 @@ _init_asgi_telemetry()
 
 import django  # noqa: E402
 
+from tfc.utils.request_redis import this_process_answers_requests  # noqa: E402
+
+this_process_answers_requests()
 django.setup()
 
 from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402

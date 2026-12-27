@@ -30,7 +30,7 @@ from django.db import (
 from django.utils.crypto import salted_hmac
 
 from tracer.models.observation_span import ObservationSpan
-from tracer.models.project import PROJECT_TYPES
+from tracer.models.project import PROJECT_TYPES, Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.curated_writer import (
     CuratedEndUser,
@@ -1566,6 +1566,27 @@ def mirrored_otel_spans() -> Iterator[list[dict[str, Any]]]:
             )
 
 
+def hold_projects_to_seed(parsed_spans: Iterable[dict]) -> None:
+    """Take, for the caller's transaction, each project whose first session is
+    among these spans. Storing one writes the project's session settings after
+    its trace, and a delete takes the project before its traces: call this
+    before the first span is stored, so that neither waits for the other."""
+    ids = {
+        parsed["project"].pk
+        for parsed in parsed_spans
+        if parsed.get("session_name") is not None
+        and not parsed["project"].session_config
+    }
+    if ids:
+        list(
+            Project._base_manager.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk__in=ids)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+
 def store_otel_span(
     parsed_data: dict,
     organization_id: UUID | str,
@@ -1596,6 +1617,7 @@ def store_otel_span(
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
         with transaction.atomic(using="default"):
+            hold_projects_to_seed([parsed_data])
             return _store_otel_span(parsed_data, organization_id, span_rows)
     return _store_otel_span(parsed_data, organization_id, span_rows)
 

@@ -6,9 +6,10 @@ from typing import TypedDict
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.organization_access import select_login_membership
-from accounts.services.token_service import issue_tokens
+from accounts.services.token_service import CredentialStateChanged, issue_tokens
 from accounts.services.two_factor_challenge import (
     TwoFactorChallenge,
+    begun_with_current_password,
     consume_challenge,
 )
 from tfc.constants.roles import OrganizationRoles
@@ -50,8 +51,11 @@ def complete_two_factor_login(
     A challenge issued by SAML completion mints the SAML-scoped access token
     (no refresh token), as the SAML sign-in without 2FA does; any other mints a
     regular session. Raises ``TwoFactorLoginRefused`` when the SAML login is no
-    longer valid, and ``CredentialStateChanged`` from ``issue_tokens``.
+    longer valid, and ``CredentialStateChanged`` when the password changed since the
+    challenge was made, here or in ``issue_tokens``.
     """
+    if not begun_with_current_password(challenge, user):
+        raise CredentialStateChanged("Credentials changed; sign in again.")
     if "saml" not in challenge:
         tokens = issue_tokens(user, interactive=True)
         membership = select_login_membership(user)

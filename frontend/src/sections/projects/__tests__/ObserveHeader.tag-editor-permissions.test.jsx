@@ -41,7 +41,7 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
 vi.mock("src/api/project/project-detail", () => ({
   projectDetailQueryKey: (id) => ["project-detail", id],
   useGetProjectDetails: () => ({
-    data: { source: "traces" },
+    data: { name: "Demo Project", source: "traces" },
     isPlaceholderData: false,
   }),
 }));
@@ -49,9 +49,19 @@ vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
   default: () => ({ canEdit: h.canEdit, canDelete: false }),
 }));
 vi.mock("../LLMTracing/common", () => ({
+  PROJECT_SWITCHER_LIMIT: 50,
   useProjectList: () => ({
     data: [{ value: "project-1", label: "Demo Project" }],
     isLoading: false,
+  }),
+  useProjectSwitcherPage: () => ({
+    data: {
+      projects: [{ id: "project-1", name: "Demo Project", trace_type: "observe" }],
+      has_more: false,
+    },
+    isLoading: false,
+    isFetching: false,
+    isPlaceholderData: false,
   }),
   DOC_LINKS: {
     llmTracing: "https://example.test/tracing",
