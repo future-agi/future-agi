@@ -35,14 +35,17 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 // attempt's credential type, so preserving BYOK usage does not add a managed fee.
 // Adapters enqueue their terminal error before closing chunks. Read chunks
 // first so buffered output/usage cannot lose a select race to that error.
+// With anyForm a second chunk with a choice shows that the model works, in whatever
+// form it does: the limit on a stream's first words is met then (models.StreamStarted).
 const maxStreamPrefixChunks = 128
 const maxStreamPrefixBytes = 64 * 1024
 
-func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, _ bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
+func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, admitted ...models.StreamChunk) (*models.StreamChunk, []models.StreamChunk, error) {
 	var pending models.StreamChunk
 	var prefixes []models.StreamChunk
 	requiredChunks, requiredBytes := 0, 0
 	metadataChunks, metadataBytes := 0, 0
+	seen := false
 	for {
 		var chunk models.StreamChunk
 		var ok bool
@@ -88,9 +91,10 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 			}
 			return &pending, nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before model output")
 		}
-		if chunkShowsWork(chunk) {
+		if chunkShowsWork(chunk) || anyForm && seen && len(chunk.Choices) > 0 {
 			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
 		}
+		seen = true
 		if chunk.Usage != nil {
 			pending.Usage = models.MergeUsage(pending.Usage, chunk.Usage)
 		}

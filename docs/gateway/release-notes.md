@@ -6193,6 +6193,20 @@ Proof: `TestAFunctionWithoutParametersReachesClaude`, `TestAFunctionWithoutParam
 **Who notices:** applications that offer Claude a function without parameters. **What to do:**
 nothing.
 
+### A stream on /v1/completions that brought nothing is an error
+
+- When a provider closed the stream before the model's first word, `/v1/completions` answered
+  `200` with an empty text and `[DONE]`. It answers `502` now, as `/v1/chat/completions` does.
+  An error of the provider that comes before the first word is an error answer too, and no
+  longer stands inside a `200`.
+- An answer that ends by itself is one, also when it is empty.
+- What such a call costs does not change.
+
+Proof: `TestACompletionsStreamWithoutAnAnswerIsAnError`.
+
+**Who notices:** clients of `/v1/completions` that took an empty answer for one. **What to
+do:** nothing, or send the request again on this error, as most SDKs do by themselves.
+
 ### A stream that broke off ends with an error
 
 - When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete

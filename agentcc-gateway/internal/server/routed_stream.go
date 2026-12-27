@@ -114,7 +114,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		begun := func(ctx context.Context, chunks <-chan models.StreamChunk, errs <-chan error) (err error) {
 			candidateChunks, candidateErrCh = chunks, errs
 			if chunks != nil {
-				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, credentialType(rc) == models.CredentialManaged)
+				chunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errs, false)
 			}
 			if err != nil && sent.preparing.Load() && ctx.Err() == context.DeadlineExceeded {
 				err = models.ErrEndedBeforeSend(ctx) // as the adapter says a moment later
