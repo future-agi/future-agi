@@ -225,7 +225,7 @@ func (r *ChatCompletionRequest) TakeCacheMarks(original *ChatCompletionRequest) 
 	if original == nil {
 		return
 	}
-	r.Effort = original.Effort
+	r.Effort, r.EffortByProgram = original.Effort, original.EffortByProgram
 	for i := range min(len(r.Messages), len(original.Messages)) {
 		r.Messages[i].CacheMarks = slices.Clone(original.Messages[i].CacheMarks)
 	}

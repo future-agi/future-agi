@@ -57,8 +57,9 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"TranslatedFrom": leftOut("anthropic"),
 		// Counts for a translated request with a schema only
 		// (TestCacheKeyOfATranslatedSchema).
-		"FormatBefore": leftOut(&models.ResponseFormat{Type: "json_object"}),
-		"Effort":       inKey("low"),
+		"FormatBefore":    leftOut(&models.ResponseFormat{Type: "json_object"}),
+		"Effort":          inKey("low"),
+		"EffortByProgram": inKey(true),
 		// Set on an attempt's own copy.
 		"SchemaAsBefore":   leftOut(true),
 		"ToolsAsBefore":    leftOut(true),

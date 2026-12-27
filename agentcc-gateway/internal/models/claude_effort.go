@@ -71,6 +71,13 @@ func BedrockClaudeEffort(req *ChatCompletionRequest) string {
 	return ClaudeEffort(req)
 }
 
+// AsksClaude reports whether req asks a Claude for an effort that it has, wherever it is
+// served, and whether that is more than what the model does by itself.
+func AsksClaude(req *ChatCompletionRequest) (asks, longer bool) {
+	asks = ClaudeEffort(req) != ""
+	return asks, asks && claudeWorksLonger(req)
+}
+
 // ownHigh is the last version of each family that works at high by itself. Opus 5.5 and
 // 5.6, Sonnet 5.6 and Haiku 5.5 work at medium (the page above, "Default effort level").
 var ownHigh = map[string]int{"opus": 500, "sonnet": 505, "fable": 502, "mythos": 502}

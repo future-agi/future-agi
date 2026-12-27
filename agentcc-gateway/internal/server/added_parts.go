@@ -199,14 +199,22 @@ func (h *Handlers) effortFor(rc *models.RequestContext, at hop, provider provide
 	}
 	takes, anyLevel := host.TakesEffort(with)
 	info := h.modelOf(rc, at, req)
-	switch {
-	case !takes, info == nil && !anyLevel, info != nil && !info.Capabilities.Reasoning:
+	if !takes || info != nil && !info.Capabilities.Reasoning {
 		return "", false
-	case anyLevel:
-		return req.Effort, info.WorksLonger(req.Effort)
 	}
-	level = info.EffortFor(req.Effort)
-	return level, info.WorksLonger(level)
+	if level = req.Effort; !anyLevel {
+		level = modeldb.EffortFor(info, req.Model, level)
+	}
+	aClaude, longer := models.AsksClaude(with)
+	if !aClaude {
+		longer = modeldb.WorksLonger(info, req.Model, level)
+	}
+	// Claude Code names a level in each request, which is that of its own model. Another
+	// vendor's model would cost more with it although nobody asked for that.
+	if level == "" || req.EffortByProgram && longer && !aClaude {
+		return "", false
+	}
+	return level, longer
 }
 
 func (forms *attemptForms) eachSetting() []models.Added {

@@ -62,22 +62,24 @@ func TestTheLevelOfAClientInTheWordsOfTheModel(t *testing.T) {
 		{"OpenAI, its highest", openai, "gpt-5.2", "max", models.ChatCompletionRequest{}, "xhigh", true},
 		{"OpenAI, no higher one", openai, "gpt-5.1", "max", models.ChatCompletionRequest{}, "high", true},
 		{"OpenAI, its least", openai, "gpt-5.2", "minimal", models.ChatCompletionRequest{}, "low", true},
-		{"OpenAI, with that level", openai, "gpt-5", "minimal", models.ChatCompletionRequest{}, "minimal", true},
+		{"OpenAI, with that level", openai, "gpt-5", "minimal", models.ChatCompletionRequest{}, "minimal", false},
 		{"OpenAI, without low", openai, "gpt-5.5-pro", "low", models.ChatCompletionRequest{}, "", false},
 		{"OpenAI, does not reason", openai, "gpt-4o", "low", models.ChatCompletionRequest{}, "", false},
 		{"OpenAI, unknown", openai, "a-model-of-tomorrow", "low", models.ChatCompletionRequest{}, "", false},
 		{"OpenAI, the table names no levels", openai, "o3", "max", models.ChatCompletionRequest{}, "high", true},
+		{"OpenAI, the vendor's page does", openai, "gpt-6.3-astra", "max", models.ChatCompletionRequest{}, "max", true},
+		{"OpenAI, what it does by itself", openai, "gpt-5.6", "medium", models.ChatCompletionRequest{}, "medium", false},
 		{"OpenAI, beside a temperature", openai, "gpt-5.2", "low", models.ChatCompletionRequest{Temperature: &warm}, "", false},
 		{"OpenAI, tools go over Responses", openai, "gpt-5.4", "low", models.ChatCompletionRequest{Tools: tool}, "low", true},
 		{"OpenAI, and what Responses has no place for", openai, "gpt-5.4", "low", models.ChatCompletionRequest{Tools: tool, Stop: stop}, "", false},
-		{"OpenAI, over Responses anyway", openai, "gpt-6-sol", "low", models.ChatCompletionRequest{Tools: tool, Stop: stop}, "low", true},
+		{"OpenAI, over Responses anyway", openai, "gpt-6-sol", "low", models.ChatCompletionRequest{Tools: tool, Stop: stop}, "low", false},
 		{"Azure", msAzure, "gpt-5.2", "low", models.ChatCompletionRequest{}, "low", true},
 		{"Azure, a name of the owner", msAzure, "our-assistant", "low", models.ChatCompletionRequest{}, "", false},
 		{"Groq", groq, "openai/gpt-oss-120b", "high", models.ChatCompletionRequest{}, "high", true},
 		{"Groq, does not reason", groq, "llama-3.3-70b-versatile", "high", models.ChatCompletionRequest{}, "", false},
 		{"Mistral", mistral, "mistral-medium-3-5", "xhigh", models.ChatCompletionRequest{}, "high", true},
 		{"Mistral, high is its only one", mistral, "mistral-medium-3-5", "low", models.ChatCompletionRequest{}, "", false},
-		{"DeepSeek", deepseek, "deepseek-v4-pro", "medium", models.ChatCompletionRequest{}, "medium", true},
+		{"DeepSeek", deepseek, "deepseek-v4-pro", "medium", models.ChatCompletionRequest{}, "medium", false},
 		{"DeepSeek, does not reason", deepseek, "deepseek-chat", "medium", models.ChatCompletionRequest{}, "", false},
 		{"OpenRouter", router, "anthropic/claude-sonnet-5.5", "max", models.ChatCompletionRequest{}, "max", true},
 		{"Claude", claude, "claude-haiku-5-5", "low", models.ChatCompletionRequest{}, "low", false},
@@ -240,5 +242,73 @@ func TestALevelThatTakesTooLong(t *testing.T) {
 				t.Errorf("sent with the level: %v, want %v", levels, tc.levels)
 			}
 		})
+	}
+}
+
+// Claude Code names a level in each request, whether somebody asked for it or not. Another
+// vendor's model gets it only when it is not more than what the model does by itself: a chat
+// does not become dearer by it. Claude gets every level, wherever it is served.
+func TestTheLevelThatClaudeCodeNamesByItself(t *testing.T) {
+	aws, err := bedrock.New("bedrock", config.ProviderConfig{BaseURL: "https://bedrock-runtime.us-east-1.amazonaws.com", AWSRegion: "us-east-1", AWSAccessKeyID: "test-id", AWSSecretAccessKey: "test-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(id, url string) providers.Provider {
+		p, err := openaiprov.New(id, config.ProviderConfig{BaseURL: url, APIKey: "test-key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	openai, router := at("openai", "https://api.openai.com"), at("openrouter", "https://openrouter.ai/api")
+	for _, tc := range []struct {
+		provider providers.Provider
+		model    string
+		asked    string
+		sent     bool
+	}{
+		{openai, "gpt-5.2", "medium", false}, {openai, "gpt-5.2", "low", false}, // it does not reason by itself
+		{openai, "gpt-5.6", "low", true}, {openai, "gpt-5.6", "medium", true}, {openai, "gpt-5.6", "high", false},
+		{openai, "o3", "low", true}, {openai, "gpt-5-pro", "low", false}, // nobody says what it does by itself
+		{router, "openai/gpt-5.6-sol", "medium", true}, {router, "openai/gpt-5.6-sol", "high", false}, {router, "qwen/a-model", "low", false},
+		{router, "anthropic/claude-sonnet-5.5", "max", true}, {aws, "us.anthropic.claude-haiku-5-5", "high", true},
+	} {
+		f := newFormsFor(t)
+		req := &models.ChatCompletionRequest{Model: tc.model, TranslatedFrom: "anthropic", Effort: tc.asked, EffortByProgram: true, Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+		f.rc.Provider, f.rc.Model, f.rc.Request = tc.provider.ID(), tc.model, req
+		forms := f.handlers.formsOf(t.Context(), f.rc, tc.provider, req)
+		if sent := forms.first.Request.SendsAskedEffort(); sent != tc.sent || slices.Contains(forms.first.LeftOut, "effort_unsupported") == sent {
+			t.Errorf("%s at %s: sent = %t, left out %q; want %t", tc.model, tc.asked, sent, forms.first.LeftOut, tc.sent)
+		}
+	}
+
+	// The program is known by the header that it sends with each request.
+	var sent []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		sent = append(sent, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, chatAnswer)
+	}))
+	t.Cleanup(upstream.Close)
+	p, err := openaiprov.New("openai", config.ProviderConfig{BaseURL: upstream.URL, APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newSchemaBridge(t)
+	srv.registry.RegisterProvider("openai", levelHost{p}, []string{"gpt-5.2"})
+	for _, session := range []string{"one", ""} {
+		req := bridgeRequest("/v1/messages", strings.NewReplacer("QUESTION", "the same", "STREAM", "false").Replace(levelMessages))
+		if session != "" {
+			req.Header.Set("x-claude-code-session-id", session)
+		}
+		w := httptest.NewRecorder()
+		srv.httpServer.Handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || strings.Contains(w.Header().Get("x-agentcc-translation-drops"), "effort_unsupported") != (session != "") {
+			t.Errorf("session %q: status %d, named %q", session, w.Code, w.Header().Get("x-agentcc-translation-drops"))
+		}
+	}
+	if len(sent) != 2 || strings.Contains(sent[0], "reasoning_effort") || !strings.Contains(sent[1], `"reasoning_effort":"low"`) {
+		t.Errorf("from Claude Code and from another client went out %s", sent)
 	}
 }

@@ -12,12 +12,19 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
-// settingAfter is what becomes of a setting, all that the first form of req adds, after err:
-// whether the earlier form goes out at once, and whether the request's next try, and another
-// request of the organization, still have it.
+// settingAfter is what becomes of a setting, all that the first form of req adds, after err
+// of a try that another one follows: whether the earlier form goes out at once, and whether
+// the request's next try, and another request of the organization, still have it.
 func settingAfter(t *testing.T, p providers.Provider, documented bool, req models.ChatCompletionRequest, err error) (atOnce, nextTry, others bool) {
+	t.Helper()
+	retries := routing.NewRetryer(config.RetryConfig{Enabled: true, MaxRetries: 1, OnStatusCodes: []int{500}})
+	return settingAfterTry(t, retries.TryContext(t.Context(), 0), p, documented, req, err)
+}
+
+func settingAfterTry(t *testing.T, ctx context.Context, p providers.Provider, documented bool, req models.ChatCompletionRequest, err error) (atOnce, nextTry, others bool) {
 	t.Helper()
 	f := newFormsFor(t)
 	f.handlers.schemas.documented = func(providers.Provider) bool { return documented }
@@ -30,7 +37,7 @@ func settingAfter(t *testing.T, p providers.Provider, documented bool, req model
 	if forms.earlier == nil || forms.first.Request.SettingsAsBefore != 0 {
 		t.Fatal("the request has no second form")
 	}
-	atOnce = f.handlers.sendsEarlier(t.Context(), f.rc, forms, err)
+	atOnce = f.handlers.sendsEarlier(ctx, f.rc, forms, err)
 	other := models.AcquireRequestContext()
 	defer other.Release()
 	other.Metadata["org_id"] = "a"
@@ -102,6 +109,22 @@ func TestAnEffortStaysAfterALimit(t *testing.T) {
 				t.Errorf("once more without it at once: %t, want %t; the next try has it: %t, want %t; others have it: %t, want %t", atOnce, tc.atOnce, nextTry, tc.nextTry, others, tc.othersToo)
 			}
 		})
+	}
+}
+
+// After the last try nobody is asked again, so a server that fails gets the request once more
+// without the setting. A limit or an overload is not asked twice.
+func TestTheLastTryAfterAFailureIsWithoutTheSetting(t *testing.T) {
+	p, err := anthropic.New("own", config.ProviderConfig{BaseURL: "http://127.0.0.1:1", APIKey: "test-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := models.ChatCompletionRequest{Model: "claude-sonnet-5", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		Extra: map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"low"`)}}
+	for status, want := range map[int]bool{500: true, 502: true, 429: false, 503: false, 529: false} {
+		if atOnce, _, others := settingAfterTry(t, t.Context(), p, true, req, saidStatus(status)); atOnce != want || !others {
+			t.Errorf("%d: once more without it = %t, want %t; others have it = %t", status, atOnce, want, others)
+		}
 	}
 }
 

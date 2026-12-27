@@ -17,13 +17,17 @@ type agentAlias struct {
 	framework string // agent_framework when no canonical framework; "" for traceparent
 }
 
+// claudeCodeSession is on each request of Claude Code and of its Agent SDK:
+// https://code.claude.com/docs/en/llm-gateway-protocol (request headers)
+const claudeCodeSession = "x-claude-code-session-id"
+
 // aliasSession is the session, which is not an AgentContext field index.
 const aliasSession = -1
 
 // agentAliases in precedence order: the session aliases first, in the order
 // of section 6.2's session precedence, so the first valid one is the session.
 var agentAliases = [...]agentAlias{
-	{"x-claude-code-session-id", aliasSession, "claude-code"},
+	{claudeCodeSession, aliasSession, "claude-code"},
 	{"x-thread-id", aliasSession, "mastra"},
 	{"x-a2a-context-id", aliasSession, "a2a"},
 	{"x-resource-id", models.AgentFieldUserID, "mastra"},

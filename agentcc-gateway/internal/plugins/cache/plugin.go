@@ -755,8 +755,8 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 		}
 		fmt.Fprintf(h, "|translated=%s|", before)
 	}
-	if req.Effort != "" { // a translated request's, which is in none of its fields
-		fmt.Fprintf(h, "|effort=%s|", req.Effort)
+	if req.Effort != "" || req.EffortByProgram { // a translated request's, which is in none of its fields
+		fmt.Fprintf(h, "|effort=%s,%t|", req.Effort, req.EffortByProgram)
 	}
 
 	extra := maps.Clone(req.Extra)

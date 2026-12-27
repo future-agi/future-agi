@@ -64,6 +64,9 @@ type ChatCompletionRequest struct {
 	// Effort is the level of reasoning that a translated client asks for, one of
 	// EffortLevels (asked_effort.go).
 	Effort string `json:"-"`
+	// EffortByProgram says that the client is a program that names a level in each request
+	// by itself, so nobody may have asked for it.
+	EffortByProgram bool `json:"-"`
 	// These mark the earlier form of an attempt: every adapter sends the schema of its
 	// answer, those of its functions, its messages, and these of its settings as it did
 	// before the gateway added anything to a client's request (added_parts.go).

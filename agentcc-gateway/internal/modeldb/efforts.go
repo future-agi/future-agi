@@ -1,7 +1,10 @@
 package modeldb
 
 import (
+	"cmp"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -34,16 +37,61 @@ func (s statedEfforts) efforts() []string {
 	return levels
 }
 
-// EffortFor is the level that the model is asked for when a client that knows another
-// model's levels wants level: that one, or the next lower one that the model has. A model
-// without minimal is asked for low, its least. "" says that nothing fits, or that the model
-// does not reason. Where the table does not say which levels a model takes, it is asked for
-// the three that every one of them has.
-func (m *ModelInfo) EffortFor(level string) string {
-	if m == nil || !m.Capabilities.Reasoning {
+// vendorsEfforts is what the vendors' pages say of the models for which the table is silent:
+// at which level they work by themselves, and which levels GPT-6 takes, whose newest models
+// the table does not have at first. A family is a name
+// and every name that goes on after it with "-", but for the variants that are models of
+// their own (otherModels).
+//
+//   - https://developers.openai.com/api/docs/models (the page of each model)
+//   - https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/reasoning
+//   - https://api-docs.deepseek.com/guides/thinking_mode
+//   - https://openrouter.ai/api/v1/models (default_effort: GPT-6.2, GPT-6.3, gpt-oss)
+var vendorsEfforts = []struct {
+	family, own string
+	levels      []string
+}{
+	{"gpt-5.1", "none", nil}, {"gpt-5.2", "none", nil}, {"gpt-5.4", "none", nil},
+	{"gpt-5", "medium", nil}, // calendar:allow callers use it until its last day
+	{"gpt-5.5", "medium", nil}, {"gpt-5.6", "medium", nil},
+	{"gpt-6", "medium", fromLow}, {"gpt-6.1", "medium", fromLow}, {"gpt-6.2", "medium", fromLow}, {"gpt-6.3", "medium", fromLow},
+	{"gpt-oss", "medium", nil}, {"o1", "medium", nil}, {"o3", "medium", nil}, {"o4-mini", "medium", nil}, // calendar:allow callers use them until their last day
+	{"deepseek-v4", "high", nil}, {"deepseek-flash", "high", nil},
+}
+
+var (
+	fromLow     = []string{"low", "medium", "high", "xhigh", "max"}
+	otherModels = regexp.MustCompile(`^(gpt|o\d).*-(pro|codex|chat|cyber|deep-research|preview)\b`)
+)
+
+// vendorsWord is the entry of vendorsEfforts for a model's name, with a provider before it
+// or not.
+func vendorsWord(model string) (own string, levels []string) {
+	model = strings.ToLower(model[strings.LastIndexByte(model, '/')+1:])
+	if otherModels.MatchString(model) {
+		return "", nil
+	}
+	for _, known := range vendorsEfforts {
+		if model == known.family || strings.HasPrefix(model, known.family+"-") {
+			return known.own, known.levels
+		}
+	}
+	return "", nil
+}
+
+// EffortFor is the level that a model, of which info can be nil, is asked for when a client
+// that knows another model's levels wants level: that one, or the next lower one that the
+// model has. A model without minimal is asked for low, its least. "" says that nothing fits,
+// or that the model does not reason, or that nobody knows it. Where nobody says which levels
+// a model that reasons takes, it is asked for the three that every one of them has.
+func EffortFor(info *ModelInfo, model, level string) string {
+	_, has := vendorsWord(model)
+	if info != nil && !info.Capabilities.Reasoning || info == nil && has == nil {
 		return ""
 	}
-	has := m.Efforts
+	if info != nil && info.Efforts != nil {
+		has = info.Efforts
+	}
 	if has == nil {
 		has = []string{"low", "medium", "high"}
 	}
@@ -58,8 +106,12 @@ func (m *ModelInfo) EffortFor(level string) string {
 	return ""
 }
 
-// WorksLonger reports whether the model can need more time with level than with what it does
-// by itself. It can where the table does not say what that is: some do not reason then.
-func (m *ModelInfo) WorksLonger(level string) bool {
-	return m == nil || m.OwnEffort == "" || slices.Index(models.EffortLevels, level) > slices.Index(models.EffortLevels, m.OwnEffort) // none is before all of them
+// WorksLonger reports whether a model, of which info can be nil, can do more with level than
+// what it does by itself. It can where nobody says what that is: some do not reason then.
+func WorksLonger(info *ModelInfo, model, level string) bool {
+	own, _ := vendorsWord(model)
+	if info != nil {
+		own = cmp.Or(info.OwnEffort, own)
+	}
+	return own == "" || slices.Index(models.EffortLevels, level) > slices.Index(models.EffortLevels, own) // none is before all of them
 }

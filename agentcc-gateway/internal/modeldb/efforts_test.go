@@ -28,17 +28,34 @@ func TestEffortsOfAModel(t *testing.T) {
 	} {
 		var got []string
 		for _, level := range asked {
-			got = append(got, models[name].EffortFor(level))
+			got = append(got, EffortFor(models[name], name, level))
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: %q, want %q", name, got, want)
 		}
 	}
-	own := &ModelInfo{OwnEffort: "medium"}
-	if !models["marks"].WorksLonger("low") || !models["silent"].WorksLonger("low") || !(*ModelInfo)(nil).WorksLonger("low") || own.WorksLonger("medium") || !own.WorksLonger("high") {
-		t.Error("what takes longer than a model does by itself is wrong")
+	for _, tc := range []struct {
+		info         *ModelInfo
+		model, level string
+		want         bool
+	}{
+		{models["marks"], "marks", "low", true}, {models["silent"], "silent", "low", true}, {nil, "nobody-knows-it", "low", true},
+		{&ModelInfo{OwnEffort: "medium"}, "gpt-5.2", "medium", false}, {&ModelInfo{OwnEffort: "medium"}, "gpt-5.2", "high", true}, // the table first
+		{nil, "openai/gpt-5.2", "low", true}, {nil, "gpt-5.4-mini", "low", true}, {nil, "openai/gpt-5.6-sol", "medium", false}, {nil, "gpt-5.6", "high", true},
+		{nil, "gpt-6.3-astra", "medium", false}, {nil, "o3", "low", false}, {nil, "openai/gpt-oss-120b", "medium", false}, {nil, "deepseek-v4-pro", "high", false},
+		{nil, "gpt-5-pro", "low", true}, {nil, "gpt-5.2-codex", "low", true}, {nil, "gpt-55", "low", true},
+	} {
+		if got := WorksLonger(tc.info, tc.model, tc.level); got != tc.want {
+			t.Errorf("%s at %s does more than by itself = %t", tc.model, tc.level, got)
+		}
 	}
-	if (*ModelInfo)(nil).EffortFor("low") != "" {
+	known := &ModelInfo{Capabilities: CapabilityFlags{Reasoning: true}}
+	for _, info := range []*ModelInfo{nil, known} { // with and without an entry of the table
+		if EffortFor(info, "openai/gpt-6.3-astra", "max") != "max" || EffortFor(info, "gpt-6.3-astra", "minimal") != "low" {
+			t.Error("GPT-6 is not asked for the levels of its page")
+		}
+	}
+	if EffortFor(nil, "nobody-knows-it", "low") != "" {
 		t.Error("an unknown model has a level")
 	}
 }

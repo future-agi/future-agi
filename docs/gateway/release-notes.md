@@ -2243,6 +2243,37 @@ keys.
   (`cache_control`) and asks for another level than the model's own is written to the
   cache once more after the update, and read from there after that.
 
+### The level of reasoning of a Messages or a Gemini client reaches other vendors' models
+
+- **Some calls cost more than before, some less.** A Messages client says how much a model
+  shall reason with `output_config.effort`, a Gemini client with `thinkingLevel`. When
+  another vendor's model answered, a Messages client's level was left out without a word,
+  and a Gemini client's was named only. Now the model is asked for it: OpenAI, Azure OpenAI,
+  Groq, Mistral, DeepSeek and OpenRouter with `reasoning_effort`, and Claude, directly and
+  on Bedrock, with `output_config.effort`. A higher level makes longer and dearer answers.
+- A model gets the level that was asked for, or the next lower one that it has: `max` is
+  `xhigh` for GPT-5.4 and `high` for GPT-OSS. Mistral Medium 3.5 has `high` only, so `low`
+  and `medium` stay behind.
+- **Claude Code and its Agent SDK** name a level in each request by themselves. From them,
+  another vendor's model gets it only when it is not more than what the model does anyway,
+  so these chats do not become dearer: `low` reaches GPT-5.6, `high` does not, and GPT-5.4,
+  which does not reason by itself, gets none. Claude on Bedrock gets every level.
+- The answer names `effort_unsupported`, for a Gemini client `thinking_config_unsupported`,
+  when the level stays behind: for a model that does not reason, for a server that the
+  gateway does not know, for Gemini and Cohere, and for an OpenAI model beside a
+  `temperature`, a `top_p` or log probabilities, which it takes only while it does not reason.
+- When a provider refuses the level, the request goes out once more without it, as before,
+  and for an hour at once. When an answer does not come in time, a level that takes longer
+  is left out for an hour for calls with as little time. After the last try of a request
+  that a provider failed (HTTP 500 or 502) it goes out once more without it, too.
+- A number of tokens (`thinking.budget_tokens`, `thinkingBudget`) says no level. It is left
+  out and named as before.
+- The tokens of the reasoning count toward the request's own limit (`max_tokens`,
+  `maxOutputTokens`), as they do at each vendor. A small limit can be used up by them.
+- **Who notices:** callers of `/v1/messages` and of the Gemini API who name a level and get
+  an answer of another vendor's model. **What to do:** leave the level out, or name a lower
+  one, where a call should cost no more than today.
+
 ### A model timeout covers the model named with its provider
 
 - A timeout saved for `gpt-4o` (Fallbacks or Org config > Routing, or
