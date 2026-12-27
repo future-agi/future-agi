@@ -100,6 +100,31 @@ describe("the turns of a run or a call", () => {
     expect(all).toMatchObject({ toolCount: 1, failedToolCount: 0 });
   });
 
+  it("of a long call say how many messages are missing before them", () => {
+    const turns = exchangesOf(
+      answer([
+        said(1, "user", "Where is my order?"),
+        called(1, "orders.find", "{}", "on its way"),
+        said(1, "agent", "It has left the shop."),
+        said(1, "agent", "It comes tomorrow.", { omitted_before: 12 }),
+        said(1, "user", "Thank you"),
+        said(1, "agent", "Bye.", { steps_unlisted: true }),
+        said(1, "user", "Bye"),
+      ]),
+    );
+    expect(turns.map((one) => [one.omittedBefore, one.toolCount])).toEqual([
+      [0, null],
+      // What the note of the steps left out is of, this turn or the next one,
+      // is not told.
+      [12, null],
+      [0, null],
+      [0, 0],
+    ]);
+    expect(turns[1].messages.map((one) => one.text)).toEqual([
+      "It comes tomorrow.",
+    ]);
+  });
+
   it("of one trace have what the whole of it cost and took", () => {
     const [only] = exchangesOf(answer([said(1, "user", "Fix it")]));
     expect(only).toMatchObject({

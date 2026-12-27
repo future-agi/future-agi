@@ -281,6 +281,20 @@ describe("where it broke", () => {
     expect(over.turns.get(1).tag.text).toBe("broke");
   });
 
+  it("says over a turn of a long call how many messages are missing", () => {
+    const over = lay(
+      answer([
+        said(1, "user", "Refund it"),
+        said(1, "agent", "Your refund is done."),
+        said(1, "user", "Bye", { omitted_before: 12 }),
+      ]),
+    );
+    expect(over.turns.get(1).above).toBe(
+      "12 messages before this are not shown here, nor counted among the turns.",
+    );
+    expect(over.turns.get(0).above).toBeNull();
+  });
+
   it("says from which turn on nothing was read", () => {
     const over = lay(
       refund({ diagnosis: found({ read_at: "2026-12-20T09:00:30Z" }) }),

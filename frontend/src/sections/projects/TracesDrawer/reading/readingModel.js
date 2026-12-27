@@ -1,5 +1,5 @@
 import { ASKED } from "../reader/readerMarks";
-import { find, letters, shared, within } from "../reader/readerText";
+import { count, find, letters, shared, within } from "../reader/readerText";
 import { cap, dateOf } from "../reader/words";
 import { countedOf } from "./readerCounts";
 import { doorsOf } from "./readerDoors";
@@ -432,6 +432,19 @@ export function readingOver(exchanges, reading, { calls = null } = {}) {
     ? exchanges.find((one) => dateOf(one.startedAt) > readAt)
     : null;
   if (late) over(late.index).above = "What follows came after the reading.";
+  // Of a long call the answer leaves out messages, which are no turns here.
+  exchanges.forEach(({ index, traceId, omittedBefore: gap }, k) => {
+    if (!(gap > 0)) return;
+    const call = exchanges[k - 1]?.traceId === traceId;
+    const what = call ? count(gap, "message") : count(gap, "turn");
+    const { above } = over(index);
+    over(index).above = [
+      `${what} before this ${gap > 1 ? "are" : "is"} not shown here${call ? ", nor counted among the turns" : ""}.`,
+      above,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
   let brokeAt = people.quiet ? people.index : null;
   if (failed && there && !people.quiet) brokeAt = broken.index;
   return {
