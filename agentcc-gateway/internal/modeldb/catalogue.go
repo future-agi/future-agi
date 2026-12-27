@@ -127,7 +127,7 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 		merged[id] = m
 	}
 	for id, m := range fetched {
-		merged[id] = m
+		merged[id] = withHourWrite(m, c.base[id])
 	}
 	// A bundled copy (explicitly created via copyOf, or a bundled
 	// "openai/<model>" duplicate not itself updated in fetched) keeps the
@@ -170,6 +170,24 @@ func (c *Catalogue) recordFailure(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.info.LastError = err.Error()
+}
+
+// withHourWrite is the fetched entry with the bundled entry's price of a one-hour
+// cache write, when the fetched one states none and is otherwise the same price.
+// Without a price of its own such a write is counted at the five-minute price,
+// which is less than the vendor charges.
+func withHourWrite(fetched, bundled *ModelInfo) *ModelInfo {
+	if bundled == nil || fetched.Pricing.hourWriteRate != nil || bundled.Pricing.hourWriteRate == nil {
+		return fetched
+	}
+	f, b := fetched.Pricing, bundled.Pricing
+	if f.InputPerToken != b.InputPerToken || f.OutputPerToken != b.OutputPerToken ||
+		f.writeRate == nil || b.writeRate == nil || *f.writeRate != *b.writeRate {
+		return fetched
+	}
+	own := *fetched
+	own.Pricing.hourWriteRate = b.hourWriteRate
+	return &own
 }
 
 // syncMirroredPricing updates a bundled "openai/<model>" row from the fetched
