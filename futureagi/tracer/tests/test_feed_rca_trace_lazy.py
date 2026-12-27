@@ -37,6 +37,7 @@ def _seed_trail(cluster: TraceErrorGroup) -> list[dict]:
             "synthesis": "The prompt omits the guard.",
             "fix": "Add the guard.",
             "confidence": "H",
+            "suggested_questions": ["Q1", "Q2"],
         },
     ]
     cluster.rca_synthesis = "The prompt omits the guard."
@@ -104,6 +105,7 @@ def test_lazy_rca_trace_endpoint_returns_strict_trail_and_enforces_scope(
         "synthesis",
     ]
     assert "://" not in trace[0]["text"]
+    assert trace[-1]["suggested_questions"] == ["Q1", "Q2"]
 
     # Missing cluster returns 404.
     missing = auth_client.get("/tracer/feed/issues/DOES-NOT-EXIST/rca-trace/")

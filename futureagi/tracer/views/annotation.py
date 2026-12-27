@@ -5,7 +5,7 @@ import structlog
 from clickhouse_driver.errors import NetworkError, SocketTimeoutError
 from django.contrib.auth import get_user_model
 from django.db import connection, transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -209,11 +209,6 @@ class _CollectorSpan:
 _SPAN_SCOPE_TOO_LARGE_ERROR = (
     "Span not found: this workspace has too many projects to look up spans"
     " recorded only by the collector"
-)
-
-_COLLECTOR_SPAN_NOTE_ERROR = (
-    "Note not saved: notes are not supported yet on spans recorded only by the"
-    " collector"
 )
 
 
@@ -583,11 +578,10 @@ class TraceAnnotationView(ModelViewSet):
     ):
         """Fetch span notes from PostgreSQL.
 
-        A span note is keyed on the bare span id, which other organizations'
-        collector-only copies can share, so the relational span's project does
-        not tell whose note it is. Only notes whose author is (or was) a member
-        of the reading organization are listed, and the span's project must
-        still be in the caller's organization and workspace.
+        Stamped notes carry ``organization`` and ``project`` directly so both
+        relational and collector-only spans stay scoped to the caller's
+        organization and workspace. Legacy unstamped rows fall back to the
+        relational span's project scope and ``span_notes_readable_in``.
         """
 
         notes_details: list[dict[str, Any]] = []
@@ -595,10 +589,21 @@ class TraceAnnotationView(ModelViewSet):
             return notes_details
 
         organization = _get_request_organization(request)
+        legacy_pg_span = ObservationSpan._base_manager.filter(
+            _project_workspace_scope_q(request, "project__"),
+            pk=OuterRef("span_id"),
+        )
+        stamped_scope = _project_workspace_scope_q(request, "project__") & Q(
+            organization=organization
+        )
+        legacy_scope = (
+            Q(project_id__isnull=True)
+            & Q(Exists(legacy_pg_span))
+            & span_notes_readable_in(organization)
+        )
         notes = (
             SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_notes_readable_in(organization),
+                stamped_scope | legacy_scope,
                 span_id=observation_span_id,
             )
             .select_related("created_by_user")
@@ -863,18 +868,34 @@ class BulkAnnotationView(APIView):
 
         existing_notes_set = set()
         if note_keys:
+            legacy_pg_span = ObservationSpan._base_manager.filter(
+                _project_workspace_scope_q(request, "project__"),
+                pk=OuterRef("span_id"),
+            )
+            note_scope = (
+                _project_workspace_scope_q(request, "project__")
+                & Q(organization=organization)
+            ) | (
+                Q(project_id__isnull=True)
+                & Q(Exists(legacy_pg_span))
+                & span_notes_readable_in(organization)
+            )
             existing_notes = list(
                 SpanNotes.objects.filter(
-                    _project_workspace_scope_q(request, "span__project__"),
-                    span_notes_readable_in(organization),
+                    note_scope,
                     span_id__in=[k[0] for k in note_keys],
                     created_by_annotator=current_user_id,
                     notes__in=[k[2] for k in note_keys],
                 )
             )
-            # Collector spans get no notes (see _process_notes): nothing to match.
             existing_notes_set = {
-                (n.span_id, n.created_by_annotator, n.notes) for n in existing_notes
+                (
+                    str(n.span_id),
+                    str(n.project_id) if n.project_id is not None else None,
+                    n.created_by_annotator,
+                    n.notes,
+                )
+                for n in existing_notes
             }
 
         return {
@@ -979,7 +1000,7 @@ class BulkAnnotationView(APIView):
         errors = []
         warnings = []
         seen_keys: set[tuple[str, str, str]] = set()
-        note_seen: set[tuple[str, str, Any]] = set()
+        note_seen: set[tuple[str, str | None, str, Any]] = set()
 
         # The organization authentication resolved for this request, which is
         # the one spans and labels were scoped to in the prefetch.
@@ -1573,30 +1594,34 @@ class BulkAnnotationView(APIView):
         notes_to_create: list[SpanNotes] = []
         errors = []
 
-        # A span note has no project or organization column, so a note on a
-        # span id held only by the collector could surface for another
-        # organization's copy of that id. Save the record's scores, not its
-        # notes.
-        if isinstance(span, _CollectorSpan):
-            if record.get("notes"):
-                errors.append(
-                    {
-                        "record_index": idx,
-                        "span_id": span.id,
-                        "note_error": _COLLECTOR_SPAN_NOTE_ERROR,
-                    }
-                )
-            return {"to_create": notes_to_create, "errors": errors}
-
+        span_project_id = (
+            str(span.project_id)
+            if getattr(span, "project_id", None) is not None
+            else None
+        )
         for note_data in record.get("notes", []):
             try:
-                note_key = (str(span.id), str(request.user.id), note_data["text"])
+                note_key = (
+                    str(span.id),
+                    span_project_id,
+                    str(request.user.id),
+                    note_data["text"],
+                )
                 if note_key in note_seen:
                     continue  # skip duplicate in same payload
                 note_seen.add(note_key)
 
                 # skip if identical note already exists in DB (using prefetched data)
-                if note_key in existing_notes_set:
+                legacy_note_key = (
+                    str(span.id),
+                    None,
+                    str(request.user.id),
+                    note_data["text"],
+                )
+                if (
+                    note_key in existing_notes_set
+                    or legacy_note_key in existing_notes_set
+                ):
                     continue
 
                 note_org = _get_request_organization(request) or getattr(
