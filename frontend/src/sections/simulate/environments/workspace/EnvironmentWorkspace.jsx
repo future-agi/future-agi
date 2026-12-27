@@ -107,6 +107,7 @@ import {
 } from "./designReview/designReview.utils";
 import AgentMoveBanner from "./AgentMoveBanner";
 import ContinueFixingBanner from "./ContinueFixingBanner";
+import ReturnToTopicBanner from "./ReturnToTopicBanner";
 import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
@@ -1556,9 +1557,26 @@ export default function EnvironmentWorkspace() {
           minHeight: 0,
         }}
       >
-        <Suspense fallback={<LoadingScreen />}>
-          <Outlet context={{ env, envState, backed }} />
-        </Suspense>
+        {/* A topic's page leads to the Epoch that tried a fix for it. */}
+        {improvementMatch && (
+          <ReturnToTopicBanner
+            environmentId={env?.id}
+            buildStatus={env?.buildStatus}
+            status={env?.status}
+          />
+        )}
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+          }}
+        >
+          <Suspense fallback={<LoadingScreen />}>
+            <Outlet context={{ env, envState, backed }} />
+          </Suspense>
+        </Box>
       </Box>
     );
   }
@@ -2069,6 +2087,11 @@ export default function EnvironmentWorkspace() {
             }
           />
           <ContinueFixingBanner ready={envLive} />
+          <ReturnToTopicBanner
+            environmentId={env.id}
+            buildStatus={env.buildStatus}
+            status={env.status}
+          />
         </>
       )}
 

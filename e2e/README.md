@@ -243,8 +243,18 @@ URLs. The Insights hub opens Topics before Ask and Reports when Topics is enable
 `VITE_TOPICS_EXPLORE=on`. A new visitor opens Observe → Insights at
 `/dashboard/insights/topics` and picks a project. Returning visitors open their last project
 on Topics. Use the View menu for Map. The Ask and Reports tabs keep the selected project.
-`VITE_TOPICS_LIVE=off` is the default for saved reports. Project changes requires
-`VITE_WHY_EXPLAINER=on` on the frontend and `WHY_EXPLAINER=on` on the backend and worker.
+Project changes requires `VITE_WHY_EXPLAINER=on` on the frontend and `WHY_EXPLAINER=on` on the
+backend and worker.
+
+**Live Topics.** The Distributed stack runs it: `e2e.env` sets `TOPICS_LIVE=on` for the server and
+`VITE_TOPICS_LIVE=on` for the web app. The Standalone stack keeps the default of a self-hosted
+install, off, where Topics shows a saved report's topics. A flow asks the server which it is
+(`lib/topics-live.ts`); one that needs a live topic skips on Standalone. The stack's model only
+echoes, so it can neither tell how a session ended nor name a topic: `lib/live-topics-seed.ts`
+leaves what a finished setup leaves (the project's settings, its topics, and how each session
+was read and sorted) for sessions that were sent through the collector. Everything read and
+made after that is the product's. A flow turns Topics off in its project when it is done: the
+sweep looks at every live project every 90 seconds, on the workers other flows wait for.
 
 Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all three tabs.
 
@@ -253,6 +263,9 @@ Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all
 | `INSIGHTSHUB-E2E-003` | An unlicensed user can choose a project but the upgrade gate prevents reads of reports, topics and change explanations. |
 | `INSIGHTSHUB-E2E-024` | A completed report keeps its topic totals after session details expire. Map shows no points. The topic opens the exact run in Reports. Switching tabs preserves the project and its original Observe Insights URL still opens the report. |
 | `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts an explanation, checks the saved result and reopens it from Project changes. |
+| `INSIGHTSHUB-E2E-026` | On a live topic's page, Close the loop with an eval, a dataset and an alert. Each is checked on the page, in its own place and in the store, is still done after a reload, and is taken back by its Undo. |
+| `INSIGHTSHUB-E2E-027` | The same card with an environment linked: the sessions that went wrong become tests of its saved suite. The builder's drafting is a stand-in. |
+| `INSIGHTSHUB-E2E-028` | From a topic of an organization with no agent: connect one, build its environment for the topic and add the topic's sessions. The stack starts no sandbox, so the build stops, and a stand-in finishes it. |
 
 **Which one to use when.**
 
@@ -445,6 +458,8 @@ test(
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.
+  `lib/fresh-licensed-page-sign-in.ts` gives the same to one test alone, with an organization of
+  its own, for a flow that starts from what a new customer has not got yet, such as an agent.
 
 `ApiClient` throws `ApiError{status, path, body}` on any response ≥ 400. Never add `||` fallback
 chains for response fields: read the serializer (or capture one live request), and code against the

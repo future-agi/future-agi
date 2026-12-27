@@ -119027,6 +119027,11 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionRemoveSim
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCallDefault =
   false;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault = ``;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax = 300;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax = 2000;
+
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault =
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault =
@@ -119200,6 +119205,30 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .optional()
     .describe(
       "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
+    ),
+  topic: zod
+    .object({
+      topic_id: zod.guid().describe("The topic, of the same project."),
+      filters: zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax)
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault,
+        )
+        .describe(
+          "What the topic page was narrowed to, in words; blank for the whole topic.",
+        ),
+      source_ids: zod
+        .array(zod.guid())
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax)
+        .optional()
+        .describe(
+          "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+        ),
+    })
+    .optional()
+    .describe(
+      "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
     ),
   dataset_id: zod.guid().optional().describe("Dataset imports: the dataset."),
   selected_all_rows: zod
@@ -177409,8 +177438,16 @@ export const TracerEvalTaskSamplingPreviewResponse = zod.object({
   }),
 });
 
+export const tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault = false;
+
 export const TracerEvalTaskUnpauseEvalTaskQueryParams = zod.object({
   eval_task_id: zod.guid(),
+  from_now: zod
+    .boolean()
+    .default(tracerEvalTaskUnpauseEvalTaskQueryFromNowDefault)
+    .describe(
+      "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.",
+    ),
 });
 
 export const TracerEvalTaskUnpauseEvalTaskBody = zod.object({});
@@ -184994,6 +185031,8 @@ export const tracerInstantEvalStartCreateBodyOriginTrackItemMax = 60;
 export const tracerInstantEvalStartCreateBodyOriginTrackMin = 2;
 export const tracerInstantEvalStartCreateBodyOriginTrackMax = 2;
 
+export const tracerInstantEvalStartCreateBodyReuseExistingDefault = false;
+
 export const TracerInstantEvalStartCreateBody = zod.object({
   project_id: zod.guid(),
   unit: zod.enum(["traces", "spans", "sessions", "users"]),
@@ -185144,6 +185183,9 @@ export const TracerInstantEvalStartCreateBody = zod.object({
         .optional(),
     })
     .optional(),
+  reuse_existing: zod
+    .boolean()
+    .default(tracerInstantEvalStartCreateBodyReuseExistingDefault),
 });
 
 export const tracerInstantEvalStartCreateResponseStatusDefault = true;
@@ -185154,6 +185196,8 @@ export const TracerInstantEvalStartCreateResponse = zod.object({
     .default(tracerInstantEvalStartCreateResponseStatusDefault),
   result: zod.object({
     task_id: zod.string().min(1),
+    reused: zod.boolean(),
+    config_ids: zod.array(zod.string().min(1)),
     unit: zod.string().min(1),
     population: zod.number(),
     rows_requested: zod.number(),
@@ -199434,9 +199478,24 @@ export const TracerTopicsAlertsListResponse = zod.object({
         send_to: zod.object({
           slack: zod.boolean(),
           emails: zod.array(zod.string().min(1)),
+          other: zod.boolean(),
         }),
         last_value: zod.number(),
         fires_now: zod.boolean(),
+        level: zod.object({
+          judged: zod.boolean(),
+          units: zod.number(),
+          needed: zod.number(),
+          days: zod.number(),
+          judged_from: zod.string().min(1),
+          line: zod.number(),
+          margin_over: zod.number(),
+          margin_under: zod.number(),
+        }),
+        made_by: zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+        }),
         created_at: zod.string().min(1),
       }),
     ),
@@ -199518,11 +199577,74 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+        judged_from: zod.string().min(1),
+        line: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
+      }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.string().min(1),
     }),
+  }),
+});
+
+/**
+ * What an alert on the topic would judge if it was saved now: the
+measure as the hourly check reads it, on how many days and how far from
+its line it must be, or that the topic holds too few sessions to judge.
+Without a line, also the goal to start one from.
+ */
+export const tracerTopicsAlertsLevelListQueryMeasureDefault = `resolution_rate`;
+export const tracerTopicsAlertsLevelListQueryMeasureMax = 128;
+
+export const tracerTopicsAlertsLevelListQueryThresholdDefault = 0;
+
+export const TracerTopicsAlertsLevelListQueryParams = zod.object({
+  project_id: zod.guid(),
+  topic_id: zod.guid(),
+  kind: zod.enum(["measure_below", "measure_above", "volume_below"]),
+  measure: zod
+    .string()
+    .min(1)
+    .max(tracerTopicsAlertsLevelListQueryMeasureMax)
+    .default(tracerTopicsAlertsLevelListQueryMeasureDefault),
+  threshold: zod
+    .number()
+    .default(tracerTopicsAlertsLevelListQueryThresholdDefault),
+});
+
+export const tracerTopicsAlertsLevelListResponseStatusDefault = true;
+
+export const TracerTopicsAlertsLevelListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerTopicsAlertsLevelListResponseStatusDefault),
+  result: zod.object({
+    value: zod.number(),
+    level: zod.object({
+      judged: zod.boolean(),
+      units: zod.number(),
+      needed: zod.number(),
+      days: zod.number(),
+      judged_from: zod.string().min(1),
+      line: zod.number(),
+      margin_over: zod.number(),
+      margin_under: zod.number(),
+    }),
+    goal: zod.number(),
+    behind: zod.boolean(),
   }),
 });
 
@@ -199583,9 +199705,24 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
       send_to: zod.object({
         slack: zod.boolean(),
         emails: zod.array(zod.string().min(1)),
+        other: zod.boolean(),
       }),
       last_value: zod.number(),
       fires_now: zod.boolean(),
+      level: zod.object({
+        judged: zod.boolean(),
+        units: zod.number(),
+        needed: zod.number(),
+        days: zod.number(),
+        judged_from: zod.string().min(1),
+        line: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
+      }),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
       created_at: zod.string().min(1),
     }),
   }),
@@ -202660,6 +202797,9 @@ export const TracerTopicsSimulationsListResponse = zod.object({
           .min(tracerTopicsSimulationsListResponseResultResultsItemWasMin)
           .max(tracerTopicsSimulationsListResponseResultResultsItemWasMax),
         cases: zod.number(),
+        tried: zod.number(),
+        held: zod.number(),
+        through: zod.string().min(1),
         finished_at: zod.iso.datetime({ offset: true }),
         fix_run_id: zod.guid(),
         environment_id: zod.guid(),
@@ -203829,6 +203969,89 @@ export const TracerTopicsErrorsListResponse = zod.object({
     sessions_with_errors: zod.number(),
     silent: zod.boolean(),
     error_feed_url: zod.string().min(1),
+  }),
+});
+
+/**
+ * What Close the loop made for the topic: its live eval, its dataset
+and its tests in Simulate environments.
+ */
+export const TracerTopicsLoopListParams = zod.object({
+  topic_id: zod.string(),
+});
+
+export const TracerTopicsLoopListQueryParams = zod.object({
+  project_id: zod.guid(),
+});
+
+export const tracerTopicsLoopListResponseStatusDefault = true;
+
+export const TracerTopicsLoopListResponse = zod.object({
+  status: zod.boolean().default(tracerTopicsLoopListResponseStatusDefault),
+  result: zod.object({
+    eval: zod.object({
+      id: zod.guid(),
+      name: zod.string(),
+      status: zod.string().min(1),
+      question: zod.string(),
+      sampling_rate: zod.number(),
+      run_id: zod.guid(),
+      answers_id: zod.guid(),
+      shared: zod.boolean(),
+      answers: zod.number(),
+      issues: zod.array(zod.string().min(1)),
+      issue_count: zod.number(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    dataset: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+      rows: zod.number(),
+      expected_rows: zod.number(),
+      filling: zod.boolean(),
+      filters: zod.string(),
+      made_by: zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+      }),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+    tests: zod.array(
+      zod.object({
+        environment_id: zod.guid(),
+        environment_name: zod.string().min(1),
+        import_id: zod.guid(),
+        sent: zod.number(),
+        waiting: zod.number(),
+        drafting: zod.number(),
+        to_review: zod.number(),
+        to_save: zod.number(),
+        added: zod.number(),
+        archived: zod.number(),
+        held_ids: zod.array(zod.string().min(1)),
+        left_ids: zod.array(zod.string().min(1)),
+        epoch: zod.object({
+          state: zod.enum(["running", "won", "no_fix", "ended"]),
+          fix_run_id: zod.guid(),
+          import_id: zod.guid(),
+        }),
+        created_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    shared: zod.array(
+      zod.object({
+        environment_id: zod.guid(),
+        environment_name: zod.string().min(1),
+        session_ids: zod.array(zod.string().min(1)),
+        archived_ids: zod.array(zod.string().min(1)),
+        tests: zod.number(),
+        covers: zod.boolean(),
+      }),
+    ),
   }),
 });
 

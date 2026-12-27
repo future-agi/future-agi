@@ -26,6 +26,7 @@ import json
 import math
 import time
 import uuid
+from datetime import timedelta
 from typing import NamedTuple, TypedDict
 
 import structlog
@@ -33,7 +34,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import TooManyFieldsSent
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Prefetch
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.gzip import gzip_page
@@ -92,6 +93,7 @@ from tracer.services.instant_eval_run import (
     _unit_of,
     _view,
     _workflow_gone,
+    asked_order,
     check_credits,
     compute_split,
     compute_summary,
@@ -492,10 +494,17 @@ class InstantEvalStartRequestSerializer(InstantEvalScopeSerializer):
     # Where the question came from (a change explanation, a topic, a view):
     # the run's way back, its split by version and what it checks.
     origin = InstantEvalOriginSerializer(required=False, allow_null=True)
+    # A question asked of a topic: hand back the run that just started asking
+    # it of the same rows, rather than read (and charge) them a second time.
+    reuse_existing = serializers.BooleanField(required=False, default=False)
 
 
 class InstantEvalStartSerializer(serializers.Serializer):
     task_id = serializers.CharField()
+    # Whether an earlier start's run was handed back (``reuse_existing``), and
+    # the questions it asks: that start may have saved its own.
+    reused = serializers.BooleanField()
+    config_ids = serializers.ListField(child=serializers.CharField())
     unit = serializers.CharField()
     population = serializers.IntegerField()
     rows_requested = serializers.IntegerField()
@@ -1320,6 +1329,69 @@ class InstantEvalEstimateView(InstantEvalLicenseRequired, APIView):
 
 
 # ─── Start ───────────────────────────────────────────────────────────────────
+# Two tabs, or two people, that start one step do so within this long.
+_SAME_START = timedelta(minutes=10)
+
+
+def _run_name(configs) -> str:
+    """What a run is called: its first question, as far as a name holds it."""
+    return f"{INSTANT_TASK_PREFIX} · {_question(configs[0])['question']}"[:255]
+
+
+def _asked(configs) -> list[dict]:
+    """The questions as they were saved: each in full, with its answers, their
+    definitions, what it reads and its unit."""
+    return [(config.config or {}).get("instant_eval") or {} for config in configs]
+
+
+def _same_topic_runs(project, topic_id, configs) -> list:
+    """The runs that started just now and ask the topic the same questions as
+    ``configs``, newest first. A name holds only the start of a long question,
+    so the questions themselves are compared; two people can each have saved
+    the same one."""
+    runs = (
+        InstantEvalRun.objects.filter(
+            project=project,
+            cancelled_at__isnull=True,
+            created_at__gt=timezone.now() - _SAME_START,
+            eval_task__deleted=False,
+            eval_task__name=_run_name(configs),
+            eval_task__filters__instant_topic__topic_id=str(topic_id),
+        )
+        .exclude(eval_task__run_type=RunType.CONTINUOUS)
+        .exclude(eval_task__status=EvalTaskStatus.FAILED)
+        .select_related("eval_task")
+        .prefetch_related(
+            Prefetch(
+                "eval_task__evals", queryset=CustomEvalConfig.objects.using("default")
+            )
+        )
+        .order_by("-created_at")
+    )
+    asked = _asked(configs)
+    return [
+        run
+        for run in runs
+        if _asked(asked_order(run.eval_task, list(run.eval_task.evals.all()))) == asked
+    ]
+
+
+def _started(run, *, population, credits, reused=False) -> dict:
+    """A started run, as Start answers it."""
+    return {
+        "task_id": str(run.eval_task_id),
+        "reused": reused,
+        "config_ids": (run.eval_task.filters or {}).get("instant_config_ids") or [],
+        "unit": run.unit,
+        "population": population,
+        "rows_requested": run.rows_requested,
+        "is_sample": run.rows_requested < population,
+        "credits_estimate": credits,
+        "date_preset": run.date_preset,
+        "label": run.label,
+    }
+
+
 class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -1358,8 +1430,12 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             return self._gm.bad_request("Those questions aren't saved in this project.")
         if missing := _jev_key_missing(self._gm, project, configs.values()):
             return missing
+        ordered = [configs[c] for c in dict.fromkeys(wanted)]
+        reuses = data["reuse_existing"] and data.get("topic")
         active = _active_runs(org)
-        if len(active) >= max_active():
+        if len(active) >= max_active() and not (
+            reuses and _same_topic_runs(project, data["topic"]["topic_id"], ordered)
+        ):
             return _busy_response(self._gm, active)
         try:
             # Every user the view lists is counted before a run starts.
@@ -1418,8 +1494,6 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             not data.get("confirm") or (confirmed is not None and rows > confirmed)
         ):
             return _confirm_response(self._gm, f"Reading {rows:,} rows", rows, credits)
-        ordered = [configs[c] for c in dict.fromkeys(wanted)]
-        first = _question(ordered[0])["question"]
         filters = {
             "project_id": str(project.id),
             rows_service.RUN_MARKER: True,
@@ -1444,12 +1518,24 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             Organization.objects.select_for_update(no_key=True).filter(
                 id=org.id
             ).first()
+            if reuses and topic is not None:
+                for run in _same_topic_runs(project, topic["topic_id"], ordered):
+                    if (run.date_from, run.date_to, run.rows_requested) == (
+                        population.date_from,
+                        population.date_to,
+                        requested,
+                    ):
+                        return self._gm.success_response(
+                            _started(
+                                run, population=count, credits=credits, reused=True
+                            )
+                        )
             active = _active_runs(org)
             if len(active) >= max_active():
                 return _busy_response(self._gm, active)
             task = EvalTask.objects.create(
                 project=project,
-                name=f"{INSTANT_TASK_PREFIX} · {first}"[:255],
+                name=_run_name(ordered),
                 filters=filters,
                 sampling_rate=100,
                 spans_limit=rows,
@@ -1483,16 +1569,7 @@ class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
             )
             _start_workflow_on_commit(task, replace=False)
         return self._gm.success_response(
-            {
-                "task_id": str(task.id),
-                "unit": unit,
-                "population": count,
-                "rows_requested": requested,
-                "is_sample": requested < count,
-                "credits_estimate": credits,
-                "date_preset": run.date_preset,
-                "label": run.label,
-            }
+            _started(run, population=count, credits=credits)
         )
 
 

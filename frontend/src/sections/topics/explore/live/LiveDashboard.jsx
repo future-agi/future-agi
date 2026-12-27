@@ -1064,8 +1064,8 @@ function ReadyDashboard({
   const overviewParams = {
     ...scope,
     sort: sortId,
-    with_why: why.on ? 1 : 0,
-    ...(dailyMeasure && { daily_measure: 1 }),
+    with_why: Boolean(why.on),
+    ...(dailyMeasure && { daily_measure: true }),
   };
   // View › Map reads the list too: its Explore tiles draw from it, as on
   // the hub (overview.js renderExploreTiles), not their bare icons.
@@ -1176,7 +1176,7 @@ function ReadyDashboard({
         ahead("overview", {
           ...otherScope,
           sort: sort?.id,
-          with_why: why.on ? 1 : 0,
+          with_why: Boolean(why.on),
         });
         ahead("changes", otherScope);
       });

@@ -5,11 +5,12 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { FURTHER } from "../trackModel";
 
-// What Close the loop says and creates on a live topic page: its steps, the
-// goal line, the eval's question, the dataset's name and columns. Every
-// number comes from the topic page's read; nothing here is made up. Kept
-// free of the page's other modules, so the report path's plan can read
-// watchKind from here too.
+// What Close the loop says and creates on a live topic page: its three
+// steps, the goal line, the eval's question, which sessions went wrong, the
+// dataset's name and columns, and what an environment can take. Every number
+// comes from the topic page's read; nothing here is made up. Kept free of
+// the page's other modules, so the report path's plan can read watchKind
+// from here too.
 
 const DAY = 86400000;
 const DAY_LABEL = new Intl.DateTimeFormat("en-US", {
@@ -20,48 +21,83 @@ const DAY_LABEL = new Intl.DateTimeFormat("en-US", {
 const shortDay = (day) =>
   Number.isFinite(Date.parse(day)) ? DAY_LABEL.format(new Date(day)) : "–";
 
+export const capital = (text) =>
+  text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+const sentence = (text) =>
+  text ? capital(String(text).replace(/\.?$/, ".")) : "";
+
+/**
+ * "Sam Lee made it. ", before an Undo of what somebody else made (`madeBy`,
+ * as the server names them); "" for one's own, and where nobody is named.
+ */
+export const makerWords = (madeBy, user) =>
+  madeBy?.name && String(madeBy.id) !== String(user?.id)
+    ? `${madeBy.name} made it. `
+    : "";
+
+/** "1 session", "1,204 sessions": a count with its noun. */
+export const counted = (n, units) =>
+  `${formatCount(n)} ${n === 1 ? units?.one || "session" : units?.many || "sessions"}`;
+export const CASES = Object.freeze({ one: "case", many: "cases" });
+
+// How long the message of a step stays that leads to what the step made: on a
+// busy page the usual 4 seconds are over before it is read and pressed.
+export const VIEW_MS = 10_000;
+
+// ---- The steps -------------------------------------------------------------
+
 export const STEP_IDS = Object.freeze({
   eval: "eval",
   route: "route",
-  dataset: "dataset",
-  simulate: "simulate",
+  tests: "tests",
   watch: "watch",
 });
 
-// The address actions that ask for a step: Explore and the overview send
-// the page here with ?action=<step>, and the step is outlined (Create eval
-// and Simulate fix open too). "fix" only scrolls to the card.
-export const STEP_ACTIONS = new Set(["eval", "route", "dataset", "simulate"]);
+// The two equal ways to build tests. Their ids are the address actions that
+// open the step on them.
+export const CHOICES = Object.freeze({
+  dataset: "dataset",
+  environment: "simulate",
+});
+
+const ASKED = {
+  eval: { step: STEP_IDS.eval },
+  route: { step: STEP_IDS.route },
+  tests: { step: STEP_IDS.tests },
+  dataset: { step: STEP_IDS.tests, choice: CHOICES.dataset },
+  simulate: { step: STEP_IDS.tests, choice: CHOICES.environment },
+  watch: { step: STEP_IDS.watch },
+};
 
 /**
- * The steps in order: Cheaper model replaces Create eval on a route, and
- * Simulate fix shows only where an environment can replay the cases (the
- * design hides it without an agent to run against).
+ * What an address action (`?action=…`) asks of the card: the step to open
+ * and, in Build tests, on which choice. Null for "fix", which only scrolls
+ * to the card, and for anything else.
  */
-export function stepOrder({ route, simulate = true }) {
+export const askedStep = (action) =>
+  Object.hasOwn(ASKED, action ?? "") ? ASKED[action] : null;
+
+/** The steps in order: Cheaper model replaces Create eval on a route. */
+export function stepOrder({ route }) {
   return [
     route ? STEP_IDS.route : STEP_IDS.eval,
-    STEP_IDS.dataset,
-    ...(simulate ? [STEP_IDS.simulate] : []),
+    STEP_IDS.tests,
     STEP_IDS.watch,
   ];
 }
 
-// The steps whose result Topics reads back (the eval's task, the dataset,
-// Simulate's finished run with its winning fix, the alert). Gateway keeps
-// its routing rules, so Cheaper model is a hand-off: it is not numbered or
-// counted in "N/M done".
+// The steps whose result Topics reads back (the eval's live task, the
+// dataset or the tests, the alert). Gateway keeps its routing rules, so
+// Cheaper model is a hand-off: it is not numbered or counted in "N/M done".
 export const TRACKED_STEPS = new Set([
   STEP_IDS.eval,
-  STEP_IDS.dataset,
-  STEP_IDS.simulate,
+  STEP_IDS.tests,
   STEP_IDS.watch,
 ]);
 
 /**
  * Each counted step's number, in the order shown: `{id: n}`. A hand-off
- * (Cheaper model, Check in Ask) has none, so the numbers run 1..M under
- * "N/M done".
+ * (Cheaper model) has none, so the numbers run 1..M under "N/M done".
  */
 export function stepNumbers(tracked) {
   return Object.fromEntries(tracked.map((id, i) => [id, i + 1]));
@@ -75,51 +111,41 @@ export function fixPlanTip({ route, steps }) {
     : "The plan below";
 }
 
-/** "fix 88%": what Simulate's finished run found, beside the goal. */
+/**
+ * "fix 88%": what Simulate's finished run found, beside the goal. None for a
+ * run on another topic's cases (`through` names it): the step says that one.
+ */
 export const fixLine = (simulation) =>
-  Number.isFinite(simulation?.with_fix)
+  Number.isFinite(simulation?.with_fix) && !simulation.through
     ? `fix ${formatPercent(simulation.with_fix)}`
     : null;
 
-/** The tooltip of "fix 88%": a test run, on the topic's failing cases. */
+/** The tooltip of "fix 88%": a test run, on so many of the topic's cases. */
 export function fixTip(simulation, many = "sessions") {
-  const cases = Number.isFinite(simulation?.cases)
-    ? `${formatCount(simulation.cases)} of this topic's failing ${many}`
-    : `this topic's failing ${many}`;
-  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${cases} pass with the fix, against ${formatPercent(simulation.was)} without it.`;
+  const { cases, tried, held } = simulation;
+  const of = Number.isFinite(cases)
+    ? `the ${counted(cases, CASES)} tried`
+    : "the cases tried";
+  const whose =
+    held < tried
+      ? `${formatCount(held)} of the ${formatCount(tried)} ${many} they are made from are this topic's.`
+      : `They are made from this topic's failing ${many}.`;
+  return `Test run in Simulate, not live: ${formatPercent(simulation.with_fix)} of ${of} pass with the fix, against ${formatPercent(simulation.was)} without it. ${whose} Click to open it.`;
 }
 
-const DATASET_PREFIX = /^Error creating the dataset observe\s*/i;
 /**
- * Why Build dataset was refused, in the server's words: the dataset route
- * refuses the whole build when a case's session is no longer stored. Never
- * blames permissions for it.
+ * What a run on another topic's cases was tried on, after its result: "20
+ * sessions of “Prompt generation”, 18 of them in this topic too"; "" for the
+ * topic's own.
  */
-export function datasetError(error, many = "sessions") {
-  const data = error?.response?.data ?? error ?? {};
-  const said = [data.message, data.result, data.detail, error?.message].find(
-    (text) => typeof text === "string" && text.trim(),
-  );
-  const reason = said ? said.replace(DATASET_PREFIX, "").trim() : "";
-  if (/could not be found/i.test(reason))
-    return `Some of these ${many} are no longer stored, so the dataset could not be built. Nothing was created.`;
-  if (reason && reason.length <= 200)
-    return `The dataset could not be built: ${reason.replace(/\.?$/, ".")}`;
-  return "The dataset could not be built. Nothing was created; try again.";
+export function fixThrough(simulation, units) {
+  if (!simulation?.through) return "";
+  const { through, tried, held } = simulation;
+  const both = held === tried ? "all of them" : `${formatCount(held)} of them`;
+  return `${counted(tried, units)} of “${through}”, ${both} in this topic too`;
 }
-
-// An environment takes cases as the Simulate hand-off reads it: built, or
-// with no status. One still building or stopped does not.
-const READY_ENVIRONMENT = new Set(["completed", "ready"]);
-export const takesCases = (env) =>
-  !env?.status || READY_ENVIRONMENT.has(env.status);
 
 // ---- The goal line ---------------------------------------------------------
-
-export const capital = (text) =>
-  text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
-const sentence = (text) =>
-  text ? capital(String(text).replace(/\.?$/, ".")) : "";
 
 /**
  * "61% → goal 90%" for a rate, "231 a day → goal 160 a day" on the
@@ -169,9 +195,9 @@ const STEP_COUNT = ["No", "One", "Two", "Three", "Four"];
 export const guardNote = (watchStep) =>
   Number.isFinite(watchStep)
     ? ` (step ${watchStep} watches it)`
-    : " (Watch after release watches it)";
+    : " (Track watches it)";
 
-export function planTip({ name, line, route, silent, steps = 4, watchStep }) {
+export function planTip({ name, line, route, silent, steps = 3, watchStep }) {
   const parts = [];
   if (route) {
     const saving = Math.round(route.saving * 100);
@@ -191,35 +217,109 @@ export function planTip({ name, line, route, silent, steps = 4, watchStep }) {
       "Silent failure: nothing reaches Error Feed, so the eval is the only way to catch it.";
     parts.push(text);
   }
-  // The steps the card shows (Simulate fix waits for an environment).
   parts.push(
     `${STEP_COUNT[steps] ?? steps} steps in any order. Each one shows what it creates before you confirm.`,
   );
   return parts.join(" ");
 }
 
+// ---- Which sessions went wrong ---------------------------------------------
+
+// The grouping whose topics are the ways the agent falls short.
+export const SHORT = "short";
+// The outcome buckets of a session that went wrong, worst first (the server
+// counts abandoned sessions as unresolved).
+export const FAILING_BUCKETS = ["unresolved", "escalated", "partial"];
+
+/**
+ * How a session of the topic went, the one rule every step shares (the
+ * server's `case_result`): "wrong", "right" or "unclear". Every session of a
+ * falls-short topic shows the shortfall, however it ended; anywhere else it
+ * is how the session ended.
+ */
+export function caseResult(lens, outcome) {
+  if (lens === SHORT || FAILING_BUCKETS.includes(outcome)) return "wrong";
+  return outcome === "resolved" ? "right" : "unclear";
+}
+
+/** `{wrong, right, unclear, total}` of the topic's sessions. */
+export function caseCounts(topic, lens) {
+  const total = Number(topic?.sessions) || 0;
+  if (lens === SHORT) return { wrong: total, right: 0, unclear: 0, total };
+  const outcomes = topic?.outcomes ?? {};
+  const right = Math.min(total, Number(outcomes.resolved) || 0);
+  const wrong = Math.min(
+    total - right,
+    FAILING_BUCKETS.reduce((sum, key) => sum + (Number(outcomes[key]) || 0), 0),
+  );
+  return { wrong, right, unclear: total - right - wrong, total };
+}
+
+/** What the page is narrowed to, in words: "Status is ERROR and Model …". */
+export const filterWords = (filters, describe) =>
+  (filters ?? [])
+    .map((item) => describe(item))
+    .filter(Boolean)
+    .join(" and ")
+    .slice(0, 300);
+
 // ---- Create eval -----------------------------------------------------------
+
+// What the eval asks, by grouping, and when it passes unless the topic has a
+// reported fix. A grouping a project added itself asks the general question.
+const ASKS = {
+  want: {
+    ask: (name) =>
+      `Did the agent get this right for “${name}”? Answer Yes if the {unit} is not about it.`,
+    passes: () => "The request is resolved.",
+  },
+  short: {
+    ask: (name) => `Did the agent avoid “${name}” in this {unit}?`,
+    passes: (name) => `The {unit} does not show “${name}”.`,
+  },
+  did: {
+    ask: (name) =>
+      `Did the agent do this right: “${name}”? Answer Yes if it did not do it.`,
+    passes: () =>
+      "The action fits the request, and the user is told what really happened.",
+  },
+  feel: {
+    ask: (name) =>
+      `Did the agent handle this well: a user who is “${name}”? Answer Yes if the user is not.`,
+    passes: () => "The user ends the {unit} with their problem solved.",
+  },
+};
+const inUnit = (text, unit) => text.replaceAll("{unit}", unit || "session");
 
 /**
  * The start of the eval's question, the same whatever "Passes when" says.
  * The eval answers every new session, so the question scopes itself: a
  * session about something else passes.
  */
-export const evalPrefix = (name) =>
-  `Did the agent get this right for “${name}”? Answer Yes if the session is not about it.`;
+export const evalPrefix = (name, lens = "want", unit = "session") =>
+  inUnit((ASKS[lens] ?? ASKS.want).ask(name), unit);
+// The eval's name where evals are listed (Error Feed, the trace list's
+// columns, Usage), in place of its whole question. Yes, its pass, reads right
+// beside it.
+const NAMES = {
+  want: (name) => `${name}: handled right`,
+  short: (name) => `Avoided: ${name}`,
+  did: (name) => `${name}: done right`,
+  feel: (name) => `${name}: handled well`,
+};
+export const evalName = (name, lens = "want") =>
+  (NAMES[lens] ?? NAMES.want)(String(name ?? "").slice(0, 70));
 const PASSES = " It passes when: ";
 
 /**
- * "Passes when", prefilled from the topic's reported fix. Without one, a
- * falls-short topic names its own failure (the topic is the problem the
- * agent fell short with); a request topic asks that it is resolved.
+ * "Passes when", prefilled from the topic's reported fix, else from what the
+ * grouping sorts by: a request is resolved, a shortfall is not shown.
  */
-export function defaultPassesWhen(topic, lens) {
+export function defaultPassesWhen(topic, lens, unit = "session") {
   const fix = String(topic?.root_cause?.fix ?? "").trim();
   if (fix) return fix;
   const name = String(topic?.name ?? "").trim();
-  if (lens === "short" && name) return `The session does not show “${name}”.`;
-  return "The request is resolved.";
+  return inUnit((ASKS[lens] ?? ASKS.want).passes(name), unit);
 }
 
 // The longest "Passes when" a link may seed, in characters.
@@ -235,8 +335,21 @@ export function seededPassesWhen(params) {
 }
 
 /** The yes/no question the eval asks of each session. */
-export const evalQuestion = (name, passesWhen) =>
-  `${evalPrefix(name)}${PASSES}${String(passesWhen ?? "").trim()}`;
+export const evalQuestion = (name, passesWhen, lens, unit) =>
+  `${evalPrefix(name, lens, unit)}${PASSES}${String(passesWhen ?? "").trim()}`;
+
+/**
+ * Which new sessions a live eval answers: "every new session", "20% of new
+ * sessions" once its sampling was lowered in Tasks, or "some new sessions"
+ * where a sampling rule picks them (`sampling_rate` null).
+ */
+export function answeredWords(made, units) {
+  const rate = made?.sampling_rate;
+  if (rate === null) return `some new ${units.many}`;
+  return Number.isFinite(rate) && rate < 100
+    ? `${rate}% of new ${units.many}`
+    : `every new ${units.one}`;
+}
 
 /** "Passes when" read back from a saved eval's question (or its task name). */
 export function passesWhenOf(text) {
@@ -258,63 +371,68 @@ export function projectPerDay(topic, window) {
   return perDay(topic.sessions / share, window);
 }
 
+const daysOf = (window) =>
+  (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
+
+/** Whether the page shows less than a day, which says nothing of a whole one. */
+export const underADay = (window) => daysOf(window) < 1;
+
 /** A count over the window, a day. */
 export function perDay(sessions, window) {
-  const days = (Date.parse(window?.end) - Date.parse(window?.start)) / DAY;
+  const days = daysOf(window);
   if (!Number.isFinite(days) || days <= 0 || !Number.isFinite(sessions))
     return null;
   return sessions / Math.max(1, days);
 }
 
-/** Fail and pass counts of the sessions Topics labelled from how they ended. */
-export function labelled(topic) {
-  const pass = Number(topic?.outcomes?.resolved) || 0;
-  const total = Number(topic?.sessions) || 0;
-  return { fail: Math.max(0, total - pass), pass, total };
-}
-
-// ---- Build dataset ---------------------------------------------------------
+// ---- Build tests: a dataset ------------------------------------------------
 
 // As many cases as the step copies: those that went wrong, then a few that
 // went right to compare them with (SPEC.md:86).
 export const FAILING_CAP = 200;
 export const PASSING_CAP = 50;
-// The outcome buckets a failing case is read from, worst first.
-export const FAILING_BUCKETS = ["unresolved", "escalated", "partial"];
 
-// Six columns from each case's root span: what was asked and answered, the
-// model, the trace to open it by, its cost and how long it took.
-export const DATASET_COLUMNS = [
-  { col_name: "input", data_type: "json", span_field: "input" },
-  { col_name: "output", data_type: "json", span_field: "output" },
-  { col_name: "model", data_type: "text", span_field: "model" },
-  { col_name: "trace_id", data_type: "text", span_field: "trace_id" },
-  { col_name: "cost", data_type: "float", span_field: "cost" },
-  { col_name: "latency_ms", data_type: "integer", span_field: "latency_ms" },
+const column = (col_name, data_type, span_field = col_name) => ({
+  col_name,
+  data_type,
+  span_field,
+});
+/**
+ * A row for each turn (a trace): what was asked and answered, how its
+ * session went, what its whole trace used, and the ids to open it by. A
+ * project that counts traces has no session to name.
+ */
+export const datasetColumns = (unit) => [
+  column("input", "json"),
+  column("output", "json"),
+  column("result", "text", "topic_result"),
+  column("outcome", "text", "topic_outcome"),
+  column("what_went_wrong", "text", "topic_failure"),
+  column("model", "text", "trace_model"),
+  column("cost", "float", "trace_cost"),
+  column("latency_ms", "integer"),
+  ...(unit === "sessions" ? [column("session_id", "text")] : []),
+  column("trace_id", "text"),
 ];
-const columnNames = DATASET_COLUMNS.map((column) => column.col_name);
-export const DATASET_COLUMN_LIST = columnNames.join(", ");
 
-/** The start of every dataset this step names for the topic. */
-export const datasetPrefix = (name) => `${name} · cases from `;
+/**
+ * "<topic> · cases from Dec 14": named for the day the window ends, and
+ * for a filter that was on.
+ */
+export const datasetName = (name, end, filtered = false) =>
+  `${name.slice(0, 140)} · cases from ${shortDay(end)}${filtered ? " · filtered" : ""}`;
 
-/** "<topic> · cases from Dec 14": named for the day the window ends. */
-export const datasetName = (name, end) =>
-  `${datasetPrefix(name)}${shortDay(end)}`.slice(0, 170);
-
-/** The cases a dataset would copy, from how the topic's sessions ended. */
-export function expectedCases(topic) {
-  const total = Number(topic?.sessions) || 0;
-  const right = Number(topic?.outcomes?.resolved) || 0;
-  return (
-    Math.min(FAILING_CAP, Math.max(0, total - right)) +
-    Math.min(PASSING_CAP, right)
-  );
+/** The cases a dataset would copy, from how the topic's sessions went. */
+export function expectedCases(topic, lens) {
+  const { wrong, right } = caseCounts(topic, lens);
+  return Math.min(FAILING_CAP, wrong) + Math.min(PASSING_CAP, right);
 }
 
 /**
  * The cases a dataset copies: up to 200 that went wrong (worst outcome
- * first) and 50 that went right, each a unit id once.
+ * first) and 50 that went right, each a unit id once; and `failing`, every
+ * one that went wrong as it was read, for tests, which go on where the last
+ * hand-over ended.
  */
 export function pickCases({ failing = [], passing = [] }) {
   const seen = new Set();
@@ -330,41 +448,361 @@ export function pickCases({ failing = [], passing = [] }) {
   };
   const wrong = take(failing, FAILING_CAP);
   const right = take(passing, PASSING_CAP);
-  return { wrong, right, ids: [...wrong, ...right] };
+  return {
+    wrong,
+    right,
+    ids: [...wrong, ...right],
+    failing: [...new Set(failing.filter(Boolean))],
+  };
 }
 
-// ---- Simulate fix ----------------------------------------------------------
+const DATASET_PREFIX = /^Error creating the dataset observe\s*/i;
+/**
+ * Why Build dataset was refused, in the server's words: the dataset route
+ * refuses the whole build when a case's session is no longer stored. Never
+ * blames permissions for it.
+ */
+export function datasetError(error, many = "sessions") {
+  const data = error?.response?.data ?? error ?? {};
+  const said = [data.message, data.result, data.detail, error?.message].find(
+    (text) => typeof text === "string" && text.trim(),
+  );
+  const reason = said ? said.replace(DATASET_PREFIX, "").trim() : "";
+  if (/could not be found/i.test(reason))
+    return `Some of these ${many} are no longer stored, so the dataset could not be built. Nothing was created.`;
+  if (/no rows match/i.test(reason))
+    return `No trace of these ${many} is stored, so there is nothing to copy. Nothing was created.`;
+  if (reason && reason.length <= 200)
+    return `The dataset could not be built: ${reason.replace(/\.?$/, ".")}`;
+  return "The dataset could not be built. Nothing was created; try again.";
+}
 
-// The cases a hand-off carries, as Simulate's Add scenarios takes them.
-export const SIMULATE_CAP = 50;
+// ---- Build tests: an environment -------------------------------------------
+
+// The cases one hand-over carries, as Simulate's Add scenarios takes them.
+export const TESTS_CAP = 50;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+const lowered = (ids) => new Set((ids ?? []).map((id) => id.toLowerCase()));
 
 /**
- * Every Simulate fix button's tooltip, with the step's own run count:
- * "Replays up to 50 sessions in Simulate".
+ * The next of the topic's failing cases for an environment, at most 50, after
+ * those it was sent already (`one`, the environment's entry of the loop
+ * read) and those that were sent there from elsewhere (`others`, its entry of
+ * `shared`), which it takes no second time, archived tests among them: `{ids,
+ * sent, there, archived, again}`. `sent` is how many of `failing` the topic
+ * sent, `there` how many others did, and `archived` how many more of theirs
+ * were archived. Once every one is there, those that were left out (a draft
+ * rejected, a test removed) can go again, and `again` says so.
  */
-export const simulateTip = (units) =>
-  `Replays up to ${formatCount(SIMULATE_CAP)} ${units?.many || "sessions"} in Simulate`;
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const FAILED = new Set([
-  "escalated",
-  "unresolved",
-  "abandoned",
-  "partially_resolved",
-  "partial",
-]);
-
-/** The failing cases' unit ids, each once, at most 50. */
-export function failingIds(rows) {
-  const ids = new Set();
-  for (const row of rows ?? []) {
-    if (!FAILED.has(row.outcome) || !UUID.test(row.unit_id)) continue;
-    ids.add(row.unit_id);
-    if (ids.size === SIMULATE_CAP) break;
-  }
-  return [...ids];
+export function nextTests(failing, one = null, others = null) {
+  const held = lowered(one?.held_ids);
+  const left = lowered(one?.left_ids);
+  const shared = lowered(others?.session_ids);
+  const shelved = lowered(others?.archived_ids);
+  const all = (failing ?? []).filter((id) => UUID.test(id));
+  const archived = all.filter((id) => shelved.has(id.toLowerCase())).length;
+  const ids = all.filter(
+    (id) => !shared.has(id.toLowerCase()) && !shelved.has(id.toLowerCase()),
+  );
+  const wasSent = (id) =>
+    held.has(id.toLowerCase()) || left.has(id.toLowerCase());
+  const fresh = ids.filter((id) => !wasSent(id));
+  const again = ids.filter((id) => left.has(id.toLowerCase()));
+  return {
+    ids: (fresh.length ? fresh : again).slice(0, TESTS_CAP),
+    sent: ids.length - fresh.length,
+    there: all.length - ids.length - archived,
+    archived,
+    again: !fresh.length && again.length > 0,
+  };
 }
 
-// ---- Watch after release ---------------------------------------------------
+/**
+ * The most of the topic's sessions one environment has that were sent from
+ * elsewhere (another topic, a report, Observe): `{sessions, archived, tests}`,
+ * `archived` those whose test was archived since, and `tests` those that are
+ * tests, where they are enough to stand for the topic's own (`covers`, as the
+ * server says it): one test of a hundred is none.
+ */
+export function sharedMost(shared) {
+  const most = (read) => Math.max(0, ...(shared ?? []).map(read));
+  return {
+    sessions: most((one) => one.session_ids.length),
+    archived: most((one) => one.archived_ids?.length ?? 0),
+    tests: most((one) => (one.covers ? one.tests : 0)),
+  };
+}
+
+/**
+ * Every Simulate fix button's tooltip: what it does with an environment
+ * there, with the step's own count.
+ */
+export const simulateTip = (units) =>
+  `Adds up to ${formatCount(TESTS_CAP)} ${units?.many || "sessions"} as tests in your environment, to run your agent against`;
+
+const READY = new Set(["completed", "ready"]);
+const WAITS = new Set(["needs_input", "needs_review", "awaiting_approval"]);
+const STOPPED = new Set(["failed", "source_failed"]);
+// Environments whose world came from elsewhere take no sessions of an agent
+// of ours: a ready world with an agent put in it, or a design.
+const CLOSED_KINDS = new Set(["adaptation_run", "design"]);
+
+const isReady = (env) => !env?.status || READY.has(env.status);
+const isOwn = (env) => !CLOSED_KINDS.has(env?.sourceKind);
+
+/**
+ * Whether an environment can take a topic's cases as tests now. One that is
+ * built keeps versions, or nothing can be drafted into it; one still being
+ * built has none yet.
+ */
+export const takesCases = (env) =>
+  isReady(env) && isOwn(env) && env?.versioned !== false;
+
+// The agents whose code Simulate has, and so an Epoch can change.
+const CODE_SOURCES = new Set(["github", "archive"]);
+
+/**
+ * "An Epoch can't change this agent …" of an environment whose agent is
+ * reached by address, or "": its tests run, a fix is made by hand.
+ */
+export const byHandWords = (env) =>
+  env?.sourceKind && !CODE_SOURCES.has(env.sourceKind)
+    ? " This agent is connected by its address: tests run against it, but an Epoch can't change it, so a fix is made by hand."
+    : "";
+
+/** Whether an environment is still being made, so it is read again. */
+export const isBuilding = (env) =>
+  !isReady(env) && !WAITS.has(env.status) && !STOPPED.has(env.status);
+
+/**
+ * What the Environment choice can do for the project, one of:
+ *
+ * - `ready` {environments}: these take the cases;
+ * - `building` / `waiting` / `stopped` {environment}: the agent's newest is
+ *   being made, waits for a person, or its build stopped;
+ * - `closed` {environment}: it is ready, but keeps no versions, so nothing
+ *   can be drafted into it;
+ * - `build` {agent}: the project's agent has no environment that could;
+ * - `link`: no agent of this workspace is said to have these sessions;
+ * - `unavailable` {reason}: this installation runs no environments.
+ */
+export function environmentSituation({
+  environments = [],
+  linkedAgent = null,
+  runner = null,
+}) {
+  if (runner?.hostedRunnerReady === false)
+    return {
+      kind: "unavailable",
+      reason:
+        runner.hostedRunnerBlockers?.[0]?.message ||
+        "This installation can't run environments yet.",
+    };
+  const own = environments.filter(isOwn);
+  const ready = own.filter(takesCases);
+  if (ready.length) return { kind: "ready", environments: ready };
+  const waiting = own.find((env) => WAITS.has(env.status));
+  if (waiting) return { kind: "waiting", environment: waiting };
+  const building = own.find(isBuilding);
+  if (building) return { kind: "building", environment: building };
+  const agent =
+    linkedAgent ?? environments.find((env) => env.agent)?.agent ?? null;
+  const stopped = own.find((env) => STOPPED.has(env.status));
+  if (stopped) return { kind: "stopped", environment: stopped, agent };
+  const closed = own.find(isReady);
+  if (closed) return { kind: "closed", environment: closed };
+  return agent ? { kind: "build", agent } : { kind: "link" };
+}
+
+const TEST = Object.freeze({ one: "test", many: "tests" });
+const DRAFT = Object.freeze({ one: "draft", many: "drafts" });
+
+/**
+ * What the topic's sessions became, over every environment they were sent
+ * to: `{sent, waiting, drafting, to_review, to_save, added, archived,
+ * inside}`. All but `sent` count tests and drafts, not the sessions behind
+ * them. `inside` is what an environment holds of them now: a hand-over whose
+ * drafts were all removed, or whose tests were all archived, holds none.
+ */
+export function testTotals(tests) {
+  const keys = [
+    "sent",
+    "waiting",
+    "drafting",
+    "to_review",
+    "to_save",
+    "added",
+    "archived",
+  ];
+  const totals = Object.fromEntries(
+    keys.map((key) => [
+      key,
+      (tests ?? []).reduce((sum, one) => sum + (Number(one?.[key]) || 0), 0),
+    ]),
+  );
+  const inside =
+    totals.waiting +
+    totals.drafting +
+    totals.to_review +
+    totals.to_save +
+    totals.added;
+  return { ...totals, inside };
+}
+
+/**
+ * "28 tests · 12 drafts to review, from 50 sessions": what became of them.
+ * Sessions of one conversation share a test, so the sessions are said where
+ * they are more.
+ */
+export function testsLine(one, units) {
+  const { waiting, drafting, to_review: review, to_save: unsaved, added } = one;
+  const parts = [
+    added > 0 && counted(added, TEST),
+    unsaved > 0 && `${counted(unsaved, TEST)} to save`,
+    review > 0 && `${counted(review, DRAFT)} to review`,
+    drafting > 0 && `${formatCount(drafting)} being drafted`,
+    waiting > 0 && `${formatCount(waiting)} not drafted yet`,
+    one.archived > 0 && `${formatCount(one.archived)} archived`,
+  ].filter(Boolean);
+  if (!parts.length) return "None kept";
+  const held = one.held_ids?.length ?? 0;
+  const { inside, archived } = testTotals([one]);
+  const from = held > inside + archived ? `, from ${counted(held, units)}` : "";
+  return `${parts.join(" · ")}${from}`;
+}
+
+/**
+ * What a person does next with the tests of an environment (`one`), and why:
+ * `{todo, says}`, `todo` being "review", "save", "wait", "draft" or "run".
+ * What waits for the person comes first.
+ */
+export function testsTodo(one) {
+  const totals = testTotals([one]);
+  if (totals.to_review > 0)
+    return {
+      todo: "review",
+      says: "A draft becomes a test once you add it. Nothing is run before that.",
+    };
+  if (totals.to_save > 0)
+    return {
+      todo: "save",
+      says: "Added, but not saved: a run leaves them out until you save them in the environment. It validates them first, then you save.",
+    };
+  if (totals.drafting > 0)
+    return {
+      todo: "wait",
+      says: "Drafts are being written; you can leave. They wait here for your review.",
+    };
+  if (totals.waiting > 0)
+    return {
+      todo: "draft",
+      says: "They are in the environment, but nothing is written yet. Drafting starts when you ask for it, and uses credits.",
+    };
+  return {
+    todo: "run",
+    says: "They run against your agent there, so a change can be tried before it is released.",
+  };
+}
+
+// An Epoch on the topic's tests, as the step says it. One that won is said
+// with its result (`fixLine`).
+export const EPOCH_WORDS = Object.freeze({
+  running: "Running",
+  no_fix: "No fix found",
+  ended: "Ended without a result",
+});
+
+/**
+ * What an environment is asked to test, prefilled from the topic: its name
+ * and its reported fix, never a word of a conversation, for it is an
+ * instruction to whoever builds the environment.
+ */
+export function defaultTestFocus(topic, lens) {
+  const name = String(topic?.name ?? "").trim();
+  const fix = String(topic?.root_cause?.fix ?? "").trim();
+  const what =
+    lens === SHORT
+      ? `Where the agent falls short: “${name}”.`
+      : `Requests about “${name}”, above all those it leaves unresolved.`;
+  return [what, fix && sentence(`What should happen: ${fix}`)]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// A project's environment, on its way, stuck, or ready for the topic's first
+// sessions: what the tile says of it.
+const ENVIRONMENT_NEWS = Object.freeze({
+  ready: "environment ready",
+  building: "environment being built",
+  waiting: "environment waits for you",
+  stopped: "environment build stopped",
+});
+
+/** Whether there is news of the project's environment (`ENVIRONMENT_NEWS`). */
+export const environmentNews = (situation) =>
+  ENVIRONMENT_NEWS[situation?.kind] ?? null;
+
+/**
+ * What a dataset without a row says of itself, or null for one that has some:
+ * "filling" while its first are on their way, else "empty", for none came in
+ * or all were removed since.
+ */
+export const hollow = (dataset) =>
+  dataset?.rows !== 0 ? null : dataset.filling ? "filling" : "empty";
+const HOLLOW_NEWS = Object.freeze({
+  filling: "dataset being filled",
+  empty: "dataset is empty",
+});
+
+/**
+ * The Build tests tile: `{done, text}`. Done once a dataset has rows or a
+ * session is a test in an environment that a run takes; what waits there is
+ * said beside it, or alone when nothing is done yet. Tests sent from elsewhere
+ * (`shared`) count as its own do where they stand for them, whatever days the
+ * page shows, and the tile says that they were there already; too few of them
+ * are said, and leave the step to do. Archived tests are said too, and count
+ * for none. Null text: nothing was started.
+ */
+export function testsState({ dataset, tests, shared, situation }) {
+  const totals = testTotals(tests);
+  const there = sharedMost(shared);
+  const others = totals.added > 0 ? 0 : there.tests;
+  const made = [
+    dataset && !hollow(dataset) && "dataset",
+    totals.added + others > 0 && "environment",
+  ].filter(Boolean);
+  const pending =
+    totals.to_review > 0
+      ? `${counted(totals.to_review, DRAFT)} to review`
+      : totals.to_save > 0
+        ? `${counted(totals.to_save, TEST)} to save`
+        : totals.drafting > 0
+          ? `${formatCount(totals.drafting)} being drafted`
+          : totals.waiting > 0
+            ? `${formatCount(totals.waiting)} not drafted yet`
+            : others > 0
+              ? `${counted(others, TEST)} there already`
+              : HOLLOW_NEWS[hollow(dataset)] ??
+                (totals.archived > 0
+                  ? `${counted(totals.archived, TEST)} archived`
+                  : totals.added + there.sessions > 0
+                    ? null
+                    : environmentNews(situation));
+  if (made.length)
+    return {
+      done: true,
+      text: [capital(made.join(" and ")), pending].filter(Boolean).join(" · "),
+    };
+  const said =
+    pending ??
+    (there.sessions > 0
+      ? `${formatCount(there.sessions)} already in an environment`
+      : null);
+  return { done: false, text: capital(said) };
+}
+
+// ---- Track -----------------------------------------------------------------
 
 /**
  * The alert a resolution step saves: "back above" while the topic is under
@@ -389,25 +827,229 @@ export function watchStart({ now, goal, behind }) {
   return goal ?? 0.9;
 }
 
+/**
+ * The share a new alert on errors starts at: 5%, or, where as many have one
+ * already, the next 5 points at least 3 over today, for it tells of a rise.
+ */
+export function errorStart(now) {
+  const today = Number.isFinite(now) ? 100 * now : 0;
+  return Math.min(95, Math.max(5, 5 * Math.ceil((today + 3) / 5))) / 100;
+}
+
 // The alert a count goal saves: back under N units a day.
 export const COUNT_KIND = "volume_below";
+// The alerts that set a measure against a line; any other watches something
+// else than a rate.
+export const LEVEL_KINDS = new Set(["measure_below", "measure_above"]);
+
+/** Units a day, as an average gives them: "4.3", "12", "1,268". */
+export const dailyCount = (value) =>
+  value >= 10
+    ? formatCount(Math.round(value))
+    : String(Number(value.toFixed(1)));
+
+/**
+ * What a falls-short topic counts, `{now, goal}` units a day: the server's
+ * goal, or, for a topic too small for one, a fifth fewer than now.
+ */
+export function shortCount(countGoal, topic, window) {
+  if (Number.isFinite(countGoal?.goal)) return countGoal;
+  const now = perDay(Number(topic?.sessions), window) ?? 0;
+  return { now, goal: Math.max(1, Math.floor(now * 0.8)) };
+}
+
+// What this step's alerts watch, by the measure they are saved with; an alert
+// on any other (made in Alerts, or on an eval) is somebody else's.
+const WATCHES = Object.freeze({
+  resolution_rate: "resolution",
+  error_share: "errors",
+});
+
+/**
+ * What an alert watches, "count", "resolution" or "errors", or null for one
+ * this step does not make.
+ */
+export function watches(alert) {
+  if (alert?.kind === COUNT_KIND) return "count";
+  return LEVEL_KINDS.has(alert?.kind) ? WATCHES[alert.measure] ?? null : null;
+}
+
+/**
+ * The topic's alert the step shows and changes, of all on the topic: the one
+ * on what the page measures (`shows`, as `watches` says it), else another of
+ * its own that is on. What the page measures can change under an alert (a
+ * project read in basic mode shows errors), and it goes on watching. Of two,
+ * the one that has somebody to tell (`reaches`) keeps the topic tracked.
+ */
+export function ourAlert(alerts, shows) {
+  const own = (alerts ?? []).filter((alert) => watches(alert));
+  const fits = own.filter((alert) => watches(alert) === shows);
+  const on = (list) => {
+    const live = list.filter((alert) => alert.status === "on");
+    return live.find(reaches) ?? live[0];
+  };
+  return on(fits) ?? on(own) ?? fits[0] ?? null;
+}
+
+/**
+ * An alert of the topic's that is muted, beside the one the step shows
+ * (`shown`, or null), or null: a second one is not made unawares.
+ */
+export const mutedAlert = (alerts, shown) =>
+  (alerts ?? []).find(
+    (alert) =>
+      watches(alert) && alert.id !== shown?.id && alert.status === "muted",
+  ) ?? null;
+
+/**
+ * Whether an alert has somebody to tell: the last address on it may have taken
+ * itself off in one of its mails. The page's own alert does not say (no
+ * `send_to`), which counts as yes.
+ */
+export const reaches = ({ send_to: to } = {}) =>
+  !to || Boolean(to.slack || to.other || to.emails?.length);
+
+/** The topic's alerts that are on, of any kind, beside the one shown. */
+export const othersOn = (alerts, shown) =>
+  (alerts ?? []).filter(
+    (alert) => alert.id !== shown?.id && alert.status === "on",
+  );
+
+/**
+ * How often an alert of this kind tells: a drop is told again while it lasts,
+ * once the `days` it was judged on have passed, the others each time the line
+ * is crossed.
+ */
+export function tellsWhen(kind, days) {
+  if (kind !== "measure_below")
+    return "It sits in Alerts and tells you each time this happens.";
+  const every = days > 1 ? `every ${days} days` : "every day";
+  return `It sits in Alerts and tells you when it drops, then ${every} while it stays below.`;
+}
+
+// The hourly check judges on up to 14 days that hold this many units
+// (tracer.services.topics.alerts).
+export const JUDGED_UNITS = 30;
+const JUDGED_DAYS = 14;
+
+/** "the last 24 hours", "the last 3 days". */
+export const daysWords = (days) =>
+  days > 1 ? `the last ${days} days` : "the last 24 hours";
+
+/**
+ * Why an alert stays quiet for now: too few to judge, no full week yet to
+ * compare a count with, or a `line` (in percent) that no rate of so few can
+ * be told from (`above` or below it). `level` is what the check found,
+ * `counts` whether it counts units a day.
+ */
+export function tooFewWords(
+  units,
+  { counts = false, level = null, line = null, above = true } = {},
+) {
+  const many = units?.many || "sessions";
+  if (line !== null)
+    return `${counted(level.units, units)} over ${daysWords(level.days)} are too few to tell a rate ${above ? "above" : "below"} ${line}% from chance. Pick a ${above ? "lower" : "higher"} line, or the alert stays quiet until there are more.`;
+  if (counts && level?.judged_from)
+    return `A count is judged against a full week of all ${many} before it, and there is none yet. The alert stays quiet until ${shortDay(level.judged_from)}.`;
+  if (counts)
+    return `A line this low is ${JUDGED_UNITS} ${many} in ${JUDGED_DAYS} days or fewer: one quiet day would cross it. The alert stays quiet; from about ${Math.ceil(JUDGED_UNITS / JUDGED_DAYS)} a day it tells you.`;
+  const has = Number.isFinite(level?.units)
+    ? `This topic has ${formatCount(level.units)}`
+    : "This topic has fewer";
+  return `A rate needs ${JUDGED_UNITS} ${many} within ${JUDGED_DAYS} days to be judged. ${has}, so the alert stays quiet until there are more.`;
+}
+
+// The server says that all sessions moved from a tenth on (growth.ALL_MOVED).
+const QUIET = 0.9;
+
+/**
+ * What a count's line of `value` a day is taken for now, or null where it is
+ * taken as it is: on days quiet for every topic the check lowers it as much.
+ * `level` is what the check found for it.
+ */
+export function quietLine(level, value) {
+  if (!level?.judged || !Number.isFinite(level.line)) return null;
+  return level.line <= QUIET * value ? level.line : null;
+}
+
+/**
+ * From which rate on, `{percent, within}` in whole percent, a rate is past a
+ * line of `value` percent, `above` it or below: chance moves the rate of so few
+ * sessions by less than the check's `margin_over` or `margin_under`. `within`
+ * is false where no rate is that far from it. Null where the check gives none.
+ */
+export function pastLine(level, value, above) {
+  const far = above ? level?.margin_over : level?.margin_under;
+  if (!level?.judged || !Number.isFinite(far)) return null;
+  const margin = 100 * far;
+  const percent = above
+    ? Math.floor(value + margin) + 1
+    : Math.ceil(value - margin) - 1;
+  return { percent, within: percent >= 0 && percent <= 100 };
+}
+
+/**
+ * Whether a rate of `now` (a share) is clearly over a line of `value` percent
+ * already, so an alert on its rise waits until it was under it once.
+ */
+export const isOver = (level, value, now) =>
+  Boolean(level?.judged) &&
+  Number.isFinite(level.margin_over) &&
+  now > value / 100 + level.margin_over;
+
+/**
+ * Why an alert that is on tells nothing for now, `{state, words}`, or null
+ * while it is judged: `alert` is its row, `units` the project's word for
+ * what it counts.
+ */
+export function quietAlert(alert, units) {
+  const level = alert?.level;
+  if (!level || alert.status !== "on") return null;
+  const counts = alert.kind === COUNT_KIND;
+  const above = alert.kind === "measure_above";
+  const line = Math.round(100 * alert.threshold);
+  const past = counts ? null : pastLine(level, line, above);
+  const outOfReach = past !== null && !past.within;
+  if (level.judged && !outOfReach) return null;
+  return {
+    state: level.judged_from ? "too early to judge" : "too few to judge yet",
+    words: tooFewWords(units, {
+      counts,
+      level,
+      line: outOfReach ? line : null,
+      above,
+    }),
+  };
+}
+
+/** Why a line can't be saved, in words, or null for one that can. */
+export function lineProblem(text, counts) {
+  const value = Number(text);
+  const typed = String(text ?? "").trim() !== "" && Number.isFinite(value);
+  if (counts) return typed && value >= 1 ? null : "At least 1 a day.";
+  return typed && value >= 1 && value <= 99 ? null : "From 1 to 99.";
+}
+
+const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/;
+/** The addresses of a field that takes several, separated by commas. */
+export const emailsOf = (text) =>
+  String(text ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter(Boolean);
+export const isEmail = (text) => EMAIL.test(text);
 
 /**
  * "Refund status is back above 90%" (or, on a count goal, "Said it was done
  * but the tool failed is back under 640 sessions a day"): what the alert
  * tells you.
  */
-export function watchCondition({
-  name,
-  basic,
-  kind,
-  threshold,
-  many = "sessions",
-}) {
+export function watchCondition({ name, basic, kind, threshold, units }) {
   if (kind === COUNT_KIND)
-    return `${name} is back under ${formatCount(Number(threshold))} ${many} a day`;
+    return `${name} is back under ${counted(Number(threshold), units)} a day`;
   const value = `${Number(threshold)}%`;
-  if (basic) return `${name} has errors in more than ${value} of sessions`;
+  if (basic)
+    return `${name} has errors in more than ${value} of ${units?.many || "sessions"}`;
   return kind === "measure_above"
     ? `${name} is back above ${value}`
     : `${name} drops below ${value}`;

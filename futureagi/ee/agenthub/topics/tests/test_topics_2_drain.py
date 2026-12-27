@@ -556,6 +556,64 @@ def test_three_failed_calls_in_a_row_read_the_rest_in_basic_mode(
         "paused": False,
     }
     assert {_fact(project, f"s{i}").reading_mode for i in range(1, 6)} == {"basic"}
+    config.refresh_from_db()
+    assert config.reading_mode == "basic"
+
+
+@pytest.mark.django_db
+def test_a_model_that_fails_for_a_moment_leaves_the_project_as_it_reads(
+    project, config, world
+):
+    """Its pages show outcomes while most of its readings have one: three basic
+    readings turn nothing. Once most are basic, it reads in basic mode."""
+    drain.drain_units(
+        str(project.id), [f"m{i}" for i in range(1, 8)], reason="backfill"
+    )
+    world.fail = {f"s{i}" for i in range(1, 20)}
+
+    drain.drain_units(str(project.id), ["s1", "s2", "s3"], reason="backfill")
+    config.refresh_from_db()
+    assert {_fact(project, f"s{i}").reading_mode for i in (1, 2, 3)} == {"basic"}
+    assert config.reading_mode == "model"
+
+    drain.drain_units(
+        str(project.id), [f"s{i}" for i in range(4, 9)], reason="backfill"
+    )
+    config.refresh_from_db()
+    assert config.reading_mode == "basic"
+
+
+@pytest.mark.django_db
+def test_a_few_basic_readings_after_a_quiet_week_leave_it_as_it_reads(
+    project, config, world
+):
+    """A week that holds a few units doesn't say how the project reads: the
+    month does, or its newest 30 units, however old they are."""
+    drain.drain_units(
+        str(project.id), [f"m{i}" for i in range(1, 41)], reason="backfill"
+    )
+    by_model = TopicSessionFact.objects.filter(project=project, unit_id__startswith="m")
+    by_model.update(started_at=world.now - timedelta(days=9))
+    world.fail = {f"s{i}" for i in range(1, 20)}
+
+    drain.drain_units(
+        str(project.id), [f"s{i}" for i in range(1, 9)], reason="backfill"
+    )
+    config.refresh_from_db()
+    assert _fact(project, "s8").reading_mode == "basic"
+    assert config.reading_mode == "model"
+
+    # Half of the newest 30 are no more than a few of the month's 55.
+    drain.drain_units(
+        str(project.id), [f"s{i}" for i in range(9, 16)], reason="backfill"
+    )
+    config.refresh_from_db()
+    assert config.reading_mode == "model"
+
+    by_model.update(started_at=world.now - timedelta(days=40))
+    drain.drain_units(str(project.id), ["s16", "s17", "s18"], reason="backfill")
+    config.refresh_from_db()
+    assert config.reading_mode == "basic"
 
 
 @pytest.mark.django_db

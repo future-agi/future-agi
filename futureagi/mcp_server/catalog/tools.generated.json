@@ -6462,6 +6462,11 @@
           "eval_task_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "from_now": {
+            "type": "boolean",
+            "default": false,
+            "description": "For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too."
           }
         },
         "additionalProperties": false,
@@ -6481,7 +6486,8 @@
         "parameters": {
           "path": [],
           "query": [
-            "eval_task_id"
+            "eval_task_id",
+            "from_now"
           ],
           "body": []
         }
@@ -20724,6 +20730,9 @@
           "selection": {
             "$ref": "#/definitions/EvidenceSelection"
           },
+          "topic": {
+            "$ref": "#/definitions/TopicSource"
+          },
           "dataset_id": {
             "title": "Dataset id",
             "description": "Dataset imports: the dataset.",
@@ -21089,6 +21098,37 @@
                 "minLength": 1
               }
             }
+          },
+          "TopicSource": {
+            "description": "Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.",
+            "required": [
+              "topic_id"
+            ],
+            "type": "object",
+            "properties": {
+              "topic_id": {
+                "title": "Topic id",
+                "description": "The topic, of the same project.",
+                "type": "string",
+                "format": "uuid"
+              },
+              "filters": {
+                "title": "Filters",
+                "description": "What the topic page was narrowed to, in words; blank for the whole topic.",
+                "type": "string",
+                "default": "",
+                "maxLength": 300
+              },
+              "source_ids": {
+                "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
+              }
+            }
           }
         }
       },
@@ -21111,6 +21151,7 @@
             "project_id",
             "ids",
             "selection",
+            "topic",
             "dataset_id",
             "selected_all_rows",
             "columns",

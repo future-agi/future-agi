@@ -30,7 +30,6 @@ import {
   scopeParams,
   shownChange,
   shownChips,
-  simulateTip,
   smoothPath,
   splitOrder,
   splitTone,
@@ -803,15 +802,6 @@ describe("attention side cards", () => {
     expect(wholeDays(null)).toEqual([]);
   });
 
-  it("says Simulate fix replays as many cases as its step does", () => {
-    expect(simulateTip({ one: "run", many: "runs" })).toBe(
-      "Replays up to 50 of this topic's failing runs in Simulate",
-    );
-    expect(simulateTip(null)).toBe(
-      "Replays up to 50 of this topic's failing sessions in Simulate",
-    );
-  });
-
   it("reads a new topic's last day and its days since it appeared", () => {
     const sparkline = [
       { date: "2026-11-24", value: 0 },
@@ -1258,6 +1248,11 @@ describe("withSimulations", () => {
       { id: "a" },
       { id: "b", simulation: tried },
     ]);
+  });
+
+  it("puts none there that was found on another topic's cases", () => {
+    const through = { ...tried, through: "Prompt generation" };
+    expect(withSimulations(ranked, [through])).toEqual(ranked);
   });
 
   it("keeps the cards as they are with no result, or while they load", () => {

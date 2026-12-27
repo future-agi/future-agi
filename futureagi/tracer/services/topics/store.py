@@ -30,6 +30,7 @@ from django.utils import timezone
 from tracer.models.topics import (
     OUTCOME_BUCKET,
     FactOutcome,
+    ReadingMode,
     Topic,
     TopicAssignment,
     TopicCentroid,
@@ -60,6 +61,11 @@ SESSIONS = "sessions"
 # A merge chain is followed this far at most.
 MERGE_HOPS = 10
 COVERAGE_DAYS = 7
+# The days whose readings say how a project reads (``mostly_read_by_model``):
+# what its pages open on, or after a quiet week the month before, and as many
+# readings as it takes to say it.
+MODE_DAYS = (7, 30)
+MODE_UNITS = 30
 COVERAGE_TTL_S = 600
 COVERAGE_KEPT_S = 3600
 OPEN_STATUSES = (TopicStatus.ACTIVE, TopicStatus.CANDIDATE)
@@ -797,6 +803,31 @@ def facts(
     if unit_ids is not None and _narrows(unit_ids, window):
         qs = of_units(qs, unit_ids)
     return qs
+
+
+def mostly_read_by_model(project) -> bool:
+    """Whether most of what the project's pages show was read with the model:
+    of the readings of the first of MODE_DAYS that holds MODE_UNITS of them, or
+    of its newest MODE_UNITS where none does. How the project reads
+    (``TopicConfig.reading_mode``) follows it: the pages of a project read in
+    basic mode show errors in place of outcomes, so a few units a failing model
+    left to basic mode must not turn them all, after a quiet week either."""
+    now = timezone.now()
+    for days in MODE_DAYS:
+        counted = (
+            facts(project)
+            .filter(started_at__gte=now - timedelta(days=days))
+            .order_by()
+            .aggregate(
+                every=Count("id"),
+                basic=Count("id", filter=Q(reading_mode=ReadingMode.BASIC)),
+            )
+        )
+        if counted["every"] >= MODE_UNITS:
+            return bool(2 * counted["basic"] < counted["every"])
+    newest = facts(project).order_by("-started_at")
+    modes = list(newest.values_list("reading_mode", flat=True)[:MODE_UNITS])
+    return 2 * modes.count(ReadingMode.BASIC) < len(modes)
 
 
 def read_since(project, unit_ids, since: datetime) -> set[str]:
