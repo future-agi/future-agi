@@ -1975,9 +1975,9 @@ deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
 ./bin/update apply        # or ./bin/install, as for any upgrade
 ```
 
-The script stops the `app` container, and the app stays stopped until the
-migration is done (or until you go back, below); Postgres and ClickHouse keep
-running. It runs the MinIO that wrote your files with the keys it was created
+The script stops the `app` container. After the migration the app stays stopped
+until you start the new release with the last command above; Postgres and
+ClickHouse keep running. It runs the MinIO that wrote your files with the keys it was created
 with, and lists every object, then runs this release's VersityGW next to it,
 copies every object with its content type and metadata, reads each copy back
 to check its size and sha256, lists the old store again to check that nothing
@@ -2003,20 +2003,22 @@ the app container. If you started the old release with other keys (a Compose
 override file, say), put them in `.env` as `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD` for the migration.
 
-If a run stops before the rename (an error, a full disk, a reboot, Ctrl-C),
-keep the app stopped and run the same command again: it checks every object
-of the old store again, copies what is new or changed, drops what was deleted,
-and continues. A full disk stops the copy with a message, never with a swap:
-make room on the volume, then run the command again. To give up instead,
-start the release you came from again (`docker compose start app`):
-`/data/objects` is as MinIO left it, and a later run starts by checking every
-object again. Run after the migration, the script reports that the migration
+If a run stops before the rename (an error, a full disk, Ctrl-C), the script
+starts the app container again if it had stopped it, so the release you came
+from goes on. After a reboot, or after Ctrl-C while the app was still stopping,
+look a minute later with `docker compose ps`: if `app` is not running, start it
+with `docker compose start app`.
+`/data/objects` is as MinIO left it. To finish the migration, run the same
+command again: it checks every object of the old store again, copies what is new
+or changed, drops what was deleted, and continues. A full disk stops the copy
+with a message, never with a swap: make room on the volume, then run the command
+again. Run after the migration, the script reports that the migration
 is done and changes nothing.
 
 When it refuses (exit code 3), `/data/objects` is as MinIO left it and nothing
 is swapped in. Depending on how far the run got, the message says what did
-change: the app container is stopped (`docker compose start app` starts the
-release you came from again), and once the copy has started, `/data` belongs
+change: the app container was stopped (if it is not running again,
+`docker compose start app` starts the release you came from), and once the copy has started, `/data` belongs
 to the group of the new store's user (18061) with mode 0710, which the release
 you came from sets back to 0700 when it starts. The copy in `/data/objects-v2`
 and the records in `/data/objects-migration` stay for the next run.
