@@ -115,9 +115,10 @@ test('OBS-E2E-082: annotation scores answer for every score at once and each num
     await page.goto(scoresPage, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('No scores in this project yet')).toBeVisible();
     await expect(page.getByText(/A score is what a person, an end user or your own code says/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Annotate the newest trace' })).toBeVisible();
-    // No label belongs to this project yet, and the example names a trace of it.
-    await expect(page.getByRole('link', { name: 'Make a label first' })).toBeVisible();
+    // No label belongs to this project yet: one is made first, and nothing else
+    // is offered. The example names a trace of the project.
+    await expect(page.getByRole('link', { name: 'Make a label' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Annotate the newest trace' })).toHaveCount(0);
     await expect(page.getByText(/\/model-hub\/scores\//)).toBeVisible();
     await expect(page.getByText(new RegExp(`"source_id": "(${traces.join('|')})"`))).toBeVisible();
   });

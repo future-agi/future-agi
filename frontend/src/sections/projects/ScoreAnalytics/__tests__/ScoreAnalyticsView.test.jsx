@@ -438,7 +438,9 @@ describe("Annotation scores", () => {
     ["there is no trace", () => Promise.resolve(null)],
     ["the traces cannot be read", () => Promise.reject(new Error("away"))],
   ])("leads to the traces where %s", async (_, answer) => {
-    hook.list = ok(overview([], { n: 0, given_by: [] }));
+    hook.list = ok(
+      overview([], { n: 0, given_by: [], unscored: [label("t")] }),
+    );
     hook.newest = answer;
     renderView();
     fireEvent.click(
@@ -452,13 +454,26 @@ describe("Annotation scores", () => {
 
   it("does not offer to annotate to somebody who may only read", () => {
     hook.canEdit = false;
-    hook.list = ok(overview([], { n: 0, given_by: [] }));
+    hook.list = ok(
+      overview([], { n: 0, given_by: [], unscored: [label("t")] }),
+    );
     renderView();
     expect(screen.queryByRole("button", { name: /Annotate/ })).toBeNull();
-    // This project has no label to score with either.
     expect(
-      screen.getByRole("link", { name: "Make a label first" }),
-    ).toHaveAttribute("href", "/dashboard/annotations/labels");
+      screen.getByRole("link", { name: "Set up an annotation queue" }),
+    ).toBeInTheDocument();
+  });
+
+  it("begins with a label where there is none to annotate with", () => {
+    hook.list = ok(overview([], { n: 0, given_by: [] }));
+    renderView();
+    expect(screen.getByRole("link", { name: "Make a label" })).toHaveAttribute(
+      "href",
+      "/dashboard/annotations/labels",
+    );
+    // The one way that works is the only one offered.
+    expect(screen.queryByRole("button", { name: /Annotate/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /queue/ })).toBeNull();
   });
 
   it("offers ways to give a score nobody has given, with its own id", async () => {

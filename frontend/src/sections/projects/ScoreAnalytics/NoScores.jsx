@@ -67,30 +67,41 @@ function FirstScore({ projectId, title, description, labels, onAnnotate }) {
       title={title}
       description={description}
       action={
-        onAnnotate ? (
+        isNamed ? (
+          onAnnotate && (
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={onAnnotate}
+            >
+              Annotate the newest trace
+            </Button>
+          )
+        ) : (
+          // Without one there is nothing to annotate with.
           <Button
             size="small"
             variant="contained"
             color="primary"
-            onClick={onAnnotate}
+            component={RouterLink}
+            to={paths.dashboard.annotations.labels}
           >
-            Annotate the newest trace
+            Make a label
           </Button>
-        ) : null
+        )
       }
       secondaryAction={
-        <Button
-          size="small"
-          variant="outlined"
-          component={RouterLink}
-          to={
-            isNamed
-              ? paths.dashboard.annotations.queues
-              : paths.dashboard.annotations.labels
-          }
-        >
-          {isNamed ? "Set up an annotation queue" : "Make a label first"}
-        </Button>
+        isNamed ? (
+          <Button
+            size="small"
+            variant="outlined"
+            component={RouterLink}
+            to={paths.dashboard.annotations.queues}
+          >
+            Set up an annotation queue
+          </Button>
+        ) : null
       }
       quickstart={{
         title: "Or from code: your own checks, the thumbs of your users",
