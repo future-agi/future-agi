@@ -239,7 +239,7 @@ class ImagineAnalysisView(APIView):
 
         rerun = data["rerun"]
         results = []
-        for widget_id, effective_prompt, _stored_prompt in resolved_widgets:
+        for widget_id, effective_prompt, stored_prompt in resolved_widgets:
             # Check if analysis already exists for this trace+widget
             analysis, created = ImagineAnalysis.objects.get_or_create(
                 saved_view=saved_view,
@@ -254,7 +254,9 @@ class ImagineAnalysisView(APIView):
             )
 
             if not created:
-                prompt_matches = analysis.prompt == effective_prompt
+                prompt_matches = (
+                    stored_prompt is None or analysis.prompt == effective_prompt
+                )
                 if (
                     analysis.status == "completed"
                     and analysis.content
