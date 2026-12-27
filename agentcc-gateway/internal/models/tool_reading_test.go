@@ -144,6 +144,14 @@ func TestTheLimitOfAllEntries(t *testing.T) {
 			t.Fatalf("entry %d: clear %t, %+v", i, clear, readings)
 		}
 	}
+	for _, raw := range []string{`null`, `{}`} {
+		reader = ToolReader{}
+		for i := range MaxToolsMembers + 3 {
+			if _, clear := reader.Read(Tool{Raw: json.RawMessage(raw)}); clear != (i < MaxToolsMembers) {
+				t.Fatalf("%s, entry %d: clear %t", raw, i, clear)
+			}
+		}
+	}
 	if _, clear := reader.Read(Tool{Type: "function", Function: ToolFunction{Name: "a"}}); !clear {
 		t.Error("a plain function counts")
 	}

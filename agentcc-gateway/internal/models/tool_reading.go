@@ -115,7 +115,7 @@ func (r *ToolReader) Read(t Tool) (readings []ToolReading, clear bool) {
 // object is the members of raw, none when it is no object or has too many. clear is false
 // for the latter, and when a member stands there twice.
 func (r *ToolReader) object(raw json.RawMessage, known map[string]string) (object toolObject, clear bool) {
-	if len(raw) == 0 || raw[0] != '{' {
+	if len(raw) == 0 {
 		return nil, true
 	}
 	left := MaxToolsMembers - r.read - 1
