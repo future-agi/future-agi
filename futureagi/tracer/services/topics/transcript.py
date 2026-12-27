@@ -803,9 +803,7 @@ def deleted_units(project_id, unit: str, unit_ids, *, live=()) -> set[str]:
     else:
         stored = stored_session_ids(left)
         every = {one for spellings in stored.values() for one in spellings}
-        counts = collector_tombstones.span_counts(
-            project_id, session_ids=sorted(every)
-        )
+        counts = collector_tombstones.span_counts(project_id, session_ids=sorted(every))
     return gone | {
         unit_id
         for unit_id, spellings in stored.items()
