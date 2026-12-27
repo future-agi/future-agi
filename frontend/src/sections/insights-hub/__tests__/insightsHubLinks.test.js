@@ -108,14 +108,16 @@ describe("Insights hub links", () => {
     );
   });
 
-  it("leaves out a period the Topics tab does not offer", () => {
+  it("hands back by its dates a period the Topics tab does not offer", () => {
     expect(topicsTabSearch("want", "?days=5")).toBe("lens=want");
     expect(
       topicsTabSearch(
         "want",
         "?start=2026-12-01T00:00:00.000Z&end=2026-12-04T00:00:00.000Z",
       ),
-    ).toBe("lens=want");
+    ).toBe(
+      "lens=want&start=2026-12-01T00%3A00%3A00.000Z&end=2026-12-04T00%3A00%3A00.000Z",
+    );
     expect(
       topicsTabSearch(
         "want",

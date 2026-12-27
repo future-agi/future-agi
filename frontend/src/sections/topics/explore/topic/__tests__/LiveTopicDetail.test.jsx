@@ -3302,6 +3302,12 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+    // In the page's period, so the list holds as many as the link says.
+    const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+    expect(dates.dateFilter.map((d) => new Date(d).toISOString())).toEqual([
+      range.start,
+      range.end,
+    ]);
   });
 
   // Partly was a mint close to white here, and another green than the list's.
@@ -3510,6 +3516,13 @@ describe("live topic scope controls", () => {
     expect(
       screen.getByRole("button", { name: "Time range: Nov 20 – Dec 2" }),
     ).toBeVisible();
+    // The way back keeps those dates: it opened Past 7D before.
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe("2026-11-20T00:00:00.000Z");
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
   });
 
   it("applies new filters as an opaque selection", () => {

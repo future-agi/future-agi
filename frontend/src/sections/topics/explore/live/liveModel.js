@@ -3,6 +3,7 @@ import {
   fiGetRequest,
   requestSnippets,
 } from "src/sections/common/commands/requestSnippets";
+import { shortDay } from "../exploreModel";
 import { csvCell } from "../topicsCsv";
 import { defaultMeasureId, isTested } from "../measures";
 
@@ -70,7 +71,42 @@ export function periodOfWindow(start, end) {
     const window = reportWindow(period.id, to);
     return Date.parse(window.start) === from && Date.parse(window.end) === to;
   });
+  // A whole day is Today in its last hour, and Yesterday once it is over.
+  if (match?.id === "today" && to - from === DAY_MS && Date.now() >= to)
+    return "yesterday";
   return match?.id ?? null;
+}
+
+// The longest window the server reads, and the longest a short view draws.
+const LONGEST_MS = 92 * DAY_MS;
+const SHORT_VIEW_MS = 14 * DAY_MS;
+/**
+ * The period an address names by its own dates (`start` and `end`, no
+ * `days`), as the time range shows it: `{id, label, disabled, days, window,
+ * note}`. Its window is the last two weeks of them on a view that draws no
+ * more, which `note` says. Null without two dates the server can read.
+ */
+export function addressedPeriod(params, shortView = false) {
+  if (params.get("days")) return null;
+  const from = Date.parse(params.get("start"));
+  const to = Date.parse(params.get("end"));
+  if (!(from < to) || to - from > LONGEST_MS) return null;
+  const cut = shortView && to - from > SHORT_VIEW_MS;
+  const begins = cut ? to - SHORT_VIEW_MS : from;
+  const [asked, start, end] = [from, begins, to].map((at) =>
+    new Date(at).toISOString(),
+  );
+  const labelOf = (first) => `${shortDay(first)} – ${shortDay(end)}`;
+  return {
+    id: "custom",
+    label: labelOf(start),
+    disabled: true,
+    days: Math.max(1, Math.round((to - begins) / DAY_MS)),
+    window: { start, end },
+    note: cut
+      ? `This view shows two weeks at most. ${labelOf(asked)} stays chosen for the other views.`
+      : null,
+  };
 }
 
 /** The days a preset spans, for a row's daily bars: a calendar day is 1. */
@@ -371,8 +407,9 @@ export function mapReadParams({ projectId, lens, end, days, filters }) {
 export function reportWindow(days, end) {
   if (CALENDAR_DAYS.has(days)) {
     // Today runs from midnight to now (a minute at least); Yesterday is the
-    // whole day before.
-    const midnight = Math.floor(end / DAY_MS) * DAY_MS;
+    // whole day before. `end` is the next whole hour: in the day's last hour
+    // that is the next midnight, which closes today and starts no new day.
+    const midnight = Math.floor((end - 1) / DAY_MS) * DAY_MS;
     const from = days === "today" ? midnight : midnight - DAY_MS;
     const to = days === "today" ? Math.max(end, midnight + 60000) : midnight;
     return {

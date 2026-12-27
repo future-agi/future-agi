@@ -2430,6 +2430,29 @@ describe("Opening Topics again", () => {
     }
   });
 
+  // ?start=2026-12-16&end=2026-12-19 read and showed Past 7D.
+  it("reads the dates its address names, and shows them as the range", async () => {
+    setup({ entry: "/?start=2026-12-16&end=2026-12-19" });
+    await table();
+    const range = screen.getByRole("button", {
+      name: "Time range: Dec 16 – Dec 19",
+    });
+    for (const kind of ["overview", "changes"])
+      expect(
+        state.get.mock.calls.findLast(([url]) => url.endsWith(`/${kind}/`))[1]
+          .params,
+      ).toMatchObject({
+        start: "2026-12-16T00:00:00.000Z",
+        end: "2026-12-19T00:00:00.000Z",
+      });
+    // A preset takes their place.
+    fireEvent.click(range);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    expect(
+      await screen.findByRole("button", { name: "Time range: Past 30D" }),
+    ).toBeVisible();
+  });
+
   it("waits with a skeleton for a period it has not read", async () => {
     const client = newClient();
     const first = setup({ client });

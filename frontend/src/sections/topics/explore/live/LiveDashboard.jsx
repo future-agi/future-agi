@@ -62,6 +62,7 @@ import { Results } from "../TopicViews";
 import { VIEWS, highlights } from "../exploreModel";
 import { liveReadKey, prefetchLiveRead, useLiveRead } from "./liveApi";
 import {
+  addressedPeriod,
   periodChoices,
   periodDays,
   shortenedNote,
@@ -1012,13 +1013,20 @@ function ReadyDashboard({
   const volumeView = view === "time" || view === "matrix";
   // The map and the volume views draw two weeks at most.
   const {
-    options: periodsAvailable,
-    chosen: periods,
+    options: presets,
+    chosen,
     shortened,
   } = periodChoices(params.get("days"), volumeView || map);
+  // Dates of the address's own (a link's, or the way back from a topic read
+  // on them) are read as they are, and shown as the range, as a topic's page
+  // shows them.
+  const dates = addressedPeriod(params, volumeView || map);
+  const periods = dates ?? chosen;
+  const periodsAvailable = dates ? [dates, ...presets] : presets;
   // A longer range this view shortened is said on the range, not dropped.
-  const periodNote = shortenedNote(shortened, periods);
-  const date = reportWindow(periods.id, stamp);
+  const periodNote = dates ? dates.note : shortenedNote(shortened, chosen);
+  const date = dates ? dates.window : reportWindow(periods.id, stamp);
+  const periodLength = dates ? dates.days : periodDays(periods.id);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
   // Find's box is open (the Explore views have no Find).
@@ -1051,7 +1059,7 @@ function ReadyDashboard({
   const sameScope = JSON.stringify([
     projectId,
     lensId,
-    periods.id,
+    dates ? dates.window : periods.id,
     measure,
     compare.id,
     cohort ?? "",
@@ -1609,6 +1617,7 @@ function ReadyDashboard({
         topicId: topic.id,
         name: topic.name,
         back: topicPath(topic),
+        range: date,
       }),
     // Rename, merge or split…: the list in edit mode, as the design's row
     // menu turns Edit topics on.
@@ -1863,6 +1872,7 @@ function ReadyDashboard({
                 name: item.name,
                 back: topicPath({ ...item, lens: item.lens ?? lensId }),
                 slice,
+                range: date,
               })
         }
       />
@@ -2205,7 +2215,7 @@ function ReadyDashboard({
               icon="solar:calendar-linear"
               options={periodsAvailable}
               value={periods.id}
-              onSelect={(days) => change({ days })}
+              onSelect={(days) => change({ days, start: null, end: null })}
               minWidth={HUB_DATE_PILL_WIDTH}
               title={periodNote ?? undefined}
               caption={periodNote ?? undefined}

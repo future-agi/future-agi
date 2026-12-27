@@ -856,6 +856,10 @@ function ScopedTopic({
   const days = (Date.parse(range.end) - Date.parse(range.start)) / DAY;
   const backPeriod = periodOfWindow(range.start, range.end);
   if (backPeriod) backParams.set("days", backPeriod);
+  else {
+    backParams.set("start", range.start);
+    backParams.set("end", range.end);
+  }
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
@@ -966,6 +970,7 @@ function ScopedTopic({
       topicId: id,
       name,
       back: path(topicId),
+      range,
     });
   const allSessions = sessionsOf(topic.id, topic.name);
   const openAll = allSessions
@@ -986,6 +991,7 @@ function ScopedTopic({
       name: topic.name,
       back: path(topicId),
       slice,
+      range,
     });
   const openValue = (property, item) => {
     const slice =
