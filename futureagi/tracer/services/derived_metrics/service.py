@@ -783,11 +783,13 @@ class MetricUnavailableError(Exception):
         value_mode=None,
         calculated_through=None,
         reason=None,
+        retryable=True,
     ):
         self.code, self.message = code, message
         self.value_mode = value_mode
         self.calculated_through = calculated_through
         self.reason = reason
+        self.retryable = retryable
         super().__init__(message)
 
 
@@ -1202,11 +1204,13 @@ def preview(
             "user_preview_unavailable",
             "User preview is not available until the shared user-level reader is installed.",
             value_mode="on_demand",
+            retryable=False,
         )
     if definition.level == "trace":
         raise MetricUnavailableError(
             "trace_preview_unavailable",
             "Trace preview is not available until the measured trace reader is installed.",
+            retryable=False,
         )
     from tracer.services.derived_metrics.source_retention import require_window
 

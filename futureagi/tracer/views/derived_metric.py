@@ -136,7 +136,7 @@ class MetricViewSet(viewsets.GenericViewSet):
                 exc.code,
                 exc.message,
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                retryable=True,
+                retryable=exc.retryable,
                 **({"value_mode": exc.value_mode} if exc.value_mode else {}),
                 **(
                     {"calculated_through": exc.calculated_through.isoformat()}
