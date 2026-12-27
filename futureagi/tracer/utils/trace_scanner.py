@@ -28,17 +28,19 @@ except ImportError:
     TraceScanner = _ee_stub("TraceScanner")
 from tracer.ee_boundary import distill_scan_briefs
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.queries.scan_baseline import (
+    find_nearest_success_trace,
+    get_cluster_trace_embeddings,
+)
 from tracer.queries.scan_clustering import (
-    merge_duplicate_clusters,
     assign_to_cluster,
     create_cluster,
     delete_centroid,
     embed_texts,
     find_nearest_centroid,
-    find_nearest_success_trace,
-    get_cluster_trace_embeddings,
     get_trace_input_data,
     get_unclustered_issues,
+    merge_duplicate_clusters,
     store_trace_input_embeddings,
 )
 from tracer.queries.trace_scanner import (

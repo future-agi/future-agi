@@ -508,7 +508,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			// As on chat, a role or a usage alone is no answer yet: a stream that
 			// closes or fails before the model's first output is an error with its
 			// own status, and not an empty answer.
-			firstChunk, prefixes, err = waitForManagedStreamStart(ctx, chunks, errCh, true, *firstChunk)
+			firstChunk, prefixes, _, err = waitForStreamStart(ctx, ctx, upstreamStart, chunks, errCh, true, *firstChunk)
 			if err != nil && firstChunk != nil && firstChunk.Usage != nil {
 				if firstChunk.Model != "" {
 					rc.ResolvedModel = firstChunk.Model
@@ -522,11 +522,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if err != nil {
 			hold.Rollback()
 			lease.Complete(ctx, err)
-			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), err)
+			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart), err)
 			return err
 		}
 		hold.Attach(rc)
-		firstChunkLatency = time.Since(upstreamStart)
+		firstChunkLatency = time.Since(upstreamStart) - answer.Waited(ctx, upstreamStart)
 		return nil
 	}
 

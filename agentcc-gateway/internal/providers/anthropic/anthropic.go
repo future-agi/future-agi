@@ -286,7 +286,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, done, err := state.parseSSELine(currentEvent, data)
+			var chunk *models.StreamChunk
+			var done bool
+			var err error
+			answer.EventInTurn(ctx, len(data), func() { chunk, done, err = state.parseSSELine(currentEvent, data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -315,6 +318,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
