@@ -170,7 +170,7 @@ def test_postgres_trace_delete_retires_scores_with_subquery_and_preserves_contro
     ]
     assert len(score_updates) == 1
     assert "SELECT" in score_updates[0].upper()
-    assert "observationspan" in score_updates[0].lower()
+    assert ObservationSpan._meta.db_table.lower() in score_updates[0].lower()
 
     for retired in (
         trace_score,
