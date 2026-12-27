@@ -334,7 +334,7 @@ class FallbackStorage:
         *args: Any,
         **kwargs: Any,
     ) -> Iterator[DeleteError]:
-        """Delete from both stores, yielding each file that either one kept."""
+        """Remove the files on both stores, yielding each one that either kept."""
         legacy_bucket = self._legacy_bucket(bucket_name)
         if legacy_bucket is None or args or kwargs:
             return cast(
