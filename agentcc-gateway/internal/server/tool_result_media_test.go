@@ -27,6 +27,15 @@ import (
 
 const pixel = "iVBORw0KGgo="
 
+// withDeclaredTools is a request of a Messages or a Google client with the tools of its
+// history. Without them Converse gets the history as text (bedrock/converse_no_tools.go).
+func withDeclaredTools(body string) string {
+	return strings.NewReplacer(
+		`"max_tokens":20,"messages"`, `"max_tokens":20,"tools":[{"name":"shot","input_schema":{"type":"object"}},{"name":"read","input_schema":{"type":"object"}}],"messages"`,
+		`{"contents"`, `{"tools":[{"functionDeclarations":[{"name":"shot"},{"name":"read"}]}],"contents"`,
+	).Replace(body)
+}
+
 // A picture in a tool result and the mark of a failed tool reach the provider
 // in its own form, whichever API the client speaks. A provider that takes text
 // only in a tool result gets the picture in the user message after it, and the
@@ -50,6 +59,7 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		imageURL = `{"type":"image_url","image_url":{"url":"data:image/png;base64,` + pixel + `"}}`
 		source   = `"source":{"type":"base64","media_type":"image/png","data":"` + pixel + `"}`
 	)
+	declared := withDeclaredTools(messages)
 	behindAddress := strings.Replace(messages, `{"type":"base64","media_type":"image/png","data":"`+pixel+`"}`, `{"type":"url","url":"http://127.0.0.1/example.invalid.png"}`, 1)
 	around := strings.Replace(messages, `"data":"`+pixel+`"}}`, `"data":"`+pixel+`"}},{"type":"text","text":"with it"}`, 1)
 	const paper = `{"model":"MODEL","messages":[{"role":"user","content":"read"},{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments":"{}"}}]},
@@ -89,10 +99,10 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		{"Messages to Bedrock", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/messages", messages, []string{
 			`{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image",` + source + `}]}`,
 			`{"type":"tool_result","tool_use_id":"call_2","content":[{"type":"text","text":"no such file"}],"is_error":true}`}, ""},
-		{"Messages to Bedrock Converse", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/messages", messages, []string{
+		{"Messages to Bedrock Converse", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/messages", declared, []string{
 			`{"toolResult":{"toolUseId":"call_1","content":[{"text":"done"},{"image":{"format":"png","source":{"bytes":"` + pixel + `"}}}]}}`,
 			`{"toolResult":{"toolUseId":"call_2","content":[{"text":"no such file"}],"status":"error"}}`}, ""},
-		{"Messages to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1/messages", messages, []string{
+		{"Messages to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1/messages", declared, []string{
 			`{"toolResult":{"toolUseId":"call_2","content":[{"text":"no such file"}]}}`}, "is_error"},
 		{"Messages to Cohere", "command-a-vision-test", command, "/v1/messages", messages, []string{
 			`{"role":"user","content":[{"type":"text","text":"From the result of tool call call_1:"},` + imageURL + `,{"type":"text","text":"and now?"}]}`}, "is_error"},
@@ -108,14 +118,14 @@ func TestToolResultsKeepTheirPicturesAndErrors(t *testing.T) {
 		{"Messages to a Cohere model for text", "command-r-test", command, "/v1/messages", messages, []string{`{"role":"user","content":"and now?"}`}, "is_error,image"},
 		{"chat to a Cohere model for text", "command-r-test", command, "/v1/chat/completions", chat, []string{`{"role":"tool","content":"done","tool_call_id":"call_1"}`}, "image_unsupported"},
 		{"GenAI to a model that nobody knows", "other-model", openai, "/v1beta/models/MODEL:generateContent", genai, []string{`{"role":"tool","content":"{\"output\":\"done\"}","name":"shot","tool_call_id"`}, "image_unsupported,is_error"},
-		{"GenAI to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1beta/models/MODEL:generateContent", genai, []string{`"content":[{"text":"{\"output\":\"done\"}"}]`}, "image_unsupported,is_error"},
+		{"GenAI to another model on Converse", "us.meta.llama-test-v1:0", amazon(converseAnswer), "/v1beta/models/MODEL:generateContent", withDeclaredTools(genai), []string{`"content":[{"text":"{\"output\":\"done\"}"}]`}, "image_unsupported,is_error"},
 		{"chat to Claude, a picture type that it has not", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/tiff", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
 		{"chat to Claude, a picture behind an address", "claude-test", claude, "/v1/chat/completions", strings.Replace(chat, "data:image/png;base64,"+pixel, "https://example.invalid/a.png", 1), []string{`"content":[{"type":"text","text":"done"}]`}, "image_unsupported"},
 		{"chat to Gemini, a picture type that it has not", "gemini-2.5-flash", google, "/v1/chat/completions", strings.Replace(chat, "image/png", "image/gif", 1), []string{`"response":{"result":"done"}}}]`}, "image_unsupported"},
 		// Bedrock takes no address: the gateway loads what is behind one, if it can.
 		{"Messages to Bedrock, a picture that cannot be loaded", "anthropic.claude-test-v1:0", amazon(messagesAnswer), "/v1/messages", behindAddress, []string{
 			`{"type":"tool_result","tool_use_id":"call_1","content":[{"type":"text","text":"done"}]}`, `"is_error":true`}, "image"},
-		{"Messages to Bedrock Converse, a picture behind an address", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/messages", behindAddress, []string{
+		{"Messages to Bedrock Converse, a picture behind an address", "us.anthropic.claude-test-v1:0", amazon(converseAnswer), "/v1/messages", withDeclaredTools(behindAddress), []string{
 			`{"toolResult":{"toolUseId":"call_1","content":[{"text":"done"}]}}`}, "image"},
 		// What stands around a picture goes out as the guardrails read it.
 		{"text around a picture, to OpenAI", "other-model", openai, "/v1/messages", around, []string{`{"role":"tool","content":"done with it","tool_call_id":"call_1"}`}, "is_error"},
@@ -245,8 +255,8 @@ func TestARefusedPictureDoesNotFailTheRequest(t *testing.T) {
 			`{"role":"tool","content":"done","tool_call_id":"call_1"},{"role":"tool","content":"no such file","tool_call_id":"call_2"}]`, "is_error_unsupported,file_unsupported,image_unsupported"},
 		{"GenAI to OpenAI", "gpt-4o", openai, chatAnswer, chatStream, whole, contents, `{"role":"tool","content":"{\"output\":\"done\"}","name":"shot","tool_call_id"`, "image_unsupported,is_error"},
 		{"GenAI to Claude", "claude-haiku-4-5", claude, messagesAnswer, claudeStream, whole, contents, `"content":[{"type":"text","text":"{\"error\":\"no such file\"}"}]}`, "image_unsupported,is_error"},
-		{"GenAI to Converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", amazon, converseAnswer, "", whole, contents, `"content":[{"text":"{\"output\":\"done\"}"}]}}`, "image_unsupported,is_error"},
-		{"Messages to Converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", amazon, converseAnswer, "", "/v1/messages", messages, `"content":[{"text":"no such file"}]}}`, "is_error"},
+		{"GenAI to Converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", amazon, converseAnswer, "", whole, withDeclaredTools(contents), `"content":[{"text":"{\"output\":\"done\"}"}]}}`, "image_unsupported,is_error"},
+		{"Messages to Converse", "us.anthropic.claude-haiku-4-5-20251001-v1:0", amazon, converseAnswer, "", "/v1/messages", withDeclaredTools(messages), `"content":[{"text":"no such file"}]}}`, "is_error"},
 	} {
 		for _, streamed := range []bool{false, true} {
 			if streamed && tc.stream == "" {
