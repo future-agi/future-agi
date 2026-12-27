@@ -67,7 +67,9 @@ def _of_the_topic(project_id, filters):
         ExactGraphReadError,
         _with_topic_units,
     )
+    from tracer.services.topics.observe_filter import refuse_too_large
 
+    refuse_too_large(project_id, filters)
     try:
         return _with_topic_units(project_id, filters, monotonic())
     except ExactGraphReadError as exc:

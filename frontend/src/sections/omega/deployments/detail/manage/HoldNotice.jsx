@@ -12,6 +12,7 @@ import {
   hasRunSince,
   holdFailureOf,
   holdOf,
+  isStartingAgain,
   restsAtZero,
   runsWhileStopped,
   startWaitOf,
@@ -63,7 +64,7 @@ function wordsOf(hold, deployment) {
     // Whoever asked for a pause must know that the server will start it.
     const unpaused = failed?.kind === "pause";
     return {
-      title: `${name} is down`,
+      title: `${name} is ${isStartingAgain(deployment) ? "starting again" : "down"}`,
       // The server's own words say what it does about it.
       text: sentences(
         waits,
@@ -195,7 +196,7 @@ export default function HoldNotice({ deployment, onDeleted }) {
           {words.reason && ` Reason: ${words.reason}`}
           {words.action &&
             !canManage &&
-            ` Ask a workspace owner or admin to ${ASK[words.action]}.`}
+            ` Ask an owner or admin of the organization to ${ASK[words.action]}.`}
         </Alert>
       )}
       {failure && (
@@ -208,7 +209,8 @@ export default function HoldNotice({ deployment, onDeleted }) {
         >
           <AlertTitle>{deployment.name} was not fully deleted</AlertTitle>
           {sentences(failure, leftOf(hold, deployment))}
-          {!canManage && ` Ask a workspace owner or admin to delete it again.`}
+          {!canManage &&
+            ` Ask an owner or admin of the organization to delete it again.`}
         </Alert>
       )}
       <ManageDialog

@@ -10,7 +10,13 @@ import { apiFilterHasValue } from "src/sections/annotations/queues/utils/filter-
 
 // Helper function to format y-axis values with proper precision
 const formatYAxisValue = (value, money = false) => {
-  if (money) return formatExactMoney(value, { prefix: "" });
+  if (money)
+    return formatExactMoney(
+      typeof value === "number" && Number.isFinite(value)
+        ? Number(value.toPrecision(12))
+        : value,
+      { prefix: "" },
+    );
   if (value == null) return "0.00";
 
   const absValue = Math.abs(value);
@@ -882,6 +888,23 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Where an alert's notifications go, from the details response's flags.
+export function alertNotificationAction(alertObj) {
+  const targets = [
+    alertObj?.slackConfigured && "Slack",
+    alertObj?.webhookConfigured && "the webhook",
+    alertObj?.pagerdutyConfigured && "PagerDuty",
+    alertObj?.dynatraceConfigured && "Dynatrace",
+    alertObj?.notificationEmails?.length > 0 && "these emails",
+  ].filter(Boolean);
+  if (!targets.length) return "No notification channel is set";
+  const list =
+    targets.length === 1
+      ? targets[0]
+      : `${targets.slice(0, -1).join(", ")} and ${targets.at(-1)}`;
+  return `Then send a notification to ${list}`;
+}
+
 export function transformAlertToConditions(alertObj) {
   if (!alertObj || typeof alertObj !== "object") return [];
 
@@ -899,6 +922,7 @@ export function transformAlertToConditions(alertObj) {
     "=";
 
   const conditions = [];
+  const action = alertNotificationAction(alertObj);
   const rule = {
     metric: metricName,
     operator,
@@ -918,7 +942,7 @@ export function transformAlertToConditions(alertObj) {
       id: 1,
       condition: { ...rule, ...critical },
       description: "A critical issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -931,7 +955,7 @@ export function transformAlertToConditions(alertObj) {
       id: 2,
       condition: { ...rule, ...warning },
       description: "A warning issue is created",
-      action: "Then send a notification to these emails",
+      action,
     });
   }
 
@@ -1171,6 +1195,38 @@ export function transformSimpleLineChart(apiData) {
   };
 }
 
+const finiteThresholdNumbers = (thresholds) => {
+  if (!Array.isArray(thresholds)) return [];
+  const numbers = [];
+  for (const item of thresholds) {
+    const candidates =
+      item && typeof item === "object" ? [item.value, item.y2] : [item];
+    for (const candidate of candidates) {
+      if (candidate === null || candidate === undefined || candidate === "") {
+        continue;
+      }
+      const parsed = Number(candidate);
+      if (Number.isFinite(parsed)) numbers.push(parsed);
+    }
+  }
+  return numbers;
+};
+
+export function computeStaticChartBounds(values, thresholdValues = []) {
+  const finiteData = (values || [])
+    .filter((v) => v !== null && v !== undefined && v !== "")
+    .map((v) => Number(v))
+    .filter((v) => Number.isFinite(v));
+  const finiteThresholds = finiteThresholdNumbers(thresholdValues);
+  const all = [...finiteData, ...finiteThresholds];
+  const rawMax = all.length ? Math.max(...all, 100) : 100;
+  const rawMin = all.length ? Math.min(...all) : 0;
+  return {
+    min: Math.max(0, Math.floor(rawMin * 0.9)),
+    max: Math.ceil(rawMax * 1.1),
+  };
+}
+
 export function getSimpleLineChartConfig(
   apiData,
   customOptions = {},
@@ -1181,16 +1237,26 @@ export function getSimpleLineChartConfig(
   const lineColor = theme ? seriesColor(theme, 0) : undefined;
   const { lineData, metadata } = transformed;
 
-  // Determine Y-axis range based on data: the top padded by 10% and rounded
-  // up, the bottom never negative. A share is drawn on its whole 0 to 1 scale
-  // instead: rounding up would run its ticks to 2 above about 0.91, under a
-  // title that says 0 to 1, and would put the top at 0 for a share that stays
-  // at 0. A threshold band reaching past 1 is cut off at the top of the plot.
+  // Determine Y-axis range from data and any static threshold annotations so
+  // Critical/Warning levels above or below the data remain visible. A share is
+  // drawn on its whole 0 to 1 scale instead: rounding up would run its ticks
+  // to 2 above about 0.91, under a title that says 0 to 1, and would put the
+  // top at 0 for a share that stays at 0. A threshold band reaching past 1 is
+  // cut off at the top of the plot.
   const isShare = alertChartUnit(customOptions) === SHARE_AXIS_TITLE;
-  const yAxisMax = isShare ? 1 : Math.ceil(metadata.maxValue * 1.1);
+  const thresholdBounds = finiteThresholdNumbers(customOptions?.thresholds);
+  const dataMax = Math.ceil(metadata.maxValue * 1.1);
+  const dataMin = Math.max(0, Math.floor(metadata.minValue * 0.9));
+  const yAxisMax = isShare
+    ? 1
+    : thresholdBounds.length
+      ? Math.max(dataMax, ...thresholdBounds)
+      : dataMax;
   const yAxisMin = isShare
     ? 0
-    : Math.max(0, Math.floor(metadata.minValue * 0.9));
+    : thresholdBounds.length
+      ? Math.max(0, Math.min(dataMin, ...thresholdBounds))
+      : dataMin;
 
   const series = [
     {

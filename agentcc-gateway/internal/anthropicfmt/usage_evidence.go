@@ -1,6 +1,7 @@
 package anthropicfmt
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -17,6 +18,8 @@ func ExtractUsageEvidence(body []byte) *models.Usage {
 			CacheRead          int                   `json:"cache_read_input_tokens"`
 			CacheCreation      int                   `json:"cache_creation_input_tokens"`
 			CacheCreationSplit *models.CacheCreation `json:"cache_creation"`
+			Speed              json.RawMessage       `json:"speed"`
+			InferenceGeo       json.RawMessage       `json:"inference_geo"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(body, &response) != nil || response.Usage == nil {
@@ -30,6 +33,7 @@ func ExtractUsageEvidence(body []byte) *models.Usage {
 	usage.PromptDetails.CachedTokens = cacheRead
 	usage.PromptDetails.CacheWriteTokens = cacheCreation
 	usage.CacheCreation = u.CacheCreationSplit
+	usage.ServiceTier = models.AnthropicServiceTier(u.Speed, u.InferenceGeo)
 	usage.MergeDetails()
 	return usage
 }
@@ -72,6 +76,28 @@ func (s *StreamUsageScanner) UsageEvidence() *models.Usage {
 	} else if split := firstCacheCreation(s.head); split != nil {
 		usage.CacheCreation = split
 	}
+	usage.ServiceTier = s.ServiceTier()
 	usage.MergeDetails()
 	return usage
+}
+
+// ServiceTier is the tier that the events seen so far name (AnthropicServiceTier). The
+// last event that has a field states it.
+func (s *StreamUsageScanner) ServiceTier() string {
+	var speed, geo json.RawMessage
+	for _, buf := range [][]byte{s.head, s.tail} {
+		for _, data := range sseDataLines(buf) {
+			if !bytes.Contains(data, []byte(`"speed"`)) && !bytes.Contains(data, []byte(`"inference_geo"`)) {
+				continue
+			}
+			var ev usageEvent
+			if json.Unmarshal(data, &ev) != nil {
+				continue
+			}
+			for _, u := range []usageFields{ev.Message.Usage, ev.Usage} {
+				speed, geo = models.LaterText(speed, u.Speed), models.LaterText(geo, u.InferenceGeo)
+			}
+		}
+	}
+	return models.AnthropicServiceTier(speed, geo)
 }

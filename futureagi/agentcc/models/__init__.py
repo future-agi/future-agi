@@ -27,6 +27,7 @@ from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.held_request_tags import AgentccHeldRequestTags
 from agentcc.models.hosted_connect import (
     AgentccEndUser,
     AgentccEndUserConnectLink,
@@ -77,6 +78,7 @@ from agentcc.models.request_log import AgentccRequestLog
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
 from agentcc.models.request_outcome import AgentccRequestOutcome
 from agentcc.models.routing_policy import AgentccRoutingPolicy
+from agentcc.models.saved_log_retention import AgentccSavedLogRetention
 from agentcc.models.session import AgentccSession
 from agentcc.models.settled_entries import (
     AgentccSettledEntriesConsumer,
@@ -97,6 +99,7 @@ __all__ = [
     "AgentccAccountPoolOAuthConfig",
     "AgentccAccountPoolPolicy",
     "AgentccAccountPoolRecord",
+    "AgentccHeldRequestTags",
     "AgentccProject",
     "AgentccAPIKey",
     "AgentccRequestAttempt",
@@ -168,6 +171,7 @@ __all__ = [
     "AgentccSettledEntriesRecovery",
     "AgentccSettledEntryQuarantine",
     "AgentccSettledEntrySequence",
+    "AgentccSavedLogRetention",
     "AgentccSpendLedger",
     "AgentccUsedAssertion",
 ]

@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
 from tracer.models.topics import TopicReviewItem, TopicSessionFact, TopicStatus
-from tracer.services.topics import alerts
+from tracer.services.topics import alerts, night
 from tracer.tests._topics import live, topic
 from tracer.utils import monitor as monitor_utils
 
@@ -1101,6 +1101,69 @@ def test_new_topic_names_what_appeared_and_moves_its_cursor(
     watch = run(watch, later)
     assert fired(watch) == 1
     assert watch.logs[-1]["cursor"] == later.isoformat()
+
+
+def _found_tonight(project, name):
+    return topic(
+        project,
+        name,
+        status=TopicStatus.HIDDEN,
+        origin_ref=dict(night.OUT_OF_SIGHT),
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_what_a_nightly_run_finds_is_named_once_it_is_over(observe_project, senders):
+    """The hourly look may fall inside the run, or between its last step's
+    writes: the topics are to be seen only later than they were made."""
+    live(observe_project)
+    watch = monitor_for(observe_project, None, "new_topic", 0)
+    topic(observe_project, "Coupon codes")
+    run(watch, timezone.now())
+    assert len(senders.messages) == 1
+    # The day's message was sent, and is not what holds the next one back.
+    UserAlertMonitorLog.objects.all().delete()
+
+    night.begin(observe_project)
+    _found_tonight(observe_project, "Shipping")
+    TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Gift cards", sessions=40
+    )
+    topic(observe_project, "Accepted meanwhile", origin="review")
+    run(watch, timezone.now())
+    assert night.settle(observe_project)
+    run(watch, timezone.now())
+    assert len(senders.messages) == 1
+    night.end(observe_project)
+
+    run(watch, timezone.now())
+
+    message = senders.messages[1]
+    assert message.startswith("New in What users want: ")
+    named = message.partition(": ")[2].partition(".")[0].split(", ")
+    assert sorted(named) == ["Accepted meanwhile", "Gift cards", "Shipping"]
+    UserAlertMonitorLog.objects.all().delete()
+    run(watch, timezone.now())
+    assert len(senders.messages) == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_is_named_though_the_run_that_made_it_was_forgotten(
+    observe_project, senders
+):
+    """A run that died is ended by the sweep: its mark may be gone by then."""
+    live(observe_project)
+    watch = monitor_for(observe_project, None, "new_topic", 0)
+    _found_tonight(observe_project, "Shipping")
+    run(watch, timezone.now())
+    assert senders.messages == []
+
+    night.settle(observe_project)
+    night.end(observe_project)
+
+    run(watch, timezone.now())
+    (message,) = senders.messages
+    assert message.startswith("New in What users want: Shipping.")
 
 
 def test_the_topics_of_a_first_sort_are_not_new(observe_project, monkeypatch, senders):

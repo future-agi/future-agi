@@ -77,6 +77,7 @@ describe("ConfigHistoryDrawer", () => {
           created_at: "2026-12-20T15:01:00Z",
           created_by_name: "Ana",
           last_activation: null,
+          last_guardrail_change: { at, by: "Cleo" },
         },
         {
           id: "c2",
@@ -102,6 +103,11 @@ describe("ConfigHistoryDrawer", () => {
     const [third, second, first] = screen.getAllByRole("listitem");
     expect(third).toHaveTextContent("Saved by Ana");
     expect(third).not.toHaveTextContent("Put back into use");
+    // A guardrail policy changed the version, which saves no new one.
+    expect(third).toHaveTextContent(
+      `Guardrails changed ${formatEventTime(at)} by Cleo`,
+    );
+    expect(second).not.toHaveTextContent("Guardrails changed");
     expect(second).not.toHaveTextContent("Saved by");
     expect(second).toHaveTextContent(
       `Put back into use ${formatEventTime(at)} by Ben, after v3`,

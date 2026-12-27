@@ -19,6 +19,7 @@ import {
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
+  getBucketDateFormat,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
   getPlottedChartSeries,
@@ -948,17 +949,10 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const granLabel = (queryConfig?.granularity || "day").toLowerCase();
-    const dateFmt =
-      granLabel === "minute"
-        ? "HH:mm"
-        : granLabel === "hour"
-          ? "MMM d, HH:mm"
-          : granLabel === "month"
-            ? "MMM yyyy"
-            : granLabel === "week"
-              ? "'W'w MMM d"
-              : "MMM d";
+    const dateFmt = getBucketDateFormat(
+      result?.granularity || queryConfig?.granularity,
+      { variant: "compact" },
+    );
 
     return (
       <Box
@@ -1656,7 +1650,11 @@ export default function WidgetChart({
           theme: theme.palette.mode,
           style: { fontSize: "11px" },
           x: {
-            format: "MMM dd, yyyy",
+            formatter: (val) =>
+              formatUtcBucketTimestamp(
+                val,
+                getBucketDateFormat(result?.granularity),
+              ),
           },
           y: {
             formatter: (val, { seriesIndex, dataPointIndex, w } = {}) => {
@@ -1687,7 +1685,10 @@ export default function WidgetChart({
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
             const dateStr = ts
-              ? formatUtcBucketTimestamp(ts, "MMM dd, yyyy")
+              ? formatUtcBucketTimestamp(
+                  ts,
+                  getBucketDateFormat(result?.granularity),
+                )
               : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;
             const perSeriesCfg = seriesUnit

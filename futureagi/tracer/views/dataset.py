@@ -5,9 +5,11 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.models.choices import (
@@ -106,6 +108,10 @@ _FILTERED_SELECT_ALL_WALL_MS = getattr(
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
 # One answer for a session that is missing, deleted or outside the project.
 _SESSIONS_NOT_FOUND = "Some selected sessions could not be found."
+_MIXED_PROJECT_SELECTION = (
+    "The selected rows belong to more than one project. "
+    "Pick rows from one project and try again."
+)
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -127,6 +133,33 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             queryset = queryset.filter(name__icontains=name)
 
         return queryset
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        organization = _request_organization(request)
+        workspace = _request_workspace(request)
+        if workspace is None and not self._no_workspace_read_allowed(request):
+            return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
+        try:
+            dataset = create_new_dataset(
+                serializer.validated_data["name"],
+                organization,
+                workspace,
+                str(request.user.id),
+            )
+        except DatasetLimitCheckFailed:
+            return dataset_limit_check_failed_response()
+        except DatasetLimitReached as reached:
+            if send_dataset_limit_alert is not None:
+                send_dataset_limit_alert(organization, reached.limit)
+            return dataset_limit_reached_response()
+        except ValueError as e:
+            return self._gm.bad_request(str(e))
+        data = self.get_serializer(dataset).data
+        return Response(
+            data, status=status.HTTP_201_CREATED, headers=self.get_success_headers(data)
+        )
 
     def _export_scope(self, request, organization, workspace):
         """The scope the export worker re-checks before it writes, or None when
@@ -619,7 +652,7 @@ def _project_id_from_selected_ids(
                     reader, trace_ids, org_id=str(organization.id)
                 )
             ]
-        return _first_allowed_project_id(project_ids, organization, workspace)
+        return _single_allowed_project_id(project_ids, organization, workspace)
 
     if span_ids:
         with get_reader() as reader:
@@ -630,7 +663,7 @@ def _project_id_from_selected_ids(
                 dedup_via_limit_by=True,
                 columns=["project_id"],
             )
-        return _first_allowed_project_id(
+        return _single_allowed_project_id(
             [
                 span["project_id"] if isinstance(span, dict) else span.project_id
                 for span in spans
@@ -656,20 +689,11 @@ def _project_id_from_selected_ids(
     return None
 
 
-def _first_allowed_project_id(project_ids, organization, workspace):
-    # One entry per selected row, nearly always the same project.
-    ids = list({str(project_id) for project_id in project_ids if project_id})
-    if not ids:
-        return None
-    return (
-        Project.no_workspace_objects.filter(
-            workspace_scope_q("workspace", workspace, organization),
-            id__in=ids,
-            organization=organization,
-        )
-        .values_list("id", flat=True)
-        .first()
-    )
+def _single_allowed_project_id(project_ids, organization, workspace):
+    allowed = _allowed_project_id_strings(project_ids, organization, workspace)
+    if len(allowed) > 1:
+        raise ValueError(_MIXED_PROJECT_SELECTION)
+    return next(iter(allowed), None)
 
 
 def _allowed_project_id_strings(project_ids, organization, workspace):

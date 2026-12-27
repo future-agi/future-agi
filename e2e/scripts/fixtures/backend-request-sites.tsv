@@ -126,6 +126,8 @@ flows/gateway/org-fail-open.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewe
 flows/gateway/org-fail-open.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/provider-path-prefix.spec.ts	factory gatewayRequest=request	1	gateway → mock-LLM
 flows/gateway/provider-path-prefix.spec.ts	send gatewayRequest.get '/-/orgs/configs'	1	reviewed first-hop expression
+flows/gateway/tag-budget-waits-for-a-save.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/tag-budget-waits-for-a-save.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/gateway/tool-price-card-feed.spec.ts	binding actor,request	1	backendRequestContext
 flows/gateway/tool-price-card-feed.spec.ts	send request.get `${E2E.apiUrl}${FEED}`	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	factory accounts=request	1	ApiClient

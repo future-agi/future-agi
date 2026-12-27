@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -151,7 +152,7 @@ func metadataInferenceRequest(r *http.Request, registration RouteInspection) boo
 		if registration.Discriminator == "genai-action" {
 			// Match the router-owned action, not the inspection operation label,
 			// which includes a prefix and is not the native API action name.
-			_, action, _ := strings.Cut(r.URL.Query().Get("model_action"), ":")
+			_, action, _ := genaifmt.SplitModelAction(r.URL.Query().Get("model_action"))
 			switch action {
 			case "generateContent", "streamGenerateContent", "embedContent":
 				return true

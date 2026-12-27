@@ -46,6 +46,7 @@ from tracer.serializers.topics_review_extra import (
     TopicReviewDecisionV2ResponseSerializer,
     TopicReviewListV2ResponseSerializer,
 )
+from tracer.services.topics import night
 from tracer.services.topics.erasure import example_text
 from tracer.services.topics.gate import topics_gated
 from tracer.services.topics.store import lock_project
@@ -260,9 +261,11 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        items = TopicReviewItem.objects.filter(
+        opened = TopicReviewItem.objects.filter(
             project=project, state=TopicReviewState.OPEN
-        ).exclude(lens=MAP_ONLY_LENS)
+        )
+        # Those a nightly run under way has found are listed at its end.
+        items = night.from_before(project, opened).exclude(lens=MAP_ONLY_LENS)
         if data.get("lens"):
             items = items.filter(lens=data["lens"])
         items = items.select_related("merge_suggestion").order_by(
@@ -345,7 +348,8 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
 
     def _revert_absorbed(self, item: TopicReviewItem, target_id, merge_version):
         """Sends the units the nightly refit moved into the merge target
-        back to Other: only rows the refit wrote under the merge's version.
+        back to Other: only rows the refit wrote under the merge's version,
+        also those of a refit under way, which wait to go there (``night``).
         A person's rows are never touched."""
         if not target_id or not merge_version:
             return 0
@@ -354,7 +358,9 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         except ImportError:
             # Without the store nothing was ever moved.
             return 0
-        moved = assignments(item.project, item.lens, topic_ids=[str(target_id)])
+        project, lens = item.project, item.lens
+        holding = [str(target_id), *night.waiting_for(project, lens, target_id)]
+        moved = assignments(project, lens, topic_ids=holding)
         ids = list(
             moved.filter(
                 assigned_by=REFIT_ASSIGNED, taxonomy_version=merge_version
@@ -363,7 +369,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not ids:
             return 0
         return moved.model._base_manager.filter(id__in=ids).update(
-            topic=None, distance=None
+            topic=None, sub_topic=None, distance=None
         )
 
     def _reopen(self, request, item: TopicReviewItem):

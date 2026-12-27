@@ -41,7 +41,9 @@ from tracer.models.topics import (
     TopicStatus,
     TopicTaxonomySource,
     TopicTaxonomyVersion,
+    TopicUnit,
 )
+from tracer.services.topics import night
 
 logger = structlog.get_logger(__name__)
 
@@ -496,13 +498,15 @@ def assign(
     """Places the fact in the lens's topic (None is Other). A person's row is
     replaced only by another person's (``assigned_by="human"``). A new row
     takes the first free one of ``ids`` when given. A fact removed since the
-    caller loaded it is placed nowhere: None is returned."""
+    caller loaded it is placed nowhere: None is returned. One that goes to a
+    topic of a nightly run under way waits for its end (``night.spot``)."""
     pid = _pid(project)
     if str(fact.project_id) != pid or fact.deleted:
         raise ValueError("Assignments require a live fact in this project.")
+    topic_id, sub_topic_id = night.spot(topic_id, sub_topic_id)
     fields = {
-        "topic_id": topic_id or None,
-        "sub_topic_id": sub_topic_id or None,
+        "topic_id": topic_id,
+        "sub_topic_id": sub_topic_id,
         "distance": distance,
         "assigned_by": assigned_by,
         "taxonomy_version": int(taxonomy_version or 0),
@@ -561,9 +565,10 @@ def assign_many(
     if not facts:
         return 0
     by_id = {fact.pk: fact for fact in facts}
+    topic_id, sub_topic_id = night.spot(topic_id)
     fields = {
-        "topic_id": topic_id or None,
-        "sub_topic_id": None,
+        "topic_id": topic_id,
+        "sub_topic_id": sub_topic_id,
         "distance": None,
         "assigned_by": assigned_by,
         "taxonomy_version": int(taxonomy_version or 0),
@@ -647,11 +652,17 @@ _RETURN_CHUNK = 1000
 
 def placed_now(rows) -> dict[str, tuple]:
     """{unit id: (topic id, sub-topic id, placed by, distance)} of assignment
-    rows as they are."""
+    rows as they are; one that a nightly run under way has sorted is where it
+    goes in the end (``night.homes``)."""
+    rows = list(rows)
+    in_none = [row for row in rows if not getattr(row, "topic_id", None)]
+    homes = night.homes(getattr(row, "sub_topic_id", None) for row in in_none)
     placed = {}
     for row in rows:
         topic_id = getattr(row, "topic_id", None)
         sub_id = getattr(row, "sub_topic_id", None)
+        if not topic_id:
+            topic_id, sub_id = homes.get(str(sub_id), (None, None))
         placed[str(row.unit_id)] = (
             str(topic_id) if topic_id else None,
             str(sub_id) if sub_id else None,
@@ -734,6 +745,7 @@ def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) ->
     for group in (note or {}).get("from") or []:
         if not isinstance(group, dict):
             continue
+        home, sub_home = night.spot(group.get("topic"), group.get("sub"))
         units = [str(unit_id) for unit_id in group.get("units") or []]
         distances = dict(zip(units, group.get("dist") or [], strict=False))
         for start in range(0, len(units), _RETURN_CHUNK):
@@ -748,8 +760,8 @@ def give_back(project, lens: str, topic_id, note, taxonomy_version: int, now) ->
                 continue
             rows = list(held.only("id", "unit_id"))
             for row in rows:
-                row.topic_id = group.get("topic") or None
-                row.sub_topic_id = group.get("sub") or None
+                row.topic_id = home
+                row.sub_topic_id = sub_home
                 row.assigned_by = group["by"]
                 row.distance = distances.get(str(row.unit_id))
                 row.taxonomy_version = int(taxonomy_version or 0)
@@ -931,8 +943,10 @@ def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
 def suggestion_units(project, lens: str, review_id, *, window: Window | None = None):
     """The lens's assignments of the units marked as the suggestion's
     (``mark_suggestion``) that are still in Other (no topic, or a catch-all
-    topic) and were not placed by a person."""
-    other = Q(topic__isnull=True) | Q(topic_id__in=catch_all_ids(project, lens))
+    topic) and were not placed by a person; not those a nightly run under way
+    has sorted (``night.unsorted``)."""
+    other = night.unsorted(_pid(project), lens)
+    other |= Q(topic_id__in=catch_all_ids(project, lens))
     lookup = {f"fact__lens_readings__{lens}__{SUGGESTION_KEY}": str(review_id)}
     # The rows themselves, to update: never a stand-in for ``assignments``.
     qs = TopicAssignment.no_workspace_objects.filter(
@@ -1202,8 +1216,9 @@ def coverage(project) -> dict:
 def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
     """``(taxonomy version, centroids)`` the lens sorts against: the newest
     taxonomy version that has centroid rows (a person's edit makes versions
-    without any, which are passed over), and its centroids of open topics.
-    ``(0, [])`` before the first."""
+    without any, which are passed over), and its centroids of open topics,
+    those of a nightly run under way among them (``night``). ``(0, [])``
+    before the first."""
     pid = _pid(project)
     version = TopicCentroid.no_workspace_objects.filter(
         project_id=pid, lens=lens
@@ -1212,11 +1227,11 @@ def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
         return 0, []
     rows = (
         TopicCentroid.no_workspace_objects.filter(
+            night.sorted_into("topic__"),
             project_id=pid,
             lens=lens,
             taxonomy_version=version,
             topic__deleted=False,
-            topic__status__in=OPEN_STATUSES,
         )
         .select_related("topic")
         .order_by("topic_id")
@@ -1225,6 +1240,19 @@ def active_centroids(project, lens: str) -> tuple[int, list[TopicCentroid]]:
 
 
 # ─── Retention and erasure ───────────────────────────────────────────────────
+def _live_of(project_id: str, ids: list[str]):
+    """The live facts of these units, of every kind of unit. The kinds are
+    named because the index that finds a unit (``topic_fact_unit_unique``)
+    begins with them: asked for without, Postgres reads every fact the
+    project has, and a removal holds the project meanwhile."""
+    return TopicSessionFact._base_manager.filter(
+        project_id=project_id,
+        unit__in=TopicUnit.values,
+        unit_id__in=ids,
+        deleted=False,
+    )
+
+
 def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
     """Soft-deletes the facts, assignments and map points of these units.
     Returns the facts it deleted (0 when none was left)."""
@@ -1239,8 +1267,8 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
         # The facts before what hangs off them: a unit being placed right now
         # (``assign``) is waited for, so its new assignment is deleted too.
         fact_ids = list(
-            TopicSessionFact._base_manager.select_for_update(no_key=True)
-            .filter(project_id=project_id, unit_id__in=ids, deleted=False)
+            _live_of(project_id, ids)
+            .select_for_update(no_key=True)
             .order_by("pk")
             .values_list("id", flat=True)
         )
@@ -1269,6 +1297,8 @@ def tombstone_units(project_id: str, unit_ids: list[str]) -> int:
             metrics={},
             signals={},
         )
+        if changed:
+            night.note_removed(project_id)
     return changed
 
 
@@ -1281,13 +1311,24 @@ def erase_units(project_id: str, unit_ids: list[str]) -> int:
     if not ids:
         return 0
     with transaction.atomic():
-        lock_project(project_id)
-        rows = TopicSessionFact._base_manager.filter(
-            project_id=project_id, unit_id__in=ids
+        # The tombstoned ones first, before the project is taken: no index
+        # finds them by their unit, so this reads all there are, and every
+        # writer would wait for it. One tombstoned meanwhile is found among
+        # the live ones, which are looked up before them.
+        fact_ids = set(_live_of(project_id, ids).values_list("pk", flat=True))
+        fact_ids.update(
+            TopicSessionFact._base_manager.filter(
+                project_id=project_id, unit_id__in=ids, deleted=True
+            ).values_list("pk", flat=True)
         )
+        lock_project(project_id)
+        fact_ids.update(_live_of(project_id, ids).values_list("pk", flat=True))
+        rows = TopicSessionFact._base_manager.filter(pk__in=fact_ids)
         # As in ``tombstone_units``: the facts before what hangs off them.
         list(rows.select_for_update().order_by("pk").values_list("pk", flat=True))
         _, per_model = rows.delete()
+        if fact_ids:
+            night.note_removed(project_id)
         TopicAssignment._base_manager.filter(
             project_id=project_id, unit_id__in=ids
         ).delete()

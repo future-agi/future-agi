@@ -36,6 +36,22 @@ export function switchoverOf(deployment) {
     : SWITCHOVER.GAP;
 }
 
+/**
+ * What callers notice where the deployment itself decides it, or null where the
+ * release does. The form for a new version, Roll back and Redeploy all say it.
+ */
+export function switchoverWords(mode, revision) {
+  if (mode === SWITCHOVER.DOWN)
+    return `The agent answers calls again once revision ${revision} has started.`;
+  if (mode === SWITCHOVER.CONTINUOUS)
+    return "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time. Calls of LangGraph clients, A2A, MCP and your own routes wait while the first one is replaced.";
+  return null;
+}
+
+/** The server says that this deployment has a gap, whatever the release promises. */
+export const hasBriefGap = (deployment) =>
+  deployment?.rollbackContinuity === "brief_interruption";
+
 /** The sign-in step before a request failed: the request itself never left. */
 const NOT_SENT = new Set([
   "session_exchange_throttled",

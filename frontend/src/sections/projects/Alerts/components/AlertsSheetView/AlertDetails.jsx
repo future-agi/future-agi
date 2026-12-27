@@ -314,12 +314,16 @@ export default function AlertDetails() {
           {cannotFireNote}
         </Typography>
       )}
-      <Divider
-        sx={{
-          borderColor: "divider",
-        }}
-      />
-      <AlertEmails emails={alertRuleDetails?.notificationEmails} />
+      {alertRuleDetails?.notificationEmails?.length > 0 && (
+        <>
+          <Divider
+            sx={{
+              borderColor: "divider",
+            }}
+          />
+          <AlertEmails emails={alertRuleDetails.notificationEmails} />
+        </>
+      )}
     </Stack>
   );
 }

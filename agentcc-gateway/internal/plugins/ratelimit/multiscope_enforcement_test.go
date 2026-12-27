@@ -38,6 +38,7 @@ func TestMultiScope_AllFourMetricsAcrossAllFiveRequestScopes(t *testing.T) {
 	tenants.Set("org-multi", &tenant.OrgConfig{
 		RateLimiting: &tenant.RateLimitConfig{
 			Enabled:             true,
+			DefaultOutputTokens: 50, // each call has to fit first
 			GlobalRPM:           20,
 			GlobalTPM:           50000,
 			GlobalRPS:           20,
@@ -276,6 +277,113 @@ func TestMultiScope_NativePassThroughTPMEstimationAndCap4096(t *testing.T) {
 		t.Fatalf("native Gemini after settlement refused: %v", res.Error)
 	}
 	p.ProcessResponse(ctx, gemRC2)
+}
+
+// A token count (Anthropic count_tokens, Gemini countTokens) uses no tokens: no
+// token limit, be it the org's, a key's, a provider's or a key's own
+// rate_limit_tpm, holds its prompt, not even a prompt larger than the whole
+// limit. It still counts as a request, and is refused once other requests have
+// spent the minute's tokens.
+func TestMultiScope_TokenCountsUseNoTokens(t *testing.T) {
+	ctx := context.Background()
+	fits, tooLong := strings.Repeat("word ", 64), strings.Repeat("word ", 640) // about 80 and 800 tokens
+	for _, c := range []struct {
+		endpoint string
+		view     func(text string) requestview.NoChatAnswerView
+	}{
+		{"anthropic_count_tokens", func(text string) requestview.NoChatAnswerView {
+			return requestview.AnthropicCountTokens([]byte(`{"model":"m1","messages":[{"role":"user","content":"` + text + `"}]}`))
+		}},
+		{"genai_count_tokens", func(text string) requestview.NoChatAnswerView {
+			return requestview.GeminiCountTokens([]byte(`{"contents":[{"role":"user","parts":[{"text":"`+text+`"}]}]}`), "m1")
+		}},
+	} {
+		newCount := func(orgID, keyID, text string) *models.RequestContext {
+			rc := models.AcquireRequestContext()
+			t.Cleanup(rc.Release)
+			rc.EndpointType = c.endpoint
+			rc.Model = "m1"
+			rc.Metadata["org_id"] = orgID
+			rc.Metadata["auth_key_id"] = keyID
+			rc.PassThrough = c.view(text)
+			return rc
+		}
+		t.Run(c.endpoint+"/org, key and provider limits", func(t *testing.T) {
+			tenants := tenant.NewStore()
+			if err := tenants.Set("org-count", &tenant.OrgConfig{RateLimiting: &tenant.RateLimitConfig{
+				Enabled: true, GlobalRPM: 50, GlobalTPM: 100, PerKeyTPM: 100,
+				Providers: map[string]*tenant.RateLimitBucket{"p1": {TPM: 100}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			lim := ratelimitplugin.NewRateLimiter()
+			t.Cleanup(lim.Stop)
+			p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, nil, lim)
+			t.Cleanup(p.Stop)
+			p.SetTenantStore(tenants)
+
+			for i, text := range []string{fits, fits, fits, tooLong} {
+				rc := newCount("org-count", "k1", text)
+				if res := p.ProcessRequest(ctx, rc); res.Error != nil {
+					t.Fatalf("count %d refused: %v", i+1, res.Error)
+				}
+				hold, apiErr := p.AdmitProviderCapacity(ctx, rc, "p1", true)
+				if apiErr != nil {
+					t.Fatalf("count %d refused by the provider's limit: %v", i+1, apiErr)
+				}
+				hold.Attach(rc)
+				rc.Metadata[models.ResponseStatusMetadataKey] = "200"
+				p.ProcessResponse(ctx, rc)
+				if got := headerMap(rc)["x-ratelimit-remaining-tokens"]; got != "100" {
+					t.Errorf("count %d: x-ratelimit-remaining-tokens = %q, want 100", i+1, got)
+				}
+			}
+			snap, err := p.UsageSnapshot(ctx, "org-count")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if org, prov := snap.Org.Usage, snap.Providers["p1"].Usage; org.TPM != 0 || prov.TPM != 0 || org.RPM != 4 {
+				t.Errorf("after 4 counts: org TPM=%d, provider TPM=%d, org RPM=%d, want 0, 0 and 4", org.TPM, prov.TPM, org.RPM)
+			}
+
+			chat := models.AcquireRequestContext()
+			t.Cleanup(chat.Release)
+			chat.EndpointType = "chat"
+			chat.Model = "m1"
+			chat.Metadata["org_id"] = "org-count"
+			chat.Metadata["auth_key_id"] = "k1"
+			chat.Request = &models.ChatCompletionRequest{Model: "m1", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+			if res := p.ProcessRequest(ctx, chat); res.Error != nil {
+				t.Fatalf("chat after the counts refused: %v", res.Error)
+			}
+			chat.Response = &models.ChatCompletionResponse{Usage: &models.Usage{PromptTokens: 40, CompletionTokens: 60, TotalTokens: 100}}
+			p.ProcessResponse(ctx, chat)
+			if res := p.ProcessRequest(ctx, newCount("org-count", "k1", fits)); res.Error == nil || res.Error.Status != http.StatusTooManyRequests {
+				t.Errorf("count with the minute's tokens spent: got %v, want 429", res.Error)
+			}
+		})
+		t.Run(c.endpoint+"/key's own rate_limit_tpm", func(t *testing.T) {
+			ks := auth.NewKeyStore(config.AuthConfig{Enabled: true, Keys: []config.AuthKeyConfig{{
+				Name: "count", Key: "sk-count-tokens-test", RateLimitTPM: 100,
+			}}})
+			key := ks.Authenticate("sk-count-tokens-test")
+			lim := ratelimitplugin.NewRateLimiter()
+			t.Cleanup(lim.Stop)
+			p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, lim)
+			t.Cleanup(p.Stop)
+			for i, text := range []string{fits, fits, tooLong} {
+				rc := newCount("", key.ID, text)
+				if res := p.ProcessRequest(ctx, rc); res.Error != nil {
+					t.Fatalf("count %d refused: %v", i+1, res.Error)
+				}
+				rc.Metadata[models.ResponseStatusMetadataKey] = "200"
+				p.ProcessResponse(ctx, rc)
+				if got := rc.Metadata["ratelimit_tokens_remaining"]; got != "100" {
+					t.Errorf("count %d: ratelimit_tokens_remaining = %q, want 100", i+1, got)
+				}
+			}
+		})
+	}
 }
 
 // An org config saved without default_output_tokens reserves no output tokens
@@ -571,6 +679,8 @@ func TestMultiScope_StreamingDisconnectReleasesConcurrencyLeaseImmediately(t *te
 	}
 }
 
+// With default_output_tokens the replicas count a key's own tokens together. (Without it
+// each counts for itself: TestAKeysOwnTokensAreCountedByEachReplica.)
 func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -594,6 +704,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 		key := ks.Authenticate("sk-shared-key-tpm")
 		p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, redisstate.NewRateLimiter(c, local, prefix))
 		t.Cleanup(p.Stop)
+		p.SetTenantStore(byEstimateOrg(t, "org-shared"))
 		return p, key.ID, c
 	}
 
@@ -610,7 +721,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	ctx := context.Background()
 	rc1 := models.AcquireRequestContext()
 	defer rc1.Release()
-	rc1.Metadata["auth_key_id"] = keyID
+	rc1.Metadata["auth_key_id"], rc1.Metadata["org_id"] = keyID, "org-shared"
 	mt := 400
 	rc1.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
@@ -631,7 +742,7 @@ func TestRedis_ConfigKeyTPMSharedAcrossReplicasAndEmitsHeaders(t *testing.T) {
 	// Replica B sees the 1100 tokens spent by Replica A in Redis and refuses.
 	rc2 := models.AcquireRequestContext()
 	defer rc2.Release()
-	rc2.Metadata["auth_key_id"] = keyID
+	rc2.Metadata["auth_key_id"], rc2.Metadata["org_id"] = keyID, "org-shared"
 	rc2.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
 		MaxTokens: &mt,
@@ -767,8 +878,19 @@ func (c *captureKeysLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.L
 	return c.RateLimiter.AllowN(checks)
 }
 
-// Regression test for Item 8: standalone config-file keys (orgID == "") with
-// both RPM and TPM must share one Redis Cluster hash tag to avoid CROSSSLOT.
+// byEstimateOrg is a store with an organization that has no limits, and has chosen that a
+// call fits under a token limit before it goes out.
+func byEstimateOrg(t *testing.T, id string) *tenant.Store {
+	t.Helper()
+	tenants := tenant.NewStore()
+	if err := tenants.Set(id, &tenant.OrgConfig{RateLimiting: &tenant.RateLimitConfig{Enabled: true, DefaultOutputTokens: 500}}); err != nil {
+		t.Fatal(err)
+	}
+	return tenants
+}
+
+// Regression test for Item 8: config-file keys with both RPM and TPM, of an organization
+// without limits, must share one Redis Cluster hash tag to avoid CROSSSLOT.
 func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
 	base := ratelimitplugin.NewRateLimiter()
 	t.Cleanup(base.Stop)
@@ -783,10 +905,11 @@ func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
 	key := ks.Authenticate("sk-standalone-tag-test")
 	p := ratelimitplugin.New(config.RateLimitConfig{Enabled: true}, ks, spy)
 	t.Cleanup(p.Stop)
+	p.SetTenantStore(byEstimateOrg(t, "org-tag"))
 
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	rc.Metadata["auth_key_id"] = key.ID
+	rc.Metadata["auth_key_id"], rc.Metadata["org_id"] = key.ID, "org-tag"
 	mt := 50
 	rc.Request = &models.ChatCompletionRequest{
 		Model:     "gpt-4o",
@@ -817,7 +940,7 @@ func TestMultiScope_StandaloneKeyTPMUsesSameRedisClusterHashTag(t *testing.T) {
 
 // Regression test for Items 9a & 9b plus P2 guards:
 // - TPM is refunded when ProcessResponse runs with empty rc.Errors on timeout/cancel/nil-response;
-// - non-response pass-throughs (genai_count_tokens) keep estimate unless upstream_status >= 400;
+// - non-response pass-throughs (genai_embed) keep estimate unless upstream_status >= 400;
 // - concurrency lease keepalive survives cancellation of a short-lived dial/open context;
 // - AdmitProviderCapacity(ctx, nil, "p1") is nil-safe and video endpoints reserve 0 output tokens.
 func TestMultiScope_RefundOnEmptyErrorsAndKeepaliveSurvivesShortContext(t *testing.T) {

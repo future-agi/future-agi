@@ -6,7 +6,6 @@ export const EMPTY = "—";
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 export function formatCpus(cpus) {
   if (typeof cpus !== "number" || !Number.isFinite(cpus)) return EMPTY;
@@ -41,15 +40,17 @@ export function formatDuration(seconds) {
     return EMPTY;
   const s = Math.round(seconds);
   if (s < MINUTE) return `${s} s`;
-  if (s < HOUR) return `${Math.round(s / MINUTE)} min`;
-  if (s < DAY) {
-    const h = Math.floor(s / HOUR);
-    const m = Math.round((s % HOUR) / MINUTE);
-    return m ? `${h} h ${m} min` : `${h} h`;
+  // The whole time is rounded first and split then: 3 h 59 min 40 s is 4 h,
+  // not 3 h and 60 min.
+  const minutes = Math.round(s / MINUTE);
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 24 * 60) {
+    const m = minutes % 60;
+    return `${Math.floor(minutes / 60)} h${m ? ` ${m} min` : ""}`;
   }
-  const d = Math.floor(s / DAY);
-  const h = Math.round((s % DAY) / HOUR);
-  return h ? `${d} d ${h} h` : `${d} d`;
+  const hours = Math.round(s / HOUR);
+  const h = hours % 24;
+  return `${Math.floor(hours / 24)} d${h ? ` ${h} h` : ""}`;
 }
 
 export function formatMs(ms) {
@@ -120,19 +121,6 @@ export function shortId(id, keep = 8) {
   return id.length > keep * 2 + 1 ? `${id.slice(0, keep)}…${id.slice(-4)}` : id;
 }
 
-/**
- * Who did an Activity entry. EE writes the idle reaper and other automatic
- * work as `system:<what>`: those read as "Automatic" (with "(idle)" for the
- * idle hibernation), never as the internal name. A person is EE's account id
- * until the Activity API names people, shortened.
- */
-export function actorLabel(actor) {
-  if (typeof actor !== "string" || actor === "") return EMPTY;
-  if (actor.startsWith("system:"))
-    return /idle|reap/i.test(actor) ? "Automatic (idle)" : "Automatic";
-  return shortId(actor);
-}
-
 const STATE_LABELS = {
   active: "Running",
   hibernated: "Hibernated",
@@ -169,9 +157,10 @@ export function runtimeLabel(kind) {
   return RUNTIME_LABELS[kind] || kind || EMPTY;
 }
 
+/** With the network on, what it may reach is in its policy (./networkPolicy.js). */
 const NETWORK_LABELS = {
   none: "Off",
-  full: "Policy-controlled",
+  full: "On",
   host: "Host network",
 };
 

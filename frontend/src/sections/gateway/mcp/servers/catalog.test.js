@@ -1,3 +1,6 @@
+/* global process -- one test reads a file of the repository */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,6 +8,7 @@ import {
   STATUS_FILTERS,
   carriedFields,
   filterServers,
+  PROBE_ERRORS,
   probeMessage,
   serverAuth,
   serverRows,
@@ -340,8 +344,25 @@ describe("the connect flow", () => {
       ok: false,
       text: "This URL did not answer as an MCP server. Use the server's MCP endpoint (it often ends in /mcp).",
     });
+    // A code that a newer gateway may send is still shown.
     expect(probeMessage({ ok: false, error: "http_401" }).text).toMatch(
       /http_401/,
     );
+  });
+
+  it("has a sentence for every code of the gateway's probe", () => {
+    const probe = readFileSync(
+      resolve(process.cwd(), "../agentcc-gateway/internal/mcp/probe.go"),
+      "utf8",
+    );
+    const codes = [...probe.matchAll(/ProbeErr\w+\s*=\s*"(\w+)"/g)].map(
+      ([, code]) => code,
+    );
+    expect(codes.length).toBeGreaterThan(5);
+    expect(Object.keys(PROBE_ERRORS).sort()).toEqual([...codes].sort());
+    for (const code of codes) {
+      const { text } = probeMessage({ ok: false, error: code });
+      expect(text).not.toContain(code);
+    }
   });
 });

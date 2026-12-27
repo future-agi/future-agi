@@ -560,7 +560,8 @@ func TestTranslateRequest_NormalizesJSONToolSchemaForGemini(t *testing.T) {
 	gr, _ := translateRequest(req)
 
 	got := string(gr.Tools[0].FunctionDeclarations[0].ParametersJSONSchema)
-	want := string(normalizeToolSchema(params))
+	sent, _ := models.GeminiToolSchema(params, false)
+	want := string(sent)
 	if got != want {
 		t.Errorf("ParametersJSONSchema = %s, want %s", got, want)
 	}
@@ -2350,6 +2351,25 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 				t.Errorf("stream native finish reason for %q = %v, want %q", testCase.gemini, choice.NativeFinishReason, testCase.gemini)
 			}
 		})
+	}
+}
+
+// The token limit can cut an answer after its first call. "tool_calls" would tell the
+// client that these are all calls.
+func TestFinishReason_TokenLimitAfterACall(t *testing.T) {
+	resp := &geminiResponse{Candidates: []geminiCandidate{{
+		Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
+		FinishReason: "MAX_TOKENS",
+	}}}
+	if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
+		t.Errorf("non-stream finish reason = %q, want length", got)
+	}
+	chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"MAX_TOKENS"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
+		t.Errorf("stream finish reason = %v, want length", got)
 	}
 }
 

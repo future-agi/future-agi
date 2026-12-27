@@ -116,7 +116,7 @@ func (p *Pool) apply(specs map[string]spec, errs map[string]error, snapshot *ten
 			p.retireLocked(old, false)
 			start[e] = nil
 		case old.spec().fp == sp.fp:
-			old.sp.Store(&sp)
+			old.takeSpec(sp)
 			old.dropPendingUnless(sp.fp)
 			next[id] = old
 		case !old.connected():
@@ -316,6 +316,9 @@ func (p *Pool) Client(serverID, credKey string, auth mcp.AuthOverride) (mcp.Upst
 		var limited *ratelimit.Error
 		if errors.As(err, &limited) {
 			return nil, limited
+		}
+		if sp.credentialRequired && !user {
+			return nil, e.notConnected()
 		}
 		if sp.credentialRequired {
 			return nil, mcp.CredentialRequired(serverID, "needs_reauth")

@@ -582,6 +582,65 @@ class DefaultQueueArchived(Exception):
         self.queue = queue
 
 
+_DEFAULT_QUEUE_NAME_PREFIX = "Default - "
+_DEFAULT_QUEUE_NAME_MAX_LENGTH = 255
+
+
+def default_queue_name(scope_name: str | None) -> str:
+    """Build a default annotation queue name that fits within 255 characters."""
+    name = scope_name or ""
+    return f"{_DEFAULT_QUEUE_NAME_PREFIX}{name}"[:_DEFAULT_QUEUE_NAME_MAX_LENGTH]
+
+
+def create_default_queue_atomic(
+    *,
+    lookup: dict[str, Any],
+    organization: Any,
+    workspace: Any,
+    scope_name: str | None,
+    created_by: Any,
+) -> tuple[Any, bool]:
+    """Create the default queue for *lookup* inside a savepoint, or fetch the winner.
+
+    Returns ``(queue, created)``. The ``AnnotationQueue.objects.create`` runs
+    inside a nested ``transaction.atomic()`` savepoint so an ``IntegrityError``
+    from a concurrent creator hitting ``unique_default_queue_per_*`` rolls back
+    only the savepoint without poisoning an outer transaction (e.g. bulk score
+    writes). Re-raises ``IntegrityError`` if no active default queue exists for
+    the scope after the collision.
+    """
+    from django.db import IntegrityError, transaction
+
+    from model_hub.models.annotation_queues import (
+        AnnotationQueue,
+        AnnotationQueueStatusChoices,
+    )
+
+    try:
+        with transaction.atomic():
+            queue = AnnotationQueue.objects.create(
+                is_default=True,
+                name=default_queue_name(scope_name),
+                description=f"Default annotation queue for {scope_name}",
+                status=AnnotationQueueStatusChoices.ACTIVE.value,
+                organization=organization,
+                workspace=workspace,
+                created_by=created_by,
+                **lookup,
+            )
+            return queue, True
+    except IntegrityError:
+        existing = AnnotationQueue.objects.filter(
+            **lookup,
+            is_default=True,
+            deleted=False,
+            organization=organization,
+        ).first()
+        if existing is None:
+            raise
+        return existing, False
+
+
 def resolve_default_queue_for_source(source_type, source_obj, organization, user):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
@@ -601,10 +660,7 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     ``/scores/`` and ``/scores/bulk/`` route through here so every Score
     row has a non-null queue_item — matching the new per-queue uniqueness.
     """
-    from model_hub.models.annotation_queues import (
-        AnnotationQueue,
-        AnnotationQueueStatusChoices,
-    )
+    from model_hub.models.annotation_queues import AnnotationQueue
 
     if organization is None:
         return None
@@ -661,17 +717,17 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         if _matches_organization(ws_org, organization):
             workspace = source_workspace
 
-    queue = AnnotationQueue.objects.create(
-        is_default=True,
-        name=f"Default - {scope_name}",
-        description=f"Default annotation queue for {scope_name}",
-        status=AnnotationQueueStatusChoices.ACTIVE.value,
+    queue, created = create_default_queue_atomic(
+        lookup=lookup,
         organization=organization,
         workspace=workspace,
+        scope_name=scope_name,
         created_by=user,
-        **lookup,
     )
-    _ensure_default_queue_member_can_manage(queue, user)
+    if created:
+        _ensure_default_queue_member_can_manage(queue, user)
+    else:
+        _ensure_default_queue_annotator(queue, user)
     return queue
 
 
@@ -697,6 +753,8 @@ def _ensure_default_queue_annotator(queue, user):
             user_id=str(getattr(user, "id", "")),
         )
         return None
+
+    from django.db import IntegrityError, transaction
 
     from model_hub.models.annotation_queues import AnnotationQueueAnnotator
     from model_hub.models.choices import AnnotatorRole
@@ -724,12 +782,23 @@ def _ensure_default_queue_annotator(queue, user):
         )
         return soft_deleted
 
-    return AnnotationQueueAnnotator.objects.create(
-        queue=queue,
-        user=user,
-        role=AnnotatorRole.ANNOTATOR.value,
-        roles=[AnnotatorRole.ANNOTATOR.value],
-    )
+    try:
+        with transaction.atomic():
+            return AnnotationQueueAnnotator.objects.create(
+                queue=queue,
+                user=user,
+                role=AnnotatorRole.ANNOTATOR.value,
+                roles=[AnnotatorRole.ANNOTATOR.value],
+            )
+    except IntegrityError:
+        existing = AnnotationQueueAnnotator.objects.filter(
+            queue=queue,
+            user=user,
+            deleted=False,
+        ).first()
+        if existing is None:
+            raise
+        return existing
 
 
 def _ensure_default_queue_member_can_manage(queue, user):
@@ -748,6 +817,8 @@ def _ensure_default_queue_member_can_manage(queue, user):
             user_id=str(getattr(user, "id", "")),
         )
         return None
+
+    from django.db import IntegrityError, transaction
 
     from model_hub.models.annotation_queues import (
         FULL_ACCESS_QUEUE_ROLES,
@@ -786,12 +857,30 @@ def _ensure_default_queue_member_can_manage(queue, user):
         )
         return soft_deleted
 
-    return AnnotationQueueAnnotator.objects.create(
-        queue=queue,
-        user=user,
-        role=AnnotatorRole.MANAGER.value,
-        roles=FULL_ACCESS_QUEUE_ROLES,
-    )
+    try:
+        with transaction.atomic():
+            return AnnotationQueueAnnotator.objects.create(
+                queue=queue,
+                user=user,
+                role=AnnotatorRole.MANAGER.value,
+                roles=FULL_ACCESS_QUEUE_ROLES,
+            )
+    except IntegrityError:
+        existing = AnnotationQueueAnnotator.objects.filter(
+            queue=queue,
+            user=user,
+            deleted=False,
+        ).first()
+        if existing is None:
+            raise
+        if (
+            existing.role != AnnotatorRole.MANAGER.value
+            or existing.normalized_roles != FULL_ACCESS_QUEUE_ROLES
+        ):
+            existing.role = AnnotatorRole.MANAGER.value
+            existing.roles = FULL_ACCESS_QUEUE_ROLES
+            existing.save(update_fields=["role", "roles", "updated_at"])
+        return existing
 
 
 def resolve_default_queue_item_for_source(source_type, source_obj, organization, user):

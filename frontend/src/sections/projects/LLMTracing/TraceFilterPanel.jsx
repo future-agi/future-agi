@@ -6,6 +6,7 @@
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
 import { replayBlockProps } from "src/utils/replay-block";
+import { normalizeFieldType } from "./normalizeFieldType";
 import {
   Checkbox,
   Radio,
@@ -87,6 +88,7 @@ import {
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
 import {
   OBSERVE_SKILL_COPY,
+  SKILL_COLUMNS,
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
@@ -349,6 +351,7 @@ export const getSkillFilterFields = (tab) => {
     type: "string",
     category: "skills",
     apiColType: SKILL_COL_TYPE,
+    ...(SKILL_COLUMNS[value]?.ops?.includes("in") ? {} : { singleValue: true }),
     ...extra,
   });
   return [
@@ -591,6 +594,7 @@ export const toStaticFilterProperty = (
       : {}),
     ...(field.operators ? { operators: field.operators } : {}),
     ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
+    ...(field.singleValue ? { singleValue: true } : {}),
   };
   // Skill fields are not in the dashboard property registry.
   if (property.apiColType === SKILL_COL_TYPE) return property;
@@ -994,44 +998,6 @@ const BASIC_TO_QUERY_OP = {
   equals: "equals",
   not_equals: "not_equals",
   starts_with: "starts_with",
-};
-
-const NUMERIC_TYPES = new Set([
-  "number",
-  "float",
-  "integer",
-  "int",
-  "decimal",
-  "double",
-  "numeric",
-  "long",
-]);
-
-const DATE_TYPES = new Set(["date", "datetime", "timestamp"]);
-const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
-const ARRAY_TYPES = new Set(["array", "list", "json"]);
-const MAP_TYPES = new Set(["map", "object"]);
-
-const normalizeFieldType = (rawType, attributeTypes) => {
-  if (!rawType) return "string";
-  const t = String(rawType).toLowerCase();
-  // The catalog uses json for a union of storage types, not just arrays.
-  // Mixed scalars use the typed value picker so equality preserves each type.
-  if (
-    t === "json" &&
-    Array.isArray(attributeTypes) &&
-    attributeTypes.length > 1 &&
-    attributeTypes.every((type) =>
-      ["string", "number", "boolean"].includes(type),
-    )
-  )
-    return "string";
-  if (NUMERIC_TYPES.has(t)) return "number";
-  if (DATE_TYPES.has(t)) return "date";
-  if (BOOLEAN_TYPES.has(t)) return "boolean";
-  if (ARRAY_TYPES.has(t)) return "array";
-  if (MAP_TYPES.has(t)) return "map";
-  return "string";
 };
 
 const isPlainObject = (value) =>
@@ -1542,7 +1508,8 @@ export function findTraceFilterProperty(properties, filter) {
 // The server takes at most 256 choices and 256 choice labels for a field,
 // each label at most 512 characters (AIFilterSchemaFieldSerializer), and
 // matches an answer to a choice by its string form, so choices go as plain
-// values with their labels beside them.
+// values with their labels beside them. The same 256-choice request limit
+// applies to both smart-mode and schema-grounded AI filter schemas.
 const AI_SCHEMA_CHOICE_LIMIT = 256;
 const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
 
@@ -6710,9 +6677,12 @@ const TraceFilterPanel = ({
         // refuses the whole request.
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
-          const type = ["number", "integer", "float"].includes(p.type)
-            ? "number"
-            : "string";
+          let type = "string";
+          if (["number", "integer", "float"].includes(p.type)) {
+            type = "number";
+          } else if (["date", "datetime", "timestamp"].includes(p.type)) {
+            type = "datetime";
+          }
           return {
             field: p.id,
             property_id: p.registryId,
@@ -6720,7 +6690,9 @@ const TraceFilterPanel = ({
             category: p.category,
             type,
             operators: getOperators(p.type).map((o) => o.value),
-            ...(Array.isArray(p.choices) && p.choices.length
+            ...(Array.isArray(p.choices) &&
+            p.choices.length > 0 &&
+            p.choices.length <= AI_SCHEMA_CHOICE_LIMIT
               ? { choices: p.choices }
               : {}),
           };

@@ -36,21 +36,8 @@ const isDefaultFilters = (filters) => {
   return filters.every((f) => !f?.column_id || f.column_id === "");
 };
 
-export const useLLMTracingFilters = (
-  defaultFilter,
-  defaultDateFilter,
-  mainFilterName,
-  dateFilterName,
-  columns,
-  getFilterExtraProperties,
-  preserveRuntimeWindow = false,
-) => {
-  const [filters, setFilters] = useUrlState(mainFilterName, defaultFilter);
-
-  const [rawDateFilter, setDateFilter] = useUrlState(
-    dateFilterName,
-    defaultDateFilter,
-  );
+export const useObserveUrlDateFilter = (key, defaultDateFilter) => {
+  const [rawDateFilter, setDateFilter] = useUrlState(key, defaultDateFilter);
 
   const dayStart = useLocalDayStart();
 
@@ -68,6 +55,25 @@ export const useLLMTracingFilters = (
       setDateFilter(dateFilter);
     }
   }, [dateFilter, rawDateFilter, defaultDateFilter, setDateFilter]);
+
+  return [dateFilter, setDateFilter];
+};
+
+export const useLLMTracingFilters = (
+  defaultFilter,
+  defaultDateFilter,
+  mainFilterName,
+  dateFilterName,
+  columns,
+  getFilterExtraProperties,
+  preserveRuntimeWindow = false,
+) => {
+  const [filters, setFilters] = useUrlState(mainFilterName, defaultFilter);
+
+  const [dateFilter, setDateFilter] = useObserveUrlDateFilter(
+    dateFilterName,
+    defaultDateFilter,
+  );
 
   const reverseEvalColumnIds = useMemo(() => {
     return columns.filter((c) => c?.reverseOutput).map((c) => c.id);

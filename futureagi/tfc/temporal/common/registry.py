@@ -465,6 +465,7 @@ def _ensure_workflows_registered() -> None:
             refit.topics_refit_plan,
             refit.topics_refit_lens,
             refit.topics_emerging_lens,
+            refit.topics_refit_end,
             refit.topics_refit_finish,
         ],
     )

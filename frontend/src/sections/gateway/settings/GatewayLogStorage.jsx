@@ -12,19 +12,29 @@ import axiosInstance from "src/utils/axios";
 import {
   DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
   getBillingV2Endpoint,
+  leavesLogModeForGood,
   normalizeLogStorageMode,
+  offeredLogStorageOptions,
 } from "src/sections/settings/BillingV2/retentionConstants";
+import { wasRefused } from "src/sections/settings/BillingV2/useRetentionReadAgain";
 import { getErrorMessage } from "../../settings/integrations/utils";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import {
   gatewayConfigRefreshFailed,
   refreshGatewayConfig,
 } from "../providers/hooks/useGatewayConfig";
 
+const labelOf = (mode) =>
+  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.find(({ key }) => key === mode)?.label;
+
 const SAVES_NOW =
   "Saves now, separately from Save and activate. Applies to new requests.";
 const READING = "Reading the mode that is applied.";
+const UPDATED = "Gateway request log storage updated";
 const NOT_UPDATED = "Failed to update gateway request log storage";
+const NOT_CERTAIN =
+  "No clear answer came, so it is not certain that gateway request log storage was updated";
 const GATEWAY_LOGS_NOTHING =
   "This gateway does not log requests, so nothing is stored in any mode.";
 
@@ -46,6 +56,9 @@ export default function GatewayLogStorage({
   // The mode being saved, until the config is read again.
   const [savingMode, setSavingMode] = useState(null);
   const saving = useRef(false);
+  // The mode somebody chose instead of one that cannot be chosen again.
+  const [leavingFor, setLeavingFor] = useState(null);
+  const [asksToLeave, setAsksToLeave] = useState(false);
 
   const [openedAt] = useState(() => Date.now());
 
@@ -65,7 +78,8 @@ export default function GatewayLogStorage({
 
   const applied = answered ? config?.gateway_log_storage_mode : undefined;
   const unread = answered && (isError || !applied);
-  const mode = savingMode ?? (applied ? normalizeLogStorageMode(applied) : "");
+  const appliedMode = applied ? normalizeLogStorageMode(applied) : "";
+  const mode = savingMode ?? appliedMode;
   // Only what was read after the last save can say so.
   const storesNothing =
     answered &&
@@ -90,17 +104,27 @@ export default function GatewayLogStorage({
       const readAgain = !gatewayConfigRefreshFailed(queryClient);
       enqueueSnackbar(
         readAgain
-          ? "Gateway request log storage updated"
+          ? UPDATED
           : "Gateway request log storage saved, but the applied mode could not be read again",
         { variant: readAgain ? "success" : "warning" },
       );
     } catch (error) {
-      // The save can be stored although its answer was lost.
-      await refreshGatewayConfig(queryClient);
-      enqueueSnackbar(
-        error?.statusCode ? getErrorMessage(error, NOT_UPDATED) : NOT_UPDATED,
-        { variant: "error" },
-      );
+      const reason = error?.statusCode
+        ? getErrorMessage(error, NOT_UPDATED)
+        : NOT_UPDATED;
+      if (wasRefused(error)) {
+        enqueueSnackbar(reason, { variant: "error" });
+        return;
+      }
+      // The save can be stored although its answer was lost: the mode that is
+      // applied now says so. `refetch` waits for the read that has begun.
+      refreshGatewayConfig(queryClient);
+      const read = await refetch({ cancelRefetch: false });
+      const now = read.isError ? null : read.data?.gateway_log_storage_mode;
+      if (!now) enqueueSnackbar(NOT_CERTAIN, { variant: "warning" });
+      else if (normalizeLogStorageMode(now) === nextMode)
+        enqueueSnackbar(UPDATED, { variant: "success" });
+      else enqueueSnackbar(reason, { variant: "error" });
     } finally {
       saving.current = false;
       setSavingMode(null);
@@ -144,13 +168,24 @@ export default function GatewayLogStorage({
           size="small"
           label="Log storage mode"
           value={mode}
-          onChange={(event) => save(event.target.value)}
+          onChange={(event) => {
+            const nextMode = event.target.value;
+            if (leavesLogModeForGood(appliedMode, nextMode)) {
+              setLeavingFor(nextMode);
+              setAsksToLeave(true);
+            } else {
+              save(nextMode);
+            }
+          }}
           disabled={!canEdit || !answered || savingMode !== null}
           inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
           helperText={helperText}
           sx={{ minWidth: 320 }}
         >
-          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
+          {offeredLogStorageOptions(
+            DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
+            appliedMode,
+          ).map((option) => (
             <MenuItem
               key={option.key}
               value={option.key}
@@ -165,6 +200,18 @@ export default function GatewayLogStorage({
           ))}
         </TextField>
       )}
+      <ConfirmDialog
+        open={asksToLeave}
+        title={`Change to ${labelOf(leavingFor)}?`}
+        message={`You cannot choose ${labelOf(appliedMode)} again for now. It stores the same as Raw gateway logs at the moment.`}
+        confirmLabel="Change mode"
+        onClose={() => setAsksToLeave(false)}
+        onExited={() => setLeavingFor(null)}
+        onConfirm={() => {
+          setAsksToLeave(false);
+          save(leavingFor);
+        }}
+      />
     </Box>
   );
 }

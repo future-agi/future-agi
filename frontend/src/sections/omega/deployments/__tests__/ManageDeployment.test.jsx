@@ -534,7 +534,7 @@ describe("Pause and start again", () => {
     const { api } = engine(paused());
     openDetail(api, "settings");
     expect(await screen.findByTestId("hold-notice")).toHaveTextContent(
-      "Ask a workspace owner or admin to start it again.",
+      "Ask an owner or admin of the organization to start it again.",
     );
     expect(screen.queryByTestId("manage-menu")).toBeNull();
     expect(screen.queryByTestId("notice-start")).toBeNull();

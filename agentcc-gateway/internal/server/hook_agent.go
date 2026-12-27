@@ -68,7 +68,7 @@ func inferStep(a *models.AgentContext, req *models.ChatCompletionRequest) models
 	switch {
 	case turn > 0 && bytes.Equal(bytes.TrimSpace(req.ToolChoice), []byte(`"none"`)):
 		return models.StepFinal
-	case req.ResponseFormat != nil && req.ResponseFormat.Type != "text":
+	case req.RequiredFormat() != nil && req.RequiredFormat().Type != "text":
 		return models.StepExtract
 	case len(req.Tools) > 0:
 		return models.StepAct

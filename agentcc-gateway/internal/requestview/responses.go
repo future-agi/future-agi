@@ -99,19 +99,21 @@ func readResponses(d *doc) (*chat, error) {
 					return nil, err
 				}
 				description, _ := stringField(o, at, "description")
-				b.tool(name, description, o["parameters"])
+				b.tool(name, description, o["parameters"], at, "parameters")
 			case "mcp":
 				// An MCP server's tools, by the server: mcp:<its label>,
 				// as on /v1/messages.
 				label, _ := stringField(o, at, "server_label")
-				b.tool(mcpToolName(label), "", nil)
+				b.tool(mcpToolName(label), "", nil, nil, "")
 			default:
 				// A tool the provider runs (web search, file search, ...),
 				// by its type.
-				b.tool(kind, "", nil)
+				b.tool(kind, "", nil, nil, "")
 			}
 		}
 	}
+	output, _ := d.object(top["text"])
+	b.c.sent.ResponseSchemas = []json.RawMessage{output["format"]}
 	return &b.c, nil
 }
 
@@ -277,7 +279,9 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 				if s, ok := asString(rawOut); ok {
 					tm.addText(text{at: at.to("output"), value: s})
 				} else if first(rawOut) == '[' || first(rawOut) == '{' {
-					d.pickText(tm, rawOut, at.to("output"))
+					outAt := at.to("output")
+					d.pickText(tm, rawOut, outAt)
+					responsesStructuredToolFields(d, tm, rawOut, outAt, len(outAt))
 				} else {
 					return readError(at.to("output"), "is not a string or structured output")
 				}
@@ -286,7 +290,9 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 				if s, ok := asString(rawErr); ok {
 					tm.addText(text{at: at.to("error"), value: s})
 				} else if first(rawErr) == '[' || first(rawErr) == '{' {
-					d.pickText(tm, rawErr, at.to("error"))
+					errAt := at.to("error")
+					d.pickText(tm, rawErr, errAt)
+					responsesStructuredToolError(d, tm, rawErr, errAt, len(errAt))
 				} else {
 					return readError(at.to("error"), "is not a string or structured error")
 				}
@@ -308,16 +314,48 @@ func responsesItem(b *builder, raw json.RawMessage, at path) error {
 			id, _ = stringField(o, at, "id")
 		}
 		tm := &message{role: "tool", toolCallID: id}
-		if err := responsesContent(d, tm, o["output"], at.to("output")); err != nil {
+		if err := responsesToolOutput(d, tm, o["output"], at.to("output")); err != nil {
 			return err
 		}
 		b.add(tm)
+	case kind == "mcp_approval_response":
+		reason, err := stringField(o, at, "reason")
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			m := &message{role: "user"}
+			m.addText(text{at: at.to("reason"), value: reason})
+			b.add(m)
+		}
 	case kind == "reasoning" || kind == "item_reference":
 		// The model's own reasoning, and an item stored at the provider.
 	default:
 		m := &message{role: "user"}
 		d.pickText(m, raw, at)
+		if kind == "mcp_call_output" || kind == "mcp_list_tools" {
+			responsesStructuredToolFields(d, m, raw, at, len(at))
+		}
 		b.add(m)
+	}
+	// What a check that blocks reads of the item, and no message above holds.
+	leave := func(raw ...json.RawMessage) { b.c.sent.Others = append(b.c.sent.Others, raw...) }
+	switch kind {
+	case "mcp_approval_request":
+		leave(o["arguments"])
+	case "mcp_call_output", "mcp_list_tools":
+		if first(o["error"]) == '"' {
+			leave(o["error"])
+		}
+		tools, _ := d.array(o["tools"])
+		for _, raw := range tools {
+			tool, _ := d.object(raw)
+			leave(tool["name"], tool["description"], tool["input_schema"])
+		}
+	case "custom_tool_call", "local_shell_call", "shell_call", "apply_patch_call", "code_interpreter_call", "mcp_call",
+		"custom_tool_call_output", "local_shell_call_output", "shell_call_output", "apply_patch_call_output",
+		"reasoning", "item_reference":
+		models.EachText(o["content"], func(text string) { leave(marshalString(text)) })
 	}
 	return nil
 }
@@ -384,4 +422,177 @@ func responsesPart(d *doc, m *message, raw json.RawMessage, at path) error {
 		d.pickText(m, raw, at)
 	}
 	return nil
+}
+
+// responsesToolOutput reads a Responses tool output item's output field: a
+// string or a list of content parts, additionally inspecting structured tool
+// fields (input_file filename/file_url, error.message, and structuredContent).
+func responsesToolOutput(d *doc, m *message, raw json.RawMessage, at path) error {
+	switch {
+	case absent(raw):
+		return nil
+	case first(raw) == '"':
+		s, _ := asString(raw)
+		m.addText(text{at: at, value: s})
+		return nil
+	case first(raw) == '[':
+		parts, ok := d.array(raw)
+		if !ok {
+			return readError(at, "is not a list of content parts")
+		}
+		for j, part := range parts {
+			partAt := at.to(j)
+			if err := responsesPart(d, m, part, partAt); err != nil {
+				return err
+			}
+			responsesStructuredToolFields(d, m, part, partAt, len(partAt))
+		}
+		return nil
+	}
+	return readError(at, "is neither a string nor a list of content parts")
+}
+
+// responsesStructuredToolFields walks structured Responses tool output/error
+// values to collect fields outside models.TextField: input_file filename and
+// file_url, error.message, and string leaves under structuredContent.
+func responsesStructuredToolFields(d *doc, m *message, raw json.RawMessage, at path, depth int) {
+	switch first(raw) {
+	case '{':
+		if depth >= MaxDepth {
+			d.tooDeep(at)
+			return
+		}
+		keys, values, ok := d.members(raw)
+		if !ok {
+			return
+		}
+		last := lastOf(keys)
+		kind := ""
+		for i, k := range keys {
+			if last(i) && k == "type" {
+				kind, _ = asString(values[i])
+			}
+		}
+		for i, k := range keys {
+			if !last(i) || k == "input" || k == "arguments" {
+				continue
+			}
+			v := values[i]
+			switch {
+			case kind == "input_file" && (k == "filename" || k == "file_url"):
+				if s, ok := asString(v); ok && s != "" {
+					m.addText(text{at: at.to(k), value: s, canEmpty: true})
+				}
+			case k == "structuredContent":
+				responsesStructuredStrings(d, m, v, at.to(k), depth+1)
+			case k == "error" && (first(v) == '{' || first(v) == '['):
+				responsesStructuredToolError(d, m, v, at.to(k), depth+1)
+			case first(v) == '{' || first(v) == '[':
+				responsesStructuredToolFields(d, m, v, at.to(k), depth+1)
+			}
+		}
+	case '[':
+		if depth >= MaxDepth {
+			d.tooDeep(at)
+			return
+		}
+		a, ok := d.array(raw)
+		if !ok {
+			return
+		}
+		for i, v := range a {
+			responsesStructuredToolFields(d, m, v, at.to(i), depth+1)
+		}
+	}
+}
+
+// responsesStructuredToolError collects error.message and nested structured
+// fields from a structured Responses tool error value.
+func responsesStructuredToolError(d *doc, m *message, raw json.RawMessage, at path, depth int) {
+	if first(raw) != '{' {
+		responsesStructuredToolFields(d, m, raw, at, depth)
+		return
+	}
+	if depth >= MaxDepth {
+		d.tooDeep(at)
+		return
+	}
+	keys, values, ok := d.members(raw)
+	if !ok {
+		return
+	}
+	last := lastOf(keys)
+	for i, k := range keys {
+		if !last(i) {
+			continue
+		}
+		v := values[i]
+		switch {
+		case k == "message":
+			if s, ok := asString(v); ok {
+				m.addText(text{at: at.to(k), value: s, canEmpty: true})
+			}
+		case k == "structuredContent":
+			responsesStructuredStrings(d, m, v, at.to(k), depth+1)
+		case first(v) == '{' || first(v) == '[':
+			responsesStructuredToolFields(d, m, v, at.to(k), depth+1)
+		}
+	}
+}
+
+// responsesStructuredStrings collects string leaves inside structuredContent
+// while skipping keys/lists already collected by doc.pickText.
+func responsesStructuredStrings(d *doc, m *message, raw json.RawMessage, at path, depth int) {
+	switch first(raw) {
+	case '"':
+		if s, ok := asString(raw); ok {
+			m.addText(text{at: at, value: s, canEmpty: true})
+		}
+	case '{':
+		if depth >= MaxDepth {
+			d.tooDeep(at)
+			return
+		}
+		keys, values, ok := d.members(raw)
+		if !ok {
+			return
+		}
+		last := lastOf(keys)
+		for i, k := range keys {
+			if !last(i) {
+				continue
+			}
+			v := values[i]
+			field, _ := models.TextField([]byte(k), false)
+			if field != "" {
+				if first(v) == '"' {
+					continue
+				}
+				if first(v) == '[' && depth+1 < MaxDepth {
+					if a, ok := d.array(v); ok {
+						for j, e := range a {
+							if first(e) == '"' {
+								continue
+							}
+							responsesStructuredStrings(d, m, e, at.to(k, j), depth+2)
+						}
+						continue
+					}
+				}
+			}
+			responsesStructuredStrings(d, m, v, at.to(k), depth+1)
+		}
+	case '[':
+		if depth >= MaxDepth {
+			d.tooDeep(at)
+			return
+		}
+		a, ok := d.array(raw)
+		if !ok {
+			return
+		}
+		for i, v := range a {
+			responsesStructuredStrings(d, m, v, at.to(i), depth+1)
+		}
+	}
 }

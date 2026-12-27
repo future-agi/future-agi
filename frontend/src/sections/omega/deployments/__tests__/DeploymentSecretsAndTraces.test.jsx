@@ -1,5 +1,6 @@
 import React from "react";
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { serializeFilterListForApi } from "src/api/contracts/filter-contract";
@@ -330,6 +331,29 @@ describe("Real deployment secrets, env state, and Observe traces", () => {
     expect(screen.getByTestId("deployment-traces-pane")).not.toHaveTextContent(
       "rev_04",
     );
+  });
+
+  it("does not say that there are no traces when nobody could read them, and reads them again on request", async () => {
+    tracerState.readQuery.mockRejectedValue(new Error("Observe is away."));
+    renderDeployments(
+      <DeploymentTracesPane deployment={detailView({ observe: LINKED })} />,
+      { api: fakeApi() },
+    );
+    expect(await screen.findByTestId("traces-error-alert")).toHaveTextContent(
+      "Observe is away.",
+    );
+    expect(screen.getByTestId("traces-unknown-state")).toHaveTextContent(
+      "The traces of this agent could not be read.",
+    );
+    expect(screen.queryByTestId("traces-empty-state")).toBeNull();
+
+    tracerState.readQuery.mockResolvedValue({
+      data: { status: true, result: { metadata: { total_rows: 0 }, table: [] } },
+    });
+    await userEvent.click(screen.getByTestId("traces-retry"));
+    expect(await screen.findByTestId("traces-empty-state")).toBeInTheDocument();
+    expect(screen.queryByTestId("traces-error-alert")).toBeNull();
+    expect(screen.queryByTestId("traces-unknown-state")).toBeNull();
   });
 
   it("Traces & Runs degrades gracefully without crashing when Observe trace endpoint is unavailable", async () => {

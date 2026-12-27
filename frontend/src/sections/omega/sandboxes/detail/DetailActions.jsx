@@ -11,6 +11,7 @@ import { useSnackbar } from "notistack";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { ClosableDialog } from "src/components/custom-dialog";
+import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import {
@@ -26,11 +27,17 @@ import {
 import { useDeleteSandbox, useSandboxMutation } from "../api/queries";
 import useLinkNotice from "../components/useLinkNotice";
 import SandboxIcon from "../components/SandboxIcon";
+import {
+  agentAtWork,
+  chatOfComputer,
+  isAgentComputer,
+} from "../lib/agentComputer";
 import { useFileDrafts } from "../lib/fileDrafts";
 import { sandboxPath, sandboxesPath } from "../lib/links";
 import {
   PAUSE_HELPER,
   PAUSE_UNAVAILABLE_TEXT,
+  hibernatedText,
   isPauseUnavailable,
   pauseErrorText,
   pauseOffOnDeployment,
@@ -39,6 +46,7 @@ import {
   sandboxErrorText,
 } from "../lib/offerCopy";
 import { mayResume, sandboxState } from "../lib/format";
+import { useBillingWay } from "../lib/usePlanPath";
 
 /**
  * Pause, Hibernate / Resume and Delete for a sandbox the caller owns. Pause
@@ -55,9 +63,20 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState(false);
   const notifyLink = useLinkNotice();
-  const notifyError = (error) =>
-    enqueueSnackbar(sandboxErrorText(error), { variant: "error" });
+  const billingWay = useBillingWay();
+  /** Refused by billing: with the way to put it right, for who may take it. */
+  const notifyRefusal = (text, error) => {
+    const way = billingWay(error);
+    if (!way) return enqueueSnackbar(text, { variant: "error" });
+    return notifyLink(text, {
+      link: way.label,
+      to: way.path,
+      variant: "error",
+    });
+  };
+  const notifyError = (error) => notifyRefusal(sandboxErrorText(error), error);
   /** It may have worked all the same: say so, and lead to where it shows. */
   const notifyNotMade = (error, { what, where, link, to }) =>
     isUnanswered(error)
@@ -68,6 +87,8 @@ export default function DetailActions({ sandbox, onLeaving }) {
         })
       : notifyError(error);
   const hibernate = useSandboxMutation((api) => api.hibernate(sandbox.id), {
+    onSuccess: () =>
+      enqueueSnackbar(hibernatedText(sandbox.name), { variant: "success" }),
     onError: notifyError,
   });
   const api = useSandboxesApi();
@@ -90,8 +111,7 @@ export default function DetailActions({ sandbox, onLeaving }) {
     },
   });
   const resume = useSandboxMutation((client) => client.resume(sandbox.id), {
-    onError: (error) =>
-      enqueueSnackbar(resumeErrorText(error), { variant: "error" }),
+    onError: (error) => notifyRefusal(resumeErrorText(error), error),
   });
   const fork = useMakeOnce(
     (client, input, sent) => client.fork(sandbox.id, input, sent),
@@ -211,8 +231,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
   const canFork =
     ["active", "hibernated"].includes(sandboxState(sandbox)) &&
     typeof api.fork === "function";
+  // The server saves no snapshot of an agent's computer while it runs.
   const canSnapshot =
-    sandbox.state === "active" && !paused && typeof api.snapshot === "function";
+    sandbox.state === "active" &&
+    !paused &&
+    !isAgentComputer(sandbox) &&
+    typeof api.snapshot === "function";
 
   return (
     <>
@@ -253,7 +277,9 @@ export default function DetailActions({ sandbox, onLeaving }) {
           color="inherit"
           loading={hibernate.isPending}
           disabled={busy}
-          onClick={() => hibernate.mutate()}
+          onClick={() =>
+            isAgentComputer(sandbox) ? setAsking(true) : hibernate.mutate()
+          }
           startIcon={<SandboxIcon name="stop" size={14} />}
           data-testid="sandbox-hibernate"
         >
@@ -266,7 +292,12 @@ export default function DetailActions({ sandbox, onLeaving }) {
           <Typography
             typography="s2"
             color="text.secondary"
-            sx={{ maxWidth: 320 }}
+            // On a narrow window a row of its own, below the buttons.
+            sx={{
+              order: { xs: 1, md: 0 },
+              flexBasis: { xs: "100%", md: "auto" },
+              maxWidth: { md: 320 },
+            }}
             data-testid="sandbox-pause-unavailable"
           >
             {PAUSE_UNAVAILABLE_TEXT}
@@ -331,6 +362,22 @@ export default function DetailActions({ sandbox, onLeaving }) {
       >
         Delete
       </Button>
+      <ConfirmDialog
+        open={asking}
+        title="Hibernate the computer of an agent?"
+        // The server lets nobody else hibernate it, also no owner or admin.
+        body={`${agentAtWork(sandbox)} Its files are kept, and it wakes when the agent needs it again.${
+          chatOfComputer(sandbox)
+            ? ""
+            : " Only the person whose agent it is can hibernate it."
+        }`}
+        confirmLabel="Hibernate"
+        onClose={() => setAsking(false)}
+        onConfirm={() => {
+          setAsking(false);
+          hibernate.mutate();
+        }}
+      />
       <ClosableDialog
         open={confirming}
         onClose={cancelDeleting}
@@ -341,6 +388,16 @@ export default function DetailActions({ sandbox, onLeaving }) {
           Delete {sandbox.name}?
         </DialogTitle>
         <DialogContent>
+          {isAgentComputer(sandbox) && (
+            <Typography
+              typography="s1"
+              color="text.primary"
+              sx={{ mb: 1 }}
+              data-testid="sandbox-delete-agent"
+            >
+              {agentAtWork(sandbox)}
+            </Typography>
+          )}
           <Typography typography="s1" color="text.secondary">
             Its container stops and its files are removed. Restore a snapshot as
             a new sandbox first if you need its files later.

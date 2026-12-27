@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -161,5 +161,22 @@ describe("useAgentGraph over a topic's list", () => {
     await act(async () => {});
     expect(mocks.get).toHaveBeenCalledTimes(2);
     expect(mocks.get.mock.calls.at(-1)[1].params).not.toHaveProperty("topic");
+  });
+
+  it("hands on why a topic too large for the graph has none, asking once", async () => {
+    const message = "This topic has more than 200,000 sessions.";
+    mocks.get.mockRejectedValue({
+      statusCode: 400,
+      code: "topic_too_large",
+      message,
+    });
+    const { result } = renderHook(
+      () => useAgentGraph("project-1", [], { topic: "want:t1" }),
+      { wrapper: createQueryWrapper() },
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(result.current.refusal).toBe(message);
+    expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 });

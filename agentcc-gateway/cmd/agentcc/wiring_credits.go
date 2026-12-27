@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
@@ -32,6 +34,10 @@ func initCredits(d *wiringDeps) error {
 	if spool := newSettlementSpool(d, "managed_credits"); spool != nil {
 		plugin.SetSettlementStore(spool)
 	}
+	if d.redis != nil && len(d.catalogSources) > 0 && strings.TrimSpace(os.Getenv(envSettlementSpoolDir)) == "" {
+		slog.Warn("settlements that Redis did not take are kept in the temporary folder: set " + envSettlementSpoolDir +
+			" to a folder that outlives the gateway")
+	}
 	m := d.cfg.Managed
 	plugin.SetSettings(creditsplugin.Settings{
 		MarkupPercent:              m.MarkupPercent,
@@ -47,6 +53,8 @@ func initCredits(d *wiringDeps) error {
 	if d.creditStore != nil {
 		plugin.SetRedisCredit(d.creditStore)
 		plugin.SeedKeyBalances()
+	} else {
+		warnBalancesInMemory(d.keyStore)
 	}
 	d.plugins = append(d.plugins, plugin)
 
@@ -63,8 +71,12 @@ func initCredits(d *wiringDeps) error {
 		})
 		plugin.SetOrgMaxTokens(h.OrgDefaultMaxTokensEstimate)
 		plugin.SetContextLength(h.ManagedContextLength)
+		plugin.SetNoFiles(h.ManagedNoFiles)
 		h.SetBilling(plugin)
 		plugin.StartSettlementReplay(d.ctx)
+		if d.redis != nil && len(d.catalogSources) > 0 { // else no stream waits for its cost
+			plugin.SetLateCosts(lateCosts(d)) // main starts its worker
+		}
 		if len(d.catalogSources) > 0 {
 			slog.Info("managed models enabled", "providers", len(d.catalogSources),
 				"markup_percent", m.MarkupPercent, "require_credits", m.RequireCredits, "ledger", ledgerName(d.orgLedger))
@@ -72,6 +84,33 @@ func initCredits(d *wiringDeps) error {
 		return nil
 	})
 	return nil
+}
+
+// lateCosts is how a stream that ended before its provider told the cost waits for it.
+// Call it when every plugin that counts a call after credits exists.
+func lateCosts(d *wiringDeps) creditsplugin.LateCosts {
+	s := d.cfg.Managed.StoppedStreams
+	late := creditsplugin.LateCosts{
+		Store:   redisstate.NewFinalCostStore(d.redis, ""),
+		Limits:  finalcost.Limits{Pending: s.MaxPending, PendingPerOrg: s.MaxPendingPerOrg},
+		Lookups: s.CostLookups, MaxLookups: s.MaxLookups,
+		Cost: func(ctx context.Context, rec finalcost.Record) (int64, error) {
+			return d.registry.GenerationCost(ctx, rec.Provider, models.CostLookup{GenerationID: rec.GenerationID, Credential: rec.Credential})
+		},
+		Payer: d.handlers.LateCostPayer, Log: d.handlers.LogLateCost,
+		Marks: redisstate.NewCallMarkStore(d.redis, ""), Connections: d.redis.PoolSize(),
+	}
+	for _, p := range d.plugins {
+		if pricer, ok := p.(interface {
+			FinalizeRequest(*models.RequestContext)
+		}); ok {
+			late.Price = pricer.FinalizeRequest
+		}
+		if b, ok := p.(finalcost.Booker); ok {
+			late.Bookers = append(late.Bookers, b)
+		}
+	}
+	return late
 }
 
 // newOrgLedger chooses the managed-credit ledger once, at startup: Redis
@@ -104,6 +143,21 @@ func ledgerName(l *creditsplugin.OrgLedger) string {
 		return k
 	}
 	return "unavailable"
+}
+
+// warnBalancesInMemory says, on a gateway without Redis, that its prepaid keys forget
+// what they spent.
+func warnBalancesInMemory(keys *auth.KeyStore) {
+	prepaid := 0
+	for _, key := range keys.List() {
+		if key.IsManaged() && key.BalanceMicros() > 0 {
+			prepaid++
+		}
+	}
+	if prepaid > 0 {
+		slog.Warn("Prepaid keys without Redis start again at credit_balance after every restart, and top-ups are lost. "+
+			"Set AGENTCC_REDIS_ADDRESS to keep their balances.", "prepaid_keys", prepaid)
+	}
 }
 
 const envSettlementSpoolDir = "AGENTCC_SETTLEMENT_SPOOL_DIR"

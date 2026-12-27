@@ -42,7 +42,12 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import log_unreadable_step
+from evaluations.usage_step import (
+    activity_event_id,
+    log_unreadable_step,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -1129,6 +1134,11 @@ class EvaluationRunner:
     # that measures that message before sending turns them off.
     examples_from_feedback = True
     actor_user_id: str | uuid.UUID | None = None
+    # The scheduled activity that evaluates the rows, and the column that gets the
+    # results. The rows run in threads that do not see the activity, so whoever
+    # starts them sets it. Without it a cell's usage event has no id of its own.
+    usage_scope: tuple[str, str] | None = None
+    usage_column_id: str | uuid.UUID = ""
 
     def __init__(
         self,
@@ -1817,6 +1827,20 @@ class EvaluationRunner:
             input_type[key] = detect_input_type(value)
         return input_type
 
+    def _cell_usage_event_id(self, row) -> str | None:
+        """The id of the usage event of ``row``'s cell. None unless the task that
+        evaluates the rows is known: see ``usage_scope``."""
+        if self.usage_scope is None:
+            return None
+        return activity_event_id(
+            self.usage_scope,
+            "cell_eval",
+            self.user_eval_metric_id,
+            self.replace_column_id or "",
+            self.usage_column_id,
+            row.id,
+        )
+
     def _emit_cell_usage(self, eval_instance, api_call_log_row, row):
         """Bill one evaluated cell. Billing never fails the cell, but a lost
         charge is logged."""
@@ -1972,6 +1996,7 @@ class EvaluationRunner:
                             event_type=eval_event_type,
                             amount=credits,
                             properties=event_props,
+                            **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )
                     )
         except Exception:
@@ -4203,6 +4228,8 @@ class EvaluationRunner:
 
         # Rows the usage limiter declined; the row threads add to it.
         self._usage_declined_row_ids: set[str] = set()
+        self.usage_scope = scheduled_activity()
+        self.usage_column_id = column.id
 
         # Increase max_workers for more parallelism
         success = 0
