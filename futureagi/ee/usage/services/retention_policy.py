@@ -1578,6 +1578,28 @@ def _resolve_active_contract_retention_days(
     return None
 
 
+def days_promised_by_contract(org_id: str, data_type: str) -> int | None:
+    """Days that the organization's active contract gives ``data_type``, as the retention
+    page shows them: the agreed ones, else those of the contract's own plan. None without
+    one. Raises when it cannot be read."""
+    try:
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+    except ImportError:
+        return None
+    contracts = OrganizationBillingContract.objects.filter(
+        organization_id=org_id, deleted=False, status=ContractStatusChoices.ACTIVE
+    ).exclude(contract_end_date__lt=timezone.now().date())
+    if not contracts.exists():
+        return None
+    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), strict=True)
+    if plan_cfg is None:
+        return None
+    return _resolve_stream_included_days(org_id, data_type, plan_cfg, strict=True)
+
+
 def _is_chosen_gateway_log_window(
     org_id: str, days: int, plan_cfg: PlanRetentionConfig | None, *, strict: bool
 ) -> bool:

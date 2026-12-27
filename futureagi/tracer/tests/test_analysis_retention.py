@@ -402,6 +402,75 @@ def test_a_deleted_trace_still_takes_every_run_that_copied_from_it(
     expired(later)
 
 
+def test_the_count_is_what_the_job_then_takes(observe_project, cutoff):
+    """One selection for both, so the number that is read before the deletion is
+    turned on is the number that goes."""
+    from tracer.models.topics import TopicReviewItem
+    from tracer.models.why import WhyExplanation
+    from tracer.tests.test_topics_org_admin_1_retention import _fact, _live_config
+
+    old, young = cutoff - timedelta(days=3), cutoff + timedelta(days=3)
+    _, origin, _ = report(observe_project, old)
+    run_again(origin, origin, arrived=young)
+    _, deleted, _ = report(observe_project, old + timedelta(days=1))
+    InsightRun._base_manager.filter(pk=deleted.pk).update(deleted=True)
+    report(observe_project, None, legacy=True)
+    report(observe_project, young)
+    instant(observe_project, old)
+    instant(observe_project, young)
+    explanation(observe_project, (str(uuid.uuid4()), uuid.uuid4().hex), old)
+    explanation(observe_project, (str(uuid.uuid4()), uuid.uuid4().hex), young)
+    _live_config(observe_project)
+    old_id, young_id = str(uuid.uuid4()), str(uuid.uuid4())
+    _fact(observe_project, old_id, old)
+    _fact(observe_project, young_id, young)
+    for unit_id in (old_id, young_id):
+        TopicReviewItem.objects.create(
+            project=observe_project,
+            lens="want",
+            proposed_name=f"Price match {unit_id}",
+            quotes=[{"quote": "words", "session_id": unit_id}],
+        )
+
+    def stored():
+        return [
+            list(model._base_manager.order_by("pk").values())
+            for model in (InsightRun, EvalTask, TopicReviewItem, WhyExplanation)
+        ]
+
+    def count():
+        return retention.count_expired_analysis(
+            organization_id=observe_project.organization_id, cutoff=cutoff
+        )
+
+    before = stored()
+    counted = count()
+    assert stored() == before
+    assert counted == {
+        "insight_reports": (2, old),
+        "insight_reports_no_date": (1, None),
+        "insight_comparisons": (1, None),
+        "change_explanations": (1, old),
+        "topic_facts": (1, old),
+        "topic_quotes": (1, None),
+        "instant_evals": (1, old),
+    }
+
+    result = retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+
+    assert result == {"instant_eval_runs": 1, "insight_runs": 3, "why_explanations": 1}
+    after = stored()
+    changed = [
+        sum(row != then for row, then in zip(rows, thens, strict=True))
+        for rows, thens in zip(before, after, strict=True)
+    ]
+    # Three reports are gone, and the one that is run again lost its comparison.
+    assert changed == [4, 1, 1, 1]
+    assert {rows for rows, _oldest in count().values()} == {0}
+
+
 def test_units_readback_refuses_after_source_retention(
     auth_client, observe_project, insight_enabled, cutoff
 ):

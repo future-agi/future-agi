@@ -34,6 +34,7 @@ from tfc.retention_switch import (
     count_expired,
     log_would_delete,
     retention_deletes,
+    within_limit,
 )
 
 logger = structlog.get_logger(__name__)
@@ -634,23 +635,33 @@ def enforce_org_data_retention(
     return result
 
 
+def count_expired_analysis(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> list[Expired]:
+    """The Insight reports, explanations, Topics and Instant evals on traces older than
+    ``days``, each kind by itself. The job empties what they hold of the traces."""
+    from tracer.services import analysis_retention
+
+    counted = within_limit(
+        partial(
+            analysis_retention.count_expired_analysis,
+            organization_id=org_id,
+            cutoff=(now or timezone.now()) - timedelta(days=days),
+        )
+    )
+    if counted is None:
+        return [Expired(org_id, "insight_reports", days, None, None, None)]
+    return [
+        Expired(org_id, data, days, rows, oldest, hidden=0)
+        for data, (rows, oldest) in counted.items()
+    ]
+
+
 def count_expired_insight_reports(
     org_id: str, days: int, *, now: datetime | None = None
 ) -> Expired:
-    """The Insight reports on traces older than ``days``: their content is emptied."""
-    from tracer.models.insights import InsightRun
-
-    cutoff = (now or timezone.now()) - timedelta(days=days)
-    return Expired(
-        org_id,
-        "insight_reports",
-        days,
-        **count_expired(
-            InsightRun,
-            Q(organization_id=org_id, source_created_at__lt=cutoff),
-            "source_created_at",
-        ),
-    )
+    """The first of ``count_expired_analysis``, for a private half that asks for it."""
+    return count_expired_analysis(org_id, days, now=now)[0]
 
 
 def _days_of_the_cloud_job(data_type: str, failed: set[str]) -> dict[str, int]:
@@ -663,8 +674,8 @@ def _days_of_the_cloud_job(data_type: str, failed: set[str]) -> dict[str, int]:
 
 def expired_org_data(failed: set[str]) -> Iterator[Expired]:
     """What the nightly jobs find past the days of each organization, for eval results,
-    recordings and Insight reports. Deletes nothing. ``failed`` gets those whose days
-    cannot be read."""
+    recordings and what was written about traces. Deletes nothing. ``failed`` gets those
+    whose days cannot be read."""
     now = timezone.now()
     unread: set[str] = set()
     evals = active_retention_days_by_org(
@@ -687,4 +698,4 @@ def expired_org_data(failed: set[str]) -> Iterator[Expired]:
     reports = _days_of_the_cloud_job("traces", unread)
     failed |= unread
     for org_id, days in sorted(reports.items()):
-        yield count_expired_insight_reports(org_id, days, now=now)
+        yield from count_expired_analysis(org_id, days, now=now)

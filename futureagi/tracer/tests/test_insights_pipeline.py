@@ -1364,18 +1364,18 @@ def test_retry_failed_leaves_a_deleted_runs_units_alone(report, user, loaded):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_an_expired_first_run_takes_no_younger_run_with_it(
-    report, user, model, loaded, monkeypatch
+def test_an_expired_run_takes_no_younger_run_of_its_report_with_it(
+    auth_client, report, user, model, loaded, insight_enabled, monkeypatch
 ):
     """Every later run reuses the first one's categories and is compared with the
     run before, and so it is saved with the date of the first one's oldest text.
-    Retention goes by what a run read itself."""
+    Retention goes by what a run read itself, night after night."""
     from tracer.services.analysis_retention import expire_analysis_data
 
     now = timezone.now()
     read = pipeline.load_units
     runs = []
-    for days in (40, 20, 2):
+    for days, orders in ((40, 3), (20, 6), (2, 9)):
         arrived = now - timedelta(days=days)
 
         def load_units(*args, _arrived=arrived):
@@ -1386,22 +1386,44 @@ def test_an_expired_first_run_takes_no_younger_run_with_it(
             return texts
 
         monkeypatch.setattr(pipeline, "load_units", load_units)
-        themes = ids(order=6, human=6, refund=6, stock=6)
+        themes = ids(order=orders, human=6, refund=6, stock=6)
         runs.append(run_report(report, user, themes, model=model)[0])
+        report.refresh_from_db()
     first, second, third = runs
+    assert [run.taxonomy_mode for run in runs] == ["discover", "classify", "classify"]
     assert {run.source_created_at for run in runs} == {now - timedelta(days=40)}
     written = third.result
+    assert written["changes"]["previous_run_id"] == str(second.id)
 
-    counts = expire_analysis_data(
-        organization_id=report.organization_id, cutoff=now - timedelta(days=30)
-    )
+    def night(kept_days):
+        counts = expire_analysis_data(
+            organization_id=report.organization_id,
+            cutoff=now - timedelta(days=kept_days),
+        )
+        for run in runs:
+            run.refresh_from_db()
+        return counts["insight_runs"]
 
-    assert counts["insight_runs"] == 1
-    for run in runs:
-        run.refresh_from_db()
+    assert (night(30), night(30)) == (1, 0)
     assert (first.deleted, first.result) == (True, {})
     assert not second.deleted and second.result["categories"]
     assert "changes" not in second.result
     assert second.source_created_at == now - timedelta(days=20)
     assert not third.deleted and third.result == written
-    assert third.result["changes"]["previous_run_id"] == str(second.id)
+
+    assert (night(10), night(10)) == (1, 0)
+    assert (second.deleted, second.result) == (True, {})
+    assert not third.deleted
+    assert third.source_created_at == now - timedelta(days=2)
+    own = {key: value for key, value in written.items() if key != "changes"}
+    assert third.result == own
+
+    page = f"/tracer/insights/runs/{third.id}/"
+    opened = auth_client.get(page).json()["result"]
+    assert opened["result"]["totals"]["count"] == 27
+    assert opened["result"]["categories"] == own["categories"]
+    assert opened["result"]["summary"] == own["summary"]
+    assert "changes" not in opened["result"]
+    units = auth_client.get(f"{page}units/?include_content=true&limit=50").json()
+    assert len(units["result"]["units"]) == 27
+    assert auth_client.get(f"/tracer/insights/runs/{second.id}/").status_code == 404

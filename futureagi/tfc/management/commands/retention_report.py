@@ -5,8 +5,14 @@ Usage:
     python manage.py retention_report --json
 
 Changes nothing, whether ``RETENTION_DELETES_DATA`` is on or off: what a look-up stores on
-its way, such as a first free subscription, is rolled back. ``hidden`` rows are out of the
-customers' sight already, and no job deletes them.
+its way, such as a first free subscription, is rolled back. ``hidden`` logs, eval results
+and recordings are out of the customers' sight already, and no job deletes them. A deleted
+Insight report that still holds its text is counted under ``rows``: its text would go.
+
+``contract`` stands beside every line whose days are fewer than those that the active
+contract of the organization promises. By such a line nothing may be deleted.
+
+Only the report goes to the output; the log goes to the error output (``manage.py``).
 """
 
 from __future__ import annotations
@@ -15,11 +21,14 @@ import json
 from collections.abc import Iterator
 from dataclasses import asdict
 
+import structlog
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from tfc.retention_switch import Expired
+
+logger = structlog.get_logger(__name__)
 
 _STATES = {
     True: "ON: the nightly jobs delete the rows below for good.",
@@ -29,6 +38,28 @@ _STATES = {
         "gateway logs by the days that were saved in the gateway settings there."
     ),
 }
+
+
+# What is written about traces goes by the days of the traces.
+_OWN_DAYS = {
+    "gateway_logs": "gateway_logs",
+    "gateway_outcomes": "gateway_logs",
+    "eval_results": "eval_results",
+    "simulation_recordings": "simulation_recordings",
+}
+
+
+def _promised_days(expired: Expired) -> int | None:
+    """The days of the organization's contract when they are more than the line's."""
+    try:
+        from ee.usage.services.retention_policy import days_promised_by_contract
+    except ImportError:
+        return None
+    with transaction.atomic():
+        days = days_promised_by_contract(
+            expired.organization_id, _OWN_DAYS.get(expired.data, "traces")
+        )
+    return days if days is not None and days > expired.days else None
 
 
 def _all_expired(failed: set[str]) -> Iterator[Expired]:
@@ -59,6 +90,7 @@ class Command(BaseCommand):
         failed: set[str] = set()
         windows = 0
         total = 0
+        promised_more: set[str] = set()
         if not options["json"]:
             self._line(
                 "This report changed nothing. It stands for the nightly jobs "
@@ -69,16 +101,35 @@ class Command(BaseCommand):
                 f"RETENTION_DELETES_DATA {_STATES[settings.RETENTION_DELETES_DATA]}"
             )
             self._line(
-                self._row("organization", "data", "days", "rows", "oldest", "hidden")
+                self._row(
+                    "organization",
+                    "data",
+                    "days",
+                    "rows",
+                    "oldest",
+                    "hidden",
+                    "contract",
+                )
             )
         for expired in _all_expired(failed):
             windows += 1
-            if expired.rows == 0 and expired.hidden == 0:
+            promised = None
+            try:
+                promised = _promised_days(expired)
+            except Exception:  # noqa: BLE001 - the other organizations are still shown
+                logger.exception(
+                    "retention_contract_unread", org_id=expired.organization_id
+                )
+                failed.add(expired.organization_id)
+            if promised is not None:
+                promised_more.add(expired.organization_id)
+            elif expired.rows == 0 and expired.hidden == 0:
                 continue
             total += expired.rows or 0
             oldest = expired.oldest.date().isoformat() if expired.oldest else None
             if options["json"]:
-                self._line(json.dumps({**asdict(expired), "oldest": oldest}))
+                line = {**asdict(expired), "oldest": oldest, "contract_days": promised}
+                self._line(json.dumps(line))
                 continue
             self._line(
                 self._row(
@@ -88,6 +139,7 @@ class Command(BaseCommand):
                     "too many to count" if expired.rows is None else expired.rows,
                     oldest or "-",
                     "?" if expired.hidden is None else expired.hidden,
+                    promised or "",
                 )
             )
         if options["json"]:
@@ -95,6 +147,12 @@ class Command(BaseCommand):
                 self._line(json.dumps({"organization_id": org_id, "unread": True}))
             return
         self._line(f"{total} rows would go, found in {windows} counts.")
+        if promised_more:
+            self._line(
+                "DO NOT TURN THE DELETION ON. The contract of these organizations "
+                'promises more days (last column, "contract") than the jobs go by: '
+                + ", ".join(sorted(promised_more))
+            )
         if failed:
             self._line(
                 "For these organizations some days cannot be read. What is not listed "
@@ -105,5 +163,8 @@ class Command(BaseCommand):
         self.stdout.write(text)
 
     @staticmethod
-    def _row(org, data, days, rows, oldest, hidden) -> str:
-        return f"{org:<38}{data:<24}{days!s:>6}{rows!s:>20}  {oldest:<12}{hidden!s:>10}"
+    def _row(org, data, days, rows, oldest, hidden, contract) -> str:
+        return (
+            f"{org:<38}{data:<24}{days!s:>6}{rows!s:>20}  {oldest:<12}{hidden!s:>10}"
+            f"{contract!s:>10}"
+        ).rstrip()

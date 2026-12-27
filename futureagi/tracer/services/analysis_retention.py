@@ -18,7 +18,7 @@ from uuid import UUID
 
 import structlog
 from django.db import connection, transaction
-from django.db.models import BooleanField, Exists, F, OuterRef, Q
+from django.db.models import BooleanField, Count, Exists, F, Min, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
@@ -481,6 +481,60 @@ def end_instant_runs(task_ids) -> list[str]:
     return paused
 
 
+def _expired_instant_rows(organization_id, cutoff: datetime):
+    # Rows stay after their task is marked deleted, so only live tasks are
+    # candidates; that is also what ends the loop of the job.
+    return (
+        InstantEvalRow.objects.filter(task__project__organization_id=organization_id)
+        .filter(task__deleted=False)
+        .filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
+    )
+
+
+@primary_required
+def count_expired_analysis(
+    *, organization_id, cutoff: datetime
+) -> dict[str, tuple[int, datetime | None]]:
+    """What ``expire_analysis_data`` would take at this moment, by its own
+    selection: for each kind how many, and the date of the oldest. Changes
+    nothing."""
+    instant = _expired_instant_rows(organization_id, cutoff).aggregate(
+        tasks=Count("task_id", distinct=True), oldest=Min("source_created_at")
+    )
+    dates = {
+        run_id: date
+        for run_id, date in _insights_to_date(organization_id, cutoff)
+        if date is None or date < cutoff
+    }
+    dated = [date for date in dates.values() if date is not None]
+    pairs = [
+        arrived
+        for page in _expired_why_explanations(organization_id, cutoff)
+        for _, arrived in page
+    ]
+    facts = quotes = 0
+    oldest_fact = None
+    erasure = _topic_erasure()
+    for project_id, expired in _expired_topic_facts(organization_id, cutoff):
+        found = list(expired.values_list("unit_id", "started_at"))
+        facts += len(found)
+        oldest_fact = oldest_source(oldest_fact, *(started for _, started in found))
+        if erasure is not None:
+            quotes += erasure.count_quotes(project_id, [unit for unit, _ in found])
+    return {
+        "insight_reports": (len(dated), oldest_source(*dated)),
+        "insight_reports_no_date": (len(dates) - len(dated), None),
+        "insight_comparisons": (
+            len(_compared_with_expired(organization_id, going=dates)),
+            None,
+        ),
+        "change_explanations": (len(pairs), oldest_source(*pairs)),
+        "topic_facts": (facts, oldest_fact),
+        "topic_quotes": (quotes, None),
+        "instant_evals": (instant["tasks"], instant["oldest"]),
+    }
+
+
 @primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
     """Use the same source cutoff as trace retention; None preserves unlimited.
@@ -495,13 +549,7 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
     cutoff = source_time(cutoff)
     if cutoff is None:
         raise ValueError("A retention cutoff must be a datetime")
-    # Rows stay after their task is marked deleted, so only live tasks are
-    # candidates; that is also what ends the loop.
-    rows = (
-        InstantEvalRow.objects.filter(task__project__organization_id=organization_id)
-        .filter(task__deleted=False)
-        .filter(Q(source_created_at__lt=cutoff) | Q(source_created_at__isnull=True))
-    )
+    rows = _expired_instant_rows(organization_id, cutoff)
     while True:
         tasks = list(
             rows.order_by("task_id")
@@ -573,8 +621,9 @@ def _insights_to_date(
             yield run_id, own[run_id] or date
 
 
-def _compared_with_expired(organization_id) -> list[UUID]:
-    """The live runs that still show a comparison with a retired run."""
+def _compared_with_expired(organization_id, going=()) -> list[UUID]:
+    """The live runs that show a comparison with a retired run, or with one of
+    ``going``, without those of ``going`` themselves."""
     runs = InsightRun._base_manager.using("default").filter(
         organization_id=organization_id
     )
@@ -583,9 +632,9 @@ def _compared_with_expired(organization_id) -> list[UUID]:
         for run_id, previous_id in runs.filter(
             deleted=False, result__changes__has_key="previous_run_id"
         ).values_list("pk", "result__changes__previous_run_id")
-        if previous_id
+        if previous_id and run_id not in going
     }
-    retired = {
+    retired = {str(run_id) for run_id in going} | {
         str(run_id)
         for run_id in runs.filter(
             pk__in=_uuids(previous.values()), stage="expired", deleted=True
@@ -718,27 +767,26 @@ def _retire_why_explanations(project_id, trace_ids, *, every_pair: bool) -> int:
     return _retire_why_rows(quoting)
 
 
-def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
-    """Retire (``_retire_why_rows``) the organization's change explanations
-    whose example pair quotes runs that arrived before ``cutoff``, or runs
-    whose arrival the pair does not record, as Instant eval rows and
-    Insights reports of unknown arrival are retired. A live explanation is
-    taken while it holds a pair; a deleted one only while its pair still
-    holds quoted turns, so an emptied one is not written again. Returns how
-    many were retired."""
+def _expired_why_explanations(
+    organization_id, cutoff: datetime
+) -> Iterator[list[tuple[UUID, datetime | None]]]:
+    """In pages, the organization's change explanations whose example pair
+    quotes runs that arrived before ``cutoff``, or runs whose arrival the pair
+    does not record, each with that arrival. A live explanation is taken while
+    it holds a pair; a deleted one only while its pair still holds quoted
+    turns, so an emptied one is not written again."""
     from tracer.models.why import WhyExplanation
 
     rows = WhyExplanation._base_manager.using("default").filter(
         organization_id=organization_id, **{f"{_WHY_PAIR}__isnull": False}
     )
     columns = ("pk", "deleted", _WHY_PAIR_ARRIVAL, *_WHY_PAIR_TRACES, *_WHY_PAIR_TURNS)
-    retired = 0
     cursor = None
     while True:
         page = rows if cursor is None else rows.filter(pk__gt=cursor)
         found = list(page.order_by("pk").values_list(*columns)[:BATCH_SIZE])
         if not found:
-            break
+            return
         cursor = found[-1][0]
         expired = []
         for explanation_id, deleted, arrived, before, after, *turns in found:
@@ -748,9 +796,18 @@ def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
             if stamp is not None and stamp >= cutoff:
                 continue
             if not deleted or any(turns):
-                expired.append(explanation_id)
-        retired += _retire_why_rows(expired)
-    return retired
+                expired.append((explanation_id, stamp))
+        yield expired
+
+
+def _expire_why_explanations(organization_id, cutoff: datetime) -> int:
+    """Retire (``_retire_why_rows``) the ``_expired_why_explanations``, as
+    Instant eval rows and Insights reports of unknown arrival are retired.
+    Returns how many were retired."""
+    return sum(
+        _retire_why_rows([explanation_id for explanation_id, _ in page])
+        for page in _expired_why_explanations(organization_id, cutoff)
+    )
 
 
 @primary_required
@@ -1010,41 +1067,48 @@ def _retire_topic_units(project_id, unit_ids, session_ids) -> int:
     return retired
 
 
-def _expire_topic_facts(organization_id, cutoff: datetime) -> int:
-    """Tombstones every Topics fact of the organization read from a unit
-    that started before ``cutoff``, oldest first, and drops the quotes
-    citing them."""
+def _expired_topic_facts(organization_id, cutoff: datetime) -> Iterator[tuple]:
+    """For each project of the organization that has Topics, its live facts
+    read from a unit that started before ``cutoff``."""
     store = _topic_store()
     if store is None:
-        return 0
+        return
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
 
-    erasure = _topic_erasure()
     project_ids = (
         TopicConfig._base_manager.using("default")
         .filter(project__organization_id=organization_id)
         .values_list("project_id", flat=True)
     )
     since = datetime(1970, 1, 1, tzinfo=UTC)
-    expired = 0
     for project in (
         Project._base_manager.using("default")
         .filter(id__in=project_ids)
         .iterator(chunk_size=BATCH_SIZE)
     ):
+        yield project.id, store.facts(project, window=(since, cutoff))
+
+
+def _expire_topic_facts(organization_id, cutoff: datetime) -> int:
+    """Tombstones the ``_expired_topic_facts``, oldest first, and drops the
+    quotes citing them."""
+    store = _topic_store()
+    erasure = _topic_erasure()
+    expired = 0
+    for project_id, facts in _expired_topic_facts(organization_id, cutoff):
         while True:
             ids = [
                 str(value)
-                for value in store.facts(project, window=(since, cutoff))
-                .order_by("started_at", "id")
-                .values_list("unit_id", flat=True)[:BATCH_SIZE]
+                for value in facts.order_by("started_at", "id").values_list(
+                    "unit_id", flat=True
+                )[:BATCH_SIZE]
             ]
             if not ids:
                 break
-            changed = store.tombstone_units(str(project.id), ids)
+            changed = store.tombstone_units(str(project_id), ids)
             if erasure is not None:
-                erasure.scrub_quotes(project.id, ids)
+                erasure.scrub_quotes(project_id, ids)
             expired += changed
             if not changed:
                 # Nothing left to tombstone: never loop on rows the store

@@ -28,6 +28,10 @@ from agentcc.models import (
 )
 from agentcc.services import retention as gw_retention
 from agentcc.services.log_ingestion import _retention_cutoff
+from ee.usage.models.custom_billing import (
+    ContractStatusChoices,
+    OrganizationBillingContract,
+)
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import retention_policy as rp
 from ee.usage.tests.test_retention_needs_a_known_plan import (
@@ -39,6 +43,7 @@ from ee.usage.tests.test_retention_needs_a_known_plan import (
     billing,  # noqa: F401 - a fixture
 )
 from tfc import retention_switch
+from tfc.retention_switch import Expired
 from tfc.temporal.schedules import agentcc_retention, data_retention
 
 pytestmark = pytest.mark.django_db
@@ -331,6 +336,66 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
         if line.get("data") == "simulation_recordings"
     }
     assert found == {str(saved[0].pk): (90, 4), str(plain[0].pk): (14, 6)}
+
+
+@pytest.mark.parametrize("days", [30, 730])
+def test_the_report_marks_a_line_with_fewer_days_than_the_contract_promises(
+    cloud, days
+):
+    """Also when nothing is past the days yet: the next night there may be."""
+    today = timezone.now().date()
+    with_contract = _company("contract")[0]
+    ended = _company("ended")[0]
+    for org, last_day in ((with_contract, None), (ended, today - timedelta(days=1))):
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            status=ContractStatusChoices.ACTIVE,
+            plan_key="enterprise",
+            contract_start_date=today - timedelta(days=90),
+            contract_end_date=last_day,
+            observe_retention_days=730,
+        )
+    lines = [
+        Expired(str(org.pk), data, days, 0, None, 0)
+        for org in (with_contract, ended)
+        for data in ("gateway_logs", "insight_reports")
+    ]
+    with patch.object(gw_retention, "expired_request_logs", return_value=lines):
+        text = _report()
+        found = [json.loads(line) for line in _report("--json").splitlines()]
+
+    marked = [
+        (line["organization_id"], line["data"], line["contract_days"])
+        for line in found
+        if line.get("contract_days")
+    ]
+    if days == 730:
+        assert marked == []
+        assert "DO NOT TURN THE DELETION ON" not in text
+        return
+    assert marked == [
+        (str(with_contract.pk), "gateway_logs", 730),
+        (str(with_contract.pk), "insight_reports", 730),
+    ]
+    warning = text.split("DO NOT TURN THE DELETION ON")[1]
+    assert str(with_contract.pk) in warning and str(ended.pk) not in warning
+
+
+def test_a_contract_that_cannot_be_read_is_named_and_stops_nobody_else(billing, cloud):  # noqa: F811
+    company = _with_more(_company("other"))
+    org_id = str(_company("contract")[0].pk)
+    real = rp.days_promised_by_contract
+
+    def promised(asked, data_type):
+        if asked == org_id:
+            raise LookupError("no answer")
+        return real(asked, data_type)
+
+    with patch.object(rp, "days_promised_by_contract", promised):
+        lines = [json.loads(line) for line in _report("--json").splitlines()]
+
+    assert {"organization_id": org_id, "unread": True} in lines
+    assert str(company[0].pk) in {line["organization_id"] for line in lines}
 
 
 def test_a_count_that_takes_too_long_is_given_up():
