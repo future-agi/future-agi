@@ -265,6 +265,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		state := newStreamState(p.apiKey)
 		var currentEvent string
+		var end common.StreamEnd
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -303,6 +304,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -319,6 +321,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if ctx.Err() == nil {
 				errs <- common.ReadError(err, 0, "anthropic: stream read")
 			}
+			return
+		}
+		if broken := end.Err(ctx); broken != nil {
+			errs <- broken
 		}
 	}()
 
