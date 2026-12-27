@@ -190,6 +190,49 @@ describe("the calls of a turn", () => {
     expect(screen.getByRole("group", { name: "1 tool call" })).toBeVisible();
   });
 
+  it("are not counted where only some of them came, and say where the rest is", () => {
+    const onTurn = vi.fn();
+    const listed = answer([
+      said(1, "user", "Refund it"),
+      called(1, "refund.create", '{"order": 7}', "pending"),
+      called(1, "refund.status", '{"order": 7}', "", { error: "HTTP 503" }),
+      said(1, "agent", "Your refund is done."),
+    ]);
+    mount(listed, {
+      read: false,
+      onTurn,
+      change: (one) => ({ ...one, toolCount: null, failedToolCount: null }),
+    });
+    const line = screen.getByRole("button", {
+      name: "Tool calls, refund.status failed",
+    });
+    expect(screen.queryByText(/more tool calls than are listed/)).toBeNull();
+    fireEvent.click(line);
+    expect(
+      screen.getByRole("group", { name: "Tool calls, refund.status failed" }),
+    ).toBeVisible();
+    const note = screen.getByText(/^This turn may hold more tool calls than/);
+    expect(words()).not.toHaveTextContent(/2 tool calls/);
+    fireEvent.click(within(note).getByRole("button", { name: "Open trace" }));
+    expect(onTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("of a whole recorded call are not read as those of one of its turns", () => {
+    const onTurn = vi.fn();
+    mount(answer([said(1, "user", "Hello"), said(1, "agent", "Hello.")]), {
+      read: false,
+      shares: true,
+      onTurn,
+      change: (one) => ({ ...one, toolCount: null, failedToolCount: null }),
+    });
+    const note = screen.getByText(
+      /^This turn may hold tool calls that are not listed here\./,
+    );
+    expect(screen.queryByRole("button", { name: "Tool calls" })).toBeNull();
+    fireEvent.click(within(note).getByRole("button", { name: "Open trace" }));
+    expect(onTurn).toHaveBeenCalledWith("trace", 0);
+  });
+
   it("say once that a tool failed again and again for one reason", () => {
     const look = (k, error) =>
       called(1, "orders.lookup", `{"id": ${k}}`, "ok", error && { error });

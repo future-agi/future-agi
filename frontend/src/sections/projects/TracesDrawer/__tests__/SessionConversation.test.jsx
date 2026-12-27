@@ -22,6 +22,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import SessionConversation from "../SessionConversation";
 import SessionScreen from "../SessionScreen";
 import { useTraceDrawerStore } from "../useTraceDrawerStore";
 
@@ -155,6 +156,26 @@ describe("The words of a session", () => {
     expect(turn(2)).not.toHaveTextContent("failed");
     // Why it failed is not in what the words are read from.
     expect(turn(3)).toHaveTextContent("The run failed.");
+  });
+
+  it("of a run or a call that holds none are not said to be a session's", () => {
+    const none = {
+      words: { status: "ready", exchanges: [], loaded: [], total: 0 },
+      shown: new Set(),
+    };
+    const { rerender } = render(<SessionConversation {...none} unit="call" />);
+    const empty = () => screen.getByTestId("session-conversation-empty");
+    expect(empty()).toHaveTextContent(/^No messages in this call$/);
+    rerender(<SessionConversation {...none} unit="session" />);
+    expect(empty()).toHaveTextContent("No traces in this session");
+    rerender(
+      <SessionConversation
+        {...none}
+        words={{ ...none.words, status: "waiting" }}
+        unit="run"
+      />,
+    );
+    expect(screen.getByRole("status", { name: "Loading run" })).toBeVisible();
   });
 
   it("say on which side only a preview is there", async () => {

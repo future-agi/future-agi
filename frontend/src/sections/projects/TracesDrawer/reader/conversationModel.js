@@ -423,9 +423,11 @@ export function callsWords(n, failed, names = []) {
   const own = [...new Set(names)];
   let rest = "";
   if (failed && own.length === 1) rest = `, ${own[0]} failed`;
+  // How many there are is not known, so neither is how many of them failed.
+  else if (n === null) rest = failed ? ", some failed" : "";
   else if (failed && failed === n) rest = n > 1 ? ", all failed" : ", failed";
   else if (failed) rest = `, ${failed} failed`;
-  return `${count(n, "tool call")}${rest}`;
+  return `${n === null ? "Tool calls" : count(n, "tool call")}${rest}`;
 }
 
 /**

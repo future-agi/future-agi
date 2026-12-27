@@ -155,10 +155,11 @@ function Line({
   const isUser = turn.first === "user";
   const letters = lettersOf(over);
   const said = over?.said;
-  const failed = failedToolCount > 0;
-  const calls = failed
-    ? callsWords(toolCount ?? failedToolCount, failedToolCount, failedTools)
-    : "";
+  // Of a turn that lists only some of its calls the number is not known, but
+  // those that failed among them are.
+  const failures = failedToolCount ?? failedTools.length;
+  const failed = failures > 0;
+  const calls = failed ? callsWords(toolCount, failures, failedTools) : "";
   const name = [
     choosing ? `It broke in turn ${n}` : `Turn ${n}`,
     over?.tag?.text,

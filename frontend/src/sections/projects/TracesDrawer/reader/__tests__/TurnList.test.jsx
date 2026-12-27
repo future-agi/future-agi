@@ -96,6 +96,28 @@ describe("the turns without a reading", () => {
     expect(line(1)).toHaveAccessibleName(/1 tool call, refund\.create failed/);
   });
 
+  it("give no number of tool calls where only some of them are known", () => {
+    const some = (failedTools) => {
+      const { unmount } = mount(refund(), {
+        read: false,
+        change: ([one, two]) => [
+          { ...one, toolCount: null, failedToolCount: null, failedTools },
+          two,
+        ],
+      });
+      const name = line(1).getAttribute("aria-label");
+      unmount();
+      return name;
+    };
+    expect(some(["refund.create"])).toMatch(
+      /^Turn 1, Tool calls, refund\.create failed: /,
+    );
+    expect(some(["refund.create", "refund.status"])).toMatch(
+      /^Turn 1, Tool calls, some failed: /,
+    );
+    expect(some([])).toMatch(/^Turn 1: /);
+  });
+
   it("offer another figure only where more than one was recorded", () => {
     const { unmount } = mount(refund(), { read: false });
     expect(screen.queryByRole("button", { name: /^Duration/ })).toBeNull();
