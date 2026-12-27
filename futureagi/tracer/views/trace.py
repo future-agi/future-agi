@@ -235,6 +235,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
@@ -2243,6 +2244,64 @@ def _build_annotation_map_from_scores(
     )
 
 
+def _annotator_column_key(annotator_id):
+    """Under which key of a label's ``annotators`` a score stands: its giver, or
+    "None" for one that names nobody (an end user), as the column that
+    ``update_span_column_config_based_on_annotations`` makes for those reads it."""
+    return str(None if annotator_id == NIL_UUID else annotator_id)
+
+
+def _add_annotation(trace_entry, lid, ltype, stored, uid, user_name):
+    """Adds the answer in one stored score to its trace's entry. It is read as
+    the Annotation scores page reads it (``list_cell``); a stored value that
+    holds no answer adds nothing, as it is not counted there either."""
+    answer = list_cell(stored, ltype)
+    if answer is None:
+        return
+    person = {"user_id": uid, "user_name": user_name}
+
+    if ltype in ("numeric", "star"):
+        entry = trace_entry.setdefault(
+            lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
+        )
+        entry["_sum"] += answer
+        entry["_count"] += 1
+        entry["score"] = int(entry["_sum"] / entry["_count"])
+        anno = entry["annotators"].setdefault(
+            uid, {**person, "_sum": 0.0, "_count": 0, "score": None}
+        )
+        anno["_sum"] += answer
+        anno["_count"] += 1
+        anno["score"] = anno["_sum"] / anno["_count"]
+
+    elif ltype == "thumbs_up_down":
+        entry = trace_entry.setdefault(
+            lid, {"thumbs_up": 0, "thumbs_down": 0, "annotators": {}}
+        )
+        entry["thumbs_up" if answer else "thumbs_down"] += 1
+        anno = entry["annotators"].setdefault(
+            uid, {**person, "_up": 0, "_down": 0, "score": None}
+        )
+        anno["_up" if answer else "_down"] += 1
+        anno["score"] = anno["_up"] / (anno["_up"] + anno["_down"]) * 100.0
+
+    elif ltype == "categorical":
+        entry = trace_entry.setdefault(lid, {"annotators": {}})
+        for choice in answer:
+            entry[choice] = entry.get(choice, 0) + 1
+        anno = entry["annotators"].setdefault(uid, {**person, "value": []})
+        anno["value"] = list({*anno["value"], *answer})
+
+    elif ltype == "text":
+        entry = trace_entry.setdefault(lid, {"score": answer, "annotators": {}})
+        # Keep latest text as the aggregate display (text doesn't average)
+        entry["score"] = answer
+        entry["annotators"][uid] = {**person, "value": answer}
+
+    else:
+        trace_entry.setdefault(lid, {"score": answer, "annotators": {}})
+
+
 def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_types):
     """ClickHouse implementation of annotation map builder."""
     import json
@@ -2289,10 +2348,8 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
     for row in result.data:
         tid = row["trace_id"]
         lid = row["label_id"]
-        uid = row.get("annotator_id")
-        if uid == "00000000-0000-0000-0000-000000000000":
-            uid = None
-        user_name = user_name_map.get(uid, "Unknown") if uid else "Unknown"
+        uid = _annotator_column_key(row.get("annotator_id"))
+        user_name = user_name_map.get(uid, "Unknown")
         ltype = label_types.get(lid, "").lower()
         annotation_map.setdefault(tid, {})
 
@@ -2305,99 +2362,7 @@ def _build_annotation_map_from_scores_ch(trace_ids, annotation_label_ids, label_
                 val = {}
         else:
             val = raw_val if isinstance(raw_val, dict) else {}
-
-        if ltype in ("numeric", "star"):
-            value_key = "value" if ltype == "numeric" else "rating"
-            score_val = val.get(value_key) if isinstance(val, dict) else val
-            try:
-                score_val = float(score_val) if score_val is not None else None
-            except (ValueError, TypeError):
-                score_val = None
-            if score_val is None:
-                continue
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
-            )
-            entry["_sum"] += score_val
-            entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_sum": 0.0,
-                        "_count": 0,
-                        "score": None,
-                    },
-                )
-                anno["_sum"] += score_val
-                anno["_count"] += 1
-                anno["score"] = anno["_sum"] / anno["_count"]
-
-        elif ltype == "thumbs_up_down":
-            thumb_val = val.get("value") if isinstance(val, dict) else val
-            is_up = thumb_val in (True, "up", 1, "true")
-            entry = annotation_map[tid].setdefault(
-                lid, {"thumbs_up": 0, "thumbs_down": 0, "annotators": {}}
-            )
-            if is_up:
-                entry["thumbs_up"] += 1
-            else:
-                entry["thumbs_down"] += 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_up": 0,
-                        "_down": 0,
-                        "score": None,
-                    },
-                )
-                if is_up:
-                    anno["_up"] += 1
-                else:
-                    anno["_down"] += 1
-                total = anno["_up"] + anno["_down"]
-                anno["score"] = (anno["_up"] / total) * 100.0 if total else None
-
-        elif ltype == "categorical":
-            selected = (
-                val.get("selected", [])
-                if isinstance(val, dict)
-                else (val if isinstance(val, list) else [])
-            )
-            entry = annotation_map[tid].setdefault(lid, {"annotators": {}})
-            for choice in selected:
-                entry[choice] = entry.get(choice, 0) + 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "value": [],
-                    },
-                )
-                anno["value"] = list({*anno["value"], *selected})
-
-        elif ltype == "text":
-            text_val = val.get("text", val) if isinstance(val, dict) else val
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": text_val, "annotators": {}}
-            )
-            entry["score"] = text_val
-            if uid:
-                entry["annotators"][uid] = {
-                    "user_id": uid,
-                    "user_name": user_name,
-                    "value": text_val,
-                }
-        else:
-            annotation_map[tid].setdefault(lid, {"score": val, "annotators": {}})
+        _add_annotation(annotation_map[tid], lid, ltype, val, uid, user_name)
 
     # Strip internal accumulators before returning — same rationale as
     # the PG path.
@@ -2550,114 +2515,20 @@ def _build_annotation_map_from_scores_pg(
         if not tid or tid == "None":
             continue
         lid = str(s.label_id)
-        uid = str(s.annotator_id) if s.annotator_id else None
         user_name = (
             (s.annotator.name or s.annotator.email or "Unknown")
             if s.annotator
             else "Unknown"
         )
         ltype = label_types.get(lid, "").lower()
-        annotation_map.setdefault(tid, {})
-        val = s.value  # JSONField
-
-        if ltype in ("numeric", "star"):
-            value_key = "value" if ltype == "numeric" else "rating"
-            score_val = val.get(value_key) if isinstance(val, dict) else val
-            try:
-                score_val = float(score_val) if score_val is not None else None
-            except (ValueError, TypeError):
-                score_val = None
-            if score_val is None:
-                continue
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
-            )
-            entry["_sum"] += score_val
-            entry["_count"] += 1
-            entry["score"] = int(entry["_sum"] / entry["_count"])
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_sum": 0.0,
-                        "_count": 0,
-                        "score": None,
-                    },
-                )
-                anno["_sum"] += score_val
-                anno["_count"] += 1
-                anno["score"] = anno["_sum"] / anno["_count"]
-
-        elif ltype == "thumbs_up_down":
-            thumb_val = val.get("value") if isinstance(val, dict) else val
-            is_up = thumb_val in (True, "up", 1, "true")
-            entry = annotation_map[tid].setdefault(
-                lid,
-                {
-                    "thumbs_up": 0,
-                    "thumbs_down": 0,
-                    "annotators": {},
-                },
-            )
-            if is_up:
-                entry["thumbs_up"] += 1
-            else:
-                entry["thumbs_down"] += 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "_up": 0,
-                        "_down": 0,
-                        "score": None,
-                    },
-                )
-                if is_up:
-                    anno["_up"] += 1
-                else:
-                    anno["_down"] += 1
-                total = anno["_up"] + anno["_down"]
-                anno["score"] = (anno["_up"] / total) * 100.0 if total else None
-
-        elif ltype == "categorical":
-            selected = (
-                val.get("selected", [])
-                if isinstance(val, dict)
-                else (val if isinstance(val, list) else [])
-            )
-            entry = annotation_map[tid].setdefault(lid, {"annotators": {}})
-            for choice in selected:
-                entry[choice] = entry.get(choice, 0) + 1
-            if uid:
-                anno = entry["annotators"].setdefault(
-                    uid,
-                    {
-                        "user_id": uid,
-                        "user_name": user_name,
-                        "value": [],
-                    },
-                )
-                anno["value"] = list({*anno["value"], *selected})
-
-        elif ltype == "text":
-            text_val = val.get("text", val) if isinstance(val, dict) else val
-            entry = annotation_map[tid].setdefault(
-                lid, {"score": text_val, "annotators": {}}
-            )
-            # Keep latest text as the aggregate display (text doesn't average)
-            entry["score"] = text_val
-            if uid:
-                entry["annotators"][uid] = {
-                    "user_id": uid,
-                    "user_name": user_name,
-                    "value": text_val,
-                }
-        else:
-            annotation_map[tid].setdefault(lid, {"score": val, "annotators": {}})
+        _add_annotation(
+            annotation_map.setdefault(tid, {}),
+            lid,
+            ltype,
+            s.value,  # JSONField
+            _annotator_column_key(s.annotator_id),
+            user_name,
+        )
 
     # Strip internal aggregation accumulators so the JSON payload stays
     # clean. The frontend only needs `score`, per-annotator scores, and
