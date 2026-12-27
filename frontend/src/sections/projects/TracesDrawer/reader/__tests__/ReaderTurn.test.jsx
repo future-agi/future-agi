@@ -233,6 +233,23 @@ describe("the calls of a turn", () => {
     expect(onTurn).toHaveBeenCalledWith("trace", 0);
   });
 
+  it("and the messages of a long call that were left out are told without a reading", () => {
+    const talk = answer([said(1, "user", "Bye"), said(1, "agent", "Bye.")]);
+    const change = (one) => ({ ...one, omittedBefore: 12 });
+    const { unmount } = mount(talk, { read: false, shares: true, change });
+    expect(
+      screen.getByText("12 messages before this are not shown here."),
+    ).toBeVisible();
+    unmount();
+    mount(talk, {
+      read: false,
+      change: (one) => ({ ...one, omittedBefore: 1 }),
+    });
+    expect(
+      screen.getByText("1 turn before this is not shown here."),
+    ).toBeVisible();
+  });
+
   it("say once that a tool failed again and again for one reason", () => {
     const look = (k, error) =>
       called(1, "orders.lookup", `{"id": ${k}}`, "ok", error && { error });

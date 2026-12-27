@@ -325,7 +325,11 @@ function SessionConversation({
     const isSession = unit === "session";
     return (
       <NoWords
-        title={isSession ? "No traces in this session" : `No messages in this ${unit}`}
+        title={
+          isSession
+            ? "No traces in this session"
+            : `No messages in this ${unit}`
+        }
         data-testid="session-conversation-empty"
       >
         {isSession && "Traces sent with this session.id appear here."}

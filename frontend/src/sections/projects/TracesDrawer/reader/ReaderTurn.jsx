@@ -838,7 +838,8 @@ function Turn({
   const { exchange, n, at, before } = turn;
   // What came while the turn was in sight tints its words and nothing else.
   const laid = soft ? null : over;
-  const { messages, traceId, index } = exchange;
+  // `omitted`: what a long run or call left out for its size before this turn.
+  const { messages, traceId, index, omittedBefore: omitted = 0 } = exchange;
   const view = useView(`${traceId}:${index}`);
   const [drawn, setDrawn] = useState({});
   const parts = useMemo(() => partsOf(messages), [messages]);
@@ -939,7 +940,13 @@ function Turn({
       {before && at && at - before > GAP && (
         <p className="later">{later(at - before)}</p>
       )}
-      {laid?.above && <p className="later">{laid.above}</p>}
+      {/* With a reading its own line says this as well. */}
+      {(laid?.above || (!over && omitted > 0)) && (
+        <p className="later">
+          {laid?.above ??
+            `${count(omitted, shares ? "message" : "turn")} before this ${omitted > 1 ? "are" : "is"} not shown here.`}
+        </p>
+      )}
       <TurnHead
         turn={turn}
         current={current}
