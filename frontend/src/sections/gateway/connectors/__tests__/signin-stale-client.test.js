@@ -55,6 +55,39 @@ describe("a sign-in that could not start", () => {
     ).toBe("Ask an admin to set up Slate Docs sign-in again");
   });
 
+  it.each([
+    [
+      "app_registration_off",
+      "This deployment no longer lets vendors register Future AGI by themselves. Ask an admin to set up your organization's own OAuth app for Slate Docs.",
+    ],
+    [
+      "callback_needs_https",
+      "Nobody can sign in to Slate Docs until this deployment has an https address. Ask whoever runs it.",
+    ],
+    [
+      "redirect_not_accepted",
+      "Slate Docs doesn't send people back to this deployment's address, so a sign-in can't finish. Ask whoever runs this deployment to give it a public https address.",
+    ],
+    [
+      "oauth_client_unavailable",
+      "Slate Docs doesn't accept Future AGI's own app. Ask an admin to set up your organization's own OAuth app.",
+    ],
+    [
+      "vendor_busy",
+      "Slate Docs isn't answering right now. Try again in a few minutes.",
+    ],
+  ])(
+    "says what stands in the way of a sign-in refused with %s",
+    (code, words) => {
+      for (const typedOnly of [false, true])
+        expect(
+          startFailureText({ code, message: VENDOR }, "Slate Docs", {
+            typedOnly,
+          }),
+        ).toBe(words);
+    },
+  );
+
   it("keeps the API's own words for any other refusal, else a plain line", () => {
     expect(
       startFailureText(
