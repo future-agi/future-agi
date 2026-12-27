@@ -839,9 +839,7 @@ func main() {
 	// Bind before serving, including an unavailable initial Redis connection.
 	// Historical ID markers stay authoritative during and after hash migration.
 	if cfg.Redis.Enabled && keyStore != nil {
-		broadcaster := redisstate.NewKeyRevocationBroadcaster(redisClient)
-		keyStore.SetRevocationCheckTurn(redisClient.CheckTurns().Take)
-		keyStore.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
+		broadcaster := checkRevokedKeys(keyStore, redisClient)
 		srv.SetKeyRevocationPublisher(broadcaster)
 		if redisClient != nil {
 			go broadcaster.Subscribe(syncCtxBg, func(message string) {

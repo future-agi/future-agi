@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -89,17 +91,42 @@ func TestManyRequestsAtOnceWaitForTheQuotaCheck(t *testing.T) {
 				t.Errorf("%d of %d requests were refused", n, 6*tc.pool)
 			}
 
-			// A request that gets no turn is refused, like one whose check gets no answer.
+			// A request whose time ends while it waits ends as one that ran out of time.
 			for range tc.pool {
 				all.Go(func() { ask(t.Context()) })
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
 			short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
-			if err := ask(short); err == nil || err.Code != "budget_state_unavailable" {
-				t.Errorf("without a turn: %v, want budget_state_unavailable", err)
+			if err := ask(short); err == nil || err.Code != "request_timeout" {
+				t.Errorf("without a turn: %v, want request_timeout", err)
 			}
 			all.Wait()
 		})
+	}
+}
+
+func TestTheKeyCheckWaitsForATurnOnTheSharedRedis(t *testing.T) {
+	client, err := redisstate.NewClient(redisstate.Config{Address: startSlowRedis(t), Password: quotaTestPassword, PoolSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	keys := auth.NewKeyStore(config.AuthConfig{}, true)
+	keys.LoadFromHashes([]auth.SyncedKey{{ID: "key-1", KeyHash: auth.HashKey("synthetic-credential"), Metadata: map[string]string{"org_id": "org-1"}}})
+	checkRevokedKeys(keys, client)
+
+	done, err := client.CheckTurns().Take(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if key, err := keys.AuthenticateContext(short, "synthetic-credential"); key != nil || !errors.Is(err, auth.ErrAuthStoreUnavailable) {
+		t.Errorf("while no turn is free: key = %v, err = %v, want ErrAuthStoreUnavailable", key, err)
+	}
+	done()
+	if key, err := keys.AuthenticateContext(t.Context(), "synthetic-credential"); key == nil || err != nil {
+		t.Errorf("with a turn: key = %v, err = %v", key, err)
 	}
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -46,12 +47,13 @@ func TestAKeyRevokedDuringTheWaitForATurnIsRefused(t *testing.T) {
 	for name, byAuthority := range map[string]bool{"in the shared store": true, "in this gateway": false} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				ks, out, revoked := revocationCheckStore(t), 0, false
+				ks, out := revocationCheckStore(t), 0
+				var revoked atomic.Bool
 				ks.SetRevocationCheckTurn(waitTurn(3*time.Second, &out))
-				bindRevocationCheck(t, ks, func(context.Context, string) (bool, error) { return revoked, nil })
+				bindRevocationCheck(t, ks, func(context.Context, string) (bool, error) { return revoked.Load(), nil })
 				time.AfterFunc(2*time.Second, func() {
 					if byAuthority {
-						revoked = true
+						revoked.Store(true)
 					} else {
 						ks.ApplyRevocation("sha256:" + HashKey("synthetic-target-credential"))
 					}

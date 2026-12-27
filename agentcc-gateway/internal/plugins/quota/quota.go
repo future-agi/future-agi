@@ -137,6 +137,9 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	if p.turn != nil {
 		var err error
 		if endTurn, err = p.turn(callCtx); err != nil {
+			if callCtx.Err() != nil {
+				return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx))
+			}
 			return stateUnavailable(orgID, err)
 		}
 	}

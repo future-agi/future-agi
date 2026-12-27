@@ -282,18 +282,19 @@ Proof: `TestARedisInClusterModeGetsAWarning`.
   organization's requests are paused. Each check has one second. That second also ran
   while the check waited for a free connection, so a call could get 503
   `auth_store_unavailable` or `budget_state_unavailable` although Redis answered.
-- The second now starts when a connection is free for the check. A check waits for that
-  up to five seconds, and no longer than the call itself may take.
-- A key that is revoked during the wait is refused. Without an answer from Redis the call
-  is refused, as before.
+- As many of these checks as the gateway has connections now go to Redis at once. The
+  others wait for their turn, up to five seconds, and their second starts with it.
+- A key that is revoked while its check waits is refused. Without an answer from Redis the
+  call is refused, as before.
 
 **Who notices:** callers of a gateway with Redis. A call that got one of these errors
-because no connection was free waits a moment and is served. **What to do:** nothing.
+because no connection was free now waits for its turn first. **What to do:** nothing.
 
 Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
 `TestACheckHasItsWholeTimeAfterTheWaitForATurn`,
+`TestTheKeyCheckWaitsForATurnOnTheSharedRedis`,
 `TestAKeyRevokedDuringTheWaitForATurnIsRefused`, `TestWithoutATurnTheKeyIsNotAdmitted`,
-`TestTheWaitForATurnEnds`.
+`TestARequestWithoutATurnForItsCheckIsRefused`, `TestTheWaitForATurnEnds`.
 
 ### Reading an answer of an MCP tool takes less processor time
 
@@ -3656,7 +3657,7 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 - A `/v1/responses` request with `background: true` to Groq is answered at once with the
   completed response, because Groq has no work in the background.
   `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
-  /v1/responses/{id}` finds it completed, and it is charged once.
+/v1/responses/{id}` finds it completed, and it is charged once.
 - The same header is there when another provider answers a background request at once and
   says nothing of `background`.
 - OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a

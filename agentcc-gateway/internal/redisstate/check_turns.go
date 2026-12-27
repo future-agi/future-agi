@@ -14,9 +14,9 @@ var errNoCheckTurn = errors.New("no Redis connection was free for the check in t
 // CheckTurns lets as many checks go to a Redis at once as its pool has connections.
 // A check has a short time limit, so that a Redis that does not answer is noticed
 // soon. A wait in the pool would use up that limit while Redis is well: the check
-// waits here instead, and its limit starts with its turn. A check that waits here has
-// not asked the circuit breaker yet, so when Redis stops answering, those that wait
-// are refused as soon as the breaker is open.
+// waits here instead, and its limit starts with its turn. Where the check goes through
+// a circuit breaker, those that wait are refused soon after it opens. Without one, a
+// check of a Redis that does not answer is refused after checkTurnWait and its limit.
 type CheckTurns struct{ places chan struct{} }
 
 // NewCheckTurns returns the turns for a pool of that many connections, nil for none.
