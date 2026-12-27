@@ -12,7 +12,11 @@ from agentcc.services.gateway_client import (
 )
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
-from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.permissions.utils import (
+    VIEWER_READ_ONLY_CODE,
+    is_operator,
+    viewer_denied_message,
+)
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.refusals import RefusalError
 
@@ -146,6 +150,14 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]
 
 
+def _manage_keys_denied(*, operator=False):
+    return viewer_denied_message(
+        "manage gateway API keys",
+        advice="Ask an organization admin for the Member role.",
+        operator=operator,
+    )
+
+
 class CanManageGatewayAPIKeys(BasePermission):
     """Require an active organization writer role on gateway API key writes.
 
@@ -157,10 +169,7 @@ class CanManageGatewayAPIKeys(BasePermission):
     """
 
     code = VIEWER_READ_ONLY_CODE
-    message = viewer_denied_message(
-        "manage gateway API keys",
-        advice="Ask an organization admin for the Member role.",
-    )
+    message = _manage_keys_denied()
 
     def has_permission(self, request, view):
         if getattr(request, "method", None) in SAFE_METHODS:
@@ -186,6 +195,7 @@ class CanManageGatewayAPIKeys(BasePermission):
                 return False
             org_level = get_membership_level(organization)
         if org_level is None or org_level < Level.MEMBER:
+            self.message = _manage_keys_denied(operator=org_level == Level.OPERATOR)
             return False
 
         workspace = getattr(request, "workspace", None)
@@ -194,6 +204,9 @@ class CanManageGatewayAPIKeys(BasePermission):
                 return False
             can_write = getattr(user, "can_write_to_workspace", None)
             if can_write is None or not can_write(workspace):
+                self.message = _manage_keys_denied(
+                    operator=is_operator(user, workspace)
+                )
                 return False
 
         return True
