@@ -159,18 +159,45 @@ function listedOf(claim, text, asks) {
 // "Gave 59 when asked for 100": how many the reply's list has.
 const FEWER =
   /\b(?:asked for|requested|wanted|out of|instead of|short of)\s+(?:the |all |at least )?(\d{1,4})(?![\d.,%-])/gi;
+// How many items a reply lists: `{n, lists}`, or null where that can't be told
+// from its lines, as with points below points, marks of two kinds, or numbers
+// that leave some out. A list whose numbers start again goes on.
+function listOf(text) {
+  const items = text
+    .split("\n")
+    .map((line) => ITEM.exec(line))
+    .filter(Boolean)
+    .map(([, indent, mark]) => ({ indent, no: parseInt(mark, 10) }));
+  const numbered = items.filter(({ no }) => !Number.isNaN(no));
+  const runs = [];
+  numbered.forEach(({ no }) => {
+    const run = runs.at(-1);
+    if (run && no > run.last) {
+      run.last = no;
+      run.lines += 1;
+    } else runs.push({ first: no, last: no, lines: 1 });
+  });
+  const even = items.every(({ indent }) => indent === items[0].indent);
+  if (!numbered.length) return even ? { n: items.length, lists: 1 } : null;
+  if (numbered.length < items.length) return null;
+  if (runs.some((run) => run.last - run.first + 1 !== run.lines)) return null;
+  // Numbers set flush right have an indent of their own each.
+  if (!even && runs.length > 1) return null;
+  return {
+    n: items.length,
+    lists: runs.filter((run) => run.lines > 1).length,
+  };
+}
+
 function itemsOf(claim, text, asks) {
-  const items = text.split("\n").filter((line) => ITEM.test(line));
-  const numbers = items.map((line) => /^\s*(\d+)[.)]/.exec(line)?.[1]);
-  const last = Number(numbers.filter(Boolean).at(-1) ?? 0);
-  const n = Math.max(last, numbers.every(Boolean) ? 0 : items.length);
+  const { n = 0, lists = 0 } = listOf(text) ?? {};
   if (n < 3) return null;
   for (const [, digits] of claim.matchAll(FEWER)) {
     const asked = new RegExp(`(?<![\\d.,])${digits}(?![\\d.,%])`);
     const ask = asks.find((one) => asked.test(one.text));
     if (ask && Number(digits) > n) {
       return {
-        text: `${count(n, "item")} in its list`,
+        text: `${count(n, "item")} in its list${lists > 1 ? "s" : ""}`,
         ask,
         q: digits,
         bears: true,
