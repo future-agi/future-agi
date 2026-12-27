@@ -390073,7 +390073,7 @@
                     "title": "No of rows",
                     "type": "integer",
                     "default": 20,
-                    "maximum": 1000,
+                    "maximum": 20000,
                     "minimum": 1
                 },
                 "personas": {

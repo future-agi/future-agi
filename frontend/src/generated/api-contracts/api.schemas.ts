@@ -83803,7 +83803,7 @@ export interface GenerateScenarioApi {
   agent_type?: GenerateScenarioApiAgentType;
   /**
    * @minimum 1
-   * @maximum 1000
+   * @maximum 20000
    */
   no_of_rows?: number;
   personas?: string[];
