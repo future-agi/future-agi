@@ -904,6 +904,7 @@ export default function SessionReading({
           className="stuck"
           sx={stuckSx}
           data-on={barred ? "" : undefined}
+          data-barred={barred ? "" : undefined}
           data-wrong={mark}
           onKeyDown={onKeyDown}
         >

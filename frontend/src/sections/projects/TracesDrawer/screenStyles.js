@@ -440,6 +440,26 @@ const columns = {
     "& .rail": { top: 0 },
     "& .over.finding ~ .talk .rail": { top: 40 },
   },
+  // One column whose bar has the facts: the tabs are the first row under it.
+  // The line of the claim takes no room of its own there, which would push
+  // them away: at the beginning it stands beside them, and is the bar it is
+  // elsewhere once one scrolls (`data-beside` and `data-top` are SessionBody's).
+  "&:not([data-wide]):not([data-slim]) .claim[data-beside]": {
+    "& .barroom, & .barwait": { display: "none" },
+    "&[data-top] .stuck[data-barred]": {
+      inset: "54px 0 auto",
+      height: 40,
+      justifyContent: "flex-end",
+      background: "none",
+      borderBottom: 0,
+      pointerEvents: "none",
+      "& .st, & .told": { pointerEvents: "auto" },
+      "& .st": { maxWidth: 320 },
+      "& .told": { inset: "40px 0 auto", pt: "8px" },
+    },
+    // The row says there too that raw text is on.
+    "&[data-top][data-beside='raw'] .stuck[data-barred] .st": { mr: "72px" },
+  },
   "& .actions": {
     display: "flex",
     flexWrap: "wrap",

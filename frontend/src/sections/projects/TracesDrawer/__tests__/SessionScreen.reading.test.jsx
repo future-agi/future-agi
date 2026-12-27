@@ -193,6 +193,37 @@ describe("A session that was read, opened in Observe", () => {
     ).toHaveTextContent("In the AI's reading: right, wrong");
   });
 
+  it("comes beside the tabs in one column whose bar has the facts, and takes no room from them", async () => {
+    window.innerWidth = 820;
+    serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    render(drawer({ navigationContext: LIST }));
+    const line = await screen.findByRole("button", {
+      name: "Refund claimed too early",
+    });
+    // What would push the tabs up by its height is hidden by the screen's own
+    // rule, which weighs more than the one that gives it a height (jsdom weighs
+    // none, so the rule itself is looked for).
+    const room = document.querySelector(".barroom");
+    const hides = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .filter(
+        (rule) =>
+          rule.style?.display === "none" && room.matches(rule.selectorText),
+      );
+    expect(hides).toHaveLength(1);
+    const bar = line.closest(".stuck");
+    expect(getComputedStyle(bar).justifyContent).toBe("flex-end");
+    expect(screen.getByRole("tab", { name: "Evals" })).toBeVisible();
+    // Once one scrolls it is the bar over the words.
+    const sheet = document.querySelector(".sheet");
+    sheet.scrollTop = 200;
+    fireEvent.scroll(sheet);
+    expect(getComputedStyle(bar).justifyContent).not.toBe("flex-end");
+    sheet.scrollTop = 0;
+    fireEvent.scroll(sheet);
+    expect(getComputedStyle(bar).justifyContent).toBe("flex-end");
+  });
+
   it("asks for no reading without Topics, and holds no place for one", async () => {
     gate.answer = SHUT;
     const server = serveRead({ [A]: rows(1, 1) }, { [A]: read(A, 1, 1) });
