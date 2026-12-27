@@ -45,6 +45,7 @@ import {
 import {
   createListCursorPagination,
   isListCursorContinuationLimitError,
+  listContinuationParams,
   loadExactListPage,
   retryServerSideCursorLoad,
   resumePendingListPage,
@@ -68,6 +69,8 @@ import {
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import { getListPagerState } from "../LLMTracing/listPagerState";
+import useGridWalk from "./useGridWalk";
 import {
   setTopicFilterMeta,
   topicParamOf,
@@ -95,6 +98,52 @@ const getSessionGridThemeParams = (theme) => ({
 const sessionRowIdentity = (row) => {
   const id = row?.session_id || row?.id;
   return id ? `${row?.project_id || ""}:${id}` : null;
+};
+
+const readList = (params, signal) =>
+  readQuery(endpoints.project.projectSessionList(), { params, signal });
+const LIST_PAGE = {
+  rowsFromResponse: (response) =>
+    (response?.data?.result?.table || []).map(boundObserveListRow),
+  metadataFromResponse: (response) => response?.data?.result?.metadata || {},
+  compactResponse: compactObserveListResponse,
+  rowIdentity: sessionRowIdentity,
+};
+const failIfUnread = ({ rows, metadata }) => {
+  const message = getListReadMessage({ result: { table: rows, metadata } });
+  if (message) throw new Error(message);
+};
+
+/** Reads a list on that the grid does not show any more, for the session that
+ * was opened from it: `rows` are here already, `params` ask for what comes
+ * after them, null where nothing does. */
+const readAlone = async ({ rows, params }) => {
+  if (!params) return { rows, isLast: true, goesOn: null };
+  const pagination = createListCursorPagination();
+  const page = await loadExactListPage({
+    ...LIST_PAGE,
+    pagination,
+    pageNumber: 0,
+    targetRowCount: params.page_size,
+    loadResponse: (signal) => readList(params, signal),
+    nextResponse: (cursor, signal) =>
+      readList(listContinuationParams(params, cursor), signal),
+  });
+  failIfUnread(page);
+  const cursor = page.metadata.next_cursor;
+  let after = null;
+  if (cursor) after = listContinuationParams(params, cursor);
+  else if (!params.cursor) {
+    after = { ...params, page_number: params.page_number + 1 };
+  }
+  return {
+    rows: [...rows, ...page.rows],
+    isLast: page.isLastPage,
+    goesOn: {
+      rows: pagination.bufferedVisiblePage(1)?.rows ?? [],
+      params: after,
+    },
+  };
 };
 
 const LoadingHeader = () => {
@@ -196,6 +245,35 @@ const SessionGrid = React.forwardRef(
       resetPagination,
       visibleRowCount,
     } = useCursorGridPagination(gridApiRef, gridElementRef);
+    // Prev and Next in the open session go through the rows of this grid. It
+    // turns its page along, so that the marked row stays in sight.
+    const openBeside = (row, rowPage) => {
+      setCurrentRowData((was) => ({ ...row, opened: was?.opened ?? 0 }));
+      setShownId(row.session_id);
+      if (rowPage === null) return;
+      if (rowPage + 1 !== page) {
+        goToPage(rowPage + 1);
+        return;
+      }
+      withLiveGridApi(gridApiRef?.current?.api, (api) => {
+        const node = api.getRowNode?.(row.session_id);
+        if (node) api.ensureNodeVisible?.(node);
+      });
+    };
+    const isListCurrent = useCallback(
+      (generation) => cursorPagination.current.isCurrent(generation),
+      [],
+    );
+    const {
+      walk,
+      keepPage,
+      begin: beginWalk,
+    } = useGridWalk({
+      shownId: currentRowData?.session_id,
+      isCurrent: isListCurrent,
+      readAlone,
+      onOpen: openBeside,
+    });
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
       if (retryServerSideCursorLoad(gridApiRef?.current?.api)) {
@@ -556,36 +634,76 @@ const SessionGrid = React.forwardRef(
                   ...(topicParam && { topic: topicParam }),
                 });
 
-              const exactPage = await shareInFlightListPage({
-                inFlight: inFlightPageLoads.current,
-                key: `${requestGeneration}:${pageNumber}`,
-                load: () =>
-                  loadExactListPage({
-                    pagination: cursorPagination.current,
-                    pageNumber,
-                    targetRowCount: requestPageSize,
-                    loadResponse: (signal) =>
-                      readQuery(endpoints.project.projectSessionList(), {
-                        params: buildParams(pageNumber),
-                        signal,
-                      }),
-                    rowsFromResponse: (response) =>
-                      (response?.data?.result?.table || []).map(
-                        boundObserveListRow,
-                      ),
-                    metadataFromResponse: (response) =>
-                      response?.data?.result?.metadata || {},
-                    compactResponse: compactObserveListResponse,
-                    rowIdentity: sessionRowIdentity,
-                    isCurrent: () =>
-                      cursorPagination.current.isCurrent(requestGeneration),
-                    nextResponse: (_cursor, signal) =>
-                      readQuery(endpoints.project.projectSessionList(), {
-                        params: buildParams(pageNumber),
-                        signal,
-                      }),
-                  }),
-              });
+              const generation = requestGeneration;
+              const isCurrent = () =>
+                cursorPagination.current.isCurrent(generation);
+              const readPage = (number) => {
+                const read = (signal) => readList(buildParams(number), signal);
+                return shareInFlightListPage({
+                  inFlight: inFlightPageLoads.current,
+                  key: `${generation}:${number}`,
+                  load: () =>
+                    loadExactListPage({
+                      ...LIST_PAGE,
+                      pagination: cursorPagination.current,
+                      pageNumber: number,
+                      targetRowCount: requestPageSize,
+                      loadResponse: read,
+                      isCurrent,
+                      nextResponse: (_cursor, signal) => read(signal),
+                    }),
+                });
+              };
+              // What an open session is walked through. It reads the next page
+              // as this grid does, which then finds it here.
+              const keepForWalk = (number, { rows, metadata, isLastPage }) => {
+                const pagination = cursorPagination.current;
+                const startRow = number * requestPageSize;
+                const { exactTotal, totalAtLeast } = getListPagerState({
+                  metadata,
+                  startRow,
+                  rowCount: rows.length,
+                });
+                const total = isLastPage ? startRow + rows.length : exactTotal;
+                keepPage(
+                  {
+                    id: generation,
+                    key: `${workspaceId}:${userIdForUserMode ?? ""}:${queryKey}`,
+                    read: async (next) => {
+                      activeListReadsRef.current += 1;
+                      try {
+                        const page = await readPage(next);
+                        if (page.pending || !isCurrent()) {
+                          throw new Error("The list is read anew");
+                        }
+                        failIfUnread(page);
+                        keepForWalk(next, page);
+                      } finally {
+                        activeListReadsRef.current = Math.max(
+                          0,
+                          activeListReadsRef.current - 1,
+                        );
+                      }
+                    },
+                  },
+                  {
+                    page: number,
+                    rows,
+                    isLast: isLastPage,
+                    total: total ?? totalAtLeast,
+                    isAtLeast: total === null,
+                    goesOn: {
+                      rows:
+                        pagination.bufferedVisiblePage(number + 1)?.rows ?? [],
+                      params: pagination.canReachPage(number + 1)
+                        ? buildParams(number + 1)
+                        : null,
+                    },
+                  },
+                );
+              };
+
+              const exactPage = await readPage(pageNumber);
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 return;
@@ -706,10 +824,7 @@ const SessionGrid = React.forwardRef(
                 continuationPending = true;
                 return;
               }
-              const listReadMessage = getListReadMessage({
-                result: { table: rows, metadata },
-              });
-              if (listReadMessage) throw new Error(listReadMessage);
+              failIfUnread(exactPage);
               // Bind the actual successful request to its rows, not the route
               // project or a later filter/sort render. Never lose decorated IDs.
               const context = JSON.parse(
@@ -727,6 +842,7 @@ const SessionGrid = React.forwardRef(
               rows.forEach((row) =>
                 rowNavigationContexts.current.set(row, context),
               );
+              keepForWalk(pageNumber, exactPage);
 
               const isLastPage = exactPage.isLastPage;
               // A terminal cursor is an exact exhaustion proof. Normalize an
@@ -930,6 +1046,7 @@ const SessionGrid = React.forwardRef(
         opened: (was?.opened ?? 0) + 1,
       }));
       setShownId(event.data.session_id);
+      beginWalk(event.data.session_id);
       setNavigationContext(
         rowNavigationContexts.current.get(event.data) || null,
       );
@@ -1053,6 +1170,10 @@ const SessionGrid = React.forwardRef(
                 facts={currentFacts}
                 userIdForUserMode={userIdForUserMode}
                 navigationContext={navigationContext}
+                // A list belongs to the workspace it was read in.
+                walk={
+                  navigationContext?.workspace_id === workspaceId ? walk : null
+                }
               />
             ) : null}
           </Box>

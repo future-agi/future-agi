@@ -154,6 +154,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const ofSession = useSessionWords({
     sessionId: isSession ? sessionId : null,
     navigationContext,
+    // The opener knows what stands beside it: the server is not asked.
+    besideKnown: Boolean(walk),
     userId: userIdForUserMode,
     open,
   });
@@ -240,7 +242,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       return {
         prevId: walk.prevId,
         nextId: walk.nextId,
-        waiting: walk.index === null,
+        waiting: walk.index === null || Boolean(walk.waiting),
+        failed: Boolean(walk.failed),
       };
     }
     return neighbours.state === "none"
@@ -317,9 +320,16 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     else if (near?.waiting || near?.failed) {
       wanted.current = { way, stay, sessionId };
       // They could not be read: a press asks for them again.
-      if (near.failed) neighbours.again?.();
+      if (walk) walk.readOn?.();
+      else if (near.failed) neighbours.again?.();
     }
   };
+  // The opener's list may end near this one. It reads on once the words are
+  // there, never before them.
+  const readOn = walk?.readOn;
+  useEffect(() => {
+    if (open && drawn) readOn?.();
+  }, [open, drawn, sessionId, readOn]);
   useEffect(() => {
     const want = wanted.current;
     if (!want || near?.waiting) return;
@@ -529,7 +539,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   useEffect(() => {
     if (!drawn || !walked.current) return;
     setLive(
-      `${walk && walk.index !== null && walk.index >= 0 ? `${walk.index + 1} of ${walk.total}: ` : ""}${cap(unit)}, ${count(total, "turn")}`,
+      `${walk && walk.index !== null && walk.index >= 0 ? `${walk.index + 1} of ${walk.total}${walk.isAtLeast ? "+" : ""}: ` : ""}${cap(unit)}, ${count(total, "turn")}`,
     );
     // Once for each session that is gone to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -815,7 +825,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     nth =
       walk.index < 0
         ? awayWords(walk.away)
-        : `${grouped(walk.index + 1)} of ${grouped(walk.total)}${which}`;
+        : `${grouped(walk.index + 1)} of ${grouped(walk.total)}${walk.isAtLeast ? "+" : ""}${which}`;
   }
   const workspace = currentWorkspaceDisplayName || "the workspace";
 
