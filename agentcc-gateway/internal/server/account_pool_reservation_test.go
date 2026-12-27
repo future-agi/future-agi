@@ -332,13 +332,13 @@ func TestChatCompletionRefusalReleasesAccountPoolReservation(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-		strings.NewReader(`{"model":"llama-3.3-70b","n":2,"max_tokens":1000,"messages":[{"role":"user","content":"hi"}]}`))
+		strings.NewReader(`{"model":"llama-3.3-70b","max_tokens":1000,"messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"},"allowed_callers":["code_execution"]}]}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "unsupported_parameter") {
-		t.Fatalf("expected the n > 1 refusal, got %d; body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cannot enforce allowed_callers") {
+		t.Fatalf("expected the refusal of the tool's callers, got %d; body=%s", w.Code, w.Body.String())
 	}
 
 	acct := &accountpool.Account{ID: view.ID, WorkspaceID: "org-refusal", Provider: "groq", DailyTokenCap: dailyCap}
