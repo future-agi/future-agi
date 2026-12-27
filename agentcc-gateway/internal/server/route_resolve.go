@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -221,17 +222,8 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 		}
 	}
 	// Enforce provider ACL after routing (auth plugin stores allowed providers).
-	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-		allowed := false
-		for _, p := range splitCSV(allowedCSV) {
-			if p == rc.Provider {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
-		}
+	if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" && !authpkg.MatchesPatternCSV(allowedCSV, rc.Provider) {
+		return nil, RouteResult{}, models.ErrForbidden("API key does not have access to provider: " + rc.Provider)
 	}
 	// The route is chosen: fix the identity the request's fallback plan is
 	// resolved for, before admission judges that plan and before any attempt
