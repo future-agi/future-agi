@@ -516,6 +516,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	defer p.releaseSemaphore(ctx)
 
 	gr, model := translateRequest(req)
+	fitThinking(gr, model, p.vertexAI)
 
 	body, err := json.Marshal(gr)
 	if err != nil {
@@ -648,6 +649,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		defer p.releaseSemaphore(ctx)
 
 		gr, model := translateRequest(req)
+		fitThinking(gr, model, p.vertexAI)
 
 		body, err := json.Marshal(gr)
 		if err != nil {
