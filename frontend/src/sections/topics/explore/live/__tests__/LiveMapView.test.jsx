@@ -39,7 +39,7 @@ vi.mock("../../api/reviewApi", () => ({
 }));
 // The screen a conversation is read in has its own tests.
 const shown = vi.hoisted(() => ({ screen: vi.fn() }));
-vi.mock("../../../conversation/ConversationReader", () => ({
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
   default: (props) => {
     shown.screen(props);
     return <div role="dialog" aria-label="Conversation" />;

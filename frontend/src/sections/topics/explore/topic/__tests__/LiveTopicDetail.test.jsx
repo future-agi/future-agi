@@ -43,7 +43,6 @@ const h = vi.hoisted(() => ({
   detail: vi.fn(),
   sessions: vi.fn(),
   examples: null,
-  traces: vi.fn(),
   walk: vi.fn(),
   screen: vi.fn(),
   why: vi.fn(),
@@ -89,10 +88,6 @@ vi.mock("../../api/topicApi", async (importOriginal) => ({
 vi.mock("../../api/topicSessionsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicSessions: (...args) => h.sessions(...args),
-  tracesQuery: (...args) => ({
-    queryKey: ["traces", ...args],
-    queryFn: () => h.traces(...args),
-  }),
 }));
 // The list Prev and Next go through has its own tests.
 vi.mock("../../../conversation/useConversationWalk", async (original) => ({
@@ -101,7 +96,7 @@ vi.mock("../../../conversation/useConversationWalk", async (original) => ({
 }));
 // So does the screen a conversation is read in: here, what the page hands it,
 // and what comes back when somebody presses what the page brought.
-vi.mock("../../../conversation/ConversationReader", () => ({
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
   default: (props) => {
     h.screen(props);
     const { rowData, actions, removal, walk, onClose } = props;
@@ -540,7 +535,6 @@ const pressIn = (name) =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.walk.mockImplementation(({ id }) => walkOf([id])({ id }));
-  h.traces.mockResolvedValue([]);
   h.mode = "model";
   h.status = "live";
   h.lenses = undefined;
@@ -3099,52 +3093,50 @@ describe("live topic conversations", () => {
     ).toBeNull();
   });
 
-  it("adds every trace to a dataset beside the conversation, which stays", async () => {
+  // A session's traces the screen itself adds, wherever it opens.
+  it("adds a run to a dataset beside it, which stays, and a session not twice", async () => {
     h.walk.mockImplementation(walkOf(["u1"], BROKE));
-    // Also those of turns that are not loaded; a trace is added once.
-    h.traces.mockResolvedValue([
-      { turn: 1, trace_id: "t-1" },
-      { turn: 2, trace_id: "t-2" },
-      { turn: 3, trace_id: "t-2" },
-      { turn: 4, trace_id: "" },
-    ]);
     mount({ example: "u1" });
-    expect(h.traces).not.toHaveBeenCalled();
+    expect(handed().actions).toEqual([]);
+    cleanup();
+    h.detail.mockReturnValue({
+      data: detail({ unit_label: { one: "run", many: "runs" } }),
+    });
+    mount({ example: "u1" });
     pressIn("Add to dataset");
     const dataset = await screen.findByTestId("dataset");
     expect(JSON.parse(dataset.textContent)).toEqual({
       overlay: true,
-      about: "Adds the 2 traces of “Refund claimed too early”.",
-      selectedTraces: ["t-1", "t-2"],
+      about: "Adds the run “Refund claimed too early”.",
+      selectedTraces: ["u1"],
     });
-    expect(h.traces).toHaveBeenCalledWith("p1", "u1");
     expect(conversation()).toHaveAttribute("data-id", "u1");
   });
 
-  it.each([
-    [
-      "has too many traces",
-      { statusCode: 400, code: "too_many_traces", message: "Too many traces." },
-      "Too many traces.",
-    ],
-    [
-      "can't be read",
-      { statusCode: 500 },
-      "Couldn't read the traces of this session. Try again.",
-    ],
-  ])("says so where a session to add %s", async (_, error, said) => {
-    h.traces.mockRejectedValue(error);
-    mount({
-      example: "u1",
-      client: new QueryClient({
-        defaultOptions: { queries: { retry: false } },
-      }),
-    });
-    pressIn("Add to dataset");
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(said, { variant: "error" }),
+  // The page behind the screen stays alive.
+  it("goes through all of them again when a card opens another one", () => {
+    h.examples = EXAMPLES;
+    h.sessions.mockImplementation((pid, topicId, opts) =>
+      opts?.kind === "examples"
+        ? { data: EXAMPLES }
+        : { data: { ...EXAMPLES, rows: [EXAMPLES.rows[0]] } },
     );
-    expect(screen.queryByTestId("dataset")).toBeNull();
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "All 12.5k" }));
+    const all = screen.getByRole("dialog", { name: "All conversations" });
+    fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
+    fireEvent.click(within(all).getByText("Where is my refund?"));
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "badly" }),
+    );
+    const cards = screen.getByRole("region", {
+      name: "Conversations",
+      hidden: true,
+    });
+    fireEvent.click(within(cards).getByText("Refund confirmed"));
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u2", only: "" }),
+    );
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {

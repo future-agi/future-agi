@@ -7,29 +7,28 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { count } from "src/sections/projects/TracesDrawer/reader/readerText";
 import { nameOf } from "src/sections/projects/TracesDrawer/reading/readingWords";
 import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace";
+import TracesDrawer from "src/sections/projects/TracesDrawer/TracesDrawer";
 import { copyToClipboard } from "src/utils/utils";
-import ConversationReader from "../../conversation/ConversationReader";
 import { ListContext, TopicList } from "../../conversation/ReaderList";
+import { unitOf } from "../../conversation/readAhead";
 import useConversationWalk, {
   ALL,
   BADLY,
   useOpened,
 } from "../../conversation/useConversationWalk";
-import { errorCode, errorMessage, tracesQuery } from "../api/topicSessionsApi";
 import { liveTopicHref } from "../live/liveModel";
 import { conversationLink, focusConversation } from "./conversationMark";
 
 // One conversation of a topic in the session screen. This file brings what the
 // screen does not know: the list the person came from (Prev, Next, J, K and
-// "2 of 441"), and what can be done with the conversation here: add it to a
-// dataset, open the topic's fix plan, move it out of the topic, open the
-// topic's sessions in Sessions (Trace for a project read by traces or calls),
-// copy a link to it.
+// "2 of 441"), and what can be done with the conversation here: open the
+// topic's fix plan, move it out of the topic, open the topic's sessions in
+// Sessions (Trace for a project read by traces or calls), copy a link to it.
+// The traces of a session the screen itself adds to a dataset; a run or a
+// call is one trace, which is added from here.
 
 const AddDataset = lazy(
   () => import("src/components/traceDetailDrawer/addToDataset/add-dataset"),
@@ -62,52 +61,6 @@ function useAhead(id, open) {
     return () => clearTimeout(timer);
   }, [shown]);
   return [shown, show];
-}
-
-/** What the screen calls the thing it shows, by what Topics counts. */
-export const unitOf = (one) =>
-  ["session", "run", "call"].includes(one) ? one : "session";
-
-/**
- * Add to dataset, over every trace of the conversation, also those the screen
- * has not loaded: `[adding, start]`. The traces are asked for when somebody
- * wants to add them.
- */
-function useAdding(projectId, one) {
-  const client = useQueryClient();
-  const [adding, setAdding] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const start = async (id, name) => {
-    if (busy) return;
-    // A run or a call is one trace.
-    if (one !== "session") {
-      setAdding({ traces: [id], name });
-      return;
-    }
-    setBusy(true);
-    try {
-      const every = await client.fetchQuery(tracesQuery(projectId, id));
-      const traces = [
-        ...new Set(every.map((item) => item.trace_id).filter(Boolean)),
-      ];
-      if (traces.length) setAdding({ traces, name });
-      else {
-        enqueueSnackbar(`Nothing of this ${one} is stored any more.`, {
-          variant: "error",
-        });
-      }
-    } catch (error) {
-      enqueueSnackbar(
-        errorCode(error) === "too_many_traces"
-          ? errorMessage(error, "")
-          : `Couldn't read the traces of this ${one}. Try again.`,
-        { variant: "error" },
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { adding, busy, start, stop: () => setAdding(null) };
 }
 
 /**
@@ -148,9 +101,14 @@ export default function TopicTranscript({
   const [opened, onOpened] = useOpened(topicId);
   // Which part Next goes through: at first as the list it was opened from,
   // then as the screen's own list says.
-  const [only, setOnly] = useState(endedBadlyOnly ? BADLY : ALL);
-  // The neighbours are read ahead once somebody rests on this one.
-  const [rested, setRested] = useState(null);
+  const first = endedBadlyOnly ? BADLY : ALL;
+  const [only, setOnly] = useState(first);
+  // The page behind stays alive: another of its lists may open one here.
+  const [cameFrom, setCameFrom] = useState(first);
+  if (cameFrom !== first) {
+    setCameFrom(first);
+    setOnly(first);
+  }
   const walk = useConversationWalk({
     projectId,
     topicId,
@@ -158,16 +116,12 @@ export default function TopicTranscript({
     id,
     lens,
     only,
-    loaded: rested === id,
     one,
     labels,
   });
-  useEffect(() => {
-    const timer = setTimeout(() => setRested(id), 0);
-    return () => clearTimeout(timer);
-  }, [id]);
   useEffect(preloadReading, []);
-  const { adding, busy, start, stop } = useAdding(projectId, one);
+  // The run or the call somebody adds to a dataset.
+  const [adding, setAdding] = useState(null);
 
   const row =
     (walk.index >= 0 && walk.rowAt(walk.index)) || (linked ? from : null);
@@ -175,12 +129,11 @@ export default function TopicTranscript({
   const isMoved = Boolean(moved[id]);
   const name = nameOf(reading, { ask: row?.ask, id, one });
   const actions = [
-    {
+    one !== "session" && {
       id: "dataset",
       text: "Add to dataset",
-      tip: `Adds the traces of this ${one} to a dataset`,
-      busy,
-      onClick: () => start(id, name),
+      tip: `Adds the trace of this ${one} to a dataset`,
+      onClick: () => setAdding({ traces: [id], name }),
     },
     !isMoved &&
       reading?.failure_present &&
@@ -204,7 +157,8 @@ export default function TopicTranscript({
     },
     [],
   );
-  const copyLink = (traceId, turn) => {
+  // The topic's address, for it brings the list along.
+  const copyLink = (traceId) => {
     const { start: since, end } = range;
     copyToClipboard(
       conversationLink(window.location.href, {
@@ -214,7 +168,7 @@ export default function TopicTranscript({
         end,
       }),
     );
-    enqueueSnackbar(turn ? `Link to turn ${turn} copied` : "Link copied", {
+    enqueueSnackbar(traceId ? "Link to this turn copied" : "Link copied", {
       variant: "success",
     });
   };
@@ -239,7 +193,7 @@ export default function TopicTranscript({
   const onUndoMove = typeof moved[id] === "string" ? () => onUndo?.(id) : null;
   return (
     <ListContext.Provider value={list}>
-      <ConversationReader
+      <TracesDrawer
         open
         onClose={close}
         projectId={projectId}
@@ -285,12 +239,12 @@ export default function TopicTranscript({
         <Suspense fallback={null}>
           <AddDataset
             actionToDataset
-            handleClose={stop}
+            handleClose={() => setAdding(null)}
             // What broke stays in sight beside it.
             overlay
-            about={`Adds the ${count(adding.traces.length, one === "session" ? "trace" : one)} of “${adding.name}”.`}
+            about={`Adds the ${one} “${adding.name}”.`}
             selectedTraces={adding.traces}
-            onSuccess={stop}
+            onSuccess={() => setAdding(null)}
           />
         </Suspense>
       )}

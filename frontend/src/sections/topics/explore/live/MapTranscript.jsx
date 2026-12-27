@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import { useQuery } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
+import { copyToClipboard } from "src/utils/utils";
 import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace";
-import ConversationReader from "../../conversation/ConversationReader";
-import { readingQuery } from "../api/topicSessionsApi";
-import { unitOf } from "../topic/TopicTranscript";
+import TracesDrawer from "src/sections/projects/TracesDrawer/TracesDrawer";
+import { unitOf } from "../../conversation/readAhead";
+import { readingQuery, transcriptQuery } from "../api/topicSessionsApi";
 
 // A dot read in full beside the map, with its group's panel left open behind:
 // the session screen in one column. The dots have no order, so there is no
@@ -21,9 +23,15 @@ export default function MapTranscript({
   onOpenTopic,
 }) {
   useEffect(preloadReading, []);
-  // The screen asks for it as well: here only its topic is looked at.
+  const id = String(point.id);
+  const unit = unitOf(meta.unit_label?.one);
+  // The screen asks for it: here only its topic is looked at.
   const { data } = useQuery({
-    ...readingQuery(projectId, point.id, lens),
+    ...(unit === "session" ? readingQuery : transcriptQuery)(
+      projectId,
+      id,
+      lens,
+    ),
     enabled: false,
   });
   const topic = data?.topic ?? null;
@@ -41,13 +49,20 @@ export default function MapTranscript({
           },
         ]
       : [];
+  // A run or a call is one trace, and has that one's address.
+  const copyTrace = () => {
+    const address = `/dashboard/observe/${projectId}/trace/${id}`;
+    copyToClipboard(`${window.location.origin}${address}`);
+    enqueueSnackbar("Link copied", { variant: "success" });
+  };
   return (
-    <ConversationReader
+    <TracesDrawer
       open
       onClose={onClose}
       projectId={projectId}
-      unit={unitOf(meta.unit_label?.one)}
-      rowData={{ session_id: String(point.id) }}
+      unit={unit}
+      rowData={{ session_id: id }}
+      copyLink={unit === "session" ? undefined : copyTrace}
       topic={grouped}
       labels={meta.outcome_labels}
       // Every dot of the map was read.
