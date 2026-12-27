@@ -332,6 +332,20 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### More than one choice is asked for again at every provider
+
+- A chat request with `n` above 1 on an own key at Anthropic, Bedrock, Cohere, OpenRouter,
+  Groq, DeepSeek or Perplexity got `400 unsupported_parameter`. It is answered again, as in
+  1.68.
+- A provider in OpenAI's format gets `n` as it was sent, and decides. Anthropic, Bedrock and
+  Cohere have no `n`: the answer has one choice, and `x-agentcc-translation-drops` names `n`.
+- A request on credits still takes `n` only as 1.
+
+Proof: `TestMultipleChoicesOnRoutedRequests`, `TestMultipleChoicesOnAnAnthropicProvider`.
+
+**Who notices:** programs and SDKs that always send `n`. **What to do:** nothing. Count the
+choices of an answer before you read the second one.
+
 ### Options of picture and sound calls reach the provider
 
 - `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and
