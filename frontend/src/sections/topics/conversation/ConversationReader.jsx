@@ -57,6 +57,7 @@ import {
   wantedOf,
 } from "./readerWords";
 import { VerdictProvider } from "./ReadingVerdict";
+import { awayWords } from "./useConversationWalk";
 import useReaderPlace, { isLow, light, stillAt } from "./useReaderPlace";
 import { useVerdict } from "./verdictContext";
 import { isQuiet, isWrong } from "./verdictModel";
@@ -126,7 +127,7 @@ function Bar({
   let place = "";
   let spoken = "";
   if (inList && walk.index < 0) {
-    place = walk.badly ? "Not one that ended badly" : "Not in this time range";
+    place = awayWords(walk.away);
     spoken = place;
   } else if (inList) {
     // What Next goes through is said where it is counted.

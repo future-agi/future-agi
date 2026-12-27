@@ -4,6 +4,7 @@ import {
   topicSessionsQuery,
   transcriptQuery,
 } from "../explore/api/topicSessionsApi";
+import { grouped } from "./readerText";
 
 // The list a conversation was opened from: every conversation of the topic
 // in the page's time range and filters, newest first, or only those that
@@ -50,16 +51,26 @@ export function useOpened(topicId) {
   return [opened, add];
 }
 
+const AWAY = {
+  left: "No longer in this topic",
+  badly: "Not one that ended badly",
+  past: `Not among the newest ${grouped(MOST_IDS)}`,
+  range: "Not in this time range",
+};
+/** Why a conversation has no place in the list, in words (`walk.away`). */
+export const awayWords = (away) => AWAY[away] ?? "";
+
 /**
  * The walk through a topic's conversations from the one that is open.
  * `range` is the page's window and filters, `endedBadly` goes only through
- * those that did. Returns `{ids, total, checked, index, stand, rowAt, prevId,
- * nextId, show, counts}`: `checked` is how many of the list people checked
- * and found right; `index` is -1 for one that is not in the list and null
- * until the list is known; `stand` is its place, or that of the next one
- * where it is not in it; `rowAt(i)` is a row when it was read; `show(pages)`
- * reads the rows of these pages with their words, for the list itself, and
- * then `counts` says how many there are and how many ended badly.
+ * those that did. Returns `{ids, total, checked, index, stand, away, rowAt,
+ * prevId, nextId, show, counts}`: `checked` is how many of the list people
+ * checked and found right; `index` is -1 for one that is not in the list and
+ * null until the list is known; `stand` is its place, or that of the next one
+ * where it is not in it, and `away` then says why (`awayWords`): "left" when
+ * it was in the list before; `rowAt(i)` is a row when it was read;
+ * `show(pages)` reads the rows of these pages with their words, for the list
+ * itself, and then `counts` says how many there are and how many ended badly.
  */
 export default function useConversationWalk({
   projectId,
@@ -88,16 +99,37 @@ export default function useConversationWalk({
   const ids = list.data?.ids;
   const everyId = every.data?.ids;
   const index = useMemo(() => (ids ? ids.indexOf(id) : null), [ids, id]);
-  // One that did not end badly has no place among those that did: the walk
-  // goes on with the next one after it.
+  // The list each conversation was last seen in: one that was moved out of
+  // the topic while it is open keeps its place there.
+  const seenIn = useRef(new Map());
+  const page1 = JSON.stringify([projectId, topicId, range]);
+  useEffect(() => {
+    if (ids && index >= 0) {
+      seenIn.current.set(id, { ids, badly: endedBadly, page: page1 });
+    }
+  }, [ids, index, id, endedBadly, page1]);
+  // One that has no place in the list, for it did not end badly or is no
+  // longer there: the walk goes on with the next one after it.
   const stand = useMemo(() => {
     if (!ids || index >= 0) return index ?? 0;
-    const at = everyId?.indexOf(id) ?? -1;
-    if (at < 0) return 0;
-    const after = new Set(everyId.slice(at));
+    const order = [everyId, seenIn.current.get(id)?.ids].find((all) =>
+      all?.includes(id),
+    );
+    if (!order) return 0;
+    const after = new Set(order.slice(order.indexOf(id)));
     const next = ids.findIndex((other) => after.has(other));
     return next < 0 ? ids.length : next;
   }, [ids, everyId, index, id]);
+  const total = list.data?.total ?? 0;
+  const away = useMemo(() => {
+    if (!ids || index >= 0) return "";
+    const was = seenIn.current.get(id);
+    // It was in this very list, or it is no longer in that of all.
+    const gone = was?.badly === endedBadly || everyId?.includes(id) === false;
+    if (was?.page === page1 && gone) return "left";
+    if (endedBadly) return "badly";
+    return total > ids.length ? "past" : "range";
+  }, [ids, everyId, index, id, endedBadly, page1, total]);
   const nextAt = index < 0 ? stand : index + 1;
   const prevAt = index < 0 ? stand - 1 : index - 1;
 
@@ -152,10 +184,11 @@ export default function useConversationWalk({
 
   return {
     ids: ids ?? [],
-    total: list.data?.total ?? 0,
+    total,
     checked: list.data?.checked ?? null,
     index,
     stand,
+    away,
     rowAt,
     prevId,
     nextId,

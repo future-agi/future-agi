@@ -26,6 +26,7 @@ const walkOf = (ids, id, rows = {}) => ({
   ids,
   total: ids.length,
   index: ids.indexOf(id),
+  away: ids.includes(id) ? "" : "range",
   rowAt: (k) => rows[ids[k]] ?? null,
   prevId: ids[ids.indexOf(id) - 1] ?? null,
   nextId: ids[ids.indexOf(id) + 1] ?? null,
@@ -623,6 +624,26 @@ describe("going through a list", () => {
     expect(screen.getByText("Not in this time range")).toBeVisible();
     fireEvent.click(screen.getAllByRole("button", { name: /^Next: Unch/ })[0]);
     expect(onOpen).toHaveBeenCalledWith("a");
+  });
+
+  it("goes on from the place of one that was moved out, and says that it was", () => {
+    const left = {
+      ...walkOf(["a", "b"], ID, rows),
+      away: "left",
+      stand: 1,
+      prevId: "a",
+      nextId: "b",
+    };
+    const { onOpen } = mount(refund(), { walk: left });
+    expect(
+      screen.getByRole("button", {
+        name: "No longer in this topic: show the list",
+      }),
+    ).toHaveTextContent("No longer in this topic");
+    key("j");
+    expect(onOpen).toHaveBeenLastCalledWith("b");
+    key("k");
+    expect(onOpen).toHaveBeenLastCalledWith("a");
   });
 
   it("says the next one to a screen reader, not the first, which the dialog says", () => {

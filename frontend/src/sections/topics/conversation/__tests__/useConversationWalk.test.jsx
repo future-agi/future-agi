@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: { get: h.get } }));
 
 import useConversationWalk, {
+  awayWords,
   WALK_PAGE,
   useOpened,
 } from "../useConversationWalk";
@@ -17,6 +18,9 @@ const range = { start: "2026-12-01", end: "2026-12-08" };
 const answers = (result) => Promise.resolve({ data: { result } });
 
 let asked;
+// What the list holds now, and how many the server says there are.
+let listed;
+let held;
 const sessions = (match) =>
   asked.filter(
     ({ url, params }) => url.includes("/sessions/") && match(params),
@@ -29,17 +33,22 @@ const transcripts = () =>
 beforeEach(() => {
   localStorage.clear();
   asked = [];
+  listed = ids;
+  held = null;
   h.get.mockReset();
   h.get.mockImplementation((url, { params, signal }) => {
     asked.push({ url, params, signal });
     if (url.endsWith("/transcript/")) {
       return answers({ unit_id: params.unit_id });
     }
-    if (params.kind === "ids") return answers({ ids, total: 45, rows: [] });
-    const rows = ids
+    const total = held ?? listed.length;
+    if (params.kind === "ids") {
+      return answers({ ids: listed, total, rows: [] });
+    }
+    const rows = listed
       .slice(params.offset, params.offset + params.page_size)
       .map((id) => ({ unit_id: id, words: Boolean(params.words) }));
-    return answers({ rows, total: 45 });
+    return answers({ rows, total });
   });
 });
 
@@ -49,7 +58,7 @@ function mount(id, props = {}) {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   wrapper.propTypes = { children: PropTypes.node };
-  return renderHook(
+  const hook = renderHook(
     (extra) =>
       useConversationWalk({
         projectId: "p1",
@@ -62,6 +71,7 @@ function mount(id, props = {}) {
       }),
     { wrapper, initialProps: { id } },
   );
+  return { ...hook, client };
 }
 
 describe("the list a conversation was opened from", () => {
@@ -87,11 +97,56 @@ describe("the list a conversation was opened from", () => {
     expect(result.current.prevId).toBeNull();
   });
 
-  it("starts at the first for a conversation outside the time range", async () => {
+  it("starts at the first for a conversation that never was in the list", async () => {
     const { result } = mount("elsewhere");
     await waitFor(() => expect(result.current.index).toBe(-1));
+    expect(result.current.away).toBe("range");
+    expect(awayWords(result.current.away)).toBe("Not in this time range");
     expect(result.current.prevId).toBeNull();
     expect(result.current.nextId).toBe("u0");
+  });
+
+  it("goes on from its place after a conversation was moved out of the topic", async () => {
+    const { result, rerender, client } = mount("u20");
+    await waitFor(() => expect(result.current.index).toBe(20));
+    expect(result.current.away).toBe("");
+    // Two are moved out, the open one and the one after it, and the list is
+    // read again: by an Undo elsewhere, or as the tab comes back.
+    listed = ids.filter((id) => !["u20", "u21"].includes(id));
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(result.current.index).toBe(-1));
+    expect(result.current).toMatchObject({
+      away: "left",
+      stand: 20,
+      prevId: "u19",
+      nextId: "u22",
+      total: 43,
+    });
+    expect(awayWords("left")).toBe("No longer in this topic");
+    // The names of both are read.
+    await waitFor(() => expect(result.current.rowAt(20)?.unit_id).toBe("u22"));
+    rerender({ id: "u22" });
+    expect(result.current).toMatchObject({ away: "", index: 20 });
+    expect(result.current).toMatchObject({ prevId: "u19", nextId: "u23" });
+    // Another window: there it has a place no more than any other.
+    rerender({ id: "u20", range: { ...range, start: "2026-12-02" } });
+    await waitFor(() => expect(result.current.away).toBe("range"));
+  });
+
+  it("ends after the last one that is left", async () => {
+    const { result, client } = mount("u44");
+    await waitFor(() => expect(result.current.index).toBe(44));
+    listed = ids.slice(0, 44);
+    await act(() => client.invalidateQueries());
+    await waitFor(() => expect(result.current.away).toBe("left"));
+    expect(result.current).toMatchObject({ prevId: "u43", nextId: null });
+  });
+
+  it("does not claim another time range for one past those that are read", async () => {
+    held = 6000;
+    const { result } = mount("elsewhere");
+    await waitFor(() => expect(result.current.away).toBe("past"));
+    expect(awayWords("past")).toBe("Not among the newest 5,000");
   });
 
   it("goes only through those that ended badly when opened from them", async () => {
@@ -124,6 +179,7 @@ describe("the list a conversation was opened from", () => {
       ids: bad,
       total: 3,
       index: -1,
+      away: "badly",
       stand: 1,
       prevId: "u3",
       nextId: "u12",
