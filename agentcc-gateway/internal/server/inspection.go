@@ -69,8 +69,9 @@ func prepareInspectionContract(ctx context.Context, rc *models.RequestContext, c
 
 // completeOutputInspection records a complete output payload receipt on
 // rc.Inspection before post-stage guardrails evaluate key-scoped output checks.
+// It records nothing for a key without a policy.
 func completeOutputInspection(rc *models.RequestContext) {
-	if rc == nil || rc.Inspection == nil || rc.GuardrailOutputUnsupported != "" {
+	if rc == nil || rc.Inspection == nil || rc.GuardrailOutputUnsupported != "" || rc.KeyHasNoPolicy() {
 		return
 	}
 	response := rc.Response
