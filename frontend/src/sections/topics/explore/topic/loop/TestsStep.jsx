@@ -8,6 +8,7 @@ import {
   CHOICES,
   FAILING_CAP,
   PASSING_CAP,
+  capital,
   counted,
   environmentNews,
   environmentSituation,
@@ -231,15 +232,18 @@ export default function TestsStep({
   flash = false,
 }) {
   const made = loop.data;
+  const situation =
+    environments.data && runnerReady
+      ? environmentSituation({ environments: environments.data })
+      : null;
   const { done, text } = testsState({
     dataset: made?.dataset,
     tests: made?.tests,
     shared: made?.shared,
-    situation:
-      environments.data && runnerReady
-        ? environmentSituation({ environments: environments.data })
-        : null,
+    situation,
   });
+  // Nothing was started where all there is to say is that one is ready.
+  const begun = text && text !== capital(environmentNews({ kind: "ready" }));
   let meta = text ?? "Dataset or environment";
   let tip = `Up to ${formatCount(FAILING_CAP)} ${units.many} that went wrong and ${formatCount(PASSING_CAP)} that went right as a dataset, or those that went wrong as tests in an environment. ${counted(expectedCases(topic, lens), CASES)} now.`;
   let onClick = onOpen;
@@ -249,7 +253,7 @@ export default function TestsStep({
     tip = "Click to check again.";
     onClick = () => loop.refetch();
   } else if (done) tip = "Done. Click to view it, or to build the other one.";
-  else if (text) tip = "Click to go on with it.";
+  else if (begun) tip = "Click to go on with it.";
 
   return (
     <>

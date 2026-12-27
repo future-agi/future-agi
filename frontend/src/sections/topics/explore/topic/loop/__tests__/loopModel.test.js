@@ -422,6 +422,8 @@ describe("the Build tests tile", () => {
   });
 
   it.each([
+    // The end of a build that was waited for, until the first sessions go in.
+    ["ready", "Environment ready"],
     ["building", "Environment being built"],
     ["waiting", "Environment waits for you"],
     ["stopped", "Environment build stopped"],
@@ -453,7 +455,8 @@ describe("the Build tests tile", () => {
       text: "Environment · 40 tests there already",
     });
     // One of its 102 sessions, as a test, leaves the step to do.
-    expect(testsState(there(1, 1, false))).toEqual({
+    const some = there(1, 1, false);
+    expect(testsState({ ...some, situation: { kind: "ready" } })).toEqual({
       done: false,
       text: "1 already in an environment",
     });

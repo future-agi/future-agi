@@ -1357,7 +1357,7 @@ describe("Build tests", () => {
     it("says when nothing came of the ones sent before, and why", async () => {
       h.made = { tests: [{ ...SENT, sent: 50 }] };
       const panel = await openTests();
-      expect(tile("Build tests")).toHaveTextContent("Dataset or environment");
+      expect(tile("Build tests")).toHaveTextContent("Environment ready");
       expect(panel).toHaveTextContent(
         "50 sessions to Support env, none a test now.",
       );

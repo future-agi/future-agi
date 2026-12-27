@@ -707,8 +707,10 @@ export function defaultTestFocus(topic, lens) {
     .join(" ");
 }
 
-// A project's environment on its way, or stuck: what the tile says of it.
+// A project's environment, on its way, stuck, or ready for the topic's first
+// sessions: what the tile says of it.
 const ENVIRONMENT_NEWS = Object.freeze({
+  ready: "environment ready",
   building: "environment being built",
   waiting: "environment waits for you",
   stopped: "environment build stopped",
@@ -758,7 +760,9 @@ export function testsState({ dataset, tests, shared, situation }) {
             : others > 0
               ? `${counted(others, TEST)} there already`
               : HOLLOW_NEWS[hollow(dataset)] ??
-                (totals.added > 0 ? null : environmentNews(situation));
+                (totals.added + there.sessions > 0
+                  ? null
+                  : environmentNews(situation));
   if (made.length)
     return {
       done: true,
