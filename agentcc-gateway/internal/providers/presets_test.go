@@ -82,6 +82,39 @@ func TestPreset_GreenPT(t *testing.T) {
 	}
 }
 
+func TestPreset_Morse(t *testing.T) {
+	cfg := &config.ProviderConfig{Type: "morse"}
+	applyProviderPreset(cfg)
+
+	if cfg.BaseURL != "https://inference.trymorse.ai" {
+		t.Errorf("BaseURL = %q, want %q", cfg.BaseURL, "https://inference.trymorse.ai")
+	}
+	if cfg.APIFormat != "openai" {
+		t.Errorf("APIFormat = %q, want %q", cfg.APIFormat, "openai")
+	}
+	if cfg.APIPathPrefix == nil || *cfg.APIPathPrefix != "/v1" {
+		t.Errorf("APIPathPrefix = %v, want /v1", cfg.APIPathPrefix)
+	}
+
+	wantChat := "https://inference.trymorse.ai/v1/chat/completions"
+	if got := cfg.EndpointURL("/v1/chat/completions"); got != wantChat {
+		t.Errorf("EndpointURL(/v1/chat/completions) = %q, want %q", got, wantChat)
+	}
+
+	custom := &config.ProviderConfig{
+		Type:      "morse",
+		BaseURL:   "https://custom.example.com",
+		APIFormat: "custom-format",
+	}
+	applyProviderPreset(custom)
+	if custom.BaseURL != "https://custom.example.com" {
+		t.Errorf("BaseURL = %q, want explicit custom URL", custom.BaseURL)
+	}
+	if custom.APIFormat != "custom-format" {
+		t.Errorf("APIFormat = %q, want explicit custom format", custom.APIFormat)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // 4. applyProviderPreset — "azure" fills only APIFormat (no BaseURL in preset)
 // ---------------------------------------------------------------------------
@@ -273,6 +306,7 @@ func TestPreset_KnownProvidersComplete(t *testing.T) {
 		"atlascloud":  {BaseURL: "https://api.atlascloud.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"nodecode":    {BaseURL: "https://api.nodecode.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"greenpt":     {BaseURL: "https://api.greenpt.ai", APIFormat: "openai", PathPrefix: "/v1"},
+		"morse":       {BaseURL: "https://inference.trymorse.ai", APIFormat: "openai", PathPrefix: "/v1"},
 		"azure":       {BaseURL: "", APIFormat: "azure", PathPrefix: ""},
 		"twelvelabs":  {BaseURL: "https://api.twelvelabs.io/v1.3", APIFormat: "twelvelabs", PathPrefix: ""},
 	}

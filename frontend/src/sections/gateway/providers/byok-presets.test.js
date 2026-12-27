@@ -85,6 +85,7 @@ describe("BYOK presets against the gateway's presets.go", () => {
       "groq",
       "huggingface",
       "mistral",
+      "morse",
       "openrouter",
       "perplexity",
       "telnyx",
@@ -167,11 +168,21 @@ describe("BYOK presets against the gateway's presets.go", () => {
       docsUrl: "https://docs.greenpt.ai/get-started",
       source: "registry",
     });
+    expect(PROVIDER_PRESETS.morse).toMatchObject({
+      label: "Morse",
+      baseUrl: "https://inference.trymorse.ai",
+      apiPathPrefix: "/v1",
+      apiFormat: "openai",
+      supportedFormats: ["openai"],
+      keyPlaceholder: "Enter your Morse API key",
+      docsUrl: "https://trymorse.ai/inference",
+      source: "registry",
+    });
   });
 
-  it("sends Telnyx, API Route, GreenPT and DeepInfra the base URL and path prefix presets.go uses", () => {
+  it("sends Telnyx, API Route, GreenPT, Morse and DeepInfra the base URL and path prefix presets.go uses", () => {
     const known = gatewayPresets();
-    for (const id of ["telnyx", "api-route", "greenpt", "deepinfra"]) {
+    for (const id of ["telnyx", "api-route", "greenpt", "morse", "deepinfra"]) {
       expect(PROVIDER_PRESETS[id], id).toMatchObject({
         baseUrl: known[id].baseUrl,
         apiPathPrefix: known[id].pathPrefix,
