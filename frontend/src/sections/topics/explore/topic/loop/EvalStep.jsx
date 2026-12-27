@@ -396,9 +396,23 @@ export default function EvalStep({
   };
 
   const undo = async () => {
-    await deleteEvalTask(made);
+    // Since the page read it somebody may have asked its question elsewhere,
+    // or removed it: then nothing goes.
+    const read = await loop.refetch();
+    if (read.isError) throw read.error;
+    const now = read.data?.eval;
+    if (now?.id !== made.id || now.shared) {
+      enqueueSnackbar(
+        now?.id === made.id
+          ? "Not undone: its question was asked outside this topic too by now, so others may read this eval’s answers. Stop it in Tasks if nobody needs it."
+          : "Not undone: the topic’s eval has changed since this page was opened. Open Create eval to see how it is now.",
+        { variant: "info", autoHideDuration: VIEW_MS },
+      );
+      return;
+    }
+    await deleteEvalTask(now);
     // The run it was made with stops too.
-    await cancelEvalRun(projectId, made.run_id);
+    await cancelEvalRun(projectId, now.run_id);
     await refresh();
     // One that it had taken the place of, or that a merged topic brought, is
     // the topic's again: paused, or answering all along.
