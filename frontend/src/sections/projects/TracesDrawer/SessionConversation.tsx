@@ -261,8 +261,9 @@ function SessionConversation({
   const next = useRef<() => void>(() => {});
   next.current = () => {
     if (!rest || full || loadingMore || loadingAll || pageFailed) return;
-    if (loaded.length > 1) words.loadAt(last + 1);
-    else words.loadNext();
+    // By its place: those after a second stretch are not the next page of the
+    // first one, also once the two have met. One that fails is `pageFailed`.
+    words.loadAt(last + 1).catch(() => {});
   };
   const more = status === "ready" && rest && !full;
   useEffect(() => {
