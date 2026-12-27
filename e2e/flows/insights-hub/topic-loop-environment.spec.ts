@@ -90,7 +90,7 @@ test('INSIGHTSHUB-E2E-027: close a topic\'s loop with an eval, tests in a linked
   await test.step('UI: sign in and open the topic', async () => {
     await signInThroughPage(page, actor);
     await openTopic(page, loop);
-    await expectCard(page, NOTHING_DONE, 0);
+    await expectCard(page, { ...NOTHING_DONE, 'Build tests': '2Build testsEnvironment ready' }, 0);
   }, { timeout: 3 * UI_READY });
   const made = await test.step('UI + PG: Create eval', () => createEval(page, probe, loop, testInfo));
 
