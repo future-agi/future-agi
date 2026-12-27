@@ -46,7 +46,8 @@ export const LoopStep = forwardRef(function LoopStep(
   ref,
 ) {
   return (
-    <Tooltip arrow describeChild title={tip}>
+    // The hint lies over the next step on a phone: never in the way of a click.
+    <Tooltip arrow describeChild disableInteractive title={tip}>
       <ButtonBase
         ref={ref}
         focusRipple

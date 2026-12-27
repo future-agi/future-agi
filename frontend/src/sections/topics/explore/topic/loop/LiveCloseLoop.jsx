@@ -48,7 +48,8 @@ import { useLoopSteps } from "./useLoopSteps";
 // Undo. A step is done when what it made exists, which the server finds by
 // the topic's id. On the falls-short lens a line says how many logged an
 // error, with Error Feed, or why there is nothing there. Which steps show is
-// `useLoopSteps`'s.
+// `useLoopSteps`'s. The hints of its header open over the steps, so none of
+// them takes the pointer.
 
 const FLASH_MS = 1200;
 
@@ -323,6 +324,7 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
+          disableInteractive
           title={planTip({
             name: topic.name,
             line,
@@ -350,7 +352,12 @@ export default function LiveCloseLoop({
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
             {line.value} →{" "}
-            <Tooltip arrow describeChild title={goalTip(line)}>
+            <Tooltip
+              arrow
+              describeChild
+              disableInteractive
+              title={goalTip(line)}
+            >
               {watchable ? (
                 <Link
                   component="button"
@@ -374,6 +381,7 @@ export default function LiveCloseLoop({
               <Tooltip
                 arrow
                 describeChild
+                disableInteractive
                 title={fixTip(simulation, units.many)}
               >
                 <Link
@@ -408,6 +416,7 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
+          disableInteractive
           title={
             tracked.length < steps.length
               ? "Done when what a step made exists: the dataset or the tests, the alert. Routing rules live in Gateway, so Cheaper model carries no number and is not counted."

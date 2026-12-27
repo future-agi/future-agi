@@ -410,6 +410,14 @@ describe("Close the loop's head", () => {
     expect(tile("Track")).toHaveTextContent("Alert off");
   });
 
+  it("lets a click through the hints that open over the steps", async () => {
+    mount();
+    fireEvent.mouseOver(within(card()).getByText("0/3 done"));
+    expect(await screen.findByRole("tooltip")).toHaveStyle({
+      pointerEvents: "none",
+    });
+  });
+
   it("says what Simulate's finished run found beside the goal", async () => {
     h.liveRead.mockReturnValue({
       data: {
