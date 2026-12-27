@@ -53,13 +53,13 @@ def test_dry_run_reports_out_of_scope_refs_without_mutating(
     )
     child_port = Port.no_workspace_objects.create(
         node=child_node,
-        key="input",
+        key="input1",
         display_name="Input",
         direction=PortDirection.INPUT,
     )
     wrapper_port = Port(
         node=cross_org,
-        key="input",
+        key="input1",
         display_name="Input",
         direction=PortDirection.INPUT,
         ref_port=child_port,
@@ -124,13 +124,13 @@ def test_apply_clears_out_of_scope_refs_and_ports_preserving_in_scope(
     )
     child_port = Port.no_workspace_objects.create(
         node=child_node,
-        key="input",
+        key="input1",
         display_name="Input",
         direction=PortDirection.INPUT,
     )
     wrapper_port = Port(
         node=cross_org,
-        key="input",
+        key="input1",
         display_name="Input",
         direction=PortDirection.INPUT,
         ref_port=child_port,
