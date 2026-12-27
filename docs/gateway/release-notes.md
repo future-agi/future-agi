@@ -5052,8 +5052,8 @@ and the limits of keys that make such calls; they are used up faster than before
 - `tool_choice` with `allowed_tools` can name custom tools.
 - A model that takes tools on the Responses API only gets custom tools there: the tool
   with its grammar, `tool_choice`, the calls and their results. The answer has the shape
-  of chat completions. Such a request was refused with a 400, alone and beside function
-  tools.
+  of chat completions. Beside function tools such a request was refused with a 400;
+  alone, the call came back without its name and its input.
 - Anthropic, Bedrock, Cohere, Gemini and connected subscription accounts have no custom
   tools of this form. Where such a tool was left out, it still is: at Bedrock, Cohere and
   subscription accounts, and at Gemini beside other tools. The response header
