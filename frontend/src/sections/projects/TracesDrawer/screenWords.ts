@@ -53,7 +53,7 @@ export function factsLine(
 ): string[] {
   if (!facts) return [];
   const from = dateOf(facts.startedAt);
-  const cost = money(facts.cost);
+  const cost = facts.cost === 0 ? "$0.00" : money(facts.cost);
   return [
     from && `${dayOf(from)}, ${clock(from)}`,
     facts.durationMs && lasted(facts.durationMs),
@@ -106,7 +106,7 @@ export function detailsOf(
     (ms < 60_000
       ? `${(ms / 1000).toLocaleString("en-US")} s`
       : `${lasted(ms)} (${Math.round(ms / 1000).toLocaleString("en-US")} s)`);
-  const rows: (Detail | "" | 0 | null | undefined)[] = [
+  const rows: (Detail | false | "" | 0 | null | undefined)[] = [
     from && { label: "Started", value: moment(from), copy: from.toISOString() },
     long && { label: "Duration", value: long, copy: String(ms / 1000) },
     facts?.traces &&
@@ -114,11 +114,13 @@ export function detailsOf(
         label: `${cap(COUNTED[unit])}s`,
         value: String(facts.traces),
       },
-    facts?.cost && {
-      label: facts.observed ? "Observed cost" : "Cost",
-      value: exactCost(facts.cost),
-      copy: String(facts.cost),
-    },
+    // Seen requests of which none said its cost: that is not 0.
+    facts &&
+      (facts.cost !== null || facts.observed) && {
+        label: facts.observed ? "Observed cost" : "Cost",
+        value: facts.cost === null ? "Unknown" : exactCost(facts.cost),
+        copy: facts.cost === null ? undefined : String(facts.cost),
+      },
     facts?.tokens && {
       label: "Tokens",
       value: facts.tokens.toLocaleString("en-US"),

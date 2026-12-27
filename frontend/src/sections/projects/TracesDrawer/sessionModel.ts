@@ -723,7 +723,10 @@ export function factsOf(
     startedAt: summary.start_time ?? null,
     durationMs: seconds === null ? null : seconds * 1000,
     traces: recorded(summary.total_traces ?? summary.total_traces_count),
-    cost: recorded(summary.total_cost),
+    // Of the requests that were seen a cost of 0 is known to be 0.
+    cost: observed
+      ? readNumber(summary.total_cost)
+      : recorded(summary.total_cost),
     tokens: recorded(summary.total_tokens),
     userId: summary.user_id || null,
     observed,

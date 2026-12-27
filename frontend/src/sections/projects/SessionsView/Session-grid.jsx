@@ -157,7 +157,8 @@ const SessionGrid = React.forwardRef(
     const [currentRowData, setCurrentRowData] = useState(null);
     // What the row knows of the session stands in the screen at once.
     const currentFacts = useMemo(
-      () => factsOf(currentRowData),
+      () =>
+        factsOf(currentRowData, Boolean(currentRowData?.capture_coverage)),
       [currentRowData],
     );
     const [navigationContext, setNavigationContext] = useState(null);
