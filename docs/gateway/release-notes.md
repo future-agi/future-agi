@@ -36,8 +36,9 @@ Proof: `TestAPushWithAnAppThatIsGoneCounts`,
   are as before.
 
 **Who notices:** operators that set such prices. Calls on an own key to the model's own
-vendor show the price of the list, which can be higher, and budgets count it.
-**What to do:** nothing. To price a model the same everywhere, leave `provider` out.
+vendor show the price of the list, which can be higher or lower, and budgets count it.
+**What to do:** nothing. A price that shall hold at each connection must stand without
+`provider`.
 
 Proof: `TestAPriceForOneVendorCountsAtThatVendorOnly`,
 `TestAPriceForOpenRouterIsNotTheModelsVendors`, `TestVendorIsReadFromTheAddress`.
@@ -6351,8 +6352,7 @@ nothing.
 - An answer that the gateway translates is complete when it has its reason to stop, also when
   the last event after it is missing. A Messages answer that goes through as Anthropic wrote it
   is not: it needs its `message_stop`, as before.
-- A stream that brought nothing of the answer is an error before it starts, as before, but not
-  on `/v1/completions`: there it still is an empty answer.
+- A stream that brought nothing of the answer is an error before it starts, as before.
 - What one such call costs does not change. When a stream breaks right at its start, before the
   client got a word, a retry or a fallback that you have turned on can answer now. That is a
   second call, and it costs what it uses.
