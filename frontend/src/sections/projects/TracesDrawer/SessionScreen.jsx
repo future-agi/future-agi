@@ -516,7 +516,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   useEffect(() => {
     if (!drawn || !walked.current) return;
     setLive(
-      `${walk && walk.index >= 0 ? `${walk.index + 1} of ${walk.total}: ` : ""}${cap(unit)}, ${count(total, "turn")}`,
+      `${walk && walk.index !== null && walk.index >= 0 ?`${walk.index + 1} of ${walk.total}: ` : ""}${cap(unit)}, ${count(total, "turn")}`,
     );
     // Once for each session that is gone to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -833,7 +833,10 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           near && {
             ...near,
             place: nth || undefined,
-            spoken: walk?.index >= 0 ? `${cap(unit)} ${nth}` : nth || undefined,
+            spoken:
+              walk && walk.index !== null && walk.index >= 0
+                ? `${cap(unit)} ${nth}`
+                : nth || undefined,
             listOf: topic?.name,
             listOpen,
             onList: List
