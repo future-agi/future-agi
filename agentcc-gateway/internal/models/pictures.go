@@ -50,6 +50,14 @@ func asRead(route ChatRoute, req *ChatCompletionRequest) *ChatCompletionRequest 
 func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	req = asRead(route, req)
 	messages := withoutParts(req, addedMedia(route, req))
+	switch {
+	case TakesCacheMarks(route, req):
+		if messages = withCacheMarks(messages); route == RouteBedrock {
+			messages = withBedrockTTLs(req.Model, messages)
+		}
+	case route == RouteBedrock:
+		messages = withoutCacheMarks(messages)
+	}
 	failed := func(m Message) bool { return m.IsError }
 	if takesErrorMark(route, req) || !slices.ContainsFunc(messages, failed) {
 		return messages
@@ -61,17 +69,46 @@ func MessagesFor(route ChatRoute, req *ChatCompletionRequest) []Message {
 	return messages
 }
 
-// AddsParts reports whether req goes out on route with anything in its messages, or a
-// setting, that the gateway used to leave out. A schema has a rule of its own.
-func AddsParts(route ChatRoute, req *ChatCompletionRequest) bool {
-	before := WithoutAddedParts(req)
+// Added is what the first form of an attempt has and the earlier one has not
+// (added_parts.go). The response cache stores it, so a number keeps its meaning.
+type Added int
+
+const (
+	AddsPart   Added = 1 << iota // something in a message, or a seed
+	AddsMarks                    // the marks for a prompt cache
+	AddsEffort                   // an effort
+	AddsWork                     // an effort with which an answer can take longer
+
+	AddsNothing  Added = 0
+	AddsSettings       = AddsMarks | AddsEffort
+)
+
+// addedBy is what each name in someSent adds. A schema has a rule of its own. A seed is no
+// setting: no prompt cache depends on it, so nothing is lost when a try goes without.
+var addedBy = map[string]Added{"reasoning_effort": AddsEffort, "seed": AddsPart}
+
+// AddsParts says what req goes out with on route, in its messages or as a setting, that
+// the gateway used to leave out.
+func AddsParts(route ChatRoute, req *ChatCompletionRequest) Added {
+	before, added := WithoutAddedParts(req), AddsNothing
+	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
+	plain := *req // a cache mark in a message is a setting
+	plain.Messages = withoutCacheMarks(req.Messages)
+	if !slices.EqualFunc(MessagesFor(route, &plain), MessagesFor(route, WithoutAddedParts(&plain)), same) {
+		added |= AddsPart
+	}
+	if addsCacheMarks(route, req) {
+		added |= AddsMarks
+	}
 	for name, sent := range someSent[route] {
-		if name != "json_schema" && sent(req) && !sent(before) {
-			return true
+		if sent(req) && !sent(before) {
+			added |= addedBy[name]
 		}
 	}
-	same := func(a, b Message) bool { return a.IsError == b.IsError && bytes.Equal(a.Content, b.Content) }
-	return !slices.EqualFunc(MessagesFor(route, req), MessagesFor(route, before), same)
+	if added&AddsEffort != 0 && claudeWorksLonger(req) {
+		added |= AddsWork
+	}
+	return added
 }
 
 // ResultPicturesPart names the pictures in the function responses of a Gemini

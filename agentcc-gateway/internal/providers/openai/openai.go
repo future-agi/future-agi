@@ -1644,6 +1644,8 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
 		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	} else if common.IsRateLimited(status, body) {
+		e.Status, e.Type = status, models.ErrTypeRateLimit
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e

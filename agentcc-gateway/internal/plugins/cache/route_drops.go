@@ -17,9 +17,13 @@ const carriageField = "x_agentcc_responses_carriage"
 type carriage struct {
 	Route   models.ChatRoute `json:"route,omitempty"`
 	Before  bool             `json:"before,omitempty"`
-	Schema  bool             `json:"schema_before,omitempty"` // only the schema as before
-	Tools   bool             `json:"tools_before,omitempty"`  // only the functions as before
 	LeftOut []string         `json:"left_out,omitempty"`
+
+	// One part as before, and not all of them.
+	Schema   bool         `json:"schema_before,omitempty"`
+	Tools    bool         `json:"tools_before,omitempty"`
+	Messages bool         `json:"messages_before,omitempty"`
+	Settings models.Added `json:"settings_before,omitempty"`
 }
 
 // withCarriage returns the copy of resp to store, marked when the attempt
@@ -37,15 +41,19 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 			extra[k] = v
 		}
 	}
-	var before, schemaBefore, toolsBefore bool
+	mark := carriage{Route: route}
+	if sent != nil {
+		mark.LeftOut = sent.LeftOut
+	}
 	if sent != nil && sent.Request != nil {
-		before = sent.Request.AsBefore
-		schemaBefore = sent.Request.SchemaAsBefore && !before
-		toolsBefore = sent.Request.ToolsAsBefore && !before
+		mark.Schema, mark.Tools, mark.Messages, mark.Settings = sent.Request.SchemaAsBefore, sent.Request.ToolsAsBefore, sent.Request.AsBefore, sent.Request.SettingsAsBefore
+		if mark.Schema && mark.Tools && mark.Messages && mark.Settings == models.AddsSettings {
+			mark = carriage{Route: route, Before: true, LeftOut: sent.LeftOut}
+		}
 	}
 	switch {
-	case before || schemaBefore || toolsBefore || sent != nil && len(sent.LeftOut) > 0:
-		extra[carriageField], _ = json.Marshal(carriage{route, before, schemaBefore, toolsBefore, sent.LeftOut})
+	case mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
+		extra[carriageField], _ = json.Marshal(mark)
 	case route == models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
 	case route != "":
@@ -116,6 +124,10 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 		if mark.Tools {
 			sent = models.WithEarlierTools(sent)
 		}
+		if mark.Messages {
+			sent = models.WithoutOtherParts(sent)
+		}
+		sent = models.WithoutSettings(sent, mark.Settings)
 		if slices.Contains(mark.LeftOut, models.ResultPicturesPart) {
 			sent = models.WithoutResultPictures(sent)
 		}

@@ -36,6 +36,7 @@ var defaultCreditWait = creditWait{first: 2 * time.Second, longest: 30 * time.Se
 // the others again, one at a time.
 type places struct {
 	wait creditWait
+	room Room // see Room.WaitToStart; nil when nothing is counted
 	// gate has the places of all batches. A place here comes with one there.
 	gate   *sharedPlaces
 	tenant string
@@ -74,14 +75,25 @@ func (p *places) take(ctx context.Context, stop <-chan struct{}) bool {
 	case <-ctx.Done():
 	case <-stop:
 	}
-	ended := ctx.Err() != nil
-	select {
-	case <-stop:
-		ended = true
-	default:
-	}
-	if !ended && p.gate.take(ctx, stop, p) {
-		return true
+	for {
+		if p.room != nil {
+			p.room.WaitToStart(ctx, stop)
+		}
+		ended := ctx.Err() != nil
+		select {
+		case <-stop:
+			ended = true
+		default:
+		}
+		if ended || !p.gate.take(ctx, stop, p) {
+			break
+		}
+		// Results that came while it waited for the place can have filled the memory. An
+		// item that waits for memory keeps no place from the batches that may go on.
+		if p.room == nil || p.room.MayStart() {
+			return true
+		}
+		p.gate.leave(p)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

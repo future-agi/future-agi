@@ -33,7 +33,7 @@ func (p *Processor) admitToDisk(b *Batch) error {
 	defer b.publishMu.Unlock()
 	p.batches.Store(b.ID, b)
 	if p.refuses(b.OrgID) {
-		p.batches.Delete(b.ID)
+		p.forget(b)
 		p.work.Done()
 		return errOrgRemoved
 	}
@@ -74,7 +74,7 @@ func (p *Processor) settle(b *Batch) bool {
 		defer p.lockKeyed(b.ID)()
 	}
 	if p.disk == nil || p.onDisk(b) {
-		p.batches.CompareAndDelete(b.ID, b)
+		p.forget(b)
 	}
 	return true
 }
