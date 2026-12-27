@@ -7171,7 +7171,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config,
+            annotation_labels,
+            project_id=None if org_scope else project_id,
+            project_ids=org_project_ids if org_scope else None,
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
@@ -8333,7 +8336,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             count_mode=True,
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # Assemble results
@@ -9330,7 +9333,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             column_config, eval_configs
         )
         column_config = update_span_column_config_based_on_annotations(
-            column_config, annotation_labels
+            column_config, annotation_labels, project_id=project_id
         )
 
         # A trace linked, by any span of it, to a simulation call whose run
