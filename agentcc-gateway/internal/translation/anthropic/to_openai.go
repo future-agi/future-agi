@@ -137,7 +137,7 @@ func (t *Translator) RequestToCanonical(body []byte) (*models.ChatCompletionRequ
 			out.Extra["reasoning_effort"] = levelJSON
 		}
 	} else {
-		out.Effort = askedEffort(req.OutputConfig)
+		out.Effort, drops = askedEffort(req.Thinking, req.OutputConfig, drops)
 		if req.Thinking != nil {
 			drops = append(drops, "thinking_unsupported")
 		}
@@ -834,7 +834,7 @@ func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompl
 		req.Extra["reasoning_effort"], req.Effort = levelJSON, ""
 		return removeDrop(drops, "thinking_unsupported")
 	}
-	req.Effort = askedEffort(parsed.OutputConfig)
+	req.Effort, drops = askedEffort(parsed.Thinking, parsed.OutputConfig, drops)
 
 	// Non-gemini-4 target: if the inbound model name was gemini-4-* before
 	// routing/aliasing, undo any reasoning_effort set during RequestToCanonical.
@@ -851,16 +851,25 @@ func ApplyGemini4Thinking(body []byte, targetModel string, req *models.ChatCompl
 }
 
 // askedEffort is output_config.effort in the words of chat completions, which are the same.
-// A thinking budget is a number of tokens and says no level; it is named as before.
-func askedEffort(config *OutputConfig) string {
+// A thinking budget is a number of tokens and says no level; it is named as before. Without
+// thinking an effort says how long Claude's answer is, which others have no word for: a
+// model that is asked for a level would think, so it is not asked, and drops names it, as it
+// does a level that nobody here knows.
+func askedEffort(thinking *ThinkingConfig, config *OutputConfig, drops []string) (string, []string) {
 	if config == nil {
-		return ""
+		return "", drops
 	}
 	level := strings.ToLower(strings.TrimSpace(config.Effort))
-	if !slices.Contains(models.EffortLevels, level) {
-		return ""
+	thinks := thinking == nil || !strings.EqualFold(strings.TrimSpace(thinking.Type), "disabled")
+	switch {
+	case level == "":
+		return "", drops
+	case thinks && slices.Contains(models.EffortLevels, level):
+		return level, drops
+	case !hasDrop(drops, models.EffortPart):
+		drops = append(drops, models.EffortPart)
 	}
-	return level
+	return "", drops
 }
 
 func hasDrop(drops []string, target string) bool {

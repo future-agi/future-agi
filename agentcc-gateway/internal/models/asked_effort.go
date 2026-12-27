@@ -19,6 +19,10 @@ var EffortLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
 const reasoningEffort = "reasoning_effort"
 
+// EffortPart names the level of a Messages client that was left out, as the translators
+// name a field that has no place.
+const EffortPart = "effort_unsupported"
+
 // WithEffort is req with a level of reasoning as chat completions write it.
 func WithEffort(req *ChatCompletionRequest, level string) *ChatCompletionRequest {
 	with := *req
@@ -50,7 +54,7 @@ func (r *ChatCompletionRequest) SendsAskedEffort() bool {
 // NameEffort is parts, the parts that req goes out without, with its effort among them when
 // that is so. A Gemini client reads the name of its own field.
 func NameEffort(req *ChatCompletionRequest, parts []string) []string {
-	name := "effort_unsupported"
+	name := EffortPart
 	if req.TranslatedFrom == "google" {
 		name = "thinking_config_unsupported"
 	}

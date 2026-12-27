@@ -2268,6 +2268,8 @@ keys.
   that a provider failed (HTTP 500 or 502) it goes out once more without it, too.
 - A number of tokens (`thinking.budget_tokens`, `thinkingBudget`) says no level. It is left
   out and named as before.
+- A Messages client that switches thinking off (`"thinking": {"type": "disabled"}`) gets no
+  level either: another vendor's model would think because of it.
 - The tokens of the reasoning count toward the request's own limit (`max_tokens`,
   `maxOutputTokens`), as they do at each vendor. A small limit can be used up by them.
 - **Who notices:** callers of `/v1/messages` and of the Gemini API who name a level and get
