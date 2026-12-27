@@ -301,6 +301,7 @@ Proof: `TestARedisInClusterModeGetsAWarning`.
   `auth_store_unavailable` or `budget_state_unavailable` although Redis answered.
 - As many of these checks as the gateway has connections now go to Redis at once. The
   others wait for their turn, up to five seconds, and their second starts with it.
+- When the answer comes just after the second, the gateway asks once more.
 - A key that is revoked while its check waits is refused. Without an answer from Redis the
   call is refused, as before.
 
@@ -311,7 +312,8 @@ Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
 `TestACheckHasItsWholeTimeAfterTheWaitForATurn`,
 `TestTheKeyCheckWaitsForATurnOnTheSharedRedis`,
 `TestAKeyRevokedDuringTheWaitForATurnIsRefused`, `TestWithoutATurnTheKeyIsNotAdmitted`,
-`TestARequestWithoutATurnForItsCheckIsRefused`, `TestTheWaitForATurnEnds`.
+`TestARequestWithoutATurnForItsCheckIsRefused`, `TestTheWaitForATurnEnds`,
+`TestAnAnswerThatComesLate`.
 
 ### Reading an answer of an MCP tool takes less processor time
 
