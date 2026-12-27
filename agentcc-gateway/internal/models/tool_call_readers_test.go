@@ -21,6 +21,7 @@ import (
 // something the file has to catch, to count or to send.
 var toolCallReaders = map[string]string{
 	// The calls themselves.
+	"internal/models/cache_marks.go":    "counts them: a mark stands on a block of a Messages client, whose own tools are functions",
 	"internal/models/custom_tool.go":    "the form on the wire",
 	"internal/models/function_calls.go": "lists them with the others",
 	"internal/models/request.go":        "the type",
@@ -67,10 +68,10 @@ var toolCallReaders = map[string]string{
 	"internal/providers/openai/reasoning_back.go":   "whether there is one",
 	"internal/providers/openai/responses_chat.go":   "carries them over the Responses API, both ways",
 	"internal/providers/openai/responses_answer.go": "reads the calls of the Responses API, custom ones too",
+	"internal/accountpool/codex_upstream.go":        "sends them in the form of the Responses API",
 
 	// Providers without custom tools: a request with a call of one is refused before
 	// (common.RefuseCustomCalls), so there are none to read.
-	"internal/accountpool/codex_upstream.go":    "refused before",
 	"internal/providers/anthropic/stream.go":    "refused before",
 	"internal/providers/anthropic/translate.go": "refused before",
 	"internal/providers/bedrock/converse.go":    "refused before",
@@ -86,6 +87,7 @@ var toolCallReaders = map[string]string{
 	"internal/translation/anthropic/stream_tools.go": "none to write",
 	"internal/translation/anthropic/to_anthropic.go": "none to write",
 	"internal/translation/anthropic/to_openai.go":    "none to read",
+	"internal/translation/anthropic/tool_input.go":   "none to write",
 	"internal/translation/gemini/stream.go":          "none to write",
 	"internal/translation/gemini/to_gemini.go":       "none to write",
 	"internal/translation/gemini/to_openai.go":       "none to read",
