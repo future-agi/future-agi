@@ -514,6 +514,7 @@ def read_bounded_filter_page(
     graph_key_witness_probe: bool = False,
     workflow_exact: bool = False,
     query_timeout_ms: int | None = None,
+    hydration_deadline_ms: int | None = None,
 ) -> BoundedFilterPage:
     """Return one exact numbered page or an explicit sanitized degradation.
 
@@ -544,6 +545,9 @@ def read_bounded_filter_page(
     across empty cursor responses. Without it, each HTTP continuation starts
     again at the builder's initial slice width, so a sparse year-long filter
     can require thousands of otherwise successful transport pages.
+    ``hydration_deadline_ms`` is what is left of the whole request. A page
+    whose rows are found and classified is only short of their content, so the
+    last small read may still start after ``deadline_ms`` has passed.
     ``carried_slice_width_cap`` bounds that carried width for a builder that
     declares no seed width policy. A policy already clamps the carried hint;
     without one, a carried slice could otherwise replay up to the maximum
@@ -2138,6 +2142,8 @@ def read_bounded_filter_page(
             if use_reserved_query_budget or not hydration_reserve_is_active
             else classification_deadline
         )
+        if kind == "hydrate" and hydration_deadline_ms is not None:
+            active_deadline = max(deadline, started + hydration_deadline_ms / 1000)
         # THE FIRST-CHECKPOINT RESERVE, and the reason an unfinished hop is
         # never a stopped one. Buffering a candidate instead of classifying it
         # on the spot is a promise to spend one classifier before the request
@@ -2962,7 +2968,10 @@ def read_bounded_filter_page(
                         > max_query_count - reserved_hydration_queries
                     ):
                         raise _BudgetExceeded("query_budget_exceeded")
-                    if monotonic() > classification_deadline:
+                    if (
+                        hydration_deadline_ms is None
+                        and monotonic() > classification_deadline
+                    ):
                         raise _BudgetExceeded("deadline_exceeded")
 
             if bounded_continuation and stop_on_ordered_prefix and identity_batch:

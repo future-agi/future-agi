@@ -6368,6 +6368,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 page_number=page_number,
                 page_size=page_size,
                 deadline_ms=candidate_deadline_ms,
+                hydration_deadline_ms=read_deadline.remaining_ms(),
                 cursor_start_time=(
                     cursor_state.order[0] if cursor_state is not None else None
                 ),

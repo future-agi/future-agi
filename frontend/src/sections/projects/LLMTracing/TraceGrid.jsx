@@ -63,6 +63,7 @@ import {
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { trackEvent } from "src/utils/Mixpanel";
+import { isServiceUnavailableError } from "./listAutoRefreshBackoff";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
 import { getTraceAttributeRequestKey } from "./traceAttributeRequest";
 import {
@@ -404,17 +405,28 @@ const EMPTY_EXTRA_FILTERS = [];
 const DATA_SOURCE_SEQUENCE = new WeakMap();
 let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
+const readTracePage = (params, signal) =>
+  readQuery(endpoints.project.getTracesForObserveProject(), { params, signal });
+const TRACE_PAGE_REPEAT_AFTER_MS = 500;
 const loadTraceObservePage = (params, signal) =>
-  readQuery(endpoints.project.getTracesForObserveProject(), {
-    params,
-    signal,
-  }).then((response) => {
-    // A list narrowed to a topic: the server names the topic back beside
-    // the typed page, for the bar above the list.
-    if (params.topic)
-      setTopicFilterMeta("traces", response?.data?.result?.metadata);
-    return parseAxiosResult(response, parseTraceObserveListResponse);
-  });
+  readTracePage(params, signal)
+    .catch(async (error) => {
+      // A busy server refuses a page (503) that it gives a moment later: ask
+      // once more before the list says that it could not be read.
+      if (!isServiceUnavailableError(error)) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, TRACE_PAGE_REPEAT_AFTER_MS);
+      });
+      if (signal?.aborted) throw error;
+      return readTracePage(params, signal);
+    })
+    .then((response) => {
+      // A list narrowed to a topic: the server names the topic back beside
+      // the typed page, for the bar above the list.
+      if (params.topic)
+        setTopicFilterMeta("traces", response?.data?.result?.metadata);
+      return parseAxiosResult(response, parseTraceObserveListResponse);
+    });
 
 const TraceGrid = React.forwardRef(
   (
