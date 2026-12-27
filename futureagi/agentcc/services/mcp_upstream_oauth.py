@@ -26,7 +26,8 @@ Connect (``start`` then ``complete``):
 3. The client: the org's own OAuth client, else FutureAGI's platform client
    (CN11 and CN3, in ``mcp_connect_clients``' order, both confidential); else
    our client metadata document (CIMD) where the authorization server takes
-   one, else a client it registers for us (DCR), else the connect is refused.
+   one (``uses_client_document``), else a client it registers for us (DCR),
+   else the connect is refused.
    ``choose_client`` is the one place that decides. An app's end user's
    sign-in (hosted connect) never uses Future AGI's own metadata document or
    registered client: it uses the organization's own app's, named for the
@@ -77,6 +78,7 @@ the app's error reports carry every frame's local variables (the rule of
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
@@ -117,6 +119,7 @@ from agentcc.services import (
 )
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
+from agentcc.services.connector_oauth_discovery import ConnectRefused
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
@@ -135,6 +138,8 @@ CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CLIENT_METADATA_PATH = "/agentcc/mcp/connect/client.json"
 COOKIE_PREFIX = "__Host-agentcc_mcp_connect_"
 CLIENT_NAME = "Future AGI"
+# Names that no public name server answers (RFC 6761, 6762, 8375, 9476).
+_PRIVATE_NAMES = (".localhost", ".local", ".internal", ".home.arpa", ".test", ".alt")
 PER_USER = "per_user"
 
 # An organization's own app's client, for its end users' hosted sign-ins: the
@@ -195,16 +200,6 @@ SCOPES_NOT_OFFERED = (
     "the server offers none of the access this connector asks for, so the "
     "sign-in did not start"
 )
-
-
-class ConnectRefused(Exception):
-    """The connect did not start. ``code`` is for the client; the message
-    names what failed, never a value that could be secret."""
-
-    def __init__(self, code: str, message: str, status: int = 400):
-        super().__init__(message)
-        self.code = code
-        self.status = status
 
 
 class Sealed:
@@ -314,6 +309,20 @@ def client_metadata_url() -> str:
     serves the callback."""
     parts = urlsplit(callback_url())
     return urlunsplit((parts.scheme, parts.netloc, CLIENT_METADATA_PATH, "", ""))
+
+
+def client_document_is_public() -> bool:
+    """Whether a vendor on the internet can read our client metadata document,
+    as far as its address tells: https, on a public address or name. A name
+    that only the company's own network resolves passes too."""
+    parts = urlsplit(client_metadata_url())
+    host = (parts.hostname or "").rstrip(".").lower()
+    if parts.scheme != "https" or not host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return "." in host and not host.endswith(_PRIVATE_NAMES)
 
 
 def client_metadata() -> dict:
@@ -987,8 +996,8 @@ def choose_client(
 ) -> connect_clients.Client:
     """The client the connect identifies itself with: the org's own or the
     platform's (``mcp_connect_clients.choose``), else our client metadata
-    document where the authorization server takes one, else a client it
-    registers for us, else ``ConnectRefused``. ``hosted`` (an end user's
+    document where the authorization server takes one (``uses_client_document``),
+    else a client it registers for us, else ``ConnectRefused``. ``hosted`` (an end user's
     sign-in): the metadata document or the registered client is the
     organization's own app's (``app_client_metadata``), never Future AGI's
     shared one."""
@@ -1009,7 +1018,7 @@ def choose_client(
         raise ConnectRefused(refused[0], refused[1], 409)
     if chosen is not None:
         return chosen
-    if found.cimd_supported:
+    if uses_client_document(found, _confirmed_host(org, server_id)):
         return connect_clients.Client(
             app_client_metadata_url(org, found.scopes)
             if hosted
@@ -1031,6 +1040,27 @@ def choose_client(
         "document nor client registration",
         409,
     )
+
+
+def uses_client_document(found: Discovery, confirmed_host: str | None) -> bool:
+    """Whether a sign-in that uses no OAuth app of the organization's names our
+    client metadata document. Where a vendor cannot read it, the client is
+    registered instead, if an admin confirmed where (``confirmed_host``). A
+    server without that yes keeps the document: it may be in our network."""
+    return found.cimd_supported and (
+        client_document_is_public()
+        or not (found.registration_endpoint and confirmed_host)
+    )
+
+
+def register_shared_client(found: Discovery) -> None:
+    """Have the client registered that sign-ins with ``found`` will use, when
+    they need one. For the admin's save, which names the host itself: a vendor
+    that refuses us says so to the admin, not to the first person signing in."""
+    if not uses_client_document(
+        found, _registration_authority(found.registration_endpoint)
+    ):
+        _registered_client(found)
 
 
 @dataclass(frozen=True)
@@ -1108,14 +1138,18 @@ def confirm_registration_host(org, server_id: str, found: Discovery, actor=None)
     )
 
 
-def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
-    """Refuse a registration at sign-in unless the registration endpoint
-    discovery returns now is on the host the admin confirmed."""
-    confirmed = (
+def _confirmed_host(org, server_id: str) -> str | None:
+    return (  # type: ignore[no-any-return]
         AgentccMCPRegistrationHost.objects.filter(organization=org, server_id=server_id)
         .values_list("host", flat=True)
         .first()
     )
+
+
+def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
+    """Refuse a registration at sign-in unless the registration endpoint
+    discovery returns now is on the host the admin confirmed."""
+    confirmed = _confirmed_host(org, server_id)
     host = _registration_authority(found.registration_endpoint)
     if not confirmed or host != confirmed:
         logger.info("mcp_connect_registration_host_refused", server_id=server_id)
@@ -1128,21 +1162,26 @@ def _require_confirmed_host(org, server_id: str, found: Discovery) -> None:
 
 def _registered_client(found: Discovery, bound=None, spec=None) -> str:
     """The client registered for us with ``found``'s authorization server,
-    registering one when there is none. ``bound`` is ``(org, server_id)`` for
-    a registration at sign-in: its POST is sent only to the host the org's
-    admin confirmed. The admin's own save passes none (it confirms the host).
+    registering one when there is none. ``bound`` is ``(org, server_id)`` at
+    sign-in: Future AGI's shared client is used, and any POST sent, only for
+    the host the org's admin confirmed. The admin's own save passes none (it
+    confirms the host).
     ``spec`` names an organization's own app's client (``_app_spec``); none is
     Future AGI's shared one. An app's client registered under other metadata
     (the app was renamed, or its profile changed) is registered again
     (``_registered_anew``)."""
     spec = spec or _shared_spec()
     known = _registered_row(found, spec).first()
-    if known is not None:
-        if spec.organization is None or known.metadata_digest == spec.digest:
+    if known is not None and spec.organization is not None:
+        if known.metadata_digest == spec.digest:
             return known.client_id  # type: ignore[no-any-return]
         return _registered_anew(found, known, spec, bound)
     if bound is not None:
+        # Also for a client that is there already: another organization's set-up
+        # may have registered it, and its yes does not count for this one's.
         _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
+    if known is not None:
+        return known.client_id  # type: ignore[no-any-return]
     client_id = _register(found, spec.metadata)
     try:
         with transaction.atomic():

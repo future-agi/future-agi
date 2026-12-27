@@ -11,19 +11,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
-from django.conf import settings
-
 from agentcc.services import mcp_safe_fetch
 from agentcc.services.mcp_credentials import origin_of
 
 METADATA_LIMIT = 256 * 1024
 DISCOVERY_TIMEOUT_SECONDS = 8.0
-CALLBACK_PATH = "/agentcc/mcp/connect/callback/"
 CONFIDENTIAL_AUTH_METHODS = ("client_secret_basic", "client_secret_post")
 
 
 class ConnectRefused(Exception):
-    """An OAuth discovery or configuration operation was refused."""
+    """A sign-in's discovery, set-up or start was refused. ``code`` is for the
+    client; the message names what failed, never a value that could be secret."""
 
     def __init__(self, code: str, message: str, status: int = 400) -> None:
         super().__init__(message)
@@ -46,18 +44,6 @@ class Discovery:
     scopes: tuple[str, ...] = ()
     auth_methods: tuple[str, ...] | None = None
     authorize_params: tuple[tuple[str, str], ...] = ()
-
-
-def callback_url() -> str:
-    """Return the public OAuth redirect URI configured for MCP connectors."""
-    for attr in ("AGENTCC_MCP_OAUTH_CALLBACK_URL", "BACKEND_URL", "SITE_URL"):
-        raw = getattr(settings, attr, None)
-        if isinstance(raw, str) and raw.strip():
-            cleaned = raw.strip().rstrip("/")
-            if attr == "AGENTCC_MCP_OAUTH_CALLBACK_URL":
-                return cleaned
-            return f"{cleaned}{CALLBACK_PATH}"
-    return f"https://api.futureagi.com{CALLBACK_PATH}"
 
 
 def registration_host(url: object) -> str | None:
