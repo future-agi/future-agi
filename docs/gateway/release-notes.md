@@ -6263,6 +6263,18 @@ Proof: `TestACompletionsStreamWithoutAnAnswerIsAnError`.
 **Who notices:** clients of `/v1/completions` that took an empty answer for one. **What to
 do:** nothing, or send the request again on this error, as most SDKs do by themselves.
 
+### The older `functions` field is named when it does not reach the model
+
+- `functions` is OpenAI's field from before `tools`. Claude, Gemini, Cohere, Amazon Bedrock
+  and connected accounts have none like it: the model answered without the functions, and nothing said so. The
+  header `x-agentcc-translation-drops` and the request log name `functions_unsupported` now.
+- Providers in OpenAI's format get the field, as before.
+
+Proof: `TestTheOlderFunctionsFieldIsNamedWhenItIsLeftOut`.
+
+**Who notices:** applications that still send `functions`, with a model of one of these
+providers. **What to do:** offer the functions in `tools`.
+
 ### A stream that broke off ends with an error
 
 - When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
