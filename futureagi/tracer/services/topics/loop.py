@@ -341,29 +341,48 @@ def topic_datasets(project, ids: list[str], *, workspace=None):
     ).order_by("-created_at")
 
 
-def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
-    """The newest dataset built from the topic: how many ``rows`` it has, and
-    whether more are on their way. ``expected_rows`` counts those that never
-    came in too; a row somebody deleted since did come in."""
+def dataset_rows(dataset) -> dict[str, Any]:
+    """How many ``rows`` a dataset built from a topic has, and whether more are
+    on their way (``filling``). ``expected_rows`` counts those that never came
+    in too; a row somebody deleted since did come in."""
     from model_hub.models.develop_dataset import Row
 
+    rows = Row._base_manager.filter(dataset_id=dataset.id).aggregate(
+        written=Count("id"), kept=Count("id", filter=Q(deleted=False))
+    )
+    expected = (dataset.metadata.get(TOPIC_KEY) or {}).get("rows")
+    missing = max(0, expected - rows["written"]) if isinstance(expected, int) else 0
+    recent = timezone.now() - dataset.created_at < FILLING_FOR
+    return {
+        "rows": rows["kept"],
+        "expected_rows": rows["kept"] + missing,
+        "filling": missing > 0 and recent,
+    }
+
+
+def rows_to_come(dataset) -> int | None:
+    """How many rows the dataset will have, while a topic's rows still come in;
+    None for any other."""
+    if not isinstance(dataset.metadata, dict) or TOPIC_KEY not in dataset.metadata:
+        return None
+    if timezone.now() - dataset.created_at >= FILLING_FOR:
+        return None
+    rows = dataset_rows(dataset)
+    return rows["expected_rows"] if rows["filling"] else None
+
+
+def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
+    """The newest dataset built from the topic, and how far its rows are in
+    (``dataset_rows``)."""
     found = topic_datasets(project, ids, workspace=workspace)
     dataset = found.select_related("user").first()
     if dataset is None:
         return None
     reference = dataset.metadata.get(TOPIC_KEY) or {}
-    rows = Row._base_manager.filter(dataset_id=dataset.id).aggregate(
-        written=Count("id"), kept=Count("id", filter=Q(deleted=False))
-    )
-    expected = reference.get("rows")
-    missing = max(0, expected - rows["written"]) if isinstance(expected, int) else 0
-    recent = timezone.now() - dataset.created_at < FILLING_FOR
     return {
         "id": str(dataset.id),
         "name": dataset.name,
-        "rows": rows["kept"],
-        "expected_rows": rows["kept"] + missing,
-        "filling": missing > 0 and recent,
+        **dataset_rows(dataset),
         "filters": str(reference.get("filters") or ""),
         "made_by": maker(dataset.user),
         "created_at": dataset.created_at,

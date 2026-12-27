@@ -47,6 +47,26 @@ describe("footer help from the loaded rows", () => {
     ).toBe("3 rows. All 3 rows have no question · all 3 rows have no answer.");
   });
 
+  it("says when more rows are on their way", () => {
+    const text = (expected) =>
+      dataFooterText({ kind: "rows", total: 6, shown: 6, expected });
+    expect(text(1506)).toMatch(/^6 rows, still filling \(1,506 expected\)/);
+    expect(text(undefined)).toMatch(/^6 rows · /);
+  });
+
+  it("offers a role for what it gives, not as needed for a run", () => {
+    const text = dataFooterText({
+      kind: "rows",
+      total: 3,
+      shown: 3,
+      columns: columns.map((column) => ({ ...column, role: null })),
+    });
+    expect(text).toContain(
+      "mark an expected column to compare answers with it",
+    );
+    expect(text).not.toMatch(/to run experiments/);
+  });
+
   it("claims an input and an expected result when every row has both", () => {
     expect(
       dataFooterText({

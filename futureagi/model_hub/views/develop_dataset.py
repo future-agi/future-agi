@@ -407,6 +407,7 @@ from tfc.utils.storage import (
     upload_file_to_s3,
     upload_image_to_s3,
 )
+from tracer.services.topics.loop import rows_to_come
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
 
 try:
@@ -3847,6 +3848,10 @@ class GetDatasetTableView(APIView):
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
+                # Only while the rows of a dataset built from Insights come in.
+                expected_rows = rows_to_come(dataset)
+                if expected_rows is not None:
+                    response_data["metadata"]["expected_rows"] = expected_rows
                 # Exact reads must perform no external I/O while their
                 # repeatable-read transaction is open. These cache-backed
                 # advisory fields are irrelevant to the GT importer.
