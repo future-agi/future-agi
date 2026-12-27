@@ -12,7 +12,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -869,8 +868,8 @@ func (p *Processor) runShared(l Lease) {
 	limits := p.limitsFor(m.CreatedAt)
 	free := newPlaces(maxInt(1, minInt(len(requests), p.concurrency(l.ID))), p.creditWait)
 	free.gate, free.tenant = p.items, cmp.Or(m.Owner, m.KeyID)
-	var wg sync.WaitGroup
-	for i, req := range requests {
+	var items []int
+	for i := range requests {
 		if results[i] {
 			continue
 		}
@@ -882,13 +881,11 @@ func (p *Processor) runShared(l Lease) {
 			p.writeResult(l, i, &Result{Index: i, Status: "error", Error: callerUnavailableMessage}, &lost, halt)
 			continue
 		}
-		wg.Add(1)
-		go func(idx int, r *models.ChatCompletionRequest) {
-			defer wg.Done()
-			p.runItem(ctx, cancel, l, idx, r, free, limits, &lost, &halted, halt)
-		}(i, req)
+		items = append(items, i)
 	}
-	wg.Wait()
+	free.runAll(ctx, p.stopCh, items, func(idx int) {
+		p.runItem(ctx, cancel, l, idx, requests[idx], free, limits, &lost, &halted, halt)
+	})
 	free.logTries(l.ID)
 	close(stopHB)
 	<-hbDone
@@ -1035,7 +1032,11 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 			p.writeResult(l, idx, refusal, lost, halt)
 		}
 	}
-	if !free.take(ctx, p.stopCh) {
+	take := free.take
+	if refusal == nil {
+		take = free.first
+	}
+	if !take(ctx, p.stopCh) {
 		if ctx.Err() != nil {
 			p.writeCancelled(l, idx, lost, halt)
 			return nil
