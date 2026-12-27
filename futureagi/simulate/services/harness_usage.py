@@ -3947,11 +3947,11 @@ def effective_org_max_running(organization_id: Any) -> int:
 
 
 def _epoch_rate_redis(redis_url: str) -> Any:
-    import redis
+    from tfc.utils.request_redis import RequestRedis
 
     client = _EPOCH_RATE_REDIS.get(redis_url)
     if client is None:
-        client = redis.Redis.from_url(redis_url, decode_responses=True)
+        client = RequestRedis.at(redis_url)
         _EPOCH_RATE_REDIS[redis_url] = client
     return client
 

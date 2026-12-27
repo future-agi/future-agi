@@ -809,6 +809,10 @@ services:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
     restart: unless-stopped
+    # Open requests get server.shutdown_timeout (30 s) at a stop, and so do the
+    # running items of a batch when the gateway has Redis or a state folder; then
+    # it settles and sends what it has. Only a limit: it ends as soon as it is done.
+    stop_grace_period: 75s
 
   serving:
     # x-release-please-start-version
