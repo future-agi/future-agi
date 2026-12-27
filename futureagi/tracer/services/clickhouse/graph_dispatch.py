@@ -32,6 +32,7 @@ from tracer.services.clickhouse.bounded_graph_reads import (
 )
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.exact_graph_reads import (
+    AnnotationLabelNotAvailableError,
     ExactGraphReadError,
     _annotation_label_ids_for_filters,
     read_exact_all_system_metrics,
@@ -3618,7 +3619,15 @@ def fetch_annotation_graph_ch(
     filters = list(filters or [])
     label_id = str(req_data_config.get("id") or "")
     if not label_id:
-        raise ValueError("Annotation label ID is required")
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        )
+    try:
+        UUID(label_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        ) from exc
     normalized_observe_type = str(observe_type or "trace").strip().lower()
     normalized_aggregation_context = str(aggregation_context or "trace").strip().lower()
     if normalized_aggregation_context not in {"trace", "session", "user"}:
@@ -3680,6 +3689,7 @@ def fetch_annotation_graph_ch(
 
 
 __all__ = [
+    "AnnotationLabelNotAvailableError",
     "GRAPH_READ_SETTINGS",
     "GRAPH_WALL_DEADLINE_MS",
     "annotation_output_type",
