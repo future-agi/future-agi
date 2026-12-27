@@ -1338,7 +1338,7 @@ To decode, check and encode a large answer is work for the CPU too. The gateway 
 The gateway also limits the memory that large answers of models, and of A2A agents to chat calls, take together while it reads them, works on them and sends them.
 
 - An answer that finds no room waits, and the gateway reads it from the provider only as far as there is room. The gateway refuses no answer because of this.
-- While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call gets the `504` of a provider that is too slow. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
+- While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call ends as it does when the provider is too slow, for a model with a `504`. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
 - An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
 - When a caller with several large answers and one with none wait, the one with none goes first.
 - Answers up to 64 KiB do not wait, and streamed answers neither.
