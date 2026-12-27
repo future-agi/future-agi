@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +25,7 @@ func (p *decodeTurnDelayProvider) Name() string { return p.id }
 func (p *decodeTurnDelayProvider) Type() string { return "openai" }
 func (p *decodeTurnDelayProvider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	time.Sleep(2 * time.Millisecond)
-	if _, err := answer.Read(ctx, strings.NewReader(p.body), 1<<20); err != nil {
+	if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(p.body)), ContentLength: -1}, 1<<20); err != nil {
 		return nil, err
 	}
 	return &models.ChatCompletionResponse{

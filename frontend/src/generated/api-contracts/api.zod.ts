@@ -41247,6 +41247,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   session_id: zod.guid().optional(),
   call_id: zod.guid().optional(),
   run_test_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   use_working_copy: zod
     .boolean()
     .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),

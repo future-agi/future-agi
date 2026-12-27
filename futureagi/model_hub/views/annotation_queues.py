@@ -13,6 +13,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.paginator import EmptyPage, InvalidPage
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -37,6 +38,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -3677,6 +3679,43 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
             return min(page_size, self.max_page_size)
 
         return super().get_page_size(request)
+
+    def paginate_queryset(self, queryset, request, view=None):
+        page_size = self.get_page_size(request)
+        if not page_size:
+            return None
+
+        paginator = self.django_paginator_class(queryset, page_size)
+        page_number = self.get_page_number(request, paginator)
+
+        try:
+            self.page = paginator.page(page_number)
+        except InvalidPage as exc:
+            # Clamp stale positive out-of-range pages (e.g. after the last row
+            # on the final page is archived or changes status) to the last
+            # valid page instead of failing with 404 "Invalid page.".
+            if isinstance(exc, EmptyPage) and self._is_positive_page_number(
+                page_number
+            ):
+                self.page = paginator.page(paginator.num_pages)
+            else:
+                msg = self.invalid_page_message.format(
+                    page_number=page_number, message=str(exc)
+                )
+                raise NotFound(msg) from exc
+
+        if paginator.num_pages > 1 and self.template is not None:
+            self.display_page_controls = True
+
+        self.request = request
+        return list(self.page)
+
+    @staticmethod
+    def _is_positive_page_number(page_number) -> bool:
+        try:
+            return int(page_number) >= 1
+        except (TypeError, ValueError):
+            return False
 
 
 QUEUE_EXPORT_CSV_HEADER = [

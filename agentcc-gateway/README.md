@@ -362,7 +362,9 @@ At startup the gateway probes Redis once via `INFO memory`, `INFO persistence` a
 
 Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
-With Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
+Without Redis, the balance of a prepaid key (`key_type: managed` with `credit_balance`) is kept in memory. Each restart sets it to `credit_balance` again: earlier spend and top-ups are forgotten, also with a `state_dir`. The gateway warns at the start when it has such keys. To keep their balances, use a durable Redis.
+
+With Redis, the balance of a prepaid key is kept in Redis. If Redis loses it while the gateway runs, calls on that key get 503 `credit_state_unavailable`, and the gateway logs an error once for the key. A running gateway does not set the balance again, because another gateway may have charged the key since. There are two ways back:
 
 - Restore Redis from a backup. The backup does not have what was spent after it was made. The charges that wait in the memory of the gateways are booked on it.
 - Restart one gateway. The key starts at `credit_balance` again. Earlier spend and the charges that wait in the memory of that gateway are then forgotten. Charges that wait in the other gateways are booked.
@@ -1295,14 +1297,15 @@ Many large bodies at once, such as long prompts or inline images, can use up the
 - Calls without authentication or with a license token have no maximum of their own.
 - The platform's own calls share one count. They hold at most half of the limit, or as much as one organization if that is more. When the limit is full, they can still get up to half of it.
 
-The default follows the Go memory limit: (limit - 240 MiB) / 7, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted first. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
+The default follows the Go memory limit. The gateway keeps 240 MiB of it for itself. Of the rest, it leaves a quarter, and at least 150 MiB, to the answers of models (see [Large answers in memory](#large-answers-in-memory)). A seventh of what is left then is the default, at least 16 MiB and at most 256 MiB. With more memory than that needs, the CPU decides how many large bodies end in time. With the memory response cache on, its limit (and that of the semantic one) is subtracted with the 240 MiB. The numbers for one organization follow the limit, also one that you set. `docker-compose.yml` and the Helm chart set `GOMEMLIMIT` to 768 MiB. Where it is not set, the gateway takes 80% of its container's memory at start. With no Go memory limit (`GOMEMLIMIT=off`, or a container under 320 MiB) there is no limit for bodies either, unless you set one.
 
 | Gateway             | Default limit | Most of one organization | Up to this, it gets room past a full limit | Limit with the memory cache |
 | ------------------- | ------------- | ------------------------ | ------------------------------------------ | --------------------------- |
-| 512 MiB container   | 24 MiB        | the whole limit          | 8 MiB                                      | 16 MiB                      |
-| `GOMEMLIMIT=768MiB` | 75 MiB        | 64 MiB                   | 24 MiB                                     | 48 MiB                      |
-| 2 GiB container     | 200 MiB       | 75 MiB                   | 62 MiB                                     | 141 MiB                     |
-| 4 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
+| 512 MiB container   | 16 MiB        | the whole limit          | 5 MiB                                      | 16 MiB                      |
+| `GOMEMLIMIT=768MiB` | 54 MiB        | the whole limit          | 17 MiB                                     | 27 MiB                      |
+| 2 GiB container     | 150 MiB       | 64 MiB                   | 47 MiB                                     | 106 MiB                     |
+| 4 GiB container     | 256 MiB       | 96 MiB                   | 80 MiB                                     | 238 MiB                     |
+| 5 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
 
 **With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
 
@@ -1331,6 +1334,19 @@ To decode, check and encode a large answer is work for the CPU too. The gateway 
 - The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
 - Streamed answers do not wait.
 - Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.
+
+### Large answers in memory
+
+The gateway also limits the memory that large answers of models, and of A2A agents to chat calls, take together while it reads them, works on them and sends them.
+
+- An answer that finds no room waits, and the gateway reads it from the provider only as far as there is room. The gateway refuses no answer because of this.
+- While the gateway still reads the answer, the wait counts toward the time limit of the call. When this ends first, the call ends as it does when the provider is too slow, for a model with a `504`. If the wait was a good part of that time, the call does not count against the provider in its circuit breaker and its health.
+- An answer that has arrived in full keeps its place in the line until there is room, also past the time limit, and the caller still gets it. It no longer takes one of the calls that its provider may get at once (`max_concurrent`). A call to Deepgram or TwelveLabs takes one until it ends.
+- When a caller with several large answers and one with none wait, the one with none goes first.
+- Answers up to 64 KiB do not wait, and streamed answers neither.
+- When there is no room, the answers use part of the memory for request bodies, as long as no body waits for it. A body waits at most 10 seconds for it to come back.
+
+This memory follows the Go memory limit and has no setting. With no Go memory limit, there is no limit for answers either.
 
 ### CAT-2 catalogue activation
 

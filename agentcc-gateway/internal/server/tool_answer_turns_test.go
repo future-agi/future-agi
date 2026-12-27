@@ -67,10 +67,10 @@ var toolRoutes = []toolRoute{
 		request: mcpRequest(`"method":"tools/list"`)},
 	{name: "the test of a tool", steps: 5, start: adminGateway(""), request: adminRequest},
 	{name: "the test of a tool on the admin listener", steps: 5, start: adminGateway("127.0.0.1:0"), request: adminRequest},
-	{name: "chat with an agent", steps: 5, start: agentGateway, unbilled: true, request: func(_ *testing.T, _ *Server, ctx context.Context) *http.Request {
+	{name: "chat with an agent", steps: 6, start: agentGateway, unbilled: true, request: func(_ *testing.T, _ *Server, ctx context.Context) *http.Request {
 		return jsonRequest(ctx, "/v1/chat/completions", `{"model":"a2a/up","messages":[{"role":"user","content":"hi"}]}`)
 	}},
-	{name: "chat with an agent on a stream", steps: 4, start: agentGateway, unbilled: true, request: func(_ *testing.T, _ *Server, ctx context.Context) *http.Request {
+	{name: "chat with an agent on a stream", steps: 5, start: agentGateway, unbilled: true, request: func(_ *testing.T, _ *Server, ctx context.Context) *http.Request {
 		return jsonRequest(ctx, "/v1/chat/completions", `{"model":"a2a/up","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
 	}},
 	{name: "a task", steps: 7, start: agentGateway, unbilled: true, request: taskRequest},

@@ -221,6 +221,7 @@ func wrapAttemptTimeout(parentCtx, attemptCtx context.Context, err error) error 
 	if err != nil && parentCtx.Err() == nil && attemptCtx.Err() == context.DeadlineExceeded {
 		timeout := models.ErrGatewayTimeout("upstream provider request timed out")
 		timeout.NotSent = models.NotSent(err)
+		timeout.WaitedForMemory = !timeout.NotSent && models.NotTheProviders(err)
 		return timeout
 	}
 	return err
