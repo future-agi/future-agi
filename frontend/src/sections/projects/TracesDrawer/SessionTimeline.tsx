@@ -3,7 +3,7 @@ import type { ComponentType, CSSProperties, ReactElement } from "react";
 import CustomTooltipJs from "src/components/tooltip";
 import { Press as PressJs } from "./reader/ReaderParts";
 import type { Exchange, SessionFacts } from "./screenTypes";
-import { clock, count, dateOf, dayOf, lasted, sameDay } from "./screenWords";
+import { clock, count, dateOf, dayOf, lasted } from "./screenWords";
 import { buildTimeline } from "./sessionModel";
 
 export interface SessionTimelineProps {
@@ -35,6 +35,8 @@ const Press = PressJs as unknown as ComponentType<
 // Traces that run at the same time stand under each other, three lanes at
 // most: the last one holds all others.
 const MOST_LANES = 3;
+
+const DAY = 86_400_000;
 
 /** The lane of each bar by the time it ran, never by how wide it is drawn: a
  * dot is wider than its moment, and two quick turns are no overlap. */
@@ -93,7 +95,8 @@ function SessionTimeline({
       whole?.end ?? -Infinity,
     ),
   );
-  const said = sameDay(from, to) ? clock : dayOf;
+  // Up to a day the times are clear, also over midnight.
+  const said = to.getTime() - from.getTime() < DAY ? clock : dayOf;
   return (
     <div
       className={asked ? "strip asked" : "strip"}

@@ -7,7 +7,6 @@ import {
   lasted as lastedJs,
   moment as momentJs,
   money as moneyJs,
-  sameDay as sameDayJs,
   WHO as whoJs,
 } from "./reader/words";
 import type {
@@ -29,7 +28,6 @@ export const count = countJs as (
 export const cap = capJs as (text: string) => string;
 export const clock = clockJs as (date: Date) => string;
 export const dayOf = dayOfJs as (date: Date) => string;
-export const sameDay = sameDayJs as (a: Date, b: Date) => boolean;
 export const lasted = lastedJs as (ms: number) => string;
 export const moment = momentJs as (date: Date) => string;
 export const money = moneyJs as (value: number | null) => string | null;
