@@ -32,6 +32,12 @@ pytestmark = pytest.mark.django_db
 KINDS = ("traces", "gateway_logs", "eval_results", "simulation_recordings")
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off, they only count."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 def _rows(org, days: int) -> None:
     """The stored days of the plan that the company had before its contract."""
     PlanEntitlement.objects.filter(organization=org).delete()
