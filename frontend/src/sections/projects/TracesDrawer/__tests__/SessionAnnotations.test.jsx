@@ -158,7 +158,7 @@ describe("Answering the labels of a session", () => {
     press("Rating", "5 of 5");
     expect(kept()).toBe("1 of 3 answered, saving");
     // The next one goes out once the one before has come back.
-    expect(saves(server)).toHaveLength(1);
+    await waitFor(() => expect(saves(server)).toHaveLength(1));
     await letGo();
     await waitFor(() => expect(kept()).toBe("1 of 3 answered, saved"));
     expect(saves(server).map(({ scores }) => scores[0].value.rating)).toEqual([

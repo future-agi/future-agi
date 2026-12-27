@@ -102,7 +102,8 @@ describe("The bar", () => {
       /Useruser-42/,
       new RegExp(`Session ID${A}`),
     ].forEach((text) => expect(box).toHaveTextContent(text));
-    fireEvent.click(within(box).getByText(A));
+    // A value is named by itself, and pressed it is copied.
+    fireEvent.click(within(box).getByRole("button", { name: A }));
     expect(copied).toHaveBeenCalledWith(A);
   });
 
@@ -145,6 +146,42 @@ describe("The bar", () => {
       within(box).getByRole("note", { name: "Capture coverage" }),
     ).toHaveTextContent("Usage counts only the 3 model calls we received");
   });
+
+  it.each([
+    [0, "$0.00 observed", "$0.00"],
+    [null, "", "Unknown"],
+  ])(
+    "keeps an observed cost of 0 apart from one nobody knows: %s",
+    async (cost, line, exact) => {
+      serve({
+        sessions: {
+          [A]: {
+            rows: traceRows(3),
+            total_cost: cost,
+            coverage: {
+              scope: "observed_requests",
+              source_summary_present: true,
+              request_count: 0,
+              coverage_unknown: true,
+            },
+          },
+        },
+      });
+      show();
+      await showsTurns([1, 2, 3]);
+      const facts = screen.getByTestId("session-facts");
+      if (line) expect(facts).toHaveTextContent(line);
+      else expect(facts).not.toHaveTextContent(/\$|observed/);
+      fireEvent.click(button(/^Details of this session/));
+      const box = screen.getByRole("dialog", {
+        name: "Details of this session",
+      });
+      expect(box).toHaveTextContent(`Observed cost${exact}`);
+      expect(
+        within(box).getByRole("note", { name: "Capture coverage" }),
+      ).toHaveTextContent("We haven't received any model calls");
+    },
+  );
 
   it("shows what the opener's row knows before anything has come", async () => {
     const server = two();
