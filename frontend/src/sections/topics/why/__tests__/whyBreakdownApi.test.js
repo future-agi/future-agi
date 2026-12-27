@@ -43,6 +43,9 @@ import {
   waterfallModel,
   whereModel,
   wholePoints,
+  changeChip,
+  changePair,
+  writtenPoints,
   windowLabel,
 } from "../whyApi";
 import {
@@ -473,6 +476,48 @@ describe("waterfallModel", () => {
     // Every part at one decimal, adding up to the title's −5.1.
     shown.slice(1, -1).forEach((part) => expect(part).toMatch(/^[−+]\d\.\d$/));
     expect(model.total).toBe(-5.1);
+  });
+
+  it("takes a small move of a rate from its two levels as they are written", () => {
+    // 5.128 points between them, but "75.2%" and "70.0%" are 5.2 apart.
+    expect(writtenPoints(75.158, 70.03, "%")).toBe(-5.2);
+    expect(writtenPoints(92.1, 60.6, "%")).toBe(-31);
+    expect(writtenPoints(75.158, 75.161, "%")).toBeNull();
+    expect(writtenPoints(1200, 880, "ms")).toBeNull();
+    // Whatever is printed, the two levels are the change apart.
+    for (const [before, after, written] of [
+      [75.158, 70.03, ["75.2%", "70.0%", "↓5.2"]],
+      [92, 85, ["92%", "85%", "↓7"]],
+      [92.1, 60.6, ["92%", "61%", "↓31"]],
+      [25.4, 4.3, ["25.4%", "4.3%", "↓21.1"]],
+      [1.234, 1.301, ["1.2%", "1.3%", "↑0.1"]],
+    ]) {
+      const change = { before, after, delta: after - before };
+      expect([
+        ...changePair(before, after, "%"),
+        changeChip(change, "%"),
+      ]).toEqual(written);
+    }
+    // A level a tenth can't show, or two that meet there, keep more decimals.
+    expect(changePair(0.04, 0.31, "%")).toEqual(["0.04%", "0.31%"]);
+    expect(changePair(75.158, 75.161, "%")).toEqual(["75.158%", "75.161%"]);
+    const model = waterfallModel(
+      resultWith({
+        verdict: { kind: "mix" },
+        cause_event_id: "traffic:cancel",
+        waterfall: waterfall(
+          75.158,
+          70.03,
+          [step("Cancel subscription", -2.98, "traffic:cancel", "traffic")],
+          -2.148,
+        ),
+      }),
+    );
+    const shown = model.columns.map((column) => column.shown);
+    expect(shown).toEqual([75.2, -3, -2.2, 70]);
+    // The two levels are written alike: "75.2%" and "70.0%".
+    expect(model.fixedLevels).toBe(true);
+    expect(formatLevel(70, "%", model.digits, true)).toBe("70.0%");
   });
 
   it("pads a part to the decimals another part needs", () => {

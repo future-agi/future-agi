@@ -938,6 +938,45 @@ export function wholePoints(before, after, unit) {
   return Math.round(after) - Math.round(before);
 }
 
+/**
+ * A rate's change as its two levels are written: in whole points where
+ * `wholePoints` is, else to the tenth. 75.16% to 70.03% reads "75.2%" and
+ * "70.0%", so its change is 5.2 points, not the 5.1 between the two. Null for
+ * any other unit, and where the two levels are the same at a tenth.
+ */
+export function writtenPoints(before, after, unit) {
+  const whole = wholePoints(before, after, unit);
+  if (whole !== null) return whole;
+  if (unit !== "%" || !isNumber(before) || !isNumber(after)) return null;
+  const [was, now] = [before, after].map((level) => Number(level.toFixed(1)));
+  return Number((now - was).toFixed(1)) || null;
+}
+
+/**
+ * The two levels of a change, `[beforeText, afterText]`, as `writtenPoints`
+ * reads them: a rate that moved less than whole points tell has a tenth on
+ * both, "75.2%" and "70.0%", or on none, "92%" and "85%". Any other two are
+ * written as `formatPair` writes them, also a rate a tenth can't show.
+ */
+export function changePair(before, after, unit) {
+  const pair = formatPair(before, after, unit);
+  if (wholePoints(before, after, unit) !== null) return pair;
+  if (writtenPoints(before, after, unit) === null) return pair;
+  const tenths = [before, after].map((level) => level.toFixed(1));
+  const isShown = tenths.every(
+    (text, i) => Number(text) || ![before, after][i],
+  );
+  if (!isShown || tenths.every((text) => text.endsWith(".0"))) return pair;
+  return tenths.map((text) => inUnit(Number(text), unit, () => text));
+}
+
+/** The chip beside a change's level (`deltaChip`), by its written points. */
+export function changeChip({ before, after, delta }, unit) {
+  const points = writtenPoints(before, after, unit);
+  if (points === null) return deltaChip(delta, unit);
+  return `${points < 0 ? "↓" : "↑"}${trim(Math.abs(points), 1)}`;
+}
+
 // A split's own reading of a change within this many points of the title's
 // is the same change, read again over the same days.
 const SAME_CHANGE_POINTS = 1;
@@ -1679,7 +1718,7 @@ export function questionOf(explanation) {
   const label = metricLabel(explanation) || "this number";
   const unit = unitOf(result);
   const verb = change.delta < 0 ? "drop" : "rise";
-  const [before, after] = formatPair(change.before, change.after, unit);
+  const [before, after] = changePair(change.before, change.after, unit);
   return `Why did ${label} ${verb} from ${before} to ${after}?`;
 }
 
@@ -1826,10 +1865,10 @@ export function deltaTip(explanation) {
     // The group held against, then the group asked about, same days, as
     // the design writes it: "90% vs 55% · English sessions, Dec 6 – 19 vs
     // Spanish sessions, Dec 6 – 19".
-    const pair = formatPair(change.before, change.after, unit).join(" vs ");
+    const pair = changePair(change.before, change.after, unit).join(" vs ");
     return `${pair} · ${sides.before} vs ${sides.after}`;
   }
-  const levels = formatPair(change.before, change.after, unit).join(" → ");
+  const levels = changePair(change.before, change.after, unit).join(" → ");
   const windows = chance
     ? daysOfSides(explanation)
     : changeDayWindows(explanation);
@@ -1902,7 +1941,8 @@ function togetherAmount(result) {
   const unit = unitOf(result);
   if (unit === "%") {
     const sign = change.delta < 0 ? "−" : "+";
-    return `${sign}${formatAmount(change.delta, unit)}`;
+    const points = writtenPoints(change.before, change.after, unit);
+    return `${sign}${formatAmount(points ?? change.delta, unit)}`;
   }
   if (!isNumber(change.before) || change.before === 0) return "";
   return formatPercentChange(change.delta / Math.abs(change.before));
@@ -2207,12 +2247,15 @@ export function roundLikeHeadline(value, digits) {
   return Math.sign(value) * rounded + 0;
 }
 
-/** A level in its unit at `digits` decimals: "92.4%", "1,240 ms". */
-export function formatLevel(value, unit, digits) {
+/**
+ * A level in its unit at `digits` decimals: "92.4%", "1,240 ms". With `fixed`
+ * its trailing zeros stay: "70.0%".
+ */
+export function formatLevel(value, unit, digits, fixed = false) {
   if (!isNumber(value)) return "–";
   const rounded = Number(value.toFixed(digits));
   const sign = rounded < 0 ? "−" : "";
-  const size = trim(Math.abs(rounded), digits);
+  const size = trim(Math.abs(rounded), digits, fixed);
   if (unit === "%") return `${sign}${size}%`;
   if (unit === "ms") return `${sign}${size} ms`;
   if (unit === "USD") return `${sign}$${size}`;
@@ -2363,7 +2406,9 @@ export function waterfallModel(result) {
   const mix = result?.verdict?.kind === "mix" && unit === "%";
   const digits =
     whole !== null ? 0 : mix ? MIX_DECIMALS : waterfallDigits(delta, explained);
-  const total = whole ?? roundLikeHeadline(delta, digits);
+  const total =
+    (mix ? writtenPoints(before, after, unit) : whole) ??
+    roundLikeHeadline(delta, digits);
   // In whole points every part, the cause too, shares the rounding, so a
   // cause of −31.5 in a 31-point change reads −31, not −32 beside a "+1"
   // not explained; the headline's points follow the bar (causeHeadline).
@@ -2443,6 +2488,8 @@ export function waterfallModel(result) {
     total,
     digits,
     partDecimals,
+    // In tenths both levels keep theirs: "75.2%" beside "70.0%", not "70%".
+    fixedLevels: mix,
     unit,
     whole: whole !== null,
   };
@@ -4086,12 +4133,12 @@ export function whereModel(result, saved = result?.decompose) {
     isNumber(delta) &&
     Math.abs(delta - headline.delta) < SAME_CHANGE_POINTS;
   const points = sameChange
-    ? wholePoints(headline.before, headline.after, unit)
+    ? writtenPoints(headline.before, headline.after, unit)
     : null;
   const shown = isNumber(split.delta_display) ? split.delta_display : delta;
   const overall =
     points !== null
-      ? formatPart(points, unit, 0)
+      ? formatPart(points, unit, 1)
       : formatPart(unit === "USD" ? delta : shown, unit, digits);
   const worst = rows.find((row) => row.worst);
   const alike = splitEvenness(split, unit);
