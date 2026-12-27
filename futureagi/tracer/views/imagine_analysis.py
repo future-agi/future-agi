@@ -21,7 +21,11 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
-from tracer.utils.workspace_scope import project_workspace_scope_q
+from tracer.services.clickhouse.v2 import collector_tombstones
+from tracer.utils.workspace_scope import (
+    project_queryset_for_request,
+    project_workspace_scope_q,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -43,6 +47,7 @@ class TriggerAnalysisSerializer(serializers.Serializer):
     trace_id = serializers.CharField(max_length=255)
     project_id = serializers.UUIDField()
     widgets = WidgetAnalysisSerializer(many=True)
+    rerun = serializers.BooleanField(required=False, default=False)
 
 
 class ImagineAnalysisQuerySerializer(serializers.Serializer):
@@ -118,7 +123,9 @@ class ImagineAnalysisView(APIView):
         """Whether the trace sits in the saved view's project and the caller's scope.
 
         The scope is the one the trace pages use: the caller's organization
-        and, within it, the caller's workspace.
+        and, within it, the caller's workspace. Checks Postgres first and falls
+        back to ClickHouse for collector-ingested traces that have no Postgres
+        Trace row.
         """
         try:
             trace_uuid = uuid.UUID(str(trace_id))
@@ -132,8 +139,31 @@ class ImagineAnalysisView(APIView):
             project_id=saved_view.project_id,
             project__deleted=False,
         )
-        found: bool = traces.exists()
-        return found
+        if traces.exists():
+            return True
+        project_in_scope = (
+            project_queryset_for_request(request)
+            .filter(id=saved_view.project_id)
+            .exists()
+        )
+        if not project_in_scope or not collector_tombstones.clickhouse_reads_enabled():
+            return False
+        canonical_trace_id = str(trace_uuid)
+        try:
+            live = collector_tombstones.live_span_counts(
+                saved_view.project_id,
+                [canonical_trace_id],
+                server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
+            )
+        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
+            logger.warning(
+                "imagine_collector_trace_lookup_failed",
+                trace_id=canonical_trace_id,
+                project_id=str(saved_view.project_id),
+                error=str(exc),
+            )
+            return False
+        return bool(live.get(canonical_trace_id))
 
     @validated_request(
         request_serializer=TriggerAnalysisSerializer,
@@ -207,6 +237,7 @@ class ImagineAnalysisView(APIView):
                 effective_prompt = requested_prompt
             resolved_widgets.append((widget_id, effective_prompt, stored_prompt))
 
+        rerun = data["rerun"]
         results = []
         for widget_id, effective_prompt, stored_prompt in resolved_widgets:
             # Check if analysis already exists for this trace+widget
@@ -229,6 +260,7 @@ class ImagineAnalysisView(APIView):
                 if (
                     analysis.status == "completed"
                     and analysis.content
+                    and not rerun
                     and prompt_matches
                 ):
                     results.append(
@@ -260,7 +292,7 @@ class ImagineAnalysisView(APIView):
                     )
                     continue
 
-                # Failed, stale, pending, or prompt changed — reset and re-run
+                # Failed, stale, pending, prompt changed, or rerun — reset and re-run
                 analysis.prompt = effective_prompt
                 analysis.status = "pending"
                 analysis.content = None

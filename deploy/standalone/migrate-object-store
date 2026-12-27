@@ -39,8 +39,8 @@
 #   4. picks the MinIO that wrote the data (MINIO_RELEASE below): the installed
 #      app image's, or the pinned MinIO image. Any other version is refused.
 #   5. stops the app container (docker compose stop app) and checks that no
-#      container uses the volume. The app stays stopped until the migration is
-#      done.
+#      container uses the volume. The app stays stopped until you start the new
+#      release.
 #   6. on a temporary internal network, runs that MinIO on /data/objects and
 #      lists every bucket and object through it, before anything is written:
 #      it refuses a bucket with versioning (without --latest-only), encryption,
@@ -64,9 +64,9 @@
 # itself does: it writes its own .minio.sys, and it acts on any lifecycle rules
 # you set (it runs with MINIO_SCANNER_SPEED=slowest; MinIO has no setting that
 # turns them off), which the checks of step 7 and 8 find. If a run stops
-# before the swap (an error, a full disk, a reboot), keep the app stopped and
-# run it again; to go back instead, start the release you came from (docker
-# compose start app), and a later run checks every object again. The
+# before the swap (an error, a full disk, Ctrl-C), it starts the app container
+# again if it had stopped it (after a reboot: docker compose start app). Run it
+# again to finish; it then checks every object again. The
 # credentials reach the containers through a 0600 env file, never a command
 # line or the output, and the containers' logs it shows leave out every line
 # that names a key, a secret or a password.
@@ -87,8 +87,9 @@
 # Needs docker with Compose v2 and python3 3.9 or newer, as ./bin/update does.
 # Exit codes: 0 done or nothing to do, 1 failed, 2 usage, 3 refused. A refusal
 # leaves /data/objects as MinIO left it and swaps nothing in. What may have
-# changed before it, as the message says: the app container is stopped (from
-# step 5 on; docker compose start app starts the release you came from again),
+# changed before it, as the message says: the app container was stopped (from
+# step 5 on; if it is not running again, docker compose start app starts the
+# release you came from),
 # and from step 7 on /data has the group of the new store's user (18061) with
 # group search (mode 0710), which the release you came from sets back to 0700
 # when it starts (its group then grants nothing). A copy in
@@ -270,7 +271,7 @@ precheck_running_app() {
 }
 
 stop_app() {
-  say "stopping the app container (docker compose stop app); it stays stopped until the migration is done"
+  say "stopping the app container (docker compose stop app)"
   compose stop app >/dev/null
   check_idle "after stopping the app" 3 "Stop them, then run this again. Nothing under /data/objects was changed; the app container is stopped (docker compose start app starts it again)."
 }
@@ -378,7 +379,7 @@ show_logs() {
 
 # What a run that stopped before the swap leaves, and the two ways on.
 stopped_note() {
-  say "/data/objects is unchanged and nothing was swapped in. The app container is stopped and stays stopped: run this command again to finish the migration. To go back instead, start the release you came from (docker compose start app): /data may have the new store's group with mode 0710 now, which that release sets back to 0700 when it starts, and a later run checks every object again."
+  say "/data/objects is unchanged and nothing was swapped in. If the app container was running before, this script starts it again on the release you came from. Run this command again to finish the migration. /data may have the new store's group with mode 0710 now, which that release sets back to 0700 when it starts, and a later run checks every object again."
 }
 
 finish() {

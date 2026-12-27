@@ -91,10 +91,12 @@ func streamCutError(callCtx context.Context, rc *models.RequestContext) *models.
 	if callCtx == nil || !errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return nil
 	}
+	cut := models.ErrGatewayTimeout("the stream's upstream call timed out")
 	if _, ok := requestDeadline(rc); ok {
-		return errDeadlineCut(rc, "The request's deadline (x-agentcc-deadline-ms) passed before the stream ended.")
+		cut = errDeadlineCut(rc, "The request's deadline (x-agentcc-deadline-ms) passed before the stream ended.")
 	}
-	return models.ErrGatewayTimeout("the stream's upstream call timed out")
+	cut.WaitedForMemory = models.StreamIsPaused(callCtx)
+	return cut
 }
 
 // errDeadlineCut is the 504 gateway_timeout of an upstream call the

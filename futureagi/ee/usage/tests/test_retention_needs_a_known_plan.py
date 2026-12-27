@@ -29,6 +29,7 @@ from ee.usage.models.custom_billing import (
     OrganizationBillingContract,
 )
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
 from ee.usage.tests.test_data_retention_enforcement_db import (
@@ -40,6 +41,12 @@ from ee.usage.tests.test_data_retention_enforcement_db import (
 pytestmark = pytest.mark.django_db
 
 AGES = (20, 200, 400)
+
+
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
 
 
 @pytest.fixture
@@ -74,8 +81,18 @@ def _company(name: str):
     org, workspace, user = _make_org_context(name)
     for data_type in ("gateway_logs", "eval_results", "simulation_recordings"):
         OrganizationRetentionPolicy.objects.create(
-            organization=org, data_type=data_type, retention_days=365
+            organization=org,
+            data_type=data_type,
+            retention_days=365,
+            days_saved_at=timezone.now(),
         )
+    # The days of gateway logs are bought: their row above only holds a storage mode.
+    PlanEntitlement.objects.create(
+        organization=org,
+        plan="custom",
+        feature="retention_gateway_logs_days",
+        value_int=365,
+    )
     now = timezone.now()
     for age in AGES:
         AgentccRequestLog.no_workspace_objects.create(

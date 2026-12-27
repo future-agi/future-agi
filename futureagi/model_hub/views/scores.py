@@ -797,11 +797,13 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         # Tracer sources (trace / observation_span / trace_session) resolve
         # CH-native via the single boundary — the PG tracer tables are dropped.
+        # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
             source_id,
             organization=request.organization,
             workspace=getattr(request, "workspace", None),
+            project_id=data.get("project_id"),
         )
         if not source_obj:
             return self._gm.not_found(f"Source not found: {source_type}={source_id}")

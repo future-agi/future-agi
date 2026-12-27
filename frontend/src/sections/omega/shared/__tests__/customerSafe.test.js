@@ -7,10 +7,10 @@ import { isCustomerSafe } from "../customerSafe";
 import { createOmegaClient } from "../omegaClient";
 import { OMEGA_STATE } from "../omegaStates";
 
-// EE project-deployments/secrets.ts at omega-ee ee/p-e-auth 28498cc5, verbatim,
-// with the customer's reference interpolated where EE puts `${name}`.
+// EE project-deployments/secrets.ts, verbatim, with the customer's reference
+// interpolated where EE puts `${name}`.
 const secretMessages = (name) => ({
-  missing: `No active credential named ${name} is in this workspace's vault. Add it under Credentials, then deploy again.`,
+  missing: `No secret named ${name} is in this workspace. Add it under Secrets on the Deployments page, then deploy again.`,
   ambiguous: `More than one active credential is named ${name}; revoke the extra one so the reference is unambiguous.`,
   invalid: `Secret references are upper-case environment names (A-Z, 0-9, _); ${name} is not.`,
   unbound: `The credential ${name} could not be bound to this deployment.`,
@@ -19,7 +19,7 @@ const secretMessages = (name) => ({
 const VAULT_REFUSED =
   "The vault refused to materialize this deployment's secrets: Environment credential binding ids must be unique..";
 const FALLBACK =
-  "A secret this deployment references isn't available in this workspace's vault. Check it under Credentials, then deploy again.";
+  "A secret this deployment references isn't available in this workspace. Check it under Secrets on the Deployments page, then deploy again.";
 
 const eeRefusal = (code, message, status = 400) =>
   new Response(

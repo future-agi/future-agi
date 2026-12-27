@@ -312,8 +312,14 @@ SIGCHLD = 17
 # and group checks are pointed at this test's own identity), then tries what F1 needs.
 PROBE = r"""
 import ctypes, errno, json, os, platform, socket, sys
+import asyncio, tempfile
 sys.path.insert(0, sys.argv[1])
 import egress_guard
+folder = tempfile.TemporaryDirectory()
+path = folder.name + "/server.sock"
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.bind(path)
+server.listen()
 egress_guard.EVAL_UID = os.getuid()
 egress_guard.os.getgid = lambda: os.getuid()
 egress_guard.os.getgroups = lambda: [os.getuid()]
@@ -329,6 +335,20 @@ def outcome(fn):
         return errno.errorcode.get(e.errno, str(e.errno))
 results["netlink"] = outcome(lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12).close())
 results["unix"] = outcome(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close())
+def pair(family, kind):
+    for end in socket.socketpair(family, kind):
+        end.close()
+results["pair"] = outcome(lambda: pair(socket.AF_UNIX, socket.SOCK_STREAM))
+results["datagram_pair"] = outcome(lambda: pair(socket.AF_UNIX, socket.SOCK_DGRAM))
+results["packet_pair"] = outcome(lambda: pair(socket.AF_UNIX, socket.SOCK_SEQPACKET))
+def connect_a_pair():
+    ends = socket.socketpair()
+    ends[0].shutdown(socket.SHUT_RDWR)
+    ends[0].connect(path)
+results["pair_to_a_server"] = outcome(connect_a_pair)
+async def work():
+    await asyncio.sleep(0)
+results["asyncio"] = outcome(lambda: asyncio.run(work()))
 def unshare_newuser():
     rc = libc.unshare(ctypes.c_int(0x10000000))
     if rc != 0:
@@ -355,7 +375,9 @@ print(json.dumps(results))
     "the inner filter is Linux x86_64/aarch64 seccomp",
 )
 class InnerFilterKernelTests(unittest.TestCase):
-    def test_the_inner_filter_refuses_new_user_namespaces_and_netlink(self):
+    def test_the_inner_filter_refuses_new_user_namespaces_and_other_sockets(self):
+        """A run may have a connected pair of its own, which asyncio needs, and nothing
+        that reaches a socket of somebody else."""
         ran = subprocess.run(
             [sys.executable, "-I", "-c", PROBE, str(EXECUTOR)],
             capture_output=True,
@@ -370,6 +392,11 @@ class InnerFilterKernelTests(unittest.TestCase):
             {
                 "netlink": "EPERM",
                 "unix": "EPERM",
+                "pair": "allowed",
+                "datagram_pair": "EPERM",
+                "packet_pair": "EPERM",
+                "pair_to_a_server": "EISCONN",
+                "asyncio": "allowed",
                 "unshare_newuser": "EPERM",
                 "clone_newuser": "EPERM",
                 "inet": "allowed",

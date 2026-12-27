@@ -106,8 +106,11 @@ func (p *passedOnErrors) Write(event []byte) (int, error) {
 	if p.open || !failed && len(p.waiting.parts) == 0 {
 		return p.ResponseWriter.Write(event)
 	}
-	if len(p.waiting.parts) == 0 && !p.held {
-		p.timer = time.AfterFunc(longestErrorWait, p.ranOut)
+	if len(p.waiting.parts) == 0 {
+		p.flusher.Flush() // what came before the error does not wait with it
+		if !p.held {
+			p.timer = time.AfterFunc(longestErrorWait, p.ranOut)
+		}
 	}
 	if p.waiting.add(event, failed); p.waiting.size > maxHeldStreamBytes {
 		p.release(nil)

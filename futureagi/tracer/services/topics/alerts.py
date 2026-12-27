@@ -1150,8 +1150,12 @@ def _under_since(previous: dict | None, now) -> datetime | None:
 def _topic_url(project_id, lens, topic_id=None, *, days=None) -> str:
     """The topic's page, on the ``days`` an alert judged: its own last week may
     hold none of the topic by the time somebody reads the message."""
-    # Read outside the app: APP_URL is a host without a scheme.
-    base = (getattr(settings, "APP_BASE_URL", "") or "").rstrip("/")
+    # Not APP_URL: that setting is a bare host, without https://.
+    base = (
+        getattr(settings, "FRONTEND_BASE_URL", "")
+        or getattr(settings, "APP_BASE_URL", "")
+        or ""
+    ).rstrip("/")
     if not topic_id:
         return f"{base}/dashboard/topics/{project_id}?lens={lens}"
     page = f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"

@@ -761,7 +761,7 @@ class TestTracesOfSessionPagination:
             ),
             mock.patch(
                 "tracer.views.trace.update_span_column_config_based_on_annotations",
-                side_effect=lambda column_config, _labels: column_config,
+                side_effect=lambda column_config, _labels, **_kwargs: column_config,
             ),
             mock.patch(
                 "tracer.views.trace._build_annotation_map_from_scores",

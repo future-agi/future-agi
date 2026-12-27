@@ -62,19 +62,17 @@ export function savedAtMs(entry) {
   return Number.isNaN(ms) ? null : ms;
 }
 
-// Of the two dialog entries, the one the gateway enforces: the one saved
-// last when either is stamped (a stamped save beats an unstamped one), else
-// Organization over Hard limit (as pushed before saves were stamped).
+// The server marks the dialog entry it saved last beside another org-level
+// budget (agentcc/services/org_budget.py); the push reads the same mark.
+const isMarkedInForce = (entry) => isEntry(entry) && entry.in_force === true;
+
+// Of the two dialog entries, the one the gateway enforces: the marked one,
+// else Organization over Hard limit. saved_at does not decide it: entries
+// saved before the server marked them have one, and Organization is enforced.
 export function orgEntryInForce(budgets) {
   const b = isEntry(budgets) ? budgets : {};
-  let latest = null;
-  ORG_DIALOG_KEYS.forEach((key) => {
-    const ms = savedAtMs(b[key]);
-    if (ms !== null && (latest === null || ms > latest.ms)) {
-      latest = { key, ms };
-    }
-  });
-  if (latest) return latest.key;
+  const marked = ORG_DIALOG_KEYS.find((key) => isMarkedInForce(b[key]));
+  if (marked) return marked;
   if (b.org_limit !== undefined && b.org_limit !== null) return "org_limit";
   if (isEntry(b.hard_limit)) return "hard_limit";
   return null;
@@ -84,9 +82,10 @@ export function orgEntryInForce(budgets) {
 export function effectiveOrgLimit(budgets) {
   const b = isEntry(budgets) ? budgets : {};
   const key = orgEntryInForce(b);
-  const value = key ? b[key] : undefined;
-  if (isEntry(value) && isPositive(value.limit)) return value.limit;
-  if (isPositive(b.org_limit)) return b.org_limit;
+  if (key) {
+    const limit = isEntry(b[key]) ? b[key].limit : b[key];
+    return isPositive(limit) ? limit : 0;
+  }
   for (const orgKey of ["organization", "org"]) {
     if (isEntry(b[orgKey]) && isPositive(b[orgKey].limit)) {
       return b[orgKey].limit;
@@ -122,14 +121,19 @@ export function isDialogEntry(value) {
   return isEntry(value);
 }
 
-export function entryAction(entry) {
+function namedAction(entry) {
   const action =
     entry?.action ||
     entry?.action_mode ||
     entry?.actionMode ||
     entry?.on_exceed ||
     entry?.onExceed;
-  if (typeof action === "string" && action) return action.toLowerCase();
+  return typeof action === "string" && action ? action.toLowerCase() : null;
+}
+
+export function entryAction(entry) {
+  const action = namedAction(entry);
+  if (action) return action;
   if (entry?.hard === true) return "block";
   if (entry?.hard === false) return "warn";
   return null;
@@ -142,6 +146,69 @@ function topLevelAction(budgets) {
     action_mode: budgets.action_mode,
     on_exceed: budgets.on_exceed,
   };
+}
+
+// The entry whose action and throttle rate apply to a dialog-level row. While
+// no save is marked, the push lets an API "organization" entry's action win
+// over Organization's, that one over Hard limit's, and the flat one come last.
+// A marked Organization entry sent without an action (API only) takes that of
+// the budgets it replaces, so a Hard limit goes on blocking.
+function actionEntry(budgets, key, inForce) {
+  const own = budgets[key];
+  if (inForce !== key || (isMarkedInForce(own) && key === "hard_limit")) {
+    if (!isEntry(own)) return topLevelAction(budgets);
+    // The section's action counts before a mere "hard" flag.
+    const flat = topLevelAction(budgets);
+    const flagOnly = entryAction(own) && !namedAction(own);
+    return inForce === key && flagOnly && namedAction(flat) ? flat : own;
+  }
+  if (isMarkedInForce(own)) {
+    const hard = budgets.hard_limit;
+    const organization = [budgets.organization, budgets.org].find(isEntry);
+    return (
+      [
+        own,
+        namedAction(organization) && organization,
+        namedAction(hard) && hard,
+        topLevelAction(budgets),
+        isEntry(hard) && !entryAction(hard)
+          ? { ...hard, action: "block" }
+          : hard,
+        typeof hard !== "boolean" && organization,
+      ].find((entry) => isEntry(entry) && entryAction(entry)) || own
+    );
+  }
+  return [
+    [budgets.organization, budgets.org].find(isEntry),
+    budgets.org_limit,
+    budgets.hard_limit,
+    topLevelAction(budgets),
+  ].find((entry) => isEntry(entry) && entryAction(entry));
+}
+
+// Whether this entry was saved after the one in force, before the server
+// marked saves: it has never been enforced, and saving it again enforces it.
+function savedAfterUnmarked(budgets, key, inForce) {
+  if (!inForce || inForce === key || isMarkedInForce(budgets[inForce]))
+    return false;
+  const own = savedAtMs(budgets[key]);
+  const enforced = savedAtMs(budgets[inForce]);
+  return own !== null && (enforced === null || own > enforced);
+}
+
+// The period that the budgets which a save of `key` replaces hand on to it: the
+// dialog sends none, and the period in force does not change with a save.
+export function carriedPeriod(budgets, key) {
+  if (!isEntry(budgets) || !ORG_DIALOG_KEYS.includes(key)) return undefined;
+  const periodOf = (entry) => (isEntry(entry) ? entry.period : undefined);
+  return (
+    (key !== "org_limit" && periodOf(budgets.org_limit)) ||
+    budgets.org_period ||
+    budgets.orgPeriod ||
+    (key !== "hard_limit" && periodOf(budgets.hard_limit)) ||
+    periodOf([budgets.organization, budgets.org].find(isEntry)) ||
+    undefined
+  );
 }
 
 // The period a level counts spend over, as the gateway reads it.
@@ -192,15 +259,21 @@ export function budgetRows(budgets) {
         : isEntry(value);
     if (!isLevel) return;
     const entry = isEntry(value) ? value : { limit: value };
+    const applied = actionEntry(b, key, inForce);
     rows.push({
       id: key,
       level: key,
       group: "org",
       label: ORG_LEVEL_LABELS[key],
       limit: Number(entry.limit ?? 0),
-      period: orgPeriod(b, entry),
+      period:
+        (isMarkedInForce(entry) &&
+          (entry.period
+            ? key === "hard_limit" && (b.org_period || b.orgPeriod)
+            : carriedPeriod(b, key))) ||
+        orgPeriod(b, entry),
       action:
-        entryAction(isEntry(value) ? entry : topLevelAction(b)) ||
+        entryAction(applied) ||
         (typeof b.hard_limit === "boolean"
           ? b.hard_limit
             ? "block"
@@ -208,7 +281,7 @@ export function budgetRows(budgets) {
           : key === "hard_limit"
             ? "block"
             : "warn"),
-      throttleRpm: entry.throttle_rpm,
+      throttleRpm: applied?.throttle_rpm ?? b.throttle_rpm,
       // A dialog entry stores a percent; the legacy org limit stores its
       // threshold as a fraction alongside the limit.
       alertThreshold: isEntry(value)
@@ -217,10 +290,10 @@ export function budgetRows(budgets) {
       inForce: inForce === key,
       overriddenBy:
         inForce && inForce !== key ? ORG_LEVEL_LABELS[inForce] : null,
-      laterSave:
-        inForce && inForce !== key && savedAtMs(b[inForce]) !== null
-          ? true
-          : false,
+      laterSave: Boolean(
+        inForce && inForce !== key && isMarkedInForce(b[inForce]),
+      ),
+      saveAgain: savedAfterUnmarked(b, key, inForce),
       removable: true,
       entry,
     });

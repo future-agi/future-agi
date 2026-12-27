@@ -28,6 +28,8 @@ from tfc.utils.slack import escape_slack_text
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
@@ -131,6 +133,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
     if monitor.metric_type in TOPIC_METRIC_TYPES:
         raise MonitorConfigError("Topic alerts are drawn on their topic page.")
+    if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+        raise MonitorConfigError(UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE)
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (

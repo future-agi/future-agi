@@ -144,7 +144,12 @@ def _stamp(at) -> str:
     return f"{at:%Y-%m-%dT%H:%M:%SZ}"
 
 
-def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
+def test_measure_below_fires_once_a_day(
+    observe_project, monkeypatch, senders, settings
+):
+    # As settings.py leaves them: APP_URL is a bare host, FRONTEND_BASE_URL is not.
+    settings.APP_URL = "app.example.com"
+    settings.FRONTEND_BASE_URL = "https://app.example.com"
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     Store(monkeypatch, value=0.61)
@@ -159,9 +164,10 @@ def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
         "Refund status: resolution rate is 61% over the last 24 hours (alert below 85%). "
         "100 sessions."
     )
-    assert (
-        f"/dashboard/topics/{observe_project.id}/topic/want/{refunds.id}?source=live"
-        in message
+    assert message.splitlines()[-1] == (
+        f"https://app.example.com/dashboard/topics/{observe_project.id}"
+        f"/topic/want/{refunds.id}?source=live"
+        f"&start={_stamp(NOW - timedelta(days=1))}&end={_stamp(NOW)}"
     )
 
     # A day later it may fire again.
@@ -724,7 +730,7 @@ def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
     good,
 ):
     settings.APP_URL = "app.example.test"
-    settings.APP_BASE_URL = "https://app.example.test"
+    settings.FRONTEND_BASE_URL = "https://app.example.test"
     slack = []
     monkeypatch.setattr(
         monitor_utils, "post_webhook", lambda url, json, **_: slack.append(json)

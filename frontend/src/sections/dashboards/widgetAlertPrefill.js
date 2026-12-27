@@ -111,13 +111,11 @@ export function mapWidgetMetricToAlertPrefill(metric) {
   }
 
   if (rawType === "annotation_metric" || rawType === "annotationmetric") {
-    if (displayLabel) {
-      notices.push(
-        `Feedback label (${displayLabel}) is not carried over; feedback score alerts evaluate across all labels.`,
-      );
-    }
+    notices.push(
+      "Feedback score alerts are not supported yet; choose a metric below.",
+    );
     return {
-      metricType: "annotation_score",
+      metricType: "",
       metric: "",
       notices,
     };

@@ -19,6 +19,7 @@ import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
+import DeployFromTerminal from "../code/DeployFromTerminal";
 import { deploymentCreateRequest } from "../code/deploymentRequests";
 import { useCanManageDeployments } from "../code/manageRole";
 import ShowAsCode from "../code/ShowAsCode";
@@ -260,6 +261,17 @@ function Wizard({ linked = null, initialBundle = null }) {
     [bundle, settings, checks, canManage, ready],
   );
 
+  // The same version for `omega deploy`, as far as the form says it already.
+  const project = checks.ok
+    ? {
+        name: input.name,
+        env: input.env,
+        secretRefs: input.secretRefs,
+        studio: input.studio,
+        notKept: checks.keepEnv,
+      }
+    : { name: linked?.name };
+
   return (
     <Box
       sx={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: 880 }}
@@ -293,6 +305,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               tracesSent={tracesSent}
               installsPackages={newLimits.installsPackages}
               hasPython={newLimits.hasPython}
+              project={project}
             />
           </>
         )}
@@ -410,6 +423,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               : "Only owners and admins of the organization can deploy, so there is no request to show. Ask one of them to deploy this project."
           }
           testId="deploy-show-as-code"
+          lead={<DeployFromTerminal project={project} />}
         />
       )}
     </Box>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "src/utils/test-utils";
 import { useInvoiceHistory } from "src/sections/settings/BillingV2/useInvoiceHistory";
-import { goToTheBank, useBankPayment } from "../bankPayment";
+import { endBankPayment, goToTheBank, useBankPayment } from "../bankPayment";
 
 vi.mock("src/sections/settings/BillingV2/useInvoiceHistory", () => ({
   useInvoiceHistory: vi.fn(() => ({ data: undefined, dataUpdatedAt: 0 })),
@@ -11,7 +11,7 @@ const URL = "https://invoice.example/confirm";
 const HOUR = 3_600_000;
 const waits = (plans) => {
   const { result, unmount } = renderHook(() => useBankPayment(plans));
-  const isThere = Boolean(result.current);
+  const isThere = Boolean(result.current.payment);
   unmount();
   return isThere;
 };
@@ -105,5 +105,55 @@ describe("a payment that waits for the bank", () => {
     expect(waits({ plan_v2: "team" })).toBe(true);
     vi.advanceTimersByTime(2 * HOUR);
     expect(waits({ plan_v2: "team" })).toBe(false);
+  });
+
+  it("is given up in a page that stays open, too", () => {
+    act(() => goToTheBank(URL, { plan: "business", before: "team" }));
+    const { result, rerender } = renderHook(() =>
+      useBankPayment({ plan_v2: "team" }),
+    );
+    expect(result.current.payment).not.toBeNull();
+
+    vi.advanceTimersByTime(23 * HOUR + 1);
+    // The page reads its plans again, every few seconds.
+    rerender();
+
+    expect(result.current.payment).toBeNull();
+    expect(useInvoiceHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
+  it("leaves two minutes for the plan when its invoice is closed", () => {
+    act(() => goToTheBank(URL, { plan: "business", before: "team" }));
+    vi.advanceTimersByTime(5 * 60_000);
+    useInvoiceHistory.mockReturnValue({
+      data: { invoices: [{ status: "paid" }] },
+      dataUpdatedAt: Date.now(),
+    });
+    const { result } = renderHook(() => useBankPayment({ plan_v2: "team" }));
+
+    expect(result.current).toEqual({ payment: null, isPlanDue: true });
+    act(() => vi.advanceTimersByTime(119_000));
+    expect(result.current.isPlanDue).toBe(true);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(result.current.isPlanDue).toBe(false);
+    useInvoiceHistory.mockReturnValue({ data: undefined, dataUpdatedAt: 0 });
+  });
+
+  it.each([
+    ["added", false],
+    ["updated", false],
+    [undefined, false],
+    ["unchanged", true],
+    ["included", true],
+    ["cancel_scheduled", true],
+    ["already_scheduled", true],
+  ])("after a change that the server calls %s", (action, isThere) => {
+    act(() => goToTheBank(URL, { plan: "business", before: "team" }));
+
+    act(() => endBankPayment({ action }));
+
+    expect(waits({ plan_v2: "team" })).toBe(isThere);
   });
 });

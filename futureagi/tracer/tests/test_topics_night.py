@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -808,7 +809,8 @@ def test_a_map_from_before_a_removal_is_shown_for_no_longer_than_a_page(
     refunds = topic(live_project, "Refund status")
     maps.layout(live_project, "want")
     maps.group(live_project, "want", refunds, 6, prefix="r")
-    monkeypatch.setattr(map_read, "_start_rebuild", lambda work: True)
+    # No thread is free for the next, so it is asked for again and again.
+    monkeypatch.setattr(map_read, "_start_rebuild", lambda work: False)
 
     def seen():
         found = maps.model_for(live_project)
@@ -832,6 +834,54 @@ def test_a_map_from_before_a_removal_is_shown_for_no_longer_than_a_page(
     assert seen() == (6, True)
     clock(2)
     assert seen() == (5, False)
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["it is kept", "it fails"])
+def test_one_read_builds_the_map_after_a_removal_while_the_others_wait(
+    live_project, no_map_lobes, monkeypatch, clock, fails
+):
+    """Each built the whole map, all at once. When the build they wait for
+    fails, one of them builds the next and the last waits for that."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    maps.model_for(live_project)
+    clock(60)
+    assert store.tombstone_units(str(live_project.pk), ["r-000"]) == 1
+    clock(freshness.MAX_AGE_S + 1)
+    waits, builds, both_wait = [], [], threading.Event()
+    build, wait = map_read._build, analytics._await_release
+
+    def building(*args, **kwargs):
+        builds.append(threading.get_ident())
+        both_wait.wait(10)
+        if fails and len(builds) == 1:
+            raise RuntimeError("no such map")
+        return build(*args, **kwargs)
+
+    def waiting(lock, deadline):
+        waits.append(threading.get_ident())
+        if len(set(waits)) == 2:
+            both_wait.set()
+        wait(lock, deadline)
+
+    monkeypatch.setattr(map_read, "_build", building)
+    monkeypatch.setattr(analytics, "_await_release", waiting)
+
+    def read(_):
+        try:
+            found = maps.model_for(live_project)
+        except RuntimeError:
+            return None
+        finally:
+            connection.close()
+        sizes = {one["id"]: one["size"] for one in found["clusters"]}
+        return sizes[str(refunds.pk)], found["meta"]["refreshing"]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        seen = list(pool.map(read, range(3)))
+    assert seen.count((5, False)) == (2 if fails else 3)
+    assert len(builds) == (2 if fails else 1)
 
 
 def test_no_copy_from_before_a_removal_is_kept_on(world, clock):

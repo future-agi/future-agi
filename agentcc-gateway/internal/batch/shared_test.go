@@ -585,8 +585,8 @@ func TestSharedOwnersAnswerWhileItsBatchRunsNeverShowsAnOutcomeItCouldNotStore(t
 	}
 }
 
-// A processor that stops ends the batches it runs as failed with
-// owner_lost, and every replica reads them so at once.
+// A gateway that ends ends the batches it runs as failed with owner_lost,
+// and every replica reads them so at once.
 func TestSharedStoppedOwnerEndsItsBatchAsOwnerLost(t *testing.T) {
 	store, clock := newMemStore(), newOwnerTicks()
 	gate, idle := newItemGate(), newItemGate()
@@ -595,7 +595,7 @@ func TestSharedStoppedOwnerEndsItsBatchAsOwnerLost(t *testing.T) {
 	b := submitShared(t, owner, 2)
 	gate.awaitArrival(t, "the first item")
 
-	owner.Stop()
+	stopNow(t, owner)
 	if e := store.await(t, "the stopping owner's final write", isSave("a", true)); e.err != nil || e.status != "failed" || !e.kept {
 		t.Fatalf("the stopping owner's final write: %+v", e)
 	}
