@@ -3629,22 +3629,30 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         : [],
     [selectedTab, columns],
   );
+  const locationSearch = globalThis.location?.search || "";
   const bulkExportConfig = useMemo(() => {
     if (!observeId || projectSource === PROJECT_SOURCE.SIMULATOR) {
       return undefined;
     }
     const isSpans = selectedTab === "spans";
+    const topicParam =
+      isSpans || isUserMode
+        ? ""
+        : readTopicFilter(locationSearch)?.param || "";
     return {
       projectId: observeId,
       rowType: isSpans ? "spans" : "traces",
       filters: isSpans ? spanViewSeed.filters : traceViewSeed.filters,
       attributeKeys: bulkExportAttributeKeys,
       bookmarkedOnly: !isSpans && Boolean(bookmarkedOnly),
+      ...(topicParam ? { topic: topicParam } : {}),
     };
   }, [
     observeId,
     projectSource,
     selectedTab,
+    isUserMode,
+    locationSearch,
     spanViewSeed.filters,
     traceViewSeed.filters,
     bulkExportAttributeKeys,

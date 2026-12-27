@@ -120,6 +120,9 @@ var (
 		"/v1/search": {
 			{name: "query", object: readTexts, str: readTexts},
 		},
+		"/a2a": {
+			{name: "parts", object: always(595)},
+		},
 		// They go to the provider as they came, and are decoded only to be read.
 		assistantsAPI: {
 			{name: "messages", object: [3]int64{650, 650, 1320}},
@@ -148,6 +151,9 @@ func EntryLists(path string) string {
 			}
 		}
 		return ""
+	}
+	if path == "/a2a" || path == "/v1/a2a" {
+		return "/a2a"
 	}
 	if _, ok := entryLists[path]; ok && strings.HasPrefix(path, "/v1/") {
 		return path

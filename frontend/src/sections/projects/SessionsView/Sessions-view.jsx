@@ -30,6 +30,7 @@ import { enqueueSnackbar } from "notistack";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
+import { useAuthContext } from "src/auth/hooks";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
@@ -61,6 +62,7 @@ import { viewSeed } from "../observeScope";
 import { carryUserDetailDateWindow } from "../UsersView/CrossProjectUserDetailPage/userDetailDateWindow";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import { gateObserveWriteActions } from "../LLMTracing/bulkActionPermissions";
+import { savedViewStorageKeys } from "../LLMTracing/savedViewStorage";
 
 // Lazy-load graph
 const CompareGraphPair = lazy(
@@ -215,6 +217,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   );
   const isUserMode = mode === "user";
   const { currentWorkspaceId } = useWorkspace();
+  const { user } = useAuthContext();
   const { observeId: routeObserveId } = useParams();
   const observeId = isUserMode ? null : routeObserveId;
   const navigate = useNavigate();
@@ -455,10 +458,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       activeViewConfig.extra_filters,
     );
     const baselineDisplay = activeViewConfig.display || {};
-    const baselineDateOption = baselineDisplay.dateFilter?.dateOption ?? null;
 
     if (!filtersContentEqual(extraFilters, baselineExtraFilters)) return true;
-    if ((dateFilter?.dateOption ?? null) !== baselineDateOption) return true;
+    if (!dateFilterEqual(dateFilter, baselineDisplay.dateFilter)) return true;
     if (
       baselineDisplay.cellHeight !== undefined &&
       baselineDisplay.cellHeight !== cellHeight
@@ -591,9 +593,15 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     return key?.startsWith("view-") ? key.slice(5) : null;
   }, [activeViewConfig, isUserMode]);
 
-  const displayStorageKey = isUserMode
-    ? `user-sessions-display-${userIdForUserMode}`
-    : `observe-sessions-display-${observeId}`;
+  const sessionKeys = savedViewStorageKeys(
+    user?.id,
+    currentWorkspaceId,
+    observeId,
+    isUserMode ? userIdForUserMode : null,
+    "sessions",
+  );
+  const displayStorageKey = sessionKeys.display;
+  const filtersStorageKey = isUserMode ? null : sessionKeys.filters;
 
   const hydratedKeyRef = useRef(null);
   // Skips the save effect's first fire after a hydrate. Without this the
@@ -602,6 +610,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   const skipNextSaveRef = useRef(false);
 
   const writeDisplayToStorage = useCallback(() => {
+    if (!displayStorageKey) return;
     const customColumns = (sessionColumns || []).filter(
       (c) => c.groupBy === "Custom Columns",
     );
@@ -621,7 +630,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [displayStorageKey, cellHeight, showCompare, updateObj, sessionColumns]);
 
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current === displayStorageKey) return;
     hydratedKeyRef.current = displayStorageKey;
     try {
@@ -653,7 +662,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   }, [displayStorageKey]);
 
   useEffect(() => {
-    if (activeViewTabId) return;
+    if (!displayStorageKey || activeViewTabId) return;
     if (hydratedKeyRef.current !== displayStorageKey) return;
     if (skipNextSaveRef.current) {
       skipNextSaveRef.current = false;
@@ -773,7 +782,9 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       // displayStorageKey and won't re-fire on a same-project saved-view →
       // default transition.
       try {
-        const raw = localStorage.getItem(displayStorageKey);
+        const raw = displayStorageKey
+          ? localStorage.getItem(displayStorageKey)
+          : null;
         if (raw) {
           skipNextSaveRef.current = true;
           const saved = JSON.parse(raw);
@@ -907,9 +918,6 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
   // Save keeps the filters for this project: in the saved view when one is
   // open, else in this browser, and they come back on the next visit.
   // After the saved-view effect above, which clears them on the default tab.
-  const filtersStorageKey = isUserMode
-    ? null
-    : `observe-sessions-filters-${observeId}`;
   const restoredFiltersKeyRef = useRef(null);
   useEffect(() => {
     if (!filtersStorageKey || activeViewTabId) return;
@@ -942,6 +950,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (activeViewTabId) {
       handleSaveView();
     } else {
+      if (!filtersStorageKey) return;
       try {
         localStorage.setItem(
           filtersStorageKey,
