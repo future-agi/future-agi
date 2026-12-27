@@ -176,8 +176,9 @@ test(
           const observed = key.startsWith('copilot');
           if (c.cost === null) await expect(facts).not.toContainText('$', { timeout: UI_READY });
           else {
-            await expect(facts.getByText(observed ? `${c.display} observed` : c.display, { exact: true }))
-              .toBeVisible({ timeout: UI_READY });
+            // The line keeps two digits that count: $0.05 may stand as $0.050.
+            const line = new RegExp(`^${c.display.replace(/[$.]/g, '\\$&')}0?${observed ? ' observed' : ''}$`);
+            await expect(facts.getByText(line)).toBeVisible({ timeout: UI_READY });
           }
           // A session of one trace spells its facts out beside the words.
           const about = drawer.getByRole('region', { name: 'About this session', exact: true });

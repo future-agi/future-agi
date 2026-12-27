@@ -46,6 +46,7 @@ test('OBS-E2E-080: a session has an address that opens it at one of its turns, f
   // One SPAN_VISIBLE poll (15 s) + eight UI_READY steps (8 x 60 s) + 60 s seeding and I/O headroom.
   test.setTimeout(555_000);
   page.setDefaultTimeout(UI_READY);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   const req = await request.newContext({ baseURL: E2E.apiUrl });
   try {
     const prefix = `e2e-obs80-${testInfo.workerIndex}-${Date.now().toString(36)}`;
