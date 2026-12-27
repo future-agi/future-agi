@@ -723,9 +723,7 @@ def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
                 continue
             existing = elements.get(key)
             elements[key] = (
-                spans
-                if existing is None
-                else tuple(dict.fromkeys((*existing, *spans)))
+                spans if existing is None else tuple(dict.fromkeys((*existing, *spans)))
             )
         for session_id, traces in part.session_traces.items():
             existing_traces = session_traces.get(session_id)
