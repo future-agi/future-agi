@@ -2,9 +2,7 @@
   "$comment": "What a vendor's own page states and the LiteLLM price list lacks or has wrong. merge_pricing.py lays these fields over the refreshed catalogue; null takes a field away, so that the gateway does not refuse on it (a bare name is also read for a call through a reseller, which may take more than the vendor does). Every entry names its page in source. Take an entry out when LiteLLM has it right.",
   "entries": {
     "azure_ai/Cohere-rerank-v5-fast": {
-      "successor_model": "azure_ai/cohere-rerank-v4.0-fast",
       "deprecation_date": "2027-08-10",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "input_cost_per_token": 2e-08,
       "litellm_provider": "azure_ai",
       "max_input_tokens": 32768,
@@ -14,9 +12,7 @@
       "source": "https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Foundry%20Models'%20and%20armRegionName%20eq%20'eastus'%20and%20priceType%20eq%20'Consumption'"
     },
     "azure_ai/Cohere-rerank-v5-pro": {
-      "successor_model": "azure_ai/cohere-rerank-v4.0-pro",
       "deprecation_date": "2027-08-10",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "input_cost_per_token": 5e-08,
       "litellm_provider": "azure_ai",
       "max_input_tokens": 32768,
@@ -26,25 +22,17 @@
       "source": "https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Foundry%20Models'%20and%20armRegionName%20eq%20'eastus'%20and%20priceType%20eq%20'Consumption'"
     },
     "azure_ai/DeepSeek-V4-Pro": {
-      "successor_model": "azure_ai/deepseek-v4.1-flash-1017",
       "deprecation_date": "2028-02-22",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "input_cost_per_token": 1.74e-06,
       "litellm_provider": "azure_ai",
       "max_input_tokens": 1000000,
       "max_output_tokens": 384000,
       "mode": "chat",
       "output_cost_per_token": 3.48e-06,
-      "reasoning_effort_levels": [
-        "none",
-        "high",
-        "max"
-      ],
       "source": "https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Foundry%20Models'%20and%20armRegionName%20eq%20'eastus'%20and%20priceType%20eq%20'Consumption'",
       "supports_function_calling": true,
       "supports_pdf_input": false,
       "supports_reasoning": true,
-      "supports_tool_choice": true,
       "cache_read_input_token_cost": 1.45e-07,
       "supports_prompt_caching": true
     },
@@ -60,29 +48,20 @@
       "supports_pdf_input": false,
       "supports_prompt_caching": true,
       "supports_reasoning": true,
-      "supports_tool_choice": true,
-      "successor_model": "azure_ai/deepseek-v4.1-flash-1017",
       "deprecation_date": "2027-03-06",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "source": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/deepseek-v4-1-flash-is-coming-to-microsoft-foundry/4556431"
     },
     "azure_ai/FLUX.2-pro": {
       "deprecation_date": "2027-01-20",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "litellm_provider": "azure_ai",
       "max_input_tokens": 32000,
       "mode": "image_generation",
       "output_cost_per_image": 0.04,
-      "source": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure",
-      "supported_endpoints": [
-        "/v1/images/generations"
-      ]
+      "source": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
     },
     "azure_ai/Kimi-K2.7-Code": {
       "cache_read_input_token_cost": 1.9e-07,
-      "successor_model": "azure_ai/kimi-k3.1-pro",
       "deprecation_date": "2027-04-16",
-      "deprecation_source": "https://learn.microsoft.com/en-us/azure/foundry/concepts/model-lifecycle-retirement",
       "input_cost_per_token": 9.5e-07,
       "litellm_provider": "azure_ai",
       "max_input_tokens": 262144,
@@ -90,23 +69,14 @@
       "mode": "chat",
       "output_cost_per_token": 4e-06,
       "source": "https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Foundry%20Models'%20and%20armRegionName%20eq%20'eastus'%20and%20priceType%20eq%20'Consumption'",
-      "supported_modalities": [
-        "text",
-        "image"
-      ],
-      "supported_output_modalities": [
-        "text"
-      ],
       "supports_function_calling": true,
       "supports_pdf_input": false,
       "supports_prompt_caching": true,
       "supports_reasoning": true,
-      "supports_tool_choice": true,
       "supports_vision": true
     },
     "azure_ai/Kimi-K3.1-Pro": {
       "cache_read_input_token_cost": 2.3e-07,
-      "successor_model": "azure_ai/FW-Kimi-K3",
       "deprecation_date": "2027-11-04",
       "input_cost_per_token": 2.3e-06,
       "litellm_provider": "azure_ai",
@@ -115,17 +85,9 @@
       "mode": "chat",
       "output_cost_per_token": 1.15e-05,
       "source": "https://prices.azure.com/api/retail/prices?$filter=serviceName%20eq%20'Foundry%20Models'%20and%20armRegionName%20eq%20'eastus'%20and%20priceType%20eq%20'Consumption'",
-      "supported_modalities": [
-        "text",
-        "image"
-      ],
-      "supported_output_modalities": [
-        "text"
-      ],
       "supports_function_calling": true,
       "supports_prompt_caching": true,
       "supports_reasoning": true,
-      "supports_tool_choice": true,
       "supports_vision": true
     },
     "baseten/deepseek-ai/DeepSeek-V4.1-Flash-Fast": {

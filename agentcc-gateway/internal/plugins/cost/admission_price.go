@@ -136,7 +136,8 @@ func (p *Plugin) listedForChat(rc *models.RequestContext, a *models.Attempt) boo
 		return false
 	}
 	for _, model := range catalogueNames(rc, a) {
-		if info, ok := db.Get(model); ok {
+		// Some models are listed only under their provider's name.
+		if info, ok := db.Get(db.PriceKey(model, a.Provider, p.priceTableName(rc, a.Provider))); ok {
 			return info.Mode == modeldb.ModeChat || info.Mode == modeldb.ModeRealtime
 		}
 	}

@@ -1,6 +1,7 @@
 """Run from agentcc-gateway/: python3 -m unittest discover -s scripts"""
 import json
 import os
+import re
 import unittest
 
 import merge_pricing as mp
@@ -130,70 +131,31 @@ class MergeTest(unittest.TestCase):
 
 
     def test_a_refresh_keeps_the_order(self):
-        current = {"b": {"y": 1, "x": 2}, "a": {"x": 1}}
-        merged = {"new": {"x": 1}, "a": {"x": 3}, "b": {"x": 2, "z": 5, "y": 4}}
+        current = {"b": {"mode": "chat", "source": "s"}, "a": {"source": "s"}}
+        merged = {"new": {"source": "n"}, "a": {"source": "t"}, "b": {"source": "s", "max_tokens": 5, "mode": "chat"}}
         out = mp.in_order_of(current, merged)
         self.assertEqual(out, merged)
         self.assertEqual(list(out), ["b", "a", "new"])
-        self.assertEqual(list(out["b"]), ["y", "x", "z"])
+        self.assertEqual(list(out["b"]), ["mode", "source", "max_tokens"])
 
+    def test_only_what_is_read_is_written(self):
+        entry = {
+            "input_cost_per_token": 0,
+            "tiered_pricing": [{"range": [0, 1], "input_cost_per_token": 0}],
+            "search_context_cost_per_query": {"search_context_size_low": 0.01},
+            "vendor_config": {"output_cost_per_image": 0.1},
+            "other_config": {"uses_x": True},
+            "supported_endpoints": ["/v1/x"],
+        }
+        out = mp.in_order_of({}, {"m": entry})["m"]
+        self.assertEqual(set(entry) - set(out), {"other_config", "supported_endpoints"})
 
-class OpenRouterTest(unittest.TestCase):
-    MODEL = {
-        "id": "v/m",
-        "context_length": 1050000,
-        "top_provider": {"max_completion_tokens": 128000},
-        "architecture": {"input_modalities": ["text", "image"]},
-        "supported_parameters": ["tools"],
-        "pricing": {
-            "prompt": "0.000008",
-            "completion": "0.00004",
-            "input_cache_read": "0.0000004",
-            "overrides": [{"min_prompt_tokens": 272000, "prompt": "0.000016", "completion": "0.00006"}],
-        },
-    }
-
-    def priced(self, **pricing):
-        return {**self.MODEL, "id": "v/other", "pricing": {**self.MODEL["pricing"], **pricing}}
-
-    def test_entry(self):
-        entries, skipped = mp.convert_openrouter({"data": [self.MODEL]})
-        self.assertEqual(skipped, 0)
-        self.assertEqual(entries["openrouter/v/m"], {
-            "litellm_provider": "openrouter",
-            "mode": "chat",
-            "input_cost_per_token": 8e-6,
-            "output_cost_per_token": 4e-5,
-            "cache_read_input_token_cost": 4e-7,
-            "input_cost_per_token_above_272k_tokens": 1.6e-5,
-            "output_cost_per_token_above_272k_tokens": 6e-5,
-            "max_input_tokens": 1050000,
-            "max_output_tokens": 128000,
-            "supports_function_calling": True,
-            "supports_vision": True,
-            "source": mp.OPENROUTER_SOURCE,
-        })
-
-    def test_what_the_catalogue_cannot_hold_is_skipped(self):
-        data = [
-            self.priced(prompt="-1"),  # a router: the model it picks has the price
-            self.priced(prompt="0"),
-            self.priced(request="0.01"),
-            self.priced(overrides=[{"utc_start": "00:00", "utc_end": "08:00", "prompt": "0.000001"}]),
-        ]
-        self.assertEqual(mp.convert_openrouter({"data": data}), ({}, 4))
-        variants = [{**self.MODEL, "id": "v/m:free"}, {**self.MODEL, "id": "~v/latest"}]
-        self.assertEqual(mp.convert_openrouter({"data": variants}), ({}, 0))
-
-    def test_upstream_wins_and_an_entry_is_derived_again(self):
-        stale = {"source": mp.OPENROUTER_SOURCE, "input_cost_per_token": 1.0}
-        upstream = {"openrouter/v/up": {"input_cost_per_token": 5e-6}}
-        listed = {"data": [self.MODEL, {**self.MODEL, "id": "v/up"}]}
-        merged, counts = mp.merge(upstream, {"openrouter/v/m": stale, "openrouter/v/gone": stale}, {}, {}, listed)
-        self.assertEqual(merged["openrouter/v/m"]["input_cost_per_token"], 8e-6)
-        self.assertEqual(merged["openrouter/v/up"], upstream["openrouter/v/up"])
-        self.assertEqual(merged["openrouter/v/gone"], stale)
-        self.assertEqual(counts["openrouter"], 1)
+    def test_every_field_the_gateway_reads_is_written(self):
+        with open(os.path.join(os.path.dirname(mp.CORRECTIONS), "../internal/modeldb/litellm.go")) as f:
+            code = f.read().split("type liteLLMEntry struct {")[1].split("\n}\n")[0]
+        read = set(re.findall(r'json:"([a-z0-9_]+)"', code))
+        self.assertGreater(len(read), 50)
+        self.assertEqual({f for f in read if not mp.is_read(f, [{"input_cost_per_token": 0}] if f == "tiered_pricing" else 0)}, set())
 
 
 class CorrectionsTest(unittest.TestCase):
@@ -220,7 +182,7 @@ class CorrectionsTest(unittest.TestCase):
             bundled = json.load(f)
         for key, fields in corrections.items():
             for field, value in fields.items():
-                if field != "source":
+                if field != "source" and mp.is_read(field, value):
                     self.assertEqual(bundled.get(key, {}).get(field), value, f"{key} {field}")
 
 

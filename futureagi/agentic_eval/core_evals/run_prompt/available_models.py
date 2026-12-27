@@ -5250,7 +5250,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-07",
         "context_window": 1050000,
-        "pricing": {"input_per_1M_tokens": 5.5, "output_per_1M_tokens": 33.0},
+        "pricing": {"input_per_1M_tokens": 5.0, "output_per_1M_tokens": 30.0},
         "notes": "OpenAI GPT-5.6 Sol via OpenRouter.",
     },
     {
@@ -5741,7 +5741,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-10",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.04, "output_per_1M_tokens": 0.3},
+        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 1.2},
         "notes": "DeepSeek V4.1 Flash (1017) via OpenRouter.",
     },
     {
@@ -5753,7 +5753,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-09",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.05, "output_per_1M_tokens": 0.24},
+        "pricing": {"input_per_1M_tokens": 0.12, "output_per_1M_tokens": 0.48},
         "notes": "DeepSeek V4.1 Flash via OpenRouter.",
     },
     {
@@ -6170,7 +6170,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-12",
         "context_window": 1000000,
-        "pricing": {"input_per_1M_tokens": 0.02, "output_per_1M_tokens": 0.15},
+        "pricing": {"input_per_1M_tokens": 0.06, "output_per_1M_tokens": 0.36},
         "notes": "Alibaba Qwen 4 35B A3B via OpenRouter.",
     },
     {
@@ -6289,7 +6289,7 @@ OSS_AVAILABLE_MODELS = [
         "use_case": ["prompt engineering", "evaluations", "chatbots"],
         "cutoff": "2026-10",
         "context_window": 1048576,
-        "pricing": {"input_per_1M_tokens": 0.3, "output_per_1M_tokens": 8.0},
+        "pricing": {"input_per_1M_tokens": 0.253, "output_per_1M_tokens": 8.1},
         "notes": "Moonshot AI Kimi K3.1 Pro via OpenRouter.",
     },
     {
