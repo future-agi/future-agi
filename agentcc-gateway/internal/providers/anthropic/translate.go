@@ -263,7 +263,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
-				InputSchema:    t.Function.Parameters,
+				InputSchema:    models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
 				CacheControl:   mark,
