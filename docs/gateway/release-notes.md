@@ -894,6 +894,27 @@ Proof: `TestAPolicyReadsTheModelOnEveryRoute`,
 rule on the model, while an application calls the gateway in Google's format. **What to do:**
 take the model out of the rule if calls that it denies may go on there.
 
+### A rule that denies a model holds also when a request falls back to that model
+
+- An organization's own check, or a rule in the gateway's config file, that blocks a model by
+  its name was asked about the first model only. When that one failed and the request went on
+  to a fallback model that the rule denies, the fallback answered. It is not called now, and
+  the request ends with the refusal of the rule, as with a policy of the key. So on
+  `/v1/chat/completions` and `/v1/messages`, streamed or not, and between the targets of a
+  model on `/v1/responses`.
+- A list of allowed models that does not have the fallback lets the request go on, as before:
+  only a rule that names the fallback refuses it. A rule that warns or logs is not asked
+  again. Neither is a check that does not read the model.
+- Another provider of the same model is no fallback model, as before.
+
+Proof: `TestARuleHoldsForTheModelOfAFallback`,
+`TestARuleIsNotAskedAboutTheSameModelAtAnotherProvider`,
+`TestACheckThatDoesNotReadTheModelRunsOnce`.
+
+**Who notices:** organizations that deny a model by its name and also have it among the
+fallbacks of another one. **What to do:** take the model out of the fallbacks, so that the
+request goes on to the next one, or out of the rule.
+
 ### Daily caps cannot be turned on by API either
 
 - `budgets.admission_caps_enabled: true` is refused with HTTP `400` by every call that

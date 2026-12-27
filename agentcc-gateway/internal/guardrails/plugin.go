@@ -197,6 +197,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
+		noteRulesRead(ctx, rc)
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
 			InspectionRequest:  rc.SelectedGuardrailRequest,
@@ -859,6 +860,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	if len(checks) == 0 {
 		return pipeline.ResultContinue()
 	}
+	if stage == StagePre {
+		noteRulesRead(ctx, rc)
+	}
 	for i := range checks {
 		checks[i].action = orgCheckAction(checks[i].check, checks[i].g)
 		if stage == StagePost && checks[i].action == ActionBlock && noAnswerToWithhold(rc) {
@@ -970,29 +974,7 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	}
 
 	if blockIdx >= 0 {
-		blocker := checks[blockIdx].name
-		result.Blocked = true
-		if stage == StagePost {
-			result = postDenialDiagnostics(result)
-		}
-		message := p.buildBlockMessage(result)
-		storeGuardrailResults(rc, result)
-		if len(result.Warnings) > 0 {
-			rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
-		}
-		rc.Flags.GuardrailTriggered = true
-		rc.Flags.GuardrailRefused = true
-		rc.Metadata["guardrail_name"] = blocker
-		rc.Metadata["guardrail_action"] = "blocked"
-		blockErr := models.ErrGuardrailBlocked("content_blocked", message)
-		if outcomes[blockIdx].Err != nil {
-			blockErr = failureReply(outcomes[blockIdx].Err, message)
-		}
-		if stage == StagePost {
-			// Withhold the answer, as a static post-stage block does.
-			withholdAnswer(rc, blockErr)
-		}
-		return pipeline.ResultError(blockErr)
+		return pipeline.ResultError(p.refusedByOrg(rc, stage, checks[blockIdx], outcomes[blockIdx], result))
 	}
 
 	noteAllUnlisted(rc, models.GuardrailResult{PolicyName: "Organization guardrails", PolicyScope: "org"}, checks, outcomes)
@@ -1003,6 +985,33 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 	}
 
 	return pipeline.ResultContinue()
+}
+
+// refusedByOrg is the refusal of the organization's check c, whose outcome result has.
+func (p *GuardrailPlugin) refusedByOrg(rc *models.RequestContext, stage Stage, c orgCheck, outcome *CheckResult, result *PipelineResult) *models.APIError {
+	blocker := c.name
+	result.Blocked = true
+	if stage == StagePost {
+		result = postDenialDiagnostics(result)
+	}
+	message := p.buildBlockMessage(result)
+	storeGuardrailResults(rc, result)
+	if len(result.Warnings) > 0 {
+		rc.Metadata["guardrail_warnings"] = strings.Join(result.Warnings, "; ")
+	}
+	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
+	rc.Metadata["guardrail_name"] = blocker
+	rc.Metadata["guardrail_action"] = "blocked"
+	blockErr := models.ErrGuardrailBlocked("content_blocked", message)
+	if outcome.Err != nil {
+		blockErr = failureReply(outcome.Err, message)
+	}
+	if stage == StagePost {
+		// Withhold the answer, as a static post-stage block does.
+		withholdAnswer(rc, blockErr)
+	}
+	return blockErr
 }
 
 // sentFields is CheckInput.SentFields for rc: none unless the client's own body
