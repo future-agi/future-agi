@@ -144387,18 +144387,36 @@
                 "description": "List project ids for a given project.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "name",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string"
+                    },
+                    {
+                        "name": "project_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_by",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_direction",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -144418,6 +144436,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -191848,6 +191867,18 @@
                     "title": "Budget",
                     "type": "string"
                 },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "server": {
                     "title": "Server",
                     "type": "string"
@@ -192678,6 +192709,18 @@
                 "budget": {
                     "title": "Budget",
                     "type": "string"
+                },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "server": {
                     "title": "Server",
@@ -386162,6 +386205,10 @@
                     "items": {
                         "$ref": "#/definitions/ProjectIdListItem"
                     }
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
                 }
             }
         },
