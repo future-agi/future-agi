@@ -293,7 +293,7 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 			br.Tools = append(br.Tools, bedrockTool{
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
-				InputSchema: t.Function.Parameters,
+				InputSchema: models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				Strict:      t.Function.Strict,
 			})
 			br.Tools[len(br.Tools)-1].CacheControl = models.BedrockToolMark(req, t)

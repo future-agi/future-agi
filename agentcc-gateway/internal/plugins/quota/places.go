@@ -124,20 +124,11 @@ func (p *Plugin) TakePlaces(ctx context.Context, longestCall time.Duration) {
 
 // ask adds the taking of a place to the read of a request, nil when rc takes none.
 func (p *places) ask(ctx context.Context, pipe redis.Pipeliner, rc *models.RequestContext, orgID, usageKey string, pauseKeys ...string) *redis.Cmd {
-	if p == nil || rc.RequestID == "" || neverCounts(rc) || time.Now().UnixNano() < p.restUntil.Load() {
+	if p == nil || rc.RequestID == "" || models.PlatformKey(rc) || time.Now().UnixNano() < p.restUntil.Load() {
 		return nil
 	}
 	keys := append([]string{pauseAtKey(orgID), placesKey(orgID), usageKey}, pauseKeys...)
 	return pipe.EvalSha(ctx, takePlaceScript.Hash(), keys, rc.RequestID, placeLife.Milliseconds())
-}
-
-// neverCounts reports whether rc comes with one of the platform's own keys: of its
-// services, of a run that it pays for, or the one with which it runs an
-// organization's prompts and evaluations on that organization's provider keys. The
-// platform counts such work itself, not as gateway requests.
-func neverCounts(rc *models.RequestContext) bool {
-	return rc.Metadata["key_type"] == "internal" || models.PlatformFunded(rc) ||
-		rc.Metadata["key_auth_platform_byok"] == "true"
 }
 
 // taken reads the answer to ask. The pauses were read with it and there is none, so

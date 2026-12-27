@@ -217,9 +217,11 @@ import {
 } from "./inputOutputSearch";
 import {
   combineGraphFilters,
+  isFilterableAgentNode,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
+  toggleAgentNodeTypeFilter,
 } from "./GraphSection/graphFilterUtils";
 import { buildAddEvalsDraft } from "./buildAddEvalsDraft";
 import { getObservePaneTabLabel } from "./observePaneTabLabels";
@@ -1877,30 +1879,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   const handleAgentNodeClick = useCallback(
     (nodeData) => {
-      if (!nodeData?.type) return;
-      const isSame = extraFilters.some(
-        (f) =>
-          f.column_id === "node_type" &&
-          (Array.isArray(f.filter_config?.filter_value)
-            ? f.filter_config.filter_value.includes(nodeData.type)
-            : f.filter_config?.filter_value === nodeData.type),
-      );
-      const others = extraFilters.filter((f) => f.column_id !== "node_type");
-      setExtraFilters(
-        isSame
-          ? others
-          : [
-              ...others,
-              {
-                column_id: "node_type",
-                filter_config: {
-                  filter_type: "text",
-                  filter_op: "in",
-                  filter_value: [nodeData.type],
-                },
-              },
-            ],
-      );
+      if (!isFilterableAgentNode(nodeData)) return;
+      setExtraFilters(toggleAgentNodeTypeFilter(extraFilters, nodeData));
     },
     [extraFilters, setExtraFilters],
   );

@@ -495,7 +495,12 @@ func TestBodyLineRefusalsStay(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(rr, req)
 		return fmt.Sprintln(rr.Code, requestID.ReplaceAllString(rr.Body.String(), ""))
 	}
-	longKey := `{"` + strings.Repeat("k", 5000) + `":"v"}`
+	names := make(map[string]string, MaxCallerMetadataKeys+1)
+	for i := range MaxCallerMetadataKeys + 1 {
+		names[fmt.Sprintf("k%d", i)] = "v"
+	}
+	raw, _ := json.Marshal(names)
+	tooMany := string(raw)
 	for path := range lineRoutes {
 		for _, contentType := range []string{"application/json", "text/plain", ""} {
 			want, got := send(off, path, contentType, "", &brokenBody{}), send(on, path, contentType, "", &brokenBody{})
@@ -503,7 +508,7 @@ func TestBodyLineRefusalsStay(t *testing.T) {
 				t.Errorf("%s, content type %q, unread body = %s, want %s", path, contentType, got, want)
 			}
 		}
-		want, got := send(off, path, "application/json", longKey, strings.NewReader(lineText)), send(on, path, "application/json", longKey, strings.NewReader(lineText))
+		want, got := send(off, path, "application/json", tooMany, strings.NewReader(lineText)), send(on, path, "application/json", tooMany, strings.NewReader(lineText))
 		if got != want || !strings.HasPrefix(want, "400") || !strings.Contains(want, "metadata") {
 			t.Errorf("%s, bad metadata header = %s, want %s", path, got, want)
 		}

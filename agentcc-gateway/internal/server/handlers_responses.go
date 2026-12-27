@@ -330,7 +330,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refuse background:true upfront when the routed provider does not support
-	// asynchronous background Responses execution (OpenRouter, Groq), rather
+	// asynchronous background Responses execution (OpenRouter), rather
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
 	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
@@ -350,19 +350,48 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 }
 
 // responsesBackgroundUnsupported reports whether a provider is known to answer
-// a background request synchronously: OpenRouter and Groq echo background
-// false after they have run, and charged for, the whole request.
+// a background request synchronously and is not asked for one: OpenRouter echoes
+// background false after it has run, and charged for, the whole request.
 func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
 	if strings.EqualFold(providerID, "openrouter") {
 		return true
 	}
 	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
 		host := strings.ToLower(hoster.BaseURLHost())
-		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") || host == "api.groq.com" {
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
 			return true
 		}
 	}
 	return false
+}
+
+// backgroundFallbackHeader says that a background request was answered at once: the
+// whole answer is in this response, and there is nothing to wait for.
+const backgroundFallbackHeader = "X-AgentCC-Background-Fallback"
+
+// runsBackgroundAtOnce reports whether p is Groq, which has no work in the background
+// and answers such a request like any other. A client that polls finds the answer
+// completed. A stream has to say so before its first event.
+func runsBackgroundAtOnce(p any) bool {
+	hoster, ok := p.(interface{ BaseURLHost() string })
+	return ok && strings.EqualFold(hoster.BaseURLHost(), "api.groq.com")
+}
+
+// ranAtOnce reports whether body, the answer to a background request, is the whole
+// answer: it says background false, or says nothing of it and is neither queued nor in
+// progress.
+func ranAtOnce(body []byte) bool {
+	var answer struct {
+		Background *bool  `json:"background"`
+		Status     string `json:"status"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	if answer.Background != nil {
+		return !*answer.Background
+	}
+	return answer.Status != "" && answer.Status != "queued" && answer.Status != "in_progress"
 }
 
 // lacksResponses reports whether p has shown that it has no Responses API for model
@@ -686,14 +715,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// completed and will be billed: deliver the completed response with a
 		// fallback header instead of withholding it behind a 400.
 		if background {
-			var bgCheck struct {
-				Background *bool `json:"background"`
-			}
-			var err error
-			answerInTurn(ctx, respBody, func() { err = json.Unmarshal(respBody, &bgCheck) })
-			if err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				backgroundFallback = true
-			}
+			answerInTurn(ctx, respBody, func() { backgroundFallback = ranAtOnce(respBody) })
 			continuation.payer = backgroundPayer(rc, orgCfg)
 		}
 		// A failed response's error is the upstream's text, and a 200 body
@@ -746,7 +768,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
 	}
 	if backgroundFallback {
-		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -786,6 +808,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// event of model output the relay reads.
 	ttft := newFirstTokenWatch(rc, responsesFirstToken)
 	unserved := false // the latest target cannot serve the Responses API at all
+	atOnce := false   // the target that streams has no work in the background
 	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
 		unserved = false
 		// The body after the checks on the request, with any rewrite of
@@ -837,6 +860,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
 		streamCallCtx = dispatchCtx
+		atOnce = background && runsBackgroundAtOnce(targetRP)
 		stream = gate.wrap(dispatchCtx, s)
 		opened = true
 		callRC.IsStream = true
@@ -947,6 +971,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	if !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
+	}
+	if atOnce {
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1131,6 +1158,7 @@ relay:
 			// too: the provider bills the output it generated, though the
 			// stream was cut before its last event reported it.
 			estimateBudgetedResponsesStream(ctx, rc, &output)
+			rc.Response.Usage.ServiceTier = usage.namedTier()
 			slog.Warn("responses stream reported no usage the gateway could read; it is priced on an estimate",
 				"request_id", rc.RequestID, "model", rc.ResolvedModel, "stream_ended", ended,
 				"budgeted", budgeted, "line_over_limit", usage.skipped, "last_event_over_limit", usage.finalSkipped,

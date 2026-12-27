@@ -53,6 +53,7 @@ func TestTranslateAndConverseNormalizeLegacyFunctionCall(t *testing.T) {
 	})
 
 	t.Run("converse", func(t *testing.T) {
+		req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "get_weather"}}}
 		cr, _ := buildConverseRequest(req)
 		if len(cr.Messages) != 3 {
 			t.Fatalf("len(cr.Messages) = %d, want 3", len(cr.Messages))

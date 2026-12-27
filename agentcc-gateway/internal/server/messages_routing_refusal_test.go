@@ -143,12 +143,15 @@ func TestMessagesTranslationNamesWhatItLeavesOut(t *testing.T) {
 	}{
 		{"max_tokens -1", "-1", hello, 200, "max_tokens_unsupported"},
 		{"max_tokens 0", "0", hello, 200, "max_tokens_unsupported"},
+		{"max_tokens null", "null", hello, 200, ""},
+		{"documents in a turn of the assistant", "32", `[{"role":"user","content":"hello"},{"role":"assistant","content":[{"type":"text","text":"Here."},{"type":"document","source":{"type":"text","media_type":"text/plain","data":"a page"}},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}]},{"role":"user","content":"Go on."}]`, 200, "document_unsupported"},
 		{"url document", "32", block(`{"type":"document","source":{"type":"url","url":"https://example.invalid/a.pdf"}}`), 200, "document_unsupported"},
 		{"content document", "32", block(`{"type":"document","source":{"type":"content","content":"inline"}}`), 200, "document_unsupported"},
 		{"file document", "32", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}}`), 200, "document_unsupported"},
 		{"document without a source", "32", block(`{"type":"document"}`), 200, "document_unsupported"},
 		{"text document without data", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","text":"in the wrong field"}}`), 200, "document_unsupported"},
 		{"two documents and max_tokens 0", "0", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}},{"type":"document","source":{"type":"file","file_id":"file_2"}}`), 200, "document_unsupported,max_tokens_unsupported"},
+		{"empty text document alone", "32", `[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":""}}]}]`, 200, "document_unsupported"},
 		{"text document", "32", block(`{"type":"document","source":{"type":"text","media_type":"text/plain","data":"a page"}}`), 200, ""},
 		{"search_result", "32", block(`{"type":"search_result","source":"https://example.invalid","title":"T","content":[{"type":"text","text":"found"}]}`), 400, ""},
 	} {

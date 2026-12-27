@@ -20,6 +20,7 @@ Structure:
 
 # Client functions (for starting workflows)
 from tfc.temporal.simulate.client import (
+    create_graph_scenario_workflow_id,
     start_add_columns_workflow,
     start_add_columns_workflow_sync,
     start_add_scenario_rows_workflow,
@@ -49,6 +50,7 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
 )
 
 __all__ = [
+    "create_graph_scenario_workflow_id",
     # Client functions (async)
     "start_scenario_generation_workflow",
     "start_add_scenario_rows_workflow",
