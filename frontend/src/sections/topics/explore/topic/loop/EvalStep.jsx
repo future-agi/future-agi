@@ -336,6 +336,9 @@ export default function EvalStep({
               question,
               answerType: ANSWER_TYPES.YES_NO,
               name: evalName(topic.name, lens),
+              // Yes passes, whatever words the topic's name brings in.
+              problemAnswer: "No",
+              forTopic: true,
             },
           ],
           topic: topicRef,

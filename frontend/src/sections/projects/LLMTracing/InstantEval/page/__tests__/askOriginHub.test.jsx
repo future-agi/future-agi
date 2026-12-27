@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -49,9 +50,10 @@ vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 // The session drawer says which topic it was handed, and where it stands.
 vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
   /* eslint-disable react/prop-types -- a stand-in */
-  default: ({ topic, projectId, rowData, walk, onClose }) => (
+  default: ({ topic, projectId, rowData, walk, notice, onClose }) => (
     <div role="dialog" aria-label="Session">
       {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+      {notice}
       <p>
         {`${rowData.session_id} of ${projectId}, ${walk.index + 1} of ${walk.total}`}
       </p>
@@ -70,6 +72,19 @@ vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
   ),
   /* eslint-enable react/prop-types */
 }));
+// The timeline draws itself, and a test can press one of its squares.
+const charts = vi.hoisted(() => ({ timeline: null }));
+vi.mock("../viz", async (importOriginal) => {
+  const viz = await importOriginal();
+  const Timeline = viz.AskTimeline;
+  return {
+    ...viz,
+    AskTimeline: (props) => {
+      charts.timeline = props;
+      return <Timeline {...props} />;
+    },
+  };
+});
 // Topics off, as on a deployment without it: no Track as topic to read.
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -196,8 +211,15 @@ describe("a run seeded from a change explanation, in the hub", () => {
       },
     });
     renderRun(runOf({ origin, counts: { Yes: 190, No: 810 } }));
-    const back = screen.getByRole("link", { name: "The explanation" });
-    expect(back).toHaveAttribute("href", WHY_PAGE);
+    // The way back is Ask's; the explanation is named for what it is.
+    expect(screen.getByRole("link", { name: "Ask" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\/ask/),
+    );
+    const from = screen.getByRole("link", {
+      name: "Asked from: the explanation of a change",
+    });
+    expect(from).toHaveAttribute("href", WHY_PAGE);
     const card = await screen.findByRole("region", { name: "Split" });
     expect(
       within(card).getByRole("heading", { name: "Split by prompt version" }),
@@ -210,6 +232,16 @@ describe("a run seeded from a change explanation, in the hub", () => {
     expect(
       within(card).getByRole("group", { name: "Earlier versions: 15.0% Yes" }),
     ).toBeInTheDocument();
+    // Each bar is as long as its number says, and Yes is as red here as on
+    // the rest of the page.
+    const fills = [...card.querySelectorAll("[aria-hidden] > div")];
+    expect(fills.map((fill) => getComputedStyle(fill).width)).toEqual([
+      "25%",
+      "15%",
+    ]);
+    expect(fills[0]).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
     // "Yes" is the problem answer here, and the newer version has more.
     expect(card.querySelector('[data-worse="newer"]')).not.toBeNull();
     // Its ⓘ names the days both sides were read, as the design does.
@@ -231,8 +263,9 @@ describe("a run seeded from a change explanation, in the hub", () => {
   it("hands the explanation its way back to this run (its Ask crumb)", async () => {
     serve({ split: { by: "prompt_version", available: false } });
     const here = "/dashboard/insights/project-1/ask?run=task-1";
-    renderRun(runOf({ origin }), here);
-    fireEvent.click(screen.getByRole("link", { name: "The explanation" }));
+    const label = "Why did error rate rise?";
+    renderRun(runOf({ origin: { ...origin, label } }), here);
+    fireEvent.click(screen.getByRole("link", { name: `Asked from: ${label}` }));
     expect(placed.current.pathname).toBe(WHY_PAGE);
     expect(placed.current.state).toEqual({ from: "ask", back: here });
   });
@@ -246,6 +279,35 @@ describe("a run seeded from a change explanation, in the hub", () => {
       ),
     );
     expect(screen.queryByRole("region", { name: "Split" })).toBeNull();
+  });
+});
+
+describe("a question whose bad answer is Yes", () => {
+  const swatch = (name) =>
+    within(screen.getByRole("region", { name: "Timeline of answers" }))
+      .getByRole("button", { name })
+      .querySelector("[aria-hidden]");
+  const questions = [
+    {
+      ...QUESTION,
+      question:
+        "Did the agent say the refund was done while the tool said pending?",
+    },
+  ];
+
+  it("leads its estimate with Yes and draws it in the card's red", async () => {
+    serve();
+    renderRun(
+      runOf({ questions, sample: SAMPLE, counts: { Yes: 350, No: 650 } }),
+    );
+    expect(screen.getByText(/^≈ 35% Yes/)).toBeInTheDocument();
+    expect(screen.queryByText(/^≈ 65% No/)).toBeNull();
+    expect(swatch(/^Yes/)).toHaveStyle({
+      backgroundColor: theme.palette.status.danger.solid,
+    });
+    expect(swatch(/^No/)).toHaveStyle({
+      backgroundColor: theme.palette.text.disabled,
+    });
   });
 });
 
@@ -418,6 +480,62 @@ describe("a session opened from its answer, in the hub", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog", { name: "Session" })).toBeNull();
     expect(row).toHaveFocus();
+  });
+});
+
+describe("a session past the rows the table has read", () => {
+  const REFUND =
+    "Did the agent say the refund was done while the tool said pending?";
+  const recordOf = (n) => ({
+    id: `s${n}`,
+    unit: "sessions",
+    // Newest first, as both the squares and the table are read.
+    time: new Date(Date.UTC(2026, 10, 30, 10, 60 - n)).toISOString(),
+    excerpt: `Question ${n}`,
+    facets: {},
+    answers: {
+      [CONFIG]: {
+        answer: n % 2 ? "Yes" : "No",
+        confidence: 0.9,
+        explanation: `Reason ${n}.`,
+        status: "completed",
+      },
+    },
+  });
+
+  it("is walked in the squares' order, and says what was asked of it", async () => {
+    // The table has the first two rows of six.
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [recordOf(1), recordOf(2)],
+            total: 6,
+            next_cursor: "after-2",
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation(() => ok({}));
+    renderRun(
+      runOf({
+        questions: [{ ...QUESTION, question: REFUND }],
+        records: [1, 2, 3, 4, 5, 6].map(recordOf),
+        counts: { Yes: 3, No: 3 },
+        window: ["2026-11-30T09:00:00Z", "2026-11-30T12:00:00Z"],
+        total: 6,
+        answered: 6,
+      }),
+    );
+    await screen.findByText("Question 1");
+    // Opened from its square, as the timeline does.
+    act(() => charts.timeline.onOpen("s4"));
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    expect(drawer).toHaveTextContent("s4 of project-1, 4 of 6");
+    expect(drawer).toHaveTextContent(`${REFUND}No · Reason 4.`);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent("s5 of project-1, 5 of 6"),
+    );
+    expect(drawer).toHaveTextContent(`${REFUND}Yes · Reason 5.`);
   });
 });
 

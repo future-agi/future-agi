@@ -25,6 +25,13 @@ const text = (value, max) =>
     ? value.trim().slice(0, max)
     : undefined;
 
+// The label of an explanation whose title was not kept with the run.
+const UNTITLED_EXPLANATION = "The explanation";
+
+/** What an explanation's run says of it: "Asked from: <its title>". */
+export const askedFromWords = (label) =>
+  `Asked from: ${label === UNTITLED_EXPLANATION ? "the explanation of a change" : label}`;
+
 /**
  * The split a hand-over asks for: a change explanation's version or model
  * (`split: {lane, value, label}`), else the time of the change
@@ -80,7 +87,7 @@ export function originFromSeed(seed, asked = []) {
     label = text(topic.name, 200) || text(seed.label, 200);
   } else if (fromWhy) {
     kind = "why";
-    label = "The explanation";
+    label = text(seed.title, 200) || UNTITLED_EXPLANATION;
   } else if (back && VIEW_WORDS.test(back.from || "")) {
     kind = "view";
     label = back.from.replace(/^From /, "");

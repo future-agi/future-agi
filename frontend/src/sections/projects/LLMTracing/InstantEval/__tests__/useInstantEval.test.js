@@ -551,6 +551,30 @@ describe("the Ask page against a backend without `fresh`", () => {
     expect(postBody("/start").config_ids).toEqual(["c7"]);
   });
 
+  it("keeps with a new question which answer is bad, and that a topic's eval asked it", async () => {
+    serve({ refuseFresh: null });
+    const question = "Did the agent avoid “the tool failed” in this session?";
+    await startAskRun({
+      projectId: "p1",
+      questions: [
+        { ...QUESTION, question, problemAnswer: "No", forTopic: true },
+      ],
+      unit: "sessions",
+      reads: "transcript",
+      confirm: true,
+    });
+    const saved = postBody("/config");
+    expect(saved.config.instant_eval).toMatchObject({
+      question,
+      problem_answer: "No",
+      for_topic: true,
+    });
+    expect(itemFromConfig({ id: "c1", ...saved })).toMatchObject({
+      problemAnswer: "No",
+      forTopic: true,
+    });
+  });
+
   it("asks an older backend again without it, and still reuses the evaluator", async () => {
     serve({ refuseFresh: UNKNOWN_FRESH });
     await ask();

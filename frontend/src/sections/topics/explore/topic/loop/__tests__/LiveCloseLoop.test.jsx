@@ -765,6 +765,8 @@ describe("Create eval", () => {
     );
     // Listed by a short name, not by all of that.
     expect(started.questions[0].name).toBe("Refund status: handled right");
+    // Yes passes, whatever the topic is called.
+    expect(started.questions[0].problemAnswer).toBe("No");
     expect(h.create.mock.calls[0][0]).toMatchObject({
       projectId: "p1",
       scopeFilters: [],

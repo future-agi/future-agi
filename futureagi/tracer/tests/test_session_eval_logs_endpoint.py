@@ -539,6 +539,48 @@ class TestSessionEvalLogsLifecycle:
         assert item["skipped_reason"] is None
         assert item["created_at"].endswith("Z")
 
+    def test_answer_stored_as_a_plain_list_is_read(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        """Some choices evals store their answer in ``output_str_list`` alone."""
+        session = _make_session(observe_project)
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str_list=["Refund", "Billing"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert (item["result"], item["score"]) == ("Refund, Billing", None)
+        assert item["asked"] is None
+
+    def test_answer_to_an_instant_eval_question_says_so(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        question = "Did the agent say it was done while the tool said pending?"
+        custom_eval_config.config = {
+            "instant_eval": {"question": question, "problem_answer": "Yes"}
+        }
+        custom_eval_config.save(update_fields=["config"])
+        session = _make_session(observe_project)
+        output = '{"score": 1.0, "choice": "Yes"}'
+        _seed(
+            _make_session_eval(
+                session,
+                custom_eval_config,
+                output_bool=None,
+                output_str=output,
+                output_str_list=["Yes"],
+            )
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        [item] = _result(response)["items"]
+        assert item["asked"] == {"question": question, "problem_answer": "Yes"}
+        assert item["detail"]["output_str"] == output
+
     def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
         self, auth_client, observe_project, custom_eval_config, monkeypatch
     ):

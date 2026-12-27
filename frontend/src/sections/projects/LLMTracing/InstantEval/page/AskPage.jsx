@@ -887,6 +887,9 @@ function ProjectAskPage() {
     <InsightsReplayScope>
       <Box
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
+        // The list of questions and the answer: a session opened from the
+        // answer covers both where it can't stand beside them.
+        data-ask-page
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
         <AskRail

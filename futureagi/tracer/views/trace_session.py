@@ -761,6 +761,19 @@ def _count_session_evals(
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
 
 
+def _asked_question(config: Any) -> dict[str, Any] | None:
+    """The question an Instant eval's answer belongs to, or None for any other
+    eval. Its score says which answer was given, not that one passed; only
+    ``problem_answer``, where the question names one, says which is bad."""
+    meta = (config.config or {}).get("instant_eval") if config else None
+    if not isinstance(meta, dict) or not meta.get("question"):
+        return None
+    return {
+        "question": meta["question"],
+        "problem_answer": meta.get("problem_answer") or None,
+    }
+
+
 def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
     """Merge chunked session-page evidence reads, keeping strict verdicts dominant."""
     elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
@@ -5239,6 +5252,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "eval_id": str(config.id) if config else None,
                             "eval_name": config.name if config else None,
                             "model": config.model if config else None,
+                            "asked": _asked_question(config),
                             "detail": {
                                 "eval_name": config.name if config else None,
                                 "model": config.model if config else None,

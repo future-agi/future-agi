@@ -250,7 +250,7 @@ export function judged(result) {
 /** The results of the whole session, from the pages the Evals tab reads and as
  * it reads them: `[{name, passed, score, label, reason, state}]`. `score` and
  * `label` are what it answered; `state` says why there is no answer, null where
- * there is one or nobody knows. */
+ * there is one or nobody knows. `asked`: it answers a question. */
 export function sessionResults(pages) {
   return (pages ?? [])
     .flatMap((page) => page?.items ?? [])
@@ -263,6 +263,14 @@ export function sessionResults(pages) {
       if (state) {
         return { name, passed: null, score: null, label: "", reason, state };
       }
+      const label = read.label ?? "";
+      if (item.asked) {
+        // Its score only says which answer it is, so it judges only where the
+        // question names the one that is bad.
+        const bad = item.asked.problem_answer;
+        const passed = label && bad ? label !== bad : null;
+        return { name, passed, score: null, label, reason, state, asked: true };
+      }
       const score = read.score ?? detail.output_float ?? null;
       // The store has 1 and 0 for it.
       const verdict = detail.output_bool ?? null;
@@ -270,8 +278,8 @@ export function sessionResults(pages) {
       if (passed === null && typeof score === "number") {
         passed = judged(`${score * 100}%`);
       }
-      passed ??= judged(read.label);
-      return { name, passed, score, label: read.label ?? "", reason, state };
+      passed ??= judged(label);
+      return { name, passed, score, label, reason, state };
     });
 }
 
@@ -295,12 +303,15 @@ const HAPPENED = [
   ["running", "still running"],
   ["pending", "queued"],
 ];
+// "Was it resolved? No." and "Reason: Refund."
+const answerOf = (v) =>
+  v.asked && !v.name.endsWith("?") ? `${v.name}: ${v.label}` : scored(v);
 // What is said of the results of the whole session that judge nothing.
 function unjudged(results, one) {
   const rest = results.filter((v) => !v.state);
   const answered = rest.filter((v) => Number.isFinite(v.score) || v.label);
   const bare = rest.filter((v) => !answered.includes(v));
-  const said = tally(answered.map(scored)).map((words) => `${words}.`);
+  const said = tally(answered.map(answerOf)).map((words) => `${words}.`);
   const more = said.length - MOST_NAMED;
   return [
     ...said.slice(0, MOST_NAMED),

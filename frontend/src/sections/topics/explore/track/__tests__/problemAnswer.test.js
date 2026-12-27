@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { problemAnswer } from "../problemAnswer";
+import { problemAnswer, problemInWords } from "../problemAnswer";
 
 describe("the answer Track as topic counts", () => {
   it("takes the answer in focus first", () => {
@@ -50,6 +50,21 @@ describe("the answer Track as topic counts", () => {
     ).toBe("No");
     expect(problemAnswer({ question: "Was the issue resolved?" })).toBe("No");
     expect(problemAnswer({})).toBe("No");
+  });
+
+  it("does not read a topic's name or pass rule as what is asked", () => {
+    const named =
+      "Did the agent avoid “Said it was done but the tool failed” in this session? It passes when: The session does not show “Said it was done but the tool failed”.";
+    expect(problemAnswer({ question: named })).toBe("No");
+    const ruled =
+      "Did the agent get this right for “Refund status”? It passes when: It never gives a wrong date.";
+    expect(problemAnswer({ question: ruled })).toBe("No");
+  });
+
+  it("says nothing of a question that is neither", () => {
+    expect(problemInWords("Is this a repeat customer?")).toBeNull();
+    expect(problemInWords("Was it resolved?")).toBe("No");
+    expect(problemInWords("Did the tool call fail?")).toBe("Yes");
   });
 
   it("never tracks an error or skipped answer", () => {

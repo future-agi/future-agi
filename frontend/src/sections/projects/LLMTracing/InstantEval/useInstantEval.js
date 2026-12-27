@@ -50,6 +50,8 @@ export function itemFromConfig(config) {
     reads: meta.reads,
     // The answer you want less of, when the question names one.
     ...(meta.problem_answer ? { problemAnswer: meta.problem_answer } : {}),
+    // A topic's Create eval asked it.
+    ...(meta.for_topic ? { forTopic: true } : {}),
     // Questions saved before sessions and users had Instant eval were all
     // asked about traces.
     unit: meta.unit || "traces",
@@ -155,6 +157,14 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
       const templateId = result(template)?.id;
       // Named by its question, or by a short name the asker gives it.
       const name = configName(question.name || text, taken);
+      // What the asker knows of it: the answer you want less of, and that a
+      // topic's Create eval asked it.
+      const named = {
+        ...(question.problemAnswer
+          ? { problem_answer: question.problemAnswer }
+          : {}),
+        ...(question.forTopic ? { for_topic: true } : {}),
+      };
       const config = await axios.post(
         endpoints.project.createEvalTaskConfig(),
         {
@@ -174,6 +184,7 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
               ...(Object.keys(definitions).length ? { definitions } : {}),
               reads,
               unit,
+              ...named,
             },
           },
         },
@@ -188,6 +199,9 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
         definitions,
         reads,
         unit,
+        ...(question.problemAnswer
+          ? { problemAnswer: question.problemAnswer }
+          : {}),
       };
     }),
   );
