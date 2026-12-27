@@ -253,3 +253,51 @@ func TestALoanLeavesRunningItemsTheirMemory(t *testing.T) {
 		}
 	})
 }
+
+// The oldest batch runs many slow items. A later one still runs its own, one at a time.
+func TestABatchStartsBesideTheSlowItemsOfTheOldest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, rooms := roomsForItems(200, 200, 2)
+		if ok, _ := startItemsOf(t.Context(), rooms[0], 101); ok.Load() != 101 { // over half
+			t.Fatalf("%d items of the oldest batch started, want 101", ok.Load())
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		start, later := time.Now(), rooms[1]
+		for i := range 3 {
+			if ok, _ := later.Start(ctx, nil); !ok || time.Since(start) > 0 {
+				t.Fatalf("item %d of the later batch: started %v after %s", i, ok, time.Since(start))
+			}
+			later.Ended(20 << 10)
+		}
+	})
+}
+
+// The last item of another batch ends. Until that batch has ended too, the memory that it
+// will leave is not counted, and the items of the oldest wait for it.
+func TestTheOldestWaitsForABatchThatIsAboutToEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, rooms := roomsForItems(40, 60, 2)
+		oldest, other := rooms[0], rooms[1]
+		if ok, _ := startItemsOf(t.Context(), other, 1); ok.Load() != 1 {
+			t.Fatal("the item of the other batch did not start")
+		}
+		oldest.Keep(40 * mibOfResults)
+		ok, full := startItemsOf(t.Context(), oldest, 20)
+		started := ok.Load()
+		for range started {
+			oldest.Ended(1 * mibOfResults)
+		}
+		other.Ended(30 * mibOfResults)
+		synctest.Wait()
+		if full.Load() != 0 {
+			t.Fatalf("%d items got no memory before the other batch had ended", full.Load())
+		}
+		other.GiveBack()
+		other.Forget()
+		synctest.Wait()
+		if ok.Load() == started || full.Load() != 0 {
+			t.Errorf("%d items started before and %d after the other batch left, %d got no memory", started, ok.Load(), full.Load())
+		}
+	})
+}

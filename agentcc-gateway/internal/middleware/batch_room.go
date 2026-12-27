@@ -455,6 +455,11 @@ func (b *bodyBudgetTracker) startItems() {
 	if k.running > 0 || k.ended > 0 || len(k.open) == 0 {
 		return
 	}
+	for _, room := range k.open[1:] {
+		if len(room.waiting) == 0 {
+			return // it starts, or ends and can make room: this comes again then
+		}
+	}
 	oldest := k.open[0]
 	for _, item := range oldest.waiting {
 		item <- false
@@ -463,12 +468,16 @@ func (b *bodyBudgetTracker) startItems() {
 }
 
 // mayStart keeps half of the room to finish batches: past that, only the oldest open one
-// goes on. When no batch has ended, nothing that waits for a reader takes room, so the
+// goes on. Running items alone never hold up a batch that runs none, as long as their
+// results have room. When no batch has ended, nothing that waits for a reader takes room, so the
 // oldest goes on as long as the memory of the gateway has room. budget.mu is held.
 func (b *BatchRoom) mayStart() bool {
 	k := &b.budget.kept
-	all := k.all + k.running
-	return all <= k.most/2 || slices.Index(k.open, b) == 0 && (all <= k.most || k.ended == 0 && all+b.nextResult() <= k.whole)
+	all, next := k.all+k.running, b.nextResult()
+	if all <= k.most/2 || b.running == 0 && k.all <= k.most/2 && all+next <= k.most {
+		return true
+	}
+	return len(k.open) > 0 && k.open[0] == b && (all <= k.most || k.ended == 0 && all+next <= k.whole)
 }
 
 // keptAfterRead is how long the results of a batch stay at least once they were read: the
