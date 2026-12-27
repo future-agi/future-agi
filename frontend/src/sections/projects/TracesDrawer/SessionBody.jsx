@@ -395,6 +395,21 @@ const SessionBody = React.forwardRef(function SessionBody(
   const registerChoice = useCallback((take) => {
     choose.current = take;
   }, []);
+  const onChoosing = (on) => {
+    if (!on || wide) {
+      setChoosing(on);
+      return;
+    }
+    // The open claim lies over the row of turns: it closes, and the row asks.
+    flushSync(() => {
+      setChoosing(true);
+      setTold(false);
+      if (tab !== "words") onTab("words");
+    });
+    root.current
+      ?.querySelector(".rail ol [tabindex='0']")
+      ?.focus({ preventScroll: true });
+  };
   const place = useReaderPlace({
     root,
     wide,
@@ -714,7 +729,7 @@ const SessionBody = React.forwardRef(function SessionBody(
       can={can}
       removal={removal}
       choosing={choosing}
-      onChoosing={setChoosing}
+      onChoosing={onChoosing}
       register={registerChoice}
       onOver={onOver}
       onLoadAll={words.full ? undefined : words.loadAll}
@@ -854,7 +869,20 @@ const SessionBody = React.forwardRef(function SessionBody(
             >
               {!wide && isThere && listed && (
                 <TurnRail {...list}>
-                  {foldable && (
+                  {choosing && (
+                    <>
+                      <span className="lab" role="status">
+                        Which one broke?
+                      </span>
+                      <Press
+                        className="text all"
+                        onClick={() => onChoosing(false)}
+                      >
+                        Cancel
+                      </Press>
+                    </>
+                  )}
+                  {!choosing && foldable && (
                     <Press className="text all" onClick={toggleAll}>
                       {everyOpen ? "Fold replies" : "Show replies"}
                     </Press>

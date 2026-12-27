@@ -317,6 +317,59 @@ describe("A session opened from its topic", () => {
     expect(server.words()).toEqual(["page 0 of 0", "page 2 of 0"]);
   });
 
+  it("leaves the turn to the server while only some turns are here", async () => {
+    // The agent said the quoted words in a turn of the first page as well.
+    const twice = rows(35, 28);
+    twice[3] = { ...twice[3], output: BROKEN };
+    const server = serveRead({ [A]: twice }, { [A]: read(A, 35, 28) });
+    let letGo;
+    server.gate = new Promise((resolve) => {
+      letGo = resolve;
+    });
+    render(drawer(fromTopic(A, 35, 28)));
+    await waitFor(() => expect(server.words()).toEqual(["page 0 of 0"]));
+    await soon();
+    expect(here(4)).toBeNull();
+    await act(async () => letGo());
+    await waitFor(() => expect(here(28)).toHaveTextContent("Broke here"));
+    expect(document.querySelector("#turn-28")).toHaveClass("at");
+    expect(here(4)).toBeNull();
+  });
+
+  it("asks for the turn at the row of turns in one column, and only while asked", async () => {
+    const mine = {
+      verdict: "wrong",
+      nothing_broke: false,
+      turn: null,
+      by: null,
+      mine: true,
+      at: "2026-12-26T14:02:00Z",
+    };
+    serveRead(
+      { [A]: rows(6, 5) },
+      { [A]: read(A, 6, 5, { verdicts: [mine] }) },
+    );
+    window.innerWidth = 700;
+    render(drawer({ ...fromTopic(A, 6, 5), width: "narrow" }));
+    await waitFor(() => expect(here(5)).toHaveTextContent("Broke here"));
+    const [another] = await screen.findAllByRole("button", {
+      name: "Another turn",
+    });
+    fireEvent.click(another);
+    // Nothing lies over the row, which asks and can be left again.
+    expect(document.querySelector(".told")).toBeNull();
+    const rail = document.querySelector(".rail");
+    expect(rail).toHaveTextContent("Which one broke?");
+    expect(
+      within(rail).getByRole("button", { name: /^It broke in turn 3/ }),
+    ).toBeVisible();
+    fireEvent.click(within(rail).getByRole("button", { name: "Cancel" }));
+    expect(rail).not.toHaveTextContent("Which one broke?");
+    expect(
+      within(rail).queryByRole("button", { name: /^It broke in turn/ }),
+    ).toBeNull();
+  });
+
   it("does not wait for a reading that does not come", async () => {
     const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
     let letGo;

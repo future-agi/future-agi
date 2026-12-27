@@ -1,5 +1,6 @@
 import React, {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -660,6 +661,21 @@ export default function SessionReading({
     return () => register?.(null);
   }, [register]);
 
+  // A turn is chosen only for as long as it is asked for: one's own answer can
+  // go by itself, taken back or not saved.
+  const asksWhat = Boolean(
+    answers &&
+      over?.failed &&
+      isWrong(mine) &&
+      !mine.nothing_broke &&
+      !isPlaced(mine),
+  );
+  const stopChoosing = useRef(onChoosing);
+  stopChoosing.current = onChoosing;
+  useEffect(() => {
+    if (choosing && !asksWhat) stopChoosing.current?.(false);
+  }, [choosing, asksWhat]);
+
   const { removal, remove, busy } = useRemoval({
     projectId,
     reading: given,
@@ -707,22 +723,18 @@ export default function SessionReading({
         can={answers}
         onAnswer={answer}
       />
-      {answers &&
-        over.failed &&
-        isWrong(mine) &&
-        !mine.nothing_broke &&
-        !isPlaced(mine) && (
-          <WhatIsRight
-            choosing={choosing}
-            // The turns of a recorded call are one trace, which can't be told
-            // apart in a word that names one.
-            turns={new Set(exchanges.map((item) => item.traceId)).size}
-            wide={wide}
-            onChoosing={onChoosing}
-            onPlace={place}
-            same={broke}
-          />
-        )}
+      {asksWhat && (
+        <WhatIsRight
+          choosing={choosing}
+          // The turns of a recorded call are one trace, which can't be told
+          // apart in a word that names one.
+          turns={new Set(exchanges.map((item) => item.traceId)).size}
+          wide={wide}
+          onChoosing={onChoosing}
+          onPlace={place}
+          same={broke}
+        />
+      )}
     </>
   );
   // `id`: it is what names the screen for a screen reader.
