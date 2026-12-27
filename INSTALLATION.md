@@ -2000,7 +2000,9 @@ override file, say), put them in `.env` as `MINIO_ROOT_USER` and
 
 If a run stops before the rename (an error, a full disk, Ctrl-C), the script
 starts the app container again if it had stopped it, so the release you came
-from goes on; after a reboot, start it with `docker compose start app`.
+from goes on. After a reboot, or after Ctrl-C while the app was still stopping,
+look a minute later with `docker compose ps`: if `app` is not running, start it
+with `docker compose start app`.
 `/data/objects` is as MinIO left it. To finish the migration, run the same
 command again: it checks every object of the old store again, copies what is new
 or changed, drops what was deleted, and continues. A full disk stops the copy
