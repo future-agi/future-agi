@@ -316,6 +316,48 @@ def test_a_new_topic_takes_what_a_nightly_run_under_way_put_aside(
     assert held(observe_project)["parcel-001"] == (home.name, None)
 
 
+def test_an_accepted_suggestion_leaves_what_a_nightly_run_sorts_meanwhile(
+    observe_project, orders, monkeypatch
+):
+    """The run makes a topic and puts sessions of the suggestion aside for it
+    between the look for them and the write: they go on waiting. The others
+    are in the new topic, and in no subtopic."""
+    night.begin(observe_project)
+    item, cards = suggested(observe_project, "Gift cards")
+    sessions(observe_project, 2, "voucher", Y)
+    sessions(observe_project, 2, "coupon", Y)
+    marked = [fact.pk for fact in store.facts(observe_project)]
+    store.mark_suggestion(observe_project, "want", marked, item.pk)
+    # In no topic, with what is left of a place there was.
+    rows = TopicAssignment.no_workspace_objects.filter(project=observe_project)
+    late = topic(observe_project, "Late orders", parent=orders)
+    rows.filter(unit_id="coupon-000").update(sub_topic=late)
+    made, lock = [], store.lock_project
+
+    def locking(project):
+        lock(project)
+        if not made:
+            ref = dict(night.OUT_OF_SIGHT)
+            made.append(topic(project, "Shipping", status="hidden", origin_ref=ref))
+            put_aside(project, made[0], "voucher")
+
+    monkeypatch.setattr(store, "lock_project", locking)
+    now = timezone.now()
+    window = (now - timedelta(days=30), now)
+
+    moved = resort._claim_members(
+        store, observe_project, "want", [cards], window, 1, now
+    )
+
+    assert moved == 2
+    assert held(observe_project) == {
+        "voucher-000": (None, "Shipping"),
+        "voucher-001": (None, "Shipping"),
+        "coupon-000": ("Gift cards", None),
+        "coupon-001": ("Gift cards", None),
+    }
+
+
 @pytest.mark.parametrize("model_up", [True, False])
 def test_a_removed_topics_sessions_go_to_a_topic_and_its_subtopic(
     observe_project, orders, monkeypatch, model_up

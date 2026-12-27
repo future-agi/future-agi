@@ -679,7 +679,8 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
         if not review_id:
             continue
         # Finding them looks at every reading in Other, so before the lock;
-        # under it, only those found and still there are moved.
+        # under it, only those found and still there are moved: not those that
+        # a nightly run has put aside since, for a topic it has made since.
         members = store.suggestion_units(project, lens, review_id, window=window)
         found = list(members.values_list("pk", flat=True))
         if not found:
@@ -693,8 +694,10 @@ def _claim_members(store, project, lens: str, sorting, window, version, now) -> 
             )
             if locked is None or _excluded(locked):
                 continue
+            members = store.suggestion_units(project, lens, review_id, window=window)
             moved += members.filter(pk__in=found).update(
                 topic_id=topic.id,
+                sub_topic_id=None,
                 distance=None,
                 assigned_by="centroid",
                 taxonomy_version=version,
