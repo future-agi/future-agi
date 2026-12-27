@@ -346,6 +346,31 @@ describe("The answers that were given", () => {
     );
   });
 
+  it("are read by those who may not answer, for whom no queue is made", async () => {
+    app.canEdit = false;
+    const { server } = await open({
+      scores: [scoreOf(STARS, { rating: 4 }, { notes: "Friendly" })],
+    });
+    const given = await screen.findByTestId("session-annotations");
+    expect(given).toHaveTextContent(/Rating4 of 5.*Friendly/);
+    expect(screen.queryByRole("button", { name: /^Annotate/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement, { key: "a" });
+    expect(screen.queryByTestId("session-annotate-form")).toBeNull();
+    expect(queues(server)).toHaveLength(0);
+    expect(saves(server)).toHaveLength(0);
+  });
+
+  it("stay when the project has given their label up", async () => {
+    await open({ scores: [scoreOf(STARS, { rating: 4 })], labels: [YES] });
+    annotate();
+    await form();
+    expect(screen.queryByRole("group", { name: /^Rating, label/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close annotations" }));
+    expect(screen.getByTestId("session-annotations")).toHaveTextContent(
+      /by you.*Rating4 of 5/,
+    );
+  });
+
   it("are one press away in one column, where the facts are in the bar", async () => {
     const wide = window.innerWidth;
     window.innerWidth = 800;
