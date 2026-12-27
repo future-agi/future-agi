@@ -94,14 +94,19 @@ const givenWords = (answers, units) =>
 
 /**
  * ", with the 8 answers it gave to new runs and the Error Feed issue made of
- * them (E-BFBE86BA)": what goes with a live eval that is removed.
+ * them (E-BFBE86BA)": what goes with a live eval that is removed. Of many
+ * issues the server names the first: "the 35 Error Feed issues made of them
+ * (E-1, E-2, … and 15 more)".
  */
-function goesWith({ answers = 0, issues = [] }, units) {
+function goesWith({ answers = 0, issues = [], issue_count }, units) {
   if (!answers) return "";
   const given = givenWords(answers, units);
-  const named = issues.length
-    ? ` and the Error Feed ${issues.length === 1 ? "issue" : "issues"} made of them (${issues.join(", ")})`
-    : "";
+  const all = issue_count ?? issues.length;
+  const more = all - issues.length;
+  const names = `${issues.join(", ")}${more > 0 ? ` and ${formatCount(more)} more` : ""}`;
+  const named = !issues.length
+    ? ""
+    : ` and the ${all === 1 ? "Error Feed issue" : `${formatCount(all)} Error Feed issues`} made of them (${names})`;
   return `, with the ${given}${named}. Pause it in Tasks to keep them`;
 }
 

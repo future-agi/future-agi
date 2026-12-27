@@ -868,6 +868,19 @@ describe("Create eval", () => {
     );
   });
 
+  it("counts all the issues that go, of which it names the first", async () => {
+    h.made = {
+      eval: { ...EVAL, answers: 60, issues: ["E-1", "E-2"], issue_count: 17 },
+    };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const view = await drawer("Eval “Refund status”");
+    click(view, "Undo");
+    expect(view).toHaveTextContent(
+      "with the 60 answers it gave to new sessions and the 17 Error Feed issues made of them (E-1, E-2 and 15 more).",
+    );
+  });
+
   it("says after Undo that another eval of the topic goes on answering", async () => {
     // A merged topic brought its own along.
     h.made = { eval: EVAL };

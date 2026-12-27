@@ -297,7 +297,8 @@ class TestEval:
 
         found = loop.loop_of(observe_project, refunds.id)["eval"]
 
-        assert (found["answers"], found["issues"]) == (2, ["E-REFUNDS"])
+        assert found["answers"] == 2
+        assert (found["issues"], found["issue_count"]) == (["E-REFUNDS"], 1)
 
     def test_names_who_made_it(self, observe_project, eval_template, user):
         refunds = _topics.topic(observe_project, "Refunds")

@@ -198,15 +198,17 @@ def _question(config) -> str:
 
 def _live_answers(task) -> dict[str, Any]:
     """What a live eval gave to new sessions, which goes when the eval is
-    deleted: ``answers``, how many, and ``issues``, the Error Feed issues that
-    close with them (``eval_clustering.closed_without``), as Error Feed names
-    them."""
+    deleted: ``answers``, how many, and the ``issue_count`` Error Feed issues
+    that close with them, the first of them in ``issues`` as Error Feed names
+    them (``eval_clustering.closed_without``)."""
     from tracer.queries.eval_clustering import closed_without
 
     answers = EvalLogger.objects.filter(eval_task_id=str(task.id))
+    issues = closed_without(answers)
     return {
         "answers": answers.filter(status=EvalEntryStatus.COMPLETED).count(),
-        "issues": closed_without(answers),
+        "issues": issues.names,
+        "issue_count": issues.count,
     }
 
 

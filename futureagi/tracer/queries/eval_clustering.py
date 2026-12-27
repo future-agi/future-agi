@@ -14,6 +14,7 @@ import math
 import re
 from collections.abc import Collection
 from datetime import timedelta
+from typing import NamedTuple
 
 import structlog
 from django.db import DatabaseError, IntegrityError, ProgrammingError, transaction
@@ -539,19 +540,36 @@ def _refresh_counts(cluster: TraceErrorGroup, *, session: bool) -> None:
     cluster.combined_impact = _compute_cluster_impact(cluster)
 
 
+# An issue in one of these was not triaged by anybody.
+_UNTRIAGED = (FeedIssueStatus.ESCALATING, FeedIssueStatus.FOR_REVIEW)
+
+
 def _owned_by_a_person(cluster: TraceErrorGroup) -> bool:
     """Someone assigned, linked or triaged the issue (grouping's ``_protected``)."""
     return bool(
         cluster.assignee_id
         or cluster.external_issue_url
         or cluster.external_issue_id
-        or cluster.status
-        not in (FeedIssueStatus.ESCALATING, FeedIssueStatus.FOR_REVIEW)
+        or cluster.status not in _UNTRIAGED
     )
 
 
+# The issues no person owns, as ``_owned_by_a_person`` tells one.
+_OWNED_BY_NOBODY = (
+    Q(assignee__isnull=True, status__in=_UNTRIAGED)
+    & (Q(external_issue_url__isnull=True) | Q(external_issue_url=""))
+    & (Q(external_issue_id__isnull=True) | Q(external_issue_id=""))
+)
+
 # The issues that name what goes with an eval's answers, at most.
 _CLOSED_NAMED = 20
+
+
+class ClosedIssues(NamedTuple):
+    """The issues that close: the first few by name, and how many in all."""
+
+    names: list[str]
+    count: int
 
 
 def _held_by_these_alone(results: QuerySet[EvalLogger]) -> QuerySet[TraceErrorGroup]:
@@ -566,11 +584,16 @@ def _held_by_these_alone(results: QuerySet[EvalLogger]) -> QuerySet[TraceErrorGr
     )
 
 
-def closed_without(results: QuerySet[EvalLogger]) -> list[str]:
-    """The issues that close when ``results`` are deleted, by the id Error Feed
-    shows: every one that holds nothing else and that no person owns."""
-    issues = _held_by_these_alone(results).order_by("pk")[:_CLOSED_NAMED]
-    return [issue.cluster_id for issue in issues if not _owned_by_a_person(issue)]
+def closed_without(results: QuerySet[EvalLogger]) -> ClosedIssues:
+    """The issues that close when ``results`` are deleted, named by the id Error
+    Feed shows: every one that holds nothing else and that no person owns."""
+    issues = _held_by_these_alone(results).filter(_OWNED_BY_NOBODY)
+    names = list(
+        issues.order_by("pk").values_list("cluster_id", flat=True)[: _CLOSED_NAMED + 1]
+    )
+    if len(names) <= _CLOSED_NAMED:
+        return ClosedIssues(names, len(names))
+    return ClosedIssues(names[:_CLOSED_NAMED], issues.count())
 
 
 def _close_session_issues(results: QuerySet[EvalLogger]) -> None:

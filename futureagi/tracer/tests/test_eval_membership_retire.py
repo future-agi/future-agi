@@ -475,15 +475,53 @@ def test_a_session_issue_closes_with_its_last_live_result(
     )
 
     # Another eval's result still fails there: nothing closes without the first.
-    assert closed_without(first) == []
+    assert closed_without(first) == ([], 0)
     soft_delete_eval_results(first)
     issue.refresh_from_db()
     assert issue.deleted is False
 
-    assert closed_without(second) == ([] if owned else ["E-SESSION-2"])
+    assert closed_without(second) == (([], 0) if owned else (["E-SESSION-2"], 1))
     soft_delete_eval_results(second)
     issue.refresh_from_db()
     assert issue.deleted is not owned
+
+
+def test_every_issue_that_closes_is_counted_and_the_first_are_named(
+    project, custom_eval_config, monkeypatch, user
+):
+    monkeypatch.setattr("tracer.queries.eval_clustering._CLOSED_NAMED", 2)
+    owners = (
+        {"assignee": user},
+        {"external_issue_url": "https://example.com/issue/1"},
+        {"external_issue_id": "ISSUE-1"},
+        {"status": FeedIssueStatus.ACKNOWLEDGED},
+        # Nobody's: an address and an id that were cleared again.
+        {"external_issue_url": "", "external_issue_id": ""},
+        {},
+        {"status": FeedIssueStatus.ESCALATING},
+    )
+    for n, owner in enumerate(owners):
+        issue = _issue(
+            project,
+            custom_eval_config,
+            cluster_id=f"E-MANY-{n}",
+            target=EvalTargetType.SESSION,
+        )
+        TraceErrorGroup.objects.filter(pk=issue.pk).update(**owner)
+        session = TraceSession.objects.create(project=project, name=f"s-{n}")
+        _failing_session(custom_eval_config, session, issue, "et-many")
+    results = EvalLogger.objects.filter(eval_task_id="et-many")
+
+    names, count = closed_without(results)
+
+    # Those a person owns take no place among the names, and stay.
+    soft_delete_eval_results(results)
+    closed = TraceErrorGroup._base_manager.filter(
+        cluster_id__startswith="E-MANY-", deleted=True
+    ).values_list("cluster_id", flat=True)
+    assert set(closed) == {"E-MANY-4", "E-MANY-5", "E-MANY-6"}
+    assert count == 3
+    assert len(names) == 2 and set(names) < set(closed)
 
 
 def test_assign_derives_occurrences_from_live_rows(
