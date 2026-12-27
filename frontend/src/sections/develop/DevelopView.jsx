@@ -28,6 +28,7 @@ import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import { QUICKSTART_DATASET } from "src/components/empty-state/quickstarts";
 import { useAuthContext } from "src/auth/hooks";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -144,18 +145,6 @@ const BELOW_MD_QUERY = "(max-width:899.95px)";
 const UNDO_MS = 10000;
 const DELETE_FAILED_MESSAGE =
   "Couldn't delete. The dataset is back in the list.";
-
-function deleteDatasetErrorMessage(error) {
-  const status = error?.statusCode ?? error?.response?.status;
-  const body = error?.response?.data ?? error;
-  if (status === 409 && body?.code === "dataset_in_use") {
-    const message = body?.message ?? body?.detail ?? body?.result;
-    if (typeof message === "string" && message.trim()) {
-      return message.trim();
-    }
-  }
-  return DELETE_FAILED_MESSAGE;
-}
 
 const readJson = (store, key, fallback) => {
   try {
@@ -488,8 +477,11 @@ const DevelopView = () => {
     setAddOpen(true);
   }, []);
 
+  // The delete is sent when the Undo window ends, so the browser asks before
+  // the tab closes with one still waiting.
+  useBeforeUnload(pendingDelete.length > 0);
   // Delete: confirm by name with counts, hide at once, commit after the
-  // 10 s Undo window (DL#45, F6).
+  // Undo window (DL#45, F6).
   const commitDelete = useCallback(
     (rows) => {
       const ids = rows.map((r) => r.id);
@@ -519,8 +511,8 @@ const DevelopView = () => {
             data: { dataset_ids: ids },
           });
           trackEvent(Events.datasetDeleteClicked);
-        } catch (error) {
-          notify(deleteDatasetErrorMessage(error), {
+        } catch {
+          notify(DELETE_FAILED_MESSAGE, {
             variant: "error",
             key: "dataset-delete-failed",
           });
