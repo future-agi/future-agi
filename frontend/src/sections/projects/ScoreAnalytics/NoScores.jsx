@@ -14,6 +14,8 @@ import { pickedGiver } from "./scoreText";
 // or none from the picked giver. Each says which it is and leads on.
 
 const CLOUD_API = "https://api.futureagi.com";
+// The title takes the focus when a score without answers is opened.
+const TITLE_PROPS = { tabIndex: -1 };
 
 /** An answer to each kind of score, as the API takes it. */
 const ANSWERS = {
@@ -65,6 +67,7 @@ function FirstScore({ projectId, title, description, labels, onAnnotate }) {
     <EmptyState
       icon="solar:star-linear"
       title={title}
+      titleProps={TITLE_PROPS}
       description={description}
       action={
         isNamed ? (
@@ -247,6 +250,7 @@ export function NoScoresHere({
       variant="no-results"
       icon="solar:calendar-linear"
       title={`${what}${who} ${when}`}
+      titleProps={TITLE_PROPS}
       // Without one nothing is said: the server looks for it only so long.
       description={
         lastAt

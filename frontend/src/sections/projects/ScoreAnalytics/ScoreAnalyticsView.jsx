@@ -134,8 +134,11 @@ function useKeptScroll(isReady, scoreId) {
     const part = hash && ref.current.querySelector(`[id="${hash.slice(1)}"]`);
     if (part) part.scrollIntoView({ block: "start" });
     else ref.current.scrollTop = 0;
+    // Without answers the first heading is the one that says so.
     if (isOpened && scoreId)
-      (part || ref.current.querySelector("h1"))?.focus({ preventScroll: true });
+      (part || ref.current.querySelector("h1, h2"))?.focus({
+        preventScroll: true,
+      });
   }, [isReady, key, hash, arrivedBy, scoreId]);
   const onScroll = (event) => {
     if (event.target === ref.current)

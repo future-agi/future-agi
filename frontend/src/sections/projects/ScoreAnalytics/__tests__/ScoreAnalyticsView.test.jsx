@@ -208,6 +208,24 @@ describe("Annotation scores", () => {
     expect(title).toHaveFocus();
   });
 
+  it.each([
+    [null, "Nobody has given Quality yet"],
+    ["2026-07-01T10:00:00Z", "No Quality answers in this range"],
+  ])(
+    "moves it to what is said of an opened score without answers, last given %s",
+    (lastAt, said) => {
+      hook.list = ok(
+        overview([overviewRow("t")], { unscored: [label("s")] }),
+      );
+      hook.report = ok(
+        starReport([0, 0, 0, 0, 0], { details: { last_at: lastAt } }),
+      );
+      renderView();
+      fireEvent.click(screen.getByRole("link", { name: "Quality" }));
+      expect(screen.getByRole("heading", { name: said })).toHaveFocus();
+    },
+  );
+
   it("leaves the focus where it was when a score's own page is loaded", () => {
     renderView(`${PAGE}?score=t`);
     expect(screen.getByRole("heading", { level: 1 })).not.toHaveFocus();
