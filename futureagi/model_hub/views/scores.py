@@ -1097,8 +1097,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 and _user_exclusively_in_org(request.user, request.organization)
             ):
                 note_project_id = (
-                    getattr(span_notes_target, "project_id", None)
-                    or tracer_project_id
+                    getattr(span_notes_target, "project_id", None) or tracer_project_id
                 )
                 existing_qs = SpanNotes.objects.filter(
                     Q(organization=request.organization) | Q(organization__isnull=True),
@@ -1118,10 +1117,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         if span_note.organization_id is None:
                             span_note.organization = request.organization
                             update_fields.append("organization")
-                        if (
-                            span_note.project_id is None
-                            and note_project_id is not None
-                        ):
+                        if span_note.project_id is None and note_project_id is not None:
                             span_note.project_id = note_project_id
                             update_fields.append("project")
                         span_note.save(update_fields=update_fields)

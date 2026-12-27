@@ -64,11 +64,8 @@ def backfill_spannotes_org_project(
                 continue
             span_project_id, span_org_id = resolved
             if (
-                note.organization_id is not None
-                and note.organization_id != span_org_id
-            ) or (
-                note.project_id is not None and note.project_id != span_project_id
-            ):
+                note.organization_id is not None and note.organization_id != span_org_id
+            ) or (note.project_id is not None and note.project_id != span_project_id):
                 stats["skipped_conflict"] += 1
                 continue
             if note.organization_id is None:
