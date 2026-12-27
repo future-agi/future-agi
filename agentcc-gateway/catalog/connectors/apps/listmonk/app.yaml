@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "listmonk"
-version: "1.0.0"
+version: "1.0.1"
 name: "listmonk"
 description: "High-performance self-hosted newsletter and mailing list manager for marketing broadcasts."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://listmonk.app/docs/apis/apis/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://listmonk.app/docs/apis/apis/"

@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "usersnap"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -9,20 +9,16 @@ vendorStatus:
 transport:
   kind: "http"
   url: "https://mcp.usersnap.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "X-API-Key"
-      secret: true
-      label: "Usersnap MCP token"
-      help: "MCP access token from your Usersnap workspace."
-      helpUrl: "https://docs.usersnap.com/"
+  kind: "mcp_oauth"
+  help: "Sign in with Usersnap, which sends people back only to addresses it has checked."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -35,8 +31,14 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.usersnap.com/"
-    fetchedAt: "2026-12-04"
+    url: "https://help.usersnap.com/docs/mcp-connector.md"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://help.usersnap.com/docs/mcp-connector.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://help.usersnap.com/docs/mcp-connector.md"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

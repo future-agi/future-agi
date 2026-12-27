@@ -1,14 +1,15 @@
 schema: "connector-manifest/v1#provider"
 app: "hotglue"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.hotglue.xyz/v1"
+  url: "https://mcp.hotglue.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
@@ -18,11 +19,12 @@ auth:
   kind: "api_key"
   credentialParts:
     - in: "header"
-      name: "x-api-key"
+      name: "Authorization"
+      prefix: "Bearer "
       secret: true
-      label: "hotglue MCP token"
-      help: "MCP access token from your hotglue workspace."
-      helpUrl: "https://docs.hotglue.xyz"
+      label: "hotglue API key"
+      help: "Your hotglue API key, from the environment settings in hotglue."
+      helpUrl: "https://docs.hotglue.com/api-reference/authentication.md"
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -35,8 +37,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.hotglue.xyz"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.hotglue.com/api-reference/mcp/hotglue-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.hotglue.com/api-reference/mcp/hotglue-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.hotglue.com/api-reference/mcp/hotglue-mcp.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://docs.hotglue.com/api-reference/mcp/hotglue-mcp.md"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

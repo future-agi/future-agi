@@ -1,17 +1,18 @@
 schema: "connector-manifest/v1#provider"
 app: "local-redis-mcp"
 id: "local"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_local"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "stdio"
-  command: "npx"
+  command: "uvx"
   args:
-    - "-y"
-    - "@redis/mcp-server"
+    - "--from"
+    - "redis-mcp-server@latest"
+    - "redis-mcp-server"
 hosted: false
 trusted: false
 accountModes:
@@ -29,9 +30,12 @@ quality:
 lifecycle:
   status: "active"
 sources:
-  - fact: "kind"
-    url: "https://github.com/redis/mcp-redis"
-    fetchedAt: "2026-12-04"
+  - fact: "transport.command"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/install/"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.args"
+    url: "https://redis.io/docs/latest/integrate/redis-mcp/install/"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

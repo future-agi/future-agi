@@ -1,29 +1,29 @@
 schema: "connector-manifest/v1#provider"
 app: "synq-data"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.synq.io/v1"
+  url: "https://{host}/mcp"
+  urlVariables:
+    host:
+      description: "The MCP host of your Coalesce Quality region: mcp.synq.io (EU), mcp.us.synq.io or mcp.au.synq.io."
+      pattern: '^mcp(\.(us|au))?\.synq\.io$'
+      scope: "org"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "SYNQ MCP token"
-      help: "MCP access token from your SYNQ workspace."
-      helpUrl: "https://docs.synq.io"
+  kind: "mcp_oauth"
+  help: "Sign in with your Coalesce Quality (SYNQ) account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +36,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.synq.io"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.synq.io/scout/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.synq.io/scout/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.synq.io/scout/mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.host"
+    url: "https://docs.synq.io/scout/mcp"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

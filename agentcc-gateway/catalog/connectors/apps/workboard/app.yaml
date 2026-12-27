@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "workboard"
-version: "1.0.0"
+version: "1.0.1"
 name: "WorkBoard"
 description: "Enterprise OKR alignment, executive scorecards, and quarterly business reviews MCP."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "okrs"
   - "scorecards"
   - "alignment"
-docsUrl: "https://docs.workboard.com"
+docsUrl: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

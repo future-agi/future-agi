@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "orangehrm-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "OrangeHRM MCP"
 description: "Local stdio MCP server managing self-hosted OrangeHRM employee PIM and leave records."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.orangehrm.com/en/resources/documentation"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.orangehrm.com/en/resources/documentation"

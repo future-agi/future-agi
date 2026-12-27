@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "celery-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Celery Task Queue MCP"
 description: "Local stdio MCP server monitoring Python Celery workers, queues, and task results."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.celeryq.dev"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.celeryq.dev"

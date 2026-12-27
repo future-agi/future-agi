@@ -15,10 +15,11 @@ import (
 // environment and gets none. Apps the vendor's own pages could not confirm
 // are skipped, and a skipped app must stay absent. ActiveCampaign left this
 // list when it was added as a REST connector over its API key: it was
-// skipped here only for having no MCP OAuth path.
+// skipped here only for having no MCP OAuth path. BambooHR left it when its
+// vendor documented an MCP server of its own.
 var (
 	wave6Added   = []string{"folk", "hibob"}
-	wave6Skipped = []string{"bamboohr", "dynamics365", "metabase", "okta", "rippling", "zoho-desk", "heap"}
+	wave6Skipped = []string{"dynamics365", "metabase", "okta", "rippling", "zoho-desk", "heap"}
 )
 
 func repoCatalog6(t *testing.T) *manifest.Catalog {

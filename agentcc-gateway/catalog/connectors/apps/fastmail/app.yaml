@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fastmail"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fastmail"
 description: "Standards-based JMAP email and Masked Email communications platform for privacy-conscious teams."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "masked-email"
   - "mailboxes"
   - "privacy"
-docsUrl: "https://www.fastmail.com/dev/"
+docsUrl: "https://www.fastmail.help/hc/en-us/articles/15869557281295-Connecting-AI-tools-via-Fastmail-s-MCP-server"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

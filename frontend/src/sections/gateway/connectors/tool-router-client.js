@@ -396,7 +396,7 @@ function resolveVirtualMcpOrigin({
 
 export function buildVirtualMcpBundlePlan({
   bundleName = "enterprise-agent-bundle",
-  connectors = ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"],
+  connectors = ["google-sheets", "google-drive", "twilio"],
   mode = "router",
   requireApprovalForWrite = true,
   baseUrl,

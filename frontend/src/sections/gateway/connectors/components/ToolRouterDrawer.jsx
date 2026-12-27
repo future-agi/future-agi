@@ -81,28 +81,26 @@ function toolNames(names) {
 const seenByAClient = (name) => name?.replace(/[^\w.-]/gu, "_");
 
 const SAMPLE_QUERIES = [
-  "Invoke AWS Lambda function and upload object to AWS S3",
+  "Create a task in Google Tasks and update a Google Sheets row",
   "Send an SMS notification via Twilio",
   "List Okta enterprise users and audit logs",
   "Query Jira issues and Confluence spaces",
-  "Run Future AGI TraceAI standalone evaluation",
+  "Upload a file to Google Drive and post to a Discord channel",
 ];
 
 const QUICK_BUNDLE_APPS = [
-  "aws-s3",
-  "aws-lambda",
+  "google-sheets",
+  "google-drive",
   "twilio",
   "shopify",
   "okta",
   "jira",
   "confluence",
-  "zoho-crm",
-  "quickbooks",
-  "bamboohr",
+  "sendgrid",
+  "discord",
+  "microsoft-onedrive",
   "openai",
-  "anthropic",
   "brave-search",
-  "future-agi-traceai",
 ];
 
 function bundleSignature({ slug, connectors, mode, requireApprovalForWrite }) {
@@ -160,7 +158,7 @@ export default function ToolRouterDrawer({
     if (connectedServers.length > 0) {
       return connectedServers.slice(0, 5).map((s) => s.id);
     }
-    return ["aws-s3", "aws-lambda", "twilio", "future-agi-traceai"];
+    return ["google-sheets", "google-drive", "twilio"];
   }, [connectedServers]);
 
   const [tab, setTab] = useState("router");
@@ -634,8 +632,8 @@ export default function ToolRouterDrawer({
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
               {routeResult.matches.length === 0 ? (
                 <Alert severity="info">
-                  No matching tools. Try a connector or action, such as AWS
-                  Lambda, Twilio SMS or Jira issues.
+                  No matching tools. Try a connector or action, such as Google
+                  Sheets, Twilio SMS or Jira issues.
                 </Alert>
               ) : (
                 routeResult.matches.map((match) => (

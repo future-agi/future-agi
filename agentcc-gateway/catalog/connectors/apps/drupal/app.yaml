@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "drupal"
-version: "1.0.0"
+version: "1.0.1"
 name: "Drupal"
 description: "Enterprise open-source CMS exposing JSON:API content nodes, taxonomies, and media entities."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.drupal.org/docs/core-modules-and-themes/core-modules/jsonapi-module"

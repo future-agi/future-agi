@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jfrog-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "JFrog Platform MCP"
 description: "Official JFrog remote MCP server for Artifactory package search, build promotion, and Xray."
 vendor:
@@ -19,7 +19,7 @@ tags:
   - "artifactory"
   - "builds"
   - "mcp"
-docsUrl: "https://jfrog.com/help/r/jfrog-rest-apis/"
+docsUrl: "https://docs.jfrog.com/integrations/docs/enable-the-jfrog-mcp-server"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

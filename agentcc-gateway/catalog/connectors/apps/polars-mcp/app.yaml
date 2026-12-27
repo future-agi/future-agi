@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "polars-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Polars DataFrame MCP"
 description: "High-speed local DataFrame transformations and Parquet profiling powered by Polars."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.pola.rs"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.pola.rs"

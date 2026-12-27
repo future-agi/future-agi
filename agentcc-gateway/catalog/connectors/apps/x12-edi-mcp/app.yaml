@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "x12-edi-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "ANSI X12 Freight EDI MCP"
 description: "Parse and validate ANSI X12 850/856/204/214 supply chain and freight EDI payloads locally."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://x12.org/products/transaction-sets"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://x12.org/products/transaction-sets"

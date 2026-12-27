@@ -1,14 +1,15 @@
 schema: "connector-manifest/v1#provider"
 app: "snipcart"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.snipcart.com/mcp"
+  url: "https://ai.snipcart.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
@@ -18,12 +19,11 @@ auth:
   kind: "api_key"
   credentialParts:
     - in: "header"
-      name: "Authorization"
-      prefix: "Basic "
+      name: "X-Snipcart-Api-Key"
       secret: true
-      label: "Snipcart MCP token"
-      help: "MCP access token from your Snipcart workspace."
-      helpUrl: "https://docs.snipcart.com/v3/api-reference/introduction"
+      label: "Secret API key"
+      help: "Your secret API key from Account > API Keys. A test key starts with ST_, a live one with SL_."
+      helpUrl: "https://docs.snipcart.com/v3/mcp-server/installation"
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +36,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.snipcart.com/v3/api-reference/introduction"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.snipcart.com/v3/mcp-server/installation"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.snipcart.com/v3/mcp-server/installation"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.snipcart.com/v3/mcp-server/installation"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://docs.snipcart.com/v3/mcp-server/installation"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "opencart"
-version: "1.0.0"
+version: "1.0.1"
 name: "OpenCart"
 description: "Open-source PHP online store platform exposing product catalogs, carts, vouchers, and orders."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.opencart.com/en-gb/system/users/api/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.opencart.com/en-gb/system/users/api/"

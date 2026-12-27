@@ -1,29 +1,24 @@
 schema: "connector-manifest/v1#provider"
 app: "securityscorecard"
 id: "vendor-mcp"
-version: "1.0.1"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.securityscorecard.io/mcp"
+  url: "https://mcp.securityscorecard.io/v1/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "SecurityScorecard MCP token"
-      help: "MCP access token from your SecurityScorecard workspace."
-      helpUrl: "https://securityscorecard.readme.io/"
+  kind: "mcp_oauth"
+  help: "Sign in with your SecurityScorecard account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -33,12 +28,17 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://securityscorecard.readme.io/"
-    fetchedAt: "2026-12-04"
+    url: "https://mcp.securityscorecard.io/.well-known/oauth-protected-resource"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://mcp.securityscorecard.io/.well-known/oauth-protected-resource"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://mcp.securityscorecard.io/.well-known/oauth-protected-resource"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

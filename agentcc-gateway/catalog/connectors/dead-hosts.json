@@ -310,7 +310,6 @@
     "mcp.kodif.io",
     "mcp.konghq.com",
     "mcp.koyfin.com",
-    "mcp.krispcall.com",
     "mcp.kuehne-nagel.com",
     "mcp.langdb.ai",
     "mcp.ledgy.com",
@@ -391,7 +390,6 @@
     "mcp.satismeter.com",
     "mcp.saviyntcloud.com",
     "mcp.sdmx.oecd.org",
-    "mcp.securityscorecard.io",
     "mcp.sellfy.com",
     "mcp.semanticscholar.org",
     "mcp.sendtrumpet.com",
@@ -439,7 +437,6 @@
     "mcp.uniprot.org",
     "mcp.unqork.com",
     "mcp.uptodate.com",
-    "mcp.useplunk.com",
     "mcp.v7labs.com",
     "mcp.vellum.ai",
     "mcp.veza.com",
@@ -2758,15 +2755,6 @@
       "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
     },
     {
-      "appId": "krispcall",
-      "providerId": "vendor-mcp",
-      "source": "transport.url",
-      "host": "mcp.krispcall.com",
-      "url": "https://mcp.krispcall.com/mcp",
-      "reason": "HOST_NXDOMAIN",
-      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
-    },
-    {
       "appId": "kubecost",
       "providerId": "futureagi-rest",
       "source": "tools.x-origin",
@@ -3674,15 +3662,6 @@
       "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
     },
     {
-      "appId": "plunk",
-      "providerId": "vendor-mcp",
-      "source": "transport.url",
-      "host": "mcp.useplunk.com",
-      "url": "https://mcp.useplunk.com/mcp",
-      "reason": "HOST_NXDOMAIN",
-      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
-    },
-    {
       "appId": "podia",
       "providerId": "vendor-mcp",
       "source": "transport.url",
@@ -4040,15 +4019,6 @@
       "reason": "ENDPOINT_HTTP_404",
       "statusCode": 404,
       "detail": "HTTP 404 Not Found on MCP endpoint"
-    },
-    {
-      "appId": "securityscorecard",
-      "providerId": "vendor-mcp",
-      "source": "transport.url",
-      "host": "mcp.securityscorecard.io",
-      "url": "https://mcp.securityscorecard.io/mcp",
-      "reason": "HOST_NXDOMAIN",
-      "detail": "HOST_NXDOMAIN agreed by 8.8.8.8:53=HOST_NXDOMAIN, 1.1.1.1:53=HOST_NXDOMAIN"
     },
     {
       "appId": "select-star",

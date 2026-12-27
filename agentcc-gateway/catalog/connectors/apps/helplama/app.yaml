@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "helplama"
-version: "1.0.0"
+version: "1.0.1"
 name: "Helplama"
 description: "Ecommerce helpdesk automating delivery delay alerts, return workflows, and agent training."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.helplama.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.helplama.com/"

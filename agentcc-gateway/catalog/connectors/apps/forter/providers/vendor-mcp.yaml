@@ -1,29 +1,24 @@
 schema: "connector-manifest/v1#provider"
 app: "forter"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.forter.com/mcp"
+  url: "https://mcp.forter.com/v1"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "Forter MCP token"
-      help: "MCP access token from your Forter workspace."
-      helpUrl: "https://portal.forter.com/docs"
+  kind: "mcp_oauth"
+  help: "Sign in with your Forter portal account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +31,14 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://portal.forter.com/docs"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.forter.com/mcp/getting-started.md"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.forter.com/mcp/getting-started.md"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.forter.com/mcp/getting-started.md"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

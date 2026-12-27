@@ -1,0 +1,52 @@
+schema: "connector-manifest/v1#provider"
+app: "bamboohr"
+id: "mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{subdomain}.bamboohr.com/api/mcp"
+  urlVariables:
+    subdomain:
+      description: "Your BambooHR subdomain, the part before .bamboohr.com in the address you sign in at."
+      pattern: '^[a-z0-9][a-z0-9-]{0,62}$'
+      scope: "org"
+  variant: "streamable"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+  - "user"
+auth:
+  kind: "mcp_oauth"
+  help: "BambooHR registers no app by itself: create one in its developer portal with the mcp scope and give its client ID and secret here."
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://documentation.bamboohr.com/docs/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://documentation.bamboohr.com/docs/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://documentation.bamboohr.com/docs/mcp-server"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.subdomain"
+    url: "https://documentation.bamboohr.com/docs/mcp-server"
+    fetchedAt: "2026-12-27"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

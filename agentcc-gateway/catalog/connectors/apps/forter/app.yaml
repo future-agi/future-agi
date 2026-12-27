@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "forter"
-version: "1.0.0"
+version: "1.0.1"
 name: "Forter"
 description: "Real-time eCommerce fraud decisioning platform powered by a global merchant identity graph."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "identity-graph"
   - "emv-3ds"
   - "abuse-prevention"
-docsUrl: "https://portal.forter.com/docs"
+docsUrl: "https://docs.forter.com/mcp/getting-started.md"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

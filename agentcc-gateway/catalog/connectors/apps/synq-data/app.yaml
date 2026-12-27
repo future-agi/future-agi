@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "synq-data"
-version: "1.0.0"
+version: "1.0.1"
 name: "SYNQ"
 description: "Data reliability platform mapping data products, SLAs, and incident ownership."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "data-products"
   - "lineage"
   - "incidents"
-docsUrl: "https://docs.synq.io"
+docsUrl: "https://docs.synq.io/scout/mcp"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

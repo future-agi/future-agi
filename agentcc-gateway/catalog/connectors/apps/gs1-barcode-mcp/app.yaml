@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gs1-barcode-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "GS1 Logistics Barcode MCP"
 description: "Decode and validate GS1-128, GTIN, SSCC pallet labels, and EPCIS 2.0 trace events locally."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.gs1.org/standards/barcodes"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://www.gs1.org/standards/barcodes"

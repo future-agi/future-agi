@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: "dynatrace"
-version: "1.0.1"
+version: "2.0.0"
 name: "Dynatrace"
-description: "Query Dynatrace Davis AI problems, monitored entities, SLOs, synthetic monitors, and ActiveGates."
+description: "Ask Dynatrace about problems, entities and logs, and write and explain DQL queries."
 vendor:
   name: "Dynatrace"
   domains:
@@ -18,11 +18,10 @@ tags:
   - "davis-ai"
   - "slo"
   - "traces"
-docsUrl: "https://docs.dynatrace.com/docs/dynatrace-api"
-defaultProvider: "futureagi-rest"
+docsUrl: "https://docs.dynatrace.com/docs/dynatrace-intelligence/dynatrace-mcp"
+defaultProvider: "mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-14"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.dynatrace.com/docs/dynatrace-api"

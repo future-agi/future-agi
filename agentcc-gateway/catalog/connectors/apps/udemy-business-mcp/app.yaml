@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "udemy-business-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Udemy Business MCP"
 description: "Search enterprise training courses, assign learning paths, and track seat hours via Udemy MCP."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "upskilling"
   - "courses"
   - "mcp"
-docsUrl: "https://business-support.udemy.com/hc/en-us/articles/115012699288"
+docsUrl: "https://business-support.udemy.com/hc/en-us/articles/34213384429335-How-to-Integrate-the-Udemy-Business-MCP-Server-With-Your-AI-Tool"
 defaultProvider: "vendor-mcp"
 lifecycle:
   status: "active"

@@ -53,6 +53,8 @@ def test_every_vendor_local_provider_says_it_on_hosted(monkeypatch):
     local = [key for key, kind in _kinds().items() if kind == "vendor_local"]
     assert {app for app, _ in local} >= LOCAL_RUNTIME_APPS
     for key in local:
+        if plans[key].code == catalog.SUNSET:
+            continue  # a retired app says that it is retired
         assert plans[key].message == HOSTED_REASON, key
 
 

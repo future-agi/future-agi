@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "gs1-barcode-mcp"
 id: "local"
-version: "1.0.0"
+version: "1.0.1"
 kind: "vendor_local"
 publisher: "vendor"
 vendorStatus:
@@ -27,7 +27,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "kind"
     url: "https://www.gs1.org/standards/barcodes"

@@ -1,14 +1,20 @@
 schema: "connector-manifest/v1#provider"
 app: "workboard"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.workboard.com/v1"
+  url: "https://{host}/wb/mcp"
+  urlVariables:
+    host:
+      description: "The host of your WorkBoard region: www.myworkboard.com or www.myworkboard.eu."
+      pattern: '^www\.myworkboard\.(com|eu)$'
+      scope: "org"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
@@ -21,9 +27,9 @@ auth:
       name: "Authorization"
       prefix: "Bearer "
       secret: true
-      label: "WorkBoard MCP token"
-      help: "MCP access token from your WorkBoard workspace."
-      helpUrl: "https://docs.workboard.com"
+      label: "WorkBoard token"
+      help: "A WorkBoard token of your own account, as the setup guide describes."
+      helpUrl: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +42,20 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.workboard.com"
-    fetchedAt: "2026-12-04"
+    url: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.host"
+    url: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.credentialParts"
+    url: "https://support.myworkboard.eu/en/articles/15080137-connect-an-ai-client-to-workboard-mcp"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

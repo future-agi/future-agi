@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hledger-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "hledger Accounting MCP"
 description: "Local stdio MCP server running hledger balance sheets, income statements, and journal queries."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://hledger.org/hledger.html"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://hledger.org/hledger.html"

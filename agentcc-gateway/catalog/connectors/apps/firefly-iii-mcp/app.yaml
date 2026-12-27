@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "firefly-iii-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Firefly III Finance MCP"
 description: "Local stdio MCP server connecting to self-hosted Firefly III financial ledgers, budgets, and rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api-docs.firefly-iii.org/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.firefly-iii.org/"

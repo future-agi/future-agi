@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "local-vitest-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vitest Runner Local MCP"
 description: "Local stdio MCP server for executing Vitest unit tests and streaming structured coverage results."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://vitest.dev/guide/"
 defaultProvider: "local"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://vitest.dev/guide/"

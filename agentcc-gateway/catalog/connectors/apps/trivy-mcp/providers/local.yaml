@@ -1,17 +1,16 @@
 schema: "connector-manifest/v1#provider"
 app: "trivy-mcp"
 id: "local"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_local"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "stdio"
-  command: "npx"
+  command: "trivy"
   args:
-    - "-y"
-    - "@aquasecurity/trivy-mcp"
+    - "mcp"
 hosted: false
 trusted: false
 accountModes:
@@ -29,9 +28,12 @@ quality:
 lifecycle:
   status: "active"
 sources:
-  - fact: "kind"
-    url: "https://trivy.dev/latest/docs/"
-    fetchedAt: "2026-12-04"
+  - fact: "transport.command"
+    url: "https://github.com/aquasecurity/trivy-mcp"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.args"
+    url: "https://github.com/aquasecurity/trivy-mcp"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

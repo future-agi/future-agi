@@ -1,29 +1,24 @@
 schema: "connector-manifest/v1#provider"
 app: "elementary-data"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.elementary-data.com/v1"
+  url: "https://prod.api.elementary-data.com/mcp"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "Elementary Data MCP token"
-      help: "MCP access token from your Elementary Data workspace."
-      helpUrl: "https://docs.elementary-data.com"
+  kind: "mcp_oauth"
+  help: "Sign in with your Elementary Cloud account."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +31,14 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://docs.elementary-data.com"
-    fetchedAt: "2026-12-04"
+    url: "https://docs.elementary-data.com/cloud/mcp/setup-guide"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://docs.elementary-data.com/cloud/mcp/setup-guide"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://docs.elementary-data.com/cloud/mcp/setup-guide"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

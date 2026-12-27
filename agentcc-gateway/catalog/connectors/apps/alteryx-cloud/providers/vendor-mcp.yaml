@@ -1,29 +1,29 @@
 schema: "connector-manifest/v1#provider"
 app: "alteryx-cloud"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "2.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
   label: "unknown"
 transport:
   kind: "http"
-  url: "https://mcp.alteryxcloud.com/v1"
+  url: "https://{region}.alteryxcloud.com/mcp/v1"
+  urlVariables:
+    region:
+      description: "Your Alteryx One region: us1, eu1 or au1."
+      pattern: '^(us1|eu1|au1)$'
+      scope: "org"
+  variant: "streamable"
   era: "auto"
 hosted: true
 trusted: false
 accountModes:
   - "agent"
+  - "user"
 auth:
-  kind: "api_key"
-  credentialParts:
-    - in: "header"
-      name: "Authorization"
-      prefix: "Bearer "
-      secret: true
-      label: "Alteryx Analytics Cloud MCP token"
-      help: "MCP access token from your Alteryx Analytics Cloud workspace."
-      helpUrl: "https://help.alteryx.com"
+  kind: "mcp_oauth"
+  help: "Sign in with an Alteryx One account of a Professional or Enterprise Edition. Alteryx sends people back only to addresses it has approved."
 tools:
   source: "upstream_mcp"
   defaultPosture: "ask"
@@ -36,8 +36,17 @@ lifecycle:
   status: "active"
 sources:
   - fact: "transport.url"
-    url: "https://help.alteryx.com"
-    fetchedAt: "2026-12-04"
+    url: "https://help.alteryx.com/agent-studio/en/alteryx-mcp-server/connect-an-ai-app-to-the-alteryx-mcp-server.html"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.variant"
+    url: "https://help.alteryx.com/agent-studio/en/alteryx-mcp-server/connect-an-ai-app-to-the-alteryx-mcp-server.html"
+    fetchedAt: "2026-12-27"
+  - fact: "auth.kind"
+    url: "https://help.alteryx.com/agent-studio/en/alteryx-mcp-server/connect-an-ai-app-to-the-alteryx-mcp-server.html"
+    fetchedAt: "2026-12-27"
+  - fact: "transport.urlVariables.region"
+    url: "https://help.alteryx.com/agent-studio/en/alteryx-mcp-server/connect-an-ai-app-to-the-alteryx-mcp-server.html"
+    fetchedAt: "2026-12-27"
 x-omega:
   ee: "exclude"
   oss: "exclude"

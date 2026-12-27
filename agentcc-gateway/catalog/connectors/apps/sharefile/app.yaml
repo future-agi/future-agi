@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sharefile"
-version: "1.0.0"
+version: "1.0.1"
 name: "ShareFile"
 description: "Secure client file portals, document request lists, and collaboration workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.sharefile.com/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-27"
 sources:
   - fact: "vendor.domains"
     url: "https://api.sharefile.com/docs"
