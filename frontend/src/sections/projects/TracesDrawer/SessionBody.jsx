@@ -212,7 +212,26 @@ const SessionBody = React.forwardRef(function SessionBody(
     was.current = readConversation(exchanges, { total, was: was.current });
     return was.current;
   }, [exchanges, total]);
-  const { turns } = model;
+  const { turns, of } = model;
+  // What the turns get of it stays the same object while pages come in, for
+  // else each page would draw every reply again. A turn something changed for
+  // is told so by itself (`made` in SessionConversation).
+  const latest = useRef(model);
+  latest.current = model;
+  const steady = useMemo(
+    () => ({
+      at: (index) => latest.current.at(index),
+      codes: () => latest.current.codes(),
+      get turns() {
+        return latest.current.turns;
+      },
+      get agents() {
+        return latest.current.agents;
+      },
+      of,
+    }),
+    [of],
+  );
 
   // ---- What is open ----
   // Opened at its beginning a session is there to be read: every reply is
@@ -274,16 +293,23 @@ const SessionBody = React.forwardRef(function SessionBody(
     kept: held.place,
     say,
   });
-  const { reading } = place;
 
   // ---- The search ----
   const [current, setCurrent] = useState(null);
+  // The turn of the match one went to, and where that left the words: it is
+  // the turn one reads until the words are scrolled on.
+  const [matched, setMatched] = useState(null);
   const found = useFind(exchanges, finding ? query : "", {
     raw,
     current,
     callsOpen: view.calls,
   });
   const searching = finding && query.trim() !== "";
+  const isAtMatch =
+    searching &&
+    matched !== null &&
+    Math.abs((place.scroller()?.scrollTop ?? 0) - matched.top) < 4;
+  const reading = isAtMatch ? matched.index : place.reading;
   const newest = useRef(null);
   newest.current = {
     place,
@@ -300,6 +326,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     place.keep(() => {
       onQuery(text);
       setCurrent(null);
+      setMatched(null);
     });
   const stepMatch = (way, text) => {
     const from = text === query ? current : null;
@@ -334,6 +361,7 @@ const SessionBody = React.forwardRef(function SessionBody(
     const down =
       el.getBoundingClientRect().top - box.getBoundingClientRect().top;
     box.scrollTop += down - box.clientHeight * MATCH_AT;
+    setMatched({ index, top: box.scrollTop });
   };
 
   // ---- What a turn can do: the same object for its whole life ----
@@ -387,8 +415,8 @@ const SessionBody = React.forwardRef(function SessionBody(
     [],
   );
   const shared = useMemo(
-    () => ({ model, wide, rows: place.rows, kept: held.turns, act }),
-    [model, wide, place.rows, held, act],
+    () => ({ model: steady, wide, rows: place.rows, kept: held.turns, act }),
+    [steady, wide, place.rows, held, act],
   );
   const isOpen = (index) =>
     (searching && found.turns.has(index)) || allOpen !== view.but.has(index);
@@ -555,6 +583,7 @@ const SessionBody = React.forwardRef(function SessionBody(
                 words={
                   opening.seeking ? { ...words, status: "waiting" } : words
                 }
+                made={model.at}
                 unit={unit}
                 projectId={projectId}
                 wide={wide}

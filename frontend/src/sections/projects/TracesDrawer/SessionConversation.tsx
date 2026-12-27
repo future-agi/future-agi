@@ -51,6 +51,9 @@ export interface TurnDeeds {
 
 interface TurnRowProps {
   exchange: Exchange;
+  /** Another object when something of the turn changed that the others decide,
+   * as whether its reply was given before: then it is drawn again. */
+  made: unknown;
   projectId: string | undefined;
   open: boolean;
   raw: boolean;
@@ -68,6 +71,7 @@ interface TurnRowProps {
 // a long session never reads the detail of every trace.
 const TurnRow = memo(function TurnRow({
   exchange,
+  made: _made,
   projectId,
   callsOpen,
   over,
@@ -204,6 +208,8 @@ function partsOf(exchanges: Exchange[], shown: ReadonlySet<number>): Part[] {
 
 export interface SessionConversationProps {
   words: SessionWords;
+  /** What the conversation's model holds of a turn, by its place. */
+  made(index: number): unknown;
   unit: ConversationUnit;
   projectId: string | undefined;
   wide: boolean;
@@ -227,6 +233,7 @@ export interface SessionConversationProps {
 
 function SessionConversation({
   words,
+  made,
   unit,
   projectId,
   wide,
@@ -353,6 +360,7 @@ function SessionConversation({
           <TurnRow
             key={index}
             exchange={exchange}
+            made={made(index)}
             projectId={projectId}
             open={isOpen(index)}
             raw={raw}
