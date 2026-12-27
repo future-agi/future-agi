@@ -393857,6 +393857,27 @@
                 },
                 "top": {
                     "$ref": "#/definitions/ScoreWhereTop"
+                },
+                "traces": {
+                    "title": "Traces",
+                    "description": "How many scored traces were sorted.",
+                    "type": "integer"
+                },
+                "scored_traces": {
+                    "title": "Scored traces",
+                    "description": "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+                    "type": "integer"
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Since when the sorted ones were scored, where those are not all.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "before_left_out": {
+                    "title": "Before left out",
+                    "description": "Whether the period before is not compared because both together are too many to read.",
+                    "type": "boolean"
                 }
             }
         },

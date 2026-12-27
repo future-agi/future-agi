@@ -1432,14 +1432,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
     },
     "tracer.services.clickhouse.graph_dispatch": {
-        "_fetch_direct_raw_system_metric_graph": filed(
-            PROJECT_SET,
-            why="trace traffic counts live roots for the requested project and time window",
-        ),
         "_finite_eval_rows": filed(
             NO_SPAN_TABLE,
             why="dead code: reached only from _finite_eval_graph, which nothing calls",
             table="tracer_eval_logger",
+        ),
+        "_root_traffic_query": filed(
+            PROJECT_SET,
+            why="trace traffic counts live roots for the requested project and time window",
         ),
         "_finite_trace_span_candidates": _NO_LIVE_CALLER_TRACE_GRAPH,
         "_finite_trace_span_ids": filed(
@@ -2601,6 +2601,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.EvalTask",
         ),
         "CHSpanReader.earliest_start": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.first_hour": filed(
+            PROJECT_SET,
+            why=(
+                "when the project of an Annotation scores page began; the view "
+                "takes that project from a project manager"
+            ),
+        ),
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,

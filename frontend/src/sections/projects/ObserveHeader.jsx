@@ -588,7 +588,11 @@ const ObserveHeader = ({
             }
           >
             <Typography variant="body2" noWrap>
-              {currentProject?.label || "Select a project"}
+              {currentProject?.label ||
+                projectDetail?.name ||
+                (observeId && isLoadingProjects
+                  ? "Loading…"
+                  : "Select a project")}
             </Typography>
           </Button>
 
@@ -706,14 +710,18 @@ const ObserveHeader = ({
           </Popover>
           {/* Tag editor */}
           {/* Keyed by project: a switch mounts a fresh editor (no open
-              picker or saved state carried over to the next project). */}
+              picker or saved state carried over to the next project).
+              Its button is as wide as its box: one of its own keeps it from
+              taking a whole line where the header may wrap. */}
           {observeId && (
-            <TagEditor
-              key={observeId}
-              projectId={observeId}
-              projectName={currentProject?.label}
-              readOnly={!canEditProject}
-            />
+            <Box sx={{ minWidth: 0 }}>
+              <TagEditor
+                key={observeId}
+                projectId={observeId}
+                projectName={currentProject?.label}
+                readOnly={!canEditProject}
+              />
+            </Box>
           )}
           {/* Linked agent in header */}
           {observeId && projectDetail && (

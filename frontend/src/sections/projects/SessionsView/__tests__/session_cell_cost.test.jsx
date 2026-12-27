@@ -4,6 +4,15 @@ import { render, screen } from "src/utils/test-utils";
 import SessionCellRenderer from "../SessionCellRenderer";
 import { getSessionListColumnDef } from "../common";
 
+it.each([
+  [8799, "2h 26m"],
+  [1703, "28m 23s"],
+  [12.5, "12.5s"],
+])("writes a session of %s seconds as %s", (value, text) => {
+  render(<SessionCellRenderer column={{ colId: "duration" }} value={value} />);
+  expect(screen.getByText(text)).toBeInTheDocument();
+});
+
 describe("session cost display", () => {
   it.each([
     [1.2000000000000002, "$1.20"],
@@ -13,6 +22,9 @@ describe("session cost display", () => {
     [0.000001, "$0.000001"],
     [0.00000004, "$0.00000004"],
     [0.0015, "$0.0015"],
+    [0.0123456, "$0.0123"],
+    [0.0004567, "$0.000457"],
+    [123.4567, "$123.46"],
   ])(
     "formats %s without losing zero, unknown or microdollars",
     (value, expected) => {

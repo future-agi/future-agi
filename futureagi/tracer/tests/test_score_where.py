@@ -208,8 +208,42 @@ class TestWhere:
 
         monkeypatch.setattr(score_where, "properties_of_traces", fails)
         assert status() == "unavailable"
+        # All of them were scored in one go: none is newer than another.
         monkeypatch.setattr(score_where, "MAX_TRACES", 39)
         assert status() == "too_many"
+
+    def test_of_too_many_the_newest_are_sorted(
+        self, auth_client, project, thumbs_label, world, monkeypatch
+    ):
+        hour = timedelta(hours=1)
+        for topic, given in (("a", UP), ("b", DOWN)):
+            world.scored(thumbs_label, topic, (given, 30), at=DAY + hour)
+            world.scored(thumbs_label, topic, (given, 20), at=DAY)
+            world.scored(thumbs_label, topic, (given, 25), at=BEFORE)
+
+        monkeypatch.setattr(score_where, "MAX_TRACES", 150)
+        found = _result(_where(auth_client, project, thumbs_label))
+        assert (found["traces"], found["scored_traces"]) == (100, 100)
+        assert found["before_left_out"] is False
+        assert found["keys"][0]["values"][0]["before"] == {"n": 25, "value": 0.0}
+
+        # The range alone fits: it is sorted without the period before.
+        monkeypatch.setattr(score_where, "MAX_TRACES", 149)
+        found = _result(_where(auth_client, project, thumbs_label))
+        assert (found["status"], found["traces"]) == ("ok", 100)
+        assert found["before_left_out"] is True
+        assert "counted_from" not in found
+        assert found["keys"][0]["values"][0]["before"] is None
+
+        # Not even that: the newest, and since when.
+        monkeypatch.setattr(score_where, "MAX_TRACES", 60)
+        found = _result(_where(auth_client, project, thumbs_label))
+        assert (found["status"], found["traces"]) == ("ok", 60)
+        assert found["scored_traces"] == 100
+        assert DAY < datetime.fromisoformat(found["counted_from"]) <= DAY + hour
+        [low, high] = found["keys"][0]["values"]
+        assert (low["now"]["n"], high["now"]["n"]) == (30, 30)
+        assert low["items"] == {"traces": 30, "of_spans": 0}
 
     def test_who_may_ask(self, auth_client, api_client, project, thumbs_label):
         assert _where(api_client, project, thumbs_label).status_code in (401, 403)
