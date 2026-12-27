@@ -167,6 +167,16 @@ def require_sandbox():
         raise SandboxRequired("SANDBOX_REQUIRED")
 
 
+# The launcher (executor_init.c) found more capabilities than this image asks for.
+OLD_FILES = (
+    "This container was started privileged, by the Compose files of a release up to "
+    "v1.68, and gave up the rights that it does not need. The files are older than "
+    "the images: in the install's folder run `git pull`, then `./bin/install`. Until "
+    "then code evals do not run on a host that restricts user namespaces, such as "
+    "Ubuntu 23.10 and later."
+)
+
+
 def initialize():
     require_sandbox()
     status = process_status()
@@ -209,6 +219,8 @@ def initialize():
         os.environ["CODE_EXECUTOR_POLICY_FD"] = str(fd)
         drop_capabilities()
         verify_policy(script)
+        if os.environ.get("CODE_EXECUTOR_OLD_FILES"):
+            logging.warning(OLD_FILES)
         # The monitor must survive exec. Runtime readiness never consumes it.
         monitor_fd = monitor.detach()
         pid = start_server()

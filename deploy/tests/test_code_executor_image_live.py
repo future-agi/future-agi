@@ -88,6 +88,19 @@ while chunk := conn.recv(65536):
 sys.stdout.write(data.split(b"\r\n\r\n", 1)[1].decode())
 """
 
+# The identity and capabilities of init and of every process of its server, as JSON.
+PROCESS_RIGHTS = r"""
+import glob, json
+found = []
+for path in glob.glob("/proc/[0-9]*"):
+    argv = open(path + "/cmdline").read().split("\0")
+    if path == "/proc/1" or "server:app" in argv:
+        lines = (line.split() for line in open(path + "/status"))
+        found.append({line[0][:-1]: line[1] for line in lines
+                      if line[0].startswith(("Uid:", "Cap", "NoNewPrivs:"))})
+print(json.dumps(found))
+"""
+
 
 @unittest.skipUnless(
     os.environ.get("CODE_EXECUTOR_TEST_IMAGE") and shutil.which("docker"),
@@ -123,14 +136,14 @@ class ImageInitTests(unittest.TestCase):
     )
     HEALTH = ("python3", "-I", "-S", "/sandbox/executor_health.py")
 
-    def start(self, *mounted):
+    def start(self, *mounted, options=OPTIONS):
         image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
         name = f"executor-init-test-{os.getpid()}-{self._testMethodName[5:]}"
         mounts = []
         for file in ("executor_init.py", "executor_health.py", *mounted):
             mounts += ["-v", f"{EXECUTOR / file}:/sandbox/{file}:ro"]
         started = subprocess.run(
-            ["docker", "run", "-d", "--name", name, *self.OPTIONS, *mounts, image],
+            ["docker", "run", "-d", "--name", name, *options, *mounts, image],
             capture_output=True,
             text=True,
             timeout=120,
@@ -219,6 +232,45 @@ class ImageInitTests(unittest.TestCase):
         self.assertTrue(self.healthy(name), self.logs(name))
         self.stop_cleanly(name)
 
+    # How the Compose files up to v1.68 start it. They follow the image tag "latest", so
+    # `docker compose pull` puts this image under them.
+    OLD_FILES = (
+        "--privileged",
+        "--security-opt",
+        "label=disable",
+        "-e",
+        "CODE_EXECUTOR_API_TOKEN=" + TOKEN,
+    )
+
+    def test_a_privileged_start_gives_every_other_right_up_and_serves(self):
+        name = self.start(options=self.OLD_FILES)
+        self.assertIn("The files are older than the images", self.logs(name))
+        # Init, its server and the workers: no rights, and none to be had again.
+        ran = subprocess.run(
+            ["docker", "exec", name, "python3", "-I", "-c", PROCESS_RIGHTS],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        processes = json.loads(ran.stdout)
+        self.assertGreater(len(processes), 2, processes)
+        for rights in processes:
+            self.assertEqual(rights.pop("CapBnd"), f"{1 << 12:016x}")
+            self.assertEqual(rights.pop("Uid"), "65534")
+            self.assertEqual(rights.pop("NoNewPrivs"), "1")
+            self.assertEqual(set(rights.values()), {"0" * 16}, rights)
+
+    def test_a_start_without_net_admin_is_refused(self):
+        image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
+        ran = subprocess.run(
+            ["docker", "run", "--rm", "--cap-drop", "ALL", image],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(ran.returncode, 0)
+
     def test_a_stop_signal_ends_the_server_cleanly_within_the_grace_period(self):
         self.stop_cleanly(self.start())
 
@@ -226,12 +278,31 @@ class ImageInitTests(unittest.TestCase):
         """node aborted under the JavaScript jail's 512 MB address-space limit, so
         every JavaScript run answered an error. With this checkout's server, a run whose
         evaluate() returns 1 + 2 answers 3."""
-        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
-        body = {
-            "code": "function evaluate() { return 1 + 2; }",
-            "language": "javascript",
-            "timeout": 30,
-        }
+        self.assertEqual(
+            self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
+        )
+
+    def test_a_run_under_the_old_files_sees_no_device_of_the_host(self):
+        """A privileged container's /dev is the host's, and some of its devices are open to
+        everybody, such as /dev/net/tun."""
+        code = (
+            "import os\n"
+            "def evaluate():\n"
+            "    with open('/dev/null', 'w') as null:\n"
+            "        null.write('x')\n"
+            "    return ' '.join(sorted(os.listdir('/dev')))\n"
+        )
+        self.assertEqual(
+            self.run_code("python", code, options=self.OLD_FILES)["reason"],
+            "full null random shm urandom zero",
+        )
+
+    def run_code(self, language, code, options=OPTIONS):
+        """What this checkout's server answers for a run of the code."""
+        name = self.start(
+            "server.py", "egress_guard.py", "egress_runtime.py", options=options
+        )
+        body = {"code": code, "language": language, "timeout": 30}
         ran = subprocess.run(
             ["docker", "exec", "-i", name, "python3", "-I", "-c", EXECUTE_CLIENT],
             input=self.TOKEN + "\n" + json.dumps(body),
@@ -248,7 +319,7 @@ class ImageInitTests(unittest.TestCase):
                 "nsjail cannot create namespaces on this host: " + answer["data"]
             )
         self.assertEqual(answer.get("status"), "success", answer)
-        self.assertEqual(answer.get("data"), 3, answer)
+        return answer.get("data")
 
     def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
         """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py

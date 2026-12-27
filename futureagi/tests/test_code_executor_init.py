@@ -254,6 +254,54 @@ def load_server():
     return server
 
 
+class OldFilesTests(unittest.TestCase):
+    """The Compose files up to v1.68 follow the image tag "latest" and start the container
+    privileged. The launcher gives those rights up and tells init, which says it at each
+    start: the files are older than the images."""
+
+    def said(self, value):
+        init = load_init()
+        monitor = mock.Mock()
+        monitor.fileno.return_value = monitor.detach.return_value = 5
+        rights = {
+            key: "1000" for key in ("CapEff", "CapPrm", "CapInh", "CapAmb", "CapBnd")
+        }
+        ran = SimpleNamespace(stdout='{"nftables": []}', returncode=0)
+        with (
+            mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": value}),
+            mock.patch.multiple(
+                init.os,
+                getuid=lambda: 65534,
+                geteuid=lambda: 65534,
+                getgid=lambda: 65534,
+                getgroups=lambda: [],
+                close=lambda fd: None,
+            ),
+            mock.patch.multiple(
+                init,
+                require_sandbox=lambda: None,
+                process_status=lambda: rights,
+                open_monitor=lambda: monitor,
+                install_policy=lambda nft, script: ran,
+                verify_readback=lambda *args: None,
+                start_server=lambda: 7,
+            ),
+            mock.patch.object(init.shutil, "which", return_value="/usr/sbin/nft"),
+            mock.patch.object(init.subprocess, "run", return_value=ran),
+            mock.patch.object(init.logging, "warning") as warning,
+        ):
+            self.assertEqual(init.initialize(), 7)
+        return [call.args[0] for call in warning.call_args_list]
+
+    def test_the_start_says_that_the_files_are_older_than_the_images(self):
+        (said,) = self.said("1")
+        self.assertIn("The files are older than the images", said)
+        self.assertIn("`git pull`, then `./bin/install`", said)
+
+    def test_nothing_is_said_under_the_files_of_this_release(self):
+        self.assertEqual(self.said(""), [])
+
+
 class SandboxFailureMessageTests(unittest.TestCase):
     NSJAIL_STDERR = (
         "[F][2026-11-11T08:40:36+0000][1] runChild():486 Launching child process failed"
@@ -285,8 +333,9 @@ class SandboxFailureCauseTests(unittest.TestCase):
         "create the run's isolated environment (its Linux namespaces)."
     )
 
-    def message(self, uid_map=None, restrict=None, label=None):
-        server = load_server()
+    def message(self, uid_map=None, restrict=None, label=None, old_files=""):
+        with mock.patch.dict(os.environ, {"CODE_EXECUTOR_OLD_FILES": old_files}):
+            server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
             paths = {}
             for name, value in (
@@ -326,6 +375,15 @@ class SandboxFailureCauseTests(unittest.TestCase):
         self.assertIn("kernel.apparmor_restrict_unprivileged_userns=1", data)
         self.assertIn("CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor", data)
         self.assertNotIn("userns-remap", data)
+
+    def test_names_the_old_files_that_load_no_profile(self):
+        # Under them the setting named above does not exist: the update of the files loads
+        # the profile and sets it.
+        data = self.message(restrict="1\n", label="unconfined\n", old_files="1")
+        self.assertTrue(data.startswith(self.FIRST))
+        self.assertIn("new images under the Compose files of an older release", data)
+        self.assertIn("`git pull`, then `./bin/install`", data)
+        self.assertNotIn("CODE_EXECUTOR_APPARMOR_PROFILE", data)
 
     def test_does_not_blame_the_restriction_under_the_profile(self):
         # The enforcing default, the relaxed opt-out, and the unconfined profile an
@@ -437,6 +495,32 @@ class JailCommandTests(unittest.TestCase):
             )
         )
         self.check(flags, command, "/sandbox/scripts/run.js")
+
+    def test_under_the_old_files_a_run_gets_a_dev_of_its_own(self):
+        """Their container is privileged, so its /dev is the host's. The run's holds the
+        plain devices only, and is not open to everybody's writes: the kernel then refuses
+        to open /dev/null for writing."""
+
+        def with_old_files(server):
+            server.OLD_FILES = True
+            return server._execute_python_nsjail("def evaluate():\n    return 1", {}, 5)
+
+        flags, _ = self.jail_flags(with_old_files)
+        mounts = self.pairs(flags)
+        self.assertEqual(
+            mounts[:8],
+            [
+                ("-R", "/"),
+                ("-m", "none:/dev:tmpfs:size=65536,mode=0755"),
+                ("-R", "/dev/null"),
+                ("-R", "/dev/zero"),
+                ("-R", "/dev/full"),
+                ("-R", "/dev/random"),
+                ("-R", "/dev/urandom"),
+                ("-m", "none:/tmp:tmpfs:size=16777216"),
+            ],
+        )
+        self.assertIn(("-m", "none:/dev/shm:tmpfs:size=16777216"), mounts[8:])
 
     def test_the_javascript_jail_gives_node_the_address_space_it_needs_to_start(self):
         """node 22 maps about 730 MB of address space before it runs anything and

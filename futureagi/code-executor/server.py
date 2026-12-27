@@ -163,6 +163,14 @@ RESTRICT_CAUSE = (
     "and later): load the fa-code-executor AppArmor profile on the Docker host and "
     "set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
 )
+# The launcher (executor_init.c) sets this under the Compose files up to v1.68, which
+# start the container without a profile of its own.
+OLD_FILES = bool(os.environ.pop("CODE_EXECUTOR_OLD_FILES", ""))
+OLD_FILES_CAUSE = (
+    "This install runs new images under the Compose files of an older release, "
+    "which do not load the AppArmor profile that this host needs for code "
+    "evaluations: in the install's folder run `git pull`, then `./bin/install`."
+)
 
 
 def _read_first_line(path: str) -> str:
@@ -183,7 +191,7 @@ def _host_blocker() -> str:
         return REMAP_CAUSE
     restricted = _read_first_line(USERNS_RESTRICT_PATH) == "1"
     if restricted and "fa-code-executor" not in _read_first_line(APPARMOR_LABEL_PATH):
-        return RESTRICT_CAUSE
+        return OLD_FILES_CAUSE if OLD_FILES else RESTRICT_CAUSE
     return ""
 
 
@@ -609,10 +617,18 @@ def _jail_mounts(script_path: str, jail_script: str) -> list:
     The run gets its own empty /tmp and /dev/shm, a scripts directory that holds only
     its own script (bound read only), and an empty /proc: the kernel refuses a fresh
     procfs over the container's masked /proc, and the container's /proc, which the
-    root bind would bring in, shows the server and the other runs, which share a uid."""
+    root bind would bring in, shows the server and the other runs, which share a uid.
+    Under the old files the container is privileged and its /dev is the host's: there
+    the run gets a /dev of its own with the plain devices only."""
+    own_dev = []
+    if OLD_FILES:
+        own_dev = ["-m", "none:/dev:tmpfs:size=65536,mode=0755"]
+        for name in ("null", "zero", "full", "random", "urandom"):
+            own_dev += ["-R", f"/dev/{name}"]
     return [
         "-R",
         "/",
+        *own_dev,
         "-m",
         "none:/tmp:tmpfs:size=16777216",  # -T takes a mount point only
         "-m",

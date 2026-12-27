@@ -34,15 +34,18 @@ RUN gcc -O2 -Wall -Wextra -Werror /tmp/executor_init.c -o /executor-init
 
 FROM ${CODE_EXECUTOR_BASE}
 # Only this fixed launcher receives a file capability, never Python or nft.
-# The container bounding set must contain NET_ADMIN and nothing else. Init runs
-# as uid 65534 already, so SETUID/SETGID are neither needed nor granted.
+# The container bounding set should contain NET_ADMIN and nothing else. Init runs
+# as uid 65534 already, so SETUID/SETGID are neither needed nor granted. Not
+# effective ("p"): with "ep" the kernel would refuse to run the launcher where the
+# bounding set leaves setpcap out, which is only used where the set is wider
+# (executor_init.c).
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends nftables libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=init-build /executor-init /usr/local/bin/executor-init
 RUN chown root:root /usr/local/bin/executor-init \
     && chmod 0755 /usr/local/bin/executor-init \
-    && setcap cap_net_admin=ep /usr/local/bin/executor-init \
+    && setcap cap_net_admin,cap_setpcap=p /usr/local/bin/executor-init \
     && mkdir -p /sandbox/scripts && chown 65534:65534 /sandbox/scripts
 
 # config/python.cfg is not read: server.py passes nsjail flags (see above).
