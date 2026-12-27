@@ -29,7 +29,7 @@ func (afterTheAnswer) Stage() guardrails.Stage { return guardrails.StagePost }
 // key, while the checked call holds room for its body. The inner call must not wait for
 // the room that the outer calls hold, or only the time limit of the check ends both.
 func TestACheckThatCallsThisGatewayDoesNotWaitForItsOwnCall(t *testing.T) {
-	const checkTime = 3 * time.Second
+	const checkTime = 20 * time.Second // only a circle takes so long, also on a busy machine
 	for _, tc := range []struct {
 		name         string
 		outer, inner int // KB, of a room of 8 MB

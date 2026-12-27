@@ -63,6 +63,11 @@ func (r *Room) KeepLast(n int64) *Room {
 // Those can stay for long. Call it before the first share.
 func (r *Room) Borrow(lender Lender, part int64) *Room {
 	r.loan = loan{from: lender, part: part}
+	lender.Notify(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.serve()
+	})
 	return r
 }
 

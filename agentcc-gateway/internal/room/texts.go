@@ -49,7 +49,14 @@ func NewTexts(limit, usual int64) *Texts {
 
 // Borrow lets the texts that find no room use memory of lender. Call it before the first
 // text.
-func (r *Texts) Borrow(lender Lender) { r.loan = loan{from: lender, part: r.usual} }
+func (r *Texts) Borrow(lender Lender) {
+	r.loan = loan{from: lender, part: r.usual}
+	lender.Notify(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.serve()
+	})
+}
 
 // Text is a text of caller that needs at most most bytes. Close gives back what it holds.
 func (r *Texts) Text(caller string, most int64) *Text {

@@ -23,16 +23,18 @@ func TestTheCircuitAfterTheTimeOfACall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		read bool // an answer of the request was read in full
+		next bool // and then another call got its place at a provider
 		errs []error
 		want CircuitState // of a circuit that was half-open
 	}{
-		{"the answer is here", true, []error{nil}, StateClosed},
-		{"a stream without an error", false, []error{nil}, StateOpen},
-		{"the gateway let the answer wait", false, []error{waited}, StateHalfOpen},
-		{"the provider's own refusal, after a wait", false, []error{refused}, StateOpen},
-		{"the provider was too slow", false, []error{models.ErrGatewayTimeout("timed out")}, StateOpen},
-		{"a wait, then another call that is too slow", false, []error{waited, models.ErrGatewayTimeout("timed out")}, StateOpen},
-		{"an answer, then another call that is too slow", true, []error{waited, models.ErrGatewayTimeout("timed out")}, StateOpen},
+		{"the answer is here", true, false, []error{nil}, StateClosed},
+		{"a stream without an error", false, false, []error{nil}, StateOpen},
+		{"an answer, then a stream without an error", true, true, []error{nil}, StateOpen},
+		{"the gateway let the answer wait", false, false, []error{waited}, StateHalfOpen},
+		{"the provider's own refusal, after a wait", false, false, []error{refused}, StateOpen},
+		{"the provider was too slow", false, false, []error{models.ErrGatewayTimeout("timed out")}, StateOpen},
+		{"a wait, then another call that is too slow", false, false, []error{waited, models.ErrGatewayTimeout("timed out")}, StateOpen},
+		{"an answer, then another call that is too slow", true, false, []error{waited, models.ErrGatewayTimeout("timed out")}, StateOpen},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -47,6 +49,9 @@ func TestTheCircuitAfterTheTimeOfACall(t *testing.T) {
 					if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader("{}")), ContentLength: -1}, 9); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if tc.next {
+					answer.HoldsPlace(ctx, t, func() {})
 				}
 				ctx, cancel := context.WithTimeout(ctx, time.Second)
 				defer cancel()

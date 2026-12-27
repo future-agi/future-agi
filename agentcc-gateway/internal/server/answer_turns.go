@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -25,8 +26,9 @@ func answersTakeTurns(line *middleware.BodyLine) func(http.Handler) http.Handler
 func newAnswerMemory(cfg *config.Config, bodies *middleware.BodyBudget) *answer.Memory {
 	own, ofBodies := cfg.AnswerBytes()
 	memory := answer.NewMemory(own)
-	if memory != nil && bodies.Loan(ofBodies) != nil {
-		memory.Borrow(bodies.Loan(ofBodies), bodies.Loan(ofBodies))
+	if memory != nil && bodies.Loan(ofBodies, 1) != nil {
+		// A text that arrives leaves soon. A slow client can stay for minutes.
+		memory.Borrow(bodies.Loan(ofBodies, 6), bodies.Loan(ofBodies, 4))
 	}
 	return memory
 }
@@ -41,6 +43,7 @@ func answersTakeMemory(memory *answer.Memory) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, done := answer.WithMemory(r.Context(), memory, middleware.InFlightTenant(r.Context()), answerWeight(r.URL.Path))
 			defer done()
+			answer.WhenLate(ctx, func(late time.Duration) { middleware.ExtendWriteDeadline(w, r, late) })
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

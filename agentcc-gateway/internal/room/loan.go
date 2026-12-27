@@ -5,8 +5,11 @@ type Lender interface {
 	// Lend gives n bytes of it away, or reports false.
 	Lend(n int64) bool
 	GiveBack(n int64)
-	// Wanted reports whether the owner of the memory waits for some of it.
+	// Wanted reports whether the owner of the memory needs some of it back.
 	Wanted() bool
+	// Notify names a function to call when Wanted gets true, and when Lend may give what
+	// it has refused. The lender calls it outside all calls of its other methods.
+	Notify(changed func())
 }
 
 // loan is what a room has of a Lender, in parts of one size.
@@ -25,13 +28,13 @@ func (l *loan) take() int64 {
 }
 
 // giveBack returns what the room does not need of its free bytes, and how much that is. A
-// call that waits in the room keeps the loan, unless the owner waits for it.
+// call that waits in the room keeps the loan, unless the owner wants it.
 func (l *loan) giveBack(free int64, waits bool) (given int64) {
 	for l.lent > 0 {
-		keep := l.part
-		if !waits {
-			keep = 3 * l.part // so that the next calls fit too
-		} else if !l.from.Wanted() {
+		keep := 3 * l.part // so that the next calls fit too
+		if l.from.Wanted() {
+			keep = l.part
+		} else if waits {
 			break
 		}
 		if free-given < keep {

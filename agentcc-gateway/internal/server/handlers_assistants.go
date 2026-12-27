@@ -226,7 +226,7 @@ func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.Reque
 	// provider credentials and every registered value included.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
+	sendAnswer(ctx, w, redactAnswerErrors(respBody, rc.ProviderSecrets()...))
 }
 
 // withheldErrorBody is an upstream error body that carries only

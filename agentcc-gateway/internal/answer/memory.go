@@ -78,6 +78,9 @@ type holder struct {
 	waits   []wait
 	inFull  bool    // the last answer was read to its end
 	places  []place // of the provider calls that have not ended
+
+	late     time.Duration // the waits of the answers that were here
+	whenLate func(time.Duration)
 }
 
 // place is what a provider call holds of the calls that its provider may get at once.
@@ -143,20 +146,16 @@ func Sent(ctx context.Context) {
 // Elapsed is time.Since(start) for a call of the request of ctx, less the time for which
 // its answers have waited for memory since then: what the provider needed.
 func Elapsed(ctx context.Context, start time.Time) time.Duration {
-	return time.Since(start) - Waited(ctx, start)
-}
-
-// Waited is how long the answers of the request of ctx have waited for memory since start.
-func Waited(ctx context.Context, start time.Time) (all time.Duration) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	elapsed := time.Since(start)
 	for _, w := range h.waits {
 		if !w.from.Before(start) {
-			all += w.time
+			elapsed -= w.time
 		}
 	}
-	return all
+	return max(elapsed, 0) // two answers can wait at once
 }
 
 // InFull reports whether the last answer of the request of ctx was read to its end. Then
@@ -197,7 +196,11 @@ func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
 
 	a := arrival{holder: h}
 	if h.memory != nil {
-		a.text = h.memory.texts.Text(h.caller, max)
+		most := max
+		if resp.ContentLength >= 0 && !resp.Uncompressed {
+			most = min(resp.ContentLength, max)
+		}
+		a.text = h.memory.texts.Text(h.caller, most)
 		defer a.text.Close()
 	}
 	calling := ctx
@@ -236,7 +239,7 @@ func Read(ctx context.Context, resp *http.Response, max int64) ([]byte, error) {
 			h.leaveProvider()
 			start = time.Now()
 			_ = share.Wait(context.WithoutCancel(ctx), work) // has no end
-			h.wait(start)
+			h.isLate(h.wait(start))
 		}
 		sent = h.weight.Sent*a.size + count.memory
 	}
@@ -280,6 +283,7 @@ func HoldsPlace(ctx context.Context, provider any, leave func()) {
 	h := holderOf(ctx)
 	h.mu.Lock()
 	h.places = append(h.places, place{provider: provider, leave: leave})
+	h.inFull = false // the answer of this call is not here yet
 	h.mu.Unlock()
 }
 
@@ -323,6 +327,23 @@ func (h *holder) wait(from time.Time) time.Duration {
 	w := wait{from, time.Since(from)}
 	h.waits = append(h.waits, w)
 	return w.time
+}
+
+// WhenLate names a function that gets the time for which the answers of the request of ctx
+// have waited after they were here. It is not called after the request has ended.
+func WhenLate(ctx context.Context, tell func(late time.Duration)) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	h.whenLate = tell
+	h.mu.Unlock()
+}
+
+func (h *holder) isLate(more time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.late += more; h.whenLate != nil && !h.ended {
+		h.whenLate(h.late)
+	}
 }
 
 // arrival is a text while it arrives.
