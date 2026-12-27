@@ -172,7 +172,9 @@ export function endingOf({ diagnosis, outcome, labels, title, reaction }) {
   };
 }
 
-const scored = (one) => {
+/** What one eval gave, after its name: whether it passed, else its score, else
+ * its label. */
+export const scored = (one) => {
   if (one.passed === true) return `${one.name} passed`;
   if (one.passed === false) return `${one.name} failed`;
   if (Number.isFinite(one.score)) {

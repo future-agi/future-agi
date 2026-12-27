@@ -341,12 +341,74 @@ describe("what evals say", () => {
     });
   });
 
-  it("takes those stored with the reading until the others are there", () => {
-    const evals = [{ name: "Task", passed: true }];
-    expect(row(lay(refund({ diagnosis: found({ evals }) })))).toEqual({
-      missed: true,
-      text: "1 eval of the whole session passed.",
+  const stored = (evals, { one, ...more } = {}) =>
+    evalsRow({
+      ...lay(refund({ diagnosis: found({ evals }), ...more })),
+      session: [],
+      one,
     });
+  const passed = { name: "Task", passed: true, score: null, label: "" };
+  const measured = { name: "Tone", passed: null, score: 0.9213, label: "" };
+  const named = { name: "Mood", passed: null, score: null, label: "calm" };
+
+  it("takes those stored with the reading until the others are there", () => {
     expect(row(lay(refund()))).toBeNull();
+    // They are of its traces, and which ones is not known.
+    expect(stored([passed])).toEqual({
+      missed: false,
+      text: "Task passed where it ran.",
+    });
+    expect(stored([passed, { ...passed, name: "Style" }]).text).toBe(
+      "Task and Style passed where they ran.",
+    );
+    expect(stored([{ ...passed, passed: false }]).text).toBe(
+      "Task failed in at least one turn.",
+    );
+    expect(stored([measured, named]).text).toBe(
+      "Tone score 0.92 on average. Mood calm most often.",
+    );
+  });
+
+  it("knows of a run or a call that its stored results are of all of it", () => {
+    expect(stored([passed], { one: "run" })).toEqual({
+      missed: true,
+      text: "1 eval of the whole run passed.",
+    });
+    // What gave only a score judges nothing.
+    expect(stored([passed, measured], { one: "call" })).toEqual({
+      missed: false,
+      text: "1 eval of the whole call passed. Tone score 0.92.",
+    });
+    const nothing = { ...measured, score: null };
+    expect(stored([nothing], { one: "run" }).text).toBe("Tone gave no result.");
+  });
+
+  it("says nothing of a break that a person found to be none", () => {
+    const by = (word) => ({
+      verdicts: [
+        {
+          verdict: "wrong",
+          nothing_broke: false,
+          turn: null,
+          by: null,
+          mine: true,
+          at: "2026-12-26T14:02:00Z",
+          ...word,
+        },
+      ],
+    });
+    const missed = (word) =>
+      stored([passed], { one: "run", ...by(word) }).missed;
+    expect(missed({ verdict: "right" })).toBe(true);
+    expect(missed({ nothing_broke: true })).toBe(false);
+    expect(missed({})).toBe(false);
+    expect(missed({ turn: 2 })).toBe(true);
+    const even = (word) =>
+      endingsOf({
+        ...lay(refund({ outcome: "resolved", ...by(word) })),
+        whole: true,
+      }).row.even;
+    expect(even({ verdict: "right" })).toBe(true);
+    expect(even({ nothing_broke: true })).toBe(false);
   });
 });
