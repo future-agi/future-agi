@@ -7,7 +7,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -32,6 +32,12 @@ from simulate.services.hosted_harness_ingestion import canonical_digest
 from simulate.services.live_view_retention import prune_old_live_view_events_rows
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """What goes then. Off, the rows are only counted."""
+    settings.RETENTION_DELETES_DATA = True
 
 
 def _create_job_with_attempt(
@@ -357,6 +363,24 @@ def test_prune_old_live_view_events_preserves_unreceipted_turns_and_prunes_heart
         event_type=AlkV14EventType.HEARTBEAT.value,
         live_seq=1,
     )
+
+    # Not set or off: heartbeats go, the turns are counted.
+    turns = HostedHarnessEvent.no_workspace_objects.filter(
+        event_type=AlkV14EventType.SCENARIO_TURN.value
+    )
+    turns_before = turns.count()
+    for switch in (None, False):
+        with (
+            transaction.atomic(),
+            override_settings(RETENTION_DELETES_DATA=switch),
+            patch("simulate.services.live_view_retention.logger") as logger,
+        ):
+            heartbeats = prune_old_live_view_events_rows(now=now)["deleted"]
+            assert heartbeats > 0
+            assert turns.count() == turns_before
+            transaction.set_rollback(True)
+        waiting = logger.info.call_args_list[0].kwargs
+        assert (waiting["data"], waiting["rows"]) == ("live_view_turns", 6 - heartbeats)
 
     with override_settings(LIVE_VIEW_EVENT_RETENTION_DAYS=14):
         summary = prune_old_live_view_events_rows(batch_size=2, now=now)

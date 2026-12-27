@@ -1067,7 +1067,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["LIVE_VIEW_EVENT_RETENTION_DAYS"]
     default = "`14`"
     setups = ["S", "D", "H"]
-    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning."
+    text = "Number of days to retain `heartbeat` and `scenario_turn` rows in `simulate_hosted_harness_event` for terminal hosted harness jobs before scheduled pruning. The turns are pruned only with `RETENTION_DELETES_DATA=true`; until then they are counted and logged as `retention_would_delete`."
 
     [[part.section.row]]
     keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
@@ -2632,7 +2632,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["RETENTION_DELETES_DATA"]
     default = "not set: the nightly jobs only count"
     setups = ["S", "D", "H"]
-    text = "Whether the nightly retention jobs delete expired gateway logs, eval results, simulation recordings and the content of Insight reports for good: exactly `true` or `false`. Not set, they delete only gateway logs, and only by the request log days that somebody saved in the gateway settings of this server; everything else past its days is counted and logged as `retention_would_delete`. `false` deletes nothing at all. Look at `python manage.py retention_report` before you set `true`: it lists the rows, their age and the days for each organization, and changes nothing. Deleted data cannot be recovered, so back the database and the object storage up first. Set it for the backend and the workers. Helm: `config.extraEnv`."
+    text = "Whether the nightly retention jobs delete expired gateway logs, eval results, simulation recordings, the live-view turns of finished runs and the content of Insight reports for good: exactly `true` or `false`. Not set, they delete only gateway logs, and only by the request log days that somebody saved in the gateway settings of this server; everything else past its days is counted and logged as `retention_would_delete`. `false` deletes none of these at all; live-view heartbeats, which say nothing once a run has ended, are not covered. Look at `python manage.py retention_report` before you set `true`: it lists the rows, their age and the days for each organization, and changes nothing. Deleted data cannot be recovered, so back the database and the object storage up first. Set it for the backend and the workers. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_DAYS"]
