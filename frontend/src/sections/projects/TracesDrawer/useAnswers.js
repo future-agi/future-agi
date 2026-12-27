@@ -29,17 +29,24 @@ function useLabels(projectId, wanted) {
   const { mutate } = useGetOrCreateDefaultQueue();
   const [held, setHeld] = useState({ projectId: null, labels: null });
   const [asked, setAsked] = useState(0);
+  // The labels are those of the project: from session to session they are not
+  // asked for again.
+  const answered = useRef(null);
   useEffect(() => {
-    if (!projectId || !wanted) return;
+    const question = `${projectId}:${asked}`;
+    if (!projectId || !wanted || answered.current === question) return;
+    answered.current = question;
     mutate(
       { projectId },
       {
         onSuccess: (response) =>
           setHeld({ projectId, labels: resultOf(response)?.labels ?? [] }),
-        onError: () =>
+        onError: () => {
+          answered.current = null;
           setHeld((was) =>
             was.projectId === projectId ? was : { projectId, labels: [] },
-          ),
+          );
+        },
       },
     );
   }, [projectId, wanted, asked, mutate]);
