@@ -228,7 +228,8 @@ def topic_eval(project, ids: list[str]) -> dict | None:
     one that answers before a paused one, one that answers them all before one
     that answers a share (``sampling_rate``), then the one that began last
     (``_began``): of two paused ones, the one whose place the other had taken is
-    the topic's once the question was changed back to it. ``run_id`` is
+    the topic's once the question was changed back to it, and not before,
+    whatever share either answered. ``run_id`` is
     the run on the topic it was made with, while that still answers;
     ``answers_id`` the same run as long as Ask holds its answers; and
     ``shared`` whether the question was asked outside the topic too, of another
@@ -245,9 +246,12 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         if not _narrowed(task.filters)
     ]
     live.sort(key=_began, reverse=True)
-    live.sort(
-        key=lambda task: (task.status not in ANSWERING, _answered_share(task) != 100)
-    )
+
+    def rank(task) -> tuple[bool, bool]:
+        answers = task.status in ANSWERING
+        return not answers, answers and _answered_share(task) != 100
+
+    live.sort(key=rank)
     configs = list({config.id for task in live for config in task.evals.all()})
     if not configs:
         return None
@@ -604,19 +608,24 @@ def topic_shared(project, ids: list[str], tests: list[dict]) -> list[dict]:
     from simulate.services.harness_environment import environment_name
 
     lens = Topic.all_objects.filter(id=ids[0]).values_list("lens", flat=True).first()
-    newest = list(
-        EvidenceImport.no_workspace_objects.filter(
+    imports = EvidenceImport.no_workspace_objects
+    last_of_each = (
+        imports.filter(
             organization_id=project.organization_id,
             project_id=project.id,
             environment__deleted=False,
         )
-        .select_related("environment")
         .order_by("environment_id", "-created_at")
-        .distinct("environment_id")[:MAX_IMPORTS]
+        .distinct("environment_id")
+    )
+    newest = (
+        imports.filter(id__in=last_of_each.values("id"))
+        .select_related("environment")
+        .order_by("-created_at")[:MAX_IMPORTS]
     )
     held = {one["environment_id"]: set(one["held_ids"]) for one in tests}
     shared = []
-    for one in sorted(newest, key=lambda one: one.created_at, reverse=True):
+    for one in newest:
         own = held.get(str(one.environment_id), set())
         there = {
             store.canonical_unit_id(source_id): source_id

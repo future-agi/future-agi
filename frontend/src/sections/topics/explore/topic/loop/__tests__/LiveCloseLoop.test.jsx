@@ -873,6 +873,7 @@ describe("Create eval", () => {
 
   it("opens what it made from the done step, and Undo stops it", async () => {
     h.made = { eval: { ...EVAL, made_by: { id: "u2", name: "Sam Lee" } } };
+    h.refetch.mockResolvedValueOnce({ data: h.made });
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
@@ -918,7 +919,9 @@ describe("Create eval", () => {
   it("says before Undo which answers and which issue go with it", async () => {
     h.made = { eval: { ...EVAL, answers: 8, issues: ["E-BFBE86BA"] } };
     // The one it had taken the place of is there again.
-    h.refetch.mockResolvedValue({ data: { eval: { status: "paused" } } });
+    h.refetch
+      .mockResolvedValue({ data: { eval: { status: "paused" } } })
+      .mockResolvedValueOnce({ data: h.made });
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
@@ -961,7 +964,9 @@ describe("Create eval", () => {
   it("says after Undo that another eval of the topic goes on answering", async () => {
     // A merged topic brought its own along.
     h.made = { eval: EVAL };
-    h.refetch.mockResolvedValue({ data: { eval: { status: "running" } } });
+    h.refetch
+      .mockResolvedValue({ data: { eval: { status: "running" } } })
+      .mockResolvedValueOnce({ data: h.made });
     mount();
     fireEvent.click(tile("Create eval"));
     const view = await drawer("Eval “Refund status”");
@@ -973,6 +978,28 @@ describe("Create eval", () => {
       ),
     );
   });
+
+  it.each([
+    [{ ...EVAL, shared: true }, "its question was asked outside this topic"],
+    [{ ...EVAL, id: uuid(902) }, "the topic’s eval has changed"],
+    [null, "the topic’s eval has changed"],
+  ])(
+    "removes no eval that is somebody else's too, or gone, by now (%#)",
+    async (now, words) => {
+      h.made = { eval: EVAL };
+      h.refetch.mockResolvedValue({ data: { eval: now } });
+      mount();
+      fireEvent.click(tile("Create eval"));
+      const view = await drawer("Eval “Refund status”");
+      click(view, "Undo");
+      click(view, "Remove");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toContain(`Not undone: ${words}`),
+      );
+      expect(h.deleteTask).not.toHaveBeenCalled();
+      expect(h.cancelRun).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [false, 1],
@@ -1304,6 +1331,7 @@ describe("Build tests", () => {
 
     it("builds one that stayed empty again, in its place", async () => {
       h.made = { dataset: { ...BUILT, rows: 0, expected_rows: 412 } };
+      h.refetch.mockResolvedValue({ data: h.made });
       const panel = await openTests();
       expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
       expect(tile("Build tests")).toHaveTextContent("Dataset is empty");
@@ -1318,6 +1346,21 @@ describe("Build tests", () => {
       expect(h.deleteDataset.mock.invocationCallOrder[0]).toBeLessThan(
         h.createDataset.mock.invocationCallOrder[0],
       );
+    });
+
+    it("keeps one whose rows came in after the page read it", async () => {
+      const read = { ...BUILT, rows: 0, expected_rows: 412 };
+      h.made = { dataset: read };
+      h.refetch.mockResolvedValue({
+        data: { dataset: { ...read, rows: 412 } },
+      });
+      const panel = await openTests();
+      click(panel, "Build again");
+      await waitFor(() =>
+        expect(lastToast()?.[0]).toBe("This topic already has a dataset."),
+      );
+      expect(h.deleteDataset).not.toHaveBeenCalled();
+      expect(h.createDataset).not.toHaveBeenCalled();
     });
 
     it("undoes it by its id, once asked", async () => {

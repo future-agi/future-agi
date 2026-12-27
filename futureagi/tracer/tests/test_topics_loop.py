@@ -212,6 +212,9 @@ class TestEval:
             return found["question"], found["status"]
 
         assert shown() == ("Another?", "paused")
+        # A share set in Tasks brings back no question that was replaced.
+        EvalTask.objects.filter(id=both["Another?"]).update(sampling_rate=20)
+        assert shown() == ("Another?", "paused")
         EvalTask.objects.filter(id=both["Was it right?"]).update(
             start_time=made + timedelta(days=2)
         )

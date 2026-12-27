@@ -638,6 +638,10 @@ def level_state(monitor, kind, threshold) -> LevelState | None:
     kept = entry.get("start")
     since = parse_datetime(str(kept["since"])) if kept else None
     if kept is None or since is None:
+        # Kept without its rate, "above" may be a first look by chance: an alert
+        # on a rise looks anew, or it stays silent until the rate was under.
+        if kind == "measure_above" and entry["state"] == "above":
+            return None
         return LevelState(entry["state"], None)
     start = RateStart(float(kept["value"]), int(kept["units"]), since)
     return LevelState(entry["state"], start)

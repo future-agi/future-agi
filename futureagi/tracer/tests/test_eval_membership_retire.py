@@ -534,6 +534,54 @@ def test_a_session_issue_closes_with_its_last_live_result(
     assert issue.deleted is not owned
 
 
+@pytest.mark.parametrize("known", [False, True])
+def test_a_session_issue_that_comes_back_holds_what_brought_it_back_alone(
+    project, custom_eval_config, no_clickhouse, known
+):
+    """Neither counts nor lists the sessions of the deleted answers, also where
+    one of them is what fails again (``known``)."""
+    from tracer.queries import feed
+
+    issue = _issue(
+        project, custom_eval_config, cluster_id="E-SESSION-3", target="session"
+    )
+    old = [TraceSession.objects.create(project=project, name=f"s-{n}") for n in "123"]
+    for session in old:
+        _failing_session(custom_eval_config, session, issue, "et-undone")
+    soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id="et-undone"))
+    failing = old[1:] if known else [TraceSession.objects.create(project=project)]
+
+    for n, session in enumerate(failing, 1):
+        again = EvalLogger.objects.create(
+            trace_session=session,
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.SESSION,
+            output_float=0.2,
+            eval_explanation="the caller was never helped",
+            eval_task_id="et-again",
+        )
+        result = ClusterableEvalResult(
+            eval_logger_id=str(again.id),
+            project_id=str(project.id),
+            eval_name=custom_eval_config.name,
+            eval_config_id=str(custom_eval_config.id),
+            explanation=again.eval_explanation,
+            target_type=EvalTargetType.SESSION,
+            trace_id=None,
+            session_id=str(session.id),
+            score=0.2,
+        )
+        assign_to_cluster(issue.cluster_id, str(project.id), result, [0.1, 0.2])
+
+        revived = TraceErrorGroup.objects.get(pk=issue.pk)
+        counts = (revived.error_count, revived.total_events, revived.unique_traces)
+        assert counts == (n, n, n)
+    listed = feed._current_memberships().filter(cluster=issue)
+    assert set(listed.values_list("trace_session_id", flat=True)) == {
+        session.id for session in failing
+    }
+
+
 def test_every_issue_that_closes_is_counted_and_the_first_are_named(
     project, custom_eval_config, monkeypatch, user
 ):

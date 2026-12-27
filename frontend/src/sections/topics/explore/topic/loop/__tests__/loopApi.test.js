@@ -191,13 +191,24 @@ describe("An eval that another takes the place of", () => {
     http.post
       .mockRejectedValueOnce(new Error("Only running tasks can be paused."))
       .mockResolvedValue({ data: { status: true } });
-    await replaceEvalTask({ id: ID, status: "pending" });
+    await replaceEvalTask({ id: ID, status: "pending", answers: 0 });
     expect(urls()).toEqual([PAUSE, DELETE]);
 
     http.post.mockReset().mockRejectedValue(new Error("offline"));
     await expect(
       replaceEvalTask({ id: ID, status: "running" }),
     ).rejects.toThrow("offline");
+    expect(urls()).toEqual([PAUSE]);
+  });
+
+  it("stays with its answers while it waits to start again", async () => {
+    // Resumed: pending until a worker takes it.
+    http.post.mockRejectedValueOnce(
+      new Error("Only running tasks can be paused."),
+    );
+    await expect(
+      replaceEvalTask({ id: ID, status: "pending", answers: 485 }),
+    ).rejects.toThrow("Only running tasks can be paused.");
     expect(urls()).toEqual([PAUSE]);
   });
 });

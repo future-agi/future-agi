@@ -418,6 +418,23 @@ def test_a_first_look_over_the_line_by_chance_is_not_past_it(
     assert fired(watch) == told
 
 
+@pytest.mark.parametrize("seen, first, told", [(0.45, "below", 1), (0.8, "above", 0)])
+def test_an_alert_kept_over_its_line_without_its_rate_looks_anew(
+    observe_project, monkeypatch, senders, seen, first, told
+):
+    """Before its rate was kept, a first look by chance counted as over."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=seen)
+    logs = [{"state": "above", "value": seen, "at": NOW.isoformat()}]
+    watch = run(monitor_for(observe_project, refunds, "measure_above", 0.4, logs=logs))
+    assert (watch.logs[-1]["state"], fired(watch)) == (first, 0)
+
+    store.values["day"] = 0.9
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == told
+
+
 def test_a_changed_line_is_looked_at_anew(observe_project, monkeypatch, senders):
     """What the alert knew of its old line says nothing of the new one."""
     live(observe_project)
@@ -736,7 +753,8 @@ def test_an_alert_leads_to_its_topic_and_good_news_is_no_alarm(
     assert "Open monitor" not in html
     [message] = slack
     header = message["blocks"][0]["text"]["text"]
-    assert page in message["blocks"][1]["text"]["text"]
+    # Slack takes its text escaped, and gives the address back as it is.
+    assert page.replace("&", "&amp;") in message["blocks"][1]["text"]["text"]
     log = UserAlertMonitorLog.objects.get(alert=watch)
     if good:
         said = "Refund status: resolution rate is back above 45%"

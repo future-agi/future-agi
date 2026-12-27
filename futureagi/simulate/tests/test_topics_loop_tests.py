@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -24,6 +25,7 @@ from simulate.services.evidence_import import create_evidence_import
 from simulate.services.harness_versioning import drafts
 from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
     KEYS,
+    _environment,
     _fix_run,
 )
 from simulate.tests.test_agent_fix_services import (
@@ -44,7 +46,7 @@ from tracer.models.topics import (
     TopicSessionFact,
     TopicStatus,
 )
-from tracer.services.topics import loop
+from tracer.services.topics import loop, simulations
 
 Status = EvidenceImportCase.Status
 
@@ -402,6 +404,21 @@ class TestTopicTests:
 
         assert (shared["tests"], shared["covers"]) == (there, covers)
 
+    def test_of_many_environments_the_ones_sent_to_last_are_read(
+        self, environment, project, user, workspace, storage, monkeypatch
+    ):
+        monkeypatch.setattr(loop, "MAX_IMPORTS", 1)
+        other = _environment(user, workspace, "other-env", storage)
+        refunds, billing = _topic(project), _topic(project, "Billing")
+        # By their ids the one sent to last comes last.
+        for one in sorted((environment, other), key=lambda one: one.id):
+            made = _sent(one, project, billing, [Status.ADDED])
+            _sorted_into(refunds, made.cases.get().source_id)
+
+        [shared] = loop.loop_of(project, refunds.id)["shared"]
+
+        assert shared["environment_id"] == str(made.environment_id)
+
     def test_sessions_the_topic_sent_itself_are_not_shared(self, environment, project):
         refunds = _topic(project)
         made = _sent(environment, project, refunds, [Status.ADDED, Status.DRAFTED])
@@ -491,6 +508,35 @@ class TestImportKeepsItsTopic:
         [found] = loop.loop_of(project, refunds.id)["tests"]
         assert (found["import_id"], found["sent"]) == (str(made.id), 1)
         assert [*found["held_ids"], *found["left_ids"]] == [own]
+
+    @pytest.mark.parametrize(("others", "whose"), [(1, True), (2, False)])
+    def test_a_fix_is_the_topics_where_half_of_what_it_was_tried_on_is(
+        self, environment, project, others, whose
+    ):
+        refunds = _topic(project)
+        made = _sent(environment, project, refunds, [Status.ADDED] * (1 + others))
+        own = made.cases.get(position=0).source_id
+        _sorted_into(refunds, own)
+        made.selection = {
+            loop.TOPIC_KEY: loop.topic_reference(refunds, source_ids=[own])
+        }
+        made.save(update_fields=["selection"])
+        run = {
+            "fix_run_id": str(uuid.uuid4()),
+            "import_id": str(made.id),
+            "environment_id": str(environment.id),
+            "finished_at": made.created_at,
+            "with_fix": 0.84,
+            "was": 0.2,
+            "cases": 40,
+        }
+
+        with patch.object(simulations, "_finished_runs", return_value=[run]):
+            found = simulations.simulation_results(project, "want")
+
+        assert [(one["topic_id"], one["held"], one["tried"]) for one in found] == (
+            [(str(refunds.id), 1, 2)] if whose else []
+        )
 
     def test_without_a_topic_or_with_one_that_is_gone_it_is_as_before(self, project):
         hidden = _topic(project, status=TopicStatus.HIDDEN)

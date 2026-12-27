@@ -653,6 +653,28 @@ describe("Track", () => {
     expect(ourAlert([null], "resolution")).toBeNull();
   });
 
+  it("shows, of two that are on, the one that still tells somebody", () => {
+    const rate = { measure: "resolution_rate", status: "on" };
+    // The newer one's only reader took itself off in one of its mails.
+    const back = {
+      ...rate,
+      id: "back",
+      kind: "measure_above",
+      send_to: { slack: false, emails: [], other: false },
+    };
+    const drop = {
+      ...rate,
+      id: "drop",
+      kind: "measure_below",
+      send_to: { slack: false, emails: ["ann@example.com"], other: false },
+    };
+    expect(ourAlert([back, drop], "resolution")?.id).toBe("drop");
+    expect(ourAlert([back], "resolution")?.id).toBe("back");
+    // The one on what the page measures comes first all the same.
+    const errors = { ...drop, id: "e", measure: "error_share" };
+    expect(ourAlert([errors, back], "resolution")?.id).toBe("back");
+  });
+
   it("keeps to the alert that is on when the page measures something else", () => {
     // A page read without a model shows errors in place of resolution.
     const on = {

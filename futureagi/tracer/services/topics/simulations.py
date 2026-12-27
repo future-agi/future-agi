@@ -8,9 +8,10 @@ cases' pass rate before the change and with it (``target_pass_rate``). The
 Topics cards say that result ("88% with fix · was 61%") and offer the
 topic's fix plan.
 
-An import made from a topic's page belongs to that topic, which it names. In
-another lens, and where it names none, it belongs to the topic that holds at
-least half of its sources; a result that is another topic's says so (``through``),
+An import made from a topic's page belongs to that topic, which it names, unless
+most of its sources were picked beside the topic's. In another lens, and where it
+names none, it belongs to the topic that holds at least half of its sources; a
+result that is another topic's says so (``through``),
 for a topic's own sessions were tried only as far as the two share them. Each
 topic shows its newest run, one of its own before one through another. Nothing is
 written for this: the link is read from the import, its sources and the lens's
@@ -29,7 +30,7 @@ from typing import NamedTuple
 
 from tracer.models.topics import Topic
 from tracer.services.topics import store
-from tracer.services.topics.loop import TOPIC_KEY
+from tracer.services.topics.loop import TOPIC_KEY, TOPIC_SOURCES
 
 # The newest runs with a winning change read for a project.
 MAX_RUNS = 20
@@ -174,21 +175,31 @@ class Owner(NamedTuple):
     name: str
 
 
-def _import_owners(project, import_ids: list[str]) -> dict[str, Owner]:
+def _import_owners(
+    project, import_ids: list[str], sources: dict[str, list[str]]
+) -> dict[str, Owner]:
     """``{import id: Owner}`` of the imports made from a topic's page; a merged
-    topic's belong to the one it was merged into."""
+    topic's belong to the one it was merged into. Where others were picked beside
+    the topic's (TOPIC_SOURCES), the import is its only while at least
+    ``MIN_SHARE`` of the ``sources`` are its own."""
     if not import_ids:
         return {}
     try:
         from simulate.models.evidence_import import EvidenceImport
     except ImportError:
         return {}
-    named = {
-        str(import_id): str(((selection or {}).get(TOPIC_KEY) or {}).get("topic_id"))
-        for import_id, selection in EvidenceImport.no_workspace_objects.filter(
-            id__in=import_ids, selection__has_key=TOPIC_KEY
-        ).values_list("id", "selection")
-    }
+    named: dict[str, str] = {}
+    for import_id, selection in EvidenceImport.no_workspace_objects.filter(
+        id__in=import_ids, selection__has_key=TOPIC_KEY
+    ).values_list("id", "selection"):
+        topic = selection[TOPIC_KEY] or {}
+        picked = topic.get(TOPIC_SOURCES)
+        if picked is not None:
+            own = {store.canonical_unit_id(source_id) for source_id in picked}
+            ids = sources.get(str(import_id), [])
+            if sum(uid in own for uid in ids) < MIN_SHARE * len(ids):
+                continue
+        named[str(import_id)] = str(topic.get("topic_id"))
     if not named:
         return {}
     merged = store.merge_map(project)
@@ -271,5 +282,5 @@ def simulation_results(project, lens: str) -> list[dict]:
         for entry in entries
         if entry.get("lens") == lens and entry.get("topic_id")
     }
-    owners = _import_owners(project, import_ids)
+    owners = _import_owners(project, import_ids, sources)
     return pick_results(runs, sources, topic_of, owners, lens)

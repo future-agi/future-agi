@@ -858,13 +858,17 @@ export function watches(alert) {
  * The topic's alert the step shows and changes, of all on the topic: the one
  * on what the page measures (`shows`, as `watches` says it), else another of
  * its own that is on. What the page measures can change under an alert (a
- * project read in basic mode shows errors), and it goes on watching.
+ * project read in basic mode shows errors), and it goes on watching. Of two,
+ * the one that has somebody to tell (`reaches`) keeps the topic tracked.
  */
 export function ourAlert(alerts, shows) {
   const own = (alerts ?? []).filter((alert) => watches(alert));
   const fits = own.filter((alert) => watches(alert) === shows);
-  const on = (alert) => alert.status === "on";
-  return fits.find(on) ?? own.find(on) ?? fits[0] ?? null;
+  const on = (list) => {
+    const live = list.filter((alert) => alert.status === "on");
+    return live.find(reaches) ?? live[0];
+  };
+  return on(fits) ?? on(own) ?? fits[0] ?? null;
 }
 
 /**

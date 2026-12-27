@@ -978,6 +978,17 @@ def _new_words(
     return _eval_cluster_meta(result.eval_name, result.explanation)
 
 
+def _retire_gone_members(cluster: TraceErrorGroup) -> None:
+    """Retire what an issue that comes back still holds of deleted results: a
+    session issue closes with its memberships (``retire_eval_memberships``), and
+    would count and list them again. Each lets go of its session, which its
+    result still names, so the session can join anew when it fails again:
+    ``(cluster, trace_session)`` is unique across retired rows too."""
+    ErrorClusterTraces.objects.filter(cluster=cluster).exclude(
+        eval_logger__deleted=False
+    ).update(deleted=True, deleted_at=timezone.now(), trace_session=None)
+
+
 def assign_to_cluster(
     cluster_id: str,
     project_id: str,
@@ -1016,6 +1027,7 @@ def assign_to_cluster(
         revived = cluster.deleted
         if revived:
             cluster.deleted, cluster.deleted_at = False, None
+            _retire_gone_members(cluster)
         if result.target_type == "session":
             # (cluster, trace_session) is a real unique constraint — both
             # columns non-null — so a second failing eval on a session already
