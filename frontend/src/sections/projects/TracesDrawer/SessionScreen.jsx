@@ -230,7 +230,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // ---- The words on their way ----
   // What the opener's row knows stands from the first paint.
   const isFirst = sessionId === rowData?.session_id;
-  const facts = words.facts ?? (isFirst ? ofRow ?? factsOfRow(known) : null);
+  const facts =
+    words.facts ?? (isFirst ? ofRow ?? factsOfRow(known, unit) : null);
 
   // ---- Prev and Next ----
   const { neighbours } = words;
@@ -726,7 +727,8 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       : [
           ...screenActions,
           hasWords && { id: "find", text: "Search messages", onClick: find },
-          total > 1 && {
+          // A run or a call is one trace, which has none.
+          isSession && total > 1 && {
             id: "timeline",
             text: "Timeline",
             on: timeline,

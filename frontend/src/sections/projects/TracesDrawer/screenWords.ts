@@ -64,14 +64,18 @@ export function factsLine(
   ].filter((one): one is string => Boolean(one));
 }
 
-/** What the row of a topic's list knows of the conversation as a whole. */
-export function factsOfRow(row: TopicRow | null): SessionFacts | null {
+/** What the row of a topic's list knows of the conversation as a whole. Of a
+ * run or a call it counts the trace, which says nothing of its turns. */
+export function factsOfRow(
+  row: TopicRow | null,
+  unit: ConversationUnit = "session",
+): SessionFacts | null {
   const metrics = row?.diagnosis?.metrics;
   if (!row || !metrics) return null;
   return {
     startedAt: row.started_at ?? null,
     durationMs: metrics.duration_ms ?? null,
-    traces: metrics.turns ?? null,
+    traces: (unit === "session" && metrics.turns) || null,
     cost: metrics.cost_usd ?? null,
     tokens: metrics.tokens ?? null,
     userId: row.user_id || null,
