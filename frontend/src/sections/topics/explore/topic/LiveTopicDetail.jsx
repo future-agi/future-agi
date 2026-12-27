@@ -837,7 +837,11 @@ function ScopedTopic({
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
   // Where the open conversation was opened from (`open` below).
-  const [readFrom, setReadFrom] = useState({ row: null, endedBadly: false });
+  const [readFrom, setReadFrom] = useState({
+    row: null,
+    endedBadly: false,
+    times: 0,
+  });
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1088,7 +1092,12 @@ function ScopedTopic({
   // it, and closing takes it back. One opened by its own link has none.
   const open = (id, row, { endedBadly } = {}) => {
     const badly = endedBadly ?? (Boolean(example) && readFrom.endedBadly);
-    setReadFrom({ row: row ?? null, endedBadly: Boolean(id && badly) });
+    setReadFrom((was) => ({
+      row: row ?? null,
+      endedBadly: Boolean(id && badly),
+      // Only the page says how, and what it says counts anew every time.
+      times: was.times + (endedBadly === undefined ? 0 : 1),
+    }));
     const stepped = location.state?.conversation;
     if (!id && stepped) {
       navigate(-1);
@@ -2081,6 +2090,7 @@ function ScopedTopic({
           turn={exampleTurn}
           trace={exampleTrace}
           endedBadlyOnly={readFrom.endedBadly}
+          openedTimes={readFrom.times}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}
           canEdit={canRun}

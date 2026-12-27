@@ -84,6 +84,7 @@ export default function TopicTranscript({
   turn: named = null,
   trace = null,
   endedBadlyOnly = false,
+  openedTimes = 0,
   unitOne = "session",
   labels,
   canEdit = false,
@@ -112,10 +113,12 @@ export default function TopicTranscript({
   // then as the screen's own list says.
   const first = endedBadlyOnly ? BADLY : ALL;
   const [only, setOnly] = useState(first);
-  // The page behind stays alive: another of its lists may open one here.
-  const [cameFrom, setCameFrom] = useState(first);
-  if (cameFrom !== first) {
-    setCameFrom(first);
+  // The page behind stays alive: another of its lists or cards may open one
+  // here, and then that list counts, not the part chosen before.
+  const opening = `${first}:${openedTimes}`;
+  const [cameFrom, setCameFrom] = useState(opening);
+  if (cameFrom !== opening) {
+    setCameFrom(opening);
     setOnly(first);
   }
   const walk = useConversationWalk({
@@ -274,6 +277,8 @@ TopicTranscript.propTypes = {
   trace: PropTypes.string,
   // It was opened from the list of those that ended badly.
   endedBadlyOnly: PropTypes.bool,
+  // Another number whenever the page opens one here.
+  openedTimes: PropTypes.number,
   unitOne: PropTypes.string,
   labels: PropTypes.object,
   canEdit: PropTypes.bool,
