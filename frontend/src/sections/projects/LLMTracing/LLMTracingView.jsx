@@ -217,11 +217,10 @@ import {
 } from "./inputOutputSearch";
 import {
   combineGraphFilters,
-  isFilterableAgentNode,
+  createAgentNodeClickHandler,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
-  toggleAgentNodeTypeFilter,
 } from "./GraphSection/graphFilterUtils";
 import { buildAddEvalsDraft } from "./buildAddEvalsDraft";
 import { getObservePaneTabLabel } from "./observePaneTabLabels";
@@ -1877,12 +1876,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       Boolean(observeId || (isUserMode && currentWorkspaceId)),
   });
 
-  const handleAgentNodeClick = useCallback(
-    (nodeData) => {
-      if (!isFilterableAgentNode(nodeData)) return;
-      setExtraFilters(toggleAgentNodeTypeFilter(extraFilters, nodeData));
-    },
-    [extraFilters, setExtraFilters],
+  const handleAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setExtraFilters),
+    [setExtraFilters],
+  );
+
+  const handleCompareAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setCompareExtraFilters),
+    [setCompareExtraFilters],
   );
 
   const handleSimulatorConfigLoaded = useCallback(
@@ -4846,7 +4847,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   <CompareAgentGraph
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
@@ -4926,7 +4927,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
-                    onNodeClick={handleAgentNodeClick}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
