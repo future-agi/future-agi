@@ -126,6 +126,13 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// Fix plan, in the page's header and in a conversation: Close the loop comes
+// into view, and the keyboard goes on from there.
+function goToPlan() {
+  const card = document.getElementById(CLOSE_LOOP_ID);
+  card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  card?.focus?.({ preventScroll: true });
+}
 // How long a rename (or its Undo) shows its name over the page's reads.
 const RENAME_HOLD_MS = 10000;
 // The next whole hour, where the page's own windows end.
@@ -827,11 +834,7 @@ function ScopedTopic({
   useEffect(() => {
     if (openExample || !fixPlanPending.current) return undefined;
     fixPlanPending.current = false;
-    const timer = setTimeout(() => {
-      const card = document.getElementById(CLOSE_LOOP_ID);
-      card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-      card?.focus?.({ preventScroll: true });
-    }, DRAWER_CLOSE_MS);
+    const timer = setTimeout(goToPlan, DRAWER_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [openExample]);
   // The conversations moved out of this topic here, each with its undo:
@@ -1882,11 +1885,7 @@ function ScopedTopic({
                 variant="contained"
                 color="primary"
                 startIcon={<Iconify icon="solar:routing-2-linear" />}
-                onClick={() =>
-                  document
-                    .getElementById(CLOSE_LOOP_ID)
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
+                onClick={goToPlan}
               >
                 {data.route ? "Cut the cost" : "Fix plan"}
               </Button>

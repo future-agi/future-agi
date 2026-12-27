@@ -585,6 +585,24 @@ describe("live topic page header", () => {
     expect(why.getAttribute("title")).toBe("Prompt v2.4 · Likely");
   });
 
+  it("takes the keyboard along to the plan", () => {
+    const plan = document.createElement("section");
+    plan.id = "fix-plan";
+    plan.tabIndex = -1;
+    plan.scrollIntoView = vi.fn();
+    document.body.appendChild(plan);
+    try {
+      mount();
+      const button = screen.getByRole("button", { name: "Fix plan" });
+      button.focus();
+      fireEvent.click(button);
+      expect(plan.scrollIntoView).toHaveBeenCalled();
+      expect(plan).toHaveFocus();
+    } finally {
+      plan.remove();
+    }
+  });
+
   it("counts the steps the plan shows in the Fix plan tooltip", async () => {
     mount();
     fireEvent.mouseOver(screen.getByRole("button", { name: "Fix plan" }));
