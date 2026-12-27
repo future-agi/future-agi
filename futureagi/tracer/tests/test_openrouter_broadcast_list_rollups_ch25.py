@@ -879,51 +879,57 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
 
     # Seed traces today, 90 days ago, and inside the 60-days-ago window,
     # including two in-lookback skewed children and one past-lookback child.
+    trace_today = "00000000-0000-4000-8000-000000000001"
+    trace_old = "00000000-0000-4000-8000-000000000002"
+    trace_plain = "00000000-0000-4000-8000-000000000003"
+    trace_skew_before = "00000000-0000-4000-8000-000000000004"
+    trace_skew_after = "00000000-0000-4000-8000-000000000005"
+    trace_past_lookback = "00000000-0000-4000-8000-000000000006"
     _insert(
         ch,
         [
-            make_span("trace-today", "s-today", anchor, cost=9.0),
-            make_span("trace-old", "s-old", anchor - timedelta(days=90), cost=8.0),
+            make_span(trace_today, "s-today", anchor, cost=9.0),
+            make_span(trace_old, "s-old", anchor - timedelta(days=90), cost=8.0),
             make_span(
-                "trace-plain",
+                trace_plain,
                 "s-plain",
                 window_start + timedelta(minutes=15),
                 cost=2.0,
             ),
             make_span(
-                "trace-skew-before",
+                trace_skew_before,
                 "s-before-root",
                 window_start + timedelta(minutes=5),
                 cost=0.5,
             ),
             make_span(
-                "trace-skew-before",
+                trace_skew_before,
                 "s-before-child",
                 window_start - timedelta(minutes=5),
                 parent_span_id="s-before-root",
                 cost=1.5,
             ),
             make_span(
-                "trace-skew-after",
+                trace_skew_after,
                 "s-after-root",
                 window_start + timedelta(minutes=20),
                 cost=0.4,
             ),
             make_span(
-                "trace-skew-after",
+                trace_skew_after,
                 "s-after-child",
                 window_end + timedelta(hours=23),
                 parent_span_id="s-after-root",
                 cost=2.6,
             ),
             make_span(
-                "trace-past-lookback",
+                trace_past_lookback,
                 "s-past-root",
                 window_start + timedelta(minutes=25),
                 cost=1.0,
             ),
             make_span(
-                "trace-past-lookback",
+                trace_past_lookback,
                 "s-past-child",
                 window_end + timedelta(hours=25),
                 parent_span_id="s-past-root",
@@ -953,10 +959,10 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
     usage_rows = ch.execute(page_sql, page_params)
 
     expected_window_ids = {
-        "trace-plain",
-        "trace-skew-before",
-        "trace-skew-after",
-        "trace-past-lookback",
+        trace_plain,
+        trace_skew_before,
+        trace_skew_after,
+        trace_past_lookback,
     }
     assert {row["trace_id"] for row in usage_rows} == expected_window_ids
     assert all(int(row["_total_rows"]) == 4 for row in usage_rows)
@@ -975,13 +981,13 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
     usage_by_id = {row["trace_id"]: row for row in usage_rows}
     content_by_id = {row["trace_id"]: row for row in content_rows}
 
-    for trace_id in ("trace-skew-before", "trace-skew-after"):
+    for trace_id in (trace_skew_before, trace_skew_after):
         assert usage_by_id[trace_id]["cost"] == pytest.approx(
             content_by_id[trace_id]["trace_rollup_cost"]
         )
     assert (
-        usage_by_id["trace-past-lookback"]["cost"]
-        < content_by_id["trace-past-lookback"]["trace_rollup_cost"]
+        usage_by_id[trace_past_lookback]["cost"]
+        < content_by_id[trace_past_lookback]["trace_rollup_cost"]
     )
 
     # Filter divergence: cost > 2.5 matches the late-child trace on the
@@ -1002,12 +1008,12 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
         row["trace_id"]
         for row in ch.execute(
             *unsorted_builder.build_filter_match_query(
-                ["trace-past-lookback", "trace-skew-after"]
+                [trace_past_lookback, trace_skew_after]
             )
         )
     }
-    assert "trace-past-lookback" in unsorted_matches
-    assert "trace-skew-after" in unsorted_matches
+    assert trace_past_lookback in unsorted_matches
+    assert trace_skew_after in unsorted_matches
 
     sorted_filtered_builder = ObserveTraceListQueryBuilderV2(
         project_id=project_id, filters=[window_filter, cost_filter]
@@ -1016,8 +1022,8 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
         row["trace_id"]
         for row in ch.execute(*sorted_filtered_builder.build_usage_sorted_query(sort))
     }
-    assert "trace-skew-after" in sorted_filtered_ids
-    assert "trace-past-lookback" not in sorted_filtered_ids
+    assert trace_skew_after in sorted_filtered_ids
+    assert trace_past_lookback not in sorted_filtered_ids
 
     # Partition pruning on the outer spans FINAL ReadFromMergeTree node.
     parts = ch.execute(
@@ -1040,13 +1046,10 @@ def test_usage_sort_bounds_outer_final_read_to_window_and_prunes_partitions(ch):
     outer_block = next(
         block for block in read_blocks if block.startswith("ReadFromMergeTree")
     )
+    minmax_match = re.search(r"\bMinMax\b.*?Parts:\s*(\d+)/(\d+)", outer_block, re.S)
     partition_match = re.search(
-        r"Type:\s*(?:Partition|MinMax).*?Parts:\s*(\d+)/(\d+)",
-        outer_block,
-        re.S,
+        r"\bPartition\b.*?Parts:\s*(\d+)/(\d+)", outer_block, re.S
     )
-    assert partition_match is not None, outer_block
-    selected_parts = int(partition_match.group(1))
-    total_parts = int(partition_match.group(2))
-    assert total_parts == len(parts), outer_block
-    assert selected_parts == len(expected_parts), outer_block
+    assert minmax_match is not None and partition_match is not None, outer_block
+    assert int(minmax_match.group(2)) == len(parts), outer_block
+    assert int(partition_match.group(1)) == len(expected_parts), outer_block
