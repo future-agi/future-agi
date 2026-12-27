@@ -635,6 +635,26 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
 
+### A picture has a recorded cost
+
+- The current picture models of OpenAI and Azure are priced by the tokens that they report
+  with each picture. The gateway did not read them: it took the cost from a table that knows
+  some sizes and qualities only. So a picture without a size and a quality, and each picture
+  of the newest models, was in **Logs** and in the spend without a cost, and budgets did not
+  count it.
+- Such a call is recorded at its tokens now. When the provider reports none, the table
+  counts, as before. A price per picture that is set in the gateway's configuration counts
+  before both.
+- Nobody is charged more: pictures are not made on Future AGI credits. What changes is the
+  recorded cost, and what budgets count. No call of the past gets a cost afterwards.
+
+Proof: `TestAPictureIsRecordedAtItsTokens`, `TestAPictureWithoutTokensIsRecordedByTheTable`,
+`TestAPictureOnCreditsIsChargedByTheTable`, `TestAPictureHasACostWithoutASize`.
+
+**Who notices:** organizations that make pictures with OpenAI or Azure.
+**What to do:** look at the budgets of keys that make pictures: they are used up faster than
+before, and one that blocks refuses calls when it is spent.
+
 ### Options of picture and sound calls reach the provider
 
 - `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/speech/stream` and

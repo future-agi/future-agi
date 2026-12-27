@@ -1,0 +1,174 @@
+package cost
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+const pictureUsage = `{"input_tokens":50,"output_tokens":1056,"total_tokens":1106,"input_tokens_details":{"text_tokens":30,"image_tokens":20}}`
+
+// pictureCost is what a picture call is recorded at. usage is the provider's, "" for none.
+func pictureCost(t *testing.T, p *Plugin, model, usage string, change func(*models.RequestContext)) (cost, source string) {
+	t.Helper()
+	rc := modalityRC("image", model)
+	rc.ImageRequest = &models.ImageRequest{Model: model}
+	answer := `{"created":1,"data":[{"b64_json":"a"},{"b64_json":"b"}]`
+	if usage != "" {
+		answer += `,"usage":` + usage
+	}
+	rc.ImageResponse = &models.ImageResponse{}
+	if err := json.Unmarshal([]byte(answer+"}"), rc.ImageResponse); err != nil {
+		t.Fatal(err)
+	}
+	if change != nil {
+		change(rc)
+	}
+	p.ProcessResponse(context.Background(), rc)
+	return rc.Metadata["cost"], rc.Metadata["cost_source"]
+}
+
+func inUSD(amount float64) string { return fmt.Sprintf("%.6f", amount) }
+
+// A picture on the organization's own key is recorded at the tokens that the provider
+// reports, for all pictures of the call, whatever size and quality it asked for.
+func TestAPictureIsRecordedAtItsTokens(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	info, ok := db.Get("gpt-image-2")
+	if !ok {
+		t.Fatal("no gpt-image-2 in the bundled list")
+	}
+	price := info.Pricing
+	whole := 30*price.InputPerToken + 20*price.InputPerImageToken + 1056*price.OutputPerImageToken
+	for name, tc := range map[string]struct {
+		usage string
+		want  float64
+	}{
+		"text and picture in": {pictureUsage, whole},
+		"no split":            {`{"input_tokens":50,"output_tokens":1056,"total_tokens":1106}`, 50*price.InputPerToken + 1056*price.OutputPerImageToken},
+		"a split of a part":   {`{"input_tokens":50,"output_tokens":1056,"input_tokens_details":{"image_tokens":20}}`, whole},
+		"picture out":         {`{"input_tokens":50,"output_tokens":1056,"input_tokens_details":{"text_tokens":30,"image_tokens":20},"output_tokens_details":{"image_tokens":1056,"text_tokens":0}}`, whole},
+		"a split of no form":  {`{"input_tokens":50,"output_tokens":1056,"input_tokens_details":{"text_tokens":30,"image_tokens":20},"output_tokens_details":"none"}`, whole},
+	} {
+		if cost, source := pictureCost(t, bundledPlugin(), "gpt-image-2", tc.usage, nil); cost != inUSD(tc.want) || source != "catalogue" {
+			t.Errorf("%s: %s (%s), want %s", name, cost, source, inUSD(tc.want))
+		}
+	}
+
+	// The tokens count before the table, where that has a price for the size and quality.
+	info, _ = db.Get("gpt-image-1")
+	price = info.Pricing
+	listed := func(rc *models.RequestContext) { rc.ImageRequest.Size, rc.ImageRequest.Quality = "1024x1024", "medium" }
+	table, ok := db.ImagePrice("gpt-image-1", "1024x1024", "medium")
+	want := inUSD(30*price.InputPerToken + 20*price.InputPerImageToken + 1056*price.OutputPerImageToken)
+	if cost, _ := pictureCost(t, bundledPlugin(), "gpt-image-1", pictureUsage, listed); !ok || cost != want || cost == inUSD(2*table) {
+		t.Errorf("a size of the table: %s, want %s (the table has %s)", cost, want, inUSD(2*table))
+	}
+
+	// A model with a price of its own for text that it writes.
+	info, _ = db.Get("gpt-image-1.5")
+	price = info.Pricing
+	cost, _ := pictureCost(t, bundledPlugin(), "gpt-image-1.5", `{"input_tokens":10,"output_tokens":300,"output_tokens_details":{"image_tokens":272,"text_tokens":28}}`, nil)
+	if want = inUSD(10*price.InputPerToken + 272*price.OutputPerImageToken + 28*price.OutputPerToken); price.OutputPerToken == price.OutputPerImageToken || cost != want {
+		t.Errorf("text out: %s, want %s", cost, want)
+	}
+}
+
+// Without tokens that can be right the table counts, as before, and so it does for a model
+// with a price per picture.
+func TestAPictureWithoutTokensIsRecordedByTheTable(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	sized := func(rc *models.RequestContext) { rc.ImageRequest.Size, rc.ImageRequest.Quality = "1024x1024", "medium" }
+	table, ok := db.ImagePrice("gpt-image-1", "1024x1024", "medium")
+	if !ok {
+		t.Fatal("no price in the table")
+	}
+	for _, usage := range []string{"", "null", `{}`, `{"input_tokens":50,"output_tokens":0}`, `{"input_tokens":-1,"output_tokens":5}`,
+		`{"input_tokens":5,"output_tokens":5,"input_tokens_details":{"text_tokens":-5,"image_tokens":10}}`, `{"input_tokens":5,"output_tokens":5,"output_tokens_details":{"text_tokens":-5}}`} {
+		if cost, _ := pictureCost(t, bundledPlugin(), "gpt-image-1", usage, sized); cost != inUSD(2*table) {
+			t.Errorf("usage %s: %s, want %s", usage, cost, inUSD(2*table))
+		}
+	}
+	flat, _ := db.ImagePrice("dall-e-3", "1024x1024", "")
+	if cost, _ := pictureCost(t, bundledPlugin(), "dall-e-3", pictureUsage, func(rc *models.RequestContext) { rc.ImageRequest.Size = "1024x1024" }); cost != inUSD(2*flat) {
+		t.Errorf("a price per picture: %s, want %s", cost, inUSD(2*flat))
+	}
+	if cost, source := pictureCost(t, bundledPlugin(), "gpt-image-2", "", nil); cost != "" || source != string(models.CostSourceUnpriced) {
+		t.Errorf("neither tokens nor a price in the table: %q (%s)", cost, source)
+	}
+}
+
+// What a call on credits costs does not change: the table alone says it.
+func TestAPictureOnCreditsIsChargedByTheTable(t *testing.T) {
+	credits := func(rc *models.RequestContext) { rc.Metadata["billing_mode"] = models.BillingModeManaged }
+	for _, size := range []string{"", "1024x1024"} {
+		for _, model := range []string{"gpt-image-1", "gpt-image-2"} {
+			ask := func(rc *models.RequestContext) {
+				credits(rc)
+				rc.ImageRequest.Size, rc.ImageRequest.Quality = size, "medium"
+			}
+			with, withSource := pictureCost(t, bundledPlugin(), model, pictureUsage, ask)
+			without, withoutSource := pictureCost(t, bundledPlugin(), model, "", ask)
+			if with != without || withSource != withoutSource {
+				t.Errorf("%s %q: %s (%s) with tokens, %s (%s) without", model, size, with, withSource, without, withoutSource)
+			}
+		}
+	}
+}
+
+// A price per picture that the organization or the operator set counts before the tokens.
+func TestASetPriceOfAPictureCountsBeforeItsTokens(t *testing.T) {
+	perImage := 0.5
+	db := modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"gpt-image-2": {Pricing: &modeldb.PricingOverride{OutputPerImage: &perImage}}})
+	p := New(true, func() *modeldb.ModelDB { return db }, tenant.NewStore(), nil)
+	if cost, _ := pictureCost(t, p, "gpt-image-2", pictureUsage, nil); cost != "1.000000" {
+		t.Errorf("the operator's price: %s", cost)
+	}
+	free := 0.0
+	db = modeldb.New(modeldb.BundledModels, map[string]modeldb.ModelOverride{"gpt-image-2": {Pricing: &modeldb.PricingOverride{OutputPerImage: &free}}})
+	p = New(true, func() *modeldb.ModelDB { return db }, tenant.NewStore(), nil)
+	if cost, source := pictureCost(t, p, "gpt-image-2", pictureUsage, nil); cost != "" {
+		t.Errorf("a price of nothing: %s (%s)", cost, source)
+	}
+}
+
+// Before the call a budget hears the table's price, or that the answer will tell it. It is
+// recorded then, also under the name of an Azure deployment.
+func TestTheAdmissionPriceOfAPicture(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	for name, tc := range map[string]struct {
+		model, asked, size string
+		want               PriceBasis
+	}{
+		"in the table":            {"gpt-image-1", "", "1024x1024", WholeCall},
+		"its tokens tell it":      {"gpt-image-2", "", "1024x1024", AfterTheCall},
+		"no size":                 {"gpt-image-1", "", "", AfterTheCall},
+		"an Azure deployment":     {"deployment-7", "gpt-image-2", "", AfterTheCall},
+		"a model nobody knows":    {"in-house", "", "", NoPrice},
+		"a chat model, no tokens": {"gpt-4o", "", "", NoPrice},
+	} {
+		p := New(true, func() *modeldb.ModelDB { return db }, tenant.NewStore(), nil)
+		rc := modalityRC("image", tc.model)
+		if tc.asked != "" {
+			rc.Model = tc.asked
+		}
+		rc.ImageRequest = &models.ImageRequest{Size: tc.size, Quality: "medium"}
+		if price := p.AdmissionPrice(rc, models.AttemptPrimary, "openai", tc.model); price.Basis != tc.want {
+			t.Errorf("%s: %v, want %v", name, price.Basis, tc.want)
+		}
+		if rc.ImageResponse != nil {
+			t.Fatalf("%s: the request has an answer before the call", name)
+		}
+		cost, _ := pictureCost(t, p, tc.model, pictureUsage, func(rc *models.RequestContext) {
+			rc.Model, rc.ResolvedModel = map[bool]string{true: tc.asked, false: tc.model}[tc.asked != ""], tc.model
+		})
+		if (cost != "") != (tc.want != NoPrice) {
+			t.Errorf("%s: recorded at %q", name, cost)
+		}
+	}
+}
