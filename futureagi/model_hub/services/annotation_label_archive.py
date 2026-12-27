@@ -1,5 +1,7 @@
 """Shared archive rule for annotation labels across Labels page and Observe drawer."""
 
+from typing import cast
+
 from django.db import models, transaction
 
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
@@ -22,8 +24,11 @@ def archive_label(label: AnnotationsLabels, *, refuse_if_in_use: bool = False) -
     potentially stale instance.
     """
     with cooperative_pg_response_writer(), transaction.atomic():
-        locked: AnnotationsLabels | None = (
-            models.QuerySet(model=AnnotationsLabels)
+        locked = (
+            cast(
+                "models.QuerySet[AnnotationsLabels]",
+                models.QuerySet(model=AnnotationsLabels),
+            )
             .filter(pk=label.pk, organization_id=label.organization_id)
             .select_for_update(of=("self",), no_key=True)
             .first()

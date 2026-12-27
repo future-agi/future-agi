@@ -8,6 +8,7 @@ archived labels only.
 from __future__ import annotations
 
 import uuid
+from typing import cast
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import IntegrityError, models, transaction
@@ -82,10 +83,11 @@ class Command(BaseCommand):
             return
 
         ids = [row["label_id"] for row in grouped]
-        labels: list[AnnotationsLabels] = list(
-            models.QuerySet(model=AnnotationsLabels).filter(pk__in=ids)
+        labels_qs = cast(
+            "models.QuerySet[AnnotationsLabels]",
+            models.QuerySet(model=AnnotationsLabels),
         )
-        labels_by_id = {lbl.pk: lbl for lbl in labels}
+        labels_by_id = {lbl.pk: lbl for lbl in labels_qs.filter(pk__in=ids)}
         reused_label_ids = set(
             Score.all_objects.filter(label_id__in=ids, deleted=False)
             .values_list("label_id", flat=True)
@@ -128,10 +130,11 @@ class Command(BaseCommand):
             )
 
     def _apply(self, label_ids: list[uuid.UUID]) -> None:
-        labels: list[AnnotationsLabels] = list(
-            models.QuerySet(model=AnnotationsLabels).filter(pk__in=label_ids)
+        labels_qs = cast(
+            "models.QuerySet[AnnotationsLabels]",
+            models.QuerySet(model=AnnotationsLabels),
         )
-        labels_by_id = {lbl.pk: lbl for lbl in labels}
+        labels_by_id = {lbl.pk: lbl for lbl in labels_qs.filter(pk__in=label_ids)}
         for label_id in label_ids:
             lbl = labels_by_id.get(label_id)
             if lbl is None:
