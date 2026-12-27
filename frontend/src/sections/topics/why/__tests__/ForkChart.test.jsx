@@ -1618,6 +1618,20 @@ describe("ForkChart", () => {
     expect(px(moved, "left")).toBeCloseTo(40 + 360 - 4);
     expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
     unmount();
+    // One a little before the onset is labelled left of its line: right of
+    // it the onset's own line would run through the name. After stays.
+    const DAY_BEFORE = 12 * 3600 * 1000;
+    const { unmount: gone } = draw([{ ...near, t: ONSET - DAY_BEFORE }]);
+    measure();
+    expect(label("v1.4.2")).toMatchObject({ textAnchor: "end", offsetX: -6 });
+    expect(label("v1.4.2").style.background).toBe(
+      themeFor("light").palette.background.paper,
+    );
+    expect(screen.getByTestId("why-fork-after")).toHaveAttribute(
+      "data-place",
+      "onset",
+    );
+    gone();
     // A release away from the onset leaves After beside the onset.
     draw([far]);
     measure();
