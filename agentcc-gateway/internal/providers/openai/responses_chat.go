@@ -879,6 +879,7 @@ type responsesResponse struct {
 	IncompleteDetails *responsesIncomplete  `json:"incomplete_details"`
 	Output            []responsesOutputItem `json:"output"`
 	Usage             *responsesUsage       `json:"usage"`
+	ServiceTier       string                `json:"service_tier"`
 	Error             *responsesError       `json:"error"`
 	// Moderation is what the caller's moderation found.
 	Moderation *struct {
@@ -998,7 +999,7 @@ func (r *responsesResponse) toChat() (*models.ChatCompletionResponse, error) {
 			Message:      msg,
 			FinishReason: r.finishReason(len(msg.ToolCalls) > 0),
 		}},
-		Usage: r.Usage.toChat(),
+		Usage: r.chatUsage(),
 		Extra: r.chatExtra(),
 	}, nil
 }
@@ -1031,6 +1032,15 @@ func (r *responsesResponse) finishReason(calledTools bool) string {
 		return "tool_calls"
 	}
 	return "stop"
+}
+
+// chatUsage is the answer's usage with the service tier that the answer names.
+func (r *responsesResponse) chatUsage() *models.Usage {
+	usage := r.Usage.toChat()
+	if usage != nil {
+		usage.ServiceTier = r.ServiceTier
+	}
+	return usage
 }
 
 func (u *responsesUsage) toChat() *models.Usage {
@@ -1122,7 +1132,7 @@ func (c *responsesStreamConverter) withUse(err *models.APIError, resp *responses
 	if !c.answered || resp == nil {
 		return err
 	}
-	return err.WithUsage(resp.ID, resp.Usage.toChat())
+	return err.WithUsage(resp.ID, resp.chatUsage())
 }
 
 // convert translates one event. It returns the error a failed response ends
@@ -1145,6 +1155,9 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 		}
 		ack := c.chunk(models.Delta{Role: "assistant"}, nil)
 		ack.Acknowledgement = true
+		if ev.Response != nil {
+			ack.ServiceTier = ev.Response.ServiceTier
+		}
 		return []models.StreamChunk{ack}, nil
 
 	case "response.output_text.delta", "response.refusal.delta":
@@ -1227,8 +1240,10 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 			Created: c.created,
 			Model:   c.model,
 			Choices: []models.StreamChoice{},
-			Usage:   resp.Usage.toChat(),
+			Usage:   resp.chatUsage(),
 			Extra:   resp.chatExtra(),
+
+			ServiceTier: resp.ServiceTier,
 		}
 		return append(out, final, usage), nil
 

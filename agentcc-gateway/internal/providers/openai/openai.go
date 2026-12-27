@@ -1524,7 +1524,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		var response models.ChatCompletionResponse
 		if result != nil && json.Unmarshal(body, &response) == nil {
 			result.BillingEvidence = &models.ProviderBillingEvidence{
-				Generation: models.GenerationFromResponse(&response), Usage: response.Usage,
+				Generation: models.GenerationFromResponse(&response), Usage: response.UsageAtTier(),
 			}
 		}
 	}()

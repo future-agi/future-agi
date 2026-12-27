@@ -596,6 +596,10 @@ func (db *ModelDB) CalculateProviderCostAt(model, provider, table string, inputT
 	if !ok || price.InputPerToken == 0 {
 		return 0, false
 	}
+	if opts.ServiceTier != "" {
+		tier, _ := price.AtServiceTier(opts.ServiceTier)
+		price = &tier
+	}
 	return price.Calculate(inputTokens, outputTokens, opts), true
 }
 
@@ -793,7 +797,8 @@ func mergeOverride(m *ModelInfo, ov ModelOverride) {
 
 	if p := ov.Pricing; p != nil {
 		if p.InputPerToken != nil || p.OutputPerToken != nil || p.CachedInputPerToken != nil {
-			// Overrides apply at every context length, without modifying the shared catalogue.
+			// Overrides apply at every context length and service tier, without modifying the shared catalogue.
+			m.Pricing.serviceTiers = nil
 			m.Pricing.tiers = append([]promptTier(nil), m.Pricing.tiers...)
 			for i := range m.Pricing.tiers {
 				t := &m.Pricing.tiers[i]

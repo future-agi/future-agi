@@ -31,8 +31,9 @@ import (
 // (response.incomplete) too.
 func responsesUsage(response []byte) (model string, usage *models.Usage) {
 	var parsed struct {
-		Model string          `json:"model"`
-		Usage json.RawMessage `json:"usage"`
+		Model       string          `json:"model"`
+		Usage       json.RawMessage `json:"usage"`
+		ServiceTier json.RawMessage `json:"service_tier"`
 	}
 	if json.Unmarshal(response, &parsed) != nil {
 		return "", nil
@@ -70,6 +71,7 @@ func responsesUsage(response []byte) (model string, usage *models.Usage) {
 	u.ParseDetails()
 	u.ServerToolUse = openai.ResponsesServerToolUsage(response)
 	vendorUsage(u, parsed.Usage)
+	_ = json.Unmarshal(parsed.ServiceTier, &u.ServiceTier) // another type names no tier
 	return parsed.Model, u
 }
 
@@ -123,6 +125,7 @@ type responsesStreamUsage struct {
 	skipped    bool   // a line was skipped
 	response   []byte // the response object of the last such event
 	completed  bool   // that event was response.completed, not failed or incomplete
+	tier       string // the service tier that the events before it named
 	// eventFinal: the current event's "event:" line named an event that
 	// ends the response. finalSkipped: a skipped line was such an event's
 	// data, by that name or by the type its first bytes name.
@@ -210,6 +213,9 @@ func (u *responsesStreamUsage) readLine(line []byte) {
 	case "response.created", "response.in_progress":
 		// These may be the only events seen for a background or interrupted
 		// stream. Their IDs still need an ownership binding before relay.
+		if tier := responseTier(ev.Response); tier != "" {
+			u.tier = tier
+		}
 	default:
 		return
 	}
@@ -238,6 +244,25 @@ func isFinalEventName(name []byte) bool {
 	return false
 }
 
+// namedTier is the service tier that the stream named last.
+func (u *responsesStreamUsage) namedTier() string {
+	if tier := responseTier(u.response); tier != "" {
+		return tier
+	}
+	return u.tier
+}
+
+// responseTier is the service tier that a response object names, "" for none.
+func responseTier(response []byte) string {
+	var named struct {
+		ServiceTier string `json:"service_tier"`
+	}
+	if json.Unmarshal(response, &named) != nil {
+		return ""
+	}
+	return named.ServiceTier
+}
+
 // applyTo puts the stream's response on rc for the post-plugins, as
 // handleResponseNonStream puts a non-streamed one: its model on
 // rc.ResolvedModel, and rc.Response with that model and, when the last event
@@ -250,6 +275,9 @@ func (u *responsesStreamUsage) applyTo(rc *models.RequestContext) bool {
 		if model, usage = responsesUsage(u.response); model != "" {
 			rc.ResolvedModel = model
 		}
+	}
+	if usage != nil && usage.ServiceTier == "" {
+		usage.ServiceTier = u.tier
 	}
 	rc.Response = &models.ChatCompletionResponse{Model: rc.ResolvedModel, Usage: usage}
 	return usage != nil

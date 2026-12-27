@@ -1093,6 +1093,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		completion := (outputChars + 3) / 4
 		metered = models.NewUsage(prompt, &completion)
 		metered.Estimated = true
+		metered.ServiceTier = usage.ServiceTier()
 		rc.Metadata["usage_estimated"] = "true"
 	}
 	if metered == nil {
@@ -1873,6 +1874,7 @@ func applyCanonicalStreamUsageForAttempt(rc *models.RequestContext, usageCh <-ch
 // token counts.
 func applyCanonicalStreamUsageOf(rc *models.RequestContext, usageCh <-chan streamUsage, attemptID string, cut bool) {
 	seen := <-usageCh
+	seen.usage = seen.streamed.atTier(seen.usage)
 	bindStreamEvidence(rc, attemptID, seen.streamed.generation, seen.usage)
 	if cut && seen.usage.NeedsTokenEstimate() {
 		markDispatchedWithoutUsage(rc, attemptID)
