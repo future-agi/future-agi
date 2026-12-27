@@ -759,7 +759,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// Derive an explicit cancellable stream context so client write errors or
 	// mid-stream disconnects immediately cancel the upstream HTTP stream before
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
-	streamRootCtx, cancelUpstream := context.WithCancel(ctx)
+	streamRootCtx, cancelUpstream := context.WithCancel(models.WithDispatchTrace(ctx))
 	defer cancelUpstream()
 
 	var nativeAttempt capbudget.NativeAttempt
