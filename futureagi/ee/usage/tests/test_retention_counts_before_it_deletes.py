@@ -33,6 +33,7 @@ from ee.usage.models.custom_billing import (
     OrganizationBillingContract,
 )
 from ee.usage.models.usage import PlanEntitlement
+from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
 from ee.usage.tests.test_retention_needs_a_known_plan import (
     AGES,
@@ -45,6 +46,7 @@ from ee.usage.tests.test_retention_needs_a_known_plan import (
 from tfc import retention_switch
 from tfc.retention_switch import Expired
 from tfc.temporal.schedules import agentcc_retention, data_retention
+from tracer.services import analysis_retention
 
 pytestmark = pytest.mark.django_db
 
@@ -409,6 +411,23 @@ def test_a_count_that_takes_too_long_is_given_up():
 
     assert found == {"rows": None, "hidden": None, "oldest": None}
     assert AgentccRequestLog._base_manager.filter(organization=org).count() == len(AGES)
+
+
+def test_what_was_written_about_traces_is_given_up_as_one_line():
+    """A kind that was not counted must not read as nothing."""
+    org_id = str(_company("slow")[0].pk)
+
+    def slow(**_asked):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_sleep(1)")
+
+    with (
+        patch.object(retention_switch, "COUNT_LIMIT_MS", 50),
+        patch.object(analysis_retention, "count_expired_analysis", slow),
+    ):
+        lines = dre.count_expired_analysis(org_id, 30)
+
+    assert lines == [Expired(org_id, "insight_reports", 30, None, None, None)]
 
 
 @pytest.mark.parametrize("switch", [None, True])
