@@ -52,6 +52,7 @@ func NewMemory(size int64) *Memory {
 
 // Borrow lets the answers use the memory of others when their own is full: that of texts
 // for those that arrive, and that of work when slow clients hold most of the part for it.
+// They are two loans: a text that waits for work keeps what it has of the first.
 func (m *Memory) Borrow(texts, work room.Lender) {
 	m.texts.Borrow(texts)
 	m.work.Borrow(work, usualText)

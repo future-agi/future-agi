@@ -11,7 +11,7 @@ func TestTheBodyBudgetLendsWhatNoBodyNeeds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const mib = 1 << 20
 		budget := NewBodyBudget(100*mib, 25*mib, 0, 0)
-		b, loan := budget.tracker, budget.Loan(1<<40, 2)
+		b, loan, other := budget.tracker, budget.Loan(1<<40), budget.Loan(1<<40)
 		lend := func(bodies int64) bool { return loan.Lend(bodies * mib * plannedPerByte) }
 		add := func(n int64) (waited, ok bool) {
 			return b.add(context.Background(), bodyTenant{key: "a"}, n*mib, 0)
@@ -19,10 +19,11 @@ func TestTheBodyBudgetLendsWhatNoBodyNeeds(t *testing.T) {
 		if lend(51) || !lend(40) || lend(11) || !lend(10) {
 			t.Fatal("the budget lends half of itself and no more")
 		}
-		if most := budget.Loan(1<<40, 3); !most.Lend(25*mib*plannedPerByte) || most.Lend(mib) || lend(1) {
-			t.Fatal("the loans of a budget count together")
+		if !other.Lend(25*mib*plannedPerByte) || other.Lend(mib) || lend(1) {
+			t.Fatal("two loans get three quarters of the budget, and each at least one")
 		}
-		loan.GiveBack(35 * mib * plannedPerByte)
+		other.GiveBack(25 * mib * plannedPerByte)
+		loan.GiveBack(10 * mib * plannedPerByte)
 		if waited, ok := add(60); waited || !ok {
 			t.Fatal("a body found no room beside the loan")
 		}
@@ -48,11 +49,11 @@ func TestTheBodyBudgetLendsWhatNoBodyNeeds(t *testing.T) {
 			t.Errorf("%d in use at the end, %d lent", b.total, b.lent)
 		}
 		for name, budget := range map[string]*BodyBudget{"no budget": nil, "no total": NewBodyBudget(0, mib, 0, 0)} {
-			if budget.Loan(mib, 2) != nil {
+			if budget.Loan(mib) != nil {
 				t.Errorf("%s: a loan", name)
 			}
 		}
-		if small := budget.Loan(20*mib, 2); !small.Lend(10*mib) || small.Lend(1) {
+		if small := budget.Loan(20 * mib); !small.Lend(10*mib) || small.Lend(1) {
 			t.Error("the loan has no limit of its own")
 		}
 	})

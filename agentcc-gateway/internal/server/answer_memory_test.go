@@ -1,18 +1,23 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
@@ -147,4 +152,46 @@ func TestAWaitForMemoryIsNoFailureOfTheProvider(t *testing.T) {
 	}
 	fillWork(t, memory)() // nothing is held
 	fillTexts(t, memory)()
+}
+
+// Answers use the memory for bodies while no body needs it, and give it back.
+func TestAnswersBorrowWhatNoBodyNeeds(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20))
+	cfg := config.DefaultConfig()
+	budget := func() *middleware.BodyBudget {
+		return middleware.NewBodyBudget(config.DefaultMaxInFlightBodyBytes(0), 0, 0, 0)
+	}
+	// sent is how many of 40 slow clients get their answer when none of them ends.
+	sent := func(t *testing.T, memory *answer.Memory) (n int) {
+		synctest.Test(t, func(t *testing.T) {
+			var got atomic.Int32
+			end := make(chan struct{})
+			for range 40 {
+				go func() {
+					ctx, done := answer.WithMemory(t.Context(), memory, "slow", answerWeight("/v1/chat/completions"))
+					defer done()
+					if _, err := answer.Read(ctx, &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, 5<<20))), ContentLength: -1}, 10<<20); err != nil {
+						t.Error(err)
+					}
+					answer.Sent(ctx)
+					got.Add(1)
+					<-end
+				}()
+			}
+			synctest.Wait()
+			n = int(got.Load())
+			close(end)
+			synctest.Wait()
+		})
+		return n
+	}
+
+	bodies := budget()
+	alone, with := sent(t, newAnswerMemory(cfg, nil)), sent(t, newAnswerMemory(cfg, bodies))
+	if alone == 0 || alone == 40 || with < alone+4 {
+		t.Errorf("%d slow clients have their answer without a loan, %d with one", alone, with)
+	}
+	if again := sent(t, newAnswerMemory(cfg, bodies)); again != with {
+		t.Errorf("%d slow clients have their answer the second time, %d the first: something is still lent", again, with)
+	}
 }

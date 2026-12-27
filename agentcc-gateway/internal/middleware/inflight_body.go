@@ -88,39 +88,43 @@ func NewBodyBudget(totalLimit, perOrgLimit, orgMax int64, maxInFlight int) *Body
 // numbers are bytes of memory, plannedPerByte for each byte of a body.
 type BodyLoan struct {
 	tracker *bodyBudgetTracker
-	most    int64
+	quarter int64 // of the memory for bodies
+	lent    int64 // by this loan; tracker.mu is held
 }
 
-// Loan returns a loan of so many quarters of the memory for bodies: that of the budget,
-// or memory when this is less. All loans of the budget count together, and the rest is
-// there for bodies at any time. It is nil for a budget without a total.
-func (b *BodyBudget) Loan(memory int64, quarters int64) *BodyLoan {
+// Loan returns a loan of at most half the memory for bodies: that of the budget, or memory
+// when this is less. All loans of the budget get at most three quarters together, so each
+// of two has a quarter that the other cannot take, and so have the bodies. It is nil for a
+// budget without a total.
+func (b *BodyBudget) Loan(memory int64) *BodyLoan {
 	if b == nil || b.tracker.totalLimit <= 0 {
 		return nil
 	}
-	return &BodyLoan{tracker: b.tracker, most: min(memory, b.tracker.totalLimit*plannedPerByte) / 4 * quarters}
+	return &BodyLoan{tracker: b.tracker, quarter: min(memory/plannedPerByte, b.tracker.totalLimit) / 4}
 }
 
 // Lend takes n bytes, unless a body waits or needs them.
 func (l *BodyLoan) Lend(n int64) bool {
-	b := l.tracker
+	b, n := l.tracker, bodyBytes(n)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.waiting) > 0 || (b.lent+bodyBytes(n))*plannedPerByte > l.most || b.total+bodyBytes(n) > b.totalLimit {
+	if len(b.waiting) > 0 || l.lent+n > 2*l.quarter || b.lent+n > 3*l.quarter || b.total+n > b.totalLimit {
 		return false
 	}
-	b.lent += bodyBytes(n)
-	b.total += bodyBytes(n)
+	l.lent += n
+	b.lent += n
+	b.total += n
 	return true
 }
 
 // GiveBack returns n bytes that Lend took.
 func (l *BodyLoan) GiveBack(n int64) {
-	b := l.tracker
+	b, n := l.tracker, bodyBytes(n)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.lent -= bodyBytes(n)
-	b.total -= bodyBytes(n)
+	l.lent -= n
+	b.lent -= n
+	b.total -= n
 	b.serve()
 }
 
