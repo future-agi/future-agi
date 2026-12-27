@@ -450,14 +450,21 @@ export function projectChanges(result, events) {
   // "All changes" is the project's two weeks on every run, as the design's
   // one definition of a change. Of the run's own changes the two weeks do
   // not hold (an older or longer window than theirs), only its cause or
-  // part causes stay listed, so what it found is never missing; the rest
-  // (an older run's other changes) do not count.
+  // part causes stay listed, so what it found is never missing. They are
+  // `outside` the two weeks, so they stand apart and are not counted: What
+  // changed counts the two weeks alone. The rest (an older run's other
+  // changes) are left out.
   const held = new Set(listed.map((row) => row.id));
   const atOf = (id) => shippedAt(saved.find((item) => item?.id === id));
   const found = new Set([STATE_WORD[STATE.CAUSE], STATE_WORD[STATE.PARTLY]]);
   const kept = [...own.values()]
     .filter((change) => !held.has(change.id) && found.has(change.state))
-    .map((change) => ({ ...change, key: change.id, at: atOf(change.id) }));
+    .map((change) => ({
+      ...change,
+      key: change.id,
+      at: atOf(change.id),
+      outside: true,
+    }));
   return [...listed, ...kept]
     .sort((a, b) => a.at - b.at || laneIndex(a.kind) - laneIndex(b.kind))
     .map(({ at, ...row }) => row);
@@ -713,6 +720,8 @@ ChangeRow.propTypes = {
 // The list's title when the project's two weeks could not be read: it holds
 // the explanation's own changes alone.
 const OWN_CHANGES = "Changes this explanation found";
+// The heading over what the explanation found outside the two weeks.
+const OUTSIDE_DAYS = "Found by this explanation on other days";
 
 // "All changes (N)" at the marker row's right end, under the plot's: every
 // change of the project's last two weeks (the list What changed
@@ -740,6 +749,23 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
   const titleId = useId();
   const open = Boolean(anchor);
   const listName = short ? OWN_CHANGES : "All changes";
+  const inside = changes.filter((change) => !change.outside);
+  const outside = changes.filter((change) => change.outside);
+  const rowsOf = (list) =>
+    list.map((change) => (
+      <ChangeRow
+        key={change.key ?? change.id}
+        change={change}
+        onOpen={
+          linked.has(change.id)
+            ? () => {
+                setAnchor(null);
+                onOpenRow(change.id);
+              }
+            : null
+        }
+      />
+    ));
   return (
     <>
       <Button
@@ -777,7 +803,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           "& .MuiButton-startIcon": { mr: 0.5 },
         }}
       >
-        {counted ? `All changes (${changes.length})` : "All changes"}
+        {counted ? `All changes (${inside.length})` : "All changes"}
       </Button>
       <Popover
         open={open}
@@ -822,25 +848,24 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
             data-testid="why-all-changes-partial"
           />
         </Box>
-        <Box
-          component="ul"
-          aria-label={listName}
-          sx={{ m: 0, p: 0, maxHeight: 360, overflowY: "auto" }}
-        >
-          {changes.map((change) => (
-            <ChangeRow
-              key={change.key ?? change.id}
-              change={change}
-              onOpen={
-                linked.has(change.id)
-                  ? () => {
-                      setAnchor(null);
-                      onOpenRow(change.id);
-                    }
-                  : null
-              }
-            />
-          ))}
+        <Box sx={{ maxHeight: 360, overflowY: "auto" }}>
+          <Box component="ul" aria-label={listName} sx={{ m: 0, p: 0 }}>
+            {rowsOf(inside)}
+          </Box>
+          {outside.length > 0 && (
+            <>
+              <Typography
+                variant="s3"
+                component="div"
+                sx={{ px: 1, pt: 1, pb: 0.25, color: "text.tertiary" }}
+              >
+                {OUTSIDE_DAYS}
+              </Typography>
+              <Box component="ul" aria-label={OUTSIDE_DAYS} sx={{ m: 0, p: 0 }}>
+                {rowsOf(outside)}
+              </Box>
+            </>
+          )}
         </Box>
       </Popover>
     </>
