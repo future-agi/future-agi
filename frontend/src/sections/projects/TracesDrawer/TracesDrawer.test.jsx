@@ -34,7 +34,9 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { useUrlState } from "src/routes/hooks/use-url-state";
 import TracesDrawer from "./TracesDrawer";
+import { useStepLeft } from "./useBackStep";
 
 const A = SESSION(1);
 const B = SESSION(2);
@@ -749,6 +751,69 @@ describe("Where it is open", () => {
       await waitFor(() =>
         expect(window.history.state?.usr?.openSession).toBeUndefined(),
       );
+      await back();
+      expect(place()).toBe("/before");
+    });
+
+    const stepAt = (name) => window.history.state?.usr?.[name];
+
+    it("closes only the trace also where the list was filtered beside the session, and closing that keeps the filter", async () => {
+      const Filter = () => {
+        const [filter, setFilter] = useUrlState("filter", 1);
+        return (
+          <button type="button" onClick={() => setFilter(2)}>
+            {`Filter ${filter}`}
+          </button>
+        );
+      };
+      render(
+        <>
+          <Filter />
+          <Page />
+        </>,
+      );
+      await openIt();
+      fireEvent.click(button("Filter 1"));
+      await waitFor(() => expect(place()).toBe("/list?filter=2"));
+      expect(stepAt("openSession")).toBeTruthy();
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^Open trace/ })[1],
+      );
+      await screen.findByTestId("trace-detail-drawer");
+      await back();
+      expect(screen.queryByTestId("trace-detail-drawer")).toBeNull();
+      expect(turnsShown()).toEqual([1, 2, 3]);
+
+      fireEvent.click(button("Close (Esc)"));
+      await isClosed();
+      await waitFor(() => expect(stepAt("openSession")).toBeUndefined());
+      expect(place()).toBe("/list?filter=2");
+      expect(button("Filter 2")).toBeVisible();
+      await back();
+      expect(place()).toBe("/before");
+    });
+
+    it("leaves a page that was loaded again with a session and its trace open", async () => {
+      const List = () => {
+        useStepLeft("openSession");
+        return <Page />;
+      };
+      const session = { openSession: "openSession-1" };
+      [session, { ...session, openTrace: "openTrace-1" }].forEach((usr, k) =>
+        window.history.pushState(
+          { usr, key: `k${k}`, idx: k + 1 },
+          "",
+          "/list?filter=1",
+        ),
+      );
+      render(<List />);
+      await waitFor(() => expect(stepAt("openSession")).toBeUndefined());
+      expect(place()).toBe("/list?filter=1");
+      // And a session opened now has a step of its own.
+      await openIt();
+      expect(stepAt("openSession")).toBeTruthy();
+      await back();
+      await isClosed();
       await back();
       expect(place()).toBe("/before");
     });

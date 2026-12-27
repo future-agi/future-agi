@@ -7,6 +7,42 @@ import { useLocation, useNavigate, useNavigationType } from "react-router-dom";
 
 let count = 0;
 
+/** Goes back over the step the page stands on. What was written into the
+ * address meanwhile, as by a filter of the list beside it, is put into the
+ * entry below before the page reads it, or closing would undo it. */
+function takeBack(navigate) {
+  const { pathname, search, hash } = window.location;
+  const carry = () =>
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${pathname}${search}${hash}`,
+    );
+  window.addEventListener("popstate", carry, { capture: true, once: true });
+  navigate(-1);
+}
+
+/**
+ * For a page something opens over with a step of this `name`: a page that is
+ * loaded again, or come back to, on such a step has nothing open. The step is
+ * gone over at once, or the first Back would do nothing one can see.
+ */
+export function useStepLeft(name) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const arriving = useRef(true);
+  const passed = useRef(null);
+  useEffect(() => {
+    if (!arriving.current || passed.current === location.key) return;
+    if (!location.state?.[name]) {
+      arriving.current = false;
+      return;
+    }
+    passed.current = location.key;
+    takeBack(navigate);
+  }, [location, name, navigate]);
+}
+
 /**
  * A step in the history for as long as `open` is true. `onBack` is called when
  * somebody went back over it; the function it answers takes the step back, for
@@ -28,7 +64,7 @@ export default function useBackStep(name, open, onBack) {
     const step = mine.current;
     mine.current = null;
     // A page that went elsewhere meanwhile is left where it is.
-    if (step && at.current.state?.[name] === step.id) navigate(-1);
+    if (step && at.current.state?.[name] === step.id) takeBack(navigate);
   };
   const latest = useRef(leave);
   latest.current = leave;

@@ -44,7 +44,7 @@ import {
   factsOfRow,
 } from "./screenWords";
 import useAnswers from "./useAnswers";
-import useBackStep from "./useBackStep";
+import useBackStep, { useStepLeft } from "./useBackStep";
 import useSessionReading, { readingOfRow } from "./useSessionReading";
 import useSessionWords, { useDrawn } from "./useSessionWords";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
@@ -436,6 +436,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   const closeTrace = () => setTrace((was) => was && { ...was, open: false });
   // Back closes the trace, and the session stays at the turn one was at.
   useBackStep("openTrace", Boolean(trace?.open), closeTrace);
+  useStepLeft("openTrace");
 
   // ---- Links ----
   const linkTo = (index) => {

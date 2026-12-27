@@ -134,6 +134,7 @@ import {
   sourceViewTitle,
   userPageLink,
 } from "./askLinks";
+import { useStepLeft } from "../../../TracesDrawer/useBackStep";
 
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
@@ -1097,6 +1098,7 @@ export default function AskRunView({
   const [selection, setSelection] = useState(null);
   const [opened, setOpened] = useState(null);
   const openedFrom = useRef(null);
+  useStepLeft("openSession");
   const [copied, setCopied] = useState(false);
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState(null);

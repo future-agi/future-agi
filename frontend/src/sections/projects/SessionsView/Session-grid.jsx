@@ -18,6 +18,7 @@ import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
 import { factsOf } from "../TracesDrawer/sessionModel";
 import TracesDrawer from "../TracesDrawer/TracesDrawer";
+import { useStepLeft } from "../TracesDrawer/useBackStep";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { getStorage } from "src/hooks/use-local-storage";
@@ -205,6 +206,7 @@ const SessionGrid = React.forwardRef(
     gridApiRef,
   ) => {
     const [open, setOpen] = useState(false);
+    useStepLeft("openSession");
     const [currentRowData, setCurrentRowData] = useState(null);
     // What the row knows of the session stands in the screen at once.
     const currentFacts = useMemo(

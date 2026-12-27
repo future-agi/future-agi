@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import EmptyState from "src/components/empty-state";
 import Iconify from "src/components/iconify";
+import { useStepLeft } from "src/sections/projects/TracesDrawer/useBackStep";
 import { useMetricDrivers, useMetricFields, useMetricKpi } from "./api";
 import { formatMetricValue } from "./formatMetricValue";
 import { coveragePending, formatMetricWindow } from "./metricTime";
@@ -105,6 +106,7 @@ export default function MetricDrivers({ metric, scope, window }) {
   // this drawer mounted so refetches do not reset its session or tab.
   const sourceAt = valid.findIndex((row) => row.unit_id === selected?.unitId);
   const sourceOpen = Boolean(metric && sourceAt >= 0);
+  useStepLeft("openSession");
   const openedFrom = useRef(null);
   const openSource = (unitId) =>
     setSelected((was) => ({
