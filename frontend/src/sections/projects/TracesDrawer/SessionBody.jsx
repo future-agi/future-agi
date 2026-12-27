@@ -822,6 +822,7 @@ const SessionBody = React.forwardRef(function SessionBody(
               total={total}
               facts={facts}
               reading={reading}
+              over={over}
               found={searching ? found.turns : null}
               onGo={goTo}
               asked={timeline}
