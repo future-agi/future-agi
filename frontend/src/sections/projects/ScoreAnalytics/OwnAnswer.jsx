@@ -58,6 +58,13 @@ function useChoiceKeys(choices, onAnswer) {
   }, [choices, onAnswer]);
 }
 
+/** In place of the answer for a reader who may give none: the digits do not
+ * lead to another tab of the project from here either. */
+export function NoAnswer() {
+  useChoiceKeys(null);
+  return null;
+}
+
 /** In place of the answer where it could not be read what the reader said
  * before: one given now would take the place of that, unseen. */
 export function UnreadAnswer({ onRetry }) {

@@ -30,8 +30,10 @@ const {
   deleteScore,
   readAgain,
   scores,
+  may,
   UNREAD,
 } = vi.hoisted(() => ({
+  may: { edit: true },
   trace: vi.fn(),
   session: vi.fn(),
   get: vi.fn(),
@@ -49,7 +51,7 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { id: "me" } }),
 }));
 vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
-  default: () => ({ canEdit: true }),
+  default: () => ({ canEdit: may.edit }),
 }));
 vi.mock("src/api/scores/scores", () => ({
   useCreateScore: () => ({ mutate: createScore, isPending: false }),
@@ -90,6 +92,7 @@ beforeEach(() => {
     mock.mockClear(),
   );
   Object.keys(scores).forEach((id) => delete scores[id]);
+  may.edit = true;
   get.mockReset();
 });
 
@@ -833,6 +836,24 @@ describe("one score", () => {
     expect(leave).not.toHaveBeenCalled();
     fireEvent.keyDown(document.body, { key: "j" });
     expect(leave).toHaveBeenCalledTimes(1);
+    document.removeEventListener("keydown", leave);
+  });
+
+  it("lets one who may only look go through them, and stay", async () => {
+    may.edit = false;
+    const leave = vi.fn();
+    document.addEventListener("keydown", leave);
+    one(thumbsReport({ details: { reviewers: reviewers() } }));
+    fireEvent.click(screen.getAllByTestId("score-difference")[0]);
+    const strip = await screen.findByTestId("score-said");
+    expect(
+      screen.queryByRole("group", { name: "Your answer to Helpful" }),
+    ).toBeNull();
+    // None of them waits for somebody who can give no answer.
+    expect(strip).toHaveTextContent("1 of 7");
+    expect(strip).not.toHaveTextContent("open");
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(leave).not.toHaveBeenCalled();
     document.removeEventListener("keydown", leave);
   });
 

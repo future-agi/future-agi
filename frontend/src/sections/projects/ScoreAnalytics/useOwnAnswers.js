@@ -152,7 +152,10 @@ export default function useOwnAnswers({
     takeBack,
     // Where an answer to this one leads.
     next: nextOpen(entries, index, { ...given, [key]: true }, user?.id),
-    // How many of the list still wait for the reader.
-    left: entries.filter((entry) => isWaiting(entry, given, user?.id)).length,
+    // How many of the list still wait for the reader; none for one who may
+    // give no answer.
+    left: canAnswer
+      ? entries.filter((entry) => isWaiting(entry, given, user?.id)).length
+      : 0,
   };
 }
