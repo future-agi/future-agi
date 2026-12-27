@@ -138,11 +138,12 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		mode := mapMode(entry.Mode)
+		billed := mode // a classifier is called and priced as a chat model
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
 		}
 		if mode == ModeChat && isRealtimeAPIModel(key) {
-			mode = ModeRealtime
+			mode, billed = ModeRealtime, ModeRealtime
 		}
 
 		if strict && !statesRate(rawEntry) {
@@ -154,9 +155,9 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		if zero != nil {
-			if mode == ModeChat || mode == ModeEmbedding || mode == ModeRealtime {
+			if billed == ModeChat || billed == ModeEmbedding || billed == ModeRealtime {
 				state := priceNonzero
-				if isZeroPricing(mode, entry) {
+				if isZeroPricing(billed, entry) {
 					state = declaredPrice(rawEntry, nil)
 				}
 				zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
