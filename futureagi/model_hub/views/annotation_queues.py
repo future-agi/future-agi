@@ -7711,12 +7711,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     needs_trace_backfill = bool(span_trace_id and not score.trace_id)
                     needs_project_update = bool(
                         tracer_project_id
-                        and str(score.tracer_project_id or "")
-                        != str(tracer_project_id)
+                        and str(score.tracer_project_id or "") != str(tracer_project_id)
                     )
-                    value_changed = (
-                        score.value != value or type(score.value) is not type(value)
-                    )
+                    value_changed = score.value != value or type(
+                        score.value
+                    ) is not type(value)
                     unchanged = (
                         not value_changed
                         and (score.notes or "") == (per_label_notes or "")
