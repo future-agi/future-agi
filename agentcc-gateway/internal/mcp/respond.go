@@ -985,6 +985,7 @@ func (h *heldReply) Write(b []byte) (int, error) { return h.body.Write(b) }
 func replyInTurn(w http.ResponseWriter, cc *CallContext, size int, write func(http.ResponseWriter)) {
 	held := &heldReply{ResponseWriter: w}
 	answer.InTurn(cc.Context(), size, func() { write(held) })
+	answer.Sent(cc.Context())
 	if held.status != 0 {
 		w.WriteHeader(held.status)
 	}

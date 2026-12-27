@@ -22,6 +22,12 @@ import (
 // Redis hangs.
 const redisCmdTimeout = 1 * time.Second
 
+// What a refused caller is told, on the model routes and for a tool call.
+const (
+	TotalSpendPausedMessage = "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support."
+	StateUnavailableMessage = "Unable to verify organization quota and spend-cap state. Retry shortly."
+)
+
 type RedisClient interface {
 	redis.Scripter
 	Get(ctx context.Context, key string) *redis.StringCmd
@@ -33,11 +39,16 @@ type Plugin struct {
 	enabled bool
 	timeout time.Duration
 	places  *places // set by TakePlaces; nil when requests take none
+	turn    func(context.Context) (done func(), err error)
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
 	return &Plugin{rdb: rdb, enabled: enabled, timeout: redisCmdTimeout}
 }
+
+// WaitForTurn makes the check of a request wait for take before it asks Redis. Its time
+// limit starts after that wait. It must be called before the first request.
+func (p *Plugin) WaitForTurn(take func(context.Context) (done func(), err error)) { p.turn = take }
 
 func (p *Plugin) cmdTimeout() time.Duration {
 	if p.timeout > 0 {
@@ -83,6 +94,19 @@ func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	return credits.Val() != "" || total.Val() != "", nil
 }
 
+// TotalSpendPaused reports whether the platform has paused everything the org
+// spends. A pause of its model credits alone is not one.
+func (p *Plugin) TotalSpendPaused(ctx context.Context, orgID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
+	defer cancel()
+
+	total, err := p.rdb.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID)).Result()
+	if err == redis.Nil {
+		return false, nil
+	}
+	return total != "", err
+}
+
 // readPauses runs pipe and fails when one of the pauses in it was not read. Another
 // command of pipe may fail, such as a place that this Redis may not keep. Exec
 // returns the first error only: redis.Nil for a missing key, what the Redis answered
@@ -118,7 +142,7 @@ func readPauses(ctx context.Context, pipe redis.Pipeliner, pauses ...*redis.Stri
 // blocked by a check gets this 429, which says why the org is refused.
 func (p *Plugin) Priority() int { return 33 }
 
-func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	if !p.enabled || p.rdb == nil {
 		return pipeline.ResultContinue()
 	}
@@ -127,6 +151,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	if orgID == "" {
 		return pipeline.ResultContinue()
 	}
+
+	endTurn := func() {}
+	if p.turn != nil {
+		var err error
+		if endTurn, err = p.turn(callCtx); err != nil {
+			if callCtx.Err() != nil {
+				return pipeline.ResultError(models.ErrEndedBeforeCall(callCtx))
+			}
+			return stateUnavailable(orgID, err)
+		}
+	}
+	defer endTurn()
 
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
@@ -148,14 +184,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// The last one: what goes wrong with it does not hide a pause.
 	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey)
 	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
-		slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
-		return pipeline.ResultError(&models.APIError{
-			Status:     http.StatusServiceUnavailable,
-			Type:       models.ErrTypeServer,
-			Code:       "budget_state_unavailable",
-			Message:    "Unable to verify organization quota and spend-cap state. Retry shortly.",
-			RetryAfter: "1",
-		})
+		return stateUnavailable(orgID, err)
 	}
 
 	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
@@ -166,7 +195,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,
 			Code:    "usage_paused",
-			Message: "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support.",
+			Message: TotalSpendPausedMessage,
 		}).MarkLimitRefusal())
 	}
 
@@ -194,6 +223,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	}
 
 	return placed
+}
+
+// stateUnavailable refuses a request whose check got no answer because of err.
+func stateUnavailable(orgID string, err error) pipeline.PluginResult {
+	slog.Warn("quota redis pipeline error, failing closed", "error", err, "org_id", orgID)
+	return pipeline.ResultError(&models.APIError{
+		Status:     http.StatusServiceUnavailable,
+		Type:       models.ErrTypeServer,
+		Code:       "budget_state_unavailable",
+		Message:    StateUnavailableMessage,
+		RetryAfter: "1",
+	})
 }
 
 // readNumber is the whole number a key holds, false when it holds none.

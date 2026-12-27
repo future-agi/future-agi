@@ -63,6 +63,7 @@ var toolCallReaders = map[string]string{
 	// Providers with OpenAI's form of chat completions send them as they are.
 	"internal/providers/azure/azure.go":             "whether there is one",
 	"internal/providers/common/chat_request.go":     "copies",
+	"internal/providers/common/stream_end.go":       "whether there is one",
 	"internal/providers/common/tool_policy.go":      "refuses them for a provider without custom tools",
 	"internal/providers/openai/openai.go":           "whether there is one",
 	"internal/providers/openai/reasoning_back.go":   "whether there is one",
@@ -89,6 +90,7 @@ var toolCallReaders = map[string]string{
 	"internal/translation/anthropic/to_anthropic.go": "none to write",
 	"internal/translation/anthropic/to_openai.go":    "none to read",
 	"internal/translation/anthropic/tool_input.go":   "none to write",
+	"internal/server/google_cut_call.go":             "none to read",
 	"internal/translation/gemini/stream.go":          "none to write",
 	"internal/translation/gemini/to_gemini.go":       "none to write",
 	"internal/translation/gemini/to_openai.go":       "none to read",

@@ -28,6 +28,7 @@ describe("isCreditExhaustionError", () => {
   it("matches billing codes from the envelope top-level code field", () => {
     for (const code of [
       "FREE_TIER_LIMIT",
+      "DEVELOPER_CREDITS_EXHAUSTED",
       "BUDGET_PAUSED",
       "ENTITLEMENT_LIMIT",
       "ENTITLEMENT_DENIED",

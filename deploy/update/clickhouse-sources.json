@@ -375,7 +375,7 @@
     {
       "pattern": "fi-collector/pkg/auth/allowances_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
+      "sha256": "809fd56ed14948dc4f281d8dd16f9d650ca6eb99ea62e785343c15f7a634f42c"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",

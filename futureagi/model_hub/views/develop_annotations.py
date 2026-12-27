@@ -62,6 +62,7 @@ from model_hub.serializers.develop_annotations import (
     UpdateAnnotationCellsRequestSerializer,
     UserSerializer,
 )
+from model_hub.services.annotation_label_archive import archive_label
 from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.utils.auto_annotate import generate_annotations_task
 from model_hub.utils.utils import corpus_builder
@@ -344,7 +345,7 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
 
     def perform_destroy(self, instance):
         try:
-            instance.delete()
+            archive_label(instance)
             return self._gm.success_response("Annotation label deleted successfully")
         except Exception as e:
             logger.exception(f"Error in annotation label deletion: {str(e)}")

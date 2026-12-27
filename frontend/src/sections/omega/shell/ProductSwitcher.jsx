@@ -18,7 +18,7 @@ import { InboxCount, TriggerDot } from "./ConsoleSwitcherParts";
 import { inboxLabel, useConsoleInbox } from "./console-inbox";
 import { OmegaIcon } from "./icons";
 import {
-  CONSOLE_ACCESS,
+  isConsoleClosed,
   useConsoleAccess,
   VIEWER_SWITCHER_DETAIL,
 } from "./omega-access";
@@ -191,7 +191,7 @@ export default function ProductSwitcher({
   // "Products" label, no notifications block (SHELL-CONTRACT-1122 section 2).
   const consoleOffered = options.some((p) => p.id === PRODUCT.OMEGA_CONSOLE);
   const { access } = useConsoleAccess();
-  const viewer = access === CONSOLE_ACCESS.VIEWER;
+  const viewer = isConsoleClosed(access);
   const inbox = useConsoleInbox();
   // Elsewhere in Future AGI the trigger says when the Console has approvals
   // waiting; on the Console page the Console's own sidebar shows them.

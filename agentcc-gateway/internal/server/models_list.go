@@ -680,17 +680,23 @@ func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
 }
 
 // resolveAllowedModelID returns the externally visible model ID permitted by
-// key's AllowedModels list using exact ACL matching (supporting either bare or
-// exact provider-qualified form).
+// key's AllowedModels rules (supporting exact IDs, '*' wildcards, and leading
+// '-' excludes across bare or provider-qualified forms).
 func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
-	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+	if key == nil || len(key.AllowedModels) == 0 {
 		return modelID, true
 	}
-	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+	qualified := ""
+	if providerID != "" && !strings.HasPrefix(modelID, providerID+"/") {
+		qualified = providerID + "/" + modelID
+	}
+	if key.IsModelExcluded(modelID) || (qualified != "" && key.IsModelExcluded(qualified)) {
 		return "", false
 	}
-	qualified := providerID + "/" + modelID
-	if key.CanAccessModel(qualified) {
+	if key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if qualified != "" && key.CanAccessModel(qualified) {
 		return qualified, true
 	}
 	return "", false

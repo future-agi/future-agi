@@ -19,6 +19,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
@@ -104,7 +106,12 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			p.DefaultTimeout = timeLimit
 			cfg.Providers["probe"] = p
 		}},
-		"limit of the whole call":                     {cut: true, set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
+		"limit of the whole call":                  {cut: true, set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
+		"limit of the request, on /v1/completions": {path: "/v1/completions", set: func(cfg *config.Config) { cfg.Server.DefaultRequestTimeout = timeLimit }},
+		"limit of the model, on /v1/completions": {path: "/v1/completions", set: func(cfg *config.Config) {
+			cfg.Routing.ModelTimeouts = map[string]time.Duration{"primary": timeLimit}
+		}},
+		"limit of the whole call, on /v1/completions": {cut: true, path: "/v1/completions", set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
 		"limit of the whole call, in Google's format": {cut: true, path: "/v1beta/models/primary:streamGenerateContent?alt=sse", set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -147,7 +154,12 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			}
 			time.AfterFunc(wait, free)
 			path, call := "/v1/chat/completions", `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`
-			if tc.path != "" {
+			begin := "assistant"
+			switch tc.path {
+			case "":
+			case "/v1/completions":
+				path, call, begin = tc.path, `{"model":"primary","stream":true,"prompt":"hi"}`, "text_completion"
+			default:
 				path, call = tc.path, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 			}
 			req, _ := http.NewRequest(http.MethodPost, gateway.URL+path, strings.NewReader(call))
@@ -164,7 +176,7 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 				if resp.StatusCode != http.StatusGatewayTimeout || took >= wait {
 					t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
 				}
-			} else if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "last") || !strings.Contains(string(body), "assistant") || took < wait {
+			} else if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "last") || !strings.Contains(string(body), begin) || took < wait {
 				t.Errorf("status %d after %v: %.300s", resp.StatusCode, took, body)
 			}
 			if n := calls.Load(); n != 1 {
@@ -183,6 +195,77 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			free()
 			fillTexts(t, memory)()
 			fillWork(t, memory)()
+		})
+	}
+}
+
+// endsWithoutAWord sends the role of an answer and then nothing, also no error when its call
+// ends: whoever waits for it hears of the end first. With paused, the gateway lets it wait.
+type endsWithoutAWord struct {
+	providers.Provider
+	paused bool
+}
+
+func (p *endsWithoutAWord) StreamChatCompletion(ctx context.Context, _ *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	chunks, errs := make(chan models.StreamChunk, 1), make(chan error, 1)
+	chunks <- models.StreamChunk{Choices: []models.StreamChoice{{Delta: models.Delta{Role: "assistant"}}}}
+	if p.paused {
+		context.AfterFunc(ctx, models.StreamPaused(ctx))
+	}
+	return chunks, errs
+}
+
+// errorProbe keeps the error of the last request.
+type errorProbe struct {
+	runIDProbe
+	last atomic.Value
+}
+
+func (p *errorProbe) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if n := len(rc.Errors); n > 0 {
+		p.last.Store(rc.Errors[n-1])
+	}
+	return pipeline.ResultContinue()
+}
+
+// A call on /v1/completions whose time ends before the model's first word is a failure of a
+// provider that is silent, and none of one whose stream the gateway lets wait for memory.
+// Its error says so to every reader that asks whose failure it was.
+func TestACompletionThatEndsWhileItWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
+	for _, paused := range []bool{true, false} {
+		t.Run(fmt.Sprintf("paused %t", paused), func(t *testing.T) {
+			cfg := probeConfig("http://127.0.0.1:1")
+			cfg.Server.MaxRequestTimeout = 100 * time.Millisecond
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { registry.Close() })
+			p, ok := registry.GetProvider("probe")
+			if !ok {
+				t.Fatal("no provider")
+			}
+			registry.RegisterProvider("probe", &endsWithoutAWord{p, paused}, []string{"primary"})
+			probe := &errorProbe{}
+			srv := New(cfg, "", registry, pipeline.NewEngine(probe), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+			r := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(`{"model":"primary","stream":true,"prompt":"hi"}`))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			if srv.httpServer.Handler.ServeHTTP(w, r); w.Code != http.StatusGatewayTimeout {
+				t.Errorf("status %d, want 504", w.Code)
+			}
+			if err, _ := probe.last.Load().(error); err == nil || models.NotTheProviders(err) != paused {
+				t.Errorf("the error of the call: %+v", err)
+			}
+			want := routing.StateOpen
+			if paused {
+				want = routing.StateClosed
+			}
+			if got := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("probe").State(); got != want {
+				t.Errorf("the circuit of the provider is %v, want %v", got, want)
+			}
 		})
 	}
 }

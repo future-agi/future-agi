@@ -1932,6 +1932,9 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.session_graph": {
+        "_tombstoned_session_ids": _SESSION_OR_USER,
+    },
     "tracer.services.clickhouse.span_attribute_lookups": {
         "aggregate_attribute_over_traces": _READS_THE_IDS_IT_IS_GIVEN,
         "list_attribute_keys_for_traces": filed(

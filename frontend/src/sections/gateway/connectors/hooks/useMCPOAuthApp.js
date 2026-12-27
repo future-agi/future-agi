@@ -21,6 +21,11 @@ const WRITE_REFUSALS = new Set([
   "manual_client_unavailable",
   "oauth_configuration_refused",
   "registration_host_changed",
+  "app_registration_off",
+  // The vendor's own refusals: nothing was saved.
+  "oauth_client_unavailable",
+  "redirect_not_accepted",
+  "vendor_busy",
 ]);
 
 // Only safe configuration facts enter the cache. Neither the submitted host
@@ -33,6 +38,7 @@ function configuration(result, source) {
     registration: ["manual", "dcr"].includes(result.registration)
       ? result.registration
       : null,
+    app_registration_off: result.app_registration_off === true,
     redirect_uri: redirectUri(result.redirect_uri),
     version: Number.isInteger(result.version) ? result.version : null,
     gateway_synced:
@@ -55,8 +61,14 @@ function redirectUri(value) {
   }
 }
 
+const apiCodeOf = (error) => error?.code ?? error?.response?.data?.code;
+
+// Whether the vendor was only too busy to describe its sign-in: its address
+// and certificate are then no question.
+export const vendorBusy = (error) => apiCodeOf(error) === "vendor_busy";
+
 function writeRefusal(error) {
-  const apiCode = error?.code ?? error?.response?.data?.code;
+  const apiCode = apiCodeOf(error);
   if (WRITE_REFUSALS.has(apiCode)) return apiCode;
   const status = error?.statusCode ?? error?.response?.status;
   if (status === 401 || status === 403) return "forbidden";

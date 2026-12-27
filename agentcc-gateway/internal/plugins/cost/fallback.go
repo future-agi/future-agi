@@ -141,7 +141,7 @@ func (p *Plugin) listPricer() *Plugin {
 // pricerOn is a plugin that prices from db as p does, without the org's prices.
 func (p *Plugin) pricerOn(db *modeldb.ModelDB) *Plugin {
 	other := New(true, func() *modeldb.ModelDB { return db }, nil, p.aliasCostFactors)
-	other.priceTables = p.priceTables
+	other.priceTables, other.vendors = p.priceTables, p.vendors
 	return other
 }
 

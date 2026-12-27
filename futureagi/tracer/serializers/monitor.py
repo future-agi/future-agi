@@ -15,6 +15,8 @@ from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     MonitorMetricTypeChoices,
     ThresholdCalculationMethodChoices,
@@ -561,6 +563,13 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
         self._validate_project_organization(project, organization)
         self._validate_unique_name(project, name)
+        metric_type = full_data.get("metric_type")
+        if metric_type in UNSUPPORTED_ALERT_METRIC_TYPES and (
+            self.instance is None or self.instance.metric_type != metric_type
+        ):
+            raise serializers.ValidationError(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
         # A scoring-eval alert saved before scoring evals stopped taking a
         # choice can still carry one. The client no longer sends it, so on an
         # update it only reaches validation from the row: drop it instead of
