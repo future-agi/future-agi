@@ -28,7 +28,8 @@ export default function InputOutputSearch({ value, onChange }) {
   return (
     <TextField
       size="small"
-      label="Search input or output"
+      placeholder="Search input or output"
+      inputProps={{ "aria-label": "Search input or output" }}
       value={draft}
       onChange={(event) => {
         dirty.current = true;
@@ -51,6 +52,11 @@ export default function InputOutputSearch({ value, onChange }) {
         },
       })}
       InputProps={{
+        startAdornment: (
+          <InputAdornment position="start">
+            <Iconify icon="solar:magnifer-linear" width={14} />
+          </InputAdornment>
+        ),
         endAdornment: draft ? (
           <InputAdornment position="end">
             <IconButton

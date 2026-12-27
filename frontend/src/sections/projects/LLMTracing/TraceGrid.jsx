@@ -1393,6 +1393,9 @@ const TraceGrid = React.forwardRef(
     }, [dataSource]);
 
     const scoredId = scoredLabelId(extraFilters);
+    const scoredType = extraFilters?.find?.(
+      (filter) => filter?.column_id === scoredId,
+    )?.output_type;
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
         // If none of the priority fields are enabled, keep the first saved
@@ -1441,8 +1444,29 @@ const TraceGrid = React.forwardRef(
 
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
+        // The score the list is narrowed to stands among them, so that its
+        // column does not come in later.
+        const scored = scoredId
+          ? generateAnnotationColumnsForTracing([
+              {
+                id: scoredId,
+                groupBy: "Annotation Metrics",
+                annotationLabelType: scoredType,
+              },
+            ]).map((definition) => ({
+              ...definition,
+              headerComponent: TRACE_DEFAULT_COLUMNS[0]?.headerComponent,
+            }))
+          : [];
         return {
-          columnDefs: withLeadingColumns(displayColumns(TRACE_DEFAULT_COLUMNS)),
+          columnDefs: withLeadingColumns(
+            displayColumns(
+              withScoredColumnsInView(
+                [...TRACE_DEFAULT_COLUMNS, ...scored],
+                scoredId,
+              ),
+            ),
+          ),
           bottomRow: [],
         };
       }
@@ -1518,6 +1542,7 @@ const TraceGrid = React.forwardRef(
       displayTemplate,
       topicDef,
       scoredId,
+      scoredType,
     ]);
 
     useEffect(() => {
