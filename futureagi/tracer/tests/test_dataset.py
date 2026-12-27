@@ -1333,7 +1333,7 @@ class TestAddToExistingDatasetAPI:
             if reverse_order
             else [str(trace_a), str(trace_b)]
         )
-        cols_before = dataset.columns.count()
+        cols_before = Column.objects.filter(dataset=dataset).count()
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1351,7 +1351,7 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "more than one project" in str(response.data).lower()
         mock_task.delay.assert_not_called()
-        assert dataset.columns.count() == cols_before
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_span_ids_from_two_projects_without_project_are_refused(
@@ -1373,7 +1373,7 @@ class TestAddToExistingDatasetAPI:
                 ch_only_span_row(sibling_project, uuid.uuid4(), span_b),
             ]
         )
-        cols_before = dataset.columns.count()
+        cols_before = Column.objects.filter(dataset=dataset).count()
 
         response = auth_client.post(
             "/tracer/dataset/add_to_existing_dataset/",
@@ -1390,7 +1390,7 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "more than one project" in str(response.data).lower()
         mock_task.delay.assert_not_called()
-        assert dataset.columns.count() == cols_before
+        assert Column.objects.filter(dataset=dataset).count() == cols_before
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_traceIds(
