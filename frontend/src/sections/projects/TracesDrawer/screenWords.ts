@@ -63,12 +63,16 @@ export function factsLine(
   ].filter((one): one is string => Boolean(one));
 }
 
-// Every digit that was recorded, without the noise of adding floats.
-const exactCost = (cost: number) =>
-  `$${cost.toLocaleString("en-US", {
+// Every digit that was recorded, without the noise of adding floats, and
+// whole cents.
+const exactCost = (cost: number) => {
+  const digits = cost.toLocaleString("en-US", {
     useGrouping: false,
     maximumSignificantDigits: 12,
-  })}`;
+  });
+  const cents = digits.split(".")[1]?.length ?? 0;
+  return `$${cents < 2 ? cost.toFixed(2) : digits}`;
+};
 
 export interface Detail {
   label: string;
