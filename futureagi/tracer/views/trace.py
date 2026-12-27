@@ -71,7 +71,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.models.why import RESCORE_CONFIG_KEY
+from tracer.models.why import NOT_A_RESCORE_COPY as _NOT_A_RESCORE_COPY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -319,11 +319,6 @@ _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
 )
-
-# Leaves out a Why re-score's own pinned copies of an eval (configs holding
-# the re-score key), which the custom eval config views never show either: the
-# eval picker and the eval columns list the project's own evals only.
-_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # Deterministic refusals: the same request is refused the same way every time,
 # so these messages say what to change instead of asking for a retry. Status
