@@ -127,12 +127,20 @@ func TestARuleHoldsForTheModelOfAFallback(t *testing.T) {
 					if got := strings.Join(sent, " "); w.Code != tc.code || got != want {
 						t.Fatalf("HTTP %d after the calls %q, want %d after %q: %.300s", w.Code, got, tc.code, want, w.Body)
 					}
-					if tc.code == 403 && !strings.Contains(w.Body.String(), "guardrail") {
-						t.Errorf("the refusal does not say that a rule refused: %s", w.Body)
+					if why := `did not answer, and the request would have gone on to \"second\"`; tc.code == 403 && (!strings.Contains(w.Body.String(), "guardrail") || !strings.Contains(w.Body.String(), why)) {
+						t.Errorf("the refusal does not say that a rule refused the model of a fallback: %s", w.Body)
 					}
 					results, _ := audit.snapshot()
-					if refused := len(results) == 1 && results[0].Name == "models" && results[0].Outcome == "blocked"; refused != (tc.code == 403) || len(results) > 1 {
-						t.Errorf("the log has %+v", results)
+					want = map[bool]string{true: "blocked"}[tc.code == 403]
+					if tc.name == "allows the first alone" {
+						want = "logged" // a note: the rule does not list the model that answered
+					}
+					got := ""
+					if len(results) > 0 {
+						got = results[0].Outcome
+					}
+					if len(results) > 1 || got != want || got != "" && results[0].Name != "models" || got == "logged" && !results[0].LogOnly {
+						t.Errorf("the log has %+v, want %q", results, want)
 					}
 				})
 			}

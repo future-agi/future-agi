@@ -15,7 +15,7 @@ import {
   authorizeTarget,
   openSignIn,
   serverStartTarget,
-  signInHost,
+  signInHosts,
 } from "../connect-flow";
 
 // The reader's own accounts on the organization's per-person MCP servers
@@ -237,7 +237,7 @@ export function useStartConnect(scope, serverId) {
           );
         }
         if (mayLeave) {
-          const leaves = await mayLeave(signInHost(next));
+          const leaves = await mayLeave(signInHosts(next));
           if (!leaves || flight.current !== request) return;
         }
         beforeNavigate?.();

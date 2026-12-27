@@ -386,6 +386,8 @@ export function startFailureText(error, appName, { typedOnly = false } = {}) {
       return `${appName} no longer recognises your organization's OAuth app. Check its client ID and secret in OAuth app setup.`;
     case "registration_host_changed":
       return `Ask an admin to set up ${appName} sign-in again`;
+    case "another_vendors_sign_in":
+      return `${appName} sends people to another vendor to sign in. Ask an admin to set up your organization's own OAuth app for it.`;
     case "app_registration_off":
       return `This deployment no longer lets vendors register Future AGI by themselves. Ask an admin to set up your organization's own OAuth app for ${appName}.`;
     case "callback_needs_https":

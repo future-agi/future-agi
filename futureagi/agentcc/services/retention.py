@@ -17,7 +17,6 @@ from decimal import Decimal
 from typing import Any
 
 import structlog
-from django.apps import apps
 from django.db import connection, transaction
 from django.db.models import Q
 from django.db.models.functions import Coalesce
@@ -28,6 +27,7 @@ from tfc.retention_switch import (
     count_expired,
     log_would_delete,
     retention_deletes,
+    runs_cloud,
 )
 
 logger = structlog.get_logger(__name__)
@@ -201,10 +201,6 @@ def save_entered_retention(
         )
 
 
-def _runs_cloud() -> bool:
-    return apps.is_installed("ee.cloud.control_plane")
-
-
 def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     """What the settings page says beside the days: whether logs are deleted by them,
     and when the oldest log is from. On Cloud they are gone for the customer each night,
@@ -222,7 +218,7 @@ def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     return {
         "days": extract_privacy_request_log_days(privacy),
         "deletes": entered_log_days(org.pk, privacy) is not None
-        and (retention_deletes(entered=True) or _runs_cloud()),
+        and (retention_deletes(entered=True) or runs_cloud()),
         "oldest_log_at": oldest.isoformat() if oldest is not None else None,
     }
 
@@ -523,6 +519,16 @@ def _delete_expired_request_logs_for_org(
         batch_size,
     )
     return deleted_total
+
+
+def log_days_entered_by(org_id: str) -> int | None:
+    """The days that somebody saved in the gateway settings of the organization."""
+    from agentcc.models import AgentccOrgConfig
+
+    config = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org_id, deleted=False, is_active=True
+    ).first()
+    return entered_log_days(org_id, config.privacy) if config is not None else None
 
 
 @dataclass(frozen=True)

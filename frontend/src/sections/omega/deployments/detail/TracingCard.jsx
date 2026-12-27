@@ -16,6 +16,7 @@ import { deploymentKeys, useScope } from "../api/queries";
 import { isBusy } from "../lib/format";
 import {
   pendingTracingText,
+  traceRuleOf,
   traceTargetText,
   tracedRevision,
   tracingSettingOf,
@@ -72,6 +73,7 @@ export default function TracingCard({ deployment }) {
   else if (isBusy(deployment.status))
     blocked = "Wait until the running change has finished.";
   const pending = pendingTracingText(deployment);
+  const rule = traceRuleOf(deployment);
 
   return (
     <Section variant="panel" title="Tracing" data-testid="tracing-card">
@@ -95,14 +97,28 @@ export default function TracingCard({ deployment }) {
           control={
             <Switch
               size="small"
-              checked={captureContent}
-              disabled={!enabled || Boolean(blocked) || save.isPending}
+              checked={captureContent && !rule?.noContent}
+              disabled={
+                !enabled ||
+                Boolean(blocked) ||
+                save.isPending ||
+                Boolean(rule?.noContent)
+              }
               onChange={(event) => setCapture(event.target.checked)}
             />
           }
           label="Keep what was asked and answered in the traces"
           sx={{ mr: 0 }}
         />
+        {rule && (
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="tracing-rule"
+          >
+            {rule.text}
+          </Typography>
+        )}
         <Typography typography="s2" color="text.secondary">
           {blocked ||
             pending ||
