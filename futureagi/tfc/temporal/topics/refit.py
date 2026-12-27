@@ -7,12 +7,13 @@ in it, then records the refit and starts the map layout when the map is on:
 1. ``topics_refit_plan``: the gates (licence, the Topics switch, a live
    status) and the lenses. A model-gate denial does not stop the night: new
    topics are then named from their words instead of by the model.
-   From here on the project's pages stay as they are
-   (``tracer.services.topics.night``), for 45 minutes at most.
 2. per lens, ``topics_refit_lens`` then, except for the map-only lens,
-   ``topics_emerging_lens``.
+   ``topics_emerging_lens``. From the first of them that runs, not while it
+   waits for its turn, the project's pages stay as they are
+   (``tracer.services.topics.night``); a night that goes on for longer than 45
+   minutes has them built anew once every time that has passed.
 3. ``topics_refit_end``, however the lenses went: the topics the night made
-   appear, all together, and the pages follow.
+   appear, all together, and the pages follow. Hand-overs are marked then.
 4. ``topics_refit_finish``: ``last_refit_at``, then one layout per lens when
    the map is on.
 
@@ -152,10 +153,8 @@ def enabled_lens_ids(lenses) -> list[str]:
 
 
 def plan(project_id, organization_id) -> dict:
-    """What tonight's refit of one project does, or ``{"skip": reason}``. One
-    that goes on holds the project's pages until ``end_night``."""
+    """What tonight's refit of one project does, or ``{"skip": reason}``."""
     from tracer.models.topics import TopicConfig
-    from tracer.services.topics import night
 
     refused = gates(organization_id)
     if refused:
@@ -175,14 +174,12 @@ def plan(project_id, organization_id) -> dict:
     lenses = enabled_lens_ids(config.lenses)
     map_on = _map_on(organization)
     every = lenses + ([MAP_ONLY_LENS] if map_on else [])
-    planned = {
+    return {
         "lenses": every,
         "emerging_lenses": list(lenses),
         "layout_lenses": list(every) if map_on else [],
         "model_allowed": not config.basic_only and _model_allowed(organization_id),
     }
-    night.begin(project_id)
-    return planned
 
 
 def _ee(module: str):
@@ -242,6 +239,18 @@ def recheck(project_id) -> tuple[str | None, str | None]:
     return organization_id, None
 
 
+def _step_of_the_night(project_id):
+    """The context a step that writes runs in (``night.running``): the
+    project's pages stay as they are for it. What a night left behind that was
+    not ended is ended first: one that died, or this one, when the step waited
+    so long for its turn that nobody said any more that it is under way."""
+    from tracer.services.topics import night
+
+    if night.left_behind([project_id]):
+        end_night(project_id)
+    return night.running(project_id)
+
+
 def run_refit_lens(project_id, lens: str) -> dict:
     """The refit, then the topics the lens lacks (``grow``), so what is left
     unsorted is all the suggestions that follow look at. Both share the
@@ -252,16 +261,21 @@ def run_refit_lens(project_id, lens: str) -> dict:
     from time import monotonic
 
     began = monotonic()
+    organization_id, skip = recheck(project_id)
+    if skip:
+        return {"skipped": skip}
     refitted: dict = {}
-    for _ in range(REFIT_TRIES):
-        organization_id, skip = recheck(project_id)
-        if skip:
-            return {"skipped": skip}
-        refitted = _ee("refit").refit(project_id, lens)
-        if not refitted.get("skipped"):
-            break
-    allowed = _model_allowed(organization_id)
-    grown = _ee("grow").grow(project_id, lens, model_allowed=allowed, began=began)
+    with _step_of_the_night(project_id):
+        for tried in range(REFIT_TRIES):
+            if tried:
+                organization_id, skip = recheck(project_id)
+                if skip:
+                    return {"skipped": skip}
+            refitted = _ee("refit").refit(project_id, lens)
+            if not refitted.get("skipped"):
+                break
+        allowed = _model_allowed(organization_id)
+        grown = _ee("grow").grow(project_id, lens, model_allowed=allowed, began=began)
     return {**refitted, "grown": grown}
 
 
@@ -272,7 +286,8 @@ def run_emerging_lens(project_id, lens: str) -> dict:
     # A model-gate denial names new topics from their words; it never stops
     # the night (CONTRACT §2.3).
     allowed = _model_allowed(organization_id)
-    items = _ee("emerging").find_emerging(project_id, lens, model_allowed=allowed)
+    with _step_of_the_night(project_id):
+        items = _ee("emerging").find_emerging(project_id, lens, model_allowed=allowed)
     return {"items": len(items)}
 
 
@@ -282,21 +297,47 @@ def end_night(project_id) -> dict:
     (``_count_hours``), while the pages still are as they were."""
     from tracer.services.topics import night
 
-    _count_hours(project_id)
-    return {"topics": night.end(project_id)}
+    handoffs = _handoffs(project_id)
+    with night.going_on(project_id):
+        _count_hours(project_id)
+        return {"topics": night.end(project_id, handoffs)}
+
+
+def _handoffs(project_id) -> list[str]:
+    """The topics the night finds to be hand-overs (``refit.handoffs_of``), in
+    every grouping it refits. Worked out now, not kept from the steps before:
+    it is right however long the night took, and whatever became of them. A
+    fault leaves them to the next night: this one is to end."""
+    from tracer.models.topics import TopicConfig
+
+    try:
+        _, skip = recheck(project_id)
+        if skip:
+            return []
+        saved = TopicConfig.no_workspace_objects.filter(project_id=project_id)
+        lenses = enabled_lens_ids(saved.values_list("lenses", flat=True).first())
+        found: list[str] = _ee("refit").handoffs_of(
+            project_id, [*lenses, MAP_ONLY_LENS]
+        )
+        return found
+    except Exception:  # noqa: BLE001
+        logger.exception("topics_refit_handoffs_unread", project_id=str(project_id))
+        return []
 
 
 def _count_hours(project_id) -> None:
     """Recounts the hours the night changed (``hour_counts.roll_up``), for
-    COUNT_HOURS_S and as long as the pages are held at most. All pages are
-    built again once it is over: read from the sessions of two weeks instead
-    of their counts, together, they kept a large project's database busy for
-    minutes."""
+    COUNT_HOURS_S at most. All pages are built again once it is over: read from
+    the sessions of two weeks instead of their counts, together, they kept a
+    large project's database busy for minutes. Nothing without a night that is
+    still to be ended."""
     from time import monotonic, sleep
 
     from tracer.services.topics import hour_counts, night
 
-    until = monotonic() + min(COUNT_HOURS_S, night.holds(project_id))
+    if night.mark_of(project_id) is None:
+        return
+    until = monotonic() + COUNT_HOURS_S
     try:
         while (left := until - monotonic()) > 0:
             done = hour_counts.roll_up(project_id, seconds=left)

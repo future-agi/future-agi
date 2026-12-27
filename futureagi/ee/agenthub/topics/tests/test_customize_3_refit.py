@@ -26,7 +26,7 @@ from tracer.models.topics import (
     TopicTaxonomySource,
     TopicTaxonomyVersion,
 )
-from tracer.services.topics import analytics, store
+from tracer.services.topics import analytics, night, store
 
 pytestmark = pytest.mark.django_db
 
@@ -376,6 +376,27 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
         assert str(row.topic_id) == str(added.id)
         assert row.taxonomy_version == 2
     assert _row(project, left).topic_id is None
+
+
+def test_the_nightly_run_marks_a_hand_over_at_its_end(project, embedder):
+    """A mark moves every page of the lens. It was left for the end in what
+    the run keeps for 45 minutes, and lost when it took longer."""
+    human = Topic.objects.create(project=project, lens=LENS, name="Talk to a human")
+    setup_version(project, [(human, E1)])
+    for _ in range(40):
+        unit(project, E1, human, outcome="escalated")
+    night.begin(project)
+
+    refit_module.refit(str(project.id), LENS)
+
+    human.refresh_from_db()
+    assert not human.expected_handoff
+    found = refit_module.handoffs_of(str(project.id), [LENS, "feel"])
+    assert found == [str(human.id)]
+    night.end(project, found)
+    human.refresh_from_db()
+    assert human.expected_handoff
+    assert refit_module.handoffs_of(str(project.id), [LENS]) == []
 
 
 def test_mark_handoffs_needs_the_words_and_mostly_escalated(project):

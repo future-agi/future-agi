@@ -16,6 +16,7 @@ import types
 import uuid
 
 import pytest
+from django.core.cache import cache
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
@@ -211,29 +212,113 @@ def test_the_plan_lists_enabled_lenses(observe_project, topics_on, monkeypatch):
     }
 
 
-@pytest.mark.django_db(transaction=True)
-def test_a_planned_night_holds_the_pages_until_its_end(
-    observe_project, topics_on, monkeypatch
-):
+@pytest.fixture
+def a_night(observe_project, topics_on, monkeypatch):
+    """The steps of a night on a live project whose own work is replaced: a
+    refit adds the topic ``found``, out of sight, and notes for how long the
+    pages were held then. ``hands_over`` are the hand-overs it would find."""
     from tracer.services.topics import night as held
 
-    monkeypatch.setattr(night, "_map_on", lambda organization: False)
-    asked = str(observe_project.id), str(observe_project.organization_id)
-    # Topics is not on yet: no night, and nothing is held.
-    assert night.plan(*asked) == {"skip": "not_live"}
-    assert held.mark_of(observe_project) is None
-
     live(observe_project, lenses=_lenses())
-    assert "skip" not in night.plan(*asked)
-    assert 0 < held.holds(observe_project) <= held.LASTS_S <= 45 * 60
-    found = topic(
-        observe_project, "Found", status="hidden", origin_ref=dict(held.OUT_OF_SIGHT)
-    )
+    ran = types.SimpleNamespace(held=held, holds=[], found=[], hands_over=[])
 
-    assert night.end_night(asked[0]) == {"topics": 1}
-    found.refresh_from_db()
-    assert found.status == "active"
-    assert held.mark_of(observe_project) is None
+    def refit(project_id, lens):
+        ran.holds.append(held.holds(project_id))
+        ran.found.append(
+            topic(
+                observe_project,
+                f"Found in {lens}",
+                status="hidden",
+                origin_ref=dict(held.OUT_OF_SIGHT),
+            )
+        )
+        return {"version": 1, "drifted": False, "topics": 1}
+
+    def handoffs_of(project_id, lenses):
+        if isinstance(ran.hands_over, Exception):
+            raise ran.hands_over
+        return ran.hands_over
+
+    modules = {
+        "refit": types.SimpleNamespace(refit=refit, handoffs_of=handoffs_of),
+        "grow": types.SimpleNamespace(grow=lambda *asked, **options: 0),
+        "emerging": types.SimpleNamespace(find_emerging=lambda *asked, **options: []),
+    }
+    monkeypatch.setattr(night, "_ee", modules.__getitem__)
+    monkeypatch.setattr(night, "_map_on", lambda organization: False)
+    return ran
+
+
+def _statuses(ran) -> list[str]:
+    for made in ran.found:
+        made.refresh_from_db()
+    return [made.status for made in ran.found]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_night_holds_the_pages_from_its_first_step_that_runs(
+    observe_project, a_night
+):
+    """Not while it waits for its turn: sixty nights on ten workers held the
+    pages of all sixty from the start."""
+    held, pid = a_night.held, str(observe_project.id)
+    assert "skip" not in night.plan(pid, str(observe_project.organization_id))
+    assert held.mark_of(pid) is None and not held.holds(pid)
+
+    night.run_refit_lens(pid, "want")
+    mark = held.mark_of(pid)
+    assert 0 < a_night.holds[0] <= held.LASTS_S <= 45 * 60
+    # And on to the next step, which goes on with the same night.
+    assert held.holds(pid)
+    night.run_emerging_lens(pid, "want")
+    night.run_refit_lens(pid, "feel")
+    assert held.mark_of(pid) == mark and _statuses(a_night) == ["hidden"] * 2
+
+    assert night.end_night(pid) == {"topics": 2}
+    assert _statuses(a_night) == ["active"] * 2
+    assert held.mark_of(pid) is None and not held.holds(pid)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_step_that_waited_long_for_its_turn_begins_the_night_anew(
+    observe_project, a_night
+):
+    """Nobody said meanwhile that the night was under way, so its pages were
+    let go. What it had found is seen then, not hours later."""
+    held, pid = a_night.held, str(observe_project.id)
+    night.run_refit_lens(pid, "want")
+    first = held.mark_of(pid)
+    cache.delete(held._sign_key(pid))
+    assert not held.holds(pid) and held.left_behind([pid]) == [pid]
+
+    night.run_refit_lens(pid, "feel")
+    assert _statuses(a_night) == ["active", "hidden"]
+    assert a_night.holds[1] > 0 and held.mark_of(pid)["began"] > first["began"]
+    assert night.end_night(pid) == {"topics": 1}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("left", ["under way", "ended by the sweep"])
+def test_a_hand_over_is_marked_at_the_end_of_any_night(observe_project, a_night, left):
+    """It was kept with the mark of the night, and lost with it."""
+    pid = str(observe_project.id)
+    human = topic(observe_project, "Talk to a human")
+    a_night.hands_over = [str(human.pk)]
+    night.run_refit_lens(pid, "want")
+    if left != "under way":
+        a_night.held.end(pid)
+    night.end_night(pid)
+    human.refresh_from_db()
+    assert human.expected_handoff
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_night_ends_though_its_hand_overs_cannot_be_read(observe_project, a_night):
+    pid = str(observe_project.id)
+    a_night.hands_over = OSError("no database")
+    night.run_refit_lens(pid, "want")
+    assert night.end_night(pid) == {"topics": 1}
+    assert _statuses(a_night) == ["active"]
 
 
 @pytest.mark.django_db(transaction=True)

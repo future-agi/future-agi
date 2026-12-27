@@ -56,16 +56,42 @@ pytestmark = pytest.mark.django_db(transaction=True)
 world = reads.world
 
 
+class Clock:
+    """The time, moved by the test; what the cache holds ends by it too. A run
+    that began goes on, saying so as its steps do, until it ``dies``."""
+
+    def __init__(self, monkeypatch):
+        self.now, self.runs, begin = time.time(), set(), night.begin
+
+        def begun(project):
+            begin(project)
+            self.runs.add(night._pid(project))
+
+        monkeypatch.setattr(night, "begin", begun)
+        monkeypatch.setattr(time, "time", lambda: self.now)
+
+    def __call__(self, seconds):
+        until = self.now + seconds
+        while self.now < until:
+            self.now = min(until, self.now + night.RENEW_S)
+            for run in self.runs:
+                night._say_going_on(run)
+
+    def asked(self, seconds, read):
+        """What a page answers at the end, open all the while."""
+        answer = read()
+        while seconds > 0:
+            self(min(seconds, 300))
+            seconds, answer = seconds - 300, read()
+        return answer
+
+    def dies(self, project):
+        self.runs.discard(night._pid(project))
+
+
 @pytest.fixture
 def clock(monkeypatch):
-    """The time, moved by the test; what the cache holds ends by it too."""
-    now = [time.time()]
-    monkeypatch.setattr(time, "time", lambda: now[0])
-
-    def later(seconds):
-        now[0] += seconds
-
-    return later
+    return Clock(monkeypatch)
 
 
 @pytest.fixture
@@ -349,16 +375,14 @@ def _one_of_refunds(world) -> str:
 @pytest.mark.parametrize("remove", [store.tombstone_units, store.erase_units])
 @pytest.mark.parametrize("which", PAGES)
 def test_a_session_removed_in_the_run_goes_as_on_any_other_day(
-    world, rebuilds, clock, which, remove
+    world, rebuilds, clock, monkeypatch, which, remove
 ):
     """It was shown until the run was over, unmarked, and while the next page
     was built: for up to an hour."""
     read = PAGES[which]
     before = read(world)
     night.begin(world["project"])
-    for minutes in (0, 20):
-        clock(minutes * 60)
-        assert read(world) == before
+    assert clock.asked(20 * 60, lambda: read(world)) == before
 
     assert remove(str(world["project"].pk), [_one_of_refunds(world)]) == 1
     clock(night.REMOVED_EVERY_S)
@@ -368,8 +392,15 @@ def test_a_session_removed_in_the_run_goes_as_on_any_other_day(
     assert "refreshing" not in after
     # The pinned week has no card, before or after.
     assert (after == before) is (which == "the cards")
-    # The page without it is the one the run holds from then on.
-    clock(20 * 60)
+    # The page without it is the one the run holds from then on, for as long as
+    # one it began with, also when nobody asks for it meanwhile. Some part of a
+    # topic page may be of before the removal still: then the one after it is.
+    clock(10 * 60)
+    read(world)
+    while rebuilds:
+        rebuilds.pop()()
+    clock(13 * 60)
+    monkeypatch.setattr(analytics, "_build_now", None)
     assert read(world) == after and rebuilds == []
 
 
@@ -378,8 +409,7 @@ def test_a_removed_session_is_shown_for_no_longer_than_on_any_other_day(
 ):
     before = _list(world)
     night.begin(world["project"])
-    assert _list(world) == before
-    clock(10 * 60)
+    assert clock.asked(10 * 60, lambda: _list(world)) == before
     store.tombstone_units(str(world["project"].pk), [_one_of_refunds(world)])
     # Nobody asked for the page meanwhile.
     clock(freshness.MAX_AGE_S - 1)
@@ -620,32 +650,152 @@ def test_night_after_night_nobody_waits_for_a_page(world, rebuilds, clock):
     assert rebuilds == []
 
 
-def test_a_run_that_dies_holds_the_pages_no_longer_than_its_mark(
-    world, rebuilds, clock
-):
+def _behind(world, rebuilds, before) -> dict:
+    """The page once nothing holds it: the one ``before``, and then the one
+    built behind it, once and for nobody to wait for."""
+    assert _list(world) == {**before, "refreshing": True}
+    assert len(rebuilds) == 1
+    rebuilds.pop()()
+    after = _list(world)
+    assert "refreshing" not in after and rebuilds == []
+    return after
+
+
+def test_a_run_that_dies_lets_the_pages_go_in_minutes(world, rebuilds, clock):
     from tfc.temporal.topics import drain
 
+    # Not one of the run's: a person removed it.
+    ref = {"removed": True}
+    topic(world["project"], "Undone", status=TopicStatus.HIDDEN, origin_ref=ref)
     before = _list(world)
     pid = str(world["project"].pk)
     night.begin(pid)
     _add_a_topic(world)
+    assert clock.asked(20 * 60, lambda: _list(world)) == before
     drain._end_dead_nights([pid])
     assert night.left_behind([pid]) == [] and _list(world) == before
+    _new_batch(world)
 
-    clock(night.LASTS_S + 1)
-    assert night.mark_of(pid) is None
+    clock.dies(pid)
+    clock(night.SIGN_S)
+    # New sessions are seen again. What it found is not yet, on any page.
+    after = _behind(world, rebuilds, before)
+    assert after["totals"]["sessions"] == before["totals"]["sessions"] + 1
+    assert set(by_name(after)) == set(by_name(before))
+
     assert night.left_behind([pid]) == [pid]
-    # Not one that a person removed.
-    topic(
-        world["project"],
-        "Undone",
-        status=TopicStatus.HIDDEN,
-        origin_ref={"removed": True},
-    )
     drain._end_dead_nights([pid])
-    assert night.left_behind([pid]) == []
-    rows = by_name(_list(world, compare="none"))
+    assert night.left_behind([pid]) == [] and night.mark_of(pid) is None
+    rows = by_name(_behind(world, rebuilds, after))
     assert "Shipping" in rows and "Undone" not in rows
+
+
+def test_a_long_run_lets_go_of_the_pages_once_every_so_long(world, rebuilds, clock):
+    """All pages were cold at once in the middle of it, its topics came into
+    sight one after the other, and each of its steps dropped the pages again."""
+    project = world["project"]
+    before = _list(world)
+    night.begin(project)
+    clock(1)
+    for step in range(3):
+        _add_a_topic(world, f"Topic {step}")
+        _new_batch(world, minutes=10 * (step + 1))
+        # Held as it is, whatever the run does and however fast sessions come.
+        assert clock.asked(night.LASTS_S - 2, lambda: _list(world)) == before
+        clock(2)
+        assert night.holds(project) and night.left_behind([project.pk]) == []
+        # Then it follows the sessions, once, and nothing of the run.
+        after = _behind(world, rebuilds, before)
+        sessions = before["totals"]["sessions"] + 1
+        assert after["totals"]["sessions"] == sessions
+        assert set(by_name(after)) == set(by_name(before))
+        before = after
+
+    assert night.end(project) == 3
+    after = by_name(_behind(world, rebuilds, before))
+    assert {"Topic 0", "Topic 1", "Topic 2"} <= set(after)
+
+
+def test_a_long_run_lets_go_of_the_copies_with_the_pages(world, clock):
+    project = world["project"]
+    ids = scope.UnitIds({"a", "b"})
+    ids.read_at = time.time()
+    scope._keep("ids", ids)
+    reads: list = []
+
+    def read():
+        reads.append(1)
+        return len(reads)
+
+    def copies():
+        found = scope._kept("ids", night.standing(project))
+        return found, analytics.shared_read("t", project, "want", {}, read, stamp="s")
+
+    before = copies()
+    night.begin(project)
+    assert clock.asked(night.LASTS_S - 1, copies) == before == ({"a", "b"}, 1)
+    clock(1)
+    assert copies() == (None, 2)
+    # What is read then is what every page has until it lets go again.
+    newest = analytics._latest_read(project)
+    _new_batch(world, minutes=30)
+    assert clock.asked(night.LASTS_S - 1, copies) == (None, 2)
+    assert analytics._latest_read(project) == newest
+    clock(1)
+    assert analytics._latest_read(project) > newest
+
+
+def test_a_quiet_run_leaves_nobody_waiting_for_a_page(world, rebuilds, clock):
+    """It has nothing to show, but the pages it held are older than any other
+    when it ends."""
+    before = _list(world)
+    night.begin(world["project"])
+    _new_batch(world)
+    assert clock.asked(40 * 60, lambda: _list(world)) == before
+    assert night.end(world["project"]) == 0
+    after = _behind(world, rebuilds, before)
+    assert after["totals"]["sessions"] == before["totals"]["sessions"] + 1
+
+
+def test_a_step_says_that_the_run_is_under_way_for_as_long_as_it_runs(
+    world, monkeypatch
+):
+    project = world["project"]
+    monkeypatch.setattr(night, "SIGN_S", 0.6)
+    monkeypatch.setattr(night, "RENEW_S", 0.1)
+    with night.running(project):
+        time.sleep(1)
+        assert night.holds(project) and night.left_behind([project.pk]) == []
+    time.sleep(0.8)
+    assert not night.holds(project)
+    assert night.left_behind([project.pk]) == [str(project.pk)]
+
+
+def test_a_run_that_was_ended_stays_so(world, clock):
+    """Whatever a step of it that was given up still says."""
+    project = world["project"]
+    night.begin(project)
+    _add_a_topic(world)
+    assert night.end(project) == 1
+    clock(night.RENEW_S)
+    night._say_going_on(project)
+    assert night.mark_of(project) is None and not night.holds(project)
+    # What it finds is seen at once then.
+    before = analytics.lens_stamp(project, "want")
+    night.note_moved(project)
+    assert analytics.lens_stamp(project, "want") != before
+
+
+def test_a_mark_nobody_takes_away_goes_by_itself(world, clock):
+    """Of a run that died on a project whose Topics was turned off since,
+    which the sweep passes over."""
+    project = world["project"]
+    night.begin(project)
+    clock.dies(project)
+    clock(night.MARKED_S - 1)
+    assert night.mark_of(project)
+    clock(1)
+    assert night.mark_of(project) is None
 
 
 def test_what_a_run_leaves_in_the_cache_needs_no_signature(world):
@@ -656,27 +806,39 @@ def test_what_a_run_leaves_in_the_cache_needs_no_signature(world):
     project = world["project"]
     TopicTaxonomyVersion.objects.create(project=project, lens="want", version=3)
     night.begin(project)
-    refunds = world["refunds"]
-    assert night.note_handoff(project, refunds.pk)
     _add_a_topic(world)
     mark = cache.get(night._mark_key(project))
-    assert mark["moved"] and mark["read"] and mark["versions"] == {"want": 3}
+    assert mark["read"] and mark["versions"] == {"want": 3}
+    stands = [night._sign_key, night._moved_key]
+    assert all(_is_pure_json(cache.get(key(project))) for key in stands)
     assert _is_pure_json(mark)
-    refunds.refresh_from_db()
-    assert not refunds.expected_handoff
 
     night.end(project)
-    assert _is_pure_json(cache.get(night._ended_key(project)))
-    refunds.refresh_from_db()
-    assert refunds.expected_handoff
+    store.tombstone_units(str(project.pk), [_one_of_refunds(world)])
+    left = [night._ended_key, night._over_key, night._removed_key]
+    assert all(cache.get(key(project)) for key in left)
+    assert all(_is_pure_json(cache.get(key(project))) for key in left)
 
 
-def test_trying_the_first_step_again_keeps_the_mark(world, clock):
+def test_every_step_of_a_run_goes_on_with_its_mark(world, clock):
     night.begin(world["project"])
     mark = night.mark_of(world["project"])
     clock(60)
     night.begin(world["project"])
     assert night.mark_of(world["project"]) == mark
+
+
+def test_a_run_that_only_marks_a_hand_over_is_shown_at_its_end(world, rebuilds):
+    before = _list(world)
+    refunds = world["refunds"]
+    night.begin(world["project"])
+    assert night.end(world["project"], [refunds.pk]) == 0
+    refunds.refresh_from_db()
+    assert refunds.expected_handoff
+    _behind(world, rebuilds, before)
+    # Marked already, it is no change.
+    assert night.end(world["project"], [refunds.pk]) == 0
+    assert "refreshing" not in _list(world)
 
 
 # ─── The other reads that are kept ───────────────────────────────────────────

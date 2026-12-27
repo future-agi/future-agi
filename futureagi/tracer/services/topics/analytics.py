@@ -531,7 +531,8 @@ def serve_last(
     since = max(since, stands.since)
     kept = _last_build(last, stands)
     began = 0.0 if kept is None else float(kept.get("began") or 0)
-    if kept is not None and began > since and stands.holds(kept["at"]):
+    held = stands.left > 0 and began > since
+    if kept is not None and held and stands.removal_after(kept["at"]) is None:
         # Until the night ends, and then while the next is built.
         _cache_call("touch", last, stands.left + STALE_MAX_S)
         return cast(_T, kept["value"])
@@ -542,7 +543,7 @@ def serve_last(
         if began > since and time.time() - began < REBUILD_EVERY_S:
             return _shown(kept)
         if tried_lately(last) or _rebuild_later(
-            lock, lambda: build_and_keep(last, build)
+            lock, lambda: build_and_keep(last, build, stands.left)
         ):
             return _shown(kept, behind)
     # Every read of the page waits on one build, whatever each one's own
@@ -631,13 +632,16 @@ def _await_release(lock: str, deadline: float) -> None:
         time.sleep(FIRST_BUILD_POLL_S)
 
 
-def build_and_keep(last: str, build: Callable[[], tuple[_T, bool]]) -> _T:
+def build_and_keep(
+    last: str, build: Callable[[], tuple[_T, bool]], held: int = 0
+) -> _T:
     """``build()`` now, kept as the page's last build (``serve_last``) for
-    as long as the oldest of what it read may be shown. One short of a part
-    another read may find (``mark_degraded``) never takes the last build's
-    place: it is only handed to the reads waiting for it. It says when it was
-    begun too: the oldest of what it read may be a copy read long before."""
-    return _build_now(last, build)[0]
+    as long as the oldest of what it read may be shown, or through a night that
+    holds the page for ``held`` more seconds. One short of a part another read
+    may find (``mark_degraded``) never takes the last build's place: it is only
+    handed to the reads waiting for it. It says when it was begun too: the
+    oldest of what it read may be a copy read long before."""
+    return _build_now(last, build, held)[0]
 
 
 def _build_now(
@@ -2748,21 +2752,15 @@ def _lens_sorting(config, lens: str) -> dict | None:
 
 
 def _latest_read(project):
-    """When the project's newest read was made; while its nightly run is under
-    way, the newest when that began (``night``)."""
+    """When the project's newest read was made; while its nightly run holds
+    the pages, the newest when that began to (``night.newest_read``)."""
     # Only the read watermark is needed to identify the cached overview.
     # Population counting and ClickHouse scope resolution belong to config.
     from tracer.models.topics import TopicSessionFact
 
-    mark = night.mark_of(project)
-    if mark is not None:
-        return night.latest_read(mark)
-    return (
-        TopicSessionFact.no_workspace_objects.filter(project=project)
-        .order_by("-read_at")
-        .values_list("read_at", flat=True)
-        .first()
-    )
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    newest = facts.order_by("-read_at").values_list("read_at", flat=True)
+    return night.newest_read(project, newest.first)
 
 
 def _taxonomy_version(project, lens: str) -> int:

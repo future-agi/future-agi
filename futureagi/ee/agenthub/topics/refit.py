@@ -14,7 +14,8 @@ Two more steps ride on the refit:
   written ``assigned_by="refit"`` under the merge's own taxonomy version, so
   reopening the merge (E24 ``reopen``) can send exactly them back.
 - ``mark_handoffs`` marks a topic as an expected hand-over when most of its
-  units end escalated and its name says so.
+  units end escalated and its name says so. In the nightly run that is done
+  at its end (``tracer.services.topics.night``).
 
 Reads are bounded: at most 5,000 members per topic and a 20,000-unit Other
 pool. No model is called except the embedding model.
@@ -256,7 +257,9 @@ def refit(project_id, lens: str) -> dict:
                 ]
             )
     absorbed = absorb_merged(project, lens, now, model)
-    handoffs = mark_handoffs(project, lens, now)
+    # A mark changes every page of the lens: the nightly run makes them at its
+    # end, however long it takes (``handoffs_of``).
+    marked = 0 if night.mark_of(project) else mark_handoffs(project, lens, now)
     if (
         config is not None
         and not changed
@@ -273,7 +276,7 @@ def refit(project_id, lens: str) -> dict:
         rebuilt=rebuilt,
         drift=round(drift, 4),
         absorbed=absorbed,
-        handoffs=handoffs,
+        handoffs=marked,
     )
     done = {"version": version, "drifted": drifted, "topics": len(planned)}
     return {**done, "skipped": CHANGED} if changed else done
@@ -396,12 +399,27 @@ def _noted(project, moved: int) -> int:
 
 
 def mark_handoffs(project, lens: str, now) -> int:
-    """Marks topics whose name says hand-over and whose units mostly end
-    escalated as expected hand-overs; returns how many were marked. A mark
-    is never taken back here."""
+    """Marks the lens's ``handoffs`` as expected hand-overs; returns how many
+    were marked. A mark is never taken back here."""
     from tracer.models.topics import Topic
 
-    marked = 0
+    found = Topic.no_workspace_objects.filter(id__in=handoffs(project, lens, now))
+    marked: int = found.update(expected_handoff=True)
+    return marked
+
+
+def handoffs_of(project_id, lenses) -> list[str]:
+    """``handoffs`` of several lenses, for the end of a nightly run."""
+    project, now = _project(project_id), timezone.now()
+    return [topic_id for lens in lenses for topic_id in handoffs(project, lens, now)]
+
+
+def handoffs(project, lens: str, now) -> list[str]:
+    """The ids of the lens's topics that hand over, by their name and by most
+    of their units ending escalated, and are not marked so yet."""
+    from tracer.models.topics import Topic
+
+    found = []
     window = _window(now)
     topics = Topic.no_workspace_objects.filter(
         project=project, lens=lens, status="active", expected_handoff=False
@@ -417,9 +435,5 @@ def mark_handoffs(project, lens: str, now) -> int:
             continue
         escalated = rows.filter(fact__outcome=ESCALATED).count()
         if escalated / total >= HANDOFF_SHARE:
-            if not night.note_handoff(project, topic.id):
-                Topic.no_workspace_objects.filter(id=topic.id).update(
-                    expected_handoff=True
-                )
-            marked += 1
-    return marked
+            found.append(str(topic.id))
+    return found

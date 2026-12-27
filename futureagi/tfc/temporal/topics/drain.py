@@ -174,9 +174,10 @@ def _send_unsent_charges() -> None:
 
 
 def _end_dead_nights(project_ids: list[str]) -> None:
-    """Puts the topics in sight that a nightly run made and never got to show:
-    its workflow was ended from outside, or it took longer than it holds the
-    pages (``night``)."""
+    """Ends the nightly runs that nobody says any more are under way
+    (``night.left_behind``), so that the topics they made are seen: the
+    workflow was ended from outside, or its next step waits for its turn. That
+    step begins the run anew."""
     from tracer.services.topics import night
 
     try:

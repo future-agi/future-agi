@@ -7,23 +7,33 @@ on. Told of each, a large project's pages were built again after every step,
 each for the people who had it open, from sessions still being moved.
 
 So while the night is under way the pages stay as they were, and what it found
-appears together when it ends. The workflow sets a mark (``begin``) and takes
-it away (``end``). The mark lapses by itself after LASTS_S, so a night that
-died holds no page longer than that.
+appears together when it ends. Its first step that writes sets a mark
+(``running``), and the last one takes it away (``end``). Every step says again
+and again that the night is under way, for as long as it runs: SIGN_S after the
+last word of it (the worker is gone, or the next step waits for its turn) the
+pages are held no more. A night that goes on for longer than LASTS_S lets go of
+them once each time that has passed: every page is built anew then, behind the
+one before it, and held from there on. Followed all the time, new sessions had
+the pages built every minute, from hours the night had just changed.
 
-While the mark stands:
+Until the night is ended:
 
-- the newest read and the taxonomy versions a copy is kept under are the ones
-  the night began with (``mark_of``), and what the night moved is told at its
-  end (``note_moved``): a copy made before it is found all through it;
-- a copy that is found is kept until the mark goes (``keep_on``), and no other
-  is built in its place (``analytics.serve_last``, ``analytics.shared_read``).
-  Every copy says when it was read, and how long it was held changes nothing of
-  that: once the mark is gone, one that outlived its own time is gone too
-  (``left_over``);
+- the taxonomy versions a copy is kept under are the ones the night began with
+  (``mark_of``), and what it moved is told at its end (``note_moved``): a page's
+  last build is found all through it, also once nothing holds it;
 - a topic the night makes is out of sight (OUT_OF_SIGHT): hidden and removed,
   whose sessions every read counts as Other. A page nobody had kept is built
   then, and shows the topics the others show.
+
+And while it holds the pages (``Standing``):
+
+- the newest read a copy is kept under is the one the night began with, or let
+  go of the pages with last (``newest_read``);
+- a copy that is found is kept until the night lets go of it at the latest
+  (``keep_on``), and no other is built in its place (``analytics.serve_last``,
+  ``analytics.shared_read``). Every copy says when it was read, and how long it
+  was held changes nothing of that: once nothing holds it, one that outlived
+  its own time is gone too (``left_over``).
 
 What a person does (a rename, a merge, a new grouping, the settings) moves the
 stamps as it ever does, and everybody sees it at once. Removing a session
@@ -38,14 +48,17 @@ project in its night stays as it was, as the reads it is made of are kept
 
 ``end`` puts the night's topics in sight in one write. The pages from before it
 answer until the ones after it are built, as after a new batch of reads
-(``shown``). Topics of a night that never got there are found by the sweep
-(``left_behind``).
+(``shown``). A night that never got there is ended by the sweep, or by the next
+step or run that comes (``left_behind``).
 """
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -58,9 +71,23 @@ from tracer.services.topics import freshness
 
 logger = structlog.get_logger(__name__)
 
-MARK_PREFIX = "topics-night:v1"
-# The most a night holds the pages, whatever becomes of it.
+MARK_PREFIX = "topics-night:v2"
+# The most a night holds a page as it is: one that goes on for longer lets go of
+# them all once every so long, and holds the ones built then (``Standing``).
 LASTS_S = 45 * 60
+# That the night is under way: said every RENEW_S by the step that runs, and
+# good for SIGN_S. The mark stands for MARKED_S after the last word of it.
+SIGN_PREFIX = "topics-night-sign:v1"
+SIGN_S = 5 * 60
+RENEW_S = 60
+MARKED_S = 2 * 3600
+# The newest read there was when it let go of the pages (``newest_read``).
+TURN_PREFIX = "topics-night-turn:v1"
+# That the night moved sessions, until its end tells it (``note_moved``).
+MOVED_PREFIX = "topics-night-moved:v1"
+MOVED_KEPT_S = 24 * 3600
+# When the last night was over, for as long as a page it held may be shown.
+OVER_PREFIX = "topics-night-over:v1"
 # What the pages were kept under before the last night that changed them ended
 # (``shown``): for as long as their stamps may stay the same.
 ENDED_PREFIX = "topics-night-ended:v1"
@@ -87,6 +114,18 @@ def _mark_key(project) -> str:
     return f"{MARK_PREFIX}:{_pid(project)}"
 
 
+def _sign_key(project) -> str:
+    return f"{SIGN_PREFIX}:{_pid(project)}"
+
+
+def _moved_key(project) -> str:
+    return f"{MOVED_PREFIX}:{_pid(project)}"
+
+
+def _over_key(project) -> str:
+    return f"{OVER_PREFIX}:{_pid(project)}"
+
+
 def _ended_key(project) -> str:
     return f"{ENDED_PREFIX}:{_pid(project)}"
 
@@ -104,83 +143,121 @@ def _cache_call(method: str, *args) -> Any:
 
 
 # ─── The mark ────────────────────────────────────────────────────────────────
+@contextmanager
+def running(project) -> Iterator[None]:
+    """A step of the night, while it runs: the night has begun, and is said to
+    be under way every RENEW_S until the step is done."""
+    begin(project)
+    with going_on(project):
+        yield
+
+
+@contextmanager
+def going_on(project) -> Iterator[None]:
+    """Says every RENEW_S that the night is under way, from a thread of its
+    own, which goes with the process: nobody says it for a worker that is
+    gone."""
+    over = threading.Event()
+
+    def say() -> None:
+        while not over.wait(RENEW_S):
+            _say_going_on(project)
+
+    threading.Thread(target=say, name="topics-night", daemon=True).start()
+    try:
+        yield
+    finally:
+        over.set()
+
+
+def _say_going_on(project) -> None:
+    """Of a night whose mark stands: one that was ended meanwhile stays so."""
+    if _cache_call("touch", _mark_key(project), MARKED_S):
+        _cache_call("set", _sign_key(project), True, SIGN_S)
+
+
 def begin(project) -> None:
-    """Marks the project's night as under way. One that stands already (the
-    step is tried again) stays as it is."""
+    """A step of the project's night begins. The first one marks the night; for
+    those after it, and one that is tried again, the mark stays as it is."""
     from tracer.models.topics import TopicTaxonomyVersion
     from tracer.services.topics import analytics
 
+    # First: a mark without it is one that a night left behind.
+    _cache_call("set", _sign_key(project), True, SIGN_S)
+    if mark_of(project) is not None:
+        _say_going_on(project)
+        return
     versions = (
         TopicTaxonomyVersion.all_objects.filter(project=project)
         .order_by()
         .values_list("lens")
         .annotate(latest=Max("version"))
     )
-    now = time.time()
     read = analytics._latest_read(project)
     # Plain values only, here and in what the end leaves (``end``): the cache
-    # signs anything else, and the workers write what every server reads.
-    mark: dict[str, Any] = {
-        "began": now,
-        "until": now + LASTS_S,
+    # signs anything else, and the workers write what every server reads. It is
+    # never changed: written again, it could stand after the night was ended.
+    mark = {
+        "began": time.time(),
         "read": None if read is None else read.isoformat(),
         "versions": dict(versions),
-        "moved": False,
-        "handoffs": [],
     }
-    _cache_call("add", _mark_key(project), mark, LASTS_S)
+    _cache_call("add", _mark_key(project), mark, MARKED_S)
 
 
 def mark_of(project) -> dict | None:
-    """The mark of the project's night: when it ``began``, the newest ``read``
-    (``latest_read``) and the taxonomy ``versions`` then, and what it has to
-    tell at its end. None when no night is under way."""
-    return _marks([project]).get(_pid(project))
+    """The mark of the project's night until that is ended, whether it is still
+    under way or was left behind: when it ``began``, the newest ``read``
+    (``newest_read``) and the taxonomy ``versions`` then."""
+    mark = _cache_call("get", _mark_key(project))
+    return mark if isinstance(mark, dict) else None
 
 
-def _marks(projects) -> dict[str, dict]:
-    """{project id: mark} of those of the projects whose night is under way."""
-    keys = {_mark_key(project): _pid(project) for project in projects}
-    found = _cache_call("get_many", list(keys)) or {}
-    now = time.time()
+def _turn(mark: dict) -> int:
+    """How many times the night has let go of the pages, once every LASTS_S."""
+    return max(0, int((time.time() - mark["began"]) // LASTS_S))
+
+
+def newest_read(project, read: Callable[[], datetime | None]) -> datetime | None:
+    """The project's newest read (``read()``); while a night holds its pages,
+    the newest there was when it began to, or let go of them last. That is kept
+    as the first who asks after it finds it, and every other one is told the
+    same."""
+    mark, sign = _mark_and_sign([project])[_pid(project)]
+    if mark is None or not sign:
+        return read()
+    turn, said = _turn(mark), mark["read"]
+    if turn:
+        key = f"{TURN_PREFIX}:{_pid(project)}:{mark['began']}:{turn}"
+        kept = _cache_call("get", key)
+        if kept is None:
+            newest = read()
+            kept = ["" if newest is None else newest.isoformat()]
+            if not _cache_call("add", key, kept, LASTS_S):
+                kept = _cache_call("get", key) or kept
+        said = kept[0]
+    return datetime.fromisoformat(said) if said else None
+
+
+def _mark_and_sign(projects) -> dict[str, tuple[dict | None, bool]]:
+    """{project id: (the mark of its night, whether that is under way)}."""
+    keys = {_pid(one): (_mark_key(one), _sign_key(one)) for one in projects}
+    found = _cache_call("get_many", [key for pair in keys.values() for key in pair])
     return {
-        keys[key]: mark
-        for key, mark in found.items()
-        if isinstance(mark, dict) and mark["until"] > now
+        pid: ((found or {}).get(mark), (found or {}).get(sign) is not None)
+        for pid, (mark, sign) in keys.items()
     }
-
-
-def latest_read(mark: dict) -> datetime | None:
-    """The project's newest read when the night began."""
-    return None if mark["read"] is None else datetime.fromisoformat(mark["read"])
-
-
-def _amend(project, mark: dict, **told) -> None:
-    left = int(mark["until"] - time.time())
-    if left > 0:
-        _cache_call("set", _mark_key(project), {**mark, **told}, left)
 
 
 def note_moved(project) -> None:
     """``analytics.note_moved`` for what the night itself moved: said at its
-    end while the mark stands, at once without one."""
+    end, or at once without a night."""
     from tracer.services.topics import analytics
 
-    mark = mark_of(project)
-    if mark is None:
+    if mark_of(project) is None:
         analytics.note_moved(project)
-    elif not mark["moved"]:
-        _amend(project, mark, moved=True)
-
-
-def note_handoff(project, topic_id) -> bool:
-    """Leaves marking the topic as an expected hand-over to the night's end;
-    False without a night, when the caller does it now."""
-    mark = mark_of(project)
-    if mark is None:
-        return False
-    _amend(project, mark, handoffs=[*mark["handoffs"], str(topic_id)])
-    return True
+    else:
+        _cache_call("set", _moved_key(project), True, MOVED_KEPT_S)
 
 
 # ─── What the pages keep ─────────────────────────────────────────────────────
@@ -188,10 +265,15 @@ def note_handoff(project, topic_id) -> bool:
 class Standing:
     """How a project's pages stand to its nightly runs at one moment
     (``standing``). ``left``: for how many more seconds one holds them, 0 for
-    none. ``since``: a page built before that is behind (``last_end``).
-    ``removed``: when sessions of the project were removed lately."""
+    not at all. ``turned``: when it let go of them last, once every LASTS_S, 0
+    for not yet. ``lately``: whether one holds them or did until just now.
+    ``since``: a page built before that is behind: the last end of a night
+    (``last_end``), or ``turned``. ``removed``: when sessions of the project
+    were removed lately."""
 
     left: int = 0
+    turned: float = 0.0
+    lately: bool = False
     since: float = 0.0
     removed: tuple[float, ...] = ()
 
@@ -204,41 +286,54 @@ class Standing:
         return None
 
     def holds(self, read_at: float | None) -> bool:
-        """Whether a night holds what was read at ``read_at`` as it is. Not
-        once a session was removed since: that goes as on any other day."""
-        return self.left > 0 and self.removal_after(read_at) is None
+        """Whether a night holds a copy of what was read at ``read_at`` as it
+        is. Not one from before it let go of them last, nor once a session was
+        removed since: that goes as on any other day."""
+        if not self.left or (read_at or 0.0) < self.turned:
+            return False
+        return self.removal_after(read_at) is None
 
     def shows(self, read_at: float) -> bool:
         """Whether a page read at ``read_at`` may be shown while the next is
-        built: for MAX_AGE_S, and longer by a night's length while one holds
-        the page and just after its end; but no longer than MAX_AGE_S after a
-        session was removed that may be in it."""
+        built: for MAX_AGE_S, and longer by the time a night holds a page while
+        one does and just after, however that came to stop: nobody waits for
+        the next then either. But no longer than MAX_AGE_S after a session was
+        removed that may be in it."""
         now = time.time()
         if now - read_at <= freshness.MAX_AGE_S:
             return True
         removal = self.removal_after(read_at)
         if removal is not None and now - removal > freshness.MAX_AGE_S:
             return False
-        held = self.left > 0 or now - self.since < freshness.MAX_AGE_S
-        return held and now - read_at <= LASTS_S + freshness.MAX_AGE_S
+        return self.lately and now - read_at <= LASTS_S + freshness.MAX_AGE_S
 
 
 def standing(project) -> Standing:
     if project is None:
         return Standing()
-    keys = [_mark_key(project), _ended_key(project), _removed_key(project)]
+    named = (_mark_key, _sign_key, _over_key, _ended_key, _removed_key)
+    keys = [name(project) for name in named]
     found = _cache_call("get_many", keys) or {}
-    mark, ended, removed = (found.get(key) for key in keys)
+    mark, sign, over, ended, removed = (found.get(key) for key in keys)
+    left, turned = 0, 0.0
+    if mark is not None and sign is not None:
+        turn = _turn(mark)
+        began = mark["began"] + turn * LASTS_S
+        left = max(1, int(began + LASTS_S - time.time()))
+        turned = began if turn else 0.0
+    last = float(ended["at"]) if isinstance(ended, dict) else 0.0
     return Standing(
-        left=max(0, int(mark["until"] - time.time())) if isinstance(mark, dict) else 0,
-        since=float(ended["at"]) if isinstance(ended, dict) else 0.0,
+        left=left,
+        turned=turned,
+        lately=mark is not None or over is not None,
+        since=max(last, turned),
         removed=tuple(removed or ()),
     )
 
 
 def holds(project) -> int:
     """For how many more seconds the project's night holds its pages; 0 for
-    no night."""
+    not at all."""
     return standing(project).left
 
 
@@ -260,7 +355,7 @@ def note_removed(project) -> None:
 
 def keep_on(key: str, stands: Standing, read_at: float | None) -> bool:
     """Whether a night holds the copy under ``key``, of what was read at
-    ``read_at``, as it is. It is then kept until the night may end at the
+    ``read_at``, as it is. It is then kept until the night lets go of it at the
     latest, and it is noted that it was, for ``left_over``."""
     if not stands.holds(read_at):
         return False
@@ -365,19 +460,25 @@ def is_sorted_into(topic) -> bool:
 
 
 def left_behind(project_ids) -> list[str]:
-    """Those of the projects with topics out of sight though no night is under
-    way: it died, or went on for longer than its mark."""
+    """Those of the projects whose night was not ended, though nobody says any
+    more that it is under way: it died, or its next step waits for its turn.
+    Its mark stands, or topics are out of sight."""
     from tracer.models.topics import Topic
 
-    found = (
-        Topic.no_workspace_objects.filter(
-            project_id__in=list(project_ids), origin_ref__has_key=KEY
-        )
-        .order_by()
-        .values_list("project_id", flat=True)
-        .distinct()
+    project_ids = [str(pid) for pid in project_ids]
+    hidden = Topic.no_workspace_objects.filter(
+        project_id__in=project_ids, origin_ref__has_key=KEY
     )
-    return [str(pid) for pid in found if mark_of(pid) is None]
+    found = {
+        str(pid)
+        for pid in hidden.order_by().values_list("project_id", flat=True).distinct()
+    }
+    stands = _mark_and_sign(project_ids)
+    return [
+        pid
+        for pid, (mark, sign) in stands.items()
+        if (mark is not None and not sign) or (mark is None and pid in found)
+    ]
 
 
 # ─── The end ─────────────────────────────────────────────────────────────────
@@ -391,29 +492,41 @@ def _lenses(project) -> list[str]:
     return sorted(found)
 
 
-def end(project) -> int:
-    """Ends the project's night: its topics come into sight in one write, the
-    reads that keep copies are told what it moved, and the mark goes. Returns
-    how many topics came. A night that changed nothing leaves every page as it
-    is. Once is enough: a second time, or without a mark (it lapsed, or the
-    night died), only topics still out of sight are left to do."""
+def _over(project) -> None:
+    """The night is over: nothing stands of it, and the pages it held may be
+    shown while the next are built (``Standing.shows``)."""
+    _cache_call("set", _over_key(project), time.time(), freshness.MAX_AGE_S)
+    left = [_mark_key(project), _sign_key(project), _moved_key(project)]
+    _cache_call("delete_many", left)
+
+
+def end(project, handoffs=()) -> int:
+    """Ends the project's night: its topics come into sight in one write, with
+    those of ``handoffs`` (topic ids) marked as expected hand-overs, the reads
+    that keep copies are told what it moved, and the mark goes. Returns how
+    many topics came. A night that changed nothing leaves every page as it is.
+    Once is enough: a second time only what is still out of sight, or not
+    marked yet, is left to do."""
     from django.db import transaction
     from django.utils import timezone
 
     from tracer.models.topics import Topic, TopicConfig, TopicStatus
     from tracer.services.topics import analytics, map_read, store
 
-    mark = mark_of(project)
-    made = Topic.no_workspace_objects.filter(project=project, origin_ref__has_key=KEY)
+    topics = Topic.no_workspace_objects.filter(project=project)
+    made = topics.filter(origin_ref__has_key=KEY)
+    handing = topics.filter(pk__in=list(handoffs), expected_handoff=False)
     with transaction.atomic():
         store.lock_project(project)
+        mark = mark_of(project)
         lenses = _lenses(project)
-        changed = made.exists() or (
-            mark is not None
-            and (
-                mark["moved"]
-                or bool(mark["handoffs"])
-                or any(
+        changed = (
+            made.exists()
+            or handing.exists()
+            or bool(_cache_call("get", _moved_key(project)))
+            or (
+                mark is not None
+                and any(
                     analytics._newest_version(project, lens)
                     != mark["versions"].get(lens, 0)
                     for lens in lenses
@@ -421,7 +534,7 @@ def end(project) -> int:
             )
         )
         if not changed:
-            _cache_call("delete", _mark_key(project))
+            _over(project)
             return 0
         kept = {lens: list(_kept_under(project, lens)) for lens in lenses}
         maps = {lens: map_read._edits(project, lens) for lens in lenses}
@@ -429,15 +542,11 @@ def end(project) -> int:
         count: int = made.update(
             status=TopicStatus.ACTIVE, origin_ref={}, updated_at=now
         )
-        if mark is not None and mark["handoffs"]:
-            Topic.no_workspace_objects.filter(
-                project=project, id__in=mark["handoffs"]
-            ).update(expected_handoff=True, updated_at=now)
+        handing.update(expected_handoff=True, updated_at=now)
         TopicConfig.no_workspace_objects.filter(project=project).update(updated_at=now)
         said = uuid.uuid4().hex
         before = analytics.moved_stamp([project], shown=True)
         ended = {
-            "at": time.time(),
             "lenses": {
                 lens: {
                     "after": analytics.topics_stamp(project, lens),
@@ -456,9 +565,10 @@ def end(project) -> int:
         }
 
         def tell() -> None:
-            _cache_call("set", _ended_key(project), ended, ENDED_KEPT_S)
+            last = {**ended, "at": time.time()}
+            _cache_call("set", _ended_key(project), last, ENDED_KEPT_S)
             analytics.say_moved(project, said)
-            _cache_call("delete", _mark_key(project))
+            _over(project)
 
         # Once the topics can be read: a page built before that is of before.
         transaction.on_commit(tell)
