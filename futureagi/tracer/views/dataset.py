@@ -98,6 +98,10 @@ _FILTERED_SELECT_ALL_WALL_MS = getattr(
 _ROOT_SPAN_LOOKUP_CHUNK_SIZE = 1_000
 # One answer for a session that is missing, deleted or outside the project.
 _SESSIONS_NOT_FOUND = "Some selected sessions could not be found."
+_MIXED_PROJECT_SELECTION = (
+    "The selected rows belong to more than one project. "
+    "Pick rows from one project and try again."
+)
 
 
 class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
@@ -581,7 +585,7 @@ def _project_id_from_selected_ids(
                     reader, trace_ids, org_id=str(organization.id)
                 )
             ]
-        return _first_allowed_project_id(project_ids, organization, workspace)
+        return _single_allowed_project_id(project_ids, organization, workspace)
 
     if span_ids:
         with get_reader() as reader:
@@ -592,7 +596,7 @@ def _project_id_from_selected_ids(
                 dedup_via_limit_by=True,
                 columns=["project_id"],
             )
-        return _first_allowed_project_id(
+        return _single_allowed_project_id(
             [
                 span["project_id"] if isinstance(span, dict) else span.project_id
                 for span in spans
@@ -618,20 +622,11 @@ def _project_id_from_selected_ids(
     return None
 
 
-def _first_allowed_project_id(project_ids, organization, workspace):
-    # One entry per selected row, nearly always the same project.
-    ids = list({str(project_id) for project_id in project_ids if project_id})
-    if not ids:
-        return None
-    return (
-        Project.no_workspace_objects.filter(
-            workspace_scope_q("workspace", workspace, organization),
-            id__in=ids,
-            organization=organization,
-        )
-        .values_list("id", flat=True)
-        .first()
-    )
+def _single_allowed_project_id(project_ids, organization, workspace):
+    allowed = _allowed_project_id_strings(project_ids, organization, workspace)
+    if len(allowed) > 1:
+        raise ValueError(_MIXED_PROJECT_SELECTION)
+    return next(iter(allowed), None)
 
 
 def _allowed_project_id_strings(project_ids, organization, workspace):

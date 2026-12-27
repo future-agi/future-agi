@@ -563,6 +563,49 @@ class TestAddToNewDatasetAPI:
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_check_allowed,
+        mock_task,
+        auth_client,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail with 400."""
+        mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        dataset_name = f"Mixed Project Dataset {uuid.uuid4().hex[:8]}"
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": dataset_name,
+                "source_kind": "trace",
+                "trace_ids": [str(trace_a), str(trace_b)],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert not Dataset.no_workspace_objects.filter(name=dataset_name).exists()
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
     def test_success_with_traceIds(
         self,
         mock_check_allowed,
@@ -1260,6 +1303,94 @@ class TestAddToExistingDatasetAPI:
         assert response.status_code == status.HTTP_200_OK
         mock_task.delay.assert_called_once()
         assert mock_task.delay.call_args.args[0] == [span_id]
+
+    @pytest.mark.parametrize("reverse_order", [False, True])
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_traces_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        reverse_order,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project trace selections without project fail in either order."""
+        trace_a = uuid.uuid4()
+        trace_b = uuid.uuid4()
+        span_a = f"root_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"root_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, trace_a, span_a),
+                ch_only_span_row(sibling_project, trace_b, span_b),
+            ]
+        )
+        trace_ids = (
+            [str(trace_b), str(trace_a)]
+            if reverse_order
+            else [str(trace_a), str(trace_b)]
+        )
+        cols_before = dataset.columns.count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "source_kind": "trace",
+                "trace_ids": trace_ids,
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert dataset.columns.count() == cols_before
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    def test_span_ids_from_two_projects_without_project_are_refused(
+        self,
+        mock_task,
+        auth_client,
+        dataset,
+        dataset_columns,
+        observe_project,
+        sibling_project,
+        ch_seed,
+    ):
+        """Mixed-project span_ids selections without project fail with 400."""
+        span_a = f"span_a_{uuid.uuid4().hex[:8]}"
+        span_b = f"span_b_{uuid.uuid4().hex[:8]}"
+        ch_seed(
+            [
+                ch_only_span_row(observe_project, uuid.uuid4(), span_a),
+                ch_only_span_row(sibling_project, uuid.uuid4(), span_b),
+            ]
+        )
+        cols_before = dataset.columns.count()
+
+        response = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": str(dataset.id),
+                "span_ids": [span_a, span_b],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input"},
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "more than one project" in str(response.data).lower()
+        mock_task.delay.assert_not_called()
+        assert dataset.columns.count() == cols_before
 
     @patch("tracer.views.dataset.process_spans_chunk_task")
     def test_success_with_traceIds(

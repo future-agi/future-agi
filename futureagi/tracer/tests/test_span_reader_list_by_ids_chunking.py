@@ -113,7 +113,7 @@ def test_dataset_project_resolution_uses_lightweight_non_final_column_read(monke
     monkeypatch.setattr(dataset_views, "get_reader", lambda: _FakeReader())
     monkeypatch.setattr(
         dataset_views,
-        "_first_allowed_project_id",
+        "_single_allowed_project_id",
         lambda pids, _org, _ws: pids[0] if pids else None,
     )
 
@@ -176,7 +176,7 @@ def test_dataset_trace_ids_are_read_in_bounded_statements(monkeypatch):
 
     monkeypatch.setattr(dataset_views, "get_reader", lambda: _FakeReader())
     monkeypatch.setattr(
-        dataset_views, "_first_allowed_project_id", lambda pids, _org, _ws: pids[0]
+        dataset_views, "_single_allowed_project_id", lambda pids, _org, _ws: pids[0]
     )
     chunk = dataset_views._ROOT_SPAN_LOOKUP_CHUNK_SIZE
     trace_ids = [f"trace-{i:05d}" for i in range(chunk + 1)]
