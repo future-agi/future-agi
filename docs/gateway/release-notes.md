@@ -111,6 +111,19 @@ Proof: `TestALateCallBookedAgainCountsOnce`, `TestALateCallBookedAgainCountsOnce
 `TestALateCallIsBookedForATimeAfterItsSettlement`,
 `TestTheLedgerSaysHowLongAgoACallWasSettled`.
 
+### A long tool call that comes in one piece reaches a Messages client that streams
+
+- A tool call of more than 64 KiB ended a streamed answer on `/v1/messages` with an error when
+  the provider sent it in one piece. Google's models send each call like that, so a call that
+  wrote a file of 70 KB failed with them. It goes out as it is now.
+- The limit holds for what has to wait: the pieces of a call whose name or id has not come yet.
+
+Proof: `TestALongToolCallInOnePieceReachesAMessagesClient`,
+`TestALongCallThatCanBeginDoesNotCountAsWaiting`.
+
+**Who notices:** applications on Anthropic's SDK that stream with a model of Google, or of a
+server that sends calls in one piece. **What to do:** nothing.
+
 ### A request that a model server refuses keeps its status
 
 - A provider in OpenAI's format can refuse a request in a JSON form of its own:
