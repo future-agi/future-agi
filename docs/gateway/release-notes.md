@@ -6275,6 +6275,21 @@ Proof: `TestTheOlderFunctionsFieldIsNamedWhenItIsLeftOut`.
 **Who notices:** applications that still send `functions`, with a model of one of these
 providers. **What to do:** offer the functions in `tools`.
 
+### An organization's own provider answers, also with a fallback chain saved
+
+- An organization that had saved any fallback chain could not call a model at its own provider
+  when the gateway itself serves a model of the same name at two providers or more. Chat and
+  `/v1/messages` were refused with "is not available for this API key", or with an open
+  circuit, and the own provider was not asked. It is called now. The chain is used when it
+  fails.
+- An organization that has a key of its own for one of the gateway's providers uses the targets
+  of the gateway with it, as before.
+
+Proof: `TestAnOwnProviderAnswersWithAChainSaved`.
+
+**Who notices:** organizations with an own provider and a saved fallback chain. **What to do:**
+nothing.
+
 ### A stream that broke off ends with an error
 
 - When Gemini, Vertex or Cohere broke off a stream, the gateway ended it as a complete
