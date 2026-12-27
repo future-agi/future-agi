@@ -2080,12 +2080,12 @@ const LIVE_TOPICS = {
 };
 
 describe("The breadcrumb", () => {
-  it("starts at Reports and names the project's changes, with the question under it", () => {
+  it("starts at the Insights tab and names the project's changes, with the question under it", () => {
     renderPage();
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs()).toEqual(["Reports", "What changed"]);
+    expect(crumbs()).toEqual(["Insights", "What changed"]);
     // The tab the page sits under, as the design's first crumb.
-    expect(within(nav).getByRole("link", { name: "Reports" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Insights" })).toHaveAttribute(
       "href",
       paths.dashboard.insightsHub.tab("p1", "reports"),
     );
@@ -2112,7 +2112,7 @@ describe("The breadcrumb", () => {
   it("names a topic's explanation by its topic and opens the live topic over the same days", () => {
     state.query = loaded(topicExplanation());
     renderPage();
-    expect(crumbs()).toEqual(["Reports", "Refund status"]);
+    expect(crumbs()).toEqual(["Insights", "Refund status"]);
     // Asked of the topic, as its card and Share ask it.
     expect(
       screen.getByRole("heading", {
@@ -2151,7 +2151,7 @@ describe("The breadcrumb", () => {
     renderPage();
     expect(topicLinks()).toEqual([]);
     // It is still named, and its explanation still read.
-    expect(crumbs()).toEqual(["Reports", "Refund status"]);
+    expect(crumbs()).toEqual(["Insights", "Refund status"]);
     expect(
       screen.getByRole("region", { name: "Topic evidence" }),
     ).toHaveTextContent("This topic is no longer in the project.");
@@ -2171,7 +2171,7 @@ describe("The breadcrumb", () => {
     renderPage({ pathname: URL, state: { from: "weekly-changes" } });
     // The list first, then the number it explains, as its card names it.
     expect(crumbs()).toEqual(["What changed", "Task completion"]);
-    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Task completion" })).toBeNull();
     expect(screen.getByRole("link", { name: "What changed" })).toHaveAttribute(
       "href",
@@ -2203,7 +2203,7 @@ describe("The breadcrumb", () => {
       "href",
       paths.dashboard.insightsHub.whyList("p1"),
     );
-    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
   });
 
   it("starts at the screen that opened it (ask)", () => {
@@ -2211,7 +2211,7 @@ describe("The breadcrumb", () => {
     expect(crumbs()).toEqual(["Ask", "What changed"]);
     const back = screen.getByRole("link", { name: "Ask" });
     expect(back).toHaveAttribute("href", "/dashboard/insights/p1/ask");
-    expect(screen.queryByRole("link", { name: "Reports" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Insights" })).toBeNull();
     fireEvent.click(back);
     expect(screen.getByText("ask tab page")).toBeInTheDocument();
   });
@@ -2251,10 +2251,10 @@ describe("The breadcrumb", () => {
   });
 
   it.each(["list", "reports", "constructor"])(
-    "starts at Reports from a screen it has no crumb for (%s)",
+    "starts at the Insights tab from a screen it has no crumb for (%s)",
     (from) => {
       renderPage({ pathname: URL, state: { from } });
-      expect(crumbs()).toEqual(["Reports", "What changed"]);
+      expect(crumbs()).toEqual(["Insights", "What changed"]);
       const changes = screen.getByRole("link", {
         name: "What changed",
       });
@@ -2362,12 +2362,12 @@ describe("The breadcrumb", () => {
     expect(back).toHaveAttribute("href", paths.dashboard.observe);
   });
 
-  it("starts at Reports when Observe's graph was for another project", () => {
+  it("starts at the Insights tab when Observe's graph was for another project", () => {
     renderPage({
       pathname: URL,
       state: { from: "observe-graph", sourceProjectId: "p9" },
     });
-    expect(crumbs()).toEqual(["Reports", "What changed"]);
+    expect(crumbs()).toEqual(["Insights", "What changed"]);
     expect(screen.queryByRole("link", { name: "Back to Observe" })).toBeNull();
   });
 
@@ -3284,7 +3284,7 @@ describe("States", () => {
     expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
     expect(screen.queryByText("Why did this number change?")).toBeNull();
-    expect(crumbs()).toEqual(["Reports", ""]);
+    expect(crumbs()).toEqual(["Insights", ""]);
     expect(screen.getByTestId("why-crumb-loading")).toBeInTheDocument();
   });
 
@@ -3307,7 +3307,7 @@ describe("States", () => {
     });
     // The first crumb is where it was opened from, so it never changes.
     expect(crumbs()).toEqual(["What changed", "Refund status"]);
-    expect(screen.queryByText("Reports")).toBeNull();
+    expect(screen.queryByText("Insights")).toBeNull();
     expect(screen.queryByTestId("why-crumb-loading")).toBeNull();
     // The page never guesses whether the number dropped or rose.
     expect(screen.getByTestId("why-title-loading")).toBeInTheDocument();

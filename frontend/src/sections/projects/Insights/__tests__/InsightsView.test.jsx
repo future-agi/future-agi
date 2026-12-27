@@ -819,12 +819,14 @@ describe("InsightsView", () => {
     expect(screen.getByText("Who are our users?")).toBeInTheDocument();
   });
 
-  it("names the hub rail Reports and keeps its collapse preference separate", async () => {
+  it("heads the hub rail Insights and keeps its collapse preference separate", async () => {
     setViewport(1280);
     globalThis.localStorage.setItem("insights-rail-collapsed", "1");
     renderAt(`?report=${CONFIG_ID}`, { hub: true });
+    // The list of reports, under the name of its tab.
     const rail = within(screen.getByRole("navigation", { name: "Reports" }));
-    expect(rail.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+    expect(rail.getByRole("heading", { name: "Insights" })).toBeInTheDocument();
+    expect(rail.queryByRole("heading", { name: "Reports" })).toBeNull();
     expect(await rail.findByText("Start from a template")).toBeInTheDocument();
     expect(
       rail.queryByRole("link", {

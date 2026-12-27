@@ -194,7 +194,7 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'The list read the page makes after the "What changed" crumb (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
     ],
     browserChecks: [
-      'Insights opens the selected project on Topics, alongside Ask and Reports.',
+      'The Insights hub opens the selected project on its Topics tab, alongside the Ask and Insights tabs.',
       'Changes opens /dashboard/insights/:id/reports/why, titled "What changed", with "Explain a number".',
       'The "Explain a number" dialog starts on the whole project: its Scope reads "Whole project" while Topics is on, and is not shown while it is off.',
       'Start shows "Explanation started" and opens /dashboard/insights/:id/reports/why/:explanationId.',

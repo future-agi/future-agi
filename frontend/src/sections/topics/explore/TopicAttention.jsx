@@ -2140,7 +2140,7 @@ export default function TopicAttention({
                   <Iconify icon="solar:document-text-linear" width={14} />
                 }
               >
-                Explain in Reports
+                Explain in Insights
               </Button>
             )}
             {lead.marker && onCompare && (
