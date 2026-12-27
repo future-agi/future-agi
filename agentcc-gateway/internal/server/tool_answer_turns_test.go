@@ -38,6 +38,9 @@ type toolRoute struct {
 
 const callTool = `"method":"tools/call","params":{"name":"up_get","arguments":{}}`
 
+// streamAtOnce answers each call on a stream.
+var streamAtOnce = protocol.Settings{StreamAfter: time.Nanosecond}
+
 var toolRoutes = []toolRoute{
 	{name: "tools/call", steps: 5, start: toolGateway(nil), request: mcpRequest(callTool)},
 	{name: "tools/call with a guard", steps: 6, start: toolGateway(func(cfg *config.Config) {
@@ -49,7 +52,7 @@ var toolRoutes = []toolRoute{
 	}, request: mcpRequest(callTool)},
 	{name: "tools/call on a stream to the client", steps: 6, start: func(t *testing.T, up *toolUpstream) *Server {
 		srv := toolGateway(nil)(t, up)
-		srv.MCP().SetProtocol(protocol.Settings{StreamAfter: time.Nanosecond})
+		srv.MCP().SetProtocol(streamAtOnce)
 		return srv
 	}, request: mcpRequest(callTool)},
 	{name: "tools/call over HTTP+SSE", steps: 4, start: toolGateway(func(cfg *config.Config) {
