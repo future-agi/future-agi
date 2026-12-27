@@ -318,6 +318,8 @@ class EnrollmentTests(unittest.TestCase):
             self.assertIn('`./bin/update setup --mode apply ', raised.exception.prerequisite)
             window = configured.as_settings().get('FUTURE_AGI_UPDATE_MAINTENANCE_WINDOW')
             self.assertIn(' --window ' + shlex.quote(window) + ' ', raised.exception.prerequisite)
+            # The person who pastes it is asked before unattended updates are turned on.
+            self.assertNotIn('--yes', raised.exception.prerequisite)
             # Neither the backup folder nor the Docker context.
             self.assertNotIn(str(configured.backup_destination), raised.exception.prerequisite)
             self.assertNotIn('dedicated-context', raised.exception.prerequisite)

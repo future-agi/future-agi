@@ -287,4 +287,42 @@ describe("disconnecting an account in the drawer", () => {
       );
     },
   );
+
+  it("names the organization's account when its disconnect fails and the API says nothing", async () => {
+    api.catalog = catalogWith(
+      slateApp({
+        servers: [
+          slateServer({
+            connected: true,
+            credential_mode: "shared",
+            connect_url: SLATE_SIGN_IN,
+            accounts: [
+              slateAccount({ mine: false, scope: "shared", label: "" }),
+            ],
+          }),
+        ],
+      }),
+    );
+    api.remove = vi.fn(() => Promise.reject({ statusCode: 500 }));
+    renderPage();
+    await userEvent.click(await screen.findByTestId(`row-${SLATE}`));
+    const drawer = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(drawer).getByRole("button", {
+        name: `Disconnect ${SLATE_NAME} account`,
+      }),
+    );
+    const confirm = (
+      await screen.findByText(
+        `Disconnect the organization's ${SLATE_NAME} account?`,
+      )
+    ).closest('[role="dialog"]');
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Disconnect" }),
+    );
+    const alert = await accountsAlert(drawer, "could not be disconnected");
+    expect(alert).toHaveTextContent(
+      `The organization's ${SLATE_NAME} account could not be disconnected.`,
+    );
+  });
 });

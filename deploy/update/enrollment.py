@@ -457,7 +457,7 @@ def _other_choices(recorded):
     flags = ' '.join('--' + name.replace('_', '-') + ' ' + shlex.quote(str(recorded[name]))
                      for name in PUBLIC_CHOICES if recorded.get(name))
     return ('an earlier setup of this checkout, also one that was refused, recorded other choices, and they cannot be '
-            'changed yet. To go on with those: `./bin/update setup ' + flags + ' --yes`')
+            'changed yet. To go on with those: `./bin/update setup ' + flags + '`')
 
 
 def check_options(config, options):

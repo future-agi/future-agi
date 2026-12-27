@@ -154,7 +154,9 @@ export default function SignInAccounts({
   const refused = (account, err) =>
     setOutcome({
       serverId,
-      message: err?.message || `${account.label} could not be disconnected.`,
+      message:
+        err?.message ||
+        `${wording(app, account).subject} could not be disconnected.`,
       severity: "error",
     });
 
