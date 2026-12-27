@@ -417,7 +417,7 @@ def test_the_report_marks_a_line_with_fewer_days_than_the_contract_promises(
 
 
 @pytest.mark.parametrize("where", ["row", "gateway settings"])
-def test_fewer_days_that_the_company_saved_itself_do_not_stop_the_deletion(
+def test_fewer_days_that_somebody_saved_do_not_stop_the_deletion(
     billing,  # noqa: F811
     cloud,
     where,
@@ -442,7 +442,7 @@ def test_fewer_days_that_the_company_saved_itself_do_not_stop_the_deletion(
                 for row in found
                 if (row["organization_id"], row.get("days")) == (str(org.pk), 100)
             )
-            return _report(), shown["saved_by_organization"]
+            return _report(), shown["days_are_saved"]
 
     text, saved = look()
     assert "DO NOT TURN THE DELETION ON" in text and not saved
@@ -456,7 +456,7 @@ def test_fewer_days_that_the_company_saved_itself_do_not_stop_the_deletion(
     text, saved = look()
     held = text.partition("DO NOT TURN THE DELETION ON")[2].partition("\n")[0]
     assert saved and str(org.pk) not in held
-    own = text.partition("have saved fewer days themselves")[2].partition("\n")[0]
+    own = text.partition("fewer days are saved")[2].partition("\n")[0]
     assert str(org.pk) in own
 
 

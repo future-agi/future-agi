@@ -1600,7 +1600,7 @@ def days_promised_by_contract(org_id: str, data_type: str) -> int | None:
     return _resolve_stream_included_days(org_id, data_type, plan_cfg, strict=True)
 
 
-def days_saved_by_organization(org_id: str, data_type: str) -> int | None:
+def days_saved_in_the_product(org_id: str, data_type: str) -> int | None:
     """The days that hold for ``data_type`` because somebody saved them in the product.
     None without such days. Gateway logs have their own (``entered_log_days``): their row
     also holds the log storage mode."""

@@ -11,7 +11,7 @@ Insight report that still holds its text is counted under ``rows``: its text wou
 
 ``contract`` stands beside every line whose days are fewer than those that the active
 contract of the organization promises. By such a line nothing may be deleted, unless the
-organization saved the fewer days itself.
+fewer days were saved in the product.
 
 Only the report goes to the output; the log goes to the error output (``manage.py``).
 """
@@ -63,10 +63,10 @@ def _promised_days(expired: Expired) -> int | None:
     return days if days is not None and days > expired.days else None
 
 
-def _saved_itself(expired: Expired) -> bool:
-    """Whether the days of the line are those that the organization saved."""
+def _are_saved(expired: Expired) -> bool:
+    """Whether somebody saved the days of the line, in the product or its staff form."""
     from agentcc.services.retention import log_days_entered_by
-    from ee.usage.services.retention_policy import days_saved_by_organization
+    from ee.usage.services.retention_policy import days_saved_in_the_product
 
     org_id = expired.organization_id
     stream = _OWN_DAYS.get(expired.data, "traces")
@@ -74,7 +74,7 @@ def _saved_itself(expired: Expired) -> bool:
         saved = (
             log_days_entered_by(org_id)
             if stream == "gateway_logs"
-            else days_saved_by_organization(org_id, stream)
+            else days_saved_in_the_product(org_id, stream)
         )
     return saved == expired.days
 
@@ -139,23 +139,23 @@ class Command(BaseCommand):
         for expired in _all_expired(failed):
             windows += 1
             promised = None
-            saved_itself = False
+            are_saved = False
             try:
                 promised = _promised_days(expired)
-                saved_itself = promised is not None and _saved_itself(expired)
+                are_saved = promised is not None and _are_saved(expired)
             except Exception:  # noqa: BLE001 - the other organizations are still shown
                 logger.exception(
                     "retention_contract_unread", org_id=expired.organization_id
                 )
                 failed.add(expired.organization_id)
             if promised is not None:
-                fewer = saved_fewer if saved_itself else promised_more
+                fewer = saved_fewer if are_saved else promised_more
                 fewer.add(expired.organization_id)
             elif expired.rows == 0 and expired.hidden == 0:
                 continue
             total += expired.rows or 0
             given_up += expired.rows is None
-            self._show(expired, promised, saved_itself, options)
+            self._show(expired, promised, are_saved, options)
         turns = _live_view_turns()
         windows += 1
         if turns.rows != 0:
@@ -187,8 +187,8 @@ class Command(BaseCommand):
             )
         if saved_fewer:
             self._line(
-                "These organizations have saved fewer days themselves than their "
-                "contract promises. Their own days hold: "
+                "For these organizations fewer days are saved than their contract "
+                "promises. The saved days hold: "
                 + ", ".join(sorted(saved_fewer))
             )
         if failed:
@@ -197,7 +197,7 @@ class Command(BaseCommand):
                 "above would stay: " + ", ".join(sorted(failed))
             )
 
-    def _show(self, expired: Expired, promised, saved_itself: bool, options) -> None:
+    def _show(self, expired: Expired, promised, are_saved: bool, options) -> None:
         oldest = expired.oldest.date().isoformat() if expired.oldest else None
         if options["json"]:
             self._line(
@@ -206,7 +206,7 @@ class Command(BaseCommand):
                         **asdict(expired),
                         "oldest": oldest,
                         "contract_days": promised,
-                        "saved_by_organization": saved_itself,
+                        "days_are_saved": are_saved,
                     }
                 )
             )

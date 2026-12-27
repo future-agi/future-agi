@@ -873,21 +873,20 @@ def _outliving_runs(project_id, copied_units) -> list[UUID]:
     Retention takes a run by its own age and leaves the younger ones, which were
     sorted into its categories or compared with it. The units of the gone run stay,
     so they still say what it had read."""
-    runs = InsightRun._base_manager.using("default").filter(project_id=project_id)
-    holders: dict[str, list[UUID]] = defaultdict(list)
-    for run_id, *sources in runs.filter(deleted=False).values_list(
-        "pk",
-        "settings__taxonomy__source_run_id",
-        "settings__compared_with",
-        "result__changes__previous_run_id",
-    ):
-        for source_id in _uuids(filter(None, sources)):
-            holders[source_id].append(run_id)
-    gone = runs.filter(pk__in=list(holders), deleted=True).values_list("pk", flat=True)
-    read = copied_units.filter(run_id__in=list(gone)).values_list("run_id", flat=True)
-    return [
-        run_id for source_id in read.distinct() for run_id in holders[str(source_id)]
-    ]
+    readers = copied_units.filter(run__deleted=True).values_list("run_id", flat=True)
+    gone = [str(run_id) for run_id in readers.distinct()]
+    if not gone:
+        return []
+    return list(
+        InsightRun._base_manager.using("default")
+        .filter(project_id=project_id, deleted=False)
+        .filter(
+            Q(settings__taxonomy__source_run_id__in=gone)
+            | Q(settings__compared_with__in=gone)
+            | Q(result__changes__previous_run_id__in=gone)
+        )
+        .values_list("pk", flat=True)
+    )
 
 
 @primary_required
