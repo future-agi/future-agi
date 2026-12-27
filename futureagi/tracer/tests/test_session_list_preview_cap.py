@@ -90,9 +90,12 @@ def _run_list_sessions_page(
     )
 
     builder = mock.MagicMock()
-    builder.supports_candidate_first_page.return_value = False
-    builder.supports_bounded_filter_scan.return_value = True
+    builder.supports_candidate_first_page.return_value = export
+    builder.supports_candidate_cursor_page.return_value = False
+    builder.prefers_bounded_filter_page.return_value = False
+    builder.supports_bounded_filter_scan.return_value = not export
     builder.recommended_filter_classify_batch_size.return_value = 50
+    builder.build_candidate_page_query.return_value = ("candidate page", {})
     builder.build_page_hydration_query.return_value = ("page hydration", {})
     builder.expand_page_attribute_rows.return_value = [
         {"session_id": session_id, **row} for row in attribute_rows
@@ -125,7 +128,21 @@ def _run_list_sessions_page(
         hydration_row["content_unavailable"] = content_unavailable
 
     analytics = mock.MagicMock()
-    analytics.execute_ch_query.return_value = SimpleNamespace(data=[hydration_row])
+
+    def _execute_ch_query(query, *_args, **_kwargs):
+        if query == "candidate page":
+            return SimpleNamespace(
+                data=[
+                    {
+                        "session_id": session_id,
+                        "start_time": start_time,
+                        "total_count": 1,
+                    }
+                ]
+            )
+        return SimpleNamespace(data=[hydration_row])
+
+    analytics.execute_ch_query.side_effect = _execute_ch_query
     view._fetch_session_names = mock.MagicMock(return_value={})
     view._fetch_end_user_info = mock.MagicMock(return_value={})
 

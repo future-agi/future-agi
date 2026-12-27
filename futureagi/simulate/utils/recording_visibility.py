@@ -699,8 +699,9 @@ def organization_has_calls(organization, memo: dict | None = None) -> bool:
 
 # --- Recording URLs -------------------------------------------------------------
 
-# Escaped slashes a JSON encoder may write into a URL.
+# Escaped slashes and printable ASCII ``\u00XX`` escapes a JSON encoder may write.
 _ESCAPED_SLASHES = ("\\/", "\\u002f", "\\u002F")
+_ASCII_UNICODE_ESCAPE = re.compile(r"\\u00([2-6][0-9a-fA-F]|7[0-9a-eA-E])")
 
 # One slash of a URL in free text: ``/`` or ``%2f`` (percent-encoded once or
 # more), behind any number of backslashes or encoded backslashes, or
@@ -734,18 +735,23 @@ _UNPARSABLE = object()
 
 
 def normalised_text(text: str) -> str:
-    """``text`` as recording URLs are matched in it.
+    """``text`` as recording URLs and attachment markers are matched in it.
 
-    Escaped slashes (``\\/``, ``\\u002f``) and percent-encoding are undone,
-    a few rounds until the text stops changing so a doubly encoded URL reads
-    as a plain one, and the whole text is casefolded. Casefolding all of it,
-    not only the scheme and host, is the stricter choice: a path that differs
-    only in case is taken for the same recording.
+    Escaped slashes (``\\/``, ``\\u002f``), printable ASCII ``\\u00XX`` JSON
+    escapes, and percent-encoding are undone a few rounds until the text stops
+    changing so a doubly encoded spelling reads as a plain one, and the whole
+    text is casefolded. Casefolding all of it, not only the scheme and host, is
+    the stricter choice: a path that differs only in case is taken for the same
+    recording.
     """
     for _ in range(4):
         decoded = text
         for escaped in _ESCAPED_SLASHES:
             decoded = decoded.replace(escaped, "/")
+        decoded = _ASCII_UNICODE_ESCAPE.sub(
+            lambda match: chr(int(match.group(1), 16)),
+            decoded,
+        )
         decoded = unquote(decoded)
         if decoded == text:
             break
