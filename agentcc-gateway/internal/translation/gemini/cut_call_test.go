@@ -112,17 +112,66 @@ func TestACallThatCannotBeReadIsLeftOut(t *testing.T) {
 // Some servers write a finish_reason on every chunk, and a piece of a call can come after
 // the end went out. When that call is left out, a last event says why.
 func TestALateCallThatCannotBeReadIsLeftOut(t *testing.T) {
-	stop := "stop"
-	chunks := make(chan models.StreamChunk, 2)
-	chunks <- models.StreamChunk{ID: "c", Model: "m", Choices: []models.StreamChoice{{FinishReason: &stop}}, Usage: &models.Usage{PromptTokens: 5, CompletionTokens: 3, TotalTokens: 8}}
-	chunks <- models.StreamChunk{ID: "c", Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{ToolCalls: []models.ToolCallDelta{{Index: 0, ID: "c1", Function: &models.FunctionCallDelta{Name: "run", Arguments: `{"command":"bu`}}}}}}}
-	close(chunks)
-	events, _ := New().StreamEventsFromCanonical(t.Context(), &models.RequestContext{}, chunks)
+	all := streamOf(t, `{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run","arguments":"{\"command\":\"bu"}}]}}]}`)
+	if strings.Contains(all, "functionCall") || !strings.Contains(all[strings.LastIndex(all, "data: "):], `"finishReason":"MAX_TOKENS"`) {
+		t.Errorf("the stream is %s", all)
+	}
+}
+
+// streamOf is the stream of these chunks, each written as JSON, in Google's format.
+func streamOf(t *testing.T, chunks ...string) string {
+	t.Helper()
+	ch := make(chan models.StreamChunk, len(chunks))
+	for _, c := range chunks {
+		var chunk models.StreamChunk
+		if err := json.Unmarshal([]byte(c), &chunk); err != nil {
+			t.Fatal(err)
+		}
+		ch <- chunk
+	}
+	close(ch)
+	events, _ := New().StreamEventsFromCanonical(t.Context(), &models.RequestContext{}, ch)
 	all := ""
 	for event := range events {
 		all += string(event)
 	}
-	if strings.Contains(all, "functionCall") || !strings.Contains(all[strings.LastIndex(all, "data: "):], `"finishReason":"MAX_TOKENS"`) {
-		t.Errorf("the stream is %s", all)
+	return all
+}
+
+// Some servers repeat the finish_reason after the usage. That is no other end: the reason of
+// a call that was left out stays the last one that the client hears.
+func TestARepeatedEndKeepsTheReasonOfACutCall(t *testing.T) {
+	const end, usage = `{"choices":[{"index":0,"delta":{},"finish_reason":"%s"}]}`, `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`
+	for _, tc := range []struct{ arguments, first, second, want string }{
+		{`{"command":"bu`, "tool_calls", "tool_calls", "MAX_TOKENS"},
+		{`{"command":"bu`, "tool_calls", "stop", "MAX_TOKENS"}, // both are STOP
+		{`{"command":"bu`, "tool_calls", "length", "MAX_TOKENS"},
+		{`{'command': 1}`, "tool_calls", "tool_calls", "MALFORMED_FUNCTION_CALL"},
+		{`{"command":1}`, "tool_calls", "tool_calls", "STOP"},
+		{`{"command":1}`, "stop", "length", "STOP MAX_TOKENS"}, // another reason is another end
+		{`{"command":"bu`, "tool_calls", "content_filter", "MAX_TOKENS SAFETY"},
+	} {
+		piece, _ := json.Marshal(tc.arguments)
+		all := streamOf(t, `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"run","arguments":`+string(piece)+`}}]}}]}`,
+			fmt.Sprintf(end, tc.first), usage, fmt.Sprintf(end, tc.second))
+		var got []string
+		for _, part := range strings.Split(all, `"finishReason":"`)[1:] {
+			got = append(got, part[:strings.Index(part, `"`)])
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s, %s and then %s: the reasons are %q, want %s: %s", tc.arguments, tc.first, tc.second, got, tc.want, all)
+		}
+	}
+}
+
+// A provider may number its calls as it likes: each one goes out, in the order of the numbers.
+func TestACallWithAHighNumberIsNotLost(t *testing.T) {
+	piece := func(index int, name string) string {
+		return fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":%d,"id":"c-%s","function":{"name":"%s","arguments":"{\"a\":1}"}}]}}]}`, index, name, name)
+	}
+	all := streamOf(t, piece(5, "last"), piece(2, "first"), `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	if want := `"parts":[{"functionCall":{"id":"c-first","name":"first","args":{"a":1}}},{"functionCall":{"id":"c-last","name":"last","args":{"a":1}}}]`; !strings.Contains(all, want) {
+		t.Errorf("no %s in %s", want, all)
 	}
 }

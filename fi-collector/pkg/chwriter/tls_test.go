@@ -1,8 +1,10 @@
 package chwriter
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +22,7 @@ func TestNewTransportURLValidation(t *testing.T) {
 		name              string
 		url               string
 		allowInsecureHTTP bool
+		wantWarn          bool
 		wantErr           bool
 	}{
 		{name: "loopback ipv4 http", url: "http://127.0.0.1:8123", wantErr: false},
@@ -29,15 +32,19 @@ func TestNewTransportURLValidation(t *testing.T) {
 		{name: "k8s cluster-local service http", url: "http://clickhouse.obs.svc.cluster.local:8123", wantErr: false},
 		{name: "private rfc1918 ip http", url: "http://10.0.0.5:8123", wantErr: false},
 		{name: "external https", url: "https://ch.example.com:8443", wantErr: false},
-		{name: "external http refused by default", url: "http://user:s3cr3t@ch.example.com:8123", wantErr: true},
+		// An update must not keep a collector from starting that worked before.
+		{name: "external http starts with a warning", url: "http://user:s3cr3t@ch.example.com:8123", wantWarn: true},
+		{name: "k8s service and namespace http starts with a warning", url: "http://clickhouse.obs:8123", wantWarn: true},
 		{name: "external http allowed with opt-in", url: "http://ch.example.com:8123", allowInsecureHTTP: true, wantErr: false},
-		{name: "unsupported scheme refused", url: "ftp://clickhouse:8123", wantErr: true},
+		{name: "unsupported scheme refused", url: "ftp://user:s3cr3t@clickhouse:8123", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var log bytes.Buffer
 			w, err := New(Config{
 				URL:               tc.url,
 				AllowInsecureHTTP: tc.allowInsecureHTTP,
 				DeadLetterFile:    dl,
+				Logger:            slog.New(slog.NewTextHandler(&log, nil)),
 			})
 			if tc.wantErr {
 				if err == nil {
@@ -53,6 +60,12 @@ func TestNewTransportURLValidation(t *testing.T) {
 				t.Fatalf("New(%q) failed: %v", tc.url, err)
 			}
 			w.Close()
+			if got := strings.Contains(log.String(), "plain http"); got != tc.wantWarn {
+				t.Fatalf("warned = %v, want %v; log: %s", got, tc.wantWarn, log.String())
+			}
+			if strings.Contains(log.String(), "s3cr3t") {
+				t.Fatalf("log echoed embedded password: %s", log.String())
+			}
 		})
 	}
 }

@@ -33,6 +33,30 @@ Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
 **What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
 
+### An answer that is cut in the middle of a tool call reaches a Messages client
+
+- A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
+  format got `500 failed to format response` when `max_tokens` ended the answer in the middle
+  of a tool call. It gets the answer now: the text, the calls, and `stop_reason`
+  `max_tokens`. The call that was cut has the parameters that came whole and not the one that
+  was cut, as in Anthropic's own answers.
+- An answer with such a call says `max_tokens` also when the provider's own reason was
+  `tool_calls` or `stop`.
+- As with Anthropic itself, the block of the cut call is in the answer. Some clients and older
+  SDKs run every `tool_use` block, whatever `stop_reason` says, and then without the parameter
+  that was cut. Before, they got the error and ran nothing.
+- Streams, and clients in the formats of OpenAI and Google, got an answer before too. What
+  changes for them is under "A client hears that a tool call was cut".
+
+Proof: `TestAnAnswerCutInAToolCallReachesTheClient`,
+`TestACutToolCallKeepsTheParametersThatCameWhole`, `TestACallCutAnywhereHasNoHalfParameter`,
+`TestStopReasonBesideACall`.
+
+**Who notices:** applications on Anthropic's SDK that use tools with a model of another
+provider. **What to do:** look at `stop_reason` before you run a call. When it is
+`max_tokens`, the last call may not be whole: do not run it, and ask again with a higher limit.
+Bring the SDK up to date, because the tool runners of older ones do not look at it.
+
 ### A call on credits that ended before it was settled is charged later
 
 - A call on credits that ended before it was settled is charged later, once. When the
@@ -67,21 +91,30 @@ Proof: `TestCallIsMarkedWhileItsProviderWorks`, `TestAnsweredCallWithoutASettlem
   when the provider says `length`. It got it with empty `args`, which the model did not
   write, and Google's own SDK ran it. The text and the whole calls beside it stay. When
   nothing else is left, the answer has an empty text, so that the chats of Google's SDKs keep
-  the question in their history.
+  the question in their history. (The one for Python does so from version 1.57.0 on.)
+- One case is as before: an answer of a Claude model that is not streamed. Anthropic and
+  Bedrock send the parameters of a cut call that came whole, and nothing in the call shows
+  that one is missing. Google's client gets that call, with `finishReason` `MAX_TOKENS`.
 - A call whose arguments cannot be read, and that was not cut, is left out there too, with
   `finishReason` `MALFORMED_FUNCTION_CALL`, as Google names it. It had empty `args` as well. A
   call that has no parameters keeps its empty `args`.
+- A streamed call that the provider gives a higher number than there are calls reaches a
+  client in Google's format. It was lost.
 - Nothing else of these answers changes. Chat and Responses clients get the provider's own
   words, as before.
 
 Proof: `TestAStreamSaysWhenACallWasCut`, `TestACallThatCannotBeReadIsLeftOut`,
-`TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`.
+`TestAClientHearsThatAToolCallWasCut`, `TestCallArgumentsSayWhatTheDecoderSays`,
+`TestARepeatedEndKeepsTheReasonOfACutCall`, `TestACallWithAHighNumberIsNotLost`.
 
 **Who notices:** applications on the SDKs of Anthropic or Google that use tools with a model of
-another provider. **What to do:** an application that looks for a function call in each answer
-in Google's format looks at `finishReason` when there is none: with `MAX_TOKENS` it asks again
-with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again. One that runs the calls of
-a Messages answer by itself looks at `stop_reason` first.
+another provider, also one whose server only leaves out the last brace of a call. LiteLLM in
+Google's format raises an error for `MALFORMED_FUNCTION_CALL` when the answer has nothing else.
+**What to do:** an application that looks for a function call in each answer in Google's format
+looks at `finishReason` when there is none, and before it runs the last call: with `MAX_TOKENS`
+it asks again with a higher limit, with `MALFORMED_FUNCTION_CALL` it asks again. One that runs
+the calls of a Messages answer by itself looks at `stop_reason` first. Bring Anthropic's SDK up
+to date: the tool runners of older ones run each `tool_use` block, whatever the reason is.
 
 ### A budget counts a stopped stream once, also after a restart
 
@@ -136,6 +169,17 @@ Proof: `TestARedisInClusterModeGetsAWarning`.
 Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
+### Reading a long error answer of a provider takes less processor time
+
+- Reading a long error answer of a provider takes less processor time. What the gateway
+  removes from it does not change.
+
+**Who notices:** nobody. There is nothing to do.
+
+Proof: `TestCredentialShapesMatchLikePlainExpressions`,
+`TestCredentialPatternsMatchLikePlainExpressions`, `TestEveryMatchHasOneOfTheStarts`,
+`TestNativeErrorIsCleanedInItsTurn`.
 
 ### A cost counts once on a budget when the answer of Redis is lost
 
@@ -246,6 +290,35 @@ has a rule that denies a model by its name, while an application asks for that m
 **What to do:** nothing in the first case. In the second, take the model out of the rule if
 such calls may go on. An application that sends routing fields for OpenRouter with such a
 key leaves them out, or uses a key without the policy.
+
+### A rule on a model holds by whatever name the model is asked for, also on embeddings, speech, images and rerank
+
+- On embeddings, speech, images and rerank, the organization's own checks and the rules in the
+  gateway's config file read the model under the name that the caller asked for. A rule that
+  denies a model by its name now holds there also for the name that the provider gets: for
+  `provider/model`, and for an alias, of the routing or of an access group. On the other APIs
+  these rules read the name that is sent, as before.
+- A rule that warns or logs counts a match for such a call too, also on transcription and
+  translation. (One that blocks refuses these two for their audio, as before.)
+- What a rule refuses there by the asked name stays refused. A rule that allows the asked name
+  alone still answers the call, and so do most rules about the length or the form of a name. When
+  such a rule does not allow the model behind an alias, the timeline of the request in the
+  log says so. That is no match and raises no alert.
+- The policies of a key read the name that is sent on embeddings and speech, as before. One case
+  changes: an access group can have an alias that is spelled like the provider's own name of
+  the model, `first` for `one/first`. A policy that denies `one/first` refuses such a call
+  there too, as it does on `/v1/responses`, and as version 1.68 did.
+- A video job is asked for as `provider/model`, and its rules read that name alone, as before:
+  a rule with the bare name of the model does not hold there.
+
+Proof: `TestARuleOfTheOrganizationReadsTheRoutedModelToo`,
+`TestARuleOfTheOrganizationReadsTheNameThatAnOwnProviderGets`,
+`TestARuleReadsTheModelByEachOfItsNames`,
+`TestAnAliasSpelledLikeTheProvidersOwnNameOfTheModel`.
+
+**Who notices:** organizations with a check or a rule that denies a model by its name, while
+an application asks for that model on one of these APIs as `provider/model` or by an alias.
+**What to do:** nothing. Take the model out of the rule if such calls may go on.
 
 ### A changed gateway key takes effect on every gateway
 

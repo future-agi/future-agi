@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -154,6 +156,7 @@ type streamAccumulator struct {
 	unsent   bool             // usage has not gone out yet
 	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
 	last     *geminiCandidate // the end of the answer; it waits for the usage
+	said     string           // the latest reason that the provider gave
 	ended    bool             // last has gone out
 	held     string           // the text beside the latest finish_reason
 	sentAt   time.Time        // of the latest event, or the start
@@ -189,8 +192,12 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 			}
 			reason := mapFinishReasonToGemini(*sc.FinishReason)
 			// Another reason after the end went out makes another end: the last one counts.
-			a.ended = a.ended && reason == a.last.FinishReason
-			a.last.FinishReason = reason
+			// The same one again does not take back what a call that was left out has said.
+			if reason != a.said {
+				a.said = reason
+				a.ended = a.ended && reason == a.last.FinishReason
+				a.last.FinishReason = reason
+			}
 		}
 	}
 	a.held = held
@@ -247,10 +254,9 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 // cannot be read is left out, and the end of the answer says why.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
-	for i := 0; i < len(a.toolArgs); i++ {
-		if acc, ok := a.toolArgs[i]; ok {
-			parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
-		}
+	for _, i := range slices.Sorted(maps.Keys(a.toolArgs)) {
+		acc := a.toolArgs[i]
+		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
 	}
 	a.toolArgs = make(map[int]*toolCallAccum)
 	return parts
