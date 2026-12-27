@@ -182631,8 +182631,8 @@ export const TracerFeedIssuesTrendsListResponse = zod.object({
     score_trends: zod.array(
       zod.object({
         label: zod.string().min(1),
-        current: zod.number().nullable(),
-        prev: zod.number().nullable(),
+        current: zod.number(),
+        prev: zod.number(),
         sparkline: zod.array(zod.number()),
       }),
     ),
@@ -197917,8 +197917,8 @@ export const TracerSharedReadResponse = zod.object({
         score_trends: zod.array(
           zod.object({
             label: zod.string().min(1),
-            current: zod.number().nullable(),
-            prev: zod.number().nullable(),
+            current: zod.number(),
+            prev: zod.number(),
             sparkline: zod.array(zod.number()),
           }),
         ),
