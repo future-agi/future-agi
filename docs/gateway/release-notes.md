@@ -1015,6 +1015,28 @@ before the day. A program that catches `NotFoundError` to change the model has t
 catch the status 410, or the code `model_expired`, as well: the libraries of OpenAI
 and Anthropic have no class of their own for 410.
 
+### Connected accounts take the calls that they took in 1.68
+
+- A chat request to a connected ChatGPT account (Codex) with a temperature, a file, a sound
+  part or an unknown `response_format` got a 400. What the account cannot take is left out
+  again and the call is sent. An output limit (`max_tokens`) is left out as well, because the
+  account's service does not take one.
+- A connected account with a token or cost cap answered `429 account_pool_exhausted` to a few
+  parallel calls without `max_tokens`: each one held the most that the model can write. It
+  holds at most the gateway's default for calls without a limit now
+  (`managed.reserve_default_output_tokens`, 4096). What a call really used is counted when it
+  ends.
+- Counting tokens on a connected account, and a Messages request that was refused before it was
+  sent, kept such a hold until it ran out. They give it back at once.
+
+Proof: `TestCodexUpstream_OutboundBodyMapsChatFields`,
+`TestAccountPoolQuota_ParallelCallsWithoutMaxTokensAreAdmitted`,
+`TestAccountPoolQuota_ReservationEstimateWithoutMaxTokensIsBoundedByDefaultHold`,
+`TestAnthropicRoutesReleaseAccountPoolReservation`.
+
+**Who notices:** companies with connected accounts. **What to do:** nothing. A cap can be passed
+by the calls that run at the same moment, when they write more than the default.
+
 ### The models of a live or realtime API are not chat models
 
 - `GET /v1/models` gives the models of a live or realtime API, such as
