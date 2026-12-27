@@ -3524,13 +3524,13 @@ class DashboardQueryBuilder:
                 "dashboard metrics."
             )
         breakdown_expr = None
-        if breakdown_infos:
-            first_breakdown = breakdown_infos[0]
-            breakdown_expr = (
-                "__ANNOTATION_BREAKDOWN__"
-                if first_breakdown["type"] == "annotation"
-                else first_breakdown["expr"]
+        if len(breakdown_infos) == 1:
+            breakdown_expr = breakdown_infos[0]["expr"]
+        elif breakdown_infos:
+            parts = ", ' / ', ".join(
+                f"toString({breakdown['expr']})" for breakdown in breakdown_infos
             )
+            breakdown_expr = f"concat({parts})"
         if breakdown_expr:
             select_parts.append(f"{breakdown_expr} AS breakdown_value")
             group_parts.append("breakdown_value")
@@ -3725,8 +3725,6 @@ class DashboardQueryBuilder:
                     slots.append(("other", bd_name))
             else:
                 slots.append(("other", bd_name))
-        if metric_type == "custom_attribute" and slots:
-            return slots[:1]
         return slots
 
     def gate_breakdown_results(
