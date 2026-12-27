@@ -181,7 +181,14 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   // Topics of the project. Opened from its topic it is known to be read, and
   // is asked for beside the words.
   const fromTopic = Boolean(known || topic?.id);
+  // Who does not want it in Observe switches it off, and none is asked for.
+  // That is never applied to an opening from a topic or the map.
+  const { reading: choosesReading, setReading: chooseReading } =
+    useScreenChoices();
+  const isInsights = fromTopic || width === "narrow" || !isSession;
+  const wantsReading = isInsights || choosesReading;
   const alone = useSessionReading({
+    wanted: wantsReading,
     projectId,
     id: open && isSession ? sessionId : null,
     lens: topic?.lens,
@@ -724,6 +731,18 @@ const SessionScreen = React.forwardRef(function SessionScreen(
         on: raw,
         onClick: () => setRaw(!raw),
       },
+      // Only where there is one, or it was switched off.
+      !isInsights &&
+        (session.reading || !wantsReading) && {
+          id: "reading",
+          text: "AI reading",
+          on: wantsReading,
+          onClick: () => {
+            const change = () => chooseReading(!wantsReading);
+            if (body.current) body.current.keep(change);
+            else change();
+          },
+        },
       fullWidth && {
         id: "width",
         text: "Full width",
@@ -878,7 +897,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
             words={status === words.status ? words : { ...words, status }}
             session={session}
             fromTopic={fromTopic}
-            awaitsReading={awaitsReading}
+            awaitsReading={awaitsReading && wantsReading}
             drawn={drawn}
             labels={outcomeLabels}
             can={canJudge}

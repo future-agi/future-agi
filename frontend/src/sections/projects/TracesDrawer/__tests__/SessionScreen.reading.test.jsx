@@ -148,7 +148,12 @@ beforeEach(() => {
   resetApp();
   gate.answer = OPEN;
   window.innerWidth = 1440;
-  useScreenChoices.setState({ width: null, figure: null, annotating: false });
+  useScreenChoices.setState({
+    width: null,
+    figure: null,
+    annotating: false,
+    reading: true,
+  });
   useTraceDrawerStore.setState({ viewType: "markdown" });
 });
 afterEach(() => {
@@ -338,6 +343,50 @@ describe("A session opened from its topic", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByTestId("session-missing")).toBeNull();
+  });
+});
+
+describe("The AI's reading, switched off", () => {
+  const more = () =>
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+
+  it("is not asked for and not shown in Observe, until it is switched on", async () => {
+    const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    const view = render(drawer());
+    expect(await claim()).toBeVisible();
+    more();
+    const item = await screen.findByRole("menuitemcheckbox", {
+      name: "AI reading",
+    });
+    expect(item).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(item);
+    await waitFor(() =>
+      expect(document.querySelector(".claimed, .here")).toBeNull(),
+    );
+    view.unmount();
+
+    // The next time as well: not even a place is held.
+    server.asked.length = 0;
+    render(drawer({ rowData: { session_id: A }, awaitsReading: true }));
+    await showsTurns([1, 2, 3]);
+    await soon(120);
+    expect(readings(server)).toEqual([]);
+    expect(screen.queryByTestId("reading-held")).toBeNull();
+    more();
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "AI reading" }),
+    );
+    expect(await claim()).toBeVisible();
+  });
+
+  it("is there all the same for a session opened from its topic", async () => {
+    useScreenChoices.setState({ reading: false });
+    serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    render(drawer({ topic: TOPIC, known: known(A, 3, 2) }));
+    expect(await claim()).toBeVisible();
+    more();
+    await screen.findByRole("menuitem", { name: "Copy session ID" });
+    expect(screen.queryByText("AI reading")).toBeNull();
   });
 });
 

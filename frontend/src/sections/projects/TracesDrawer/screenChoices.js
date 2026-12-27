@@ -10,6 +10,8 @@ import { create } from "src/utils/zustand";
  *   "tokens"; null: the first there is.
  * - `annotating`: the label form stays open from session to session. It is
  *   remembered for Observe's Sessions only.
+ * - `reading`: whether Observe shows the AI's reading of a session. Insights
+ *   always does.
  */
 export const useScreenChoices = create(
   persist(
@@ -17,6 +19,8 @@ export const useScreenChoices = create(
       width: null,
       figure: null,
       annotating: false,
+      reading: true,
+      setReading: (reading) => set({ reading }),
       setWidth: (width) => set({ width }),
       setFigure: (figure) => set({ figure }),
       setAnnotating: (annotating) => set({ annotating }),
@@ -25,10 +29,11 @@ export const useScreenChoices = create(
       name: "session-screen",
       version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: ({ width, figure, annotating }) => ({
+      partialize: ({ width, figure, annotating, reading }) => ({
         width,
         figure,
         annotating,
+        reading,
       }),
     },
   ),
