@@ -57,7 +57,7 @@ export function sessionsParams(pid, opts = {}) {
       params[key] = opts[key];
     });
   // Switches are sent only when they are on.
-  ["ended_badly", "words"]
+  ["ended_badly", "words", "outcomes"]
     .filter((key) => opts[key])
     .forEach((key) => {
       params[key] = true;
@@ -137,6 +137,60 @@ export function useTopicSessions(pid, topicId, opts = {}) {
 export const transcriptQuery = (pid, unitId, lens) => ({
   queryKey: topicsKeys.transcript(pid, unitId, lens || "want"),
   queryFn: ({ signal }) => fetchTranscript(pid, unitId, lens, signal),
+  staleTime: 60_000,
+  retry: retryUnlessRefused,
+  meta: { errorHandled: true },
+});
+
+// Outside of Insights nobody asked for a reading: an edition or a plan without
+// it is not told to upgrade, the screen just has none.
+export const QUIET = { upgradeRefusalHandled: true };
+
+/** GET /tracer/topics/transcript/ without the words: what a conversation's
+ * reading found, what people say of it, and the traces of the turns those
+ * name; with `everyTrace` those of all its turns. */
+export async function fetchReading(
+  pid,
+  unitId,
+  lens,
+  { signal, everyTrace = false } = {},
+) {
+  const response = await axios.get(apiPath("/tracer/topics/transcript/"), {
+    params: {
+      project_id: pid,
+      unit_id: unitId,
+      lens: lens || "want",
+      words: false,
+      ...(everyTrace ? { all_traces: true } : {}),
+    },
+    signal,
+    ...QUIET,
+  });
+  return result(response);
+}
+
+/** A conversation's reading, as React Query takes it. Its key begins like the
+ * transcript's, so what refreshes that refreshes this. */
+export const readingQuery = (pid, unitId, lens) => ({
+  queryKey: [...topicsKeys.transcript(pid, unitId, lens || "want"), "reading"],
+  queryFn: ({ signal }) => fetchReading(pid, unitId, lens, { signal }),
+  staleTime: 60_000,
+  retry: retryUnlessRefused,
+  refetchOnWindowFocus: false,
+  meta: { errorHandled: true },
+});
+
+/** Every trace of a conversation in the order its reading counts them:
+ * `[{turn, trace_id}]`. Read when somebody asks for it. */
+export const tracesQuery = (pid, unitId) => ({
+  queryKey: [...topicsKeys.transcript(pid, unitId, "want"), "traces"],
+  queryFn: async ({ signal }) => {
+    const all = await fetchReading(pid, unitId, "want", {
+      signal,
+      everyTrace: true,
+    });
+    return all?.exchanges ?? [];
+  },
   staleTime: 60_000,
   retry: retryUnlessRefused,
   meta: { errorHandled: true },
