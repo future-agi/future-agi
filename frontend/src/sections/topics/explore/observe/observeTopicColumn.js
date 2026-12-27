@@ -114,6 +114,24 @@ export function loadTopicsForUnits(projectId, unitIds) {
   return Promise.all(sent).then(() => undefined);
 }
 
+/**
+ * Reads the topics of these units again, as after a move or its Undo, where
+ * somebody asked for them before. What was known stays until the answer is
+ * here.
+ */
+export function rereadTopics(projectId, unitIds) {
+  const { entries, unavailable } = useTopicLookupStore.getState();
+  if (!projectId || unavailable[projectId]) return Promise.resolve();
+  const known = [...new Set((unitIds || []).map(String))].filter(
+    (id) => entries[keyOf(projectId, id)] !== undefined,
+  );
+  const sent = [];
+  for (let i = 0; i < known.length; i += LOOKUP_BATCH) {
+    sent.push(lookupBatch(projectId, known.slice(i, i + LOOKUP_BATCH)));
+  }
+  return Promise.all(sent).then(() => undefined);
+}
+
 function flush() {
   flushScheduled = false;
   const asked = queued;

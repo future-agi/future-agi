@@ -12,6 +12,7 @@ import {
   loadTopicsForUnits,
   pickTopicEntry,
   requestTopic,
+  rereadTopics,
   resetTopicLookups,
   splitTopicVisibility,
   topicColumnEntry,
@@ -145,6 +146,28 @@ describe("the lookup", () => {
     await loadTopicsForUnits("p1", ["s1"]);
     expect(http.post).toHaveBeenCalledTimes(2);
     expect(useTopicLookupStore.getState().entries["p1:s1"]).toEqual([REFUND]);
+  });
+
+  it("is read again after a move for the rows it was asked for, which stay as they were until then", async () => {
+    http.post.mockImplementation(() => answer({ s1: [REFUND, FRUSTRATED] }));
+    await loadTopicsForUnits("p1", ["s1"]);
+    let done;
+    http.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          done = () => resolve(answer({ s1: [OTHER, FRUSTRATED] }));
+        }),
+    );
+    const read = rereadTopics("p1", ["s1", "s1", "never asked for"]);
+    expect(http.post).toHaveBeenCalledTimes(2);
+    expect(http.post.mock.calls[1][1].unit_ids).toEqual(["s1"]);
+    const entries = () => useTopicLookupStore.getState().entries["p1:s1"];
+    expect(entries()).toEqual([REFUND, FRUSTRATED]);
+    done();
+    await read;
+    expect(entries()).toEqual([OTHER, FRUSTRATED]);
+    await rereadTopics("p1", undefined);
+    expect(http.post).toHaveBeenCalledTimes(2);
   });
 
   it("sends the cells' asks of one render together", async () => {

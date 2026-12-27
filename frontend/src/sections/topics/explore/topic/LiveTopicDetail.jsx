@@ -1404,6 +1404,7 @@ function ScopedTopic({
       projectId,
       lens,
       editId,
+      unitIds: [unitId],
       onUndone: () => forget(unitId),
     });
   };
