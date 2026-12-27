@@ -5095,7 +5095,9 @@ and the limits of keys that make such calls; they are used up faster than before
   `x-agentcc-translation-drops` and the metadata of the request in **Logs** say so now:
   `custom_tools_unsupported`. Where the provider refused the request, for a custom tool at
   Anthropic and for a call of one in the history, the gateway refuses it with a 400
-  `unsupported_tool` that says why. MiniMax gets such a tool as it was sent, as before,
+  `unsupported_tool` that says why. A subscription account gets a call of one in the
+  history with its name and its input, and its result; before, it got the call without
+  both. MiniMax gets such a tool as it was sent, as before,
   from an entry in the configuration file and from one of an organization. Only a tool that
   would be sent counts: when `allowed_tools` names functions only, each of them answers as
   before.
@@ -5110,6 +5112,7 @@ and the limits of keys that make such calls; they are used up faster than before
 
 Proof: `TestACustomCallReachesTheClientAndTheLogWhole`, `TestTheChecksReadCustomTools`,
 `TestAnswerCheck_ACustomCallIsRead`, `TestCustomToolsAreSentLeftOutOrRefused`,
+`TestACustomCallInTheHistoryReachesAnAccount`,
 `TestAListOfAllowedToolsAdmitsACustomTool`, `TestACustomToolGoesOverTheResponsesAPI`,
 `TestACustomCallComesBackFromTheResponsesAPI`,
 `TestCustomToolsFollowTheRouteOfTheModel`,

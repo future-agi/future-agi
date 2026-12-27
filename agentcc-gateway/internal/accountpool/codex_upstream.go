@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -157,12 +156,10 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 			Message: "model is required for Codex requests",
 		}
 	}
-	if lacks := lackedTool(req); lacks != nil {
-		return CodexResponsesRequest{}, lacks
-	}
 
 	var sysParts []string
 	input := make([]map[string]any, 0, len(req.Messages))
+	custom := map[string]bool{} // the ids of the calls of custom tools, whose results have a type of their own
 
 	for _, msg := range models.NormalizeLegacyFunctionCalls(req.Messages) {
 		role := strings.ToLower(strings.TrimSpace(msg.Role))
@@ -198,6 +195,15 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				if callID == "" {
 					callID = models.NewToolCallID()
 				}
+				if custom[callID] = tc.IsCustom(); custom[callID] {
+					input = append(input, map[string]any{
+						"type":    "custom_tool_call",
+						"call_id": callID,
+						"name":    tc.Function.Name,
+						"input":   tc.Function.Arguments,
+					})
+					continue
+				}
 				input = append(input, map[string]any{
 					"type":      "function_call",
 					"call_id":   callID,
@@ -206,8 +212,12 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				})
 			}
 		case "tool":
+			kind := "function_call_output"
+			if custom[msg.ToolCallID] {
+				kind = "custom_tool_call_output"
+			}
 			input = append(input, map[string]any{
-				"type":    "function_call_output",
+				"type":    kind,
 				"call_id": msg.ToolCallID,
 				"output":  extractMessagePlainText(msg.Content),
 			})
@@ -423,27 +433,6 @@ func extractReasoningEffort(extra map[string]json.RawMessage) string {
 		}
 	}
 	return ""
-}
-
-// LackedTool is the refusal of a request with a call of a custom tool in its history, for
-// which an account has no form.
-func (p *CodexUpstreamProvider) LackedTool(req *models.ChatCompletionRequest) error {
-	if lacks := lackedTool(req); lacks != nil {
-		return lacks
-	}
-	return nil
-}
-
-func lackedTool(req *models.ChatCompletionRequest) *models.APIError {
-	for i, m := range req.Messages {
-		if slices.ContainsFunc(m.ToolCalls, models.ToolCall.IsCustom) {
-			lacks := models.ErrProviderLacksTool("unsupported_tool", "a call of a custom tool is not supported for Codex subscription accounts")
-			param := fmt.Sprintf("messages[%d].tool_calls", i)
-			lacks.Param = &param
-			return lacks
-		}
-	}
-	return nil
 }
 
 // ChatRouteDrops names what the translation leaves out, for the answer's

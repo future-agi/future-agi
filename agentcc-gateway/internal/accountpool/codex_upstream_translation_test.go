@@ -254,21 +254,14 @@ func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing
 	defer allowInsecureLoopbackForTest.Store(false)
 
 	cases := []struct {
-		name      string
-		req       string
-		wantCode  string
-		wantParam string
+		name     string
+		req      string
+		wantCode string
 	}{
 		{
 			name:     "missing model",
 			req:      `{"model":"  ","messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "missing_model",
-		},
-		{
-			name:      "a call of a custom tool",
-			req:       `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"print(1)"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`,
-			wantCode:  "unsupported_tool",
-			wantParam: "messages[1].tool_calls",
 		},
 		{
 			name:     "json_schema without a schema",
@@ -297,9 +290,6 @@ func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing
 			}
 			if apiErr.Status != http.StatusBadRequest || apiErr.Code != tc.wantCode {
 				t.Fatalf("APIError = (%d, %q), want (400, %q)", apiErr.Status, apiErr.Code, tc.wantCode)
-			}
-			if tc.wantParam != "" && (apiErr.Param == nil || *apiErr.Param != tc.wantParam) {
-				t.Errorf("APIError.Param = %v, want %q", apiErr.Param, tc.wantParam)
 			}
 			if calls.Load() != 0 {
 				t.Fatalf("upstream calls = %d, want 0 for a refused request", calls.Load())
@@ -403,16 +393,57 @@ func TestACustomToolOfAnAccountIsLeftOutAndNamed(t *testing.T) {
 	}
 }
 
-// A call of one in the history has no form there. Another model or account can have one, so
-// this refusal ends no chain.
-func TestACustomCallAtAnAccountIsARefusalOfThatAccount(t *testing.T) {
-	req := &models.ChatCompletionRequest{}
-	if err := json.Unmarshal([]byte(`{"model":"gpt-5.3-codex","messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"custom","custom":{"name":"run_code","input":"1"}}]},{"role":"tool","tool_call_id":"c1","content":"1"}]}`), req); err != nil {
-		t.Fatal(err)
+// A call of one in the history goes out with its name and its text, and its result as the
+// result of such a call: beside function calls, whole and as a stream.
+func TestACustomCallInTheHistoryReachesAnAccount(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	const history = `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","tool_calls":[
+			{"id":"c1","type":"custom","custom":{"name":"run_code","input":"print(\"a\")\n"}},
+			{"id":"c2","type":"function","function":{"name":"lookup","arguments":"{\"q\":1}"}},
+			{"id":"c3","type":"custom","custom":{"name":"run_code","input":""}}]},
+		{"role":"tool","tool_call_id":"c3","content":""},
+		{"role":"tool","tool_call_id":"c2","content":"found"},
+		{"role":"tool","tool_call_id":"c1","content":"a"},
+		{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c1","content":"again"}]}`
+	want := []any{
+		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "hi"}}},
+		map[string]any{"type": "custom_tool_call", "call_id": "c1", "name": "run_code", "input": "print(\"a\")\n"},
+		map[string]any{"type": "function_call", "call_id": "c2", "name": "lookup", "arguments": `{"q":1}`},
+		map[string]any{"type": "custom_tool_call", "call_id": "c3", "name": "run_code", "input": ""},
+		map[string]any{"type": "custom_tool_call_output", "call_id": "c3", "output": ""},
+		map[string]any{"type": "function_call_output", "call_id": "c2", "output": "found"},
+		map[string]any{"type": "custom_tool_call_output", "call_id": "c1", "output": "a"},
+		map[string]any{"type": "function_call", "call_id": "c1", "name": "lookup", "arguments": "{}"}, // the id again, for a function
+		map[string]any{"type": "function_call_output", "call_id": "c1", "output": "again"},
 	}
-	_, err := TranslateChatToCodexResponses(req)
-	var refusal *models.APIError
-	if !errors.As(err, &refusal) || !refusal.LacksTool() || refusal.Param == nil || *refusal.Param != "messages[0].tool_calls" {
-		t.Errorf("%v; want the refusal of a provider without custom tools", err)
+	for _, stream := range []bool{false, true} {
+		var calls atomic.Int32
+		var body []byte
+		srv := codexCaptureServer(t, &calls, &body)
+		provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+		var err error
+		if stream {
+			chunks, errs := provider.StreamChatCompletion(context.Background(), codexChatRequest(t, history))
+			for range chunks {
+			}
+			err = <-errs
+		} else {
+			_, err = provider.ChatCompletion(context.Background(), codexChatRequest(t, history))
+		}
+		srv.Close()
+		if err != nil || calls.Load() != 1 {
+			t.Fatalf("stream %v: %d calls, %v", stream, calls.Load(), err)
+		}
+		var sent map[string]any
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(sent["input"], want) {
+			t.Errorf("stream %v: sent %s", stream, body)
+		}
 	}
 }
