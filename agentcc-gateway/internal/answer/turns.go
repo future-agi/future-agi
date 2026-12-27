@@ -5,12 +5,83 @@ import (
 	"context"
 	"encoding/json"
 	"sync/atomic"
+	"time"
 )
 
 // SmallText is the size up to which the work on an answer never waits for its turn.
 const SmallText = 64 << 10
 
 type turnsKey struct{}
+type providerDoneKey struct{}
+
+type providerDoneStamp struct {
+	at atomic.Pointer[time.Time]
+}
+
+// NewProviderDoneClock attaches a fresh per-attempt slot to ctx that records
+// when the provider finished sending its response bytes (before decode-turn
+// waiting and JSON decoding). Always allocates a new slot so retries never
+// inherit a prior attempt's timestamp.
+func NewProviderDoneClock(ctx context.Context) (context.Context, func() (time.Time, bool)) {
+	stamp := &providerDoneStamp{}
+	return context.WithValue(ctx, providerDoneKey{}, stamp), func() (time.Time, bool) {
+		if ts := stamp.at.Load(); ts != nil {
+			return *ts, true
+		}
+		return time.Time{}, false
+	}
+}
+
+// WithProviderDoneClock returns ctx's existing per-attempt provider completion
+// slot if one is already attached, or creates a fresh one otherwise.
+func WithProviderDoneClock(ctx context.Context) (context.Context, func() (time.Time, bool)) {
+	stamp, ok := ctx.Value(providerDoneKey{}).(*providerDoneStamp)
+	if !ok || stamp == nil {
+		return NewProviderDoneClock(ctx)
+	}
+	return ctx, func() (time.Time, bool) {
+		if ts := stamp.at.Load(); ts != nil {
+			return *ts, true
+		}
+		return time.Time{}, false
+	}
+}
+
+// MarkProviderDone records the timestamp (preserving Go's monotonic clock)
+// when the provider's response body has been fully read, before waiting for or
+// executing a decode turn.
+func MarkProviderDone(ctx context.Context) {
+	if stamp, ok := ctx.Value(providerDoneKey{}).(*providerDoneStamp); ok && stamp != nil {
+		now := time.Now()
+		stamp.at.CompareAndSwap(nil, &now)
+	}
+}
+
+// ProviderDone reports whether the provider finished sending its answer and
+// returns the recorded completion timestamp.
+func ProviderDone(ctx context.Context) (time.Time, bool) {
+	stamp, ok := ctx.Value(providerDoneKey{}).(*providerDoneStamp)
+	if !ok || stamp == nil {
+		return time.Time{}, false
+	}
+	if ts := stamp.at.Load(); ts != nil {
+		return *ts, true
+	}
+	return time.Time{}, false
+}
+
+// ProviderFinishedInTime reports whether the provider finished delivering its
+// response before ctx's deadline expired.
+func ProviderFinishedInTime(ctx context.Context) bool {
+	doneAt, ok := ProviderDone(ctx)
+	if !ok {
+		return false
+	}
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
+		return !doneAt.After(deadline)
+	}
+	return true
+}
 
 // turns is how the work on the answers of one request waits for its turn.
 type turns struct {
