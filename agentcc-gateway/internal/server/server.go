@@ -1546,7 +1546,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// Stop starting batch items now. Let in-flight items write to Redis while
 	// the listeners and other workers stop, but not past the shutdown deadline.
 	if s.batchProcessor != nil {
-		s.batchProcessor.Stop()
+		s.batchProcessor.StopWithin(ctx)
 	}
 	if s.scheduler != nil {
 		s.scheduler.BeginStop()
@@ -1600,6 +1600,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 
 	err := s.shutdownListeners(ctx)
+	// The items of batches that still run may use what is closed below.
+	err = errors.Join(err, drainBatches())
 	// Close the MCP server's upstream clients, so each stdio child runs its
 	// shutdown ladder instead of being orphaned in its own process group
 	// Clients close in parallel within ctx.
@@ -1617,7 +1619,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
+	shutdownErr := errors.Join(err, drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}

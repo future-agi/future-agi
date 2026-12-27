@@ -77,7 +77,7 @@ func TestABatchThatLostItsOwnerSaysUntilWhenItIsKept(t *testing.T) {
 	other := newSharedReplica(t, store, "b", successHandler, nil)
 	b := submitShared(t, owner, 1)
 	gate.awaitArrival(t, "the item")
-	owner.Stop()
+	stopNow(t, owner)
 	store.await(t, "the owner's final write", isSave("a", true))
 	read := readShared(t, other, b.ID).Snapshot()
 	if read.ErrorCode != OwnerLost || read.ExpiresAt == nil || time.Until(*read.ExpiresAt) < 71*time.Hour {

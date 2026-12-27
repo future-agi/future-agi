@@ -7,6 +7,35 @@ no test is not listed here as a feature.
 
 ## Unreleased
 
+### A stopping gateway lets the running items of a batch end
+
+- When a gateway stopped, it cut the running items of its batches at once. Without an
+  idempotency key they kept no result, and on credits they could cost more than they used.
+  Now they get `server.shutdown_timeout` (30 s by default) to end, as open requests do.
+  Their results are stored, and each costs what it used.
+- What still runs shortly before that time is over is cut. Such an item is an `error` that
+  begins with `interrupted`, and it costs nothing on credits.
+- The items that had not started are `cancelled` in the stored batch. Until now some could
+  stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
+  `completed` when each of its items had started and ended.
+- With Redis, a batch that was submitted under an idempotency key ends some minutes after
+  the stop. Its items that had not started are errors that begin with `not run`, as before:
+  no other gateway runs them.
+- While a gateway with Redis is stopping, a new batch answers 503, as with a state folder.
+- This needs Redis or a state folder. A gateway that keeps its batches in memory only cuts
+  them as before: nobody could read them any more.
+
+Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
+`TestWhatRunsWhenTheGatewayEndsIsCut`, `TestAStopLeavesNoItemUndecided`,
+`TestAnItemThatDoesNotComeBackIsInterrupted`, `TestALostBatchIsCut`,
+`TestWhatABatchOnCreditsPaysWhenItIsStopped`.
+
+**Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
+runs the gateway: with a batch running, a stop takes as long as the running items, at most
+`server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
+the entry on stopped requests names below. Submit the items that are `cancelled`,
+`interrupted` or `not run` again, under a new idempotency key.
+
 ### A company's settings arrive when one of its apps has left the list
 
 - An app can leave the connector list with an update, or change so much that its stored key

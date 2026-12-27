@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptrace"
@@ -336,6 +337,7 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	}
 	// Read before finish, which releases the attempt's context.
 	unanswered := resp == nil && sent.unanswered(attemptCtx, err)
+	cutOnCredits := unanswered && credentialType(rc) == models.CredentialManaged && errors.Is(models.EndCause(attemptCtx), models.ErrBatchCut)
 	if unanswered {
 		markCallEnd(rc, callEndAfter(err, attemptCtx))
 	}
@@ -344,9 +346,13 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	} else {
 		finish(resp, resp.Usage, err)
 	}
-	if unanswered {
+	switch {
+	case cutOnCredits:
+		rc.UpdateAttempt(attemptID, func(a *models.Attempt) { a.Unanswered = true })
+		h.notCharged(rc)
+	case unanswered:
 		markDispatchedWithoutUsage(rc, attemptID)
-	} else if resp == nil {
+	case resp == nil:
 		h.notCharged(rc)
 	}
 	return resp, err

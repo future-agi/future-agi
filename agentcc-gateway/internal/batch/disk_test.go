@@ -35,13 +35,7 @@ func startOnDisk(t *testing.T, path string, maxBytes int64, run BatchHandler) *P
 		t.Fatal(err)
 	}
 	p := NewProcessor(run, WithDiskStore(store), WithRetention(diskRetention))
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sharedWait)
-		defer cancel()
-		if err := p.Drain(ctx); err != nil {
-			t.Error(err)
-		}
-	})
+	t.Cleanup(func() { stopNow(t, p) })
 	return p
 }
 
@@ -172,11 +166,7 @@ func TestANormalStopStoresTheItemsThatWereRunning(t *testing.T) {
 	gate.awaitArrival(t, "the first item")
 	gate.letOneThrough(t)
 	gate.awaitArrival(t, "the second item")
-	ctx, cancel := context.WithTimeout(context.Background(), sharedWait)
-	defer cancel()
-	if err := before.Drain(ctx); err != nil {
-		t.Fatal(err)
-	}
+	stopNow(t, before)
 	if _, err := before.SubmitFor(makeRequests(1), 1, "", sharedCaller); !errors.Is(err, ErrStateUnavailable) {
 		t.Errorf("a submit while the gateway stops: %v, want ErrStateUnavailable", err)
 	}

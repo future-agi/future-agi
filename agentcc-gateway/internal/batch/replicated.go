@@ -157,26 +157,29 @@ func newSharedProcessor(handler BatchHandler, store ReplicatedStore, leaseTTL, h
 		reapEvery:  reapEvery,
 		maxAge:     defaultBatchMaxAge,
 	}
+	p.ends, p.end = context.WithCancelCause(context.Background())
 	p.unheldGrace = 3 * leaseTTL
 	go p.cleanupLoop()
 	go p.reapLoop()
 	return p
 }
 
-// Drain stops shared execution and waits for in-flight items to store their
-// results and for their leases to be handed back, up to the context deadline.
-// With a DiskStore it waits for the running batches to be stored as ended. It
-// does not affect a processor that has only memory.
+// Drain stops p (StopWithin) and waits, up to the context deadline, until the
+// batches that a store keeps have stored their end, or have given back the lease
+// under which another replica goes on with them. Batches in memory only end with
+// the gateway: it does not wait for them.
 func (p *Processor) Drain(ctx context.Context) error {
-	if p.drained == nil {
-		return nil
-	}
-	p.Stop()
+	p.StopWithin(ctx)
 	select {
 	case <-p.drained:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-p.drained:
+			return nil
+		default:
+			return ctx.Err()
+		}
 	}
 }
 
@@ -783,7 +786,8 @@ func (p *Processor) mayClaim(ctx context.Context, id string) bool {
 // gives it back when it has ended here or its lease is lost.
 func (p *Processor) runShared(l Lease) {
 	bg := context.Background()
-	runCtx, cancel := context.WithCancel(bg)
+	runCtx, cut := context.WithCancelCause(models.WithServerStop(bg, p.ends))
+	cancel := func() { cut(nil) }
 	defer cancel()
 	p.local.Store(l.ID, context.CancelFunc(cancel))
 	defer p.local.Delete(l.ID)
@@ -845,7 +849,7 @@ func (p *Processor) runShared(l Lease) {
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		shutdown := p.stopCh
+		shutdown, ends := p.stopCh, p.ends.Done()
 		for {
 			select {
 			case <-stopHB:
@@ -853,10 +857,14 @@ func (p *Processor) runShared(l Lease) {
 			case <-shutdown:
 				halt()         // shutdown: start nothing new, let what is in flight finish
 				shutdown = nil // a closed channel is always ready; act once
+			case <-ends: // that has to end too now
+				halt()
+				cut(models.ErrBatchCut)
+				ends = nil
 			case <-ticker.C:
 				if err := p.replicated.Renew(bg, l, p.leaseTTL, p.maxAge); errors.Is(err, ErrLeaseLost) {
 					lost.Store(true)
-					cancel()
+					cut(models.ErrBatchCut)
 					return
 				}
 				if cur, err := p.replicated.Meta(bg, l.ID); err == nil && cur.CancelRequested {
@@ -1131,7 +1139,7 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 		result.Status = "error"
 		// Kept with the batch and served until it expires: no
 		// credential the upstream quoted back.
-		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, cancelledRunningMessage))
+		result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown))
 	} else {
 		result.Status = "success"
 		result.Response = resp
@@ -1159,13 +1167,16 @@ func (p *Processor) tryItem(ctx context.Context, cancel context.CancelFunc, l Le
 
 // itemErrorMessage is the message of an item whose call failed with err. A
 // call that the end of its batch cut off fails as if the provider could not be
-// reached, so it gets the batch's reason, stopped, instead. A provider's own
-// answer and a failure with a known charge (a refusal before the call) are kept.
-func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool, stopped string) string {
+// reached, so it gets the batch's reason instead. A provider's own answer and a
+// failure with a known charge (a refusal before the call) are kept.
+func itemErrorMessage(batchCtx context.Context, err error, chargeKnown bool) string {
 	var apiErr *models.APIError
 	answered := errors.As(err, &apiErr) && apiErr.ProviderStatus > 0
 	if errors.Is(batchCtx.Err(), context.Canceled) && !answered && !chargeKnown {
-		return stopped
+		if errors.Is(context.Cause(batchCtx), models.ErrBatchCut) {
+			return interruptedMessage
+		}
+		return cancelledRunningMessage
 	}
 	return err.Error()
 }
@@ -1271,7 +1282,8 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 
 	// Each item runs as the submitter, and processBatch checks it before each
 	// item starts.
-	runCtx, cancel := context.WithCancel(context.Background())
+	runCtx, cut := context.WithCancelCause(context.Background())
+	cancel := func() { cut(nil) }
 	ctx := as.itemContext(runCtx)
 
 	orgID := owner
@@ -1290,6 +1302,7 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		Owner:       owner,
 		requestHash: hash,
 		cancel:      cancel,
+		cut:         cut,
 		keyPrint:    as.caller.keyPrint,
 		room:        p.roomForResults(as.caller),
 	}
