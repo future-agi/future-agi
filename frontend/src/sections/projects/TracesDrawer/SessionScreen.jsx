@@ -699,9 +699,12 @@ const SessionScreen = React.forwardRef(function SessionScreen(
   };
 
   // ---- Where each of them leads ----
+  // The ID its list shows, which is the one the customer's app sent.
+  const name = facts?.name ?? (isFirst ? ofRow?.name : undefined);
   const details = detailsOf(facts, {
     unit,
     id: sessionId ?? "",
+    name,
     userLink: facts?.userId
       ? userPageLink(facts.userId, { time: facts.startedAt })
       : undefined,
@@ -782,7 +785,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       {
         id: "id",
         text: `Copy ${unit} ID`,
-        onClick: () => copy(sessionId, `${cap(unit)} ID copied`),
+        onClick: () => copy(name || sessionId, `${cap(unit)} ID copied`),
       },
       unit === "session" && {
         id: "share",

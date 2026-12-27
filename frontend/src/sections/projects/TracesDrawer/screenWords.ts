@@ -120,11 +120,15 @@ export function detailsOf(
   {
     unit,
     id,
+    name,
     more = [],
     userLink,
   }: {
     unit: ConversationUnit;
+    /** The one the product knows it by. */
     id: string;
+    /** The one the customer's app gave it, where it is known. */
+    name?: string;
     more?: Detail[];
     userLink?: string;
   },
@@ -163,7 +167,8 @@ export function detailsOf(
       toName: "Open this user in Users",
     },
     ...more,
-    { label: ID_NAME[unit], value: id },
+    { label: ID_NAME[unit], value: name || id },
+    name && name !== id && { label: "Internal ID", value: id },
   ];
   return rows.filter((row): row is Detail => Boolean(row));
 }

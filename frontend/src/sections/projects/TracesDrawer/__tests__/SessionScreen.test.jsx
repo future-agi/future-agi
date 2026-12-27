@@ -106,6 +106,51 @@ describe("The bar", () => {
     expect(copied).toHaveBeenCalledWith(A);
   });
 
+  it("gives the ID the customer's app sent, as the list does, and the internal one beside it", async () => {
+    serve({
+      sessions: {
+        [A]: traceRows(2),
+        [B]: { rows: traceRows(2), session_name: "wc-0002" },
+      },
+    });
+    show({
+      navigationContext: LIST,
+      // What the row of the list knows stands there at once.
+      facts: {
+        startedAt: null,
+        durationMs: null,
+        traces: null,
+        cost: null,
+        tokens: null,
+        userId: null,
+        name: "wc-0001",
+      },
+    });
+    await showsTurns([1, 2]);
+    const says = async (name, id) => {
+      const line = await screen.findByRole("button", {
+        name: /^Details of this session/,
+      });
+      fireEvent.click(line);
+      const about = { name: "Details of this session" };
+      const box = screen.getByRole("dialog", about);
+      expect(box).toHaveTextContent(`Session ID${name}Internal ID${id}`);
+      fireEvent.keyDown(box, { key: "Escape" });
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", about)).toBeNull(),
+      );
+      fireEvent.click(inMenu("Copy session ID"));
+      expect(copied).toHaveBeenLastCalledWith(name);
+    };
+    await says("wc-0001", A);
+    const next = await screen.findByRole("button", { name: "Next" });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+    await showsSession(B);
+    await showsTurns([1, 2]);
+    await says("wc-0002", B);
+  });
+
   it("says nothing of what was not recorded", async () => {
     serve({
       sessions: { [A]: { rows: traceRows(3), duration: 0, total_cost: 0 } },

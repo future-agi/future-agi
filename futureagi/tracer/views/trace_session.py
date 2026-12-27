@@ -1690,11 +1690,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             try:
                 trace_session = self.get_queryset().get(id=trace_session_id)
                 project_id = trace_session.project.id
+                session_name = trace_session.name
             except TraceSession.DoesNotExist:
                 session_fields = _resolve_ch_session_fields(request, trace_session_id)
                 if not session_fields:
                     return self._gm.bad_request("Session not found.")
                 project_id = session_fields["project_id"]
+                session_name = session_fields.get("display_name") or session_fields.get(
+                    "external_session_id"
+                )
 
             return self._retrieve_clickhouse(
                 request,
@@ -1702,6 +1706,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 project_id,
                 analytics,
                 query_data,
+                session_name=session_name,
             )
         except OperationalError as e:
             logger.exception(
@@ -1745,8 +1750,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         project_id,
         analytics,
         query_data,
+        session_name=None,
     ):
-        """Retrieve session detail from ClickHouse."""
+        """Retrieve session detail from ClickHouse. ``session_name`` is the
+        session's own ID, as the customer's app sent it and the list of
+        sessions shows it."""
         page_number = query_data["page_number"]
         page_size = query_data["page_size"]
         page_start = page_number * page_size
@@ -1834,6 +1842,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         session_metadata = {
             "session_id": str(trace_session_id),
+            "session_name": session_name or None,
             "duration": duration,
             "total_cost": agg.get("total_cost", 0),
             "total_traces": agg.get("total_traces", 0),

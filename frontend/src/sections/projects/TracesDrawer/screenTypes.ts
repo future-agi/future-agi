@@ -40,6 +40,8 @@ export interface SessionFacts {
   cost: number | null;
   tokens: number | null;
   userId: string | null;
+  /** The ID the customer's app gave the session, where it is known. */
+  name?: string;
   /** The cost is that of the requests that were captured, not of all. */
   observed?: boolean;
 }
