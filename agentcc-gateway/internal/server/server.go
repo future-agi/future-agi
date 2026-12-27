@@ -1311,7 +1311,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if cfg.Server.MaxWaitingBodies <= 0 {
 		bodies = nil
 	}
-	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine))(handler)
+	handler = waitToDecode(bodies, cfg.Server.MaxRequestBodySize, checksOfCaller(engine), preDecodeRefusal(engine, authKeyStore, tenantStore))(handler)
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	s.bodyBudget = middleware.NewBodyBudget(cfg.Server.MaxInFlightBodyBytes, cfg.Server.MaxOrgInFlightBodyBytes, cfg.Server.MaxBodyBytesOfOneOrg(), cfg.Server.MaxInFlight)
