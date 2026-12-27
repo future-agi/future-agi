@@ -2754,6 +2754,10 @@ describe("live topic breakdown", () => {
     expect(within(card).getByText("Re-asked")).toBeVisible();
     expect(within(card).getByText("+7")).toBeVisible();
     expect(within(card).getByText("±0")).toBeVisible();
+    // A bar is drawn in red, so the key says what red is.
+    expect(
+      within(card).getByText("Topic, 5 or more points above average"),
+    ).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
     expect(
       within(card).getByText("Said it was done but the tool failed"),
