@@ -40,19 +40,12 @@ type CounterResetReader interface {
 // Redis MGET round trip, falling back to the local limiter when Redis is
 // unavailable.
 func (r *RateLimiter) ReadCounters(ctx context.Context, queries []CounterQuery) ([]int64, error) {
-	counts, _, err := r.ReadCountersWithReset(ctx, queries, nil)
-	return counts, err
-}
-
-// ReadCountersWithReset reads the current sliding-window value and exact
-// Retry-After seconds for each query in one Redis MGET round trip, falling back
-// to the local limiter when Redis is unavailable.
-func (r *RateLimiter) ReadCountersWithReset(ctx context.Context, queries []CounterQuery, limits []int64) ([]int64, []int, error) {
 	if len(queries) == 0 {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if r.client == nil || !r.client.Available() {
-		return r.localReadCountersWithReset(ctx, queries, limits)
+		counts, _, err := r.localReadCountersWithReset(ctx, queries, nil)
+		return counts, err
 	}
 
 	nowMs := time.Now().UnixMilli()
@@ -81,9 +74,62 @@ func (r *RateLimiter) ReadCountersWithReset(ctx context.Context, queries []Count
 	})
 	if err != nil {
 		slog.Debug("redis rate limit counter read fallback to local", "queries", len(queries), "error", err)
-		return r.localReadCountersWithReset(ctx, queries, limits)
+		var limits []int64
+		if lims := sinkLimitsFromCtx(ctx); lims != nil {
+			limits = *lims
+		}
+		counts, resets, localErr := r.localReadCountersWithReset(ctx, queries, limits)
+		if sink, ok := ctx.Value(counterResetSinkKey{}).(*[]int); ok && sink != nil {
+			*sink = resets
+		}
+		return counts, localErr
 	}
 
+	var limits []int64
+	if lims := sinkLimitsFromCtx(ctx); lims != nil {
+		limits = *lims
+	}
+	out, resets := computeCounterResults(queries, limits, raw, nowMs, nowSec)
+	if sink, ok := ctx.Value(counterResetSinkKey{}).(*[]int); ok && sink != nil {
+		*sink = resets
+	}
+	return out, nil
+}
+
+type counterResetSinkKey struct{}
+type counterResetLimitsKey struct{}
+
+func sinkLimitsFromCtx(ctx context.Context) *[]int64 {
+	if lims, ok := ctx.Value(counterResetLimitsKey{}).(*[]int64); ok && lims != nil {
+		return lims
+	}
+	return nil
+}
+
+// ReadCountersWithReset reads the current sliding-window value and exact
+// Retry-After seconds for each query in one Redis MGET round trip, falling back
+// to the local limiter when Redis is unavailable.
+func (r *RateLimiter) ReadCountersWithReset(ctx context.Context, queries []CounterQuery, limits []int64) ([]int64, []int, error) {
+	if len(queries) == 0 {
+		return nil, nil, nil
+	}
+	if r.client == nil || !r.client.Available() {
+		return r.localReadCountersWithReset(ctx, queries, limits)
+	}
+	var resets []int
+	readCtx := context.WithValue(ctx, counterResetSinkKey{}, &resets)
+	readCtx = context.WithValue(readCtx, counterResetLimitsKey{}, &limits)
+	counts, err := r.ReadCounters(readCtx, queries)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resets == nil {
+		resets = make([]int, len(queries))
+	}
+	return counts, resets, nil
+}
+
+func computeCounterResults(queries []CounterQuery, limits []int64, raw []interface{}, nowMs, nowSec int64) ([]int64, []int) {
 	out := make([]int64, len(queries))
 	resets := make([]int, len(queries))
 	for i, q := range queries {
@@ -100,7 +146,7 @@ func (r *RateLimiter) ReadCountersWithReset(ctx context.Context, queries []Count
 			resets[i] = secondsUntilAdmittedForWindow(prev, curr, limits[i], nowSec, w)
 		}
 	}
-	return out, resets, nil
+	return out, resets
 }
 
 func secondsUntilAdmittedForWindow(prev, curr, limit, now, w int64) int {

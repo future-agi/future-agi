@@ -64,7 +64,19 @@ func TestPeekTopLevelModel(t *testing.T) {
 			name:      "non-string model",
 			body:      `{"model":123,"messages":[]}`,
 			wantOK:    false,
-			wantValid: true,
+			wantValid: false,
+		},
+		{
+			name:      "non-string model followed by string model",
+			body:      `{"model":0,"model":"gpt-4o-mini"}`,
+			wantOK:    false,
+			wantValid: false,
+		},
+		{
+			name:      "object model followed by string model",
+			body:      `{"model":{},"model":"gpt-4o-mini"}`,
+			wantOK:    false,
+			wantValid: false,
 		},
 		{
 			name:      "malformed json",

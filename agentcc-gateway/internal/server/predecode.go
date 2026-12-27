@@ -194,8 +194,11 @@ func peekTopLevelModel(raw []byte) (string, bool, bool) {
 			pos = valEnd
 		} else {
 			if isModelKey {
-				foundModel = ""
-				found = false
+				// Any non-string "model" value (e.g. 0, {}, [], true, null)
+				// fails standard Go struct decoding with 400 invalid_json even
+				// if a later duplicate "model" key is a string; bail out so
+				// the handler returns 400 rather than 403 model_not_permitted.
+				return "", false, false
 			}
 			nextPos, ok := skipJSONValue(raw, pos)
 			if !ok {
