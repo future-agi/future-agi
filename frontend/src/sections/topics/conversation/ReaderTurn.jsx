@@ -268,7 +268,8 @@ OwnStep.propTypes = { message: PropTypes.object.isRequired };
 
 // Where a turn is folded, more than two calls are one line. Where it is open,
 // a long list keeps its last two, in a turn without a break its first three
-// as well, and every one that failed for good or is quoted.
+// as well, and every one that failed for good or is quoted. In the turn that
+// broke that makes at most so many rows.
 const MOST = { broke: 4, else: 9 };
 const failedForGood = (message) => message.bad && !message.later;
 
@@ -291,18 +292,30 @@ function repeatedFailures(tools) {
 function toolRows(model, tools, { broke, proof, times }) {
   const N = tools.length;
   if (N <= (broke ? MOST.broke : MOST.else)) return tools.map((m) => [m]);
-  const stays = (k) =>
-    k >= N - 2 ||
-    (!broke && k < 3) ||
-    times.get(tools[k]) > 0 ||
-    tools[k] === proof ||
-    quoted(model, tools[k]);
-  const out = [];
-  for (let a = 0; a < N; a += 1) {
-    let b = a;
-    if (!stays(a)) while (b + 1 < N && !stays(b + 1)) b += 1;
-    out.push(tools.slice(a, b + 1));
-    a = b;
+  const must = (k) =>
+    k === N - 1 || tools[k] === proof || quoted(model, tools[k]);
+  const stays = tools.map(
+    (message, k) =>
+      must(k) || k === N - 2 || (!broke && k < 3) || times.get(message) > 0,
+  );
+  const runs = () => {
+    const out = [];
+    for (let a = 0; a < N; a += 1) {
+      let b = a;
+      if (!stays[a]) while (b + 1 < N && !stays[b + 1]) b += 1;
+      out.push(tools.slice(a, b + 1));
+      a = b;
+    }
+    return out;
+  };
+  let out = runs();
+  // Before the break the question stays on the screen: of many failures the
+  // earliest are folded with the others, whose row says how many failed.
+  for (let k = 0; broke && k < N && out.length > MOST.broke; k += 1) {
+    if (stays[k] && !must(k)) {
+      stays[k] = false;
+      out = runs();
+    }
   }
   return out;
 }

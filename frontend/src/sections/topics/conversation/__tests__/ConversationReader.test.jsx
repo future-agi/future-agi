@@ -282,16 +282,16 @@ describe("a conversation that broke", () => {
       within(tools)
         .getAllByRole("button")
         .map((one) => says(one).replace(/^Tool: /, ""));
+    // Four rows at most, so that the question stays above them: what failed
+    // first is folded with the others.
     expect(rows()).toEqual([
-      "6 more calls, 2 failed",
-      "orders.lookupid 6Failed: not found",
-      "10 more calls, 2 failed",
+      "17 more calls, 5 failed",
       "orders.lookupid 17Failed 5 times: HTTP 503",
       "orders.lookupid 18ok",
       "orders.lookupid 19ok",
     ]);
     // With all of them in the page each speaks for itself.
-    fireEvent.click(within(tools).getByRole("button", { name: /^6 more/ }));
+    fireEvent.click(within(tools).getByRole("button", { name: /^17 more/ }));
     expect(rows()).toHaveLength(20);
     expect(rows()[17]).toBe("orders.lookupid 17Failed: HTTP 503");
   });
