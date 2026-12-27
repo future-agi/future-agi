@@ -15,6 +15,7 @@ import {
   datasetColumns,
   datasetError,
   datasetName,
+  hollow,
   makerWords,
 } from "./loopModel";
 import { useUndo } from "./LoopParts";
@@ -70,9 +71,19 @@ function rowsWords(dataset) {
     : formatCount(dataset.rows);
 }
 
+/** Why the dataset there is holds no row, and what building again does. */
+function emptyWords({ name, expected_rows: missing, made_by: madeBy }, user) {
+  const why =
+    missing > 0
+      ? `none of its ${formatCount(missing)} rows could be copied`
+      : "its rows were removed";
+  return `${makerWords(madeBy, user)}The dataset built before, “${name}”, is empty: ${why}. Building again takes its place.`;
+}
+
 /**
  * What the drawer shows for the dataset choice: ConfirmStepDrawer's props.
  * `cases` is the topic's cases (useTopicCases), `made` the dataset there is.
+ * One that stayed empty is no dataset: the step builds it again.
  */
 export function useDatasetChoice({
   projectId,
@@ -97,6 +108,7 @@ export function useDatasetChoice({
   const count = picked ? picked.ids.length : null;
   const name = datasetName(topic.name, window.end, Boolean(filterText));
   const { unclear } = caseCounts(topic, lens);
+  const empty = hollow(made) === "empty";
 
   const undo = useUndo({
     where: "Datasets",
@@ -118,6 +130,8 @@ export function useDatasetChoice({
     setBusy(true);
     setError(null);
     try {
+      // A topic has one dataset: the empty one makes room.
+      if (empty) await deleteDataset(made.id);
       const built = await createTopicDataset({
         projectId,
         topicId: topic.id,
@@ -152,7 +166,7 @@ export function useDatasetChoice({
     }
   };
 
-  if (made)
+  if (made && !empty)
     return {
       rows: [
         { label: "Name", value: made.name },
@@ -197,7 +211,9 @@ export function useDatasetChoice({
         ? unclear
           ? `Nobody can tell how these ${units.many} ended, so there is no case to copy.`
           : `No ${units.many} of this topic in this window.`
-        : null,
+        : empty
+          ? emptyWords(made, user)
+          : null,
     children: (
       <Typography variant="s1" color="text.secondary">
         {unit === "sessions"
@@ -210,7 +226,7 @@ export function useDatasetChoice({
     ),
     error,
     busy,
-    confirmLabel: busy ? "Building…" : "Build dataset",
+    confirmLabel: busy ? "Building…" : empty ? "Build again" : "Build dataset",
     confirmTip: `It appears in Datasets as “${name}”, ready for experiments.`,
     confirmDisabled: !count,
     onConfirm: confirm,

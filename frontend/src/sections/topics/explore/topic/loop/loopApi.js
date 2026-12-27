@@ -29,12 +29,17 @@ export const loopKey = (projectId, topicId) => [
 const FILLING_MS = 2500;
 const DRAFTING_MS = 20_000;
 const EPOCH_MS = 60_000;
+// Rows that are not in by then are late, and looked for less often.
+const FILLED_BY = 2 * 60_000;
 
 /** How often what was made is read again while it still changes. */
 export function loopPoll(state) {
   if (state?.error) return false;
   const made = state?.data;
-  if (made?.dataset?.filling) return FILLING_MS;
+  if (made?.dataset?.filling)
+    return Date.now() - Date.parse(made.dataset.created_at) > FILLED_BY
+      ? DRAFTING_MS
+      : FILLING_MS;
   const tests = made?.tests ?? [];
   if (tests.some((one) => one.drafting > 0)) return DRAFTING_MS;
   return tests.some((one) => one.epoch?.state === "running") ? EPOCH_MS : false;

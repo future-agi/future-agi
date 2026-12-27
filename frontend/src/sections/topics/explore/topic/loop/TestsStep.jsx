@@ -12,6 +12,7 @@ import {
   environmentNews,
   environmentSituation,
   expectedCases,
+  hollow,
   sharedMost,
   takesCases,
   testTotals,
@@ -61,6 +62,8 @@ const SITUATION_NOTES = {
   waiting: "Waits for you",
   stopped: "Build stopped",
 };
+
+const DATASET_STATES = { filling: "Being filled", empty: "Empty" };
 
 /** What the environment choice costs, or how far it got, at its right. */
 function environmentNote({ tests, shared }, state) {
@@ -168,8 +171,10 @@ function TestsDrawer({
                 value: CHOICES.dataset,
                 title: "Dataset",
                 text: "The cases as rows, for experiments and prompts.",
-                made: Boolean(dataset),
-                state: dataset ? "Built" : "Free",
+                made: Boolean(dataset) && !hollow(dataset),
+                state: dataset
+                  ? DATASET_STATES[hollow(dataset)] ?? "Built"
+                  : "Free",
               },
               {
                 value: CHOICES.environment,

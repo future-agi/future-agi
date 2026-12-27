@@ -358,6 +358,23 @@ describe("the Build tests tile", () => {
     );
   });
 
+  it("is not done by a dataset without a row, and says how it stands", () => {
+    const none = { id: "d1", rows: 0, expected_rows: 412 };
+    expect(testsState({ dataset: { ...none, filling: true } })).toEqual({
+      done: false,
+      text: "Dataset being filled",
+    });
+    const empty = { ...none, filling: false };
+    expect(testsState({ dataset: empty })).toEqual({
+      done: false,
+      text: "Dataset is empty",
+    });
+    expect(testsState({ dataset: empty, tests: tests({ added: 3 }) })).toEqual({
+      done: true,
+      text: "Environment · dataset is empty",
+    });
+  });
+
   it("is not done by drafts, which wait for a person", () => {
     expect(testsState({ tests: tests({ to_review: 1 }) })).toEqual({
       done: false,

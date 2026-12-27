@@ -43,7 +43,17 @@ describe("what the loop made", () => {
   });
 
   it("is read again while rows or drafts come in, never after a failure", () => {
-    expect(loopPoll({ data: { dataset: { filling: true } } })).toBe(2500);
+    const filling = (minutes) =>
+      loopPoll({
+        data: {
+          dataset: {
+            filling: true,
+            created_at: new Date(Date.now() - minutes * 60_000).toISOString(),
+          },
+        },
+      });
+    // Rows come in within seconds; late ones are looked for less often.
+    expect([filling(0), filling(1), filling(3)]).toEqual([2500, 2500, 20000]);
     expect(loopPoll({ data: { tests: [{ drafting: 3 }] } })).toBe(20000);
     expect(
       loopPoll({ data: { tests: [{ epoch: { state: "running" } }] } }),

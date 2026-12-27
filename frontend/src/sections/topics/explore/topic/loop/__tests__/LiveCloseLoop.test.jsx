@@ -1183,6 +1183,24 @@ describe("Build tests", () => {
       expect(where()).toBe("/dashboard/develop/d1?tab=data");
     });
 
+    it("builds one that stayed empty again, in its place", async () => {
+      h.made = { dataset: { ...BUILT, rows: 0, expected_rows: 412 } };
+      const panel = await openTests();
+      expect(tile("Build tests")).toHaveAttribute("data-step-done", "false");
+      expect(tile("Build tests")).toHaveTextContent("Dataset is empty");
+      expect(choice(panel, "Dataset")).toBeChecked();
+      expect(panel).toHaveTextContent("DatasetEmpty");
+      expect(panel).toHaveTextContent(
+        `The dataset built before, “${DATASET}”, is empty: none of its 412 rows could be copied. Building again takes its place.`,
+      );
+      click(panel, "Build again");
+      await waitFor(() => expect(h.createDataset).toHaveBeenCalledTimes(1));
+      expect(h.deleteDataset).toHaveBeenCalledWith("d1");
+      expect(h.deleteDataset.mock.invocationCallOrder[0]).toBeLessThan(
+        h.createDataset.mock.invocationCallOrder[0],
+      );
+    });
+
     it("undoes it by its id, once asked", async () => {
       h.made = { dataset: BUILT };
       const panel = await openTests();

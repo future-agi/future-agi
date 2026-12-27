@@ -697,7 +697,19 @@ export const environmentNews = (situation) =>
   ENVIRONMENT_NEWS[situation?.kind] ?? null;
 
 /**
- * The Build tests tile: `{done, text}`. Done once a dataset is built or a
+ * What a dataset without a row says of itself, or null for one that has some:
+ * "filling" while its first are on their way, else "empty", for none came in
+ * or all were removed since.
+ */
+export const hollow = (dataset) =>
+  dataset?.rows !== 0 ? null : dataset.filling ? "filling" : "empty";
+const HOLLOW_NEWS = Object.freeze({
+  filling: "dataset being filled",
+  empty: "dataset is empty",
+});
+
+/**
+ * The Build tests tile: `{done, text}`. Done once a dataset has rows or a
  * session is a test in an environment that a run takes; what waits there is
  * said beside it, or alone when nothing is done yet. A session that is a test
  * through another topic (`shared`) counts as one of its own does, whatever
@@ -709,7 +721,7 @@ export function testsState({ dataset, tests, shared, situation }) {
   const there = sharedMost(shared);
   const others = totals.added > 0 ? 0 : there.tests;
   const made = [
-    dataset && "dataset",
+    dataset && !hollow(dataset) && "dataset",
     totals.added + others > 0 && "environment",
   ].filter(Boolean);
   const pending =
@@ -723,9 +735,8 @@ export function testsState({ dataset, tests, shared, situation }) {
             ? `${formatCount(totals.waiting)} not drafted yet`
             : others > 0
               ? `${counted(others, TEST)} through another topic`
-              : totals.added > 0
-                ? null
-                : environmentNews(situation);
+              : HOLLOW_NEWS[hollow(dataset)] ??
+                (totals.added > 0 ? null : environmentNews(situation));
   if (made.length)
     return {
       done: true,
