@@ -164,8 +164,11 @@ export default function useAnswers({
         draft(key, (was) => was && { ...was, state: "failed" });
         return;
       }
+      // Also where the screen was closed meanwhile: whoever opens it again finds
+      // what was saved, and not the answer before.
       await client.invalidateQueries({
         queryKey: scoreKeys.forSource(SOURCE, job.source),
+        refetchType: "all",
       });
       client.invalidateQueries({
         queryKey: ["annotation-queues", "for-source"],

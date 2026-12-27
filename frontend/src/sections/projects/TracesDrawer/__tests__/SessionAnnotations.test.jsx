@@ -345,6 +345,52 @@ describe("The answers that are stored", () => {
     expect(star(4)).toHaveAttribute("aria-pressed", "true");
   });
 
+  it.each([
+    ["the read after it was saved is", isStored],
+    ["it is", ({ path }) => path.endsWith("/scores/bulk/")],
+  ])(
+    "are the new ones where the screen is closed while %s on its way",
+    async (_name, onItsWay) => {
+      const drawer = (isOpen) => (
+        <TracesDrawer
+          open={isOpen}
+          onClose={() => {}}
+          projectId={PROJECT}
+          rowData={{ session_id: A }}
+          navigationContext={LIST}
+        />
+      );
+      useScreenChoices.setState({ annotating: true });
+      const server = serve({
+        sessions: { [A]: traceRows(2) },
+        labels: [STARS],
+        scores: [friendly()],
+      });
+      const { rerender } = render(drawer(true));
+      await form();
+      const release = server.hold(onItsWay);
+      const before = server.asked.filter(onItsWay).length;
+      press("Rating", "2 of 5");
+      await waitFor(() =>
+        expect(server.asked.filter(onItsWay)).toHaveLength(before + 1),
+      );
+      rerender(drawer(false));
+      await waitFor(() =>
+        expect(screen.queryByTestId("session-screen")).toBeNull(),
+      );
+      await release();
+      await waitFor(() => expect(server.answersOf()).toEqual([0, 0]));
+      expect(server.scores[0].value).toEqual({ rating: 2 });
+
+      // What stands there at once, before anything is read again.
+      server.hold(isStored);
+      rerender(drawer(true));
+      await form();
+      expect(star(2)).toHaveAttribute("aria-pressed", "true");
+      expect(star(4)).toHaveAttribute("aria-pressed", "false");
+    },
+  );
+
   it("never replace what somebody is typing", async () => {
     const { server } = await open({
       labels: [WHY, STARS, YES],

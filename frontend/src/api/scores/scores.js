@@ -66,16 +66,14 @@ export const useScoresForSource = (
 ) => {
   return useQuery({
     queryKey: scoreKeys.forSource(sourceType, sourceId, projectId),
-    // With its signal a read nobody waits for any more is taken back.
-    queryFn: ({ signal }) =>
-      modelHubScoresForSource(
-        {
-          source_type: sourceType,
-          source_id: sourceId,
-          ...(projectId ? { project_id: projectId } : {}),
-        },
-        { signal },
-      ),
+    // Without its signal: taken back when a drawer closes, the read after an
+    // answer was saved would leave the one before in its place.
+    queryFn: () =>
+      modelHubScoresForSource({
+        source_type: sourceType,
+        source_id: sourceId,
+        ...(projectId ? { project_id: projectId } : {}),
+      }),
     select: (d) =>
       selectContractedList(d, {
         schema: ModelHubScoresForSourceResponse,
