@@ -111,6 +111,9 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go withRequestDeadline time limit":  1,
 	"server/attempt_budget.go streamAttemptContext time limit": 1,
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
+	// The wait for the first words of a stream: a child of the stream's context that
+	// only this wait reads. It ends with the wait, and the stream's context goes on.
+	"server/managed_stream_start.go waitForStreamStart time limit": 1,
 	// Stream contexts: children made after the routing run that records, or
 	// around calls that record nothing.
 	"server/chat_stream.go Handlers.handleStream cancel":                             1,

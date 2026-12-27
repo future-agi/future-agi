@@ -360,7 +360,7 @@ func TestNobodyWaitsForMemoryThatIsFree(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				bodies := middleware.NewBodyBudget(whole, 0, 0, 0)
-				bodies.ResultsMayUse(0, 0, 1<<40)
+				bodies.ResultsMayUse(0, 0, 1<<40, 0)
 				waits, comesBack, end := prepare(t, newAnswerMemory(cfg, bodies), bodies)
 				defer func() { end(); synctest.Wait() }()
 				time.Sleep(step)

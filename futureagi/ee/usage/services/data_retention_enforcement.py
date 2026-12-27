@@ -8,8 +8,9 @@ batches.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urlparse
 
@@ -27,6 +28,12 @@ from ee.usage.services.retention_policy import (
     get_effective_retention_days,
     resolve_entitlement_retention_days,
     scrub_expired_recording_urls,
+)
+from tfc.retention_switch import (
+    Expired,
+    count_expired,
+    log_would_delete,
+    retention_deletes,
 )
 
 logger = structlog.get_logger(__name__)
@@ -77,13 +84,20 @@ def _each_org(
     failed: set[str],
     data_type: str,
     delete: Callable[[str, int], dict[str, int]],
+    count: Callable[[str, int], Expired],
 ) -> dict[str, dict[str, int]]:
     """``delete(org_id, days)`` for each organization. One that fails is added to
-    ``failed``, and the next night takes up what is left of it."""
+    ``failed``, and the next night takes up what is left of it. While
+    ``retention_deletes`` says no, ``count`` is logged instead, and nothing is returned.
+    """
     summary: dict[str, dict[str, int]] = {}
+    deletes = retention_deletes()
     for org_id, days in sorted(windows.items()):
         try:
-            summary[org_id] = delete(org_id, days)
+            if deletes:
+                summary[org_id] = delete(org_id, days)
+            else:
+                log_would_delete(count(org_id, days))
         except Exception:  # noqa: BLE001 - one org must not stop the others
             logger.exception(
                 "retention_deletion_failed", org_id=org_id, data_type=data_type
@@ -163,6 +177,27 @@ def active_retention_days_by_org(
     }
 
 
+def _expired_eval_results(org_id: str, cutoff: datetime) -> Q:
+    return (
+        Q(trace__project__organization_id=org_id)
+        | Q(observation_span__trace__project__organization_id=org_id)
+        | Q(trace_session__project__organization_id=org_id)
+        | Q(custom_eval_config__project__organization_id=org_id)
+    ) & Q(created_at__lt=cutoff)
+
+
+def _count_expired_eval_results(org_id: str, days: int, *, now: datetime) -> Expired:
+    from tracer.models.observation_span import EvalLogger
+
+    condition = _expired_eval_results(org_id, now - timedelta(days=days))
+    return Expired(
+        org_id,
+        "eval_results",
+        days,
+        **count_expired(EvalLogger, condition, "created_at"),
+    )
+
+
 def purge_expired_eval_results(
     *,
     now: datetime | None = None,
@@ -181,13 +216,9 @@ def purge_expired_eval_results(
 
     def delete(org_id: str, days: int) -> dict[str, int]:
         cutoff = current_time - timedelta(days=days)
-        org_filter = (
-            Q(trace__project__organization_id=org_id)
-            | Q(observation_span__trace__project__organization_id=org_id)
-            | Q(trace_session__project__organization_id=org_id)
-            | Q(custom_eval_config__project__organization_id=org_id)
+        expired_qs = manager.filter(
+            _expired_eval_results(org_id, cutoff), deleted=False
         )
-        expired_qs = manager.filter(org_filter, deleted=False, created_at__lt=cutoff)
         deleted_total = 0
         while True:
             batch_ids = list(
@@ -204,7 +235,13 @@ def purge_expired_eval_results(
                 break
         return {"eval_results": deleted_total}
 
-    summary = _each_org(windows, failed, RetentionDataTypeChoices.EVAL_RESULTS, delete)
+    summary = _each_org(
+        windows,
+        failed,
+        RetentionDataTypeChoices.EVAL_RESULTS,
+        delete,
+        partial(_count_expired_eval_results, now=current_time),
+    )
     _raise_if_failed(failed)
     return summary
 
@@ -425,6 +462,43 @@ def _has_recording_url_q() -> Q:
     )
 
 
+def _expired_calls(org_id: str, cutoff: datetime) -> Q:
+    return _has_recording_url_q() & Q(
+        test_execution__run_test__organization_id=org_id, created_at__lt=cutoff
+    )
+
+
+def _expired_snapshots(org_id: str, cutoff: datetime) -> Q:
+    return _has_recording_url_q() & Q(
+        call_execution__test_execution__run_test__organization_id=org_id,
+        created_at__lt=cutoff,
+    )
+
+
+def count_expired_recordings(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> Expired:
+    """The calls and snapshots whose recording is older than ``days``."""
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    counts = [
+        count_expired(CallExecution, _expired_calls(org_id, cutoff), "created_at"),
+        count_expired(
+            CallExecutionSnapshot, _expired_snapshots(org_id, cutoff), "created_at"
+        ),
+    ]
+    given_up = any(count["rows"] is None for count in counts)
+    return Expired(
+        org_id,
+        "simulation_recordings",
+        days,
+        rows=None if given_up else sum(count["rows"] for count in counts),
+        oldest=min((c["oldest"] for c in counts if c["oldest"]), default=None),
+        hidden=None if given_up else sum(count["hidden"] for count in counts),
+    )
+
+
 def purge_expired_simulation_recordings(
     *,
     now: datetime | None = None,
@@ -455,11 +529,7 @@ def purge_expired_simulation_recordings(
 
         failed_objects_total = 0
 
-        call_qs = call_manager.filter(
-            _has_recording_url_q(),
-            test_execution__run_test__organization_id=org_id,
-            created_at__lt=cutoff,
-        ).order_by("id")
+        call_qs = call_manager.filter(_expired_calls(org_id, cutoff)).order_by("id")
         last_call_id = None
         while True:
             page_qs = (
@@ -491,9 +561,7 @@ def purge_expired_simulation_recordings(
                 break
 
         snapshot_qs = snapshot_manager.filter(
-            _has_recording_url_q(),
-            call_execution__test_execution__run_test__organization_id=org_id,
-            created_at__lt=cutoff,
+            _expired_snapshots(org_id, cutoff)
         ).order_by("id")
         last_snapshot_id = None
         while True:
@@ -524,7 +592,11 @@ def purge_expired_simulation_recordings(
         return org_summary
 
     summary = _each_org(
-        windows, failed, RetentionDataTypeChoices.SIMULATION_RECORDINGS, delete
+        windows,
+        failed,
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS,
+        delete,
+        partial(count_expired_recordings, now=current_time),
     )
     _raise_if_failed(failed)
     return summary
@@ -536,6 +608,8 @@ def enforce_org_data_retention(
     delete_object_fn: Callable[..., Any] | None = None,
 ) -> dict[str, dict[str, dict[str, int]]]:
     """Run org-policy retention enforcement for eval results and simulation recordings.
+
+    While ``retention_deletes`` says no, what is expired is counted and logged instead.
 
     Each kind of data is handled, also after the other failed. What went wrong is raised
     at the end: ``RetentionLookupError`` when single organizations failed.
@@ -558,3 +632,59 @@ def enforce_org_data_retention(
     if failure is not None:
         raise failure
     return result
+
+
+def count_expired_insight_reports(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> Expired:
+    """The Insight reports on traces older than ``days``: their content is emptied."""
+    from tracer.models.insights import InsightRun
+
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    return Expired(
+        org_id,
+        "insight_reports",
+        days,
+        **count_expired(
+            InsightRun,
+            Q(organization_id=org_id, source_created_at__lt=cutoff),
+            "source_created_at",
+        ),
+    )
+
+
+def _days_of_the_cloud_job(data_type: str, failed: set[str]) -> dict[str, int]:
+    """Cloud's own nightly job goes by the plan of every company."""
+    from ee.usage.tasks import retention as cloud_job
+
+    days_by_org = getattr(cloud_job, "days_by_org", None)
+    return days_by_org(data_type, failed) if callable(days_by_org) else {}
+
+
+def expired_org_data(failed: set[str]) -> Iterator[Expired]:
+    """What the nightly jobs find past the days of each organization, for eval results,
+    recordings and Insight reports. Deletes nothing. ``failed`` gets those whose days
+    cannot be read."""
+    now = timezone.now()
+    unread: set[str] = set()
+    evals = active_retention_days_by_org(
+        RetentionDataTypeChoices.EVAL_RESULTS, failed=unread
+    )
+    failed |= unread
+    for org_id, days in sorted(evals.items()):
+        yield _count_expired_eval_results(org_id, days, now=now)
+    unread = set()
+    recordings = active_retention_days_by_org(
+        RetentionDataTypeChoices.SIMULATION_RECORDINGS, failed=unread
+    )
+    # Both jobs run, so the shorter days decide.
+    for org_id, days in _days_of_the_cloud_job("sim_recordings", unread).items():
+        recordings[org_id] = min(days, recordings.get(org_id, days))
+    failed |= unread
+    for org_id, days in sorted(recordings.items()):
+        yield count_expired_recordings(org_id, days, now=now)
+    unread = set()
+    reports = _days_of_the_cloud_job("traces", unread)
+    failed |= unread
+    for org_id, days in sorted(reports.items()):
+        yield count_expired_insight_reports(org_id, days, now=now)

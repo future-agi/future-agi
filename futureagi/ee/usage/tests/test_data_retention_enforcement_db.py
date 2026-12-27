@@ -42,6 +42,12 @@ from tracer.models.trace import Trace
 
 
 @pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
+@pytest.fixture(autouse=True)
 def _saved_windows_are_enforced():
     """As on Cloud: a build without ``ee.cloud`` deletes by no saved window."""
     with patch.object(rp, "saved_retention_is_enforced", return_value=True):

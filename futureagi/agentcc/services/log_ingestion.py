@@ -1904,7 +1904,7 @@ _SHORTENED_COLUMNS = frozenset(
 def _retention_cutoff(org, now=None):
     """Return the request-log retention cutoff for ``org``, or ``None``."""
     from agentcc.models.org_config import AgentccOrgConfig
-    from agentcc.services.retention import entered_log_days
+    from agentcc.services.retention import deleting_log_days
 
     config = (
         AgentccOrgConfig.no_workspace_objects.filter(
@@ -1913,7 +1913,7 @@ def _retention_cutoff(org, now=None):
         .only("privacy")
         .first()
     )
-    days = entered_log_days(org.pk, config.privacy) if config else None
+    days = deleting_log_days(org.pk, config.privacy) if config else None
     return (now or timezone.now()) - timedelta(days=days) if days else None
 
 

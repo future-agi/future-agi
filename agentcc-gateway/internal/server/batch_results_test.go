@@ -41,7 +41,7 @@ func withResultsGateway(t *testing.T, test func(t *testing.T, g resultsGateway))
 			return &models.ChatCompletionResponse{ID: "c", Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: text}}}}, nil, nil
 		}, batch.WithKeyStore(srv.keyStore, true))
 		defer srv.batchProcessor.Stop()
-		srv.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30)
+		srv.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30, 0)
 		test(t, resultsGateway{t, srv, held})
 	})
 }
@@ -214,19 +214,22 @@ func TestItemsThatWaitForAPlaceDoNotFillTheMemory(t *testing.T) {
 	})
 }
 
-// The memory of the gateway decides how much its batches may keep.
+// The memory of the gateway decides how much its batches may keep. The last items of a batch
+// that needs more end with an error, which says what to do.
 func TestResultsHaveTheRoomThatTheMemoryLeaves(t *testing.T) {
-	for memory, want := range map[int64]int{
-		200 << 20: http.StatusServiceUnavailable,
-		4 << 30:   http.StatusAccepted,
-	} {
+	for memory, all := range map[int64]bool{200 << 20: false, 4 << 30: true} {
 		before := debug.SetMemoryLimit(memory)
 		srv := batchReplica(t, nil, "", func(cfg *config.Config) { cfg.Server.MaxInFlightBodyBytes = 1 << 20 })
 		debug.SetMemoryLimit(before) // it is read once, when the server is made
-		submitBatch(t, srv, slices.Repeat([]string{"size 700000"}, 45)...)
-		w := doReplicaHTTP(srv, http.MethodPost, "/v1/batches", replicaOwnerToken, strings.NewReader(roomBatch(10)), nil)
-		if w.Code != want {
-			t.Errorf("with %d MiB, a batch beside the results = %d %s, want %d", memory>>20, w.Code, w.Body, want)
+		b, _ := srv.batchProcessor.Get(submitBatch(t, srv, slices.Repeat([]string{"size 700000"}, 45)...))
+		noRoom := 0
+		for _, r := range b.Results {
+			if strings.Contains(r.Error, "Send the remaining requests as smaller batches") {
+				noRoom++
+			}
+		}
+		if noRoom != b.FailedCount() || (noRoom == 0) != all || b.CompletedCount() == 0 {
+			t.Errorf("with %d MiB, %d of 45 items are answered and %d failed, %d for want of memory", memory>>20, b.CompletedCount(), b.FailedCount(), noRoom)
 		}
 	}
 }
@@ -235,7 +238,7 @@ func TestResultsHaveTheRoomThatTheMemoryLeaves(t *testing.T) {
 // all results.
 func TestAReadBeforeTheLastItemEndedDoesNotCount(t *testing.T) {
 	withResultsGateway(t, func(t *testing.T, g resultsGateway) {
-		g.srv.bodyBudget.ResultsMayUse(64<<20, 1<<30, 1<<30) // no item waits
+		g.srv.bodyBudget.ResultsMayUse(64<<20, 1<<30, 1<<30, 0) // no item waits
 		item := `{"model":"gpt-4o","messages":[{"role":"user","content":"%s"}]}`
 		w := doReplicaHTTP(g.srv, http.MethodPost, "/v1/batches", replicaOwnerToken, strings.NewReader(`{"requests":[`+strings.Repeat(fmt.Sprintf(item, "hi")+",", 11)+fmt.Sprintf(item, "hold")+`]}`), nil)
 		var cancelled struct {
@@ -251,7 +254,7 @@ func TestAReadBeforeTheLastItemEndedDoesNotCount(t *testing.T) {
 		if id, w := g.submit(""); id == "" {
 			t.Fatalf("the second batch: %d %s", w.Code, w.Body)
 		}
-		g.srv.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30)
+		g.srv.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30, 0)
 		read := func() {
 			w := doReplicaHTTP(g.srv, http.MethodGet, "/v1/batches/"+cancelled.ID, replicaOwnerToken, nil, nil)
 			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"cancelled"`) || !strings.Contains(w.Body.String(), `"results":[`) {
@@ -281,7 +284,7 @@ func TestTheConsoleRepeatsABatchWithoutRoom(t *testing.T) {
 	}, batch.WithKeyStore(s.keyStore, true))
 	t.Cleanup(s.batchProcessor.Stop)
 	s.bodyBudget = middleware.NewBodyBudget(1<<20, 0, 0, 0)
-	s.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30)
+	s.bodyBudget.ResultsMayUse(1, 1<<30, 1<<30, 0)
 	body := `{"requests":[` + strings.Repeat(`{"model":"m"},`, 39) + `{"model":"m"}]}`
 	code, first := postBatch(t, s, "order-1", body)
 	id, _ := first["batch_id"].(string)
