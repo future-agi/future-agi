@@ -112,6 +112,13 @@ def model_ramp_query(project_id, start, end) -> tuple[str, dict]:
     return sql, bounded_params(project_id, start, end)
 
 
+def model_spellings(names) -> list[str]:
+    """``names`` as the model lane gives them ("provider/model") and each one's
+    model alone, as a span that names no provider spells it."""
+    bare = [str(name).split("/", 1)[-1] for name in names]
+    return list(dict.fromkeys([*(str(name) for name in names), *bare]))
+
+
 # The voice call attributes that name its speech models.
 STT_MODEL = "gen_ai.voice.stt.model"
 STT_PROVIDER = "gen_ai.voice.stt.provider"

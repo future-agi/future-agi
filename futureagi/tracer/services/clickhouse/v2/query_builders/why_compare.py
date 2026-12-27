@@ -28,6 +28,7 @@ from tracer.services.clickhouse.query_builders.trace_usage import usage_aggregat
 from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
+    model_spellings,
     naive_utc,
 )
 
@@ -246,6 +247,18 @@ def _hour(value):
     return value.replace(minute=0, second=0, microsecond=0)
 
 
+def _had(kind) -> str:
+    """Whether a trace ran the candidate: a model by its name with or without
+    the provider, as the model lane counts both as one model."""
+    if kind == MODEL:
+        return "hasAny(models, CAST(%(spellings)s, 'Array(String)'))"
+    return f"has({_ARRAYS[kind]}, %(value)s)"
+
+
+def _values(kind, values) -> list[str]:
+    return model_spellings(values) if kind == MODEL else list(values)
+
+
 def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
     """The per-trace statement, the membership predicate and the params.
 
@@ -256,6 +269,8 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
     """
     params = bounded_params(project_id, start, end)
     params["value"] = candidate["value"]
+    if candidate["kind"] == MODEL:
+        params["spellings"] = model_spellings([candidate["value"]])
     if metric["type"] == "eval_metric":
         traces = _eval_traces(metric["output"])
         params["config_id"] = metric["id"]
@@ -280,9 +295,9 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
         ran = _ARRAYS[candidate["kind"]]
         member = f"notEmpty({ran})"
         if candidate.get("later"):
-            params["later"] = list(candidate["later"])
+            params["later"] = _values(candidate["kind"], candidate["later"])
             member = (
-                f"({member} AND (has({ran}, %(value)s)"
+                f"({member} AND ({_had(candidate['kind'])}"
                 f" OR NOT hasAny({ran}, CAST(%(later)s, 'Array(String)'))))"
             )
     return traces, member, params
@@ -302,14 +317,16 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     kind = candidate["kind"]
     own = "member"
     if kind == MODEL and candidate.get("replaces"):
-        params["replaces"] = candidate["replaces"]
-        params["successors"] = list(candidate.get("successors", ()))
-        own = (
-            "(has(models, %(value)s) OR has(models, %(replaces)s)"
-            " OR hasAny(models, CAST(%(successors)s, 'Array(String)')))"
+        params["own_models"] = model_spellings(
+            [
+                candidate["value"],
+                candidate["replaces"],
+                *candidate.get("successors", ()),
+            ]
         )
+        own = "hasAny(models, CAST(%(own_models)s, 'Array(String)'))"
     elif candidate.get("later"):
-        params["later"] = list(candidate["later"])
+        params["later"] = _values(kind, candidate["later"])
         own = f"(member OR hasAny({_ARRAYS[kind]}, CAST(%(later)s, 'Array(String)')))"
     sets = [dim for dim in dims if dim != DAY]
     columns = "".join(
@@ -319,7 +336,7 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     params["side_levels"] = MAX_SIDE_LEVELS
     sql = f"""
     WITH labelled AS (
-        SELECT *, {member} AS member, has({_ARRAYS[kind]}, %(value)s) AS had,
+        SELECT *, {member} AS member, {_had(kind)} AS had,
             {own} AS own, {_SETS[kind]} AS own_level
         FROM ({traces}) AS per_trace
     ), dated AS (

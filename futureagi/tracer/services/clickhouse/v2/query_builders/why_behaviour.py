@@ -33,6 +33,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
+    model_spellings,
     naive_utc,
 )
 
@@ -146,6 +147,9 @@ def _membership(project_id, start, end, candidate) -> tuple[str, str, dict]:
     params["value"] = candidate["value"]
     params["peers"] = list(candidate.get("peers", ()))
     had = f"has({_ARRAYS[candidate['kind']]}, %(value)s)"
+    if candidate["kind"] == MODEL:
+        params["spellings"] = model_spellings([candidate["value"]])
+        had = "hasAny(models, CAST(%(spellings)s, 'Array(String)'))"
     if candidate["kind"] == PROMPT:
         member = (
             "(has(prompts, %(value)s)"

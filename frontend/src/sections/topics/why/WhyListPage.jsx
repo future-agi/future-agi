@@ -765,13 +765,22 @@ const ExplanationCard = React.memo(function ExplanationCard({
         )}
         <Stack gap={0.75} sx={{ mt: "auto", minWidth: 0 }}>
           {(cause || line) && (
-            <Stack direction="row" alignItems="center" gap={1}>
+            <Stack direction="row" alignItems="flex-start" gap={1}>
+              {/* Two lines: a card with no tooltip must show all of
+                  "Can't separate yet: 2 changes landed together". */}
               <Typography
                 variant="s1"
                 component="span"
-                noWrap
                 data-testid="why-row-line"
-                sx={{ color: "text.secondary", minWidth: 0 }}
+                sx={{
+                  color: "text.secondary",
+                  minWidth: 0,
+                  overflowWrap: "anywhere",
+                  display: "-webkit-box",
+                  WebkitBoxOrient: "vertical",
+                  WebkitLineClamp: 2,
+                  overflow: "hidden",
+                }}
               >
                 {cause ? (
                   <>

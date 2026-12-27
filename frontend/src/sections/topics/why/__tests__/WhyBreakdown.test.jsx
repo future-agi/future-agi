@@ -1378,8 +1378,11 @@ describe("Where it dropped", () => {
     expect(rows[0]).toHaveAccessibleName("checkout, −37");
   });
 
-  it("stays within 24 words with the most rows the API returns", () => {
+  it("names its dots and stays within 24 words with the most rows", () => {
     renderPage();
+    expect(within(where()).getByTestId("why-where-legend")).toHaveTextContent(
+      /^BeforeAfter$/,
+    );
     expect(wordsIn(where())).toBeLessThanOrEqual(24);
   });
 

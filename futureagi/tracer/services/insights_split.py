@@ -18,6 +18,7 @@ import hashlib
 import uuid
 
 from tracer.services.clickhouse.v2.query_builders import insights_split
+from tracer.services.clickhouse.v2.query_builders.why_events import model_spellings
 
 PROMPT = "prompt"
 MODEL = "model"
@@ -64,7 +65,8 @@ def side(found: dict, prompts, models) -> str | None:
             return GROUP_B
         return None
     ran = {str(value) for value in models or ()}
-    if found["value"] in ran:
+    # A span may name the model without its provider.
+    if ran & set(model_spellings([found["value"]])):
         return GROUP_A
     return GROUP_B if ran else None
 

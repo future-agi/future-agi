@@ -251,11 +251,30 @@ describe("a report split by version", () => {
         detail: CONTRAST.statements[0].detail,
         refsA: ["s0", "s1"],
         refsB: ["s21"],
-        notable: true,
       },
     ]);
     // A split run with no contrast yet shows nothing rather than guess.
     expect(compareModel(splitRun(null))).toBeNull();
+  });
+
+  it("states no difference that a saved report's own test calls chance", () => {
+    const chance = {
+      ...CONTRAST,
+      differences: [{ id: "unresolved:refund", notable: false }],
+    };
+    render(
+      <ThemeProvider theme={theme}>
+        <CompareGroups run={splitRun(chance)} unitPlural="sessions" />
+      </ThemeProvider>,
+    );
+    expect(screen.queryByText(CONTRAST.statements[0].headline)).toBeNull();
+    expect(
+      screen.getByText(
+        "No difference between the groups is larger than chance.",
+      ),
+    ).toBeInTheDocument();
+    // The shares stay.
+    expect(screen.getByRole("table")).toHaveTextContent("Refund status60%30%");
   });
 
   it("says what differs with sessions of both groups, then the shares", () => {
