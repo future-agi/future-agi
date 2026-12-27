@@ -16480,9 +16480,13 @@ def test_absent_identity_filter_can_use_the_full_query_budget() -> None:
     assert [query for query, _ in executor.calls] == ["seed", "match_identity"]
 
 
-@pytest.mark.parametrize("bounded_continuation", [False, True])
+# A page that can be continued keeps a part of the time for its content, so its
+# traces are checked before that part begins.
+@pytest.mark.parametrize(
+    ("bounded_continuation", "checking_ms"), [(False, 250), (True, 190)]
+)
 def test_a_page_found_late_is_filled_in_what_is_left_of_the_request(
-    bounded_continuation,
+    bounded_continuation, checking_ms
 ) -> None:
     """Its traces are found and checked, so the page is not thrown away for the
     one small read of their content that is still missing."""
@@ -16505,7 +16509,7 @@ def test_a_page_found_late_is_filled_in_what_is_left_of_the_request(
     executor = _IdentityHydrationFakeExecutor(
         builder,
         clock=clock,
-        durations_ms={"seed": 500, "match_identity": 250},
+        durations_ms={"seed": 500, "match_identity": checking_ms, "hydrate": 400},
     )
 
     with mock.patch("tracer.selectors.trace_filter_reads.monotonic", new=clock):
