@@ -81,6 +81,22 @@ describe("finding a quote in a text", () => {
     const far = `Write to ${"x ".repeat(200)} today`;
     expect(find(far, "Write to <EMAIL_ADDRESS> today")).toBeNull();
   });
+
+  it("takes whole words around what was replaced", () => {
+    const text = "History: the refund was created. Hi Ana, it is done.";
+    const hi = text.indexOf("Hi Ana");
+    expect(find(text, "Hi <PERSON>")).toMatchObject({ a: hi, b: hi + 2 });
+    expect(find(text, "Hi <PERSON>, it is done.")).toMatchObject({
+      a: hi,
+      b: text.length,
+    });
+    expect(find("History only.", "Hi <PERSON>")).toBeNull();
+    // Where it touches the value there is no end of a word.
+    expect(find("Use ref4711 now", "Use ref<NUMBER> now")).toMatchObject({
+      a: 0,
+      b: 15,
+    });
+  });
 });
 
 describe("comparing a reply with an earlier one", () => {
