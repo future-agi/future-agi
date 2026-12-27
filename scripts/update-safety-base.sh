@@ -106,4 +106,5 @@ elif [[ -z "$base" || "$base" =~ ^0+$ ]]; then
     fi
   fi
 fi
+base=v1.68.2  # trial only: what a run at the release tag compares with
 printf '%s\n' "$base"
