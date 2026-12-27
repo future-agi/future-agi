@@ -194,6 +194,46 @@ func TestAPassedOnErrorInAHeldStreamSaysItsCharge(t *testing.T) {
 	}
 }
 
+// A held stream that fits into its limit when its checks run goes out whole, also when what
+// the gateway writes into it afterwards takes it over the limit.
+func TestAHeldStreamIsNotCutAfterItsChecks(t *testing.T) {
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.Metadata["billing_mode"], rc.Metadata["key_type"] = billingBYOK, "managed" // a prepaid key
+	rc.Billing.Charge.Finalized = true
+	for name, event := range map[string]string{
+		"cut off":              `data: {"error":{"message":"down"}}`,
+		"whole":                `data: {"error":{"message":"down"}}` + "\n\n",
+		"many words like ours": `data: {"error":{"metadata":{` + strings.Repeat(`"charged":0,`, 20) + `"a":1}}}` + "\n\n",
+	} {
+		want := string(errorWithCharge([]byte(event), chargeOfStream(rc)))
+		for left := range 4 {
+			client := httptest.NewRecorder()
+			held := newHeldStream(client)
+			errs := newPassedOnErrors(held, held, rc)
+			words := strings.Repeat("w", maxHeldStreamBytes-len(event)-longestCharge-left)
+			_, _ = errs.Write([]byte(words))
+			errs.failed()
+			_, _ = errs.Write([]byte(event))
+			holdTail(held, errs.ended())
+			held.beforeChecks(rc, true)
+			errs.settled(rc)
+			settleHeldStream(held, rc, func(*models.APIError) []byte { return nil })
+			if got := client.Body.String(); got != words+want {
+				t.Errorf("%s, %d bytes below the limit: %d bytes went out, want %d", name, left, len(got), len(words)+len(want))
+			}
+		}
+	}
+	// Before the checks the limit holds.
+	client := httptest.NewRecorder()
+	held := newHeldStream(client)
+	_, _ = held.Write(make([]byte, maxHeldStreamBytes))
+	_, _ = held.Write([]byte("w"))
+	if !held.over || held.buf.Len() != 0 {
+		t.Error("more than the limit is held")
+	}
+}
+
 // passedOnFlood is one event with 64 KiB of the model's text.
 func passedOnFlood(api string) string {
 	text := strings.Repeat("word ", 13108)

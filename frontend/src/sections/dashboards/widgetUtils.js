@@ -1456,6 +1456,34 @@ function padTwo(n) {
   return String(n).padStart(2, "0");
 }
 
+const BUCKET_DATE_FORMATS = {
+  tooltip: {
+    minute: "MMM d, yyyy HH:mm",
+    hour: "MMM d, yyyy HH:mm",
+    month: "MMM yyyy",
+    default: "MMM dd, yyyy",
+  },
+  export: {
+    minute: "yyyy-MM-dd HH:mm",
+    hour: "yyyy-MM-dd HH:mm",
+    month: "yyyy-MM",
+    default: "yyyy-MM-dd",
+  },
+  compact: {
+    minute: "HH:mm",
+    hour: "MMM d, HH:mm",
+    week: "'W'w MMM d",
+    month: "MMM yyyy",
+    default: "MMM d",
+  },
+};
+
+export function getBucketDateFormat(granularity, { variant = "tooltip" } = {}) {
+  const formats = BUCKET_DATE_FORMATS[variant] ?? BUCKET_DATE_FORMATS.tooltip;
+  const g = String(granularity || "day").toLowerCase();
+  return formats[g] ?? formats.default;
+}
+
 /**
  * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
  * calendar components so chart tooltips, tables, and exports match the
@@ -1478,14 +1506,20 @@ export function formatUtcBucketTimestamp(value, pattern) {
       return `${hours}:${minutes}`;
     case "MMM d, HH:mm":
       return `${monthName} ${day}, ${hours}:${minutes}`;
+    case "MMM d, yyyy HH:mm":
+      return `${monthName} ${day}, ${year} ${hours}:${minutes}`;
     case "MMM yyyy":
       return `${monthName} ${year}`;
     case "MMM d":
       return `${monthName} ${day}`;
     case "MMM dd, yyyy":
       return `${monthName} ${padTwo(day)}, ${year}`;
+    case "yyyy-MM":
+      return `${year}-${padTwo(monthIdx + 1)}`;
     case "yyyy-MM-dd":
       return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)}`;
+    case "yyyy-MM-dd HH:mm":
+      return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)} ${hours}:${minutes}`;
     case "'W'w MMM d": {
       const jan1 = Date.UTC(year, 0, 1);
       const jan1Day = new Date(jan1).getUTCDay();

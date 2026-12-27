@@ -32,6 +32,11 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import StatusType
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import is_empty_value
@@ -2615,13 +2620,15 @@ def _emit_eval_billing(
     api_call_log_row,
     feedback_id=None,
     model=None,
+    target_id=None,
 ):
     """Emit a UsageEvent for the new billing pipeline after a successful eval.
 
     Centralizes the dual-write block used by span/trace/session eval paths.
     Silently no-ops when ee billing modules are unavailable or on any error.
     ``model`` is the model the run resolved (a pinned version's, when it has
-    one); without it the config's model is used.
+    one); without it the config's model is used. ``target_id`` is the span, trace or
+    session that was evaluated.
     """
     if model is None:
         model = getattr(custom_eval_config, "model", None)
@@ -2716,6 +2723,16 @@ def _emit_eval_billing(
                 ),
                 amount=credits,
                 properties=_props,
+                **usage_event_id_kwargs(
+                    activity_event_id(
+                        scheduled_activity(),
+                        "tracer_eval",
+                        target_type,
+                        target_id,
+                        getattr(custom_eval_config, "id", None),
+                        feedback_id or "",
+                    )
+                ),
             )
         )
     except Exception:
@@ -3565,6 +3582,7 @@ def _execute_evaluation(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=observation_span_id,
         )
 
         # Parse metadata
@@ -6109,6 +6127,7 @@ def _execute_evaluation_for_trace(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace.id,
         )
 
         metadata = result.metadata
@@ -6407,6 +6426,7 @@ def _execute_evaluation_for_session(
             api_call_log_row=api_call_log_row,
             feedback_id=feedback_id,
             model=run_model,
+            target_id=trace_session.id,
         )
 
         metadata = result.metadata

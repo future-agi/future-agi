@@ -757,6 +757,26 @@ func applyConcurrencyDefaults(cfg *config.ProviderConfig, queueTimeout time.Dura
 
 // autoDiscoverModels calls GET /v1/models to discover available models from a provider.
 // Returns discovered model IDs, or nil if discovery is disabled or fails.
+var (
+	autoDiscoverTransportMu sync.RWMutex
+	autoDiscoverTransport   http.RoundTripper
+)
+
+// SetAutoDiscoverTransport overrides the HTTP transport used by
+// autoDiscoverModels when a provider config has no custom DialContext.
+// Returns a cleanup function that restores the previous transport.
+func SetAutoDiscoverTransport(rt http.RoundTripper) func() {
+	autoDiscoverTransportMu.Lock()
+	prev := autoDiscoverTransport
+	autoDiscoverTransport = rt
+	autoDiscoverTransportMu.Unlock()
+	return func() {
+		autoDiscoverTransportMu.Lock()
+		autoDiscoverTransport = prev
+		autoDiscoverTransportMu.Unlock()
+	}
+}
+
 func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	// Decision vendors serve no model listing; their models are configured.
 	if IsSystemOneFormat(cfg.APIFormat) {
@@ -774,6 +794,22 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
+	if cfg.DialContext != nil {
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr := base.Clone()
+			tr.DialContext = cfg.DialContext
+			client.Transport = tr
+		} else {
+			client.Transport = &http.Transport{DialContext: cfg.DialContext}
+		}
+	} else {
+		autoDiscoverTransportMu.RLock()
+		tr := autoDiscoverTransport
+		autoDiscoverTransportMu.RUnlock()
+		if tr != nil {
+			client.Transport = tr
+		}
+	}
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 	// Built the same way the provider builds its own URLs, or a provider that
 	// serves no /v1 would be probed at a path it does not have.

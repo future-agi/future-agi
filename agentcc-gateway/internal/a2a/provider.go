@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -106,7 +107,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	// Convert A2A task back to OpenAI ChatCompletionResponse.
-	return taskToResponse(task, req.Model), nil
+	var resp *models.ChatCompletionResponse
+	answer.InTurn(ctx, 0, func() { resp = taskToResponse(task, req.Model) })
+	return resp, nil
 }
 
 // StreamChatCompletion is not supported for A2A agents (they use task-based async).
@@ -132,7 +135,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		// Emit a single chunk with the full response content.
 		if len(resp.Choices) > 0 {
 			var content string
-			if err := json.Unmarshal(resp.Choices[0].Message.Content, &content); err != nil {
+			if err := answer.Unmarshal(ctx, resp.Choices[0].Message.Content, &content); err != nil {
 				content = string(resp.Choices[0].Message.Content)
 			}
 			finish := "stop"

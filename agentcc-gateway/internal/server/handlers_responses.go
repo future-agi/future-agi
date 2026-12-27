@@ -665,7 +665,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			if err == nil && bgCheck.Background != nil && !*bgCheck.Background {
 				backgroundFallback = true
 			}
-			continuation.payer = backgroundPayer(rc)
+			continuation.payer = backgroundPayer(rc, orgCfg)
 		}
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and

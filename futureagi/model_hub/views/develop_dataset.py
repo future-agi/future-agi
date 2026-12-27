@@ -79,6 +79,7 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from evaluations.constants import AGENT_EVALUATOR_TYPE_ID, FUTUREAGI_EVAL_TYPES
+from evaluations.usage_step import scheduled_activity
 from model_hub.constants import (
     CREATE_KB_SDK_CODE,
     MAX_KB_SIZE,
@@ -14140,17 +14141,22 @@ class SingleRowEvaluationView(APIView):
 def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
     """Keep initialization and all mutable runner state inside one row's future.
 
+    ``usage_scope`` of the arguments is the scheduled activity that evaluates each
+    metric for each row once. This thread does not see it.
+
     Returns True when the usage limiter declined the row.
     """
     close_old_connections()
     try:
         row_args = dict(runner_args)
+        usage_scope = row_args.pop("usage_scope", None)
         row_args["source_configs"] = copy.deepcopy(row_args.get("source_configs") or {})
         # The task owns the metric lifecycle. A queued row must not reset a
         # stopped metric to RUNNING when its worker eventually starts.
         runner = EvaluationRunner(
             user_eval_metric_id=metric_id, update_metric_status=False, **row_args
         )
+        runner.usage_scope = usage_scope
         return runner.run_evaluation_for_row(row_id)
     finally:
         close_old_connections()
@@ -14281,6 +14287,7 @@ def run_evaluation_task(evaluation_data):
         # Rows of each metric the usage limiter declined.
         declined_counts: defaultdict[str, int] = defaultdict(int)
         reporting_inputs: dict[str, tuple[Any, Any]] = {}
+        usage_scope = scheduled_activity()
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
                 metric = metric_map.get(str(metric_id))
@@ -14397,6 +14404,7 @@ def run_evaluation_task(evaluation_data):
                             "version_number", version.version_number
                         )
                     runner_args["source_configs"] = runner_source_configs
+                    runner_args["usage_scope"] = usage_scope
 
                     for row_id in row_ids:
                         future = executor.submit(

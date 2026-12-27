@@ -80,14 +80,14 @@ func NewForDialect(id string, cfg config.ProviderConfig, dialect Dialect) (*Prov
 		models:   append([]string(nil), cfg.Models...),
 		timeout:  timeout,
 		httpClient: &http.Client{
-			Transport: &http.Transport{
+			Transport: answer.Transport(&http.Transport{
 				MaxIdleConns:        poolSize,
 				MaxIdleConnsPerHost: poolSize,
 				IdleConnTimeout:     90 * time.Second,
 				ForceAttemptHTTP2:   true,
 				DialContext:         cfg.DialContext,
 				Proxy:               cfg.Proxy,
-			},
+			}),
 			// A redirect must not carry the key or the request content anywhere
 			// the provider was not configured to send them.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

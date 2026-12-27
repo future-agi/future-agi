@@ -295,17 +295,47 @@ func (r *Refresher) RefreshModels(providerIDs ...string) {
 				slog.Warn("catalog: zdr list unreadable, keeping the previous one", "provider", id, "error", err)
 			}
 		}
+		prevSold := managedBillableCount(r.store.Load(), id)
 		now := r.store.now()
 		if r.store.update(id, OriginLive, func(prev *Snapshot) *Snapshot {
 			return liveSnapshot(src, prev, models, zdr, now)
 		}) {
 			changed = true
 		}
-		slog.Info("catalog: refreshed", "provider", id, "models", len(models), "snapshot_id", r.store.Load().ID())
+		after := r.store.Load()
+		nextSold := managedBillableCount(after, id)
+		if prevSold > 0 && (prevSold-nextSold)*10 > prevSold {
+			slog.Error("catalog: refresh lowered billable models by more than 10%",
+				"provider", id,
+				"previous_billable", prevSold,
+				"current_billable", nextSold,
+				"drop_percent", (prevSold-nextSold)*100/prevSold,
+				"snapshot_id", after.ID())
+		}
+		slog.Info("catalog: refreshed", "provider", id, "models", len(models), "snapshot_id", after.ID())
 	}
 	if changed && r.onUpdate != nil {
 		r.onUpdate()
 	}
+}
+
+// managedBillableCount returns how many models in providerID's snapshot are
+// billable on managed credits.
+func managedBillableCount(c *Catalog, providerID string) int {
+	if c == nil {
+		return 0
+	}
+	snap := c.byProvider[providerID]
+	if snap == nil {
+		return 0
+	}
+	n := 0
+	for _, m := range snap.Models {
+		if m.ManagedBillable(snap.CatalogSource) {
+			n++
+		}
+	}
+	return n
 }
 
 // reload re-reads a static source as of now, reporting whether the catalog

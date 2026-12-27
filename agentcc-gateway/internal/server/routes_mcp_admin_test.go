@@ -27,7 +27,7 @@ import (
 
 func TestWriteMCPAdminUnknownVirtualServerCopy(t *testing.T) {
 	w := httptest.NewRecorder()
-	writeMCPAdmin(w, nil, mcp.ErrUnknownVirtualServer)
+	writeMCPAdmin(t.Context(), w, nil, mcp.ErrUnknownVirtualServer)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", w.Code)
 	}

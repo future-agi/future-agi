@@ -95,6 +95,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	owned.Action = input.Action
 	owned.InspectionOnly = input.InspectionOnly
 	owned.SentFields = input.SentFields // no check writes into it
+	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
 	return &owned, nil

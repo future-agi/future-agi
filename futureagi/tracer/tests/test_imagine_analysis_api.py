@@ -610,3 +610,275 @@ def test_imagine_analysis_starts_for_trace_in_view_project(
     assert len(workflow_calls) == 1
     assert workflow_calls[0]["trace_id"] == str(trace.id)
     assert workflow_calls[0]["project_id"] == str(observe_project.id)
+
+
+@pytest.fixture
+def workspace_viewer(organization, workspace):
+    """A workspace Viewer in the same workspace as ``user``."""
+    viewer = User.objects.create_user(
+        email=f"imagine-viewer-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Imagine Viewer",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=viewer,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER_VIEW_ONLY,
+            "level": Level.VIEWER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=viewer,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_VIEWER,
+            "level": Level.WORKSPACE_VIEWER,
+            "is_active": True,
+            "organization_membership": org_membership,
+        },
+    )
+    return viewer
+
+
+@pytest.fixture
+def viewer_client(workspace_viewer, workspace):
+    """Authenticated client for a workspace Viewer."""
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=workspace_viewer)
+    client.set_workspace(workspace)
+    yield client
+    client.stop_workspace_injection()
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_post_forbidden_for_workspace_viewer(
+    viewer_client,
+    observe_project,
+    workspace,
+    user,
+    organization,
+    monkeypatch,
+):
+    shared_view = SavedView.no_workspace_objects.create(
+        project=observe_project,
+        workspace=workspace,
+        created_by=user,
+        name=f"Shared Viewer Imagine {uuid.uuid4().hex[:8]}",
+        tab_type="imagine",
+        visibility="project",
+        position=0,
+        config={
+            "widgets": [
+                {
+                    "id": "summary",
+                    "dynamicAnalysis": {"prompt": "Summarize this trace."},
+                }
+            ]
+        },
+    )
+    trace_id = str(create_trace(observe_project).id)
+    workflow_calls = []
+
+    def fake_start_imagine_analysis(**kwargs):
+        workflow_calls.append(kwargs)
+        return "workflow-should-not-start"
+
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        fake_start_imagine_analysis,
+    )
+
+    trigger_response = viewer_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": "Summarize this trace."}],
+        },
+        format="json",
+    )
+    assert trigger_response.status_code == status.HTTP_403_FORBIDDEN
+    assert workflow_calls == []
+    assert not ImagineAnalysis.no_workspace_objects.filter(
+        saved_view=shared_view, trace_id=trace_id
+    ).exists()
+
+    ImagineAnalysis.no_workspace_objects.create(
+        saved_view=shared_view,
+        project=observe_project,
+        organization=organization,
+        widget_id="summary",
+        trace_id=trace_id,
+        prompt="Summarize this trace.",
+        content="Shared summary content",
+        status="completed",
+    )
+    poll_response = viewer_client.get(
+        IMAGINE_ANALYSIS_PATH,
+        data={"saved_view_id": str(shared_view.id), "trace_id": trace_id},
+    )
+    assert poll_response.status_code == status.HTTP_200_OK
+    assert result(poll_response)["analyses"][0]["content"] == "Shared summary content"
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_shared_view_rejects_non_owner_custom_prompt(
+    member_client,
+    observe_project,
+    workspace,
+    user,
+    organization,
+    monkeypatch,
+):
+    saved_prompt = "Summarize latency and tool calls."
+    shared_view = SavedView.no_workspace_objects.create(
+        project=observe_project,
+        workspace=workspace,
+        created_by=user,
+        name=f"Shared Prompt Guard {uuid.uuid4().hex[:8]}",
+        tab_type="imagine",
+        visibility="project",
+        position=0,
+        config={
+            "widgets": [
+                {
+                    "id": "summary",
+                    "dynamicAnalysis": {"prompt": saved_prompt},
+                }
+            ]
+        },
+    )
+    trace_id = str(create_trace(observe_project).id)
+    workflow_calls = []
+
+    def fake_start_imagine_analysis(**kwargs):
+        workflow_calls.append(kwargs)
+        return "workflow-imagine-shared"
+
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        fake_start_imagine_analysis,
+    )
+
+    custom_prompt_resp = member_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": "Different prompt."}],
+        },
+        format="json",
+    )
+    assert custom_prompt_resp.status_code == status.HTTP_403_FORBIDDEN
+    assert workflow_calls == []
+    assert not ImagineAnalysis.no_workspace_objects.filter(
+        saved_view=shared_view, trace_id=trace_id
+    ).exists()
+
+    unknown_widget_resp = member_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "other_widget", "prompt": saved_prompt}],
+        },
+        format="json",
+    )
+    assert unknown_widget_resp.status_code == status.HTTP_403_FORBIDDEN
+    assert workflow_calls == []
+
+    matching_resp = member_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
+        },
+        format="json",
+    )
+    assert matching_resp.status_code == status.HTTP_200_OK
+    assert len(workflow_calls) == 1
+    assert workflow_calls[0]["prompt"] == saved_prompt
+    analysis = ImagineAnalysis.no_workspace_objects.get(
+        saved_view=shared_view, widget_id="summary", trace_id=trace_id
+    )
+    assert analysis.prompt == saved_prompt
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_rerun_replaces_mismatched_prompt_result(
+    auth_client,
+    observe_project,
+    workspace,
+    user,
+    organization,
+    monkeypatch,
+):
+    saved_prompt = "Summarize errors for this trace."
+    shared_view = SavedView.no_workspace_objects.create(
+        project=observe_project,
+        workspace=workspace,
+        created_by=user,
+        name=f"Shared Rerun Imagine {uuid.uuid4().hex[:8]}",
+        tab_type="imagine",
+        visibility="project",
+        position=0,
+        config={
+            "widgets": [
+                {
+                    "id": "summary",
+                    "dynamicAnalysis": {"prompt": saved_prompt},
+                }
+            ]
+        },
+    )
+    trace_id = str(create_trace(observe_project).id)
+    analysis = ImagineAnalysis.no_workspace_objects.create(
+        saved_view=shared_view,
+        project=observe_project,
+        organization=organization,
+        widget_id="summary",
+        trace_id=trace_id,
+        prompt="Old mismatched prompt.",
+        content="Stale result",
+        status="completed",
+    )
+    workflow_calls = []
+
+    def fake_start_imagine_analysis(**kwargs):
+        workflow_calls.append(kwargs)
+        return "workflow-imagine-rerun"
+
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        fake_start_imagine_analysis,
+    )
+
+    response = auth_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert result(response)["analyses"][0]["status"] == "running"
+    assert len(workflow_calls) == 1
+    assert workflow_calls[0]["prompt"] == saved_prompt
+    analysis.refresh_from_db()
+    assert analysis.prompt == saved_prompt
+    assert analysis.status == "running"
+    assert analysis.content is None

@@ -10,7 +10,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 import GatewayEmptyState from "../GatewayEmptyState";
 import { loadColumnState, saveColumnState } from "./column-state";
-import { fromControl, opensRow } from "./grid-events";
+import { fromControl, noteClick, opensRow } from "./grid-events";
 
 const FILL = { height: "100%", width: "100%" };
 
@@ -217,6 +217,7 @@ export default function GatewayGrid({
   return (
     <Box
       data-testid="gateway-grid"
+      onClickCapture={noteClick}
       sx={{
         ...CHROME_SX,
         // A fixed height, or (none given) fill the rest of the page frame.
