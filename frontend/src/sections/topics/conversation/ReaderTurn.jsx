@@ -54,6 +54,7 @@ import {
   later,
   moment,
   sameDay,
+  WHO,
 } from "./readerWords";
 import {
   BrokeBy,
@@ -155,6 +156,19 @@ UserWords.propTypes = {
   first: PropTypes.bool,
   whole: PropTypes.bool,
 };
+
+// A third person on a recorded call is neither of the two: what they said
+// stands between the others under a name of its own.
+function OtherWords({ message }) {
+  const { model } = useReader();
+  const marks = useMemo(() => marksOf(model, message), [model, message]);
+  return (
+    <p className="own" data-m={message.index} dir="auto">
+      <MarkedText text={`${WHO.other}: ${message.text.trim()}`} marks={marks} />
+    </p>
+  );
+}
+OtherWords.propTypes = { message: PropTypes.object.isRequired };
 
 // ---- Tool calls ----
 
@@ -901,6 +915,14 @@ function Turn({ x, view, begins, after }) {
                 first={part === firstUser}
                 whole={view.whole.has(part.index)}
               />
+            </React.Fragment>
+          );
+        }
+        if (part.role === "other") {
+          return (
+            <React.Fragment key={part.index}>
+              {gap}
+              <OtherWords message={part} />
             </React.Fragment>
           );
         }

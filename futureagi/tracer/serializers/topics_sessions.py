@@ -22,6 +22,8 @@ DEFAULT_WINDOW = timedelta(days=7)
 MAX_WINDOW = timedelta(days=93)
 KINDS = ("examples", "all", "ended_badly", "ids")
 BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
+# Whose a message is; "other": a third person on a recorded call.
+SPEAKERS = ("user", "agent", "tool", "other")
 MAX_PAGE = 50
 DEFAULT_PAGE = 20
 DEFAULT_IDS = 1000
@@ -249,7 +251,7 @@ class TopicTranscriptToolSerializer(serializers.Serializer):
 
 class TopicTranscriptTurnSerializer(serializers.Serializer):
     index = serializers.IntegerField()
-    role = serializers.ChoiceField(choices=("user", "agent", "tool"))
+    role = serializers.ChoiceField(choices=SPEAKERS)
     text = serializers.CharField(allow_blank=True)
     tool = TopicTranscriptToolSerializer(allow_null=True)
     broke = serializers.BooleanField()
@@ -275,7 +277,7 @@ class TopicTranscriptExchangeSerializer(serializers.Serializer):
 
 class TopicTranscriptTimelineSerializer(serializers.Serializer):
     turn = serializers.IntegerField()
-    role = serializers.ChoiceField(choices=("user", "agent", "tool"))
+    role = serializers.ChoiceField(choices=SPEAKERS)
     status = serializers.ChoiceField(choices=("ok", "error", "broke"))
 
 

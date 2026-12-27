@@ -225,6 +225,37 @@ def test_each_line_of_a_call_shows_its_own_words():
     assert [(m["role"], m["text"]) for m in turns] == lines
 
 
+def test_a_third_person_on_a_call_speaks_for_themselves():
+    """Neither the caller nor the agent: their words are nobody else's, also
+    where they speak first, and a quote of them marks no reply as broken."""
+    content, _said = _session_of(
+        [
+            ("supervisor", "This call is recorded."),
+            ("user", "Where is my refund?"),
+            ("agent", "Let me ask."),
+            ("supervisor", "Your refund is refused."),
+            ("agent", "Sorry about that."),
+        ]
+    )
+
+    def broke(quote):
+        turns = transcript.parse_turns(
+            content, broke_turn=1, quotes=[{"quote": quote, "turn": 1}]
+        )
+        return [m["text"] for m in turns if m["broke"]]
+
+    turns = [(m["role"], m["text"]) for m in transcript.parse_turns(content)]
+    assert [turn for turn in turns if turn[1]] == [
+        ("other", "This call is recorded."),
+        ("user", "Where is my refund?"),
+        ("agent", "Let me ask."),
+        ("other", "Your refund is refused."),
+        ("agent", "Sorry about that."),
+    ]
+    assert broke("Your refund is refused.") == []
+    assert broke("Let me ask.") == ["Let me ask."]
+
+
 def _session_of(call, *turns):
     """A session of a recorded call, its ``(role, words)``, and then ``turns``,
     as the loaders make it: ``(the text the model reads, what was written)``."""

@@ -23,7 +23,7 @@ import {
 import { useReader } from "./readerContext";
 import { CutTip, Door, Letter, Press, Square } from "./ReaderParts";
 import { count, find, same, sizeOf, tidy, tied } from "./readerText";
-import { dayAndClock, lasted, money } from "./readerWords";
+import { dayAndClock, lasted, money, WHO } from "./readerWords";
 import { BrokeByLine, VerdictLine } from "./ReadingVerdict";
 import { useVerdict } from "./verdictContext";
 import { brokeNow, hereName, hereWords } from "./verdictWords";
@@ -32,8 +32,6 @@ import { brokeNow, hereName, hereWords } from "./verdictWords";
 // what does not fit, what the user wanted and how it ended. Beside two
 // columns the user's side of the conversation is its table of contents, one
 // line a turn; in one column the same turns stand as numbers over the words.
-
-const WHO = { user: "User", agent: "Agent", tool: "Tool" };
 
 // The names and numbers of the sentence that stand in the conversation, each
 // a way there. A comma or a bracket beside one stays on its line.

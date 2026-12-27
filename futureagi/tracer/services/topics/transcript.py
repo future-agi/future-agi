@@ -9,6 +9,7 @@ line at a time:
       -> more of what the call returned       a continuation of the call
     Step answer (turn) -> ERROR timeout       a failed step
     Assistant: Your refund is done.           the agent's reply
+    Someone else: I am the owner              a third person on a recorded call
     [… 3 turns omitted …]                     turns left out of a long session
 
 ``broke_turn`` on a reading is the 1-based ``[Turn N]`` exchange number (1
@@ -71,6 +72,8 @@ _REPLACED = re.compile(r"<[A-Z_]+(?:>|$)")
 
 _USER = re.compile(r"^\s*(?:\[Turn (\d+)\] )?User: ?(.*)$")
 _AGENT = re.compile(r"^\s*Assistant: ?(.*)$")
+# ``units.OTHER_SPEAKER``.
+_OTHER = re.compile(r"^\s*Someone else: ?(.*)$")
 _TOOL = re.compile(r'^\s*(Tool|Step) ("(?:[^"\\]|\\.)*"|\S+)(.*)$')
 _RETURNED = re.compile(r"^\s*-> ?(.*)$")
 _OMITTED = re.compile(r"^\[… (\d+) turns omitted …\]$")
@@ -291,12 +294,7 @@ def _quoted_reply(messages: list[dict], quotes) -> dict | None:
         if not re.search(r"\w", _REPLACED.sub("", quote)):
             continue
         for message in messages:
-            # Below a tool's line is what it returned; below a speaker's, what
-            # someone else said after them.
-            own = message["text"]
-            if message["role"] != "tool":
-                own = own.partition("\n")[0]
-            if _holds(own, quote):
+            if _holds(message["text"], quote):
                 if message["role"] == "agent":
                     return message
                 break
@@ -323,8 +321,9 @@ def _mark_broke(messages: list[dict], broke_turn, *, call=False, quotes=None) ->
 def parse_turns(
     content: str | None, *, unit: str = "sessions", broke_turn=None, quotes=None
 ) -> list[dict]:
-    """The unit text as messages ``{index, role: user|agent|tool, text, tool:
-    {name, status} | None, broke, turn, omitted_before, steps_unlisted}``.
+    """The unit text as messages ``{index, role: user|agent|tool|other, text,
+    tool: {name, status} | None, broke, turn, omitted_before,
+    steps_unlisted}``, ``other`` for a third person on a recorded call.
     ``broke`` marks the last agent message of exchange ``broke_turn`` or, in a
     text that holds a recorded call, the one there that the reading's
     ``quotes`` come from, and none when they hold no words of the agent.
@@ -358,12 +357,13 @@ def parse_turns(
             omitted = 0
             continue
         agent = _AGENT.match(line)
-        if agent:
+        spoken = agent or _OTHER.match(line)
+        if spoken:
             messages.append(
                 _message(
                     len(messages),
-                    "agent",
-                    agent.group(1),
+                    "agent" if agent else "other",
+                    spoken.group(1),
                     max(exchange, 1),
                     omitted=omitted,
                     unlisted=unlisted,

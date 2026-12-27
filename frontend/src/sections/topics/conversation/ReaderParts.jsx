@@ -14,6 +14,7 @@ import { ASKED } from "./readerCounts";
 import { lettered, markClass, stretches } from "./readerMarks";
 import { aboutQuote, noOf } from "./readerModel";
 import { tidy } from "./readerText";
+import { WHO } from "./readerWords";
 import { useVerdict } from "./verdictContext";
 
 // The small parts every piece of the reader is made of.
@@ -83,8 +84,6 @@ Letter.propTypes = {
   to: PropTypes.oneOf(["words", "claim"]).isRequired,
   red: PropTypes.bool,
 };
-
-const WHO = { user: "User", agent: "Agent", tool: "Tool" };
 
 /** A name or number of the sentence, `words`, as the way to its place in the
  * conversation; hover and focus light both ends, the tooltip says where it

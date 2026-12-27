@@ -27,6 +27,7 @@ import {
   sentenceOf,
   titleOf,
   wantedOf,
+  WHO,
 } from "./readerWords";
 import { ASKED, countedOf } from "./readerCounts";
 import { doorsOf } from "./readerDoors";
@@ -37,7 +38,6 @@ import { hereName } from "./verdictWords";
 // it is, what does not fit between the two, and the turn the reader opens
 // on. Pure: the same answer always gives the same screen.
 
-const WHO = { user: "User", agent: "Agent", tool: "Tool" };
 const LANGS = {
   english: "en",
   arabic: "ar",

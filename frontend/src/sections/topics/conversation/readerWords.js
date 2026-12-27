@@ -16,6 +16,15 @@ export const OUTCOMES = {
   unclear: ["Unclear", "default"],
 };
 
+/** Whose a message is, by its role; "other" is a third person on a recorded
+ * call. */
+export const WHO = {
+  user: "User",
+  agent: "Agent",
+  tool: "Tool",
+  other: "Someone else",
+};
+
 export const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const small = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 

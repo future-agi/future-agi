@@ -299,6 +299,29 @@ describe("a conversation that broke", () => {
     expect(rows()[17]).toBe("orders.lookupid 17Failed: HTTP 503");
   });
 
+  it("gives a third person on a call their own words", () => {
+    const quotes = [{ text: "Your refund is refused", turn: 1 }];
+    mount(
+      answer(
+        [
+          said(1, "user", "Where is my refund?"),
+          said(1, "agent", "Let me ask."),
+          said(1, "other", "This is Dana. Your refund is refused."),
+          said(1, "agent", "Sorry about that."),
+        ],
+        { diagnosis: found({ quotes }) },
+      ),
+    );
+    const other = words().querySelector(".own");
+    expect(other).toHaveTextContent(
+      /^Someone else: This is Dana\. Your refund is refused/,
+    );
+    expect(other.closest(".reply")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Quote A, Someone else, turn 1/ }),
+    ).toBeVisible();
+  });
+
   it("holds More of how the user took it in its own row", () => {
     mount(refund());
     fireEvent.click(
