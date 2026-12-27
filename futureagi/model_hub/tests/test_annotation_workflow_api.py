@@ -6360,7 +6360,13 @@ class TestProgress:
         cat_label = AnnotationsLabels.objects.create(
             name="Choice",
             type="categorical",
-            settings={"options": ["Don't know"], "multi_choice": True},
+            settings={
+                "options": [{"label": "Don't know"}, {"label": "Other"}],
+                "multi_choice": True,
+                "rule_prompt": "",
+                "auto_annotate": False,
+                "strategy": None,
+            },
             organization=organization,
             workspace=workspace,
         )
