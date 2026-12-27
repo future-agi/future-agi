@@ -19,11 +19,13 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
-from tracer.models.project import Project
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
-from tracer.utils.workspace_scope import project_workspace_scope_q
+from tracer.utils.workspace_scope import (
+    project_queryset_for_request,
+    project_workspace_scope_q,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -138,11 +140,11 @@ class ImagineAnalysisView(APIView):
         )
         if traces.exists():
             return True
-        project_in_scope = Project.no_workspace_objects.filter(
-            project_workspace_scope_q(request),
-            id=saved_view.project_id,
-            deleted=False,
-        ).exists()
+        project_in_scope = (
+            project_queryset_for_request(request)
+            .filter(id=saved_view.project_id)
+            .exists()
+        )
         if not project_in_scope or not collector_tombstones.clickhouse_reads_enabled():
             return False
         canonical_trace_id = str(trace_uuid)
