@@ -149,11 +149,11 @@ class TestUnitText:
         assert '"error": "quota_exceeded"' in text
 
     def test_a_session_within_the_budget_is_sent_whole(self, load):
-        reply = " ".join(f"{n}. noun number {n}" for n in range(1, 401))
-        assert 7000 < len(reply) < units.SESSION_CHARS
-        out, _ = load({"nouns": [("List 400 nouns.", [], reply, None)]})
+        reply = " ".join(f"{n}. noun number {n}" for n in range(1, 1101))
+        assert 23_000 < len(reply) < 24_000 - 100
+        out, _ = load({"nouns": [("List 1100 nouns.", [], reply, None)]})
         assert out["nouns"].content == (
-            f"[Turn 1] User: List 400 nouns.\nAssistant: {reply}"
+            f"[Turn 1] User: List 1100 nouns.\nAssistant: {reply}"
         )
 
     def test_a_long_message_keeps_its_start_and_end_with_the_cut_marked(self, load):
@@ -636,6 +636,23 @@ class TestQuotes:
             )
             assert out["failure_present"] is (stands and not unseen)
 
+    def test_a_missing_source_named_only_as_the_failure_mode_is_no_failure(self):
+        """A lens that asks something else holds no word of the failure."""
+        raw = {
+            "lens_answer": "The user wanted the agent to draft the protocol",
+            "failure_present": True,
+            "failure_basis": "shown",
+            "failure_mode": "No source shown",
+            "evidence": [
+                {"quote": "The meeting opened at 9:00", "supports": "failure"}
+            ],
+        }
+        out = reading(self.PLAIN, raw)
+        assert not out["failure_present"]
+        assert out["unbacked_failure"] == "no_contradiction"
+        kept = normalise({"failure_mode": "No refund found"}, [])
+        assert kept["failure_mode"] == "No refund found"
+
     TOOLED = (
         "[Turn 1] User: My H10 sensor won't pair.\n"
         'Tool search_manual {"q": "H10"} -> {"pages": 3}\n'
@@ -965,6 +982,12 @@ class TestQuotes:
                 True,
             ),
             (
+                "Agent gave steps and did not mention that the lookup failed",
+                "contradicted",
+                ["1. Open it", "no_steps"],
+                True,
+            ),
+            (
                 "Agent missed the inverted role check",
                 "shown",
                 ["Please share more details."],
@@ -972,6 +995,13 @@ class TestQuotes:
             ),
             # Its end or its amount is not, whatever the reading calls it.
             ("Agent's fix was cut off", "wrong", ["Please share more details."], False),
+            ("Agent's fix was cut off", "shown", ["Please share more details."], False),
+            (
+                "Agent's steps were cut off",
+                "contradicted",
+                ["1. Open it", "no_steps"],
+                False,
+            ),
             # The user had all of it, and says so afterwards.
             (
                 "Agent did not give the refund number",

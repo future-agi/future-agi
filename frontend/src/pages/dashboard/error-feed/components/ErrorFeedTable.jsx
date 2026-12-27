@@ -143,7 +143,7 @@ const COLUMNS = [
   { id: "status", label: "Status", sortable: false, width: 120 },
   {
     id: "traceCount",
-    label: "Events",
+    label: "Traces",
     sortable: true,
     width: 76,
     align: "right",
@@ -915,7 +915,7 @@ export default function ErrorFeedTable({
                       </Tooltip>
                     </TableCell>
 
-                    {/* Events */}
+                    {/* Traces (an issue's events can be more: see its page) */}
                     <TableCell align="right">
                       <Typography
                         typography="s2_1"
@@ -953,11 +953,7 @@ export default function ErrorFeedTable({
 
                     {/* Discrete 7d daily activity sparkline */}
                     <TableCell>
-                      <ErrorTrendSparkline
-                        data={row.trends}
-                        days={7}
-                        totalEvents={row.trace_count}
-                      />
+                      <ErrorTrendSparkline data={row.trends} days={7} />
                     </TableCell>
 
                     {/* Last seen */}

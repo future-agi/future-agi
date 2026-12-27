@@ -4,7 +4,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import RunRowMenu from "../RunRowMenu";
 import RunRowMenuHost from "../RunRowMenuHost";
 
-const { simulateUpload } = vi.hoisted(() => ({ simulateUpload: vi.fn() }));
 vi.mock("../cellContext", () => ({ useCell: (props) => props }));
 vi.mock("src/api/develop/runs", async (original) => ({
   ...(await original()),
@@ -15,7 +14,7 @@ vi.mock("src/api/develop/runs", async (original) => ({
   }),
 }));
 vi.mock("src/sections/common/Runs/useRunActions", () => ({
-  default: () => ({ simulateUpload }),
+  default: () => ({}),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 const run = {
@@ -57,34 +56,48 @@ describe("leaderboard row menu across disposable grid cells", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("keeps the same menu DOM across polls and invokes the real shared action", () => {
-    const onClose = vi.fn();
-    const { rerender } = render(
+  it("offers no simulated upload on a run that waits for results", () => {
+    render(
       <RunRowMenuHost
         menu={menu}
         rows={[run]}
         context={context}
+        onClose={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Copy run ID" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Simulate/)).toBeNull();
+  });
+
+  it("keeps the same menu DOM across polls and invokes the action", () => {
+    const onClose = vi.fn();
+    const copyText = vi.fn();
+    const { rerender } = render(
+      <RunRowMenuHost
+        menu={menu}
+        rows={[run]}
+        context={{ ...context, copyText }}
         onClose={onClose}
       />,
     );
-    const item = screen.getByRole("menuitem", { name: /Simulate the upload/ });
+    const item = screen.getByRole("menuitem", { name: "Copy run ID" });
     rerender(
       <RunRowMenuHost
         menu={{ ...menu }}
         rows={[{ ...run, updated_at: "2026-10-25T08:00:00Z" }]}
-        context={{ ...context }}
+        context={{ ...context, copyText }}
         onClose={onClose}
       />,
     );
-    expect(screen.getByRole("menuitem", { name: /Simulate the upload/ })).toBe(
-      item,
-    );
+    expect(screen.getByRole("menuitem", { name: "Copy run ID" })).toBe(item);
     fireEvent.click(item);
-    expect(simulateUpload).toHaveBeenCalledOnce();
+    expect(copyText).toHaveBeenCalledWith("waiting", "Copied run id");
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("updates permission and run-status gates while the menu is open", () => {
+  it("updates permission gates while the menu is open", () => {
     const onClose = vi.fn();
     const { rerender } = render(
       <RunRowMenuHost
@@ -102,24 +115,10 @@ describe("leaderboard row menu across disposable grid cells", () => {
         onClose={onClose}
       />,
     );
-    expect(
-      screen.getByRole("menuitem", { name: /Simulate the upload/ }),
-    ).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitem", { name: "Edit…" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    rerender(
-      <RunRowMenuHost
-        menu={menu}
-        rows={[{ ...run, status: "Completed" }]}
-        context={context}
-        onClose={onClose}
-      />,
-    );
-    expect(
-      screen.queryByRole("menuitem", { name: /Simulate the upload/ }),
-    ).toBeNull();
   });
 
   it("refreshes experiment-group membership and closes if grouping changes", () => {

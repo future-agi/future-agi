@@ -422,12 +422,10 @@ func (h *Handlers) buildOrgFailoverConfig(r *tenant.RoutingConfig) config.Failov
 		}
 	}
 
-	// Legacy flat fields as fallback.
+	// Legacy flat fields as fallback. With no list there either, the default list
+	// applies (routing.Failover.ShouldFailover).
 	if len(cfg.OnStatusCodes) == 0 && len(r.FallbackStatusCodes) > 0 {
 		cfg.OnStatusCodes = r.FallbackStatusCodes
-	}
-	if len(cfg.OnStatusCodes) == 0 {
-		cfg.OnStatusCodes = routing.DefaultFailoverStatusCodes
 	}
 
 	return cfg

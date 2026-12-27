@@ -168,7 +168,6 @@ def _text(k, side):
     )
     return SimpleNamespace(
         content=content,
-        content_unavailable=False,
         source_created_at=ARRIVED + timedelta(minutes=k),
         metrics={"source_trace_ids": [f"t-{k}-{side}-1", f"t-{k}-{side}-2"]},
     )

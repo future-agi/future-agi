@@ -109,7 +109,6 @@ describe("CompareGraphPair", () => {
     );
     expect(compareProps).toMatchObject({
       filters: baseProps.compareFilters,
-      extraFilters: baseProps.compareExtraFilters,
       dateFilter: baseProps.compareDateFilter,
       graphEndpoint: baseProps.graphEndpoint,
       trafficLabel: "sessions",
@@ -117,6 +116,49 @@ describe("CompareGraphPair", () => {
     });
     expect(compareProps.lineColorOverride).toBeTruthy();
     expect(compareProps.barColorOverride).toBeTruthy();
+  });
+
+  it("sends each panel filter once, so 16 of them stay within the server's limit of 32", () => {
+    const panelFilters = Array.from({ length: 16 }, (_, index) => ({
+      column_id: `attribute_${index}`,
+      filter_config: {
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: `value-${index}`,
+      },
+    }));
+    const pageFilter = { column_id: "status", filter_config: {} };
+
+    render(
+      <ThemeProvider theme={createTheme()}>
+        <CompareGraphPair
+          {...baseProps}
+          showCompare
+          // The pages pass their whole list and the panel's part of it.
+          primaryFilters={[pageFilter, ...panelFilters]}
+          primaryExtraFilters={panelFilters}
+          compareFilters={[pageFilter, ...panelFilters]}
+          compareExtraFilters={panelFilters}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(renderedGraphs).toHaveLength(2);
+    renderedGraphs.forEach((graph) => {
+      const sent = combineGraphFilters({
+        filters: graph.filters,
+        extraFilters: graph.extraFilters,
+        metricFilters: [],
+        dateFilter: {
+          dateFilter: ["2026-12-14T00:00:00Z", "2026-12-21T00:00:00Z"],
+        },
+        hasEvalFilter: false,
+      });
+      const names = sent.map((filter) => filter.column_id);
+      expect(new Set(names).size).toBe(names.length);
+      expect(sent.length).toBeLessThanOrEqual(32);
+      expect(graph.hasActiveFilter).toBe(true);
+    });
   });
 
   it("uses compareDateFilter instead of primary created_at when primary created_at is stripped for compareFilters", () => {

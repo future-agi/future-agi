@@ -36,7 +36,6 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
-	"runtime/metrics"
 	"strconv"
 	"strings"
 	"syscall"
@@ -48,18 +47,16 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/pricing"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"github.com/future-agi/future-agi/fi-collector/pkg/traceavailable"
-	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
 type rootConfig struct {
-	Writer     chwriter.Config               `yaml:"writer"`
-	Server     server.Config                 `yaml:"server"`
-	Auth       auth.Config                   `yaml:"auth"`
-	Observed   observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
-	Trajectory trajectory.Config             `yaml:"trajectory"`
-	Catalog    struct {
+	Writer   chwriter.Config               `yaml:"writer"`
+	Server   server.Config                 `yaml:"server"`
+	Auth     auth.Config                   `yaml:"auth"`
+	Observed observedcatalog.RuntimeConfig `yaml:"observed_catalog"`
+	Catalog  struct {
 		Mode string `yaml:"mode"`
 	} `yaml:"catalog"`
 	PropertyCatalog struct {
@@ -173,15 +170,6 @@ func main() {
 	if pricer != nil {
 		opts = append(opts, server.WithPricer(pricer))
 	}
-	seenRdb, err := seenRedisFrom(cfg.Trajectory, os.Getenv)
-	if err != nil {
-		log.Error("invalid trajectory seen-store Redis configuration", "err", err)
-		os.Exit(1)
-	}
-	if seenRdb != nil {
-		defer seenRdb.Close()
-	}
-	opts = append(opts, trajectoryOptions(ctx, log, cfg.Trajectory, writer, rdb, seenRdb, authenticator)...)
 	var replayDone chan struct{}
 	var finalReplay func(context.Context) (int, error)
 	if cfg.Observed.Mode != "disabled" {
@@ -353,8 +341,6 @@ func logStarting(log *slog.Logger, cfg rootConfig) {
 		"http_addr", cfg.Server.HTTPAddr,
 		"admin_addr", resolveAdminAddr(cfg),
 		"ch_url", chURL,
-		"trajectory_mode", cfg.Trajectory.Mode,
-		"bill_deduped_bytes", cfg.Trajectory.BillsDedupedBytes(),
 	)
 }
 
@@ -543,19 +529,7 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	if c.Observed.Mode != "disabled" && c.Writer.AsyncInsert {
 		return fmt.Errorf("observed catalog requires confirmed canonical inserts; async_insert without wait is unsupported")
 	}
-	c.Trajectory, err = trajectory.ConfigFromEnv(c.Trajectory, os.Getenv)
-	if err != nil {
-		return err
-	}
-	if c.Trajectory.Mode != trajectory.ModeOff && c.Writer.AsyncInsert {
-		// Pointer rows must be confirmed (and refused synchronously when a
-		// column is missing); async_insert without wait gives neither.
-		return fmt.Errorf("trajectory dedup requires synchronous ClickHouse inserts; async_insert is unsupported with FI_TRAJECTORY_DEDUP_MODE=%s", c.Trajectory.Mode)
-	}
-	// The store ships dormant: every enable setting stops the collector. The
-	// gate and the rest of the enable path stay wired (trajectoryOptions) for
-	// the release that lifts this.
-	return c.Trajectory.RequireDormant()
+	return nil
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -684,48 +658,6 @@ type admissionReporter interface {
 	Admission() server.Admission
 }
 
-// trajectoryReporter is the part of the server the /healthz trajectory
-// section reads.
-type trajectoryReporter interface {
-	TrajectoryStats() (server.TrajectoryStats, bool)
-}
-
-// trajectoryHealth is the /healthz "trajectory" section: the store's
-// cumulative counters, the Go runtime's mapped memory next to its limit, and
-// the dead-letter file's size. wired is false while the store is not wired
-// (dedup off), and the section is then left out, so the body is unchanged.
-func trajectoryHealth(traj trajectoryReporter, w *chwriter.Writer) (section map[string]any, wired bool) {
-	stats, ok := traj.TrajectoryStats()
-	if !ok {
-		return nil, false
-	}
-	section = map[string]any{
-		"stats":                 stats,
-		"process_start_unix":    processStart.Unix(),
-		"go_memory_total_bytes": goMappedMemoryBytes(),
-		"dead_letter_bytes":     w.DeadLetterBytes(),
-	}
-	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
-		section["go_memory_limit_bytes"] = limit
-	}
-	return section, true
-}
-
-// goMappedMemoryBytes is the memory the Go runtime has mapped and not
-// returned to the OS: what GOMEMLIMIT bounds, and close to the RSS of a
-// collector, which has no cgo.
-func goMappedMemoryBytes() int64 {
-	samples := []metrics.Sample{
-		{Name: "/memory/classes/total:bytes"},
-		{Name: "/memory/classes/heap/released:bytes"},
-	}
-	metrics.Read(samples)
-	if samples[0].Value.Kind() != metrics.KindUint64 || samples[1].Value.Kind() != metrics.KindUint64 {
-		return -1
-	}
-	return int64(samples[0].Value.Uint64() - samples[1].Value.Uint64())
-}
-
 type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
@@ -750,11 +682,6 @@ func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routing
 	if admission != nil {
 		body["limits"] = admission.Limits()
 		body["admission"] = admission.Admission()
-	}
-	if traj, ok := admission.(trajectoryReporter); ok {
-		if section, wired := trajectoryHealth(traj, w); wired {
-			body["trajectory"] = section
-		}
 	}
 	rw.WriteHeader(code)
 	_ = json.NewEncoder(rw).Encode(body)

@@ -31,7 +31,11 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import Field
 
-from mcp_server.oauth_utils import is_allowed_redirect_uri
+from mcp_server.oauth_utils import (
+    SCOPE_VERSION,
+    is_allowed_redirect_uri,
+    widen_pre_split_scopes,
+)
 
 logger = structlog.get_logger(__name__)
 _DEFAULT_CACHE = cache
@@ -490,6 +494,9 @@ class FutureAGIRefreshToken(RefreshToken):
     session_hash: str | None = None
     # Shared identifier for the grant family across refresh rotations.
     grant_id: str | None = None
+    # oauth_utils.SCOPE_VERSION at the sign-in, passed on by every refresh. None
+    # for a sign-in made before the online evaluation writes had a group.
+    scope_version: int | None = None
     # Set when loaded from a spent-token record: the token was already
     # consumed by rotation, so /revoke can end its grant but /token refuses it.
     spent: bool = Field(default=False, exclude=True)
@@ -1103,6 +1110,23 @@ def _without_disallowed_redirect_uris(
     return client.model_copy(update={"redirect_uris": kept})
 
 
+def _with_split_scopes(
+    client: OAuthClientInformationFull,
+) -> OAuthClientInformationFull:
+    """The client, allowed to ask for the online evaluation writes as well when
+    it registered for ``observability``.
+
+    That group was part of ``observability`` until it got its own name, so a
+    client registered before then does not list it. This only lets the client
+    ask: the person still chooses the group on the consent page."""
+    scopes = (client.scope or "").split()
+    if "observability" not in scopes or "observability_eval_writes" in scopes:
+        return client
+    return client.model_copy(
+        update={"scope": " ".join([*scopes, "observability_eval_writes"])}
+    )
+
+
 def _frontend_base_url() -> str:
     """The UI the consent page lives on: settings.FRONTEND_BASE_URL
     (FRONTEND_URL, else APP_BASE_URL), or the dev UI when neither is set."""
@@ -1135,7 +1159,7 @@ class FutureAGIOAuthProvider:
         except Exception:
             logger.exception("oauth_get_client_failed", client_id=client_id)
             return None
-        return _without_disallowed_redirect_uris(client)
+        return _with_split_scopes(_without_disallowed_redirect_uris(client))
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         client_id = client_info.client_id
@@ -1381,6 +1405,7 @@ class FutureAGIOAuthProvider:
                 access_expires_at=access_data.expires_at,
                 session_hash=session_hash,
                 grant_id=grant_id,
+                scope_version=SCOPE_VERSION,
             )
         # Parallel submissions of the same code can all reach the owner claim,
         # but they carry the same principal. Commit consumes the code, renews
@@ -1521,6 +1546,9 @@ class FutureAGIOAuthProvider:
             return None
         # The account is checked in exchange_refresh_token, not here, so that
         # /revoke can still load and delete the token of an inactive account.
+        # The client may ask for its groups by the old or by the new list.
+        if rt.scope_version is None:
+            return rt.model_copy(update={"scopes": widen_pre_split_scopes(rt.scopes)})
         return rt
 
     async def exchange_refresh_token(
@@ -1620,6 +1648,15 @@ class FutureAGIOAuthProvider:
                 error_description="refresh token is no longer valid",
             )
         effective_scopes = scopes if scopes else refresh_token.scopes
+        # A sign-in without a version holds the evaluation writes by that alone.
+        # The reply and the new tokens name the groups it was approved for: a
+        # client refuses a reply that names a group it did not ask for.
+        if refresh_token.scope_version is None and "observability" in effective_scopes:
+            effective_scopes = [
+                scope
+                for scope in effective_scopes
+                if scope != "observability_eval_writes"
+            ]
         grant_id = refresh_token.grant_id or secrets.token_urlsafe(32)
 
         # Remember the consumed token and its grant so revoking it later still
@@ -1643,6 +1680,7 @@ class FutureAGIOAuthProvider:
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
             cache_backed=True,
+            scope_version=refresh_token.scope_version,
         )
 
         # Generate new refresh token (rotation)
@@ -1655,6 +1693,7 @@ class FutureAGIOAuthProvider:
             connection_id=refresh_token.connection_id,
             connection_generation=refresh_token.connection_generation,
             api_key_id=refresh_token.api_key_id,
+            scope_version=refresh_token.scope_version,
         )
 
         # Store new access token, paired with the new refresh token
@@ -1689,6 +1728,7 @@ class FutureAGIOAuthProvider:
             access_expires_at=access_data.expires_at,
             session_hash=token_session_hash,
             grant_id=grant_id,
+            scope_version=refresh_token.scope_version,
         )
         # Re-check grant revocation before committing the rotated pair in case an
         # older token of the grant was revoked while minting.

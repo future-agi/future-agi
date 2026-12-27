@@ -103,7 +103,9 @@ def fake_dns(monkeypatch):
             "rebound.langfuse.example": ["10.0.0.8"],
         }
     )
-    monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", raising=False)
+    # Private hosts turned off by the operator. Unset, webhooks still refuse
+    # them and a self-hosted Langfuse is allowed; that has its own tests below.
+    monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "false")
     monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
     monkeypatch.setattr(ssrf_guard.socket, "getaddrinfo", dns)
     return dns
@@ -731,10 +733,20 @@ class TestExternalEvalLangfuseOutboundGuard:
             "https://rebound.langfuse.example",
         ],
     )
-    def test_configure_evaluations_api_allows_private_langfuse_hosts_when_opted_in(
-        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    @pytest.mark.parametrize("setting", [None, "", "true"])
+    def test_configure_evaluations_api_allows_private_langfuse_hosts_on_self_hosted(
+        self,
+        sdk_api_client,
+        langfuse_eval_template,
+        fake_dns,
+        monkeypatch,
+        setting,
+        host,
     ):
-        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        if setting is None:
+            monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS")
+        else:
+            monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", setting)
         eval_name = f"private-lf-{uuid.uuid4().hex[:8]}"
         response = sdk_api_client.post(
             "/sdk/api/v1/configure-evaluations/",
@@ -758,10 +770,20 @@ class TestExternalEvalLangfuseOutboundGuard:
             "ftp://10.0.0.8:3000",
         ],
     )
-    def test_configure_evaluations_api_still_rejects_never_allowed_hosts_when_opted_in(
-        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    @pytest.mark.parametrize("setting", [None, "true"])
+    def test_configure_evaluations_api_still_rejects_never_allowed_hosts_on_self_hosted(
+        self,
+        sdk_api_client,
+        langfuse_eval_template,
+        fake_dns,
+        monkeypatch,
+        setting,
+        host,
     ):
-        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        if setting is None:
+            monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS")
+        else:
+            monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", setting)
         eval_name = f"never-lf-{uuid.uuid4().hex[:8]}"
         response = sdk_api_client.post(
             "/sdk/api/v1/configure-evaluations/",
@@ -781,10 +803,20 @@ class TestExternalEvalLangfuseOutboundGuard:
             "https://rebound.langfuse.example",
         ],
     )
-    def test_configure_evaluations_api_ignores_private_optin_on_managed_cloud(
-        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    @pytest.mark.parametrize("setting", [None, "true"])
+    def test_configure_evaluations_api_refuses_private_hosts_on_managed_cloud(
+        self,
+        sdk_api_client,
+        langfuse_eval_template,
+        fake_dns,
+        monkeypatch,
+        setting,
+        host,
     ):
-        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        if setting is None:
+            monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS")
+        else:
+            monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", setting)
         monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
         eval_name = f"cloud-lf-{uuid.uuid4().hex[:8]}"
         response = sdk_api_client.post(
@@ -916,11 +948,21 @@ class TestExternalEvalLangfuseOutboundGuard:
             bill_mock.assert_not_called()
             children_mock.assert_not_called()
 
+    @pytest.mark.parametrize("setting", [None, "true"])
     @pytest.mark.django_db(transaction=True)
-    def test_run_external_eval_config_allows_private_host_with_optin_and_bills_once(
-        self, organization, workspace, langfuse_eval_template, fake_dns, monkeypatch
+    def test_run_external_eval_config_allows_private_host_and_bills_once(
+        self,
+        organization,
+        workspace,
+        langfuse_eval_template,
+        fake_dns,
+        monkeypatch,
+        setting,
     ):
-        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        if setting is None:
+            monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS")
+        else:
+            monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", setting)
         config = ExternalEvalConfig.objects.create(
             organization=organization,
             workspace=workspace,

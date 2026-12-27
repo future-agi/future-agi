@@ -639,18 +639,16 @@ class StartupComposeContractTests(unittest.TestCase):
         # once (native first) and then re-run the overlay's own check.
         services = render("production", overrides=OPERATOR_OVERRIDES)
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
-        heading = "### Upgrading an existing install: the trajectory store columns\n"
+        heading = "### Upgrading an existing install: ClickHouse CDC upgrades\n"
         section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
         block = section.split("```bash\n", 1)[1].split("```", 1)[0]
         commands = [
             shlex.split(line, comments=True)
             for line in block.replace("\\\n", " ").splitlines()
         ]
-        runs = [
-            command[3:]
-            for command in commands
-            if command[:3] == ["$COMPOSE", "run", "--rm"]
-        ]
+        # Without --no-deps each command first repeats the PostgreSQL schema job.
+        run = ["$COMPOSE", "run", "--rm", "--no-deps"]
+        runs = [command[4:] for command in commands if command[:4] == run]
         applied = []
         for phase in ("native", "cdc"):
             with self.subTest(phase=phase):

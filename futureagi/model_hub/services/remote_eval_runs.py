@@ -13,13 +13,21 @@ from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.services.dataset_quick_tests import QUICK_TEST_KIND, without_quick_tests
 from model_hub.services.experiment_run_writes import _RUN_KEY, _digest, _envelope
+from model_hub.services.remote_eval import mapped_inputs
 
 SETTLED = ("completed", "partial", "failed", "cancelled")
 
 
 def scoped_runs(org_id, workspace_id):
+    """The runs a remote scorer may score: those from the SDK or an upload.
+
+    A run the platform made is left out: its re-scored copy has no
+    NativeRunBinding, and one such run makes every read of the dataset's runs
+    fail (results_catalog.validate_evaluators).
+    """
     return ExperimentRun.no_workspace_objects.filter(
         deleted=False,
+        native_binding__isnull=True,
         dataset_version__deleted=False,
         dataset_version__dataset__deleted=False,
         dataset_version__dataset__organization_id=org_id,
@@ -55,6 +63,40 @@ def selected_run(org_id, workspace_id, run_id, row_ids=None, *, count_only=False
     if wanted is not None and not wanted <= found:
         raise ValidationError("Some selected rows do not belong to this run.")
     return run, len(items) if count_only else items
+
+
+def run_inputs(remote, run, item):
+    """A run row's inputs as the scorer reads them, by dataset column name.
+
+    A version saved from the dataset's table, or captured for a platform run,
+    keeps a row as ``{"values": {<column id>: text}}``, without its empty cells;
+    other rows are sent as stored.
+    """
+    meta = run.dataset_version.metadata or {}
+    # A version captured for a platform run keeps its columns in table_schema.
+    schema = (
+        meta
+        if meta.get("snapshot_format") == "dataset-rows-v1"
+        else meta.get("table_schema")
+    )
+    columns = schema.get("columns") if isinstance(schema, dict) else None
+    cells = item.input.get("values") if isinstance(item.input, dict) else None
+    if (
+        not isinstance(columns, list)
+        or not isinstance(cells, dict)
+        # An upload's own metadata may use these names for something else.
+        or not all(
+            isinstance(column, dict)
+            and isinstance(column.get("id"), str)
+            and isinstance(column.get("name"), str)
+            for column in columns
+        )
+    ):
+        return mapped_inputs(remote, item.input)
+    # Like Test on one row, a mapping may also name a column by its id.
+    by_id = {column["id"]: cells.get(column["id"], "") for column in columns}
+    named = {column["name"]: by_id[column["id"]] for column in columns}
+    return mapped_inputs(remote, {**by_id, **named} if remote.get("mapping") else named)
 
 
 def run_label(run):

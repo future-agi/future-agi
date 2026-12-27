@@ -18,7 +18,6 @@ import (
 // Priority 10: runs first so blocked IPs are rejected before auth or any processing.
 type Plugin struct {
 	enabled     bool
-	restricted  bool // the config lists allow entries, usable or not
 	allow       []net.IPNet
 	deny        []net.IPNet
 	tenantStore *tenant.Store
@@ -34,7 +33,7 @@ type orgACLNets struct {
 
 // New creates a new IP ACL plugin from config.
 func New(cfg config.IPACLConfig, tenantStore *tenant.Store) *Plugin {
-	p := &Plugin{enabled: cfg.Enabled, restricted: len(cfg.Allow) > 0, tenantStore: tenantStore}
+	p := &Plugin{enabled: cfg.Enabled, tenantStore: tenantStore}
 
 	for _, cidr := range cfg.Allow {
 		if n := parseCIDROrIP(cidr); n != nil {
@@ -51,8 +50,8 @@ func New(cfg config.IPACLConfig, tenantStore *tenant.Store) *Plugin {
 			slog.Warn("ip_acl: invalid deny entry, skipping", "entry", cidr)
 		}
 	}
-	if p.enabled && p.restricted && len(p.allow) == 0 {
-		slog.Warn("ip_acl: no allow entry is a valid IP address or CIDR range, denying all requests",
+	if p.enabled && len(cfg.Allow) > 0 && len(p.allow) == 0 {
+		slog.Warn("ip_acl: no allow entry is a valid IP address or CIDR range, the allow list restricts nobody",
 			"entries", len(cfg.Allow))
 	}
 
@@ -128,9 +127,9 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 			return models.ErrForbidden("Access denied: IP address is not allowed")
 		}
 
-		// If the allow list has entries, IP must match one. A list whose
-		// entries are all unusable matches nothing, so it denies (fail closed).
-		if p.restricted && !p.matchesAny(clientIP, p.allow) {
+		// If the allow list has valid entries, IP must match one. A list
+		// without any restricts nobody; New warns about it.
+		if len(p.allow) > 0 && !p.matchesAny(clientIP, p.allow) {
 			slog.Warn("ip_acl: request denied",
 				"ip", clientIP.String(),
 				"reason", "not_in_global_allow_list",
@@ -165,8 +164,8 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 				return models.ErrForbidden("Access denied: IP address is not allowed")
 			}
 
-			// Entries as configured, not as parsed: see the global list.
-			if len(orgCfg.IPACL.Allow) > 0 && !p.matchesAny(clientIP, nets.allow) {
+			// Only valid entries restrict: see the global list.
+			if len(nets.allow) > 0 && !p.matchesAny(clientIP, nets.allow) {
 				slog.Warn("ip_acl: request denied by org acl",
 					"ip", clientIP.String(),
 					"org_id", orgID,
@@ -231,7 +230,7 @@ func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig) *orgACLNets {
 	}
 
 	if len(acl.Allow) > 0 && len(nets.allow) == 0 {
-		slog.Warn("ip_acl: no org allow entry is a valid IP address or CIDR range, denying all requests of the org",
+		slog.Warn("ip_acl: no org allow entry is a valid IP address or CIDR range, the allow list restricts nobody",
 			"org_id", orgID, "entries", len(acl.Allow))
 	}
 

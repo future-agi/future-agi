@@ -82,6 +82,7 @@ import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
 import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
+import { comparable } from "./askChange";
 import { runBack } from "./askOrigin";
 import {
   agreement,
@@ -97,6 +98,7 @@ import {
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
 import { problemAnswer as trackProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
+import AskChangeSplit from "./AskChangeSplit";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -1066,6 +1068,7 @@ export default function AskRunView({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  change,
 }) {
   const navigate = useNavigate();
   const runPlace = useLocation();
@@ -1270,6 +1273,15 @@ export default function AskRunView({
     origin: inHub ? origin : null,
     done: runDone,
   });
+  // As SplitCard decides it: a Yes/No question, answered on both sides.
+  const splitCardShown =
+    comparable(versionSplit) &&
+    Boolean(question) &&
+    question.answerType !== ANSWER_TYPES.CATEGORY &&
+    [versionSplit.with, versionSplit.without].every(
+      (side) =>
+        answeredSplit(question, side.answers?.[question.configId]).answered > 0,
+    );
   const sampled = Boolean(run.sample?.is_sample);
   const topicsRate = useTopicsResolution({
     projectId,
@@ -2382,6 +2394,23 @@ export default function AskRunView({
             )}
           </Box>
         )}
+        {/* Only beside a summary: a run that is gone shows none of its answers.
+            In the hub the split card says the same once it has two sides. */}
+        {change &&
+          summary &&
+          question &&
+          !failedBeforeAnswering &&
+          !splitCardShown && (
+            <AskChangeSplit
+              projectId={projectId}
+              taskId={run.taskId}
+              tz={run.tz}
+              unit={unit}
+              question={question}
+              change={change}
+              live={live}
+            />
+          )}
         <StatusLine run={run} unit={unit} creating={creating} />
         {failedBeforeAnswering && (
           <Alert
@@ -2787,4 +2816,6 @@ AskRunView.propTypes = {
   // Insights hub only. Keep answering saved, resumed or stopped a live
   // task: (taskId).
   onLiveSaved: PropTypes.func,
+  // Asked about a change: what to compare its answers by (askChange.js).
+  change: PropTypes.string,
 };

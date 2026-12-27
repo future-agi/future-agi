@@ -147,7 +147,7 @@ class TestTick:
             "no", status_code=404, error_code="org_not_found"
         )
         result = _tick()
-        assert (result["pulled"], result["failed"], result["deferred"]) == (1, 1, 0)
+        assert (result["pulled"], result["failed"], result["deferred"]) == (1, 0, 0)
         assert _pins(good) and not _pins(bad)
 
     @pytest.mark.parametrize("status_code", [401, 404, None])

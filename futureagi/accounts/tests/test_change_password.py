@@ -195,6 +195,39 @@ def test_change_password_rejects_sso_only_account():
 
 
 @pytest.mark.unit
+def test_change_password_tells_an_account_without_one_how_to_set_it():
+    user = _fake_user(usable_password=False)
+    fake_cache = MagicMock()
+    fake_cache.get.return_value = 0
+    locked_qs = MagicMock()
+    locked_qs.get.return_value = user
+    with (
+        patch("accounts.views.signup._is_sos_access_session", return_value=False),
+        patch("accounts.views.signup.cache", fake_cache),
+        patch("accounts.views.signup.transaction.atomic", return_value=nullcontext()),
+        patch(
+            "accounts.views.signup.User.objects.select_for_update",
+            return_value=locked_qs,
+        ),
+        patch("accounts.views.signup._signs_in_with_sso", return_value=False),
+    ):
+        response = _post(
+            user,
+            {
+                "current_password": "Anything1!",
+                "new_password": "NewPassword2!",
+                "repeat_password": "NewPassword2!",
+            },
+        )
+
+    # The session alone sets no first password; the answer names what does.
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert "no password yet" in response.data["message"]
+    assert "Reset Password" in response.data["message"]
+    user.save.assert_not_called()
+
+
+@pytest.mark.unit
 def test_change_password_rejects_weak_and_reused_password():
     user = _fake_user(raw_password="OldPassword1!")
     fake_cache = MagicMock()
@@ -290,6 +323,7 @@ def test_change_password_updates_hash_retires_old_sessions_and_mints_new_pair():
             "accounts.views.signup.issue_tokens",
             return_value={"access": "new-access-jwt", "refresh": "new-refresh-jwt"},
         ) as issue_tokens,
+        patch("sockets.membership.revalidate_user_sockets") as revalidate_sockets,
     ):
         response = _post(
             user,
@@ -313,5 +347,7 @@ def test_change_password_updates_hash_retires_old_sessions_and_mints_new_pair():
     assert invalidate_challenges.call_count == 2
     clear_limits.assert_called_once_with(user)
     on_commit.assert_called_once()
+    # The other sessions' open sockets close with their tokens.
+    revalidate_sockets.assert_called_once_with(user.pk)
     fake_cache.delete.assert_any_call("refresh_token_ref-1")
     fake_cache.delete.assert_any_call("access_token_acc-1")

@@ -475,6 +475,50 @@ class TestEstimateAndBilling:
         assert "A sample of up to" not in body
         assert "Upgrade your plan in billing to run it." in body
 
+    @pytest.mark.parametrize("step", ["estimate", "launch", "preview", "ask"])
+    def test_a_credit_refusal_counts_in_the_dollar_credits_of_the_runs_page(
+        self, auth_client, execution, monkeypatch, step
+    ):
+        """Billing counts in cents, and a run's page in $1 credits."""
+        calls_of(execution, 6)
+        if step == "ask":
+            run_id = made(launch(auth_client, execution))["run_id"]
+            InsightRun.objects.filter(id=run_id).update(
+                status="completed", result={"categories": [{"id": "c1"}]}
+            )
+        monkeypatch.setattr(billing, "credits", lambda cost_usd, org_id=None: 130.0)
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda org_id, event_type, amount=1: CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                reason="Free tier AI Credits limit reached",
+                current_usage=1980.0,
+                limit=2000.0,
+            ),
+        )
+        if step == "launch":
+            response = launch(auth_client, execution)
+        else:
+            tail, body = {
+                "estimate": ("estimate/", {}),
+                "preview": ("preview/", {"config": SPEC}),
+                "ask": ("runs/{}/ask/", {"question": "Why?"}),
+            }[step]
+            if step == "ask":
+                tail = tail.format(run_id)
+            response = auth_client.post(at(execution, tail), body, format="json")
+        result = response.json()["result"]
+        if step == "estimate":
+            assert response.status_code == status.HTTP_200_OK, response.content
+            message = result["credit_message"]
+        else:
+            assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+            message = result["message"]
+        # The amounts beside it stay in cents, which the page converts itself.
+        assert (result["credits_estimate"], result["credits_left"]) == (130.0, 20.0)
+        assert "needs about 1.3 credits; you have 0.2 left this month." in message
+
     def test_a_preview_goes_through_the_one_shared_function(self):
         """Observe's preview and a run's are one sequence ending in one
         charge; the run's view only finds its calls."""

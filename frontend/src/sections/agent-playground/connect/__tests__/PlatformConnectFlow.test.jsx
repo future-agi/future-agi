@@ -37,6 +37,12 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
   useAuthContext: () => ({ role: auth.role }),
 }));
 
+const capabilities = vi.hoisted(() => ({ data: undefined }));
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: capabilities.data }),
+}));
+
 const renderFlow = (platform) =>
   render(
     <QueryClientProvider
@@ -67,10 +73,42 @@ const fillVapi = () => {
 describe("PlatformConnectFlow", () => {
   beforeEach(() => {
     auth.role = "Member";
+    capabilities.data = { voice_provider_import_enabled: true };
     mockNavigate.mockReset();
     mockPost.mockReset();
     enqueueSnackbar.mockReset();
   });
+
+  it.each([
+    ["on where call import can be turned on", true, true],
+    ["off where it can't, which the server would refuse", false, false],
+    ["on while the deployment's answer is unknown", undefined, true],
+  ])(
+    "sends the untouched Vapi form with observability %s",
+    async (_case, importEnabled, sent) => {
+      capabilities.data =
+        importEnabled === undefined
+          ? undefined
+          : { voice_provider_import_enabled: importEnabled };
+      mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });
+      renderFlow("vapi");
+
+      const toggle = screen.getByRole("checkbox", {
+        name: "Enable observability",
+      });
+      expect(toggle.checked).toBe(sent);
+      expect(toggle.disabled).toBe(!sent);
+      expect(
+        screen.queryAllByText(/COLLECTOR_SERVICE_GRANTS_ENABLED=true/),
+      ).toHaveLength(sent ? 0 : 1);
+
+      fillVapi();
+      fireEvent.click(connect());
+
+      await waitFor(() => expect(mockPost).toHaveBeenCalled());
+      expect(mockPost.mock.calls[0][1].observability_enabled).toBe(sent);
+    },
+  );
 
   it("saves a Vapi assistant to Agents and opens it", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-7" } } });

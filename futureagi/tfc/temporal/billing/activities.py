@@ -8,7 +8,7 @@ no hourly catch-up. Errors re-raise so Temporal applies its retry policy.
 
 import asyncio
 import contextvars
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from threading import Event
@@ -74,9 +74,14 @@ async def generate_monthly_invoices_activity(
     close_old_connections()
     try:
         async with _billing_heartbeats() as on_progress:
-            created, skipped, errors = await sync_to_async(
+            created, skipped, errors, retry_org_ids = await sync_to_async(
                 _generate_monthly_invoices_sync, thread_sensitive=False
-            )(input.period, input.org_id, on_progress=on_progress)
+            )(
+                input.period,
+                input.org_id,
+                org_ids=input.org_ids,
+                on_progress=on_progress,
+            )
         activity.logger.info(
             f"Monthly invoices: created={created}, skipped={skipped}, errors={errors}"
         )
@@ -85,18 +90,25 @@ async def generate_monthly_invoices_activity(
             invoices_skipped=skipped,
             errors=errors,
             status="COMPLETED",
+            retry_org_ids=retry_org_ids,
         )
     finally:
         close_old_connections()
 
 
 def _generate_monthly_invoices_sync(
-    period: str, org_id: str = "", *, on_progress: Callable[[str], None] | None = None
-) -> tuple[int, int, int]:
-    """Sync wrapper — generates invoices for paid orgs (or a single org).
+    period: str,
+    org_id: str = "",
+    *,
+    org_ids: Sequence[str] = (),
+    on_progress: Callable[[str], None] | None = None,
+) -> tuple[int, int, int, list[str]]:
+    """Sync wrapper — generates invoices for paid orgs (or a single org, or a few).
 
     Delegates to ``InvoiceGenerationService`` so the CLI, Temporal schedule,
-    and admin "Generate Invoice" page all share identical logic.
+    and admin "Generate Invoice" page all share identical logic. Returns the
+    created, skipped and error counts, and the orgs of the errors that a repeat
+    may finish.
     """
     try:
         from ee.cloud.billing.invoice_generation import InvoiceGenerationService
@@ -108,7 +120,7 @@ def _generate_monthly_invoices_sync(
         # absent from OSS and self-hosted EE images. Skip cleanly instead
         # of calling None.run_for_period(...) and crash-looping Temporal.
         activity.logger.info("invoice_generation_skipped_billing_is_cloud_only")
-        return 0, 0, 0
+        return 0, 0, 0, []
 
     close_old_connections()
     try:
@@ -120,16 +132,25 @@ def _generate_monthly_invoices_sync(
             else:
                 period = f"{now.year}-{now.month - 1:02d}"
 
-        result = InvoiceGenerationService.run_for_period(
-            period=period,
-            org_id=org_id or None,
-            dry_run=False,
-            skip_stripe=False,
-            skip_email=False,
-            stdout=lambda msg: activity.logger.info(msg),
-            on_progress=on_progress,
-        )
-        return result.created, result.skipped, result.errors
+        created = skipped = errors = 0
+        retry_org_ids: list[str] = []
+        targets: Sequence[str | None] = org_ids or [org_id or None]
+        for target in targets:
+            result = InvoiceGenerationService.run_for_period(
+                period=period,
+                org_id=target,
+                dry_run=False,
+                skip_stripe=False,
+                skip_email=False,
+                stdout=lambda msg: activity.logger.info(msg),
+                on_progress=on_progress,
+            )
+            created += result.created
+            skipped += result.skipped
+            errors += result.errors
+            # The billing package is released on its own and may not have it yet.
+            retry_org_ids += getattr(result, "retry_org_ids", [])
+        return created, skipped, errors, retry_org_ids
     finally:
         close_old_connections()
 
@@ -201,12 +222,13 @@ async def monthly_closing_activity(
                 period_closed
             )
 
-            created, skipped, errors = await sync_to_async(
+            created, skipped, errors, retry_org_ids = await sync_to_async(
                 _generate_monthly_invoices_sync, thread_sensitive=False
             )(period_billed, "", on_progress=on_progress)
         activity.logger.info(
             f"monthly_closing_done closed={period_closed} billed={period_billed} "
-            f"created={created} skipped={skipped} errors={errors}"
+            f"created={created} skipped={skipped} errors={errors} "
+            f"to_repeat={len(retry_org_ids)}"
         )
 
         return MonthlyClosingOutput(
@@ -216,6 +238,7 @@ async def monthly_closing_activity(
             invoices_skipped=skipped,
             errors=errors,
             status="COMPLETED",
+            retry_org_ids=retry_org_ids,
         )
     finally:
         close_old_connections()

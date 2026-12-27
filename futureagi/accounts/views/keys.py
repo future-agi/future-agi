@@ -588,6 +588,8 @@ class SecretKeyAPIViewSet(ViewSet):
             if search:
                 apiKeys = apiKeys.filter(name__icontains=search)
 
+            # A page that shows one kind of key asks for it here: leaving the
+            # others out after paging would leave gaps in every page.
             key_type = (request.query_params.get("type") or "").strip()
             if key_type:
                 apiKeys = apiKeys.filter(type=key_type)

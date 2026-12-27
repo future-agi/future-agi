@@ -122,20 +122,23 @@ def test_invalid_queries_are_typed_before_ch(
     assert response.data["code"] == "invalid_runtime_query"
 
 
-def test_window_can_end_at_server_time_but_not_after(
+def test_window_can_end_a_little_after_server_time(
     user, organization, workspace, query, monkeypatch
 ):
+    # The page sends its own clock, which can run up to five minutes ahead.
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     statements = service(monkeypatch, [])
-    response = get(user, organization, workspace, {**query, "to": now.isoformat()})
-    assert response.status_code == 200, response.data
+    for ahead in (timedelta(0), timedelta(seconds=1), timedelta(minutes=5)):
+        end = (now + ahead).isoformat()
+        response = get(user, organization, workspace, {**query, "to": end})
+        assert response.status_code == 200, response.data
 
-    future = now + timedelta(microseconds=1)
-    response = get(user, organization, workspace, {**query, "to": future.isoformat()})
+    end = (now + timedelta(minutes=5, microseconds=1)).isoformat()
+    response = get(user, organization, workspace, {**query, "to": end})
     assert response.status_code == 400, response.data
     assert response.data["code"] == "invalid_runtime_query"
-    assert len(statements) == 1
+    assert len(statements) == 3
 
 
 def test_foreign_project_denied(

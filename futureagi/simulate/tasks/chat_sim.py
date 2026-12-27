@@ -68,6 +68,8 @@ CHAT_TIMEOUT_ENDED_REASON = "Chat timed out: no activity for 30 minutes"
 # activity for this long.
 ABANDONED_CHAT_RUN_MINUTES = 120
 ABANDONED_CHAT_ENDED_REASON = "Chat never started: its run had no activity for 2 hours"
+# How long a new chat run may have no chats before it counts as finished empty.
+EMPTY_CHAT_RUN_GRACE = timedelta(minutes=5)
 
 # Key in store_chat_messages' ``metrics`` carrying the start of the attempt
 # whose chat-ended send wrote ANALYZING, as whole microseconds since the Unix
@@ -728,6 +730,14 @@ def monitor_test_execution_for_chat(test_execution_id: str):
             counts["total"] == 0
             and test_execution.status != TestExecution.ExecutionStatus.CANCELLED
         ):
+            # An SDK caller creates the run first and its chats in the next
+            # request: a run that new is waiting for them, not finished.
+            if (
+                test_execution.status == TestExecution.ExecutionStatus.PENDING
+                and timezone.now() - test_execution.created_at < EMPTY_CHAT_RUN_GRACE
+            ):
+                return None
+
             test_execution.status = TestExecution.ExecutionStatus.COMPLETED
             test_execution.save()
 

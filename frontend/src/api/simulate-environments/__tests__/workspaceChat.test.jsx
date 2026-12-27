@@ -1560,6 +1560,47 @@ describe("build question secret answers, options_only, and 409 build_in_progress
     );
   });
 
+  it("marks an environment value for session replay while it is sent and after a failed send", async () => {
+    let rejectSend;
+    sendHarnessConversationMessage.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    );
+    const { result } = renderChat(
+      conversationWith({
+        state: "waiting_for_user",
+        blocking_input: {
+          message_id: "m-env",
+          kind: "build_question",
+          type: "supply_missing_env_var",
+          subject: "MAP_REGION",
+          options: [],
+          options_only: false,
+        },
+      }),
+    );
+    const userTurn = () =>
+      result.current.turns.find((t) => t.text === "eu-west");
+
+    await act(async () => {
+      result.current.send("eu-west");
+    });
+    await waitFor(() => expect(rejectSend).toBeInstanceOf(Function));
+    expect(userTurn()).toMatchObject({ role: "user", replayBlocked: true });
+
+    await act(async () => rejectSend({ message: "Try again" }));
+    await waitFor(() =>
+      expect(
+        result.current.turns.some((t) =>
+          t.steps?.some((s) => s.kind === "error"),
+        ),
+      ).toBe(true),
+    );
+    expect(userTurn()).toMatchObject({ role: "user", replayBlocked: true });
+  });
+
   it("surfaces 409 build_in_progress as an inline notice while keeping the user turn retryable", async () => {
     const notice =
       "You can chat again once the build finishes. Answer the question above or stop the build.";
@@ -1581,6 +1622,8 @@ describe("build question secret answers, options_only, and 409 build_in_progress
       (t) => t.role === "user" && t.text === "hello during build",
     );
     expect(userTurn).toBeDefined();
+    // An ordinary message stays readable in session replay.
+    expect(userTurn.replayBlocked).toBeFalsy();
     const errorStep = result.current.turns
       .flatMap((t) => t.steps || [])
       .find((s) => s.kind === "error" && s.text === notice);

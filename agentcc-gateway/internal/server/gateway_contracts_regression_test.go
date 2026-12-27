@@ -136,7 +136,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		BaseURL:   "https://api.openai.com/v1",
 		APIKey:    "sk-test-placeholder",
 		APIFormat: "openai",
-		Models:    []string{"gpt-5-mini", "gpt-6.1-terra"},
+		Models:    []string{"gpt-5-mini", "gpt-image-1-mini", "gpt-6.1-terra"},
 	}
 	reg, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -158,7 +158,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "sk-org-placeholder",
 				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
-				Models:    []string{"gpt-5-mini", "gpt-6.1-terra"},
+				Models:    []string{"gpt-5-mini", "gpt-image-1-mini", "gpt-6.1-terra"},
 			},
 		},
 	})
@@ -169,7 +169,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "az-org-placeholder",
 				BaseURL:   "https://acme.openai.azure.com",
 				APIFormat: "azure",
-				Models:    []string{"gpt-5-mini"},
+				Models:    []string{"gpt-5-mini", "gpt-image-1-mini"},
 			},
 		},
 	})
@@ -196,40 +196,43 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		return out
 	}
 
-	t.Run("scoped org openai excludes shut-down gpt-5-mini", func(t *testing.T) {
-		ids := listIDs(byokRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in scoped GET /v1/models: %v", ids)
-		}
-		if !ids["gpt-6.1-terra"] {
-			t.Fatalf("active gpt-6.1-terra missing from scoped GET /v1/models: %v", ids)
-		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", byokRaw, nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
-		}
-	})
+	// Ended at OpenAI: one that the gateway still sends, one that it refuses.
+	for _, ended := range []string{"gpt-5-mini", "gpt-image-1-mini"} {
+		t.Run("scoped org openai excludes shut-down "+ended, func(t *testing.T) {
+			ids := listIDs(byokRaw)
+			if ids[ended] {
+				t.Fatalf("shut-down %s appeared in scoped GET /v1/models: %v", ended, ids)
+			}
+			if !ids["gpt-6.1-terra"] {
+				t.Fatalf("active gpt-6.1-terra missing from scoped GET /v1/models: %v", ids)
+			}
+			w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/"+ended, byokRaw, nil)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("GET /v1/models/%s status = %d, want 404; body=%s", ended, w.Code, w.Body.String())
+			}
+		})
 
-	t.Run("scoped org azure keeps gpt-5-mini before Azure shutdown date", func(t *testing.T) {
-		ids := listIDs(azureRaw)
-		if !ids["gpt-5-mini"] {
-			t.Fatalf("azure gpt-5-mini (shuts down 2027-02-09) was filtered out: %v", ids)
-		}
-	})
+		t.Run("scoped org azure keeps "+ended+" before Azure shutdown date", func(t *testing.T) {
+			ids := listIDs(azureRaw)
+			if !ids[ended] {
+				t.Fatalf("azure %s (shuts down there in 2027) was filtered out: %v", ended, ids)
+			}
+		})
 
-	t.Run("unscoped internal key excludes shut-down gpt-5-mini", func(t *testing.T) {
-		ids := listIDs(internalRaw)
-		if ids["gpt-5-mini"] {
-			t.Fatalf("shut-down gpt-5-mini appeared in unscoped GET /v1/models: %v", ids)
-		}
-		if !ids["gpt-6.1-terra"] {
-			t.Fatalf("active gpt-6.1-terra missing from unscoped GET /v1/models: %v", ids)
-		}
-		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", internalRaw, nil)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("unscoped GET /v1/models/gpt-5-mini status = %d, want 404; body=%s", w.Code, w.Body.String())
-		}
-	})
+		t.Run("unscoped internal key excludes shut-down "+ended, func(t *testing.T) {
+			ids := listIDs(internalRaw)
+			if ids[ended] {
+				t.Fatalf("shut-down %s appeared in unscoped GET /v1/models: %v", ended, ids)
+			}
+			if !ids["gpt-6.1-terra"] {
+				t.Fatalf("active gpt-6.1-terra missing from unscoped GET /v1/models: %v", ids)
+			}
+			w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/"+ended, internalRaw, nil)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("unscoped GET /v1/models/%s status = %d, want 404; body=%s", ended, w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestGoogleInvalidAPIKeyClassifiedConsistentlyAcrossChatAndEmbeddings(t *testing.T) {
@@ -445,7 +448,10 @@ func TestGetCallerKeyIncludesOrgKeyBudgetsByNameAndPrefix(t *testing.T) {
 	})
 }
 
-func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
+// The guardrail policy header governs the config file's rules. On a gateway
+// without any, or with guardrails off, any value of it leaves the call as it
+// is, as in v1.68.
+func TestAnyGuardrailPolicyPassesWithoutStaticRules(t *testing.T) {
 	newTestServer := func(t *testing.T, withEmptyGuardrailPlugin bool) (*Server, string, *atomic.Int32) {
 		t.Helper()
 		var upstreamCalls atomic.Int32
@@ -510,17 +516,10 @@ func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, rawKey, calls := newTestServer(t, tc.withEmptyPlugin)
 
-			// Warm cache with a valid request first to ensure invalid policy cannot hit cache either.
-			if w := callerAPIReq(t, srv, http.MethodPost, "/v1/chat/completions", rawKey, chatBody,
-				"X-Guardrail-Policy", "log-only"); w.Code != http.StatusOK {
-				t.Fatalf("valid X-Guardrail-Policy status = %d, want 200; body=%s", w.Code, w.Body.String())
-			}
-			callsBeforeBad := calls.Load()
-
 			for headerName, headerVal := range map[string]string{
-				"X-Guardrail-Policy":         "bogus-policy",
-				"X-Agentcc-Guardrail-Policy": "bogus-policy",
-				"X-Agentcc-Config":           `{"guardrail-policy":"bogus-policy"}`,
+				"X-Guardrail-Policy":         "none",
+				"X-Agentcc-Guardrail-Policy": "policy-1,policy-2",
+				"X-Agentcc-Config":           `{"guardrail-policy":"none"}`,
 			} {
 				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(chatBody))
 				req.Header.Set("Content-Type", "application/json")
@@ -528,15 +527,12 @@ func TestInvalidGuardrailPolicyRejectedWithoutActiveGuardrails(t *testing.T) {
 				req.Header.Set(headerName, headerVal)
 				w := httptest.NewRecorder()
 				srv.httpServer.Handler.ServeHTTP(w, req)
-				if w.Code != http.StatusBadRequest {
-					t.Fatalf("%s=%q status = %d, want 400; body=%s", headerName, headerVal, w.Code, w.Body.String())
-				}
-				if !strings.Contains(w.Body.String(), "invalid_policy") || !strings.Contains(w.Body.String(), "invalid X-Guardrail-Policy value") {
-					t.Fatalf("%s=%q unexpected error body: %s", headerName, headerVal, w.Body.String())
+				if w.Code != http.StatusOK {
+					t.Fatalf("%s=%q status = %d, want 200; body=%s", headerName, headerVal, w.Code, w.Body.String())
 				}
 			}
-			if calls.Load() != callsBeforeBad {
-				t.Fatalf("upstream called %d extra times on invalid X-Guardrail-Policy", calls.Load()-callsBeforeBad)
+			if calls.Load() == 0 {
+				t.Fatal("the provider was not called")
 			}
 		})
 	}

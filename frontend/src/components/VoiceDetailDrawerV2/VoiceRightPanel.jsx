@@ -27,8 +27,6 @@ import {
   extractLatencies,
 } from "src/components/CallLogsDetailDrawer/utils";
 import { getSpanAttributes } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import AttributesTable from "./AttributesTable";
 import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
@@ -64,7 +62,7 @@ const VoiceRightPanel = ({
   initialEvalFocus = false,
 }) => {
   const { canEdit } = useObserveProjectPermissions();
-  const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const [chosenTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const evalFocusSeededRef = useRef(false);
   useEffect(() => {
     if (!initialEvalFocus) {
@@ -91,18 +89,6 @@ const VoiceRightPanel = ({
       spans[0]
     );
   }, [data?.observation_span]);
-  // Sides of the call the backend could only serve as a stored preview. Only
-  // the root span's marker counts (child markers are not aggregated); the
-  // call-level marker is read too for older payloads. Informational only.
-  const unavailableSides = useMemo(
-    () => [
-      ...new Set([
-        ...knownUnavailableSides(observationSpan?.content_unavailable),
-        ...knownUnavailableSides(data?.content_unavailable),
-      ]),
-    ],
-    [observationSpan, data?.content_unavailable],
-  );
   // Voice detail can receive the trace-detail tree directly or its legacy
   // flattened root span. Prefer the additive rollup whenever either shape
   // supplies it; scalar eval outputs remain the compatibility fallback.
@@ -197,6 +183,11 @@ const VoiceRightPanel = ({
     }
     return t;
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
+  // The choice is kept while stepping between calls; a call without that tab
+  // (no scenario, no logs) shows its analytics instead of an empty panel.
+  const currentTab = tabs.some((tab) => tab.value === chosenTab)
+    ? chosenTab
+    : TABS.ANALYTICS;
 
   const analyticsProps = useMemo(() => {
     if (isSimulate) return simulateAnalyticsProps(data);
@@ -396,12 +387,6 @@ const VoiceRightPanel = ({
         hiddenActionIds={hiddenActionIds}
         hideStatusChip={hideStatusChip}
       />
-
-      {unavailableSides.length > 0 && (
-        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
-          <ContentUnavailableChip sides={unavailableSides} subject="call" />
-        </Box>
-      )}
 
       <Stack
         direction="row"

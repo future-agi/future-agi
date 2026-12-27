@@ -53,16 +53,21 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_IS_JSON_TEXT,
     BEDROCK_API_KEYS_CONFLICT,
+    CREDENTIALS_NOT_AN_OBJECT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
     MODEL_VALIDATION_FAILED,
+    OPENAI_BASE_URL_MISSPELLED,
     CustomModelCredentialError,
     api_base_url_error,
+    api_key_is_json_text,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
     model_name_provider_mismatch,
+    openai_base_url_is_misspelled,
 )
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import (
@@ -348,6 +353,8 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            if config_json and not isinstance(config_json, dict):
+                return self._gm.bad_request(CREDENTIALS_NOT_AN_OBJECT)
             # Every check below, validation and the saved row use one spelling,
             # so "Vertex_AI" cannot skip the Vertex AI branch.
             model_provider = str(model_provider).strip().lower()
@@ -477,6 +484,10 @@ class CustomAIModelCreateView(APIView):
                 )
                 if credential_error:
                     return self._gm.bad_request(credential_error)
+                if api_key_is_json_text(credentials):
+                    return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
+                if openai_base_url_is_misspelled(model_provider, credentials):
+                    return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                 if disallowed_credential_fields(credentials):
                     return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
 
@@ -901,6 +912,10 @@ class EditCustomModel(APIView):
                     )
                     if credential_error:
                         return self._gm.bad_request(credential_error)
+                    if api_key_is_json_text(credentials):
+                        return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
+                    if openai_base_url_is_misspelled(model.provider, credentials):
+                        return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                     if disallowed_credential_fields(credentials):
                         return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:

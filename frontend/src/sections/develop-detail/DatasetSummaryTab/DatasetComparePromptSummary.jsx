@@ -3,13 +3,14 @@ import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
-import { generateComparePromptData } from "./chartData";
+import { generateComparePromptData, readComparePromptStats } from "./chartData";
 import SvgColor from "src/components/svg-color";
 import { getUniqueColorPalette } from "src/utils/utils";
 import CompareDatasetSummaryIcon from "./CompareDatasetSummaryIcon";
 import axios, { endpoints } from "src/utils/axios";
 import { useQuery } from "@tanstack/react-query";
 import PromptCardLoading from "./Loaders/PromptCardLoading";
+import SummaryReadError from "./SummaryReadError";
 import { ShowComponent } from "src/components/show";
 
 const headerOptions = [
@@ -56,8 +57,13 @@ const DatasetComparePromptSummary = (props) => {
     selectedDatasetData,
   } = props;
 
-  const { data, isPending } = useQuery({
-    queryKey: ["prompt-compare-Summary", "run_prompt", selectedDatasets?.[0]],
+  const { data, isPending, isError, error, refetch } = useQuery({
+    queryKey: [
+      "prompt-compare-Summary",
+      "run_prompt",
+      selectedDatasets,
+      baseColumn,
+    ],
     queryFn: () => {
       return axios.post(
         endpoints.dataset.getSummaryTable(selectedDatasets?.[0] || ""),
@@ -69,7 +75,7 @@ const DatasetComparePromptSummary = (props) => {
         },
       );
     },
-    select: (data) => data?.data?.result || {},
+    select: (data) => readComparePromptStats(data?.data?.result),
     enabled: Boolean(selectedDatasets?.[0]),
     refetchOnMount: true,
     staleTime: 1000,
@@ -119,6 +125,10 @@ const DatasetComparePromptSummary = (props) => {
 
   if (isPending) {
     return <PromptCardLoading isCompare />;
+  }
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return <SummaryReadError label="Prompts" error={error} onRetry={refetch} />;
   }
   return (
     <Box display={"flex"} gap={2} flexDirection={"column"} height="97%">
@@ -205,7 +215,10 @@ const DatasetComparePromptSummary = (props) => {
                             raw === undefined ||
                             raw === "" ||
                             (typeof raw === "number" && !Number.isFinite(raw));
-                          return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                          if (isMissing) return "unknown";
+                          return item.unit === "$"
+                            ? `$${raw}`
+                            : `${raw}${item.unit || ""}`;
                         })()}
                       </Typography>
                     </Box>
@@ -263,15 +276,18 @@ const DatasetComparePromptSummary = (props) => {
             fontWeight={"fontWeightSemiBold"}
             color="status.info.fg"
           >
-            There are no common columns to compare
+            {isCompare
+              ? "No prompt results to compare"
+              : "No prompt results for this dataset"}
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
             color="status.info.fg"
           >
-            {"We've"} summarized each dataset. Please select one to view and
-            compare individually.
+            {isCompare
+              ? "Run a prompt on these datasets to compare its tokens, response time and cost here. The Data tab compares the columns side by side."
+              : "Run a prompt on it to see its tokens, response time and cost here."}
           </Typography>
         </Box>
       </ShowComponent>

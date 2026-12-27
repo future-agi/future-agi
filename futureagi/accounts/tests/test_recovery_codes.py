@@ -181,6 +181,30 @@ class TestRecoveryCodes:
         assert data["error"] == data["detail"]
         assert data["result"] == data["detail"]
 
+    def test_passkey_only_without_a_password_regenerates_with_a_recovery_code(
+        self, signed_in_client, user
+    ):
+        """A provider sign-up has no password; a remaining code stands in."""
+        self._setup_passkey_only_user(user)
+        [first, *_rest] = generate_recovery_codes(user)
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        url = "/accounts/2fa/recovery-codes/regenerate/"
+
+        for refused in ({}, {"password": "testpassword123"}):
+            response = signed_in_client.post(url, refused)
+            assert response.status_code == 400
+            assert "no password" in response.json()["message"]
+        response = signed_in_client.post(url, {"code": "aaaa-bbbb"})
+        assert response.status_code == 400
+        assert response.json()["message"] == "Invalid code."
+
+        response = signed_in_client.post(url, {"code": first})
+        assert response.status_code == 200, response.content
+        fresh = response.json()["recovery_codes"]
+        assert len(fresh) == 10
+        assert first not in fresh
+
     def test_passkey_only_regenerate_wrong_password_rejected(
         self, signed_in_client, user
     ):

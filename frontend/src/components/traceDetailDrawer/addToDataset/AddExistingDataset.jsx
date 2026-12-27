@@ -402,6 +402,8 @@ const AddExistingDataset = ({
               {isProcessing
                 ? "Rows are being added to the dataset in the background, this can take a while for large selections."
                 : "Data added successfully"}
+              {res.data?.result?.schema_enforced &&
+                " Rows that don't match the dataset's schema are left out."}
             </span>
             <span
               onClick={() =>

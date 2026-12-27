@@ -821,7 +821,7 @@ def answer(
             contents,
             v2=insight_agent.is_v2(engine),
         )
-    from ee.agenthub.insights.llm import THINKING, chat_json
+    from ee.agenthub.insights.llm import THINKING, THINKING_TOKENS, chat_json
 
     # A call has no user: for calls the prompt names calls and no users.
     of_calls = getattr(run, "unit", "") == "calls"
@@ -860,7 +860,13 @@ def answer(
         '"unit_keys": ["..."], "category_ids": ["..."]}}], "follow_ups": '
         '["up to 3 short next questions"]}.'
     )
-    reply = chat_json(_ASK_SYSTEM, prompt, tier=THINKING, max_tokens=1600, spend=spend)
+    reply = chat_json(
+        _ASK_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=1600 + THINKING_TOKENS,
+        spend=spend,
+    )
     return _answer_payload(
         reply if isinstance(reply, dict) else {}, result, units, contents
     )

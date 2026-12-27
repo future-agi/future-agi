@@ -1,4 +1,5 @@
 // RV#22: the Activity tab's filters, day groups and run bursts. Pure.
+import { excerptOf } from "src/sections/common/Collab/commentModel";
 
 /** Filter chips, in order. `types` = the N8 event types each one keeps. */
 export const ACTIVITY_FILTERS = [
@@ -148,6 +149,37 @@ export function collabActivityCounts(events) {
       filterCollabActivity(events, f.key).length,
     ]),
   );
+}
+
+const timeOf = (event) => Date.parse(event?.at ?? "") || 0;
+
+/** One `comment` event per thread of the comments read (`{root, replies, run_label}`). */
+const commentEvents = (threads) =>
+  threads.map(({ root, replies, run_label: runLabel }) => ({
+    id: `comment:${root.id}`,
+    type: "comment",
+    at: root.created_at,
+    actor: root.author?.name || "Someone",
+    anchor: root.anchor,
+    run_label: runLabel,
+    excerpt: excerptOf(root.body),
+    replies: replies?.length ?? 0,
+    resolved: root.resolved,
+    deleted: root.deleted,
+  }));
+
+/**
+ * What All lists: the row history and the row's comment threads, newest
+ * first. The history read holds row and cell changes only (row_activity.py).
+ * While older history is unread (`more`), a comment older than the last change
+ * read waits for its place. Without a comments read: the history as it is.
+ */
+export function withCommentThreads(history, threads, more = false) {
+  if (!threads) return history;
+  const changes = history.filter((e) => e?.type !== "comment");
+  const oldest = more && changes.length ? timeOf(changes.at(-1)) : 0;
+  const comments = commentEvents(threads).filter((e) => timeOf(e) >= oldest);
+  return [...changes, ...comments].sort((a, b) => timeOf(b) - timeOf(a));
 }
 
 /** The Comments sub-toggle: Open · Resolved · All. */

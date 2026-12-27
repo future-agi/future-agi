@@ -5628,9 +5628,10 @@ def test_a_google_generative_ai_key_read_by_the_code_is_a_required_gemini_key():
     )
 
 
-def test_non_catalog_agent_service_api_keys_are_surfaced_as_required():
+def test_non_catalog_agent_service_api_keys_are_surfaced_as_unverifiable(settings):
     from simulate.services.harness_provider import _connector_credential_readiness
 
+    settings.HARNESS_PREFLIGHT_SOURCE_INSPECTION_ENABLED = True
     readiness = _connector_credential_readiness(
         _auto_readiness_payload(),
         source_api_keys=[
@@ -5647,12 +5648,65 @@ def test_non_catalog_agent_service_api_keys_are_surfaced_as_required():
         "CARTESIA_API_KEY",
         "CEREBRAS_API_KEY",
         "DEEPGRAM_API_KEY",
+    ]
+    rows = _readiness_rows(readiness, readiness["missing"])
+    assert all(val == (True, "missing") for val in rows.values())
+    assert readiness["unverifiable"] == [
         "EXA_SEARCH_API_KEY",
         "NIM_API_KEY",
         "QDRANT_API_KEY",
     ]
-    rows = _readiness_rows(readiness, readiness["missing"])
-    assert all(val == (True, "missing") for val in rows.values())
+    rows = _readiness_rows(readiness, readiness["unverifiable"])
+    assert all(val == (False, "warn") for val in rows.values())
+
+
+@pytest.mark.parametrize("listed_by_the_agent_reading", [False, True])
+def test_a_newer_model_key_only_the_code_reads_is_optional_beside_a_given_one(
+    listed_by_the_agent_reading,
+):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    name = "PERPLEXITY_API_KEY"
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(
+            secret_refs={"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
+        ),
+        source_api_keys=["OPENAI_API_KEY", name],
+        scan_required_envs=[name] if listed_by_the_agent_reading else [],
+    )
+
+    if listed_by_the_agent_reading:
+        assert readiness["missing"] == [name]
+        assert _readiness_rows(readiness, [name]) == {name: (True, "missing")}
+    else:
+        assert readiness["missing"] == []
+        assert _readiness_rows(readiness, [name]) == {name: (False, "optional")}
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        {"optional_source_api_keys": ["OPENAI_API_KEY", "PERPLEXITY_API_KEY"]},
+        {
+            "source_api_keys": ["PERPLEXITY_API_KEY", "XAI_API_KEY"],
+            "nullable_source_api_keys": ["PERPLEXITY_API_KEY", "XAI_API_KEY"],
+        },
+    ],
+)
+def test_newer_model_keys_form_no_choice_beside_a_given_one(reads):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    readiness = _connector_credential_readiness(
+        _auto_readiness_payload(
+            secret_refs={
+                "ANTHROPIC_API_KEY": agent_version_secret_ref("ANTHROPIC_API_KEY")
+            }
+        ),
+        **reads,
+    )
+
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == []
 
 
 @pytest.mark.parametrize("listed_by_the_agent_reading", [False, True])
@@ -6161,6 +6215,39 @@ def test_source_upload_empty_after_skip_dirs_uses_common_error_envelope():
     assert response.data["status"] is False
     assert response.data["code"] == "empty_source_upload"
     assert {"status", "type", "code", "detail", "message"} <= set(response.data)
+
+
+def test_source_upload_keeps_source_in_build_dist_and_target_folders():
+    from django.http import QueryDict
+    from django.utils.datastructures import MultiValueDict
+
+    kept = [
+        "agent/build/prompts.py",
+        "dist/index.js",
+        "lib/site-packages/tool.py",
+        "target/main.py",
+    ]
+    sent = [*kept, "node_modules/pkg/idx.js"]
+    data = QueryDict("", mutable=True)
+    data.setlist("paths", sent)
+    data["name"] = "agent"
+    request = SimpleNamespace(
+        META={},
+        FILES=MultiValueDict(
+            {"files": [SimpleUploadedFile(f"f{i}", b"x") for i in range(len(sent))]}
+        ),
+        data=data,
+        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+    )
+
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_source_archive",
+        return_value={"source_id": "src-1", "source_fingerprint": None},
+    ) as put:
+        response = HostedHarnessProvider().source_upload(request)
+
+    assert response.status_code == 201
+    assert put.call_args.args[-2:] == (kept, "agent")
 
 
 @pytest.mark.django_db

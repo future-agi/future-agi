@@ -5,44 +5,40 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-func TestAzureStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
+// A stream that its server closes in good order is complete, with or without a finish
+// reason and [DONE].
+func TestAzureStreamChatCompletionCleanEOFCompletes(t *testing.T) {
 	cases := []struct {
 		name       string
 		body       string
-		wantErr    bool
 		wantChunks int
 	}{
 		{
-			name:       "truncated_without_done_or_finish_reason",
+			name:       "text_without_done_or_finish_reason",
 			body:       "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n",
-			wantErr:    true,
 			wantChunks: 1,
 		},
 		{
-			name:       "truncated_in_a_legacy_function_call",
+			name:       "legacy_function_call_without_done_or_finish_reason",
 			body:       "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"function_call\":{\"name\":\"f\",\"arguments\":\"{\"}}}]}\n\n",
-			wantErr:    true,
 			wantChunks: 1,
 		},
 		{
 			name: "finish_reason_without_done_succeeds",
 			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-			wantErr:    false,
 			wantChunks: 2,
 		},
 		{
 			name: "done_sentinel_succeeds",
 			body: "data: {\"id\":\"a1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: [DONE]\n\n",
-			wantErr:    false,
 			wantChunks: 1,
 		},
 	}
@@ -83,14 +79,7 @@ func TestAzureStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 			if gotChunks != tc.wantChunks {
 				t.Errorf("got %d chunks, want %d", gotChunks, tc.wantChunks)
 			}
-			if tc.wantErr {
-				if gotErr == nil {
-					t.Fatalf("expected incomplete stream error, got nil")
-				}
-				if !strings.Contains(gotErr.Error(), "ended before completing") {
-					t.Errorf("error = %q, want message containing %q", gotErr.Error(), "ended before completing")
-				}
-			} else if gotErr != nil {
+			if gotErr != nil {
 				t.Fatalf("unexpected error: %v", gotErr)
 			}
 		})

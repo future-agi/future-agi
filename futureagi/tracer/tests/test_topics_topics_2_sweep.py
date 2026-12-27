@@ -1,11 +1,12 @@
 """Which units the live drain reads next (CONTRACT §2.2.13): the sweep
 window, the coverage share by the list's hash, units already read or read
-too often, the day's allowance, the scope and environment, and the
-watermark."""
+too often, the day's allowance, a project over it, the scope and environment,
+and the watermark."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+import hashlib
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.utils import timezone
@@ -170,6 +171,134 @@ def test_pages_go_on_past_units_already_read(observe_project, monkeypatch):
     monkeypatch.setattr(session_source, "pick_rows", rows)
     assert sweep.scan(config, NOW) == (["new"], True)
     assert [call["after"] for call in rows.calls] == [None, 2, 4]
+
+
+def test_a_new_unit_on_an_early_page_does_not_end_the_scan(
+    observe_project, monkeypatch
+):
+    """New units arrive on every page: the ones behind the pages already read
+    are found in the same scan."""
+    monkeypatch.setattr(sweep, "PAGE", 2)
+    config = _config(observe_project)
+    known = [f"r{index}" for index in range(2, 14)]
+    for unit_id in known:
+        _read(observe_project, unit_id, last_seen=NOW - timedelta(hours=1))
+    rows = Rows(
+        [("new", 1)]
+        + [(unit_id, index) for index, unit_id in enumerate(known, start=2)]
+        + [("far", 14)]
+    )
+    monkeypatch.setattr(session_source, "pick_rows", rows)
+    assert sweep.scan(config, NOW) == (["new", "far"], True)
+
+
+def test_a_scan_passes_a_whole_page_of_units_read(observe_project, monkeypatch):
+    """At the real page size: 12,000 units read, and an unread one behind."""
+    config = _config(observe_project)
+    TopicSessionFact.objects.bulk_create(
+        [
+            TopicSessionFact(
+                project=observe_project,
+                unit="sessions",
+                unit_id=f"r{index}",
+                last_seen_at=NOW - timedelta(hours=1),
+                read_at=NOW - timedelta(days=2),
+                reads=1,
+            )
+            for index in range(12_000)
+        ],
+        batch_size=2000,
+    )
+    rows = Rows([(f"r{index}", index) for index in range(12_000)] + [("new", 12_000)])
+    monkeypatch.setattr(session_source, "pick_rows", rows)
+    assert sweep.scan(config, NOW) == (["new"], True)
+    assert [call["n"] for call in rows.calls] == [10_000, 10_000]
+
+
+def test_units_without_text_are_not_offered_again(observe_project, monkeypatch):
+    config = _config(observe_project)
+    sweep.note_no_text(observe_project.id, "empty", NOW - timedelta(hours=1))
+    # Its last activity was before the window: it went on since.
+    sweep.note_no_text(observe_project.id, "went-on", NOW - timedelta(hours=3))
+    rows = Rows([("empty", 1), ("went-on", 2), ("readable", 3)])
+    monkeypatch.setattr(session_source, "pick_rows", rows)
+    assert sweep.scan(config, NOW, limit=1) == (["went-on"], False)
+    assert sweep.scan(config, NOW) == (["went-on", "readable"], True)
+
+
+def test_after_a_long_pause_the_window_is_the_last_two_days(
+    observe_project, monkeypatch
+):
+    config = _config(observe_project, last_swept_at=NOW - timedelta(days=10))
+    rows = Rows([("waited", 1)])
+    monkeypatch.setattr(session_source, "pick_rows", rows)
+    assert sweep.scan(config, NOW) == (["waited"], True)
+    window = rows.calls[0]["filters"][-1]["filter_config"]["filter_value"]
+    assert window[0] == (NOW - timedelta(days=2)).isoformat()
+
+
+class Traffic:
+    """Units that arrive evenly from ``start`` on, in a hash order unrelated
+    to their time, listed as pick_rows lists them."""
+
+    def __init__(self, start, per_day):
+        self.start, self.every = start, timedelta(days=1) / per_day
+        self.pages, self.opened = 0, None
+
+    def came(self, unit_id):
+        return self.start + int(unit_id) * self.every
+
+    def __call__(self, project_id, unit, filters, *, n, after):
+        self.pages += 1
+        lo, hi = (
+            datetime.fromisoformat(value)
+            for value in filters[-1]["filter_config"]["filter_value"]
+        )
+        self.opened = lo
+        found = []
+        for index in range(max(0, int((lo - self.start) / self.every)), 10**6):
+            when = self.came(index)
+            if when >= hi:
+                break
+            digest = hashlib.sha256(str(index).encode()).digest()
+            hashed = int.from_bytes(digest[:8], "big")
+            if when >= lo and (after is None or hashed > after):
+                found.append((str(index), hashed))
+        return sorted(found, key=lambda row: row[1])[:n]
+
+
+def test_a_project_over_its_daily_limit_reads_the_limit_every_day(
+    observe_project, monkeypatch, settings
+):
+    """100 units a day come in and 40 may be read. Every day 40 are, none
+    older than two days, and once they are nothing more is asked of
+    ClickHouse that day."""
+    settings.TOPICS_MAX_UNITS_PER_DAY = 40
+    monkeypatch.setattr(sweep, "PAGE", 10)
+    start = datetime(2026, 11, 2, tzinfo=UTC)
+    config = _config(observe_project, last_swept_at=start)
+    traffic = Traffic(start, per_day=100)
+    monkeypatch.setattr(session_source, "pick_rows", traffic)
+    read_on, late_pages = {}, 0
+    for hour in range(1, 7 * 24):
+        now = start + timedelta(hours=hour)
+        day = (now - start).days
+        traffic.pages = 0
+        picked, complete = sweep.scan(config, now, limit=10)
+        for unit_id in picked:
+            when = traffic.came(unit_id)
+            _read(observe_project, unit_id, last_seen=when, read_at=now)
+            if day >= 3:
+                assert when >= now - timedelta(days=2)
+        read_on[day] = read_on.get(day, 0) + len(picked)
+        if complete:
+            sweep.advance_watermark(config, now - timedelta(seconds=600))
+        if day >= 3 and traffic.pages:
+            assert traffic.opened == now - timedelta(days=2)
+            late_pages += traffic.pages
+    assert read_on == dict.fromkeys(range(7), 40)
+    # Four passes a day use the 40 up, over at most 12 pages of units read.
+    assert late_pages <= 4 * 4 * 14
 
 
 def test_an_unreadable_scope_reads_nothing(observe_project, monkeypatch):

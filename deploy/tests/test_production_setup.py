@@ -714,6 +714,30 @@ else:
         self.assertFalse(any(call[0] == "openssl" for call in self.calls()))
         self.assert_no_lifecycle()
 
+    def test_fresh_configuration_restricts_browser_origins_to_the_ui(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(read_env(self.config)["CORS_RESTRICT_TO_UI"], "true")
+        environment = self.render_production_stack()["backend"]["environment"]
+        self.assertEqual(environment["CORS_RESTRICT_TO_UI"], "true")
+
+    def test_origin_lists_of_a_retained_file_need_the_switch(self):
+        self.assertEqual(
+            self.run_setup("--non-interactive", "--skip-up").returncode, 0
+        )
+        fresh = self.config.read_text().replace("CORS_RESTRICT_TO_UI=true\n", "")
+        lists = {
+            "CORS_ALLOWED_ORIGINS": "https://app.example.com,https://tools.example.com",
+            "EXTRA_CSRF_ORIGINS": "https://portal.example.com",
+        }
+        lines = "".join(f"{name}={value}\n" for name, value in lists.items())
+        for switch in ("", "CORS_RESTRICT_TO_UI=true\n"):
+            self.config.write_text(f"{fresh}{lines}{switch}")
+            environment = self.render_production_stack()["backend"]["environment"]
+            for name, value in lists.items():
+                with self.subTest(switch=switch, name=name):
+                    self.assertEqual(environment[name], value if switch else "")
+
     def test_fresh_configuration_keeps_ui_and_gateway_on_loopback(self):
         result = self.run_setup("--non-interactive", "--skip-up")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -742,8 +766,7 @@ else:
             ("neither", b"", {}, ("FI_UI_BIND", "FI_GATEWAY_BIND")),
             ("commented", b"# FI_UI_BIND=\n#FI_GATEWAY_BIND=0.0.0.0\n", {},
              ("FI_UI_BIND", "FI_GATEWAY_BIND")),
-            # Empty is every interface (bin/update writes it to keep such a
-            # bind), so the notice about 127.0.0.1 would be wrong.
+            # Empty is every interface by choice: nothing to say.
             ("empty", b"FI_UI_BIND=\nFI_GATEWAY_BIND=''\n", {}, ()),
             ("ui empty", b"FI_UI_BIND=\n", {}, ("FI_GATEWAY_BIND",)),
             ("ui exported empty", b"", {"FI_UI_BIND": ""}, ("FI_GATEWAY_BIND",)),
@@ -758,7 +781,7 @@ else:
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(self.config.read_bytes() == original)
                 notices = [line for line in result.stdout.splitlines()
-                           if "on 127.0.0.1 only" in line]
+                           if "on every interface" in line]
                 if not named:
                     self.assertEqual(notices, [])
                     continue
@@ -767,8 +790,8 @@ else:
                 ports = {"FI_UI_BIND": "the UI (3000)",
                          "FI_GATEWAY_BIND": "the LLM gateway (8090)"}
                 published = " and ".join(ports[name] for name in named)
-                self.assertIn(f"publishes {published} on 127.0.0.1 only", notice)
-                fix = " and ".join(f"{name}=0.0.0.0" for name in named)
+                self.assertIn(f"publishes {published} on every interface", notice)
+                fix = " and ".join(f"{name}=127.0.0.1" for name in named)
                 self.assertIn(f"set {fix} in {self.config}", notice)
                 self.assertIn("Upgrading a production install", notice)
                 for name in {"FI_UI_BIND", "FI_GATEWAY_BIND"} - set(named):
@@ -782,15 +805,15 @@ else:
         )
         result = self.run_setup("--non-interactive", "--confirm-initialized")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("on 127.0.0.1 only", result.stdout)
+        self.assertIn("on every interface", result.stdout)
         self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
 
     def test_bind_upgrade_is_documented_where_production_upgrades_happen(self):
         template = ROOT / "deploy/.env.production.example"
         for name in ("FI_UI_BIND", "FI_GATEWAY_BIND"):
             with self.subTest(name=name):
-                # Commented out: unset keeps the secure default, and plan.py
-                # does not report it as a key a retained file lacks.
+                # Commented out: a retained file keeps the address it has, and
+                # plan.py does not report it as a key that file lacks.
                 self.assertIn(f"# {name}=127.0.0.1\n", template.read_text())
                 self.assertNotIn(name, example_keys(template))
         readme = (ROOT / "deploy/README.md").read_text()
@@ -799,8 +822,8 @@ else:
         installation = (ROOT / "INSTALLATION.md").read_text()
         upgrading = installation.split("\n## Upgrading\n", 1)[1].split("\n## ", 1)[0]
         for text in (upgrade, upgrading):
-            self.assertIn("FI_UI_BIND=0.0.0.0", text)
-            self.assertIn("FI_GATEWAY_BIND=0.0.0.0", text)
+            self.assertIn("FI_UI_BIND=127.0.0.1", text)
+            self.assertIn("FI_GATEWAY_BIND=127.0.0.1", text)
             self.assertIn("deploy/setup.sh", text)
             self.assertIn("DOCKER-USER", text)
 

@@ -97,7 +97,7 @@ describe("approvals on a gateway without a store for them", () => {
 
     const select = await field();
     expect(select).not.toHaveAttribute("aria-disabled", "true");
-    expect(select).toHaveTextContent(/Write and destructive tools/);
+    expect(select).toHaveTextContent(/Every tool that is not read-only/);
     fireEvent.mouseDown(select);
     // The other rules would refuse calls too, so only No tools is offered.
     expect(
@@ -122,7 +122,9 @@ describe("approvals on a gateway without a store for them", () => {
     );
     const { rerender } = renderMcp(fields(false));
     fireEvent.mouseDown(await field());
-    fireEvent.click(screen.getByRole("option", { name: /^Write/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: /^Every tool that is not read-only/ }),
+    );
     rerender(fields(true));
 
     // It was never saved, so nothing is refused.
@@ -134,7 +136,9 @@ describe("approvals on a gateway without a store for them", () => {
     const select = await field();
     expect(select).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.mouseDown(select);
-    expect(screen.getByRole("option", { name: /^Write/ })).toHaveAttribute(
+    expect(
+      screen.getByRole("option", { name: /^Every tool that is not read-only/ }),
+    ).toHaveAttribute(
       "aria-disabled",
       "true",
     );

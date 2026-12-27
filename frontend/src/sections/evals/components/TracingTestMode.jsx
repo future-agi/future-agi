@@ -79,10 +79,6 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
-  contentUnavailableContextMessage,
-  contentUnavailableRunMessage,
-  findUnavailableMappedVariables,
-  findUnavailableWholeContextSides,
   mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
@@ -1846,47 +1842,13 @@ const TracingTestMode = React.forwardRef(
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
         }
 
-        // Never evaluate a stored preview as the full content: a mapped value
-        // read from a side listed in `content_unavailable` refuses the run
-        // before any request. The server re-checks every run.
-        const unavailableVariables = findUnavailableMappedVariables(
-          scopedMapping,
-          spanDetail,
-          rowFields,
-          currentRow,
-        );
-        if (unavailableVariables.length > 0) {
-          const message = contentUnavailableRunMessage(unavailableVariables);
-          setError(message);
-          onTestResult?.(false, message);
-          return;
-        }
-        // An agent or custom-code eval reads the posted span_context whole,
-        // whatever the mapping reads. A composite's children are checked by
-        // the server.
-        if (!isComposite) {
-          const unavailableSides = findUnavailableWholeContextSides({
-            evalTypeId,
-            evalType,
-            rowType,
-            spanDetail,
-          });
-          if (unavailableSides.length > 0) {
-            const message = contentUnavailableContextMessage(unavailableSides);
-            setError(message);
-            onTestResult?.(false, message);
-            return;
-          }
-        }
-
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
           rowFields,
         );
-        // The path each mapped value was read from, so the server re-checks
-        // only the sides actually read. Session values are resolved by the
-        // server from session_id, so no paths are sent.
+        // Configured field paths for non-session rows; session values are
+        // resolved by the server from `session_id`, so no paths are sent.
         const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
         const hasPaths = Object.keys(paths).length > 0;
 
@@ -2015,13 +1977,13 @@ const TracingTestMode = React.forwardRef(
       [handleRunTest],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Project selector — hidden when pre-selected (e.g. task flow) */}

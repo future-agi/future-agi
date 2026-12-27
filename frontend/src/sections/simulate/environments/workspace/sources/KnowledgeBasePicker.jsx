@@ -49,6 +49,8 @@ const NEAR_END = 120;
 const BADGE = {
   Processing: { status: "running", label: "Processing" },
   Failed: { status: "failed", label: "Couldn't be processed" },
+  // Only a Knowledge base is: one created without files.
+  NotStarted: { status: "queued", label: "No files yet" },
 };
 const badgeOf = (status) =>
   BADGE[status] || { status: "queued", label: status };
@@ -104,7 +106,11 @@ function PagedList({ query, label, empty, children }) {
           <Typography sx={{ typography: "s1", color: "text.secondary" }}>
             {`Couldn't load more ${label}.`}
           </Typography>
-          <Button variant="outlined" size="small" onClick={() => query.fetchNextPage()}>
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => query.fetchNextPage()}
+          >
             Try again
           </Button>
         </Stack>

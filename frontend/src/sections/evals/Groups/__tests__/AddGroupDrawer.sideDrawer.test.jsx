@@ -62,4 +62,24 @@ describe("AddGroupDrawer SideDrawer compliance", () => {
       expect(trigger).toHaveFocus();
     });
   });
+
+  it("leaves out the evals the server refuses in a group", async () => {
+    render(<AddGroupDrawer open onClose={() => {}} />);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    expect(mocks.post.mock.calls[0][1].filters).toEqual({
+      eval_type_not: ["dag", "remote"],
+    });
+  });
+
+  it("lists evals when a v1.68.0 server refuses to leave decision trees out", async () => {
+    mocks.post.mockImplementation((_, { filters }) =>
+      filters.eval_type_not
+        ? Promise.reject({ statusCode: 400 })
+        : Promise.resolve({
+            data: { result: { items: [{ id: "tone", name: "Tone check" }] } },
+          }),
+    );
+    render(<AddGroupDrawer open onClose={() => {}} />);
+    expect(await screen.findByText("Tone check")).toBeInTheDocument();
+  });
 });

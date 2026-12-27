@@ -132,8 +132,7 @@ export function dataHelpText({
     parts.push("an expected result");
   if (suite) parts.push("a start state");
   const marked = has(columns, "input") || has(columns, "expected");
-  // L6 launch switch: no run hint while New experiment (and the column
-  // role controls it points at) are hidden.
+  // L6 launch switch: no run hint while New experiment is hidden.
   const runHint = isSurfaceShown("exp.new")
     ? "Mark an input and an expected column to run experiments"
     : null;

@@ -360,14 +360,8 @@ def _asks(project, unit: str, unit_ids: list[str]) -> dict[str, str]:
         logger.warning("topics cross: example text unavailable", exc_info=True)
         return {}
     asks: dict[str, str] = {}
-    unavailable = 0
     for unit_id, text in (texts or {}).items():
-        if getattr(text, "content_unavailable", False):
-            unavailable += 1
-            continue
         asks[_key(unit_id)] = str(getattr(text, "excerpt", "") or "")
-    if unavailable:
-        logger.info("topics_cross_example_text_unavailable", units=unavailable)
     return asks
 
 

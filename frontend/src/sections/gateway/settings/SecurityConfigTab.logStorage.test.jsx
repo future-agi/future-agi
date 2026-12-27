@@ -378,6 +378,15 @@ describe("SecurityConfigTab gateway request log storage", () => {
       "Paid gateway log storage modes require an active Team, Business, or Enterprise plan.",
     ],
     [
+      "the reason of a refused value",
+      {
+        statusCode: 400,
+        result:
+          "Paid gateway log storage modes require an active Team or Business plan.",
+      },
+      "Paid gateway log storage modes require an active Team or Business plan.",
+    ],
+    [
       "its own message when the server gave no answer",
       { message: "Network Error", transportCode: "ERR_NETWORK" },
       "Failed to update gateway request log storage",

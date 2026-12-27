@@ -1,44 +1,51 @@
 package server
 
 import (
-	"math"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-func TestOrgConfigGuardrailValidation_RejectsNullChecksAndInvalidThresholds(t *testing.T) {
+// A threshold outside 0 to 1, or a check or key policy without content, does
+// not keep the rest of an organization's config away: the push is taken, as in
+// v1.68, and the threshold is stored as it was sent. That also holds for a push
+// that turns such a check off.
+func TestOrgConfigPushTakesStoredGuardrailValues(t *testing.T) {
 	cases := []struct {
-		name string
-		body string
-		want string
+		name      string
+		body      string
+		threshold float64
+		enabled   bool
 	}{
 		{
-			name: "null org check",
-			body: `{"guardrails":{"checks":{"pii-detection":null}}}`,
-			want: "must not be null",
+			name:      "threshold above one",
+			body:      `{"model_map":{"alias":"gpt-4o"},"guardrails":{"checks":{"pii-detection":{"enabled":true,"action":"block","confidence_threshold":50}}}}`,
+			threshold: 50,
+			enabled:   true,
 		},
 		{
-			name: "negative confidence threshold",
-			body: `{"guardrails":{"checks":{"pii-detection":{"enabled":true,"action":"block","confidence_threshold":-0.1}}}}`,
-			want: "must be finite and in [0, 1]",
+			name:      "threshold above one, check off",
+			body:      `{"model_map":{"alias":"gpt-4o"},"guardrails":{"checks":{"pii-detection":{"enabled":false,"action":"block","confidence_threshold":50}}}}`,
+			threshold: 50,
 		},
 		{
-			name: "confidence threshold above one",
-			body: `{"guardrails":{"checks":{"pii-detection":{"enabled":true,"action":"block","confidence_threshold":1.5}}}}`,
-			want: "must be finite and in [0, 1]",
+			name:      "negative threshold",
+			body:      `{"model_map":{"alias":"gpt-4o"},"guardrails":{"checks":{"pii-detection":{"enabled":true,"action":"block","confidence_threshold":-0.1}}}}`,
+			threshold: -0.1,
+			enabled:   true,
+		},
+		{
+			name: "null check",
+			body: `{"model_map":{"alias":"gpt-4o"},"guardrails":{"checks":{"pii-detection":null}}}`,
 		},
 		{
 			name: "null key policy",
-			body: `{"guardrails":{"key_policies":[null]}}`,
-			want: "must not be null",
+			body: `{"model_map":{"alias":"gpt-4o"},"guardrails":{"key_policies":[null]}}`,
 		},
 		{
-			name: "null key policy check",
-			body: `{"guardrails":{"key_policies":[{"id":"p1","name":"p1","mode":"enforce","key_ids":["k1"],"checks":{"pii-detection":null}}]}}`,
-			want: "must not be null",
+			name: "null check of a key policy",
+			body: `{"model_map":{"alias":"gpt-4o"},"guardrails":{"key_policies":[{"id":"p1","name":"p1","mode":"enforce","key_ids":["k1"],"checks":{"pii-detection":null}}]}}`,
 		},
 	}
 
@@ -52,26 +59,18 @@ func TestOrgConfigGuardrailValidation_RejectsNullChecksAndInvalidThresholds(t *t
 				store := tenant.NewStore()
 				h := NewOrgConfigHandlers(store, "synthetic-admin", nil)
 				rec := r5SubmitOrgConfig(h, []byte(tc.body), bulk)
-				if rec.Code != http.StatusBadRequest {
-					t.Fatalf("status = %d, want 400; body = %s", rec.Code, rec.Body.String())
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200; body = %s", rec.Code, rec.Body.String())
 				}
-				if !strings.Contains(rec.Body.String(), tc.want) {
-					t.Fatalf("body = %q, want substring %q", rec.Body.String(), tc.want)
+				cfg := store.Get("synthetic-org")
+				if cfg == nil || cfg.ModelMap["alias"] != "gpt-4o" {
+					t.Fatalf("the rest of the config did not arrive: %+v", cfg)
+				}
+				if check := cfg.Guardrails.Checks["pii-detection"]; tc.threshold != 0 &&
+					(check == nil || check.ConfidenceThreshold != tc.threshold || check.Enabled != tc.enabled) {
+					t.Errorf("check = %+v, want threshold %v, enabled %v", check, tc.threshold, tc.enabled)
 				}
 			})
-		}
-	}
-}
-
-func TestValidateConfidenceThreshold_RejectsNonFinite(t *testing.T) {
-	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -0.01, 1.01} {
-		if err := validateConfidenceThreshold(bad); err == nil {
-			t.Errorf("validateConfidenceThreshold(%v) = nil, want error", bad)
-		}
-	}
-	for _, good := range []float64{0, 0.5, 1} {
-		if err := validateConfidenceThreshold(good); err != nil {
-			t.Errorf("validateConfidenceThreshold(%v) = %v, want nil", good, err)
 		}
 	}
 }

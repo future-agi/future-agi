@@ -1563,6 +1563,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <DatasetTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    evalType={evalType}
                     variables={isComposite ? compositeUnionKeys : variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}

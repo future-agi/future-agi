@@ -77,8 +77,9 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from agentcc.services.mcp_default_server import with_connector_policies
 from agentcc.services.org_budget import marked_org_budget
-from agentcc.services.provider_key_hint import KEY_HINT_FIELD
+from agentcc.services.provider_key_hint import KEY_HINT_FIELDS
 from agentcc.services.request_tag_budgets import (
     refuses_request_tags,
     remember_older_gateway,
@@ -985,7 +986,7 @@ def _normalize_provider_extra_config(provider_name, extra_config):
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
             continue
-        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS or key == KEY_HINT_FIELD:
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS or key in KEY_HINT_FIELDS:
             # Model Hub's stored model listing or server key hint, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
@@ -2061,7 +2062,8 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             if raw_mode is not None:
                 return _normalize_config_log_storage_mode(raw_mode)
 
-        # No explicit choice: the same default ingestion applies.
+        # No explicit choice: the same default ingestion applies ("off" on Cloud,
+        # unless the organization is from before stored logs had a price).
         from agentcc.services.log_ingestion import _default_log_storage_mode
 
         return _default_log_storage_mode(org_id)
@@ -2154,9 +2156,11 @@ def _mcp_payload(org_id, mcp):
     IDs are attached only on a copy of ``mcp``, leaving ``config.mcp`` untouched.
     Each shared credential also carries its vault state, expiry and grant
     revision (``_takes_secret``). A failed lookup raises: nothing is sent.
+    The virtual server served at /mcp also gets its connectors' own policies.
     """
     if not isinstance(mcp, dict):
         return mcp
+    mcp = with_connector_policies(mcp)
     has_creds = _has_mcp_credential_references(mcp)
     from agentcc.services.connector_virtual_bundles import (
         expand_virtual_server_group_access,
@@ -2665,7 +2669,8 @@ def _set_org_config(client, org_id, config, payload):
         if plain is None or not refuses_request_tags(e):
             raise
         # A gateway of the release before refuses the whole config for a name that it
-        # does not know. Its tag budgets hold what they held before.
+        # does not know. Its tag budgets hold what they held before, and model limits
+        # without a limit above them hold nothing there.
         answer, older = client.set_org_config(org_id, plain), True
         logger.info("gateway_does_not_count_request_tags", org_id=org_id)
     if plain is not None:
@@ -3378,19 +3383,26 @@ def _tool_policy_payload(tool_policy):
     return {k: v for k, v in tool_policy.items() if k != "managed"}
 
 
+def stored_managed_tools(config):
+    """The stored managed-tools switch, or None when none is stored.
+
+    It is ``tools.managed``. A version saved before the switch moved there
+    holds it as ``tool_policy.managed``, read only when the first is absent.
+    """
+    for name in ("tools", "tool_policy"):
+        section = getattr(config, name, None)
+        managed = section.get("managed") if isinstance(section, dict) else None
+        if isinstance(managed, dict):
+            return managed
+    return None
+
+
 def _tools_payload(config):
-    """Return the ``tools`` section for the gateway payload, carrying legacy
-    ``tool_policy.managed`` forward when ``config.tools`` has no ``managed`` entry."""
-    stored_tools = getattr(config, "tools", None)
-    tools = copy.deepcopy(stored_tools) if isinstance(stored_tools, dict) else {}
-    tool_policy = getattr(config, "tool_policy", None)
-    if (
-        "managed" not in tools
-        and isinstance(tool_policy, dict)
-        and isinstance(tool_policy.get("managed"), dict)
-    ):
-        tools["managed"] = copy.deepcopy(tool_policy["managed"])
-    return tools or None
+    """The ``tools`` section a push sends, or None: the managed-tools switch
+    only. The other stored tools sections are not sent, and they can hold
+    credentials."""
+    managed = stored_managed_tools(config)
+    return None if managed is None else {"managed": copy.deepcopy(managed)}
 
 
 def _managed_models_payload(org_id, config, *, with_upstream_keys=True):

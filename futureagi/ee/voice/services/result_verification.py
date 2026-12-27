@@ -76,6 +76,8 @@ def verify_stored_call_result_for_eval(call_execution: Any) -> str | None:
     if not expected_ids or not isinstance(provider_call_data, dict):
         return None
 
+    has_match = False
+    has_simulator_room = False
     for provider_key in _VOICE_PROVIDER_KEYS:
         payload = provider_call_data.get(provider_key)
         if not isinstance(payload, dict):
@@ -83,10 +85,20 @@ def verify_stored_call_result_for_eval(call_execution: Any) -> str | None:
         actual_id = extract_provider_payload_call_id(provider_key, payload)
         if actual_id is None:
             continue
-        if not any(
+        if any(
             provider_payload_matches_call_id(provider_key, payload, expected_id)
             for expected_id in expected_ids
         ):
+            has_match = True
+        elif provider_key == "livekit" and payload.get("outbound_sip") is True:
+            # An outbound phone call stores the customer provider's call id, so
+            # the simulator's own room has no id to match.
+            has_simulator_room = True
+        else:
             return RESULT_UNVERIFIED_REASON
+
+    # The room alone proves nothing: the customer provider's result must match.
+    if has_simulator_room and not has_match:
+        return RESULT_UNVERIFIED_REASON
 
     return None

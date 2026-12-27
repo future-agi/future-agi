@@ -26,7 +26,6 @@ from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
-    AgentccRequestLog,
     AgentccRequestMetricBucket,
     AgentccSpendLedger,
 )
@@ -38,6 +37,7 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.budget_validation import budget_key_identifiers
 from agentcc.services.request_tag_budgets import tag_budget_spend
+from agentcc.services.retention import spend_request_logs
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_q
@@ -234,11 +234,7 @@ class SpendSummaryView(APIView):
             period = request.validated_query_data.get("period", "monthly")
             start = _period_start(period)
 
-            logs = AgentccRequestLog.no_workspace_objects.filter(
-                started_at__gte=start,
-                deleted=False,
-                cache_hit=False,
-            )
+            logs = spend_request_logs().filter(started_at__gte=start, cache_hit=False)
             buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
                 bucket_start__gte=start,
                 deleted=False,

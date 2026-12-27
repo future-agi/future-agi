@@ -1,72 +1,4 @@
 {{/* =====================================================================
-Trajectory store settings (fiCollector.trajectory, backend.trajectoryStore).
-Every default renders nothing, so a release with them unset renders exactly
-as before. A bare YAML off / on is a boolean: both forms are accepted.
-===================================================================== */}}
-{{- define "futureagi.trajectory.mode" -}}
-{{- $m := dig "trajectory" "dedupMode" "off" (.Values.fiCollector | default dict) | toString | lower | trim -}}
-{{- if or (eq $m "false") (eq $m "") }}off{{ else if eq $m "true" }}on{{ else }}{{ $m }}{{ end -}}
-{{- end -}}
-
-{{/* backend.trajectoryStore.readMode as set: empty (the default) leaves
-FI_TRAJECTORY_STORE_READ_ENABLED unset, which the backend reads as readers
-off; auto, true and false are rendered as they are. */}}
-{{- define "futureagi.trajectory.readMode" -}}
-{{- dig "trajectoryStore" "readMode" "" (.Values.backend | default dict) | toString | lower | trim -}}
-{{- end -}}
-
-{{/* The headless Service that resolves to every collector pod's admin
-listener (rendered only while dedup is on). */}}
-{{- define "futureagi.trajectory.healthzService" -}}
-{{- include "futureagi.component" (dict "root" . "component" "fi-collector-pods") -}}
-{{- end -}}
-
-{{/* Plain variables of the Python processes, as YAML (empty by default). */}}
-{{- define "futureagi.env.trajectoryPython" -}}
-{{- $root := . -}}
-{{- $store := dig "trajectoryStore" dict ($root.Values.backend | default dict) -}}
-{{- $collector := dig "trajectory" dict ($root.Values.fiCollector | default dict) -}}
-{{- $mode := include "futureagi.trajectory.mode" $root -}}
-{{- $read := include "futureagi.trajectory.readMode" $root -}}
-{{- $out := dict -}}
-{{- with $read }}{{ $_ := set $out "FI_TRAJECTORY_STORE_READ_ENABLED" . }}{{ end -}}
-{{- with (dig "probeCluster" "" $store | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_READ_PROBE_CLUSTER" . }}{{ end -}}
-{{- $report := dig "canaryReportProjects" "" $store | toString | trim -}}
-{{- if and (not $report) (eq $mode "canary") }}{{ $report = dig "canaryProjects" "" $collector | toString | trim }}{{ end -}}
-{{- with $report }}{{ $_ := set $out "FI_TRAJECTORY_CANARY_PROJECTS" . }}{{ end -}}
-{{- if ne $mode "off" -}}
-{{- $_ := set $out "FI_TRAJECTORY_COLLECTOR_HEALTHZ" (printf "%s.%s.svc:%d" (include "futureagi.trajectory.healthzService" $root) $root.Release.Namespace (include "futureagi.collector.adminPort" $root | int)) -}}
-{{- $fc := $root.Values.fiCollector -}}
-{{- $minPods := ternary $fc.autoscaling.minReplicas $fc.replicas (eq (toString $fc.autoscaling.enabled) "true") -}}
-{{- $_ := set $out "FI_TRAJECTORY_COLLECTOR_MIN_PODS" (toString (int $minPods)) -}}
-{{- end -}}
-{{- toYaml $out -}}
-{{- end -}}
-
-{{/* Plain variables of the collector, as YAML (empty by default). */}}
-{{- define "futureagi.env.trajectoryCollector" -}}
-{{- $root := . -}}
-{{- $collector := dig "trajectory" dict ($root.Values.fiCollector | default dict) -}}
-{{- $mode := include "futureagi.trajectory.mode" $root -}}
-{{- $out := dict -}}
-{{- if ne $mode "off" -}}
-{{- $_ := set $out "FI_TRAJECTORY_DEDUP_MODE" $mode -}}
-{{- with (dig "canaryProjects" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_DEDUP_PROJECTS" . }}{{ end -}}
-{{- with (dig "maxReuseAge" "" $collector | toString | trim) }}{{ $_ := set $out "FI_TRAJECTORY_MAX_REUSE_AGE" . }}{{ end -}}
-{{- /* The seen store's own Redis. Its password is secret-backed only, in
-futureagi.env.collector; it is never a plain value here. */ -}}
-{{- with (dig "seenRedis" "address" "" $collector | toString | trim) -}}
-{{- $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_ADDR" . -}}
-{{- if dig "seenRedis" "tls" false $collector }}{{ $_ := set $out "FI_TRAJECTORY_SEEN_REDIS_TLS" "true" }}{{ end -}}
-{{- end -}}
-{{- end -}}
-{{- /* false is the billing kill switch: render it whenever it is set. */ -}}
-{{- $bill := dig "billDedupedBytes" "" $collector | toString | lower | trim -}}
-{{- if or (eq $bill "true") (eq $bill "false") }}{{ $_ := set $out "FI_BILL_DEDUPED_BYTES" $bill }}{{ end -}}
-{{- toYaml $out -}}
-{{- end -}}
-
-{{/* =====================================================================
 Environment of the Python processes (API, workers, bootstrap job).
 
   include "futureagi.env.python" (dict
@@ -342,7 +274,6 @@ the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 {{- /* license and SSO settings, then the proxy, CA bundle and air-gap
 variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.enterprisePlain" $root | fromYaml) (include "futureagi.env.platform" (dict "root" $root "kind" "python") | fromYaml) -}}
-{{- $plain = mergeOverwrite $plain (include "futureagi.env.trajectoryPython" $root | fromYaml) -}}
 {{- $plain = mergeOverwrite $plain $v.config.extraEnv (.component | default dict) (.overrides | default dict) -}}
 {{- if or (not $v.config.telemetry) (eq (toString $v.global.airgap) "true") -}}
 {{- $_ := set $plain "FUTURE_AGI_TELEMETRY_DISABLED" "true" -}}
@@ -432,11 +363,7 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- $pgHost := include "futureagi.postgres.host" $root -}}
 {{- $pgPort := include "futureagi.postgres.port" $root -}}
 {{- $redisTls := and (eq $v.redis.mode "external") $v.redis.external.tls -}}
-{{- /* Dedup needs Redis (the gate key, the shared seen store), so with dedup
-on the collector also connects to a Redis over TLS. With dedup off a TLS
-Redis stays unconfigured, as before. */ -}}
-{{- $trajectoryOn := ne (include "futureagi.trajectory.mode" $root) "off" -}}
-{{- $collectorRedis := or (not $redisTls) $trajectoryOn -}}
+{{- $collectorRedis := not $redisTls -}}
 {{- $observedMode := get $overrides "FI_OBSERVED_CATALOG_MODE" | default (ternary "kafka" "direct" (hasKey $overrides "FI_OBSERVED_CATALOG_KAFKA_BROKERS")) | toString -}}
 {{- if not (hasKey $overrides "FI_CH_PASSWORD") }}
 {{ include "futureagi.clickhouse.passwordEnv" (dict "root" $root "name" "FI_CH_PASSWORD") }}
@@ -449,12 +376,6 @@ Redis stays unconfigured, as before. */ -}}
 {{- end }}
 {{- if and $collectorRedis (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "FI_AUTH_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "FI_AUTH_REDIS_PASSWORD") }}
-{{- end }}
-{{- /* The seen store's own Redis password, only from its Secret and only with
-dedup on and an address (futureagi.env.trajectoryCollector renders both). */ -}}
-{{- $seenRedis := dig "trajectory" "seenRedis" dict ($v.fiCollector | default dict) -}}
-{{- if and $trajectoryOn (dig "address" "" $seenRedis | toString | trim) (dig "existingSecret" "" $seenRedis) (not (hasKey $overrides "FI_TRAJECTORY_SEEN_REDIS_PASSWORD")) }}
-{{ include "futureagi.secretEnv" (dict "name" "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" "secret" (dig "existingSecret" "" $seenRedis) "key" (dig "passwordKey" "password" $seenRedis | default "password")) }}
 {{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
@@ -511,7 +432,6 @@ fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if $collectorRedis }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
-{{- if and $redisTls $trajectoryOn }}{{ $_ := set $plain "FI_REDIS_TLS" "true" }}{{ end -}}
 {{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
 {{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (include "futureagi.redis.usageUrl" $root) "" -}}
 {{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
@@ -524,7 +444,6 @@ the collector creates. */ -}}
 {{- $_ := set $plain "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/$(POD_NAME)/dead_letter.jsonl" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
 {{- end -}}
-{{- $plain = mergeOverwrite $plain (include "futureagi.env.trajectoryCollector" $root | fromYaml) -}}
 {{- /* Attachments: the collector follows the backend's switch (backend.extraEnv,
 else config.extraEnv), so LiveKit calls map to Voice exactly when the
 backend serves their recordings. fiCollector.extraEnv still wins. */ -}}

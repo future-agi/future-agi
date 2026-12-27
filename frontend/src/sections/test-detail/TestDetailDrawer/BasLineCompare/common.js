@@ -30,8 +30,16 @@ export const formatIfFloat = (value) => {
   return Number.isInteger(value) ? value : value.toFixed(2);
 };
 
+/**
+ * Both conversations, as the comparison views show them side by side.
+ * @param {?{ base_session_transcripts: Array, comparison_call_transcripts: Array }} data
+ *   the response's `comparison_transcripts`
+ */
 export const transformToConversations = (data) => {
-  const { baseSessionTranscripts, comparisonCallTranscripts } = data || {};
+  const {
+    base_session_transcripts: baseSessionTranscripts,
+    comparison_call_transcripts: comparisonCallTranscripts,
+  } = data || {};
 
   // Normalize voice transcript roles to chat roles (assistant/user)
   // Voice uses: "bot" = AI assistant, "agent" = human/customer caller

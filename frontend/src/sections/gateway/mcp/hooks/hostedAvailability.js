@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import { GatewayContext } from "../../context/GatewayContext";
-import { isMCPRuntimeOff } from "./mcpRuntimeState";
+import { isMCPRuntimeKnownOn, isMCPRuntimeOff } from "./mcpRuntimeState";
 
 export const HOSTED_UNAVAILABLE_TITLE = "Not yet available on Future AGI Cloud";
 export const HOSTED_UNAVAILABLE_MESSAGE =
@@ -43,6 +43,8 @@ export function isHostedClosed({
   });
   if (!hosted) return false;
   if (isGatewayRuntimeSurfaceOff(status)) return true;
+  // A later check that failed does not close a surface the gateway serves.
+  if (isMCPRuntimeKnownOn(status)) return false;
   if (
     isError ||
     isLoading ||

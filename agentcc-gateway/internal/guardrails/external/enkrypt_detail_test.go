@@ -3,10 +3,11 @@ package external
 import (
 	"context"
 	"encoding/json"
-	"math"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -57,34 +58,58 @@ func TestEnkrypt_BoundsDetailMessageAndScores(t *testing.T) {
 	}
 }
 
-func TestExternal_RejectsOutOfRangeThresholds(t *testing.T) {
-	cases := []struct {
-		name string
-		key  string
-		val  interface{}
-	}{
-		{"negative confidence_threshold", "confidence_threshold", -0.1},
-		{"gt1 confidence_threshold", "confidence_threshold", 1.2},
-		{"nan confidence_threshold", "confidence_threshold", math.NaN()},
-		{"inf confidence_threshold", "confidence_threshold", math.Inf(1)},
-		{"non-numeric confidence_threshold", "confidence_threshold", "0.5"},
-		{"negative score_threshold", "score_threshold", -0.01},
-		{"gt1 score_threshold", "score_threshold", 1.5},
-	}
+// A threshold inside the config of an outside check never keeps the check from
+// running, as in v1.68. presidio reads a score_threshold that is text as the
+// default 0.5, and reports nothing above 1. The other providers do not read the
+// fields, so the service's own verdict counts.
+func TestExternalChecksRunWithAnyThresholdInTheirConfig(t *testing.T) {
+	var calls atomic.Int32
+	reply := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(reply))
+	}))
+	defer srv.Close()
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	replies := map[string]struct{ clean, found string }{
+		"presidio": {`[]`, `[{"entity_type":"PERSON","score":0.9,"start":0,"end":4}]`},
+		"lakera":   {`{"flagged":false}`, `{"flagged":true}`},
+	}
+	for _, tc := range []struct {
+		provider, key string
+		val           interface{}
+		finds         bool
+	}{
+		{"presidio", "score_threshold", 0.5, true},
+		{"presidio", "score_threshold", "0.5", true},
+		{"presidio", "score_threshold", "", true},
+		{"presidio", "score_threshold", 70.0, false},
+		{"presidio", "score_threshold", 70, false},
+		{"presidio", "confidence_threshold", "0.8", true},
+		{"presidio", "confidence_threshold", 80.0, true},
+		{"lakera", "score_threshold", 70.0, true},
+		{"lakera", "score_threshold", "0.5", true},
+		{"lakera", "confidence_threshold", 80.0, true},
+		{"lakera", "confidence_threshold", "0.8", true},
+	} {
+		t.Run(fmt.Sprintf("%s/%s=%v", tc.provider, tc.key, tc.val), func(t *testing.T) {
 			g := newGuard("ext-threshold", map[string]interface{}{
-				"provider": "enkrypt",
-				"api_key":  "ek-test",
-				tc.key:     tc.val,
+				"provider": tc.provider, "endpoint": srv.URL, "api_key": "test", tc.key: tc.val,
 			})
-			res := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello")}))
-			if res.Pass {
-				t.Fatalf("invalid %s=%v must fail closed", tc.key, tc.val)
-			}
-			if !strings.Contains(res.Message, tc.key) {
-				t.Errorf("message = %q, want mention of %s", res.Message, tc.key)
+			for _, found := range []bool{false, true} {
+				reply = replies[tc.provider].clean
+				if found {
+					reply = replies[tc.provider].found
+				}
+				before := calls.Load()
+				res := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "John")}))
+				if calls.Load() != before+1 {
+					t.Fatalf("the service was called %d times, want once: %+v", calls.Load()-before, res)
+				}
+				if want := !found || !tc.finds; res.Err != nil || res.Pass != want {
+					t.Errorf("found %v: pass %v (%s, %v), want %v", found, res.Pass, res.Message, res.Err, want)
+				}
 			}
 		})
 	}

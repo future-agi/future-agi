@@ -5,6 +5,12 @@ const errorStatus = (error) =>
 // link (e.g. a duplicate of a create whose response was lost).
 export const isActiveLinkConflict = (error) => errorStatus(error) === 409;
 
+// The person's role is refused: asking again gives the same answer.
+export const isAccessRefusal = (error) => errorStatus(error) === 403;
+
+export const NEEDS_EDIT_ACCESS =
+  "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.";
+
 // Map a transport error to safe, fixed copy. Server-supplied text is never
 // rendered: it can carry HTML, stack traces, tokens or URLs.
 export function describeLinkError(error, action) {
@@ -15,7 +21,10 @@ export function describeLinkError(error, action) {
   if (status === 401) {
     return "Your session has expired. Sign in again to share this item.";
   }
-  if (status === 403 || status === 404) {
+  if (status === 403) {
+    return NEEDS_EDIT_ACCESS;
+  }
+  if (status === 404) {
     return "This item can't be shared from here.";
   }
   return action === "create"

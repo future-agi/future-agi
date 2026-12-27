@@ -97,7 +97,8 @@ def test_saved_again_they_hold_after_the_days_of_grace(
         )
     assert _days_shown(org) == dict.fromkeys(KINDS, 365)
     assert _night()[:2] == (False, False)
-    assert _others_left(company) == ([20, 200], [20, 200])
+    # The first chosen window expires nothing until its grace period ends.
+    assert _others_left(company) == ALL
 
     OrganizationRetentionPolicy.objects.filter(organization=org).update(
         pending_effective_at=timezone.now() - timedelta(minutes=1)

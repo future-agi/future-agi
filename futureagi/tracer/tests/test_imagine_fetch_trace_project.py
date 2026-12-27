@@ -7,6 +7,8 @@ commits fixture rows so the activity's own connection can see them.
 import asyncio
 import uuid
 
+from types import SimpleNamespace
+
 import pytest
 from temporalio.exceptions import ApplicationError
 
@@ -15,11 +17,37 @@ from tfc.temporal.imagine.activities import MAX_LISTED_SPANS, fetch_trace_data
 from tfc.temporal.imagine.types import FetchTraceInput
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.tests.trajectory_consumer_support import span as make_span
+
+
+def make_span(**overrides):
+    defaults = {
+        "id": "span-1",
+        "trace_id": "00000000-0000-0000-0000-000000000001",
+        "parent_span_id": "",
+        "name": "span",
+        "observation_type": "span",
+        "latency_ms": 0,
+        "cost": 0.0,
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "status": "OK",
+        "status_message": "",
+        "model": "",
+        "input": "",
+        "output": "",
+        "attrs_string": {},
+        "start_time": None,
+        "end_time": None,
+    }
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
 
 
 class RecordingReader:
-    """A reader over one trace of ``spans``, that keeps each call."""
+    """A reader over one trace of ``spans``, that keeps each call. Every span is
+    stored under two sort keys: the content read gives it once, the read of the
+    whole trace's metrics once per stored row."""
 
     def __init__(self, spans=()):
         self.spans = list(spans)
@@ -34,7 +62,7 @@ class RecordingReader:
 
     def scalar_metrics_by_trace_ids(self, trace_ids, *, project_id):
         self.light_calls.append((trace_ids, project_id))
-        return self.spans
+        return [span for span in self.spans for _ in range(2)]
 
     def close(self):
         self.closed = True
@@ -130,6 +158,23 @@ def test_fetch_lists_the_first_spans_and_counts_them_all(
     scope = ([str(trace.id)], str(observe_project.id))
     assert readers[0].light_calls == ([scope] if count >= MAX_LISTED_SPANS else [])
     assert readers[0].closed
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(("root_ms", "parent"), [(8483, ""), (8283, "not-sent")])
+def test_fetch_tells_the_traces_own_time_not_the_sum_of_nested_spans(
+    observe_project, organization, spans, readers, root_ms, parent
+):
+    trace = create_trace(observe_project)
+    spans.append(make_span(id="root", latency_ms=root_ms, parent_span_id=parent))
+    for number, latency_ms in enumerate((8000, 100)):
+        spans.append(
+            make_span(id=f"s{number}", latency_ms=latency_ms, parent_span_id="root")
+        )
+
+    context = run_fetch(str(trace.id), str(organization.id), str(observe_project.id))
+
+    assert f"Total: {root_ms}ms latency" in context
 
 
 @pytest.mark.django_db(transaction=True)

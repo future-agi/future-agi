@@ -39,6 +39,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # model_hub tasks
     "model_hub.tasks.run_prompt",
     "model_hub.tasks.experiment_runner",
+    "model_hub.tasks.experiment_schedules",
     "model_hub.tasks.user_evaluation",
     "model_hub.tasks.insights",
     "model_hub.tasks.agent",
@@ -78,6 +79,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks.attachment_recordings",
     # Offloaded observe media purge (PII redaction on) and prefix sweeps
     "tracer.tasks.media_purge",
+    # Observe exports, and the dispatch-export-schedules schedule's activity
+    "tracer.tasks.bulk_export",
+    "tracer.tasks.export_schedule",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",

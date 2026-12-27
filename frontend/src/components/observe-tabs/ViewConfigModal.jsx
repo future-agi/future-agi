@@ -1,6 +1,7 @@
 import ShareViewDialog from "./ShareViewDialog";
 import React, { useState, useEffect } from "react";
 import PropTypes from "prop-types";
+import { isEqual } from "lodash";
 import {
   Dialog,
   DialogTitle,
@@ -47,6 +48,7 @@ const ViewConfigModal = ({
   onClose,
   mode = "create",
   initialValues,
+  isActiveView = false,
   projectId,
   sampleTrace: sampleTraceProp = null,
   onSuccess,
@@ -65,7 +67,8 @@ const ViewConfigModal = ({
     useCreateSavedView(projectId);
   const { mutate: updateView, isPending: isUpdating } =
     useUpdateSavedView(projectId);
-  const { getViewConfig, headerConfig } = useObserveHeader();
+  const { activeViewConfig, getViewConfig, getViewRevision, headerConfig } =
+    useObserveHeader();
   const { data: savedViewsData } = useGetSavedViews(projectId);
 
   const isPending = isCreating || isUpdating;
@@ -132,9 +135,14 @@ const ViewConfigModal = ({
       return;
     }
 
-    const snapshot = mode === "create" ? getViewConfig?.() ?? null : null;
+    // The page behind this window can show another view: its live settings
+    // belong to the edited view only when that view is the open one.
+    const snapshot =
+      mode === "edit" && !isActiveView ? null : getViewConfig?.() ?? null;
     const baseConfig =
-      mode === "edit" ? initialValues?.config ?? {} : snapshot ?? {};
+      mode === "edit"
+        ? snapshot ?? initialValues?.config ?? {}
+        : snapshot ?? {};
 
     let config = baseConfig;
     if (supportsDisplayTemplate) {
@@ -165,9 +173,17 @@ const ViewConfigModal = ({
         id: initialValues.id,
         name: trimmedName,
         visibility,
-        expected_revision: initialValues.revision,
+        // Live settings build on the settings the page loaded. When somebody
+        // changed the stored ones since, the page's older revision makes the
+        // server refuse the save. The page keeps that revision after a rename,
+        // a share or a save in this window too, which are no conflict.
+        expected_revision:
+          (snapshot && !isEqual(activeViewConfig, initialValues.config)
+            ? getViewRevision?.()
+            : null) ?? initialValues.revision,
       };
-      if (config !== baseConfig) {
+      // A view that is not open keeps its stored settings untouched.
+      if (snapshot || config !== baseConfig) {
         updatePayload.config = config;
       }
       updateView(updatePayload, {
@@ -267,6 +283,12 @@ const ViewConfigModal = ({
                   value="personal"
                   control={<Radio size="small" />}
                   label="Personal"
+                  // Only the creator can take a shared view back.
+                  disabled={
+                    mode === "edit" &&
+                    initialValues?.visibility === "project" &&
+                    initialValues?.is_owner === false
+                  }
                   slotProps={{ typography: { variant: "body2" } }}
                 />
                 <FormControlLabel
@@ -329,11 +351,14 @@ ViewConfigModal.propTypes = {
     id: PropTypes.string,
     revision: PropTypes.number,
     can_edit: PropTypes.bool,
+    is_owner: PropTypes.bool,
     name: PropTypes.string,
     tab_type: PropTypes.string,
     visibility: PropTypes.string,
     config: PropTypes.object,
   }),
+  // Edit mode: true when the edited view is the one open on the page.
+  isActiveView: PropTypes.bool,
   projectId: PropTypes.string.isRequired,
   sampleTrace: PropTypes.object,
   projectName: PropTypes.string,

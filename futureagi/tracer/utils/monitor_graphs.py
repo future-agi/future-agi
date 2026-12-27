@@ -24,9 +24,19 @@ from tracer.services.clickhouse.read_budget import (
 )
 from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
+    anomaly_period_values,
     build_monitor_ch_builder,
+    evaluation_period_seconds,
     get_interval_kind,
+    judge_anomaly,
     percentage_change_threshold,
+)
+from tracer.utils.monitor_anomaly import (
+    ANOMALY,
+    INSUFFICIENT_HISTORY,
+    NORMAL,
+    aligned_history_window,
+    max_history_periods,
 )
 
 logger = structlog.get_logger(__name__)
@@ -113,6 +123,34 @@ def _build_monitor_graph_ch_builder(monitor, deadline: ReadDeadline):
         timeout_cap_ms=MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     ):
         return build_monitor_ch_builder(monitor)
+
+
+def _read_graph_rows(
+    monitor: UserAlertMonitor,
+    builder: Any,
+    analytics: AnalyticsQueryService,
+    start: dt_datetime,
+    end: dt_datetime,
+    bucket_seconds: int,
+    deadline: ReadDeadline,
+) -> list[dict[str, Any]]:
+    """``{timestamp, value}`` per bucket, within the request deadline."""
+    if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        with monitor_graph_postgres_budget(deadline):
+            return builder.series(_as_aware(start), _as_aware(end), bucket_seconds)  # type: ignore[no-any-return]  # builder is Any
+    query, params = builder.build_time_series_query(
+        monitor.metric_type, start, end, bucket_seconds
+    )
+    result = analytics.execute_ch_query(
+        query,
+        params,
+        timeout_ms=deadline.remaining_ms(MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1),
+        # A result that arrives after the request wall is refused by the
+        # caller, so the server stops reading there.
+        server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
+        settings=MONITOR_CH_SETTINGS,
+    )
+    return result.data  # type: ignore[no-any-return]  # untyped rows
 
 
 def _format_ch_time_series(data: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -205,16 +243,7 @@ def _get_frequency_seconds(monitor: UserAlertMonitor) -> int:
     DAILY/MONTHLY metrics are evaluated over a trailing day/30 days whatever
     the alert_frequency (``_get_metric_value``), so they graph per day/month.
     """
-    if monitor.metric_type in (
-        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
-        MonitorMetricTypeChoices.DAILY_COST,
-    ):
-        frequency_seconds = 24 * 60 * 60  # 1 day
-    elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        frequency_seconds = 30 * 24 * 60 * 60  # 30 days
-    else:
-        frequency_seconds = monitor.alert_frequency * 60
-    return frequency_seconds
+    return evaluation_period_seconds(monitor)
 
 
 def _get_display_bucket_seconds(
@@ -301,7 +330,9 @@ def get_graph_data(
         ) from exc
 
     if monitor.threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION:
-        return {"graph_data": [], "reason": "anomaly_not_supported"}
+        return get_anomaly_metric_graph_data(
+            monitor, time_window_start, time_window_end, deadline=deadline
+        )
     if monitor.threshold_type == ThresholdCalculationMethodChoices.STATIC:
         return get_static_metric_graph_data(
             monitor,
@@ -352,26 +383,18 @@ def get_static_metric_graph_data(
 
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
-        query, params = builder.build_time_series_query(
-            monitor.metric_type,
+        rows = _read_graph_rows(
+            monitor,
+            builder,
+            analytics,
             effective_start,
             effective_end,
             frequency_seconds,
-        )
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=deadline.remaining_ms(
-                MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
-            ),
-            # A result that arrives after the request wall is refused below, so
-            # the server stops reading there.
-            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
-            settings=MONITOR_CH_SETTINGS,
+            deadline,
         )
         if hasattr(builder, "validate_result"):
             builder.validate_result()
-        graph_data = _format_ch_time_series(result.data)
+        graph_data = _format_ch_time_series(rows)
         if display_seconds > frequency_seconds and graph_data:
             kept_indices = _peak_per_display_bucket(
                 graph_data, display_seconds, monitor.threshold_operator
@@ -544,37 +567,18 @@ def get_percentage_change_metric_graph_data(
     try:
         builder = _build_monitor_graph_ch_builder(monitor, deadline)
         ts_start = extended_start or (effective_end - timedelta(days=30))
-        query, params = builder.build_time_series_query(
-            monitor.metric_type,
+        rows = _read_graph_rows(
+            monitor,
+            builder,
+            analytics,
             ts_start,
             effective_end,
             frequency_seconds,
-        )
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=deadline.remaining_ms(
-                MONITOR_GRAPH_CH_TIMEOUT_CAP_MS, floor_ms=1
-            ),
-            server_execution_cap_ms=deadline.remaining_ms(floor_ms=1),
-            settings=MONITOR_CH_SETTINGS,
+            deadline,
         )
         deadline.remaining_ms(floor_ms=1)
 
-        all_buckets = []
-        for row in result.data:
-            ts = row.get("timestamp")
-            if ts is not None:
-                if isinstance(ts, str):
-                    ts = dt_datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                ts = _ensure_timezone_aware(ts)
-                # NULL values stay None; coercion/filtering happens downstream.
-                all_buckets.append(
-                    {
-                        "timestamp": ts,
-                        "value": row.get("value"),
-                    }
-                )
+        all_buckets = _aware_buckets(rows)
 
         if not all_buckets:
             return {"graph_data": [], "alert_bar_data": []}
@@ -648,6 +652,100 @@ def get_percentage_change_metric_graph_data(
         raise
 
 
+def _aware_buckets(rows) -> list[dict[str, Any]]:
+    """The rows that have a time, with it timezone-aware."""
+    buckets = []
+    for row in rows:
+        ts = row.get("timestamp")
+        if ts is None:
+            continue
+        if isinstance(ts, str):
+            ts = dt_datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        # NULL values stay None; coercion/filtering happens downstream.
+        buckets.append(
+            {"timestamp": _ensure_timezone_aware(ts), "value": row.get("value")}
+        )
+    return buckets
+
+
+_ANOMALY_BAR_STATUS = {
+    ANOMALY: "critical",
+    NORMAL: "healthy",
+    INSUFFICIENT_HISTORY: "insufficient_data",
+}
+
+
+def get_anomaly_metric_graph_data(
+    monitor: UserAlertMonitor,
+    time_window_start: dt_datetime | None = None,
+    time_window_end: dt_datetime | None = None,
+    *,
+    deadline: ReadDeadline | None = None,
+) -> dict[str, Any]:
+    """One point per evaluation period, each judged against the periods before
+    it with the worker's own rule. Raises on CH errors."""
+    deadline = deadline or start_monitor_graph_deadline()
+    period_seconds = _get_frequency_seconds(monitor)
+    if not period_seconds:
+        return {"graph_data": [], "alert_bar_data": []}
+    period = timedelta(seconds=period_seconds)
+    periods = min(monitor.anomaly_history_periods, max_history_periods(period_seconds))
+    end = _as_aware(time_window_end or timezone.now())
+    measured_until = min(end, timezone.now())
+    display_start = _as_aware(time_window_start or (end - timedelta(days=7)))
+    read_start, _ = aligned_history_window(display_start, period_seconds, periods)
+
+    try:
+        builder = _build_monitor_graph_ch_builder(monitor, deadline)
+        buckets = _aware_buckets(
+            _read_graph_rows(
+                monitor,
+                builder,
+                AnalyticsQueryService(),
+                read_start,
+                end,
+                period_seconds,
+                deadline,
+            )
+        )
+        deadline.remaining_ms(floor_ms=1)
+    except MonitorGraphUnavailable:
+        raise
+    except Exception as exc:
+        if is_read_budget_error(exc):
+            raise MonitorGraphUnavailable(
+                "Monitor graph read exceeded its request budget"
+            ) from exc
+        raise
+
+    graph_data, alert_bar_data = [], []
+    past: deque[dict[str, Any]] = deque(maxlen=periods)
+    for bucket in buckets:
+        start = bucket["timestamp"]
+        # A period in which nothing was measured is a gap, not a zero.
+        current = anomaly_period_values(monitor, [bucket], start, start + period)
+        if current and start + period > display_start:
+            status = "insufficient_data"
+            # The period still running holds only part of its value.
+            if start + period <= measured_until:
+                history = anomaly_period_values(
+                    monitor, past, start - period * periods, start
+                )
+                status = _ANOMALY_BAR_STATUS[
+                    judge_anomaly(monitor, current[0], history).state
+                ]
+            graph_data.append({"timestamp": start.isoformat(), "value": current[0]})
+            alert_bar_data.append(
+                {
+                    "start_timestamp": start.isoformat(),
+                    "end_timestamp": (start + period).isoformat(),
+                    "status": status,
+                }
+            )
+        past.append(bucket)
+    return {"graph_data": graph_data, "alert_bar_data": alert_bar_data}
+
+
 def _evaluator_percentage_band(
     monitor: UserAlertMonitor,
     builder: Any,
@@ -661,6 +759,10 @@ def _evaluator_percentage_band(
     (no history / non-finite), so the caller falls back to the rolling band.
     """
     hist_start = hist_end - auto_threshold_time_window
+    if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        with monitor_graph_postgres_budget(deadline):
+            mean, stddev = builder.stats(_as_aware(hist_start), _as_aware(hist_end))
+        return None if mean is None or stddev is None else (mean, stddev)
     query, params = builder.build_historical_stats_query(
         monitor.metric_type,
         hist_start,

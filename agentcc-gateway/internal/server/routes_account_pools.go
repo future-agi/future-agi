@@ -22,7 +22,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
-	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -580,7 +579,7 @@ func accountHoldError(hold accountpool.AccountHold) *models.APIError {
 	case accountpool.HoldResting:
 		message := "All connected accounts for this model are currently rate-limited or cooling down. Retry after the time in the Retry-After header."
 		if hold.Wait <= 0 {
-			message = "The connected accounts for this model have no room right now: calls in flight hold what is left of their caps. Retry shortly."
+			message = "The connected accounts for this model have no room right now. Retry shortly."
 		}
 		return &models.APIError{
 			Status:        http.StatusTooManyRequests,
@@ -606,7 +605,7 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
 	}
-	selReq.EstimatedTokens, selReq.EstimatedUSD = h.estimateAccountPoolReservation(rc, model)
+	// A cap counts recorded use only: calls in flight do not hold it, so selReq names no estimate.
 	// A failover re-selection replaces the previous account: drop its reservation first.
 	h.releaseAccountPoolReservation(rc)
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
@@ -694,65 +693,6 @@ const metaAccountPoolModel = "account_pool_model"
 
 // metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
 const metaAccountPoolWait = "account_pool_wait"
-
-// estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
-// caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
-// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
-// is set, and priced with the same model pricing the settle step uses.
-func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
-	if h == nil || rc == nil {
-		return 0, 0
-	}
-	req := rc.Request
-	if req == nil && rc.PassThrough != nil {
-		req, _ = rc.PassThrough.ChatRequest(context.Background())
-	}
-	if req == nil {
-		return 0, 0
-	}
-	prompt := billing.EstimateInputTokens(req)
-	if prompt < 0 {
-		prompt = 0
-	}
-	output := 0
-	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
-	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_count_tokens" || rc.EndpointType == "genai_embed")
-	if !noOutputAction {
-		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
-			output = *m
-		} else if m := req.MaxTokens; m != nil && *m > 0 {
-			output = *m
-		} else {
-			output = h.accountPoolFallbackOutputCap(rc, model)
-		}
-	}
-	var total int64
-	if int64(prompt) > math.MaxInt64-int64(output) {
-		total = math.MaxInt64
-	} else {
-		total = int64(prompt) + int64(output)
-	}
-	usd := 0.0
-	if db := h.ModelDB(); db != nil {
-		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
-			usd = calc
-		}
-	}
-	return total, usd
-}
-
-// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
-// maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
-// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
-// models) would refuse a few parallel calls while the account's caps are almost unused; the
-// tokens really used are recorded when each call ends.
-func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
-	modelOut := h.modelMaxOutput(rc.Provider, model)
-	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
-		modelOut = h.modelMaxOutput(rc.Provider, rc.Model)
-	}
-	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
-}
 
 // releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
 func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {

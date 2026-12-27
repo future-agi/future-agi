@@ -11,6 +11,7 @@ the bounded ordinals and counts the namespace may serve.
 """
 
 import json
+import os
 import re
 import threading
 import uuid
@@ -86,11 +87,6 @@ from tracer.tests.test_skill_files_read_sanitizer import (
     PATHS,
     QUOTED,
 )
-from tracer.tests.test_trajectory_golden_contract_ch25 import (
-    _ci_requires_clickhouse,
-    _NativeAnalytics,
-    _reader,
-)
 from tracer.tests.test_user_attribute_native_key_collision import (
     PROJECT as USERS_PROJECT,
 )
@@ -104,6 +100,37 @@ from tracer.utils.skill_files_read import (
     PREFIX,
     UNMANAGED_COUNT_KEY,
 )
+
+
+class _NativeAnalytics:
+    """The analytics executor shape trace detail reads use, on a native client."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def execute_ch_query(self, query, params, *, timeout_ms, settings):
+        rows, columns = self._client.execute(
+            query,
+            params,
+            settings={**settings, "max_execution_time": max(timeout_ms / 1000, 5.0)},
+            with_column_types=True,
+        )
+        names = [name for name, _type in columns]
+        return SimpleNamespace(
+            data=[dict(zip(names, row, strict=True)) for row in rows], complete=True
+        )
+
+
+def _ci_requires_clickhouse() -> bool:
+    """CI must run the ClickHouse proof tests instead of skipping them."""
+    return os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def _reader(http) -> CHSpanReader:
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = http
+    return reader
+
 
 # A synthetic reported text: what an emitter wrote under the namespace, which
 # no read path may serve. Not a URL, so no recording check reads it.

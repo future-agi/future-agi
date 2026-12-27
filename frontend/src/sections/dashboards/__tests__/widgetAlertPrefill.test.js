@@ -99,9 +99,11 @@ describe("widgetAlertPrefill", () => {
         source: "both",
       }),
     ).toMatchObject({
-      metricType: "",
+      metricType: "annotation_score",
       metric: "",
-      notices: [expect.stringMatching(/not supported/i)],
+      notices: [
+        expect.stringMatching(/Select the feedback label \(Helpfulness\)/),
+      ],
     });
   });
 

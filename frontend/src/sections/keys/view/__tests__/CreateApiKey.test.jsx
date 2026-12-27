@@ -107,6 +107,36 @@ describe("CreateApiKey", () => {
     );
   });
 
+  it("creates a key with the narrower access that was chosen", async () => {
+    renderDialog();
+    fireEvent.change(screen.getByLabelText(/Key name/), {
+      target: { value: "reader" },
+    });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: /Access/ }));
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Full access", "Read-only (Observe)", "Run evaluations"]);
+    fireEvent.click(
+      screen.getByRole("option", { name: "Read-only (Observe)" }),
+    );
+    expect(screen.getByText(/Can't send data/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/accounts/key/generate_secret_key/",
+        { key_name: "reader", scope: "observe:read" },
+      ),
+    );
+  });
+
+  it("offers no narrower access for a key made for a code snippet", () => {
+    renderDialog({ showAccess: false });
+    expect(
+      screen.queryByRole("combobox", { name: /Access/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("explains when to copy both keys after creation", async () => {
     renderDialog();
     const notice = /copy the API key and secret key before closing/i;

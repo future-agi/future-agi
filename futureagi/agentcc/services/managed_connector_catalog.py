@@ -122,12 +122,11 @@ def is_gateway_managed_key_channel_configured() -> bool:
 
 
 def connectors_runtime_url() -> str | None:
-    """Return the configured REST connectors runtime base URL if set."""
-    raw = getattr(settings, "AGENTCC_CONNECTORS_RUNTIME_URL", None)
-    if not raw:
-        raw = os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL", "")
-    value = str(raw or "").strip().rstrip("/")
-    return value or None
+    """The REST connectors runtime's base URL, as an add writes it: a platform
+    key is released only for the URL the add saved."""
+    from agentcc.services import connector_k2
+
+    return connector_k2.rest_runtime_url()
 
 
 def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:

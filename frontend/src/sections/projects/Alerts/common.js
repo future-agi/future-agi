@@ -130,36 +130,60 @@ const sameAddresses = (a = [], b = []) => {
   return _.isEqual(norm(a), norm(b));
 };
 
-// The notification fields of an alert save. An edit sends the email
-// recipients only when the editor changed them: an alert email's Unsubscribe
-// link removes that address on the server, and resending the list the form
-// loaded would quietly add it back.
+// The fields that hold each destination the form can show.
+const CHANNEL_FIELDS = {
+  slack: ["slack_webhook_url", "slack_notes"],
+  webhook: ["webhook_url"],
+  pagerduty: ["pagerduty_routing_key"],
+  dynatrace: ["dynatrace_environment_url", "dynatrace_api_token"],
+};
+
+// The notification fields of an alert save: the chosen channel's, and an empty
+// value for every other one, so an alert sends to one place only. An alert made
+// through the API can send to several, of which the form shows one: an edit
+// that keeps that one sends nothing about the others, which stay as they are.
+// An edit sends the email recipients only when the editor changed them: an
+// alert email's Unsubscribe link removes that address on the server, and
+// resending the list the form loaded would quietly add it back.
+//
+// A saved PagerDuty key or Dynatrace token is never loaded into the form. Its
+// field left empty is left out here, and the server keeps the saved one (or
+// copies it, for a duplicate).
 export const notificationPayload = (notification, loaded, isUpdate) => {
-  const isSlack = notification?.method === "slack";
-  const isWebhook = notification?.method === "webhook";
-  const isPagerDuty = notification?.method === "pagerduty";
-  const isDynatrace = notification?.method === "dynatrace";
-  const isEmail = !isSlack && !isWebhook && !isPagerDuty && !isDynatrace;
+  const { method, slack, webhook, pagerduty, dynatrace } = notification ?? {};
+  const isEmail = !CHANNEL_FIELDS[method];
   const payload = {
     notification_emails: isEmail ? notification?.emails ?? [] : [],
-    slack_webhook_url: isSlack ? notification?.slack?.webhookUrl ?? "" : "",
-    slack_notes: isSlack ? notification?.slack?.notes ?? "" : "",
-    webhook_url: isWebhook ? notification?.webhook?.url ?? "" : "",
-    pagerduty_routing_key: isPagerDuty
-      ? notification?.pagerduty?.routingKey?.trim() ?? ""
-      : "",
-    dynatrace_environment_url: isDynatrace
-      ? notification?.dynatrace?.environmentUrl?.trim() ?? ""
-      : "",
-    dynatrace_api_token: isDynatrace
-      ? notification?.dynatrace?.apiToken?.trim() ?? ""
-      : "",
+    slack_webhook_url: method === "slack" ? slack?.webhookUrl ?? "" : "",
+    slack_notes: method === "slack" ? slack?.notes ?? "" : "",
+    webhook_url: method === "webhook" ? webhook?.url ?? "" : "",
+    pagerduty_routing_key:
+      method === "pagerduty" ? pagerduty?.routingKey?.trim() ?? "" : "",
+    dynatrace_environment_url:
+      method === "dynatrace" ? dynatrace?.environmentUrl?.trim() ?? "" : "",
+    dynatrace_api_token:
+      method === "dynatrace" ? dynatrace?.apiToken?.trim() ?? "" : "",
   };
-  const emailsUnchanged =
-    isEmail &&
-    loaded?.method === notification?.method &&
-    sameAddresses(notification?.emails, loaded?.emails);
-  if (isUpdate && emailsUnchanged) delete payload.notification_emails;
+  if (
+    method === "pagerduty" &&
+    pagerduty?.configured &&
+    !payload.pagerduty_routing_key
+  ) {
+    delete payload.pagerduty_routing_key;
+  }
+  if (
+    method === "dynatrace" &&
+    dynatrace?.configured &&
+    !payload.dynatrace_api_token
+  ) {
+    delete payload.dynatrace_api_token;
+  }
+  if (!isUpdate || loaded?.method !== method) return payload;
+  // The form opens an alert by email only when it has no other destination.
+  if (!isEmail) return _.pick(payload, CHANNEL_FIELDS[method]);
+  if (sameAddresses(notification?.emails, loaded?.emails)) {
+    delete payload.notification_emails;
+  }
   return payload;
 };
 
@@ -221,7 +245,7 @@ export const alertTypes = [
     category: "Metric alerts",
     options: [
       { label: "Evaluation Metrics", value: "evaluation_metrics" },
-      { label: "Feedback score", value: "annotation_score", unsupported: true },
+      { label: "Feedback score", value: "annotation_score" },
       { label: "Token usage", value: "token_usage" },
       { label: "Daily tokens spent", value: "daily_tokens_spent" },
       { label: "Monthly tokens spent", value: "monthly_tokens_spent" },
@@ -237,7 +261,8 @@ export const alertTypes = [
   // },
 ];
 
-// Who gave a feedback score. "all" sends no source filter.
+// Who gave a feedback score, as the server stores it (ScoreSource). "all"
+// sends no source filter.
 export const scoreSourceOptions = [
   { label: "All sources", value: "all" },
   { label: "Human annotators", value: "human" },
@@ -246,6 +271,28 @@ export const scoreSourceOptions = [
   { label: "Automatic", value: "auto" },
   { label: "Imported", value: "imported" },
 ];
+
+// The source filter a feedback score alert saves, from the form's value.
+export const scoreSourceFilter = (scoreSource) =>
+  scoreSource && scoreSource !== "all" ? { score_source: scoreSource } : {};
+
+// What the number of a feedback score alert counts, beside its levels.
+// `labelType` is the output_type of the picked label.
+export const feedbackThresholdHelp = ({
+  metricType,
+  thresholdType,
+  labelType,
+}) => {
+  if (metricType !== "annotation_score" || thresholdType !== "static") {
+    return undefined;
+  }
+  return {
+    thumbs_up_down: "Share of thumbs up, from 0 to 100",
+    categorical: "Share of the scores that picked this choice, from 0 to 100",
+    numeric: "Average score",
+    star: "Average number of stars",
+  }[labelType];
+};
 
 export const intervalOptions = [
   { label: "5 minute interval", value: 5 },
@@ -734,8 +781,42 @@ export const shareThresholdHelp = ({ metricType, thresholdType, earlier }) =>
       ? SHARE_THRESHOLD_HELP[metricType]
       : undefined;
 
+// Alerts set on a topic page (Insights > Topics) and only listed here: their
+// numbers come from the Topics store, so this page draws no chart for them,
+// and their rule is changed on the topic page.
+const TOPIC_METRIC_TYPES = ["topic_measure", "topic_volume", "topic_new"];
+
+export const isTopicAlert = (alert) =>
+  TOPIC_METRIC_TYPES.includes(alert?.metricType ?? alert?.metric_type);
+
+// A topic alert's condition is its kind: the same operator stands for a level,
+// a drop in points and a growth, and a measure's level is a share (0.85).
+const TOPIC_CONDITION_TEXT = {
+  measure_below: (measure, value) => `If ${measure} drops below ${value}%`,
+  measure_above: (measure, value) => `If ${measure} goes back above ${value}%`,
+  measure_drop_points: (measure, value) =>
+    `If ${measure} drops ${value} points or more`,
+  volume_jump: (measure, value) =>
+    `If volume grows more than ${value}% in a day`,
+  new_topic: () => "If a new topic appears",
+};
+
+const topicConditionText = ({ kind, measure, value }) => {
+  const words = _.capitalize(
+    (measure || "resolution_rate").replace(/^[^:]*:/, "").replace(/_/g, " "),
+  );
+  const shown =
+    kind === "volume_jump" ? value : Number((value * 100).toFixed(1));
+  return TOPIC_CONDITION_TEXT[kind]?.(words, shown);
+};
+
 export const formatConditionText = (condition) => {
   if (!condition) return "";
+
+  const topicText =
+    condition.topicRule &&
+    topicConditionText({ ...condition.topicRule, value: condition.value });
+  if (topicText) return topicText;
 
   const metric = _.capitalize(condition.metric);
   const operator = condition.operator ?? "";
@@ -770,6 +851,10 @@ export const formatConditionText = (condition) => {
     const history = formatHistoryWindow(condition.autoThresholdTimeWindow);
     const over = history ? ` over the last ${history}` : "";
     return `If ${metric} is more than ${deviations} ${unit} ${side} its average${over}`;
+  }
+
+  if (condition.thresholdType === "anomaly_detection") {
+    return `If ${metric} goes ${side ?? "outside"} the range it usually keeps`;
   }
 
   const direction = PERCENTAGE_CHANGE_DIRECTION[condition.thresholdOperator];
@@ -884,21 +969,39 @@ const conditionMetricName = (alertObj) =>
 const conditionValue = (value, label) =>
   value == null && label ? { value, valueLabel: label } : { value };
 
+// Every place a saved alert sends to, by its channel in the form.
+export const alertDestinations = (alert) =>
+  [
+    ["slack", "Slack", alert?.slackConfigured],
+    ["webhook", "the webhook", alert?.webhookConfigured],
+    ["email", "these emails", alert?.notificationEmails?.length > 0],
+    ["pagerduty", "PagerDuty", alert?.pagerdutyConfigured],
+    ["dynatrace", "Dynatrace", alert?.dynatraceConfigured],
+  ]
+    .filter(([, , used]) => used)
+    .map(([method, label]) => ({ method, label }));
+
+// "Slack, the webhook and PagerDuty": en-GB puts no comma before the "and".
+const listNames = (names) => new Intl.ListFormat("en-GB").format(names);
+
+// The destinations of a saved alert that the form does not show while it shows
+// `method`, in words; "" when that is the only one.
+export const otherDestinations = (alert, method) =>
+  listNames(
+    alertDestinations(alert)
+      .filter((destination) => destination.method !== method)
+      .flatMap((destination) =>
+        destination.method === "email"
+          ? alert.notificationEmails
+          : destination.label,
+      ),
+  );
+
 // Where an alert's notifications go, from the details response's flags.
 export function alertNotificationAction(alertObj) {
-  const targets = [
-    alertObj?.slackConfigured && "Slack",
-    alertObj?.webhookConfigured && "the webhook",
-    alertObj?.pagerdutyConfigured && "PagerDuty",
-    alertObj?.dynatraceConfigured && "Dynatrace",
-    alertObj?.notificationEmails?.length > 0 && "these emails",
-  ].filter(Boolean);
-  if (!targets.length) return "No notification channel is set";
-  const list =
-    targets.length === 1
-      ? targets[0]
-      : `${targets.slice(0, -1).join(", ")} and ${targets.at(-1)}`;
-  return `Then send a notification to ${list}`;
+  const destinations = alertDestinations(alertObj).map(({ label }) => label);
+  if (!destinations.length) return "No notification channel is set";
+  return `Then send a notification to ${listNames(destinations)}`;
 }
 
 export function transformAlertToConditions(alertObj) {
@@ -927,7 +1030,22 @@ export function transformAlertToConditions(alertObj) {
     thresholdRule: alertObj?.thresholdRule,
     autoThresholdTimeWindow: alertObj?.autoThresholdTimeWindow,
     metricType: alertObj?.metricType,
+    ...(isTopicAlert(alertObj) && {
+      topicRule: _.pick(alertObj.filters, ["kind", "measure"]),
+    }),
   };
+
+  // An anomaly alert has no levels: it says what it watches for.
+  if (alertObj?.thresholdType === "anomaly_detection") {
+    return [
+      {
+        id: 1,
+        condition: rule,
+        description: "A critical issue is created",
+        action,
+      },
+    ];
+  }
 
   const critical = conditionValue(
     alertObj?.criticalThresholdValue,

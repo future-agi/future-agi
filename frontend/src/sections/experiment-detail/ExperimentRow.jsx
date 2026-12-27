@@ -60,6 +60,7 @@ import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 import notify from "src/sections/common/ux/toast";
 import { fmtCount, fmtTimeRelative } from "src/sections/common/format/fmt";
 import { StatusChip } from "src/sections/common/Runs/RunStatusChip";
+import { newestRuns } from "src/sections/common/Runs/rescoreTargets";
 import RunPickerPopover from "src/sections/common/Runs/RunPickerPopover";
 import VersionChip from "src/sections/common/Datasets/VersionChip";
 import SplitChips from "src/sections/common/Datasets/SplitChips";
@@ -75,6 +76,7 @@ import {
 } from "./results/liveCountShare";
 import {
   evalFailuresTip,
+  missingScoresOf,
   useEvalFailures,
   withEvalFailures,
 } from "./results/evalFailureShare";
@@ -119,12 +121,14 @@ import { experimentUrl } from "src/sections/develop-detail/ExperimentTab/leaderb
 import { visibleRuns } from "src/sections/develop-detail/ExperimentTab/attemptsModel";
 import {
   RERUN_TOOLTIP,
+  experimentText,
   rerunAllBody,
   rerunChangedBody,
   rerunFailedBody,
   rerunSomeBody,
   startedRunsOf,
   startedToast,
+  waitingRerunText,
 } from "src/sections/common/Runs/rerunCopyModel";
 import { backoffLine } from "src/sections/common/Runs/errorCause";
 
@@ -495,9 +499,16 @@ const ExperimentRow = () => {
   // Rule 36 / S3: the pill reads the runs' own progress.
   // Unavailable counts are not zero work: keep the status word, not a stale
   // fraction or a false "Nothing ran yet" hint from the masked progress.
-  const evalFails = useEvalFailures((s) =>
+  const shownEvalFails = useEvalFailures((s) =>
     experimentId ? s.byExperiment[experimentId] ?? null : null,
   );
+  // The newest run of each configuration this page shows, the ones Re-score
+  // takes: a run that was run or scored again since keeps its gaps.
+  const runEvalFails = missingScoresOf(newestRuns(comparableRuns));
+  const evalFails = {
+    ...runEvalFails,
+    reason: runEvalFails.reason ?? shownEvalFails?.reason ?? null,
+  };
   // A finished run whose eval cells failed says so next to its status word.
   const finished = ["Completed", "PartialCompleted"].includes(status?.key);
   const failedTip = finished ? evalFailuresTip(evalFails) : "";
@@ -584,7 +595,9 @@ const ExperimentRow = () => {
       // the interface contract kept runs: the new runs the rerun started, with Open.
       const started = startedRunsOf(res);
       if (!started.labels.length)
-        return enqueueSnackbar(done, { variant: "success" });
+        return enqueueSnackbar(waitingRerunText(res) || done, {
+          variant: "success",
+        });
       notify(
         startedToast(
           started.labels,
@@ -631,7 +644,7 @@ const ExperimentRow = () => {
         ? call.mutate({
             url: endpoints.develop.experiment.rerun,
             body: { experiment_ids: [experimentId] },
-            done: `Re-running #${experiment?.ordinal}`,
+            done: `Re-running ${experimentText(experiment?.name)}`,
             from: rerunHere.here,
           })
         : call.mutate({
@@ -1065,7 +1078,11 @@ const ExperimentRow = () => {
             }
           >
             <span>
-              <StatusChip status={status.key} label={statusText ?? undefined} />
+              <StatusChip
+                // Never green while scores are missing.
+                status={failedTip ? "PartialCompleted" : status.key}
+                label={statusText ?? undefined}
+              />
             </span>
           </CustomTooltip>
         )}
@@ -1728,7 +1745,7 @@ const ExperimentRow = () => {
       />
       <ConfirmDialog
         open={confirm?.kind === "rerun"}
-        title={`Re-run experiment #${experiment?.ordinal ?? ""}?`}
+        title={`Re-run ${experimentText(experiment?.name)}?`}
         body={
           rerunHere.allHere
             ? rerunAllBody({ rowNoun, allLine, runs: rerunHere.here })

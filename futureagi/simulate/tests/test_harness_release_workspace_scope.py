@@ -365,6 +365,57 @@ def test_the_migration_puts_existing_design_releases_in_their_jobs_workspace(
     assert workspace_of(plain) is None
 
 
+def test_releases_from_before_the_backfill_are_usable_in_every_workspace_again(
+    organization, user
+):
+    import importlib
+    from datetime import timedelta
+
+    from django.apps import apps
+    from django.db import connection
+    from django.db.migrations.recorder import MigrationRecorder
+
+    first = _workspace(organization, user, "Workspace A")
+    second = _workspace(organization, user, "Workspace B")
+    earlier = _release(organization, "a", "earlier")
+    later = _release(organization, "b", "later")
+    backfilled_at = (
+        MigrationRecorder(connection)
+        .migration_qs.get(
+            app="simulate", name="0199_backfill_harness_release_workspace"
+        )
+        .applied
+    )
+    for suite, created_at in (
+        (earlier, backfilled_at - timedelta(days=30)),
+        (later, backfilled_at + timedelta(seconds=1)),
+    ):
+        for row in (suite, suite.environment):
+            type(row).no_workspace_objects.filter(id=row.id).update(
+                workspace=first, created_at=created_at
+            )
+
+    def seen_in(workspace):
+        return {
+            row["name"]
+            for row in harness_releases.list_releases(organization, workspace)
+        } & {"earlier", "later"}
+
+    assert seen_in(second) == set()
+
+    importlib.import_module(
+        "simulate.migrations.0219_earlier_harness_releases_organization_wide"
+    )._make_earlier_releases_organization_wide(
+        apps, SimpleNamespace(connection=connection)
+    )
+
+    assert seen_in(first) == {"earlier", "later"}
+    assert seen_in(second) == {"earlier"}
+    assert harness_releases.visible_suite(organization, earlier.id, second) == earlier
+    with pytest.raises(harness_releases.HostedHarnessError):
+        harness_releases.visible_suite(organization, later.id, second)
+
+
 def test_null_workspace_suite_over_scoped_environment_stays_hidden_in_other_workspace(
     organization, user
 ):

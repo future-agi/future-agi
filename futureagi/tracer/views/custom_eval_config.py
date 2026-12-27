@@ -12,9 +12,13 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.data_injection import effective_data_injection
+from common.utils.data_injection import normalize as normalize_data_injection
+from evaluations.constants import AGENT_EVALUATOR_TYPE_ID
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
+from model_hub.utils.eval_validators import format_missing_mapping_keys_error
 from tfc.routers import uses_db
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
@@ -23,6 +27,7 @@ from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.observation_span import EvalLogger
+from tracer.models.project import ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
 from tracer.selectors.eval_tasks.scope import public_eval_config_scope
@@ -34,6 +39,7 @@ from tracer.serializers.custom_eval_config import (
     CustomEvalConfigSerializer,
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
+    template_as_run,
 )
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
@@ -104,31 +110,106 @@ def _scoped_eval_template(request, eval_template_id):
     return templates.get(id=eval_template_id)
 
 
-def _missing_required_mapping_error(eval_template, mapping, config):
-    """The error naming the template's required inputs that ``mapping`` leaves
-    unmapped, or None when every required input is mapped.
+# The task contexts with which the agent judge runs without its inputs mapped
+# (AgentEvaluator's own required-input check).
+_AGENT_CONTEXT_FLAGS = ("full_row", "span_context", "trace_context", "session_context")
+
+# Evaluators that also score a row when only a part of their inputs is mapped.
+_PARTIAL_INPUT_EVAL_TYPES = frozenset({"CustomCodeEval", "DeterministicEvaluator"})
+
+
+def _agent_reads_task_context(eval_template, config, project=None) -> bool:
+    """Whether the config runs a single agent evaluator with a span, trace or
+    session context on: its judge then takes an unmapped input. A decision
+    model reads only the mapped inputs, so it does not count.
+
+    Call context counts in a voice project only: there a task's row is a call,
+    whose transcript the run hands the judge (``build_call_context``)."""
+    from simulate.services.harness_call_context import runs_on_decision_model
+
+    template_config = eval_template.config or {}
+    if (
+        eval_template.template_type == "composite"
+        or template_config.get("eval_type_id") != AGENT_EVALUATOR_TYPE_ID
+        or runs_on_decision_model(eval_template, config)
+    ):
+        return False
+    flags = normalize_data_injection(effective_data_injection(template_config, config))
+    if flags["call_context"] and (
+        getattr(project, "source", None) == ProjectSourceChoices.SIMULATOR.value
+    ):
+        return True
+    return any(flags[flag] for flag in _AGENT_CONTEXT_FLAGS)
+
+
+def _composite_child_runs_unmapped(eval_template, config, project=None) -> bool:
+    """Whether a child of the composite runs with nothing mapped: it requires no
+    input, or it reads the span, trace, session or voice call. One child that
+    runs gives the composite a score."""
+    from model_hub.models.evals_metric import CompositeEvalChild
+    from model_hub.utils.composite_execution import resolve_child_binding
+    from model_hub.utils.eval_validators import get_required_mapping_keys_for_template
+
+    links = CompositeEvalChild.objects.filter(
+        parent_id=eval_template.id, deleted=False
+    ).select_related("child", "pinned_version")
+    return any(
+        not get_required_mapping_keys_for_template(link.child)
+        or _agent_reads_task_context(
+            link.child, resolve_child_binding(link, config, None)[0], project
+        )
+        for link in links
+    )
+
+
+def _missing_required_mapping_keys(
+    eval_template, mapping, config, project=None
+) -> list[str]:
+    """The template's required inputs that ``mapping`` leaves unmapped and
+    without which the config cannot score anything.
 
     Runtime resolves only the keys a config maps, so an unmapped required
-    input would never reach the evaluator. Same rule as dataset evals: a
+    input never reaches the evaluator. Same rule as dataset evals: a
     user-built custom eval (unless composite) and a full-row data injection
-    are exempt, and optional keys may stay unmapped.
+    are exempt, and optional keys may stay unmapped. An agent evaluator that
+    reads the span, trace, session or voice call itself is exempt too, code,
+    deterministic and composite evaluators run with a part of their inputs,
+    and a composite runs unmapped when one of its children does.
     """
-    from model_hub.utils.eval_validators import validate_metric_required_mapping
+    from model_hub.utils.eval_validators import (
+        get_required_mapping_keys_for_template,
+        missing_required_mapping_keys,
+    )
 
     config = config if isinstance(config, dict) else {}
+    mapping = mapping if isinstance(mapping, dict) else {}
     binding = SimpleNamespace(
         template=eval_template,
         config={
-            "mapping": mapping if isinstance(mapping, dict) else {},
+            "mapping": mapping,
             "config": config,
             "run_config": config.get("run_config") or {},
         },
     )
-    try:
-        validate_metric_required_mapping(binding)
-    except ValueError as e:
-        return str(e)
-    return None
+    missing = missing_required_mapping_keys(binding)
+    if not missing:
+        return []
+    if eval_template.template_type == "composite":
+        runs_with_a_part = True
+        runs_unmapped = _composite_child_runs_unmapped(eval_template, config, project)
+    else:
+        eval_type_id = (eval_template.config or {}).get("eval_type_id")
+        runs_with_a_part = eval_type_id in _PARTIAL_INPUT_EVAL_TYPES
+        runs_unmapped = _agent_reads_task_context(eval_template, config, project)
+    if runs_unmapped or (
+        runs_with_a_part
+        and any(
+            mapping.get(key)
+            for key in get_required_mapping_keys_for_template(eval_template)
+        )
+    ):
+        return []
+    return missing
 
 
 def live_linked_task_ids(config_id, exclude_task_id=None) -> QuerySet:
@@ -173,28 +254,59 @@ def validated_config_update(
     if not serializer.is_valid():
         return None, serializer.errors
 
-    resolved_template = (
-        eval_template if eval_template is not None else config.eval_template
+    # The evaluator as the saved config will run it: the version this
+    # edit pins, else the one already pinned (the serializer drops a
+    # pin that belongs to another evaluator).
+    pinned_version = (
+        serializer.validated_data["pinned_version"]
+        if "pinned_version" in serializer.validated_data
+        else config.live_pinned_version()
+    )
+    run_template = template_as_run(
+        eval_template if eval_template is not None else config.eval_template,
+        pinned_version,
     )
     if "mapping" in serializer.validated_data:
         mapping = dict(serializer.validated_data["mapping"])
-        optional_keys = (resolved_template.config or {}).get("optional_keys", [])
+        optional_keys = (run_template.config or {}).get("optional_keys", [])
         for key in optional_keys:
             if key in mapping and (mapping[key] is None or mapping[key] == ""):
                 mapping.pop(key)
         serializer.validated_data["mapping"] = mapping
 
     # Check the mapping the config will run with when this edit
-    # changes the mapping or the template. Edits to other fields leave
-    # an older config's mapping as it was saved.
-    if "mapping" in serializer.validated_data or eval_template_id:
-        missing_error = _missing_required_mapping_error(
-            resolved_template,
+    # changes the mapping, the template or the version. Edits to other
+    # fields leave an older config's mapping as it was saved.
+    if eval_template_id or serializer.validated_data.keys() & {
+        "mapping",
+        "pinned_version",
+    }:
+        saved_template = config.eval_template
+        saved_pinned = config.live_pinned_version()
+        missing_keys = _missing_required_mapping_keys(
+            run_template,
             serializer.validated_data.get("mapping", config.mapping),
             serializer.validated_data.get("config", config.config),
+            config.project,
         )
-        if missing_error:
-            return None, missing_error
+        if (
+            missing_keys
+            and run_template.id == saved_template.id
+            and getattr(pinned_version, "pk", None) == getattr(saved_pinned, "pk", None)
+        ):
+            # The edit form sends the whole config back. An input that
+            # was unmapped before this edit may stay so.
+            missing_before = _missing_required_mapping_keys(
+                template_as_run(saved_template, saved_pinned),
+                config.mapping,
+                config.config,
+                config.project,
+            )
+            missing_keys = [
+                key for key in missing_keys if key not in missing_before
+            ]
+        if missing_keys:
+            return None, format_missing_mapping_keys_error(missing_keys)
 
     return serializer, None
 
@@ -278,17 +390,26 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
             mapping = serializer.validated_data.get("mapping", {})
 
-            optional_keys = eval_template.config.get("optional_keys", [])
+            # A pinned version is mapped and checked by its own inputs.
+            run_template = template_as_run(
+                eval_template, serializer.validated_data.get("pinned_version")
+            )
+            optional_keys = run_template.config.get("optional_keys", [])
             if len(optional_keys) > 0:
                 for key in optional_keys:
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
 
-            missing_error = _missing_required_mapping_error(
-                eval_template, mapping, serializer.validated_data.get("config")
+            missing_keys = _missing_required_mapping_keys(
+                run_template,
+                mapping,
+                serializer.validated_data.get("config"),
+                serializer.validated_data["project"],
             )
-            if missing_error:
-                return self._gm.bad_request(missing_error)
+            if missing_keys:
+                return self._gm.bad_request(
+                    format_missing_mapping_keys_error(missing_keys)
+                )
 
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()

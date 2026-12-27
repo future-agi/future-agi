@@ -10,6 +10,7 @@ import ObserveCommentsButton from "src/components/observeComments/ObserveComment
 
 export default function Header({
   rowData,
+  sessionName,
   onClose,
   hasNextTrace,
   hasPrevTrace,
@@ -45,6 +46,16 @@ export default function Header({
             <Skeleton variant="text" width={200} height={24} />
           ) : (
             <>
+              {sessionName && sessionName !== rowData?.session_id && (
+                <Typography
+                  typography={"s2_1"}
+                  fontWeight={"fontWeightMedium"}
+                  color={"text.primary"}
+                  sx={{ overflowWrap: "anywhere" }}
+                >
+                  {sessionName}
+                </Typography>
+              )}
               <Typography
                 typography={"s2_1"}
                 fontWeight={"fontWeightRegular"}
@@ -161,6 +172,7 @@ export default function Header({
 
 Header.propTypes = {
   rowData: PropTypes.object,
+  sessionName: PropTypes.string,
   onClose: PropTypes.func,
   hasNextTrace: PropTypes.bool,
   hasPrevTrace: PropTypes.bool,

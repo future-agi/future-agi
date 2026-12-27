@@ -95,7 +95,10 @@ def test_pipeline_with_an_unknown_template_says_so_in_the_message(
         format="json",
     )
 
-    sentence = f"Evaluation template with name '{name}' not found."
+    sentence = (
+        f"Evaluation template with name '{name}' not found. A run can use the "
+        "evaluators of its project's workspace and the built-in ones."
+    )
     assert response.status_code == 400, response.content.decode()[:500]
     assert response.json() == refusal(
         f"eval_data.0.eval_template: {sentence}",

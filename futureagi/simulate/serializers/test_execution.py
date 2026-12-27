@@ -7,7 +7,6 @@ from django.db.models import Count, Q
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
-from common.utils.page_limits import PageSizeIntegerField
 from model_hub.models.develop_dataset import Row
 from model_hub.services.error_localizer_service import error_localizer_enabled
 from simulate.models import (
@@ -45,6 +44,7 @@ from simulate.utils.recording_visibility import (
     without_urls,
 )
 from simulate.utils.scenario_rows import org_cells, org_columns, org_rows
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
 from tracer.serializers.filters import (
@@ -217,8 +217,8 @@ class TestExecutionListQuerySerializer(serializers.Serializer):
     search = serializers.CharField(required=False, allow_blank=True, default="")
     status = serializers.CharField(required=False, allow_blank=True, default="")
     page = serializers.IntegerField(required=False, min_value=1)
-    # Keep historical >100 pages supported, up to the shared read ceiling.
-    limit = PageSizeIntegerField(required=False, min_value=1)
+    # A large `limit` is accepted; the paginator clamps it to its own cap.
+    limit = serializers.IntegerField(required=False, min_value=1)
 
 
 class ExecutionDetailQuerySerializer(StrictInputSerializer):
@@ -227,7 +227,7 @@ class ExecutionDetailQuerySerializer(StrictInputSerializer):
     row_groups = JsonArrayQueryParamField(required=False, default=list)
     group_keys = JsonArrayQueryParamField(required=False, default=list)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = PageSizeIntegerField(required=False, default=30, min_value=1)
+    limit = serializers.IntegerField(required=False, default=30, min_value=1)
 
 
 class CallTranscriptSerializer(serializers.ModelSerializer):
@@ -1332,7 +1332,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             return {}
 
         # Reconciled external calls must never leak unrelated template row cells.
-        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+        if is_detached_from_template_row(call_metadata, obj):
             row_data = call_metadata.get("row_data")
             if not isinstance(row_data, dict):
                 return {}

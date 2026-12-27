@@ -185,6 +185,13 @@ TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
 # Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
 TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
 
+# Let the daily jobs org-data-retention-enforcement and agentcc-log-retention
+# apply windows that come from the billing plan, not only the ones an
+# organization chose. Has no effect outside Future AGI Cloud.
+RETENTION_ENFORCE_PLAN_WINDOWS = (
+    os.getenv("RETENTION_ENFORCE_PLAN_WINDOWS", "false").strip().lower() in _TRUTHY_ENV
+)
+
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
 # the identifier in the query builder; an empty value keeps the local-table
@@ -295,7 +302,7 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
-        # The web app names the unit of a run credit limit it saves.
+        # The unit a page counts simulation credits in (simulate/services/run_limit_unit.py).
         "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
@@ -2085,6 +2092,8 @@ RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
 # in the platform's organization and are charged what the gateway logged. The organization is
 # this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
 # charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+# On Future AGI Cloud, setting it also turns on per-run sandbox gateway keys: a launch
+# that cannot get one is then refused (simulate.services.sandbox_ephemeral_key).
 RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
 RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
     "RL_METERING_SETTLE_DELAY_SECONDS", 120
@@ -2545,8 +2554,9 @@ PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
 PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
     "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
 ).strip().lower() in ("1", "true", "yes", "on")
-# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
-# PRIVATE_STORAGE_BUCKET is unset.
+# The operator accepts one GCS bucket for now, with PRIVATE_STORAGE_BUCKET unset.
+# The app runs either way and reports this in its error log; the Helm chart
+# needs it for a first install without a private bucket.
 ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
     "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
@@ -2674,9 +2684,22 @@ MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS = _mcp_oauth_refresh_token_ttl(
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
 
-# CORS: explicit origins, else the UI's own origins once it has a public URL,
-# else any origin (see tfc.utils.cors_defaults for why).
-from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+# CORS: explicit origins, else with CORS_RESTRICT_TO_UI the UI's own origins once
+# it has a public URL, else any origin (see tfc.utils.cors_defaults for why).
+from tfc.utils.cors_defaults import (  # noqa: E402
+    resolve_cors_policy,
+    wildcard_origin_regexes,
+)
+
+# The UI's origins the sign-in check trusts. The scheme of a bare APP_URL is a
+# guess: with ENV_TYPE=local behind a TLS proxy it is http, the browser's https.
+# A written http:// allows https too, as sign-in did up to v1.68; a written
+# https:// never adds http.
+_cors_trusted_origins = _split_env("EXTRA_CSRF_ORIGINS")
+if APP_URL:
+    _cors_trusted_origins.append(f"https://{APP_URL}")
+    if not _APP_URL_SCHEME:
+        _cors_trusted_origins.append(f"http://{APP_URL}")
 
 CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
@@ -2685,8 +2708,14 @@ CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
     frontend_base_url=FRONTEND_BASE_URL,
     base_url=BASE_URL,
     is_local=_is_local or DEBUG,
+    restrict_to_ui=_env_switch("CORS_RESTRICT_TO_UI", False),
+    extra_origins=_cors_trusted_origins,
 )
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
+# Only for the derived list: explicit origins and regexes stay exactly as set.
+if not (CORS_ALLOW_ALL_ORIGINS or _cors_origins or CORS_ALLOWED_ORIGIN_REGEXES):
+    # In place: CORS_ORIGIN_REGEX_WHITELIST is the same list.
+    CORS_ALLOWED_ORIGIN_REGEXES.extend(wildcard_origin_regexes(_cors_trusted_origins))
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"
@@ -2740,6 +2769,14 @@ def _saml_login_enabled() -> bool:
 
 
 SAML_LOGIN_ENABLED = _saml_login_enabled()
+# Temporary: on for the release that brings one-time sign-in codes, then to be
+# removed. A sign-in started by a page loaded before that release (it sends no
+# code marker, see saml2_auth/oauth_state.py) ends with the ?sso_token redirect
+# that page reads. A page that sends the marker never gets it. Off: every
+# sign-in ends with a one-time code.
+SSO_LEGACY_TOKEN_REDIRECT_ENABLED = _env_switch(
+    "SSO_LEGACY_TOKEN_REDIRECT_ENABLED", True
+)
 SAML_ATTEMPT_TTL_SECONDS = _saml_setting("SAML_ATTEMPT_TTL_SECONDS", 600, maximum=600)
 SAML_CANDIDATE_TTL_SECONDS = _saml_setting(
     "SAML_CANDIDATE_TTL_SECONDS", 60, maximum=120
@@ -2889,8 +2926,8 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
-# Mails to owners and workspace admins when a plan limit or used-up credits block their
-# continuous evals. Each blocked eval records why either way.
+# Emails to organization owners and workspace admins when a plan limit or used-up
+# credits block their continuous evals. Each blocked eval records why either way.
 EVAL_BLOCK_EMAILS_ENABLED = (
     os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
 )
@@ -2945,20 +2982,6 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
 )
 
-# While this is false, a call site of the shared usage-check helper
-# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
-# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
-SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
-    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
-).strip().lower() in ("true", "1", "yes", "on")
-
-# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
-# TODO: Before enabling, on the non-production prompt-delivery staging
-# stack, verify the chosen deadline leaves headroom for Generate and Improve
-# queue-to-outcome p99 and longest successes, including retries and fallback.
-# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
-PROMPT_JOB_DELIVERY_V1 = False
-
 
 def _platform_ai_prices_at(env, *, cloud):
     """The last instant whose model prices the platform's own AI features
@@ -2975,6 +2998,20 @@ def _platform_ai_prices_at(env, *, cloud):
 PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
     os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
 )
+
+# While this is false, a call site of the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
+# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
+SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
+    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
+).strip().lower() in ("true", "1", "yes", "on")
+
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;
@@ -3214,103 +3251,6 @@ del _runtime_numeric_settings
 # CH-direct stacks set it to `tracer_eval_logger_v2`). See
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
-
-# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
-# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
-# applied no pointer column or trajectory_items reference is emitted.
-#   unset / "" / unrecognised  false (readers off, as before the store existed);
-#   auto        READY once all six 040 spans columns and the table exist;
-#   true        same probe; refused (logged, NOT_READY) while columns are absent;
-#               READY (uncached) when no probe can run at all;
-#   false       NOT_READY unless trajectory_items is known to hold rows
-#               (re-probed every second; a count that cannot be read, or no
-#               probe at all, reads as empty: no collector release can write
-#               items while the store ships dormant); once items exist it is
-#               ignored (logged). It is not a rollback switch: it never turns
-#               a store with items back into flag-off reads.
-# Whatever the flag, pointer columns that are not exactly 040 (missing,
-# declared otherwise, or lagging on a replica) while trajectory_items holds
-# rows (or may hold them: a count that cannot be read, unless the flag is
-# false) make reads answer 503
-# (trajectory_schema_partial_with_items, answered again for 1 s with no new
-# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
-# lift that 503; fix the schema. On a complete schema, the kill switch stops
-# reading items. When system.columns/system.tables cannot be read, a
-# second-chance probe (hasColumnInTable on spans) decides without latching;
-# there any pointer column means trajectory_items exists, so a partial set
-# answers the same 503 (with a false flag: NOT_READY).
-FI_TRAJECTORY_STORE_READ_ENABLED = {
-    "1": True,
-    "true": True,
-    "yes": True,
-    "on": True,
-    "0": False,
-    "false": False,
-    "no": False,
-    "off": False,
-}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
-# This release ships the store dormant: unset (or any unknown value) reads
-# as false, as before the store existed, and only an explicit "auto" opts in
-# to the probe described above for unset.
-if FI_TRAJECTORY_STORE_READ_ENABLED is None:
-    FI_TRAJECTORY_STORE_READ_ENABLED = (
-        None
-        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
-        else False
-    )
-# Kill switch: pointers are still projected, nothing is fetched from
-# trajectory_items, and every extracted side is reported content-unavailable.
-FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
-    "FI_TRAJECTORY_HYDRATION_KILL", ""
-).strip().lower() in ("1", "true", "yes", "on")
-# Optional: the cluster whose every replica must have the 040 columns before
-# the read state latches READY (probed with clusterAllReplicas). The collector
-# gate key is set by manage.py trajectory_store_gate --open, which refuses
-# unless the 040 schema is complete (on every replica of --cluster, default
-# this setting, when one is set), the read flag is not false, the kill switch is off, enough
-# collectors wrote the reuse contract key recently and no legacy seen-store
-# key exists.
-FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
-    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
-).strip()
-
-# Hourly trajectory store canary report (trajectory_canary_report; schedule
-# trajectory-canary-report). Empty (the default) turns the scheduled report
-# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
-#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
-#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
-#       collectors' admin listener; each host resolves to every pod (a
-#       headless Service), whose /healthz trajectory section is read.
-#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
-#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
-#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
-#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
-#       fewer alerts. Empty or 0: not checked.
-FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
-FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
-    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
-).strip()
-FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
-    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
-).strip()
-_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
-FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
-    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
-)
-# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
-# every replica through. Empty means discover it from system.clusters (the
-# single-shard cluster whose replica count matches system.replicas); the audit
-# refuses if that fails. The audit issues SELECT statements only.
-FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
-# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
-# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
-# names.
-FI_TRAJECTORY_SEEN_REDIS_DB = 0
-# The trajectory seen store's own Redis, when the collectors give it one
-# (their FI_TRAJECTORY_SEEN_REDIS_ADDR): a redis:// or rediss:// URL with its
-# database. Empty: the store shares the collectors' FI_AUTH_REDIS_ADDR Redis.
-# The dedup gate key stays on that shared Redis either way.
-FI_TRAJECTORY_SEEN_REDIS_URL = os.getenv("FI_TRAJECTORY_SEEN_REDIS_URL", "").strip()
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -3585,8 +3525,15 @@ from . import refresh_cookie as _refresh_cookie  # noqa: E402
 MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
 # One header more than the fixed-length tuple above, hence the ignore.
 CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+# X-Request-ID: the web app shows it on an error, for support to look up.
 CORS_EXPOSE_HEADERS = list(
-    dict.fromkeys([*globals().get("CORS_EXPOSE_HEADERS", []), "X-FI-WS-Auth-Uid"])
+    dict.fromkeys(
+        [
+            *globals().get("CORS_EXPOSE_HEADERS", []),
+            "X-Request-ID",
+            "X-FI-WS-Auth-Uid",
+        ]
+    )
 )
 (
     FI_REFRESH_COOKIE_SAMESITE,

@@ -90,7 +90,10 @@ class TopicConfigV2Serializer(TopicConfigSerializer):
     unit_label = TopicUnitLabelSerializer()
     environment = serializers.CharField(allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS)
+    # How the newest sessions were read. basic_only is the saved choice: with
+    # it off they are still read without a model while none can be used.
     reading_mode = serializers.ChoiceField(choices=READING_MODES)
+    basic_only = serializers.BooleanField()
     backfill = TopicBackfillSerializer(allow_null=True)
     topics_per_lens = serializers.DictField(child=serializers.IntegerField())
     pipeline = TopicPipelineSerializer()

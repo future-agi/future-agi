@@ -11,6 +11,7 @@ import {
   Tabs,
   TextField,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -53,6 +54,11 @@ import { getColorMap as getTagColorMap } from "../VersionHistory/common";
 
 const PromptActions = () => {
   const theme = useTheme();
+  // On a phone the buttons take lines of their own: the page hides what sticks
+  // out sideways. On a wide screen the header stays one line.
+  const flexWrap = useMediaQuery(theme.breakpoints.down("md"))
+    ? "wrap"
+    : "nowrap";
   const { id } = useParams();
   const queryClient = useQueryClient();
   const [editName, setEdit] = useState(false);
@@ -335,8 +341,11 @@ const PromptActions = () => {
   return (
     <Stack width={"100%"}>
       <Box
+        data-testid="prompt-header"
         width="100%"
         display="flex"
+        flexWrap={flexWrap}
+        rowGap={1}
         justifyContent={"space-between"}
         padding={2}
         paddingBottom={1.5}
@@ -533,7 +542,12 @@ const PromptActions = () => {
           )}
         </Box>
 
-        <Box display="flex" gap={theme.spacing(1.5)} alignItems={"flex-start"}>
+        <Box
+          display="flex"
+          flexWrap={flexWrap}
+          gap={theme.spacing(1.5)}
+          alignItems={"flex-start"}
+        >
           {/* Hide More Actions, Variables, and Run Prompt on Simulation tab */}
           <ShowComponent condition={currentTab !== "Simulation"}>
             <ShowComponent

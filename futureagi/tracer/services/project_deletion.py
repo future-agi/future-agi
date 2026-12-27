@@ -213,8 +213,9 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             AgentDefinition.no_workspace_objects.filter(
                 production_project_id__in=deleted_ids
             ).update(production_project=None, updated_at=now)
-            # Lock order Project -> AgentDefinition -> ObservabilityProvider, matching
-            # the observability switch and agent-link paths to prevent deadlocks.
+            # A provider left on would import by project name and so create the
+            # project again. Lock order Project -> AgentDefinition -> ObservabilityProvider,
+            # matching the observability switch and agent-link paths to prevent deadlocks.
             ObservabilityProvider.no_workspace_objects.filter(
                 project_id__in=deleted_ids, enabled=True
             ).update(enabled=False, updated_at=now)

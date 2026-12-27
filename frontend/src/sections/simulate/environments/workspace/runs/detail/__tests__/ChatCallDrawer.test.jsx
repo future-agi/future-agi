@@ -150,6 +150,40 @@ describe("ChatCallDrawer tabs", () => {
     expect(screen.getByRole("tab", { name: "Evals (1)" })).toBeInTheDocument();
   });
 
+  it("says there are no messages instead of printing an empty list", async () => {
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-9", status: "error" }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+    expect(screen.queryByText("[]")).toBeNull();
+    // Once in the transcript on the left, once in the tab.
+    expect(
+      screen.getAllByText("No messages captured for this conversation."),
+    ).toHaveLength(2);
+  });
+
+  it("does not say there are no messages while the call still loads", async () => {
+    mocks.loading = true;
+    try {
+      render(
+        <ChatCallDrawer
+          task={{ id: "call-execution-9", status: "completed" }}
+          onClose={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+      expect(screen.queryByText("[]")).toBeNull();
+      expect(
+        screen.queryByText("No messages captured for this conversation."),
+      ).toBeNull();
+    } finally {
+      mocks.loading = false;
+    }
+  });
+
   it("names a call's outcome instead of printing its raw status", async () => {
     render(
       <ChatCallDrawer

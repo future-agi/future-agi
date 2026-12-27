@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -84,7 +85,7 @@ def monthly_usage_key(org_id: str, dimension: str, period: str | None = None) ->
 
 
 def lifetime_usage_key(org_id: str, dimension: str) -> str:
-    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector."""
+    """Non-expiring lifetime Redis counter that Cloud EE writes."""
     return f"usage:{org_id}:{dimension}:{LIFETIME_PERIOD}"
 
 
@@ -102,6 +103,8 @@ def resolve_usage_key(
     UTC monthly key ``usage:{org_id}:{dimension}:{YYYY-MM}`` — matching
     ``fi-collector`` and ``agentcc-gateway`` so requests are neither dropped on
     monthly-keyed dimensions nor double-counted across monthly and lifetime keys.
+    An allowance kept from before Pricing V2 is a monthly one: use
+    ``monthly_usage_key`` for it, as ``fi-collector`` and ``agentcc-gateway`` do.
     """
     lt_key = lifetime_usage_key(org_id, dimension)
     if period == LIFETIME_PERIOD:
@@ -400,6 +403,61 @@ def _kept_monthly_amounts(org_id: str) -> dict[str, Any]:
     return amounts
 
 
+def _is_installed_cloud_module(module_name: str) -> bool:
+    """True when ``module_name`` is loaded from an installed ``ee.cloud`` file."""
+    module = sys.modules.get(module_name)
+    return isinstance(getattr(module, "__file__", None), str)
+
+
+def _existing_free_allowances(org_id: str) -> dict[str, Any]:
+    """Monthly allowances, in display units by dimension, that a free
+    organization from before Pricing V2 keeps.
+
+    Empty for every other organization, and on builds without ``ee.cloud``. Ask
+    only for an organization on the free plan.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import existing_free_allowances
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return {}
+    except ImportError:
+        if _is_installed_cloud_module("ee.cloud.billing.entitlements_v2"):
+            raise
+        # Partial stub module without the kept allowances.
+        return {}
+    allowances = existing_free_allowances(org_id)
+    return allowances if isinstance(allowances, dict) else {}
+
+
+def _contract_sets_limits(org_id: str) -> bool:
+    """True while an active contract, not the stored plan, sets the
+    organization's limits. False on builds without ``ee.cloud``."""
+    try:
+        from ee.cloud.billing.entitlements_v2 import contract_sets_limits
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return False
+    except ImportError:
+        if _is_installed_cloud_module("ee.cloud.billing.entitlements_v2"):
+            raise
+        # Partial stub module without this check.
+        return False
+    return contract_sets_limits(org_id) is True
+
+
+def keeps_existing_free_plan(org_id: str) -> bool:
+    """True for an organization on the free plan that keeps the allowances it
+    had before Pricing V2."""
+    return bool(_existing_free_allowances(org_id)) and get_cached_plan(org_id) == "free"
+
+
 def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
     """Resolve explicit free allowance (distinguishing 0 from unconfigured None)."""
     if isinstance(config, BillingConfig):
@@ -593,9 +651,12 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":
-        # An organization from before Pricing V2 has its amount every month and
-        # needs no credit for it.
-        kept_amount = _kept_monthly_amounts(org_id).get(dimension)
+        # An organization from before Pricing V2 keeps its monthly amount,
+        # checked on the monthly counter; credits play no part.
+        kept_amounts = _kept_monthly_amounts(org_id) or _existing_free_allowances(
+            org_id
+        )
+        kept_amount = kept_amounts.get(dimension)
         if kept_amount is None:
             v2_result = _check_cloud_v2_usage_admission(
                 org_id, dimension, resolved_amount, period
@@ -689,22 +750,30 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
         except RedisError:
             logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
-    included = _included_on_cloud_plans()
     is_hard_cap = plan_config.usage_caps == "hard"
-    kept_amounts = _kept_monthly_amounts(org_id) if is_hard_cap else {}
-    if is_hard_cap and included:
-        if not kept_amounts and _pays_by_contract(org_id):
-            # check_usage admits it by its contract, so the gateway and the collector
-            # must not refuse it by the free amounts of its stored plan.
-            is_hard_cap = False
-        elif _is_blocked_by_an_invoice(org_id):
-            # Nothing is included while an invoice is unpaid, as in check_usage.
-            included = frozenset()
-        # Counted for these organizations under names that have an amount.
-        included -= kept_amounts.keys()
+    kept_amounts = (
+        (_kept_monthly_amounts(org_id) or _existing_free_allowances(org_id))
+        if is_hard_cap
+        else {}
+    )
+    if (
+        is_hard_cap
+        and not kept_amounts
+        and (_contract_sets_limits(org_id) or _pays_by_contract(org_id))
+    ):
+        # check_usage admits it by its contract; the gateway and the collector
+        # must not refuse it by the free limits of its stored plan.
+        is_hard_cap = False
+    included = _included_on_cloud_plans() if is_hard_cap else frozenset()
+    if included and _is_blocked_by_an_invoice(org_id):
+        # Nothing is included while an invoice is unpaid, as in check_usage.
+        included = frozenset()
+    # A free organization from before Pricing V2 keeps its monthly allowances.
+    # Gateway requests have no limit on the free plan now, so not for it either.
+    unlimited = included - (kept_amounts.keys() - {"gateway_requests"})
 
     for dim_key, dim_config in config.get_all_dimensions().items():
-        if is_hard_cap and dim_key not in included:
+        if is_hard_cap and dim_key not in unlimited:
             configured_allowance = kept_amounts.get(dim_key)
             if configured_allowance is None:
                 configured_allowance = _configured_free_allowance(config, dim_key, plan)

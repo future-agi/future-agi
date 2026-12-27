@@ -1899,8 +1899,7 @@ func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string
 // stdout sink is written), cluster.redis_url (cluster membership is per node
 // and the URL is never read) and the ones config.UnappliedSettings names.
 // Those configs still start; the warning names the option, never its value (a
-// sink URL or a Redis URL can carry a credential). The ones that limit or
-// protect something never get here: config.Validate refuses them.
+// sink URL or a Redis URL can carry a credential).
 func warnUnbuiltOptions(cfg *config.Config) {
 	var unused []string
 	for i, sink := range cfg.Audit.Sinks {

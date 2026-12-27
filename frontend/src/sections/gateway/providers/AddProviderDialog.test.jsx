@@ -574,6 +574,56 @@ describe("AddProviderDialog validation", () => {
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
+  it("replaces the key of a saved provider whose address lists no models", async () => {
+    // A self-hosted address may answer /models with an empty list for any key.
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderEditDialogFor("custom", {
+      base_url: "https://llm.example.com",
+      default_timeout: 30,
+      models: ["llama-3"],
+    });
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Update key" }),
+    );
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(2), {
+      timeout: DEBOUNCED_WAIT,
+    });
+
+    // The empty list is still said, as a warning.
+    expect(
+      await screen.findByText(/check that it is valid for this provider/i),
+    ).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0].config).toMatchObject({
+      api_key: "sk-new",
+      models: ["llama-3"],
+    });
+  });
+
+  it("still blocks Add when a typed key lists no models", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) => opts?.onSuccess?.({ models: [] })),
+    );
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-new");
+
+    expect(
+      await screen.findByText(
+        /check that it is valid for this provider/i,
+        undefined,
+        { timeout: DEBOUNCED_WAIT },
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add provider" })).toBeDisabled();
+  });
+
   it("re-verifies a key typed in edit mode before allowing a save", async () => {
     // Edit mode skipped the auto-fetch, so a key typed here went unchecked.
     fetchMutate.mockImplementation(

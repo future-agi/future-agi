@@ -40,6 +40,7 @@ from tracer.services.topics import store
 logger = structlog.get_logger(__name__)
 
 MAP_ONLY_LENS = "did"
+SHORT = "short"
 WEEK = timedelta(days=7)
 DAILY_DAYS = 14
 MIN_GROUP = 20

@@ -14,6 +14,7 @@ import {
 } from "../utils/constants";
 import { parseVersionResponse } from "../utils/versionPayloadUtils";
 import { getPromptResponseDataSchema } from "../utils/promptPortUtils";
+import { renameSettingsReferences } from "../utils/stepReferences";
 import _ from "lodash";
 import { useWorkflowRunStore } from "./workflow-run-store";
 import { isGenericNodeType, usesServerPorts } from "../nodeKit/overrides/names";
@@ -479,16 +480,26 @@ export const useAgentPlaygroundStore = create(
 
         const isAgent = type === NODE_TYPES.AGENT;
         const isConditional = type === NODE_TYPES.CONDITIONAL;
+        const isCodeExecution = type === NODE_TYPES.CODE_EXECUTION;
+        let outputDataSchema = getPromptResponseDataSchema(config);
+        if (type === NODE_TYPES.HTTP_REQUEST) {
+          // An HTTP step returns { status_code, headers, body }.
+          outputDataSchema = { type: "object" };
+        } else if (isCodeExecution) {
+          outputDataSchema = {};
+        }
         const ports =
           isAgent || isConditional
             ? undefined
             : [
                 {
                   id: crypto.randomUUID(),
-                  key: PORT_KEYS.RESPONSE,
-                  display_name: generateOutputLabel(nodes),
+                  key: isCodeExecution ? "result" : PORT_KEYS.RESPONSE,
+                  display_name: isCodeExecution
+                    ? "result"
+                    : generateOutputLabel(nodes),
                   direction: PORT_DIRECTION.OUTPUT,
-                  data_schema: getPromptResponseDataSchema(config),
+                  data_schema: outputDataSchema,
                   required: true,
                 },
               ];
@@ -763,7 +774,8 @@ export const useAgentPlaygroundStore = create(
         });
       },
 
-      // Propagate variable renames to all downstream nodes' message content
+      // Propagate variable renames to the messages, mappings and settings of all
+      // downstream nodes
       propagateVariableRename: (
         nodeId,
         oldLabel,
@@ -837,6 +849,13 @@ export const useAgentPlaygroundStore = create(
                 },
               };
             }
+          }
+
+          // Update the settings of HTTP requests and of steps set up through the API
+          const settings = renameSettingsReferences(node, oldPrefix, newPrefix);
+          if (!_.isEqual(settings, node.data?.config)) {
+            nodeChanged = true;
+            updatedConfig = settings;
           }
 
           if (nodeChanged) {

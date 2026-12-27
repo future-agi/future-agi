@@ -24,10 +24,10 @@ from sdk.utils.cicd_evaluations import (
 from sdk.utils.cicd_throttle import CICDEvaluationsReadThrottle
 from sdk.utils.cicd_verdict import build_verdict, get_gate
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.eval_ci_cd import EvaluationRun
+from tracer.utils.parsers import EvalSafeJSONParser
 
 logger = structlog.get_logger(__name__)
 
@@ -40,7 +40,7 @@ class CICDEvaluationsView(APIView):
     permission_classes = [IsAuthenticated]
     # Limits GET only: CI jobs poll it until their evaluations finish.
     throttle_classes = [CICDEvaluationsReadThrottle]
-    parser_classes = (JSONParser,)
+    parser_classes = (EvalSafeJSONParser,)
     renderer_classes = (JSONRenderer,)
 
     @validated_request(

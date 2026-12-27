@@ -21,6 +21,7 @@ import {
   useExperimentRunHeader,
   useExperimentRunTraces,
 } from "src/api/develop/experiment-run-traces";
+import ExperimentRunItemsTable from "./ExperimentRunItemsTable";
 
 const PAGE = 50;
 
@@ -30,11 +31,19 @@ const shortId = (value) =>
     : value;
 
 // The run's own uploaded results: nothing counted yet gives no score.
-const scoreText = (summary) => {
+const scoreText = (run) => {
+  const summary = run?.summary;
   if (!summary || !(summary.total > 0) || summary.pass_rate == null) return "";
-  const parts = [
-    `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
-  ];
+  // With nothing passed or failed, pass_rate counts the completed results. That
+  // is no pass rate for a run that an evaluation scores.
+  const noVerdict =
+    summary.scored === false &&
+    (run.evaluator_bindings?.length > 0 || Boolean(run.metadata?.trace_source));
+  const parts = noVerdict
+    ? []
+    : [
+        `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
+      ];
   if (
     summary.completion_rate != null &&
     summary.completed != null &&
@@ -57,7 +66,8 @@ const traceHref = (row) =>
 
 // The run named by the page's run= parameter (the run's app_url opens this
 // tab with it) and that run's traces, joined by run id: only traces whose root
-// span carries this run's fi.experiment.run_id are listed.
+// span carries this run's fi.experiment.run_id are listed, or that the run was
+// made from. A run whose results name no trace shows the results themselves.
 const ExperimentRunTracesPanel = ({ runId }) => {
   const theme = useTheme();
   // The page offset belongs to one run: moving to another run's link starts
@@ -69,8 +79,14 @@ const ExperimentRunTracesPanel = ({ runId }) => {
   const traces = useExperimentRunTraces(runId, { limit: PAGE, offset });
   const run = header.data;
   const page = traces.data;
-  const score = scoreText(run?.summary);
+  const score = scoreText(run);
   const failed = header.isError || traces.isError;
+  const showItems = page?.items_with_trace === 0 && run?.summary?.total > 0;
+  // An evaluation of traces that already existed scores them one by one.
+  const notScoredYet =
+    page?.items_with_trace === 0 &&
+    run?.model_config?.source === "traces" &&
+    ["queued", "running"].includes(run.status);
 
   return (
     <Box
@@ -108,7 +124,11 @@ const ExperimentRunTracesPanel = ({ runId }) => {
           color="text.secondary"
           data-testid="experiment-run-traces-count"
         >
-          {page ? `${page.items_with_trace} items with a trace` : ""}
+          {showItems
+            ? `${run.summary.total} ${run.summary.total === 1 ? "result" : "results"}`
+            : page
+              ? `${page.items_with_trace} items with a trace`
+              : ""}
         </Typography>
         {score ? (
           <Typography
@@ -132,14 +152,24 @@ const ExperimentRunTracesPanel = ({ runId }) => {
         </Typography>
       ) : null}
 
-      {traces.isLoading ? <Skeleton height={64} /> : null}
+      {traces.isLoading || header.isLoading ? <Skeleton height={64} /> : null}
 
-      {page && !failed ? (
+      {page && !failed && !header.isLoading ? (
         <>
-          {page.traces.length === 0 ? (
-            <Typography variant="s2" color="text.secondary">
-              No trace of this run is in the trace store yet.
-            </Typography>
+          {showItems ? (
+            <ExperimentRunItemsTable
+              key={runId}
+              runId={runId}
+              bindings={run.evaluator_bindings ?? []}
+            />
+          ) : page.traces.length === 0 ? (
+            page.not_joined.length > 0 ? null : (
+              <Typography variant="s2" color="text.secondary">
+                {notScoredYet
+                  ? "No trace is scored yet. Reload the page to see the scores."
+                  : "No trace of this run is in the trace store yet."}
+              </Typography>
+            )
           ) : (
             <Box
               data-testid="experiment-run-traces-scroll"

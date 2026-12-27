@@ -10,14 +10,13 @@ Internal/Temporal code should continue to import from
 """
 
 import uuid
-from decimal import Decimal
 from typing import Any
 
 from rest_framework import serializers
 
 from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
-from simulate.models.run_policy import MAX_RUN_CREDITS
 from simulate.serializers.requests.run_test_evals import EvalConfigDefinitionSerializer
+from simulate.serializers.run_policy import RunLimitCreditsField
 from tracer.serializers.filters import StrictInputSerializer
 from tracer.utils.workspace_scope import get_request_organization
 
@@ -201,15 +200,7 @@ class ExecuteRunTestSerializer(StrictInputSerializer):
     simulator_id = serializers.UUIDField(required=False, allow_null=True)
     select_all = serializers.BooleanField(required=False, default=False)
     # Per-run credit limit at list rates; defaults to the workspace maximum when omitted.
-    max_credits = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        coerce_to_string=False,
-        min_value=Decimal("0.01"),
-        max_value=Decimal(str(MAX_RUN_CREDITS)),
-        required=False,
-        allow_null=True,
-    )
+    max_credits = RunLimitCreditsField(required=False)
 
 
 class PromptSimulationCreateFieldsSerializer(StrictInputSerializer):

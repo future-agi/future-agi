@@ -3,7 +3,6 @@ import {
   walkPaths,
   expandPaths,
   resolvePath,
-  unavailableSideForPath,
   sortSpansForMapping,
 } from "./rowPathWalker";
 
@@ -384,19 +383,6 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
     expect(resolvePath(doubleEncoded, "input.value.prompt.x")).toEqual({
       status: "missing",
     });
-  });
-
-  it("reports content_unavailable side through flat JSON-stringified `.value` fallback", () => {
-    const unavailable = {
-      content_unavailable: ["input"],
-      span_attributes: {
-        "input.value": JSON.stringify({ prompt: "shortened" }),
-      },
-    };
-    expect(unavailableSideForPath(unavailable, "input.prompt")).toBe("input");
-    expect(unavailableSideForPath(unavailable, "input.value.prompt")).toBe(
-      "input",
-    );
   });
 
   it("returns missing cleanly on malformed JSON or out-of-range array index", () => {

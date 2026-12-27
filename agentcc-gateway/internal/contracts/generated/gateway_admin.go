@@ -324,31 +324,32 @@ type RetryBudgetConfig struct {
 }
 
 type RolloutRoutingConfig struct {
-	Strategy              *string                   `json:"strategy,omitempty"`
-	FallbackEnabled       *bool                     `json:"fallback_enabled,omitempty"`
-	FallbackOnStatusCodes []int                     `json:"fallback_on_status_codes,omitempty"`
-	ModelFallbacks        map[string][]string       `json:"model_fallbacks,omitempty"`
-	ConditionalRoutes     []*ConditionalRoute       `json:"conditional_routes,omitempty"`
-	DefaultModel          *string                   `json:"default_model,omitempty"`
-	Complexity            *ComplexityRoutingConfig  `json:"complexity,omitempty"`
-	Fastest               *FastestResponseConfig    `json:"fastest,omitempty"`
-	Scheduled             *ScheduledConfig          `json:"scheduled,omitempty"`
-	Adaptive              *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
-	ProviderLock          *ProviderLockConfig       `json:"provider_lock,omitempty"`
-	AccessGroups          map[string]*AccessGroup   `json:"access_groups,omitempty"`
-	Failover              *FailoverConfig           `json:"failover,omitempty"`
-	CircuitBreaker        *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
-	Retry                 *RetryConfig              `json:"retry,omitempty"`
-	Mirror                *MirrorConfig             `json:"mirror,omitempty"`
-	ModelTimeouts         map[string]string         `json:"model_timeouts,omitempty"`
-	Auto                  *AutoRoutingConfig        `json:"auto,omitempty"`
-	DataPolicy            *DataPolicyConfig         `json:"data_policy,omitempty"`
-	Agents                *AgentsConfig             `json:"agents,omitempty"`
-	Presets               map[string]*RoutingPreset `json:"presets,omitempty"`
-	Idempotency           *IdempotencyConfig        `json:"idempotency,omitempty"`
-	PromptCaching         *PromptCachingConfig      `json:"prompt_caching,omitempty"`
-	MaxTotalAttempts      *int                      `json:"max_total_attempts,omitempty"`
-	RetryBudget           *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	Strategy                  *string                   `json:"strategy,omitempty"`
+	FallbackEnabled           *bool                     `json:"fallback_enabled,omitempty"`
+	FallbackOnStatusCodes     []int                     `json:"fallback_on_status_codes,omitempty"`
+	ModelFallbacks            map[string][]string       `json:"model_fallbacks,omitempty"`
+	ConditionalRoutes         []*ConditionalRoute       `json:"conditional_routes,omitempty"`
+	DefaultModel              *string                   `json:"default_model,omitempty"`
+	Complexity                *ComplexityRoutingConfig  `json:"complexity,omitempty"`
+	Fastest                   *FastestResponseConfig    `json:"fastest,omitempty"`
+	Scheduled                 *ScheduledConfig          `json:"scheduled,omitempty"`
+	Adaptive                  *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
+	ProviderLock              *ProviderLockConfig       `json:"provider_lock,omitempty"`
+	AccessGroups              map[string]*AccessGroup   `json:"access_groups,omitempty"`
+	Failover                  *FailoverConfig           `json:"failover,omitempty"`
+	CircuitBreaker            *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
+	Retry                     *RetryConfig              `json:"retry,omitempty"`
+	Mirror                    *MirrorConfig             `json:"mirror,omitempty"`
+	ModelTimeouts             map[string]string         `json:"model_timeouts,omitempty"`
+	Auto                      *AutoRoutingConfig        `json:"auto,omitempty"`
+	DataPolicy                *DataPolicyConfig         `json:"data_policy,omitempty"`
+	Agents                    *AgentsConfig             `json:"agents,omitempty"`
+	Presets                   map[string]*RoutingPreset `json:"presets,omitempty"`
+	Idempotency               *IdempotencyConfig        `json:"idempotency,omitempty"`
+	PromptCaching             *PromptCachingConfig      `json:"prompt_caching,omitempty"`
+	MaxTotalAttempts          *int                      `json:"max_total_attempts,omitempty"`
+	RetryBudget               *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	ProviderRulesAllEndpoints *bool                     `json:"provider_rules_all_endpoints,omitempty"`
 }
 
 type RolloutConfig struct {
@@ -361,32 +362,33 @@ type RolloutConfig struct {
 }
 
 type RoutingConfig struct {
-	Strategy              *string                   `json:"strategy,omitempty"`
-	FallbackEnabled       *bool                     `json:"fallback_enabled,omitempty"`
-	FallbackOnStatusCodes []int                     `json:"fallback_on_status_codes,omitempty"`
-	ModelFallbacks        map[string][]string       `json:"model_fallbacks,omitempty"`
-	ConditionalRoutes     []*ConditionalRoute       `json:"conditional_routes,omitempty"`
-	DefaultModel          *string                   `json:"default_model,omitempty"`
-	Complexity            *ComplexityRoutingConfig  `json:"complexity,omitempty"`
-	Fastest               *FastestResponseConfig    `json:"fastest,omitempty"`
-	Scheduled             *ScheduledConfig          `json:"scheduled,omitempty"`
-	Adaptive              *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
-	ProviderLock          *ProviderLockConfig       `json:"provider_lock,omitempty"`
-	AccessGroups          map[string]*AccessGroup   `json:"access_groups,omitempty"`
-	Failover              *FailoverConfig           `json:"failover,omitempty"`
-	CircuitBreaker        *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
-	Retry                 *RetryConfig              `json:"retry,omitempty"`
-	Mirror                *MirrorConfig             `json:"mirror,omitempty"`
-	ModelTimeouts         map[string]string         `json:"model_timeouts,omitempty"`
-	Auto                  *AutoRoutingConfig        `json:"auto,omitempty"`
-	DataPolicy            *DataPolicyConfig         `json:"data_policy,omitempty"`
-	Agents                *AgentsConfig             `json:"agents,omitempty"`
-	Presets               map[string]*RoutingPreset `json:"presets,omitempty"`
-	Idempotency           *IdempotencyConfig        `json:"idempotency,omitempty"`
-	PromptCaching         *PromptCachingConfig      `json:"prompt_caching,omitempty"`
-	MaxTotalAttempts      *int                      `json:"max_total_attempts,omitempty"`
-	RetryBudget           *RetryBudgetConfig        `json:"retry_budget,omitempty"`
-	Rollout               *RolloutConfig            `json:"rollout,omitempty"`
+	Strategy                  *string                   `json:"strategy,omitempty"`
+	FallbackEnabled           *bool                     `json:"fallback_enabled,omitempty"`
+	FallbackOnStatusCodes     []int                     `json:"fallback_on_status_codes,omitempty"`
+	ModelFallbacks            map[string][]string       `json:"model_fallbacks,omitempty"`
+	ConditionalRoutes         []*ConditionalRoute       `json:"conditional_routes,omitempty"`
+	DefaultModel              *string                   `json:"default_model,omitempty"`
+	Complexity                *ComplexityRoutingConfig  `json:"complexity,omitempty"`
+	Fastest                   *FastestResponseConfig    `json:"fastest,omitempty"`
+	Scheduled                 *ScheduledConfig          `json:"scheduled,omitempty"`
+	Adaptive                  *AdaptiveRoutingConfig    `json:"adaptive,omitempty"`
+	ProviderLock              *ProviderLockConfig       `json:"provider_lock,omitempty"`
+	AccessGroups              map[string]*AccessGroup   `json:"access_groups,omitempty"`
+	Failover                  *FailoverConfig           `json:"failover,omitempty"`
+	CircuitBreaker            *CircuitBreakerConfig     `json:"circuit_breaker,omitempty"`
+	Retry                     *RetryConfig              `json:"retry,omitempty"`
+	Mirror                    *MirrorConfig             `json:"mirror,omitempty"`
+	ModelTimeouts             map[string]string         `json:"model_timeouts,omitempty"`
+	Auto                      *AutoRoutingConfig        `json:"auto,omitempty"`
+	DataPolicy                *DataPolicyConfig         `json:"data_policy,omitempty"`
+	Agents                    *AgentsConfig             `json:"agents,omitempty"`
+	Presets                   map[string]*RoutingPreset `json:"presets,omitempty"`
+	Idempotency               *IdempotencyConfig        `json:"idempotency,omitempty"`
+	PromptCaching             *PromptCachingConfig      `json:"prompt_caching,omitempty"`
+	MaxTotalAttempts          *int                      `json:"max_total_attempts,omitempty"`
+	RetryBudget               *RetryBudgetConfig        `json:"retry_budget,omitempty"`
+	ProviderRulesAllEndpoints *bool                     `json:"provider_rules_all_endpoints,omitempty"`
+	Rollout                   *RolloutConfig            `json:"rollout,omitempty"`
 }
 
 type DiskCacheConfig struct {
@@ -530,6 +532,7 @@ type BudgetLevelConfig struct {
 	AlertThresholds []float64          `json:"alert_thresholds,omitempty"`
 	ThrottleRPM     *int               `json:"throttle_rpm,omitempty"`
 	RequestTags     *bool              `json:"request_tags,omitempty"`
+	PerModelAlone   *bool              `json:"per_model_alone,omitempty"`
 }
 
 type AdmissionCapIdentity = string

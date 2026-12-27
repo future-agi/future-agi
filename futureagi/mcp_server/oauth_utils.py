@@ -166,6 +166,22 @@ def generate_authorization_code() -> str:
     return secrets.token_urlsafe(32)
 
 
+# Written into every token of a new sign-in. A sign-in without it was approved
+# when "observability" still included the online evaluation writes, so it holds
+# both groups. A refresh passes on the version of its sign-in, and the names of
+# its groups as they were approved.
+SCOPE_VERSION = 2
+
+
+def widen_pre_split_scopes(scopes) -> list[str]:
+    """The groups a sign-in without a scope version holds: those it names, and
+    ``observability_eval_writes`` with ``observability``."""
+    widened = list(scopes)
+    if "observability" in widened and "observability_eval_writes" not in widened:
+        widened.append("observability_eval_writes")
+    return widened
+
+
 def generate_oauth_token(
     user_id,
     org_id,
@@ -182,11 +198,13 @@ def generate_oauth_token(
     api_key_id=None,
     cache_backed=False,
     db_backed=False,
+    scope_version: int | None = SCOPE_VERSION,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at).
 
     ``refresh_family_id`` names the DB-backed refresh-token family issued with
-    this token so revoking that family also ends this token.
+    this token so revoking that family also ends this token. ``scope_version``
+    is None only when refreshing a sign-in that has none.
     """
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=expires_in)
@@ -216,6 +234,8 @@ def generate_oauth_token(
         payload["cache_backed"] = True
     if db_backed:
         payload["db_backed"] = True
+    if scope_version is not None:
+        payload["scope_version"] = scope_version
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode(), expires_at
@@ -259,8 +279,12 @@ def generate_refresh_token(
     api_key_id=None,
     expires_in: int | None = None,
     expires_at: datetime | None = None,
+    scope_version: int | None = SCOPE_VERSION,
 ):
-    """Generate an encrypted refresh token bound to the original grant."""
+    """Generate an encrypted refresh token bound to the original grant.
+
+    ``scope_version`` is None only when refreshing a sign-in that has none.
+    """
     now = datetime.now(UTC)
     if expires_at is not None:
         expiry = expires_at
@@ -284,6 +308,8 @@ def generate_refresh_token(
         payload["connection_generation"] = str(connection_generation)
     if api_key_id is not None:
         payload["api_key_id"] = str(api_key_id)
+    if scope_version is not None:
+        payload["scope_version"] = scope_version
     f = _get_fernet()
     encrypted = f.encrypt(json.dumps(payload, sort_keys=True).encode())
     return encrypted.decode()

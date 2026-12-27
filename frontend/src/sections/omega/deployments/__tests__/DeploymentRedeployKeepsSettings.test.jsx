@@ -83,13 +83,15 @@ const running = (overrides = {}, revision = {}) =>
 /** The real client over a small engine that records every create. */
 function engineWith(detail, answers = {}) {
   const creates = [];
+  const idempotencyKeys = [];
   const state = { detail, answers };
   const { api } = realApi((route, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     if (route === "/workspace/deployments" && method === "POST") {
       creates.push(JSON.parse(init.body));
+      idempotencyKeys.push(new Headers(init.headers).get("Idempotency-Key"));
       if (state.answers.create) return state.answers.create;
-      return [202, { ...state.detail, status: "queued", revision: 3 }];
+      return [202, { ...(state.detail ?? detailView()), status: "queued", revision: 3 }];
     }
     if (route === "/workspace/deployments")
       return (
@@ -105,7 +107,7 @@ function engineWith(detail, answers = {}) {
     return [404, { error: { code: "not_found", message: "Not found." } }];
   });
   api.logs = vi.fn(() => ({ close: vi.fn(), done: new Promise(() => {}) }));
-  return { api, creates, state };
+  return { api, creates, idempotencyKeys, state };
 }
 
 async function openSettings(engine, route) {
@@ -398,6 +400,30 @@ describe("When the page cannot tell what a redeploy would replace", () => {
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(variable("BAR")).toHaveTextContent("keeps its value");
     expect(screen.queryByTestId("existing-variable-FOO")).toBeNull();
+  });
+
+  it("repeats the same request when the answer was lost and the name is in use since", async () => {
+    const engine = engineWith(null, {
+      create: [
+        503,
+        { error: { code: "unavailable", message: "Try again." } },
+      ],
+    });
+    const { queryClient } = await openSettings(engine, NEW);
+    await typeName("greeter");
+    await next();
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    await screen.findByTestId("deploy-error", {}, { timeout: 5000 });
+    const before = engine.creates.length;
+
+    engine.state.detail = running();
+    engine.state.answers.create = null;
+    await queryClient.invalidateQueries();
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    await waitFor(() => expect(engine.creates).toHaveLength(before + 1));
+    expect(engine.creates.at(-1)).toEqual(engine.creates[0]);
+    expect(engine.idempotencyKeys[0]).toBeTruthy();
+    expect(engine.idempotencyKeys.at(-1)).toBe(engine.idempotencyKeys[0]);
   });
 });
 

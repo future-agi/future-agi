@@ -875,6 +875,41 @@ describe("CallLogsGrid bounded-read state", () => {
     expect(agGridState.props.loading).toBe(false);
   });
 
+  it("opens a call, but not a placeholder row", () => {
+    const onRowClicked = vi.fn();
+    const grid = (
+      <CallLogsGrid
+        id="project-1"
+        module="project"
+        hideDrawer
+        onRowClicked={onRowClicked}
+      />
+    );
+    const queryKey = ["callLogs", "project", "project-1", 15, {}, 1];
+    useCallLogsMock.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      error: null,
+      queryKey,
+    });
+    const { rerender } = render(grid);
+    const [placeholder] = agGridState.props.rowData;
+    act(() => agGridState.props.onRowClicked({ data: placeholder }));
+    expect(onRowClicked).not.toHaveBeenCalled();
+
+    useCallLogsMock.mockReturnValue({
+      data: completeData,
+      isLoading: false,
+      error: null,
+      queryKey,
+    });
+    rerender(React.cloneElement(grid));
+    const [call] = agGridState.props.rowData;
+    act(() => agGridState.props.onRowClicked({ data: call }));
+    expect(onRowClicked).toHaveBeenCalledTimes(1);
+    expect(onRowClicked.mock.calls[0][0]).toEqual({ data: call });
+  });
+
   it("does not number a page that has not been proven to have rows", () => {
     // Live capture: page 1 returned 0 rows with has_more true and a cursor.
     const state = getListPagerState({

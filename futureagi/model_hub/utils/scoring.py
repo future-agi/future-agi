@@ -214,9 +214,13 @@ def validate_choice_score_override(eval_template, runtime_config) -> None:
     """Refuse a binding's invalid per-evaluation choice score override.
 
     Checks every place a binding stores one (``run_config.choice_scores`` and
-    the top-level ``choice_scores`` of observe and simulate bindings): keys
-    must be choices of the template, values numbers between 0 and 1 (the
-    template score range). An empty or absent override is valid.
+    the top-level ``choice_scores`` of observe and simulate bindings): values
+    must be numbers between 0 and 1 (the template score range). An empty or
+    absent override is valid.
+
+    A label the template does not have is ignored, not refused: the web app
+    saves the whole map with every binding, so a binding keeps labels that were
+    renamed or removed since. Scoring ignores them too.
 
     Raises:
         ChoiceScoreOverrideError: a ValueError naming the offending choice.
@@ -228,9 +232,7 @@ def validate_choice_score_override(eval_template, runtime_config) -> None:
         run_config.get("choice_scores") if isinstance(run_config, dict) else None,
         runtime_config.get("choice_scores"),
     ]
-    labels = _template_choice_labels(eval_template)
-    known = set(labels)
-    listed = ", ".join(labels) if labels else "none"
+    known = set(_template_choice_labels(eval_template))
     errors = []
     for override in candidates:
         if override is None:
@@ -242,11 +244,8 @@ def validate_choice_score_override(eval_template, runtime_config) -> None:
             continue
         for key, value in override.items():
             if key not in known:
-                errors.append(
-                    f"choice_scores override: '{key}' is not a choice of this "
-                    f"evaluation (its choices: {listed})"
-                )
-            elif isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
                 errors.append(
                     f"choice_scores override: '{key}' must be a number, "
                     f"got {type(value).__name__}"

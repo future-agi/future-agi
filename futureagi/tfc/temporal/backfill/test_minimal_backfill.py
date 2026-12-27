@@ -1,3 +1,7 @@
+import contextvars
+import threading
+import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -5,8 +9,12 @@ import pytest
 import requests
 
 from tfc.temporal.backfill.minimal_backfill import (
+    SPANS_SORT_KEY,
+    SpanPatch,
     VapiBackfillInput,
     VapiMinimalBackfillWorkflow,
+    VapiSpanKey,
+    VapiSpanPage,
     _artifacts,
     _canonical_call_id,
     _ch_call_id,
@@ -17,11 +25,12 @@ from tfc.temporal.backfill.minimal_backfill import (
     _ch_shape,
     _download,
     _extra_artifacts,
+    _heartbeats,
     _is_retryable,
     _is_vapi_url,
     _json_replace,
-    _mapping_table,
     _proof_rows,
+    _require_spans_engine,
     _row_artifacts,
     _stored,
     _update_pg,
@@ -31,6 +40,18 @@ from tfc.temporal.backfill.minimal_backfill import (
     get_activities,
     get_workflows,
 )
+
+
+def span_key(span_id="s1", version=1, **values):
+    """A page row; ``values`` replaces any other part of its identity."""
+    identity = {
+        "observation_type": "conversation",
+        "service_name": "svc",
+        "start_time": "2026-01-02 03:04:05.000006",
+        "trace_id": "trace-1",
+        **values,
+    }
+    return VapiSpanKey(span_id=span_id, version=version, **identity)
 
 
 def payload(url="https://storage.vapi.ai/call.wav"):
@@ -251,12 +272,57 @@ def test_retry_classification_typed_vapi_errors():
     assert settings["max_threads"] >= 1
 
 
-def test_mapping_table_is_shard_local():
-    assert _mapping_table("run1", 0) == "backfill_mapping_run1_0"
-    assert _mapping_table("run1", 3) == "backfill_mapping_run1_3"
-    assert _mapping_table("run1", 0) != _mapping_table("run1", 1)
-    with pytest.raises(ValueError):
-        _mapping_table("bad-id!", 0)
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "ReplacingMergeTree",
+        "ReplicatedReplacingMergeTree",
+        "SharedReplacingMergeTree",
+    ],
+)
+def test_spans_engine_that_final_can_settle_is_accepted(engine):
+    _require_spans_engine(
+        SimpleNamespace(execute=lambda query: [(engine, SPANS_SORT_KEY)])
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [("Distributed", "")],
+        [("MergeTree", SPANS_SORT_KEY)],
+        [("ReplacingMergeTree", "project_id, trace_id, id")],
+        [],
+    ],
+)
+def test_any_other_spans_table_is_refused(rows):
+    with pytest.raises(RuntimeError, match="ReplacingMergeTree spans table"):
+        _require_spans_engine(SimpleNamespace(execute=lambda query: rows))
+
+
+def test_heartbeats_continue_while_a_statement_blocks(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    # Like the SDK's activity context: visible only in a copy of this context.
+    activity_context: contextvars.ContextVar[str] = contextvars.ContextVar("activity")
+    activity_context.set("this activity")
+    beats: list[tuple[str, tuple[Any, ...]]] = []
+    enough = threading.Event()
+
+    def heartbeat(*details):
+        beats.append((activity_context.get(), details))
+        if len(beats) == 1:
+            raise RuntimeError("one beat is lost")
+        enough.set()
+
+    monkeypatch.setattr(mb.activity, "heartbeat", heartbeat)
+    monkeypatch.setattr(mb, "HEARTBEAT_SECONDS", 0.001)
+    with _heartbeats(3, 2, 1):
+        assert enough.wait(10)
+    assert beats[1] == ("this activity", (3, 2, 1))
+    stopped_at = len(beats)
+    time.sleep(0.05)
+    assert len(beats) == stopped_at
 
 
 @pytest.mark.asyncio
@@ -272,15 +338,10 @@ async def test_workflow_signal_state_transitions():
 
 
 def test_proof_gate_detects_unrelated_column_change_and_missing_spans():
-    # light row: id, attrs_string, _version, attributes_extra, other_hash
+    # light row: id, attrs_string, _version, attributes_extra, other_hash, identity
     stored = ["id", "attrs_string", "attributes_extra", "_version", "name", "input"]
-    mapping = {
-        "span_id": "s1",
-        "patch_map": {"recording_url": "s3"},
-        "extra": "{}",
-        "extra_changed": 0,
-        "version": 2,
-    }
+    key = span_key()
+    patch = SpanPatch(key=key, patch_map={"recording_url": "s3"})
 
     class FakeCH:
         def __init__(self, rows):
@@ -294,12 +355,13 @@ def test_proof_gate_detects_unrelated_column_change_and_missing_spans():
             return self.rows
 
     before = {
-        "s1": (
+        key.identity: (
             "s1",
             {"recording_url": "old", "keep_me": "yes"},
             1,
             "{}",
             111,  # other_hash
+            *key.identity,
         )
     }
     with pytest.raises(RuntimeError, match="unrelated wide columns"):
@@ -312,6 +374,7 @@ def test_proof_gate_detects_unrelated_column_change_and_missing_spans():
                         2,
                         "{}",
                         999,  # hash changed => wide col clobber
+                        *key.identity,
                     )
                 ]
             ),
@@ -320,7 +383,7 @@ def test_proof_gate_detects_unrelated_column_change_and_missing_spans():
             extra="attributes_extra",
             project_id="p1",
             before=before,
-            mappings=[mapping],
+            patches=[patch],
         )
     with pytest.raises(RuntimeError, match="lost spans"):
         _verify_proof_gate(
@@ -330,19 +393,28 @@ def test_proof_gate_detects_unrelated_column_change_and_missing_spans():
             extra="attributes_extra",
             project_id="p1",
             before=before,
-            mappings=[mapping],
+            patches=[patch],
+        )
+    # The same span id under another type is another row: it does not stand in.
+    other = span_key(observation_type="llm")
+    with pytest.raises(RuntimeError, match="lost spans"):
+        _verify_proof_gate(
+            ch=FakeCH([("s1", {"recording_url": "s3"}, 2, "{}", 111, *other.identity)]),
+            stored=stored,
+            active="attrs_string",
+            extra="attributes_extra",
+            project_id="p1",
+            before=before,
+            patches=[patch],
         )
 
 
 def test_proof_gate_accepts_mapupdate_patch_and_preserves_other_keys():
     stored = ["id", "attrs_string", "attributes_extra", "_version", "name", "input"]
-    mapping = {
-        "span_id": "s1",
-        "patch_map": {"recording_url": "s3"},
-        "extra": '{"nested":"s3"}',
-        "extra_changed": 1,
-        "version": 2,
-    }
+    key = span_key()
+    patch = SpanPatch(
+        key=key, patch_map={"recording_url": "s3"}, extra='{"nested":"s3"}'
+    )
 
     class FakeCH:
         def execute(self, query, params=None, settings=None):
@@ -350,7 +422,7 @@ def test_proof_gate_accepts_mapupdate_patch_and_preserves_other_keys():
                 return [(0,)]
             if "system.merges" in query:
                 return [(0, 0)]
-            # id, map, version, extra, other_hash
+            # id, map, version, extra, other_hash, identity
             return [
                 (
                     "s1",
@@ -358,16 +430,18 @@ def test_proof_gate_accepts_mapupdate_patch_and_preserves_other_keys():
                     2,
                     '{"nested":"s3"}',
                     111,
+                    *key.identity,
                 )
             ]
 
     before = {
-        "s1": (
+        key.identity: (
             "s1",
             {"recording_url": "old", "keep_me": "yes"},
             1,
             '{"nested":"old"}',
             111,
+            *key.identity,
         )
     }
     _verify_proof_gate(
@@ -377,19 +451,14 @@ def test_proof_gate_accepts_mapupdate_patch_and_preserves_other_keys():
         extra="attributes_extra",
         project_id="p1",
         before=before,
-        mappings=[mapping],
+        patches=[patch],
     )
 
 
 def test_proof_gate_detects_clobbered_unrelated_map_key():
     stored = ["id", "attrs_string", "attributes_extra", "_version", "name", "input"]
-    mapping = {
-        "span_id": "s1",
-        "patch_map": {"recording_url": "s3"},
-        "extra": "",
-        "extra_changed": 0,
-        "version": 2,
-    }
+    key = span_key()
+    patch = SpanPatch(key=key, patch_map={"recording_url": "s3"})
 
     class FakeCH:
         def execute(self, query, params=None, settings=None):
@@ -404,16 +473,18 @@ def test_proof_gate_detects_clobbered_unrelated_map_key():
                     2,
                     "{}",
                     111,
+                    *key.identity,
                 )
             ]
 
     before = {
-        "s1": (
+        key.identity: (
             "s1",
             {"recording_url": "old", "keep_me": "yes"},
             1,
             "{}",
             111,
+            *key.identity,
         )
     }
     with pytest.raises(RuntimeError, match="clobbered unrelated key keep_me"):
@@ -424,7 +495,7 @@ def test_proof_gate_detects_clobbered_unrelated_map_key():
             extra="attributes_extra",
             project_id="p1",
             before=before,
-            mappings=[mapping],
+            patches=[patch],
         )
 
 
@@ -449,6 +520,21 @@ def test_proof_light_select_never_includes_wide_columns():
     assert "input" not in light and "output" not in light
     assert "input" in hash_expr and "output" in hash_expr
     assert "cityHash64" in hash_expr
+
+
+def test_proof_hash_reads_json_columns_as_text():
+    from tfc.temporal.backfill.minimal_backfill import _proof_light_select
+
+    # cityHash64 does not take the JSON type of these two columns.
+    _light, hash_expr = _proof_light_select(
+        ["id", "attrs_string", "_version", "name", "resource_attrs", "metadata"],
+        "attrs_string",
+        None,
+        "_version",
+    )
+    assert hash_expr == (
+        "cityHash64(tuple(name, toJSONString(resource_attrs), toJSONString(metadata)))"
+    )
 
 
 def test_dedicated_worker_rejects_multiple_activity_slots(monkeypatch):
@@ -533,6 +619,7 @@ def test_reconcile_map_only_all_projects_and_day_chunked_extra(monkeypatch):
     all_projects = mb.reconcile_backfill_sample(
         mb.VapiBackfillInput(source="observability", project_id=None)
     )
+    assert all_projects["scope"] == "all projects"
     assert all_projects["mode"] == "map_only_all_projects"
     assert all_projects["map_pending_total"] == 15
     assert all_projects["projects"] == 2
@@ -547,6 +634,7 @@ def test_reconcile_map_only_all_projects_and_day_chunked_extra(monkeypatch):
             source="observability", project_id="11111111-1111-1111-1111-111111111111"
         )
     )
+    assert one["scope"] == "one project"
     assert one["map_pending"] == 7
     assert one["extra_pending"] == 5  # 3 + 2 day chunks
     assert one["spans_pending"] == 12
@@ -1177,13 +1265,14 @@ def test_simulation_activity_heartbeats_per_artifact(monkeypatch):
 
 def test_proof_rows_uses_prewhere_and_scan_settings(monkeypatch):
     captured = {}
+    key = span_key()
 
     class FakeCH:
         def execute(self, query, params=None, settings=None):
             captured["query"] = query
             captured["params"] = params
             captured["settings"] = settings
-            return [("s1", {"recording_url": "old"}, 1, "{}", 111)]
+            return [("s1", {"recording_url": "old"}, 1, "{}", 111, *key.identity)]
 
     monkeypatch.setattr(
         "tfc.temporal.backfill.minimal_backfill._ch_scan_settings",
@@ -1196,56 +1285,110 @@ def test_proof_rows_uses_prewhere_and_scan_settings(monkeypatch):
         extra="attributes_extra",
         version_col="_version",
         project_id="p1",
-        span_ids=["s1"],
+        keys=[key],
     )
-    assert "s1" in rows
-    assert "PREWHERE project_id=%(project)s AND id IN %(ids)s" in captured["query"]
+    assert key.identity in rows
+    assert "PREWHERE project_id=%(project)s AND" in captured["query"]
     assert captured["settings"]["max_memory_usage"] == 123
-    assert captured["params"]["project"] == "p1"
+    # Only the rows' own days, hours and ids are read.
+    assert captured["params"] == {
+        "project": "p1",
+        "days": ("2026-01-02",),
+        "hours": ("2026-01-02 03:00:00",),
+        "types": ("conversation",),
+        "services": ("svc",),
+        "traces": ("trace-1",),
+        "ids": ("s1",),
+    }
 
 
-def test_observability_activity_builds_mapping_and_mutation(monkeypatch):
-    from datetime import UTC, datetime
+OLD_URL = "https://storage.vapi.ai/call.wav"
+NEW_URL = "https://fi-content.s3.amazonaws.com/mono_combined.wav"
 
+
+class FakeSpans:
+    """Answers the observability activities' statements from the rows it holds.
+
+    ``rows`` maps an identity to ``[version, attrs, extra]`` of its live row.
+    ``pages`` holds what each page scan returns, in turn. ``before_write`` runs as
+    the rewrite starts; with ``lose_writes`` the rewrite then writes nothing.
+    """
+
+    def __init__(self):
+        self.rows: dict[tuple[str, ...], list[Any]] = {}
+        self.pages: list[list[VapiSpanKey]] = []
+        self.days = ["2026-01-02"]
+        self.statements: list[tuple[str, Any, Any]] = []
+        self.patches: list[tuple[Any, ...]] = []
+        self.other_hash = 111
+        self.before_write: Any = lambda: None
+        self.lose_writes = False
+
+    def add(self, key, attrs=None, extra="{}"):
+        attrs = attrs or {"recording_url": OLD_URL, "vapi.call_id": "call-1"}
+        self.rows[key.identity] = [key.version, attrs, extra]
+        return key
+
+    def sent(self, text):
+        return [statement for statement in self.statements if text in statement[0]]
+
+    @contextmanager
+    def connection(self):
+        yield self
+
+    def execute(self, query, params=None, settings=None, external_tables=None):
+        self.statements.append((query, params, settings))
+        if "system.tables" in query:
+            return [("ReplacingMergeTree", SPANS_SORT_KEY)]
+        if "system.columns" in query:
+            names = "id project_id attrs_string attributes_extra _version name"
+            return [(name,) for name in names.split()]
+        if "system.mutations" in query:
+            return [(0,)]
+        if "system.merges" in query:
+            return [(0, 0)]
+        if "GROUP BY day" in query:
+            return [(day,) for day in self.days]
+        if "ORDER BY start_time DESC" in query:
+            page = self.pages.pop(0) if self.pages else []
+            return [(*key.identity, key.version) for key in page]
+        if query.startswith("INSERT INTO spans"):
+            self.before_write()
+            (table,) = external_tables
+            for patch in table["data"]:
+                *identity, version, patch_map, extra, extra_changed = patch
+                self.patches.append(patch)
+                row = self.rows.get(tuple(identity))
+                if row and row[0] == version and not self.lose_writes:
+                    row[0] = version + 1
+                    row[1] = {**row[1], **patch_map}
+                    row[2] = extra if extra_changed else row[2]
+            return []
+        if "other_hash" in query:
+            return [
+                (identity[-1], attrs, version, extra, self.other_hash, *identity)
+                for identity, (version, attrs, extra) in self.rows.items()
+            ]
+        if "attrs_string" in query:
+            return [
+                (*identity, version, "proj-1", attrs, extra)
+                for identity, (version, attrs, extra) in self.rows.items()
+            ]
+        return [(*identity, row[0]) for identity, row in self.rows.items()]
+
+
+def _observability_batch_input(**values):
+    return VapiBackfillInput(source="observability", project_id="proj-1", **values)
+
+
+@pytest.fixture
+def spans(monkeypatch):
+    """The observability activities on ``FakeSpans``, with storage stubbed out."""
     from tfc.temporal.backfill import minimal_backfill as mb
 
-    old = "https://storage.vapi.ai/call.wav"
-    new = "https://fi-content.s3.amazonaws.com/mono_combined.wav"
-    start = datetime(2026, 1, 2, tzinfo=UTC)
-    queries = []
-    inserts = []
-
-    class FakeCH:
-        def execute(self, query, params=None, settings=None):
-            queries.append((query, params, settings))
-            if query.startswith("SELECT id,project_id,trace_id"):
-                return [
-                    (
-                        "span-1",
-                        "proj-1",
-                        "trace-1",
-                        start,
-                        7,
-                        {"recording_url": old, "keep_me": "yes"},
-                        f'{{"recording_url":"{old}","note":"keep"}}',
-                    )
-                ]
-            if "system.columns" in query and "default_kind" in query:
-                return [
-                    ("id",),
-                    ("project_id",),
-                    ("attrs_string",),
-                    ("attributes_extra",),
-                    ("_version",),
-                    ("name",),
-                ]
-            return []
-
-        def insert(self, table, rows, columns):
-            inserts.append((table, rows, columns))
-
+    fake = FakeSpans()
     monkeypatch.setattr(
-        "tracer.services.clickhouse.client.get_clickhouse_client", lambda: FakeCH()
+        "tracer.services.clickhouse.client.get_clickhouse_client", lambda: fake
     )
     monkeypatch.setattr(
         mb,
@@ -1274,81 +1417,284 @@ def test_observability_activity_builds_mapping_and_mutation(monkeypatch):
     monkeypatch.setattr(
         mb,
         "_stored",
-        lambda project_id, call_id, kind, original, audio, audio_ext=None: (
-            new
-            if kind == "mono_combined"
-            else f"https://fi-content.s3.amazonaws.com/{kind}.wav"
-        ),
+        lambda project_id, call_id, kind, original, audio, audio_ext=None: NEW_URL,
     )
-    monkeypatch.setattr(mb, "_ch_call_id", lambda attrs, extra_call_id=None: "call-1")
     monkeypatch.setattr(mb.activity, "heartbeat", lambda *a, **k: None)
+    return fake
 
-    out = mb.vapi_observability_backfill_batch(
-        mb.VapiBackfillInput(
-            source="observability",
-            project_id="proj-1",
-            batch_size=10,
-            limit=10,
-            run_id="obs_run_1",
-            batch_seq=3,
-        )
+
+def test_batch_rewrites_rows_with_patches_sent_with_the_statement(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    key = spans.add(
+        span_key("span-1", version=7),
+        attrs={"recording_url": OLD_URL, "vapi.call_id": "call-1", "keep": "yes"},
+        extra=f'{{"recording":{{"combinedUrl":"{OLD_URL}"}},"note":"keep"}}',
+    )
+    page = VapiSpanPage(
+        keys=[key], result=mb.VapiBackfillResult(done=False, ch_scan_phase="extra")
+    )
+    out = mb.vapi_observability_backfill_batch(_observability_batch_input(), page)
+
+    assert (out.processed, out.changed, out.skipped, out.fatal) == (1, 1, 0, 0)
+    # The page decides where the run goes next.
+    assert (out.done, out.ch_scan_phase) == (False, "extra")
+    ((statement, _params, _settings),) = spans.sent("INSERT INTO spans")
+    assert "mapUpdate(s.attrs_string, m.patch_map)" in statement
+    assert "m.read_version + 1" in statement
+    assert "s._version=m.read_version" in statement
+    (patch,) = spans.patches
+    assert patch == (
+        *key.identity,
+        7,
+        {"recording_url": NEW_URL},
+        f'{{"recording":{{"combinedUrl":"{NEW_URL}"}},"note":"keep"}}',
+        1,
+    )
+    # Reads and one insert into spans: nothing is created that would need cleanup.
+    assert all(
+        query.startswith(("SELECT ", "INSERT INTO spans "))
+        for query, _, _ in spans.statements
     )
 
-    assert out.processed == 1
-    assert out.changed == 1
-    assert out.done is False
-    assert out.ch_scan_phase == "extra"
-    assert inserts
-    table, rows, columns = inserts[0]
-    assert table == "backfill_mapping_obs_run_1_0"
-    assert columns == [
-        "batch_seq",
-        "span_id",
-        "patch_map",
-        "extra",
-        "extra_changed",
-        "version",
+
+def test_every_spans_statement_is_capped(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    spans.pages = [[]]
+    key = spans.add(span_key("span-1", version=7))
+    mb.vapi_observability_backfill_page(_observability_batch_input())
+    mb.vapi_observability_backfill_batch(
+        _observability_batch_input(proof_gate=1), VapiSpanPage(keys=[key])
+    )
+    on_spans = [
+        (query, settings)
+        for query, _params, settings in spans.statements
+        if "system." not in query
     ]
-    assert rows[0]["span_id"] == "span-1"
-    assert rows[0]["patch_map"]["recording_url"] == new
-    assert rows[0]["extra_changed"] == 1
-    assert new in rows[0]["extra"]
-    assert any("INSERT INTO spans" in q for q, _, _ in queries)
-    assert any("mapUpdate(s.attrs_string, m.patch_map)" in q for q, _, _ in queries)
+    assert any(query.startswith("INSERT INTO spans") for query, _ in on_spans)
+    for query, settings in on_spans:
+        for cap in ("max_memory_usage", "max_threads", "max_execution_time"):
+            assert (settings or {}).get(cap), f"{cap} missing on: {query}"
+        # FINAL must see a newer deleted row, whatever the server profile says.
+        assert settings["use_skip_indexes_if_final"] == 0
+
+
+def test_repeated_batch_counts_its_rows_and_writes_them_once(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    page = VapiSpanPage(keys=[spans.add(span_key("span-1", version=7))])
+    spans.add(span_key("span-2", version=7))
+    inp = _observability_batch_input()
+    first = mb.vapi_observability_backfill_batch(inp, page)
+    again = mb.vapi_observability_backfill_batch(inp, page)
+    assert (first.processed, first.changed) == (1, 1)
+    assert (again.processed, again.changed) == (1, 1)
+    assert [patch[4] for patch in spans.patches] == ["span-1"]
+
+
+@pytest.mark.parametrize("change", ["updated", "deleted"])
+@pytest.mark.parametrize("when", ["before the read", "before the write"])
+def test_row_changed_since_its_page_is_left_alone(spans, change, when):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    key = spans.add(span_key("span-1", version=7))
+    other = spans.add(span_key("span-2", version=7))
+
+    def apply_change():
+        if change == "deleted":
+            del spans.rows[key.identity]
+        else:
+            spans.rows[key.identity][0] = 9
+
+    if when == "before the read":
+        apply_change()
+    else:
+        spans.before_write = apply_change
+    out = mb.vapi_observability_backfill_batch(
+        _observability_batch_input(), VapiSpanPage(keys=[key, other])
+    )
+    assert (out.processed, out.changed, out.skipped, out.fatal) == (2, 1, 1, 0)
+    assert out.errors == [
+        "span:span-1: updated or deleted since it was read; left as it is"
+    ]
+
+
+def test_row_stamped_ahead_of_the_clock_is_left_alone(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    # The next delete of this row is stamped version + 1, which must stay free.
+    key = spans.add(span_key("span-1", version=time.time_ns() + 10**15))
+    out = mb.vapi_observability_backfill_batch(
+        _observability_batch_input(), VapiSpanPage(keys=[key])
+    )
+    assert (out.processed, out.changed, out.skipped) == (1, 0, 1)
+    assert spans.patches == []
+
+
+def test_unwritten_rows_fail_the_batch(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    key = spans.add(span_key("span-1", version=7))
+    spans.lose_writes = True
+    with pytest.raises(RuntimeError, match="wrote 0 of 1 rows"):
+        mb.vapi_observability_backfill_batch(
+            _observability_batch_input(), VapiSpanPage(keys=[key])
+        )
+
+
+def test_proof_gate_failure_after_writing_is_final(spans):
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    page = VapiSpanPage(keys=[spans.add(span_key("span-1", version=7))])
+    inp = _observability_batch_input(proof_gate=1)
+    spans.before_write = lambda: setattr(spans, "other_hash", 999)
+    with pytest.raises(ApplicationError, match="unrelated wide columns") as failed:
+        mb.vapi_observability_backfill_batch(inp, page)
+    assert failed.value.non_retryable
+    # A repeat, for example after a lost worker, cannot turn it into a pass.
+    with pytest.raises(ApplicationError, match="did not verify") as repeated:
+        mb.vapi_observability_backfill_batch(inp, page)
+    assert repeated.value.non_retryable
+
+
+def test_page_survives_the_workflow_history():
+    from temporalio.converter import DataConverter
+
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    page = VapiSpanPage(
+        keys=[span_key("a", version=1_767_323_045_123_456_789)],
+        result=mb.VapiBackfillResult(done=False, cursor_day="2026-01-02"),
+    )
+    converter = DataConverter.default.payload_converter
+    payloads = converter.to_payloads([page])
+    assert converter.from_payloads(payloads, [VapiSpanPage]) == [page]
+
+
+def test_next_page_binds_the_cursor_as_datetime64_text(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    keys = [span_key("b"), span_key("a")]
+    spans.pages = [keys, []]
+    inp = _observability_batch_input(batch_size=2)
+    page = mb.vapi_observability_backfill_page(inp)
+    assert page.keys == keys
+    assert (page.result.done, page.result.ch_scan_phase) == (False, "map")
+
+    mb.vapi_observability_backfill_page(
+        _observability_batch_input(batch_size=2, **mb._cursors(page.result))
+    )
+    query, params, _ = spans.sent("ORDER BY start_time DESC")[1]
+    assert "toDateTime64(%(time)s, 6, 'UTC')" in query
+    assert params["time"] == "2026-01-02 03:04:05.000006"
+    # The whole identity: rows that share a span id are not skipped.
+    assert (params["trace"], params["id"]) == ("trace-1", "a")
+    assert (params["type"], params["service"]) == ("conversation", "svc")
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        ({"batch_size": 100, "limit": 5, "processed": 3}, 2),
+        ({"batch_size": 10, "limit": 50, "processed": 3}, 10),
+        ({"batch_size": 5000}, 100),
+    ],
+)
+def test_page_never_exceeds_the_limit(spans, values, expected):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    mb.vapi_observability_backfill_page(_observability_batch_input(**values))
+    _query, params, _ = spans.sent("ORDER BY start_time DESC")[0]
+    assert params["limit"] == expected
+
+
+def test_page_at_the_limit_reads_nothing(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    page = mb.vapi_observability_backfill_page(
+        _observability_batch_input(limit=5, processed=5)
+    )
+    assert page.keys == [] and page.result.done
+    assert spans.statements == []
+
+
+def test_extra_phase_walks_the_days_newest_first(spans):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    newer = span_key("newer", start_time="2026-01-03 00:00:00.000000")
+    older = span_key("older")
+    spans.days = ["2026-01-04", "2026-01-03", "2026-01-02"]
+    # Map scan, then one scan a day until a day has rows.
+    spans.pages = [[], [], [newer], [older]]
+    first = mb.vapi_observability_backfill_page(_observability_batch_input())
+    assert first.keys == [newer]
+    assert (first.result.done, first.result.cursor_day) == (False, "2026-01-02")
+
+    last = mb.vapi_observability_backfill_page(
+        _observability_batch_input(**mb._cursors(first.result))
+    )
+    assert last.keys == [older]
+    assert last.result.done
+
+
+def test_long_walk_over_empty_days_goes_on_in_the_next_page(spans, monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    older = span_key("older")
+    spans.days = ["2026-01-04", "2026-01-03", "2026-01-02"]
+    spans.pages = [[], [], [], [older]]
+    monkeypatch.setattr(mb, "PAGE_SCAN_SECONDS", 0.0)
+    inp = _observability_batch_input()
+    walked = []
+    for _ in range(3):
+        page = mb.vapi_observability_backfill_page(inp)
+        walked.append((page.keys, page.result.done, page.result.cursor_day))
+        inp = _observability_batch_input(**mb._cursors(page.result))
+    assert walked == [
+        ([], False, "2026-01-03"),
+        ([], False, "2026-01-02"),
+        ([older], True, None),
+    ]
 
 
 class _FakeWorkflowRuntime:
     """Stands in for the Temporal workflow APIs that VapiMinimalBackfillWorkflow.run calls.
 
-    ``batch`` is what the batch activity does: an exception to raise or a result to
-    return. Every activity call is recorded by its Temporal name.
+    ``page`` is what the page activity returns. ``batch`` is what the batch activity
+    does: an exception to raise or a result to return. Every activity call is
+    recorded as its Temporal name and arguments.
     """
 
-    def __init__(self, batch, continue_as_new_suggested=False, drop=None):
+    def __init__(self, batch, continue_as_new_suggested=False):
         import datetime as dt
 
         from tfc.temporal.backfill import minimal_backfill as mb
 
         self.mb = mb
+        self.page = VapiSpanPage(keys=[span_key()])
         self.batch = batch
-        self.calls: list[str] = []
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
         self.now = dt.datetime(2026, 12, 21, tzinfo=dt.UTC)
         self.continue_as_new_suggested = continue_as_new_suggested
-        # What the drop activity raises once Temporal has used up its retries.
-        self.drop = drop
-        self.drop_kwargs: list[dict] = []
+        self.continued_with: list[VapiBackfillInput] = []
+
+    @property
+    def names(self):
+        return [name for name, _args in self.calls]
 
     def install(self, monkeypatch):
         wf = self.mb.workflow
 
         async def execute_activity(fn, *args, **kwargs):
             name = getattr(fn, "__temporal_activity_definition", None)
-            self.calls.append(name.name if name else fn.__name__)
-            if fn is self.mb.drop_observability_mapping:
-                self.drop_kwargs.append(kwargs)
-                if self.drop is not None:
-                    raise self.drop
-                return None
+            self.calls.append(
+                (name.name if name else fn.__name__, args or tuple(kwargs["args"]))
+            )
+            if fn is self.mb.vapi_observability_backfill_page:
+                return self.page
             if isinstance(self.batch, BaseException):
                 raise self.batch
             return self.batch
@@ -1363,6 +1709,7 @@ class _FakeWorkflowRuntime:
             pass
 
         def continue_as_new(*args, **kwargs):
+            self.continued_with.extend(args)
             raise _ContinueAsNew()
 
         info = SimpleNamespace(
@@ -1373,7 +1720,6 @@ class _FakeWorkflowRuntime:
         monkeypatch.setattr(wf, "now", lambda: self.now)
         monkeypatch.setattr(wf, "info", lambda: info)
         monkeypatch.setattr(wf, "continue_as_new", continue_as_new)
-        monkeypatch.setattr(wf, "logger", SimpleNamespace(warning=lambda *a, **k: None))
         return self
 
 
@@ -1382,100 +1728,161 @@ def _observability_input():
 
 
 @pytest.mark.asyncio
-async def test_failed_batch_still_drops_the_staging_table(monkeypatch):
-    from temporalio.exceptions import ApplicationError
+async def test_batch_works_on_the_page_in_the_workflow_history(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
 
-    runtime = _FakeWorkflowRuntime(ApplicationError("batch failed")).install(
-        monkeypatch
-    )
-    with pytest.raises(ApplicationError):
-        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    done = mb.VapiBackfillResult(processed=1, changed=1, done=True)
+    runtime = _FakeWorkflowRuntime(done).install(monkeypatch)
+    inp = _observability_input()
+    result = await VapiMinimalBackfillWorkflow().run(inp)
+    assert (result.processed, result.changed) == (1, 1)
     assert runtime.calls == [
-        "vapi-observability-backfill-batch",
-        "vapi-drop-observability-mapping",
+        ("vapi-observability-backfill-page", (inp,)),
+        ("vapi-observability-backfill-batch", (inp, runtime.page)),
     ]
 
 
 @pytest.mark.asyncio
-async def test_cancelled_workflow_still_drops_the_staging_table(monkeypatch):
-    import asyncio
+async def test_empty_page_ends_the_run_without_a_batch(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
 
-    runtime = _FakeWorkflowRuntime(asyncio.CancelledError()).install(monkeypatch)
-    with pytest.raises(asyncio.CancelledError):
-        await VapiMinimalBackfillWorkflow().run(_observability_input())
-    assert runtime.calls[-1] == "vapi-drop-observability-mapping"
-    assert runtime.calls.count("vapi-drop-observability-mapping") == 1
+    runtime = _FakeWorkflowRuntime(AssertionError("no rows to work on"))
+    runtime.page = VapiSpanPage(result=mb.VapiBackfillResult(done=True))
+    runtime.install(monkeypatch)
+    result = await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert result.processed == 0
+    assert runtime.names == ["vapi-observability-backfill-page"]
 
 
 @pytest.mark.asyncio
-async def test_continue_as_new_keeps_the_staging_table(monkeypatch):
+async def test_slow_page_of_empty_days_does_not_pause_the_run(monkeypatch):
+    import datetime as dt
+
     from tfc.temporal.backfill import minimal_backfill as mb
 
-    not_done = mb.VapiBackfillResult(processed=1, done=False)
+    runtime = _FakeWorkflowRuntime(AssertionError("no rows to work on"))
+    runtime.install(monkeypatch)
+    pages = [
+        VapiSpanPage(result=mb.VapiBackfillResult(done=False, cursor_day="2026-01-02")),
+        VapiSpanPage(result=mb.VapiBackfillResult(done=True)),
+    ]
+    seen_days: list[str | None] = []
+
+    async def slow_page(fn, state, **options):
+        runtime.now += dt.timedelta(minutes=10)
+        seen_days.append(state.cursor_day)
+        return pages.pop(0)
+
+    monkeypatch.setattr(mb.workflow, "execute_activity", slow_page)
+    flow = VapiMinimalBackfillWorkflow()
+    inp = _observability_input()
+    inp.min_records_per_second = 1.0
+    result = await flow.run(inp)
+    assert seen_days == [None, "2026-01-02"]
+    assert (result.processed, flow.paused) == (0, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "source, limit, attempts",
+    [("simulation", 5, 1), ("simulation", None, 5), ("observability", 5, 5)],
+)
+async def test_repeated_batch_cannot_pass_the_limit(
+    monkeypatch, source, limit, attempts
+):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    # A simulation batch picks its own rows; an observability one is given a page.
+    done = mb.VapiBackfillResult(processed=1, done=True)
+    runtime = _FakeWorkflowRuntime(done).install(monkeypatch)
+    recorded = mb.workflow.execute_activity
+    allowed: list[int] = []
+
+    async def execute_activity(fn, *args, **options):
+        allowed.append(options["retry_policy"].maximum_attempts)
+        return await recorded(fn, *args, **options)
+
+    monkeypatch.setattr(mb.workflow, "execute_activity", execute_activity)
+    await VapiMinimalBackfillWorkflow().run(
+        VapiBackfillInput(source=source, limit=limit)
+    )
+    assert set(allowed) == {attempts}
+    assert len(allowed) == len(runtime.names)
+
+
+@pytest.mark.asyncio
+async def test_proof_gate_does_not_pass_on_a_skipped_row(monkeypatch):
+    from temporalio.exceptions import ApplicationError
+
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    done = mb.VapiBackfillResult(processed=10, changed=9, skipped=1, done=True)
+    _FakeWorkflowRuntime(done).install(monkeypatch)
+    inp = _observability_input()
+    inp.proof_gate = 10
+    with pytest.raises(ApplicationError, match="skipped=1"):
+        await VapiMinimalBackfillWorkflow().run(inp)
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_ends_the_run_with_its_own_error(monkeypatch):
+    from temporalio.exceptions import ApplicationError
+
+    batch_error = ApplicationError("batch failed")
+    runtime = _FakeWorkflowRuntime(batch_error).install(monkeypatch)
+    with pytest.raises(ApplicationError) as raised:
+        await VapiMinimalBackfillWorkflow().run(_observability_input())
+    assert raised.value is batch_error
+    assert runtime.names == [
+        "vapi-observability-backfill-page",
+        "vapi-observability-backfill-batch",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_continue_as_new_carries_the_whole_cursor(monkeypatch):
+    from tfc.temporal.backfill import minimal_backfill as mb
+
+    cursor: dict[str, Any] = {
+        "cursor_time": "2026-01-02 03:04:05.000006",
+        "cursor_trace_id": "trace-1",
+        "cursor_id": "s1",
+        "cursor_type": "conversation",
+        "cursor_service": "svc",
+        "ch_scan_phase": "extra",
+        "cursor_day": "2026-01-02",
+    }
+    not_done = mb.VapiBackfillResult(processed=1, done=False, **cursor)
     runtime = _FakeWorkflowRuntime(not_done, continue_as_new_suggested=True).install(
         monkeypatch
     )
     with pytest.raises(mb.workflow.ContinueAsNewError):
         await VapiMinimalBackfillWorkflow().run(_observability_input())
-    assert runtime.calls == ["vapi-observability-backfill-batch"]
+    (state,) = runtime.continued_with
+    assert {name: getattr(state, name) for name in cursor} == cursor
+    assert (state.processed, state.batch_seq) == (1, 1)
 
 
 @pytest.mark.asyncio
-async def test_proof_gate_failure_drops_the_staging_table_once(monkeypatch):
+@pytest.mark.parametrize(
+    "changes, message",
+    [
+        ({"proof_gate": 10}, "Proof gate failed"),
+        ({"source": "unknown"}, "invalid source"),
+    ],
+)
+async def test_run_ends_as_failed(monkeypatch, changes, message):
+    """Temporal fails a run only for its own error types; any other exception in
+    workflow code is a task failure, which it repeats while the run stays open."""
+    from temporalio.exceptions import ApplicationError
+
     from tfc.temporal.backfill import minimal_backfill as mb
 
     done = mb.VapiBackfillResult(processed=3, done=True)
-    runtime = _FakeWorkflowRuntime(done).install(monkeypatch)
+    _FakeWorkflowRuntime(done).install(monkeypatch)
     inp = _observability_input()
-    inp.proof_gate = 10
-    with pytest.raises(RuntimeError, match="Proof gate failed"):
+    for name, value in changes.items():
+        setattr(inp, name, value)
+    with pytest.raises(ApplicationError, match=message) as raised:
         await VapiMinimalBackfillWorkflow().run(inp)
-    assert runtime.calls.count("vapi-drop-observability-mapping") == 1
-
-
-@pytest.mark.asyncio
-async def test_drop_that_keeps_failing_ends_the_run_with_its_own_error(monkeypatch):
-    """A drop that fails on every attempt (ClickHouse down) must not keep the run open.
-
-    The drop runs under a bounded retry policy; once Temporal gives up it raises
-    an ActivityError, and the run still ends with the batch's own error.
-    """
-    from temporalio.exceptions import ActivityError, ApplicationError, RetryState
-
-    from tfc.temporal.backfill import minimal_backfill as mb
-
-    batch_error = ApplicationError("batch failed")
-    drop_gave_up = ActivityError(
-        "activity error",
-        scheduled_event_id=1,
-        started_event_id=2,
-        identity="worker",
-        activity_type="vapi-drop-observability-mapping",
-        activity_id="2",
-        retry_state=RetryState.MAXIMUM_ATTEMPTS_REACHED,
-    )
-    runtime = _FakeWorkflowRuntime(batch_error, drop=drop_gave_up).install(monkeypatch)
-    with pytest.raises(ApplicationError) as raised:
-        await VapiMinimalBackfillWorkflow().run(_observability_input())
-    assert raised.value is batch_error
-    assert runtime.calls == [
-        "vapi-observability-backfill-batch",
-        "vapi-drop-observability-mapping",
-    ]
-    (drop_options,) = runtime.drop_kwargs
-    policy = drop_options["retry_policy"]
-    assert policy is mb.DROP_MAPPING_RETRY_POLICY
-    assert 1 <= policy.maximum_attempts <= 10
-    assert drop_options["start_to_close_timeout"] is not None
-
-
-def test_every_drop_call_uses_the_bounded_retry_policy():
-    """Each staging-table drop in the workflow is bounded, not only the failure path."""
-    import inspect
-
-    from tfc.temporal.backfill import minimal_backfill as mb
-
-    source = inspect.getsource(mb.VapiMinimalBackfillWorkflow)
-    drop_calls = source.count("drop_observability_mapping,")
-    assert drop_calls >= 1
-    assert source.count("retry_policy=DROP_MAPPING_RETRY_POLICY") == drop_calls
+    assert raised.value.non_retryable

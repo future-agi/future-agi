@@ -15,7 +15,6 @@ from sdk.utils.async_evaluations import _handle_async_eval
 from sdk.utils.cicd_verdict import build_gate_config
 from tfc.middleware.workspace_context import get_current_organization
 from tracer.models.eval_ci_cd import EvaluationResult, EvaluationRun
-from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
 
@@ -159,30 +158,24 @@ def create_evaluation_run(validated_data, user):
     return evaluation_run
 
 
-def find_evaluation_runs(project_name, versions, organization, workspace=None):
+def find_evaluation_runs(projects, versions, organization, workspace):
     """
-    The organization's runs of ``project_name`` for ``versions``, and the
-    requested versions it has no run for, sorted. Runs of another
-    organization's project or of a soft-deleted project are never returned,
-    so they count as missing.
+    The organization's runs of ``projects`` for ``versions``, and the
+    requested versions they have no run for, sorted. ``projects`` are the ones
+    the request may use (sdk/serializers/eval_ci_cd.py, observe_projects_named),
+    so another organization's or a soft-deleted project's runs count as missing.
     """
-    project_filters = {
-        "name": project_name,
-        "organization": organization,
-        "trace_type": "observe",
-    }
-    run_filters = {
-        "version__in": versions,
-        "organization": organization,
-    }
-    if workspace is not None:
-        project_filters["workspace"] = workspace
-        run_filters["workspace"] = workspace
-    projects = Project.objects.filter(**project_filters)
+    in_workspace = Q(workspace=workspace)
+    if workspace.is_default:
+        # As its projects: an older run may carry no workspace.
+        in_workspace |= Q(workspace__isnull=True)
     evaluation_runs = list(
-        EvaluationRun.objects.filter(
+        EvaluationRun.no_workspace_objects.filter(
+            in_workspace,
             project__in=projects,
-            **run_filters,
+            version__in=versions,
+            organization=organization,
+            deleted=False,
         ).select_related("project")
     )
     found_versions = {run.version for run in evaluation_runs}

@@ -14,9 +14,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
-// A stream that the provider broke off reaches the client as an error, whichever API
-// it speaks, and never with the end of a complete answer. What it used is recorded all
-// the same: as the provider told it, else as an estimate from the text.
+// A stream whose connection breaks, or that the provider marks as failed, reaches the
+// client as an error, whichever API it speaks, and never with the end of a complete
+// answer. What it used is recorded all the same: as the provider told it, else as an
+// estimate from the text.
 func TestAStreamThatBrokeDoesNotEndAsComplete(t *testing.T) {
 	const cohereBegin = `data: {"type":"message-start","id":"m"}` + "\n\n" + `data: {"type":"content-delta","delta":{"message":{"content":{"text":"half an"}}}}` + "\n\n"
 	claude := []string{`{"type":"message_start","message":{"id":"m","model":"some-model","usage":{"input_tokens":1000,"output_tokens":1}}}`,
@@ -51,6 +52,10 @@ func TestAStreamThatBrokeDoesNotEndAsComplete(t *testing.T) {
 			vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, tc.body)
+				if strings.HasSuffix(name, "cut off") {
+					w.(http.Flusher).Flush()
+					panic(http.ErrAbortHandler)
+				}
 			}))
 			defer vendor.Close()
 			cfg := config.DefaultConfig()

@@ -73,7 +73,10 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
-from accounts.services.workspace_members import list_workspace_members
+from accounts.services.workspace_members import (
+    list_workspace_members,
+    listed_seat_level,
+)
 from accounts.signals.membership_signals import (
     schedule_virtual_bundle_group_resync,
 )
@@ -1281,7 +1284,7 @@ class InviteResendAPIView(APIView):
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
-            changes=changes or None,
+            changes={"email": invite.target_email, **changes},
         )
 
         return gm.success_response(answer)
@@ -1714,16 +1717,22 @@ class MemberListAPIView(APIView):
             else:
                 # No workspace context — return ALL workspace memberships
                 ws_memberships = ws_by_user.get(user.id, [])
+                seat_levels = [
+                    listed_seat_level(ws_mem, mem.level_or_legacy)
+                    for ws_mem in ws_memberships
+                ]
 
                 workspaces_list = [
                     {
                         "workspace_id": str(ws_mem.workspace_id),
                         "workspace_name": ws_mem.workspace.display_name
                         or ws_mem.workspace.name,
-                        "ws_level": ws_mem.level_or_legacy,
-                        "ws_role": Level.to_ws_string(ws_mem.level_or_legacy),
+                        "ws_level": seat_level,
+                        "ws_role": Level.to_ws_string(seat_level),
                     }
-                    for ws_mem in ws_memberships
+                    for ws_mem, seat_level in zip(
+                        ws_memberships, seat_levels, strict=True
+                    )
                 ]
 
                 # Admin+ auto-gets WS Admin in all org workspaces
@@ -1753,10 +1762,9 @@ class MemberListAPIView(APIView):
                 row["workspaces"] = workspaces_list
 
                 # Keep ws_level/ws_role for backward compat (highest role)
-                if ws_memberships:
-                    best = max(ws_memberships, key=lambda m: m.level_or_legacy)
-                    row["ws_level"] = best.level_or_legacy
-                    row["ws_role"] = Level.to_ws_string(best.level_or_legacy)
+                if seat_levels:
+                    row["ws_level"] = max(seat_levels)
+                    row["ws_role"] = Level.to_ws_string(max(seat_levels))
                 elif mem.level_or_legacy >= Level.ADMIN:
                     row["ws_level"] = Level.WORKSPACE_ADMIN
                     row["ws_role"] = Level.to_ws_string(Level.WORKSPACE_ADMIN)
@@ -2181,7 +2189,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_account.id
+                        organization, target_account.id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_account.id, organization_id=organization.id
@@ -2317,7 +2325,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_membership.user_id
+                        organization, target_membership.user_id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_membership.user_id, organization_id=organization.id

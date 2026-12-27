@@ -512,8 +512,8 @@ def test_server_recorded_platform_failure_waives_charge_via_session_state(
 def test_ephemeral_key_bind_includes_person_metadata_all_models_and_joins_on_api_key_id(
     lock, charges, monkeypatch, django_capture_on_commit_callbacks
 ):
-    """Boot mints an ephemeral key with customer org_id + user_id metadata (required
-    by control-plane gateways and log_ingestion) scoped to simulator, harness, and
+    """Boot mints an ephemeral key in the platform organization, with the customer's
+    organization and workspace as attribution, scoped to simulator, harness, and
     fallback models, matches strictly on platform-owned api_key_id (even if the
     sandbox spoofs x-agentcc-session-id), and revokes the key on teardown."""
     from datetime import timedelta
@@ -673,6 +673,49 @@ def test_bind_rl_ephemeral_gateway_key_mints_on_platform_org_not_customer_org(
     assert meta["customer_workspace_id"] == str(session.workspace_id)
     assert meta["organization_id"] == str(session.organization_id)
     assert meta["rl_session_id"] == str(session.id)
+
+
+def test_rl_session_keeps_the_shared_key_when_no_platform_org_resolves(
+    lock, settings, monkeypatch
+):
+    """A self-hosted install whose sandboxes call a remote gateway has no platform
+    organization of its own. A key minted on the local gateway is unknown to the
+    remote one, so the session keeps the configured shared key."""
+    from simulate.services import sandbox_ephemeral_key
+
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-remote-virtual-key")
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    minted: list[dict] = []
+
+    class _FakeAdminClient:
+        def create_key(self, **kwargs):
+            minted.append(kwargs)
+            return {"id": "gw-local-key", "key": "sk-local-gateway-key"}
+
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_acquire_gateway_admin_client",
+        lambda _run_id: _FakeAdminClient(),
+    )
+    assert sandbox_ephemeral_key._ephemeral_keys_enabled() is True
+
+    session = _session(lock)
+    sim_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example",
+        "AGENTCC_API_KEY": "sk-remote-virtual-key",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "sk-remote-virtual-key",
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+    }
+
+    assert rl_sessions._bind_rl_ephemeral_gateway_key(session, sim_env) is None
+    assert sim_env["AGENTCC_API_KEY"] == "sk-remote-virtual-key"
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-remote-virtual-key"
+    assert minted == []
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
 
 
 def test_ephemeral_platform_key_ingested_logs_enforce_gateway_billing_floor(

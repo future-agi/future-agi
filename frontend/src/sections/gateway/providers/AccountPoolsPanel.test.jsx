@@ -30,6 +30,9 @@ vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("../hooks/useGatewayAdmin", () => ({
   useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
 
 const ACCOUNTS = [
   {
@@ -85,21 +88,25 @@ const ACCOUNTS = [
   },
 ];
 
+// The gateway's list (ListModels in agentcc-gateway internal/accountpool).
+const POOL_MODELS = [
+  {
+    id: "claude-sonnet-4-5",
+    provider: "anthropic",
+    account_count: 2,
+    active_accounts: 1,
+    cooling_accounts: 0,
+    headroom_pct: 80,
+    scopes: ["workspace_pool"],
+    auth_types: ["oauth2"],
+  },
+];
+
 function mockApis() {
   api.get.mockImplementation((url) =>
     Promise.resolve({
       data: url.endsWith("/models")
-        ? {
-            models: [
-              {
-                id: "claude-sonnet-4-5",
-                provider: "anthropic",
-                account_count: 2,
-                active_accounts: 1,
-                headroom_pct: 80,
-              },
-            ],
-          }
+        ? { object: "list", models: POOL_MODELS, data: POOL_MODELS }
         : {
             accounts: ACCOUNTS,
             policy: {
@@ -248,33 +255,156 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, hides Refresh Models, and toggles scope", async () => {
+  it("saves the balancing strategy and the BYOK fallback of an admin, and shows what the gateway took", async () => {
+    // The gateway's PoolPolicy (agentcc-gateway accountpool/types.go), as the
+    // account list and the policy PUT answer it.
+    let gatewayPolicy = {
+      strategy: "cache_sticky_balanced",
+      managed_prompt_caching: true,
+      soft_balance_cap_pct: 80,
+      sticky_affinity_ttl_sec: 600,
+      fallback_to_byok: true,
+    };
     setupPanel();
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url) => {
+      if (url.endsWith("/policy/"))
+        return {
+          data: { ...gatewayPolicy, allow_shared_codex_subscriptions: false },
+        };
+      const { data } = await answer(url);
+      return {
+        data: data.accounts ? { ...data, policy: gatewayPolicy } : data,
+      };
+    });
+    api.put.mockImplementation(async (_url, patch) => {
+      gatewayPolicy = { ...gatewayPolicy, ...patch };
+      return { data: gatewayPolicy };
+    });
     await screen.findByText("Claude Max #1");
 
-    // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
-    expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
-
-    // Balancing selector and BYOK/Credits fallback switch are disabled until backend adds PUT /account-pools/policy
-    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
-    expect(fallbackToggle).toBeChecked();
-    expect(fallbackToggle).toBeDisabled();
-
-    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
     const strategySelect = screen.getByRole("combobox", {
       name: /Balancing strategy/i,
     });
-    expect(strategySelect).toHaveAttribute("aria-disabled", "true");
-
-    // Tooltip explains the disabled state on hover over the control wrapper
-    await userEvent.hover(screen.getByText(/Fall back to Providers/i));
-    expect(
-      await screen.findByText(
-        /Unavailable until backend gateway supports PUT/i,
+    await userEvent.click(strategySelect);
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Least loaded" }),
+    );
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { strategy: "least_utilized" },
+      expect.anything(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("pool-strategy-select")).toHaveValue(
+        "least_utilized",
       ),
+    );
+
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    expect(fallbackToggle).toBeChecked();
+    await waitFor(() => expect(fallbackToggle).toBeEnabled());
+    await userEvent.click(fallbackToggle);
+    expect(api.put).toHaveBeenLastCalledWith(
+      "/agentcc/account-pools/policy",
+      { fallback_to_byok: false },
+      expect.anything(),
+    );
+    await waitFor(() => expect(fallbackToggle).not.toBeChecked());
+    expect(screen.getByTestId("pool-strategy-select")).toHaveValue(
+      "least_utilized",
+    );
+  });
+
+  it("keeps showing the balancing saved here when the gateway goes away afterwards", async () => {
+    // Django while the gateway is away: the list is its saved copy, without a
+    // policy (AccountPoolsCollectionView), and a policy PUT answers 502
+    // (_forward_gateway), which the axios interceptor rejects flattened.
+    let away = false;
+    let gatewayPolicy = {
+      strategy: "cache_sticky_balanced",
+      managed_prompt_caching: true,
+      soft_balance_cap_pct: 80,
+      sticky_affinity_ttl_sec: 600,
+      fallback_to_byok: true,
+    };
+    mockApis();
+    const answer = api.get.getMockImplementation();
+    api.get.mockImplementation(async (url) => {
+      if (url.endsWith("/policy/"))
+        return {
+          data: { ...gatewayPolicy, allow_shared_codex_subscriptions: false },
+        };
+      const { data } = await answer(url);
+      if (!data.accounts) return { data };
+      return {
+        data: away
+          ? {
+              accounts: ACCOUNTS,
+              oauth_client_configs: [],
+              source: "persisted",
+            }
+          : { ...data, policy: gatewayPolicy },
+      };
+    });
+    api.put.mockImplementation(async (_url, patch) => {
+      gatewayPolicy = { ...gatewayPolicy, ...patch };
+      return { data: gatewayPolicy };
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Claude Max #1");
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: /Balancing strategy/i }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Least loaded" }),
+    );
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    await waitFor(() => expect(fallbackToggle).toBeEnabled());
+
+    // The next change is refused, so only the first one is saved.
+    away = true;
+    api.put.mockRejectedValue({
+      error: {
+        code: "gateway_unavailable",
+        message: "Gateway request failed: connection refused",
+      },
+      statusCode: 502,
+    });
+    await userEvent.click(fallbackToggle);
+    await client.invalidateQueries({ queryKey: ["gateway", "account-pools"] });
+
+    expect(
+      await screen.findByTestId("pool-saved-copy-notice"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("pool-strategy-select")).toHaveValue(
+      "least_utilized",
+    );
+    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
+    expect(fallbackToggle).toBeChecked();
+    expect(fallbackToggle).toBeDisabled();
+  });
+
+  it("keeps Codex sharing enabled, offers Refresh Models, and toggles scope", async () => {
+    setupPanel();
+    await screen.findByText("Claude Max #1");
+
+    // An admin manages the workspace accounts, so Refresh Models is offered.
+    expect(
+      screen.getByTestId("connected-accounts-refresh-models-btn"),
     ).toBeInTheDocument();
 
-    // Codex workspace sharing remains enabled and persists via PUT
+    // Codex workspace sharing persists via PUT
     const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
     expect(codexSharingToggle).not.toBeDisabled();
     await userEvent.click(codexSharingToggle);
@@ -296,7 +426,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     api.get.mockImplementation((url) =>
       Promise.resolve({
         data: url.endsWith("/models")
-          ? { models: [] }
+          ? { object: "list", models: [], data: [] }
           : {
               accounts: [
                 {
@@ -425,7 +555,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     api.get.mockImplementation((url) =>
       Promise.resolve({
         data: url.endsWith("/models")
-          ? { models: [] }
+          ? { object: "list", models: [], data: [] }
           : {
               accounts: [
                 {
@@ -504,6 +634,99 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     );
   });
 
+  // What GET /agentcc/account-pools answers while the gateway does not
+  // (account_pool_persistence.list_persisted_accounts): no status, quota,
+  // policy or health.
+  it("says that a saved copy is not the live state of the accounts", async () => {
+    const saved = {
+      id: "s1",
+      provider: "anthropic",
+      label: "Saved Claude",
+      auth_type: "oauth2",
+      scope: "workspace_pool",
+      owner_user_id: "u1",
+      models: [],
+      user_models: [],
+      discovered_models: [],
+      models_verified: true,
+      models_status: "verified",
+      paused: false,
+      oauth_provider: "anthropic",
+      priority: 0,
+      weight: 1,
+      daily_token_cap: 5000,
+      monthly_usd_cap: 0,
+      needs_reconnect: false,
+      created_at: "2026-12-01T10:00:00+00:00",
+    };
+    // The policy read answers the saved choice then (AccountPoolsPolicyView).
+    const savedPolicy = {
+      strategy: "round_robin",
+      fallback_to_byok: false,
+      allow_shared_codex_subscriptions: false,
+      source: "persisted",
+    };
+    api.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith("/models")
+          ? { object: "list", models: [], data: [] }
+          : url.endsWith("/policy/")
+            ? savedPolicy
+            : {
+                accounts: [
+                  saved,
+                  { ...saved, id: "s2", needs_reconnect: true },
+                ],
+                oauth_client_configs: [],
+                source: "persisted",
+              },
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByTestId("pool-health-badge-s1")).toHaveTextContent(
+      "Status unknown",
+    );
+    expect(screen.getByTestId("pool-health-badge-s2")).toHaveTextContent(
+      "Re-auth needed",
+    );
+    expect(screen.getByTestId("pool-saved-copy-notice")).toBeInTheDocument();
+    expect(screen.queryByText(/cache hit/)).toBeNull();
+    expect(screen.getAllByText("Usage unknown")).toHaveLength(2);
+    expect(screen.getAllByText("5,000 tokens/day")).toHaveLength(2);
+    // The saved balancing shows, not the default, and nothing can be changed
+    // until the gateway answers.
+    const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
+    await waitFor(() =>
+      expect(screen.getByTestId("pool-strategy-select")).toHaveValue(
+        "round_robin",
+      ),
+    );
+    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
+    expect(fallbackToggle).not.toBeChecked();
+    expect(fallbackToggle).toBeDisabled();
+    await userEvent.hover(screen.getByText(/Fall back to Providers/i));
+    expect(
+      await screen.findByText(/The gateway did not answer/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no saved-copy notice for the gateway's own answer", async () => {
+    setupPanel();
+    expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
+    expect(screen.queryByTestId("pool-saved-copy-notice")).toBeNull();
+  });
+
   it("permits personal connect & self-management when canEdit is false while locking workspace-pool controls", async () => {
     mockApis();
     render(
@@ -520,6 +743,7 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
 
     expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
     expect(screen.getByTestId("byok-fallback-toggle")).toBeDisabled();
+    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
     expect(screen.getByTestId("pool-pause-toggle-a1")).toBeDisabled();
     expect(screen.getByTestId("pool-limits-btn-a1")).toBeDisabled();
     expect(screen.getByTestId("pool-remove-btn-a1")).toBeDisabled();

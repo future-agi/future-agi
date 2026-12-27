@@ -92,6 +92,13 @@ func heldBy(reservations []*Reservation, lb *levelBudget, model string) float64 
 	return held
 }
 
+// heldFor is what all calls in flight hold at lb under model.
+func (lb *levelBudget) heldFor(model string) float64 {
+	lb.counter.mu.Lock()
+	defer lb.counter.mu.Unlock()
+	return lb.counter.heldModel[model]
+}
+
 type durableHoldSpec struct {
 	level  string
 	key    string
@@ -412,7 +419,9 @@ func (t *Tracker) ReserveBudgetUsersRouted(ctx context.Context, team string, use
 // per-model limit for model, without double-counting the level's overall hold
 // already taken when the request started. own are the reservations the request
 // has: what they hold of model does not count against it, and only what
-// estimatedCost adds to that is held.
+// estimatedCost adds to that is held. When less than estimatedCost is left of the
+// limit and no other call holds any of it, the attempt passes and holds what is left:
+// one call may take the spend past the limit, several at once may not.
 func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, model string, tags map[string]string, estimatedCost float64, own []*Reservation) (CheckResult, *Reservation) {
 	model = NodeModel(model)
 	if math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0 {
@@ -488,21 +497,27 @@ func (t *Tracker) ReserveModelHoldUsers(team string, users []string, keyName, mo
 		}
 		if lb.hard && model != "" && estimatedCost > ownHeld {
 			if modelLimit, ok := lb.perModel[model]; ok && modelLimit > 0 {
+				amount := estimatedCost
 				if modelSpend[model]+estimatedCost > modelLimit+1e-12 { // the sums round
 					left := modelLimit - modelSpend[model]
 					if left < 0 {
 						left = 0
 					}
-					result.Allowed = false
-					result.Remaining = 0
-					result.OnEstimate = true
-					result.Left = left
-					result.BlockedBy = tgt.level + ":" + tgt.key + ":" + model
-					result.BlockMsg = fmt.Sprintf("budget exceeded: %s '%s' per-model budget of $%s for model '%s' would be exceeded by this request", tgt.level, tgt.key, formatUSD(modelLimit), model)
-					result.setBlockedLevel(tgt.level, tgt.key, lb.period, now)
-					continue
+					if lb.heldFor(model)-ownHeld > 1e-12 {
+						result.Allowed = false
+						result.Remaining = 0
+						result.OnEstimate = true
+						result.Left = left
+						result.BlockedBy = tgt.level + ":" + tgt.key + ":" + model
+						result.BlockMsg = fmt.Sprintf("budget exceeded: %s '%s' per-model budget of $%s for model '%s' would be exceeded by this request", tgt.level, tgt.key, formatUSD(modelLimit), model)
+						result.setBlockedLevel(tgt.level, tgt.key, lb.period, now)
+						continue
+					}
+					amount = left // no other call holds any of the limit
 				}
-				holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: model, amount: estimatedCost - ownHeld})
+				if amount > ownHeld {
+					holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key, model: model, amount: amount - ownHeld})
+				}
 			}
 		}
 	}

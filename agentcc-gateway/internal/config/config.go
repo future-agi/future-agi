@@ -478,7 +478,7 @@ type TelemetryConfig struct {
 
 // RuntimeTokensConfig is to let the gateway accept signed short-lived tokens
 // from the Future AGI managed runtime in place of a virtual key. Nothing
-// accepts them yet, so enabling it is refused (see unapplied.go).
+// accepts them yet, so enabling it does nothing (see unapplied.go).
 type RuntimeTokensConfig struct {
 	Enabled    bool              `yaml:"enabled" json:"enabled"`
 	Issuer     string            `yaml:"issuer" json:"issuer"`
@@ -1750,7 +1750,10 @@ type BudgetsConfig struct {
 	// before it is sent (a transcription, a page count). A call to a trusted
 	// vendor (OpenRouter, Perplexity, xAI) for a model with no price holds it
 	// too, as the answer states the cost. A model with no price at any other
-	// provider holds nothing, also when the answer states a cost.
+	// provider holds nothing, also when the answer states a cost. On a route
+	// other than chat it is the most such a call holds: once the budget has
+	// recorded a cost, the dearest call since the gateway's start counts instead
+	// when that is less.
 	DefaultHoldUSD float64 `yaml:"default_hold_usd" json:"default_hold_usd"`
 }
 
@@ -3897,8 +3900,8 @@ func (c *Config) validateShippedShellRefusals() error {
 		return fmt.Errorf("routing.scheduled.enabled must be false: scheduled jobs are not org-scoped, not billed and not attributed in this build")
 	}
 	for i, rule := range c.Guardrails.Rules {
-		if math.IsNaN(rule.Threshold) || math.IsInf(rule.Threshold, 0) || rule.Threshold < 0 || rule.Threshold > 1 {
-			return fmt.Errorf("guardrails.rules[%d] %q: threshold must be finite and in [0, 1]", i, rule.Name)
+		if err := checkGuardrailThreshold(fmt.Sprintf("guardrails.rules[%d]", i), rule.Name, rule.Threshold); err != nil {
+			return err
 		}
 		if err := validateFutureAGIAuth(rule.Config); err != nil {
 			return fmt.Errorf("guardrails.rules[%d] %q: %w", i, rule.Name, err)
@@ -3915,11 +3918,25 @@ func (c *Config) validateShippedShellRefusals() error {
 			if ov.Threshold == nil {
 				continue
 			}
-			t := *ov.Threshold
-			if math.IsNaN(t) || math.IsInf(t, 0) || t < 0 || t > 1 {
-				return fmt.Errorf("auth.keys[%d].guardrails.overrides[%d] %q: threshold must be finite and in [0, 1]", i, j, ov.Name)
+			if err := checkGuardrailThreshold(fmt.Sprintf("auth.keys[%d].guardrails.overrides[%d]", i, j), ov.Name, *ov.Threshold); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkGuardrailThreshold refuses a threshold that is not a finite number. One
+// outside 0 to 1 is kept and only named in the log: a check's score is from 0
+// to 1 and triggers above the threshold, so a threshold of 1 or more never
+// triggers on a score and a negative one always does.
+func checkGuardrailThreshold(at, name string, threshold float64) error {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		return fmt.Errorf("%s %q: threshold must be a finite number", at, name)
+	}
+	if threshold < 0 || threshold > 1 {
+		slog.Warn("guardrail threshold is outside 0 to 1: above 1 the check never triggers on its score, below 0 it always does",
+			"setting", at, "guardrail", name, "threshold", threshold)
 	}
 	return nil
 }

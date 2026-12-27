@@ -13,6 +13,8 @@ import {
   useDevelopDatasetList,
   useGetDatasetColumns,
 } from "src/api/develop/develop-detail";
+import { replayBlockProps } from "src/utils/replay-block";
+import { isPairwiseQueue } from "../constants";
 import { getDatasetOptionId } from "../utils/automation-rule-utils";
 
 export const defaultDestination = {
@@ -113,6 +115,7 @@ function WebhookFields({ value, onChange }) {
   return (
     <Stack spacing={1.5}>
       <TextField
+        {...replayBlockProps()}
         size="small"
         label="Webhook URL"
         required
@@ -277,7 +280,19 @@ DatasetMapping.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-export default function RuleDestinationFields({ value, onChange, sourceType }) {
+// What a new rule of this queue does before anything is chosen. A rule finds
+// single items, and nothing says which two of them would make a pair.
+export const defaultDestinationFor = (queue) =>
+  isPairwiseQueue(queue)
+    ? { ...defaultDestination, destination: "dataset" }
+    : defaultDestination;
+
+export default function RuleDestinationFields({
+  value,
+  onChange,
+  sourceType,
+  queueTakesItems = true,
+}) {
   const supportsDataset = SPAN_SOURCES.includes(sourceType);
   return (
     <Stack spacing={1.5}>
@@ -300,6 +315,11 @@ export default function RuleDestinationFields({ value, onChange, sourceType }) {
         select
         size="small"
         label="Destination"
+        helperText={
+          queueTakesItems
+            ? undefined
+            : "A pairwise queue takes pairs, so a rule cannot add its matches to it."
+        }
         value={value.destination}
         onChange={(event) =>
           onChange({
@@ -316,7 +336,9 @@ export default function RuleDestinationFields({ value, onChange, sourceType }) {
           })
         }
       >
-        <MenuItem value="queue">Annotation queue</MenuItem>
+        <MenuItem value="queue" disabled={!queueTakesItems}>
+          Annotation queue
+        </MenuItem>
         <MenuItem value="dataset" disabled={!supportsDataset}>
           Dataset
         </MenuItem>
@@ -343,4 +365,5 @@ RuleDestinationFields.propTypes = {
   value: PropTypes.object.isRequired,
   onChange: PropTypes.func.isRequired,
   sourceType: PropTypes.string.isRequired,
+  queueTakesItems: PropTypes.bool,
 };

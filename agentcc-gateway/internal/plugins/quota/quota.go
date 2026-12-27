@@ -182,8 +182,6 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	period := time.Now().UTC().Format("2006-01")
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
-	// The non-expiring Developer lifetime counter EE writes (OME-1595).
-	lifetimeKey := fmt.Sprintf("usage:%s:gateway_requests:lifetime", orgID)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
 
@@ -193,7 +191,6 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	pipe := p.rdb.Pipeline()
 	quotaCmd := pipe.Get(ctx, quotaKey)
 	usageCmd := pipe.Get(ctx, usageKey)
-	lifetimeCmd := pipe.Get(ctx, lifetimeKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
 	// The last one: what goes wrong with it does not hide a pause.
@@ -219,12 +216,8 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 	// a guess here refused paying organizations on their first calls after that.
 	placed := p.places.taken(placeCmd, rc, orgID)
 	if limit, published := readNumber(quotaCmd); published && limit >= 0 {
-		// Prefer the lifetime counter over the monthly key when EE has written it,
-		// so a Developer org's allowance does not reset at the month boundary.
-		current, counted := readNumber(lifetimeCmd)
-		if !counted {
-			current, _ = readNumber(usageCmd)
-		}
+		// The limit is a monthly allowance, so only this month's requests count.
+		current, _ := readNumber(usageCmd)
 
 		if current >= limit {
 			p.places.giveBack(rc)
@@ -232,7 +225,7 @@ func (p *Plugin) ProcessRequest(callCtx context.Context, rc *models.RequestConte
 				Status:  http.StatusTooManyRequests,
 				Type:    models.ErrTypeRateLimit,
 				Code:    "quota_exceeded",
-				Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan or add credits to continue.", current, limit),
+				Message: fmt.Sprintf("Free tier gateway request limit reached (%d / %d). Upgrade to a paid plan to continue.", current, limit),
 			}).MarkLimitRefusal())
 		}
 	}

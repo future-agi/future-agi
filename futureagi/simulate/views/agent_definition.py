@@ -18,7 +18,6 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
-from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
@@ -112,6 +111,10 @@ from simulate.services.provider_profile import (
     connect_document,
     profile_digest,
     reads_at_connect,
+)
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -469,7 +472,6 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
-            enforce_page_size(request.query_params.get("limit"))
             user_organization = request_organization(request)
 
             if not user_organization:
@@ -601,7 +603,7 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(APIView):
+class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
     """
     API View to create a new agent definition.
     """
@@ -906,7 +908,7 @@ class CreateAgentDefinitionView(APIView):
         return agent, version
 
 
-class AgentDefinitionDetailView(APIView):
+class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve a specific agent definition with version history.
     """
@@ -1057,7 +1059,9 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentDefinitionOperationsViewSet(
+    CallersCreditUnitMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -1312,7 +1316,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(APIView):
+class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
     """
     API View to edit an existing agent definition.
     """
@@ -1331,6 +1335,7 @@ class EditAgentDefinitionView(APIView):
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @primary_required
     def put(self, request, agent_id, *args, **kwargs):

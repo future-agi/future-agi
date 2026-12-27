@@ -484,6 +484,258 @@ class TestCustomEvalConfigRequiredMappingKeys:
         config.refresh_from_db()
         assert config.mapping == {"input": "input.value", "output": "output.value"}
 
+    def test_an_edit_keeps_an_input_that_was_already_unmapped(
+        self, auth_client, project, required_template
+    ):
+        config = CustomEvalConfig.objects.create(
+            name="Saved With A Gap",
+            project=project,
+            eval_template=required_template,
+            config={},
+            mapping={"input": "input.value"},
+            filters={},
+        )
+        url = f"{self.URL}{config.id}/"
+        # The edit form always sends the template and the mapping back.
+        form = {
+            "eval_template": str(required_template.id),
+            "mapping": {"input": "input.value"},
+        }
+
+        edited = auth_client.patch(url, {**form, "name": "Renamed"}, format="json")
+        assert edited.status_code == status.HTTP_200_OK, edited.content
+        config.refresh_from_db()
+        assert config.name == "Renamed"
+
+        emptied = auth_client.patch(url, {**form, "mapping": {}}, format="json")
+        assert emptied.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(emptied.json())
+
+    @staticmethod
+    def _seed_as(template, eval_type_id, eval_type):
+        """A built-in evaluator as it is seeded: inputs required, no
+        custom_eval mark (seed_system_evals)."""
+        template.eval_type = eval_type
+        template.config = {**template.config, "eval_type_id": eval_type_id}
+        template.save(update_fields=["eval_type", "config"])
+        return template
+
+    @pytest.fixture
+    def agent_template(self, required_template):
+        return self._seed_as(required_template, "AgentEvaluator", "agent")
+
+    def _create_with_context(
+        self,
+        auth_client,
+        project,
+        template,
+        name,
+        injection,
+        model="turing_large",
+    ):
+        """The task page's create request (TaskConfigPanel.handleEvalAdded)."""
+        return auth_client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "eval_template": str(template.id),
+                "name": name,
+                "model": model,
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {"model": model, "data_injection": injection},
+                },
+                "error_localizer": False,
+            },
+            format="json",
+        )
+
+    @pytest.mark.parametrize(
+        "context", ["span_context", "trace_context", "session_context"]
+    )
+    def test_an_agent_that_reads_the_task_row_needs_no_mapping(
+        self, auth_client, project, agent_template, context
+    ):
+        created = self._create_with_context(
+            auth_client, project, agent_template, f"Agent {context}", {context: True}
+        )
+        assert created.status_code == status.HTTP_200_OK, created.content
+        saved = CustomEvalConfig.objects.get(name=f"Agent {context}")
+        assert saved.mapping == {}
+        assert saved.config["run_config"]["data_injection"] == {context: True}
+
+        # The edit form sends the empty mapping back with the changed model.
+        edited = auth_client.patch(
+            f"{self.URL}{saved.id}/",
+            {
+                "eval_template": str(agent_template.id),
+                "model": "turing_small",
+                "mapping": {},
+                "config": {
+                    "mapping": {},
+                    "run_config": {
+                        "model": "turing_small",
+                        "data_injection": {context: True},
+                    },
+                },
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.content
+        saved.refresh_from_db()
+        assert saved.model == "turing_small"
+
+    @pytest.mark.parametrize(
+        "injection", [{"call_context": True}, {"variables_only": True}]
+    )
+    def test_an_agent_without_the_task_row_still_needs_its_mapping(
+        self, auth_client, project, agent_template, injection
+    ):
+        # The evaluator's own default does not count once the config sets one:
+        # the judge runs with the config's.
+        agent_template.config = {
+            **agent_template.config,
+            "data_injection": {"span_context": True},
+        }
+        agent_template.save(update_fields=["config"])
+
+        rejected = self._create_with_context(
+            auth_client, project, agent_template, "Agent Unmapped", injection
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        body = json.dumps(rejected.json())
+        assert "'input'" in body and "'output'" in body
+        assert not CustomEvalConfig.objects.filter(name="Agent Unmapped").exists()
+
+    def test_an_agent_on_a_decision_model_still_needs_its_mapping(
+        self, auth_client, project, agent_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            agent_template,
+            "Agent On A Decision Model",
+            {"trace_context": True},
+            model="decision/openrouter/morph/reflex",
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'input'" in json.dumps(rejected.json())
+
+    def test_a_context_does_not_exempt_an_evaluator_that_reads_only_its_mapping(
+        self, auth_client, project, required_template
+    ):
+        rejected = self._create_with_context(
+            auth_client,
+            project,
+            required_template,
+            "Not An Agent",
+            {"trace_context": True},
+        )
+        assert rejected.status_code == status.HTTP_400_BAD_REQUEST
+        assert not CustomEvalConfig.objects.filter(name="Not An Agent").exists()
+
+    @pytest.mark.parametrize(
+        "eval_type_id,eval_type",
+        [("CustomCodeEval", "code"), ("DeterministicEvaluator", "llm")],
+    )
+    def test_an_evaluator_that_runs_with_a_part_of_its_inputs(
+        self, auth_client, project, required_template, eval_type_id, eval_type
+    ):
+        template = self._seed_as(required_template, eval_type_id, eval_type)
+
+        part = self._create(
+            auth_client, project, template, "One Input", {"input": "input.value"}
+        )
+        assert part.status_code == status.HTTP_200_OK, part.content
+
+        for name, mapping in (
+            ("No Input", {}),
+            # The evaluator does not name this key.
+            ("Other Key", {"reference": "input.value"}),
+        ):
+            none = self._create(auth_client, project, template, name, mapping)
+            assert none.status_code == status.HTTP_400_BAD_REQUEST
+            assert not CustomEvalConfig.objects.filter(name=name).exists()
+
+    @pytest.fixture
+    def composite_template(self, organization, workspace, required_template):
+        """Two children: one reads input and output, the other the reference."""
+        from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+
+        parent, other = (
+            EvalTemplate.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                template_type=template_type,
+                config=config,
+            )
+            for name, template_type, config in (
+                ("composite-template", "composite", {}),
+                (
+                    "reference-template",
+                    "single",
+                    {
+                        "eval_type_id": "AgentEvaluator",
+                        "required_keys": ["reference"],
+                    },
+                ),
+            )
+        )
+        for order, child in enumerate((required_template, other)):
+            CompositeEvalChild.objects.create(parent=parent, child=child, order=order)
+        return parent
+
+    def test_a_composite_runs_when_one_child_can(
+        self, auth_client, project, composite_template
+    ):
+        one_child = self._create(
+            auth_client,
+            project,
+            composite_template,
+            "One Child Mapped",
+            {"reference": "output.value"},
+        )
+        assert one_child.status_code == status.HTTP_200_OK, one_child.content
+
+        reads_the_trace = self._create_with_context(
+            auth_client,
+            project,
+            composite_template,
+            "One Child Reads The Trace",
+            {"trace_context": True},
+        )
+        assert reads_the_trace.status_code == status.HTTP_200_OK
+
+        nothing = self._create(
+            auth_client, project, composite_template, "Nothing Mapped", {}
+        )
+        assert nothing.status_code == status.HTTP_400_BAD_REQUEST
+        assert "'reference'" in json.dumps(nothing.json())
+
+    def test_a_composite_with_a_child_without_inputs_needs_no_mapping(
+        self, auth_client, project, organization, workspace, composite_template
+    ):
+        from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+
+        child = EvalTemplate.objects.create(
+            name="no-input-template",
+            organization=organization,
+            workspace=workspace,
+            config={"eval_type_id": "CustomCodeEval", "required_keys": []},
+        )
+        CompositeEvalChild.objects.create(
+            parent=composite_template, child=child, order=2
+        )
+
+        created = self._create(
+            auth_client, project, composite_template, "One Child Without Inputs", {}
+        )
+
+        assert created.status_code == status.HTTP_200_OK, created.content
+        saved = CustomEvalConfig.objects.get(name="One Child Without Inputs")
+        assert saved.mapping == {}
 
 @pytest.mark.integration
 @pytest.mark.api

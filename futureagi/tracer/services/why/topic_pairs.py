@@ -282,7 +282,7 @@ def _quotes(project, unit: str, unit_ids: set[str]) -> dict[str, list]:
 def _messages(text, unit: str, broke_turn, quotes=None) -> list[dict] | None:
     """A unit's messages, each speaker's words masked; None when its text
     cannot be shown."""
-    if text is None or getattr(text, "content_unavailable", False):
+    if text is None:
         return None
     content = getattr(text, "content", "") or ""
     if not content.strip():

@@ -473,12 +473,9 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
             else None
         )
         # The conversation's text is no longer stored (or was never kept):
-        # the drawer reads what its reading recorded instead of nothing. A
-        # text that is stored but whose full content can't be read is said
-        # so (``content_unavailable``): it can't be shown, it isn't gone.
+        # the drawer reads what its reading recorded instead of nothing.
         text = text or {}
         missing = not text.get("content")
-        unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
             turns = transcript.parse_turns(
@@ -505,7 +502,6 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
                     project.id, unit, unit_id, started_at, text.get("trace_ids")
                 ),
                 "text_missing": missing,
-                "content_unavailable": unavailable,
                 "reading": reading,
             }
         )

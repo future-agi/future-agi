@@ -142,8 +142,7 @@ export default function GatewayLogStorage({
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Control whether gateway requests are stored for Logs, Sessions, and
-        Analytics. When it is off, webhooks and email alerts for requests,
-        errors, guardrails and budgets stop as well.
+        Analytics. When it is off, webhooks and email alerts are still sent.
       </Typography>
       {onFindGateway || unread ? (
         <Alert

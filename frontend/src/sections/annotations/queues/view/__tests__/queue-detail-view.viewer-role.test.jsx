@@ -131,25 +131,28 @@ describe("QueueDetailView workspace write gating for Viewer with queue Manager r
     mocks.lastTableOnRemove = undefined;
   });
 
-  it("hides workspace-write controls for a workspace Viewer while keeping Assign and Download", async () => {
+  it("disables workspace-write actions and hides Settings and Rules for a workspace Viewer while keeping Assign and Download", async () => {
     const user = userEvent.setup();
     render(<QueueDetailView />);
 
-    expect(screen.queryByRole("button", { name: /activate/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /add items/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /activate/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /add items/i })).toBeDisabled();
     expect(screen.queryByRole("tab", { name: /^settings$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: /^rules$/i })).not.toBeInTheDocument();
     expect(mocks.lastTableOnRemove).toBeUndefined();
 
-    // Selecting an item still exposes Assign Selected, but not Remove Selected.
+    // Selecting an item still exposes Assign Selected, while Remove Selected is disabled.
     await user.click(screen.getByRole("button", { name: "Select Item 1" }));
     expect(screen.getByRole("button", { name: /assign selected/i })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /remove selected/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /remove selected/i })).toBeDisabled();
 
-    // Export menu still exposes Download, but hides Export to Dataset.
+    // Export menu still exposes Download, while Export to Dataset is disabled.
     await user.click(screen.getByRole("button", { name: /^export$/i }));
     expect(screen.getByRole("menuitem", { name: /download/i })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /export to dataset/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /export to dataset/i })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("keeps all manager controls visible for a workspace Member with queue Manager role", async () => {

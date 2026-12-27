@@ -17,14 +17,22 @@ import (
 // begun with it, and does not end with it.
 func keepsAlive(ev streaming.Event) bool {
 	for line := range bytes.Lines(ev.Raw) {
-		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
-		switch string(field) {
-		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
-		default:
-			return common.KeepsAlive(ev.Name, line) // bytes that are no events
+		if !eventLine(line) {
+			return common.KeepsAlive(ev.Name, line)
 		}
 	}
 	return common.KeepsAlive(ev.Name, ev.Data())
+}
+
+// eventLine reports whether line is one of an event stream. Bytes that are no events
+// have others.
+func eventLine(line []byte) bool {
+	field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+	switch string(field) {
+	case "data", "", "event", "id", "retry": // "" is an empty line or a comment
+		return true
+	}
+	return false
 }
 
 // errServerShutdown is the cancellation cause applied to active request

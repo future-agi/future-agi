@@ -2,7 +2,9 @@ import {
   Alert,
   Box,
   Button,
+  IconButton,
   TextField,
+  Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
@@ -15,14 +17,11 @@ import axios, { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
 import { ShowComponent } from "../show";
+import SvgColor from "../svg-color";
 import APIKeyReadOnlyView from "./APIKeyReadOnlyView";
 import { Icon } from "@iconify/react";
 import CustomModalAvatar from "./CustomModalAvatar";
 import CustomModelPriceHistory from "./CustomModelPriceHistory";
-import CustomModelPatternFields, {
-  validMatchPattern,
-  validMatchPriority,
-} from "./CustomModelPatternFields";
 
 // This form receives prices and identity only, never a provider configuration.
 const EditPricesForm = ({
@@ -30,8 +29,6 @@ const EditPricesForm = ({
   modelName,
   inputPrice,
   outputPrice,
-  initialPattern,
-  initialPriority,
   onClose,
 }) => {
   const formId = useId();
@@ -57,11 +54,7 @@ const EditPricesForm = ({
       current[name] === value ? current : { ...current, [name]: value },
     );
   };
-  const [matchPattern, setMatchPattern] = useState(initialPattern ?? "");
-  const [matchPriority, setMatchPriority] = useState(initialPriority ?? 0);
   const isValid =
-    validMatchPattern(matchPattern) &&
-    validMatchPriority(matchPriority) &&
     !Object.values(priceInputErrors).some(Boolean) &&
     Object.values(prices).every(
       (value) =>
@@ -79,13 +72,14 @@ const EditPricesForm = ({
             .filter(([, value]) => value.trim() !== "")
             .map(([field, value]) => [field, Number(value)]),
         ),
-        match_pattern: matchPattern,
-        match_priority: Number(matchPriority),
       }),
     onSuccess: () => {
-      ["model-list", "custom-models", "customModals"].forEach((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }),
-      );
+      [
+        "model-list",
+        "custom-models",
+        "customModals",
+        "custom-model-prices",
+      ].forEach((key) => queryClient.invalidateQueries({ queryKey: [key] }));
       enqueueSnackbar("Model prices updated successfully", {
         variant: "success",
       });
@@ -122,13 +116,6 @@ const EditPricesForm = ({
               : "Could not update prices. Please try again."}
           </Alert>
         )}
-        <CustomModelPatternFields
-          pattern={matchPattern}
-          priority={matchPriority}
-          onPatternChange={setMatchPattern}
-          onPriorityChange={setMatchPriority}
-          disabled={isPending}
-        />
         {[
           ["input_token_cost", "Input token cost per million tokens"],
           ["output_token_cost", "Output token cost per million tokens"],
@@ -158,8 +145,6 @@ const EditPricesForm = ({
 EditPricesForm.propTypes = {
   id: PropTypes.string.isRequired,
   modelName: PropTypes.string,
-  initialPattern: PropTypes.string,
-  initialPriority: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   inputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   outputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
   onClose: PropTypes.func.isRequired,
@@ -169,6 +154,9 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
   const queryClient = useQueryClient();
   const { role } = useAuthContext();
   const canEditPrices = !!RolePermission.API_KEYS[PERMISSIONS.CREATE][role];
+  // An organization-level model (one saved without a workspace) is read-only
+  // in a workspace: the server refuses every change and leaves out its key.
+  const readOnly = !!data?.read_only;
   const [openPrices, setOpenPrices] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const theme = useTheme();
@@ -298,44 +286,61 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
               marginLeft: "0px",
             }}
           />
-        ) : (
-          <Button
-            variant="contained"
-            size="small"
-            color="primary"
-            sx={{
-              minWidth: "90px",
-            }}
-            onClick={() => setOpenModal(true)}
-          >
-            {"Add"}
-          </Button>
+        ) : readOnly ? null : (
+          <Box sx={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
+            <Button
+              variant="contained"
+              size="small"
+              color="primary"
+              sx={{
+                minWidth: "90px",
+              }}
+              onClick={() => setOpenModal(true)}
+            >
+              {"Add"}
+            </Button>
+            {/* The bin of a stored configuration sits in its box below. */}
+            <Tooltip title="Delete">
+              <IconButton size="small" onClick={onDeleteClick}>
+                <SvgColor
+                  src="/assets/icons/ic_delete.svg"
+                  sx={{ color: "text.disabled", width: 20, height: 20 }}
+                />
+              </IconButton>
+            </Tooltip>
+          </Box>
         )}
       </Box>
-      <Button
-        variant="outlined"
-        size="small"
-        sx={{ alignSelf: "flex-start" }}
-        disabled={!canEditPrices}
-        onClick={() => setOpenPrices(true)}
-      >
-        Edit prices
-      </Button>
+      {readOnly ? (
+        <Typography typography="s2" color="text.secondary">
+          Shared by the whole organization. It can&apos;t be changed in a
+          workspace.
+        </Typography>
+      ) : (
+        <Button
+          variant="outlined"
+          size="small"
+          sx={{ alignSelf: "flex-start" }}
+          disabled={!canEditPrices}
+          onClick={() => setOpenPrices(true)}
+        >
+          Edit prices
+        </Button>
+      )}
       {openPrices && canEditPrices && (
         <EditPricesForm
           id={data.id}
           modelName={modelName}
           inputPrice={inputTokenCost}
           outputPrice={outputTokenCost}
-          initialPattern={data?.matchPattern ?? data?.match_pattern}
-          initialPriority={data?.matchPriority ?? data?.match_priority}
           onClose={() => setOpenPrices(false)}
         />
       )}
-      <ShowComponent condition={hasConfigJson}>
+      {/* Without a stored configuration only the editor "Add" opens. */}
+      <ShowComponent condition={hasConfigJson || openModal}>
         <APIKeyReadOnlyView
           isJsonKey={true}
-          showJsonField={true}
+          showJsonField={hasConfigJson}
           openModal={openModal}
           setOpenModal={setOpenModal}
           keyValue={configJson}

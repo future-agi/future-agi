@@ -78,6 +78,13 @@ func (b *BudgetLevelConfig) HoldsRequestTags() bool {
 	return b != nil && (b.RequestTags || b.LevelAction() == BudgetActionWarn)
 }
 
+// HoldsPerModelAlone reports whether the level's per_model limits hold calls when
+// it has no limit of its own: where the budget says so, and on a tag budget that
+// was saved since its request_tags are known.
+func (b *BudgetLevelConfig) HoldsPerModelAlone() bool {
+	return b != nil && (b.PerModelAlone || b.RequestTags)
+}
+
 // LevelThrottleRPM is the level's throttle rate, at least 1.
 func (b *BudgetLevelConfig) LevelThrottleRPM() int {
 	if b == nil {

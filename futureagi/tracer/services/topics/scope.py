@@ -181,6 +181,10 @@ class AllUnits(UnitIds):
         return (AllUnits, (sorted(self), self.window))
 
 
+class TooManyUnits(ScopeUnavailable):
+    """Filters that keep more than MAX_MATCHED units."""
+
+
 # ─── Units a set of filters keeps ────────────────────────────────────────────
 def _is_date_item(item: dict) -> bool:
     """A date range among the filters: the Topics window decides time."""
@@ -566,7 +570,7 @@ def _read_unit_ids(
         raise
 
     if not limit and len(picked) > MAX_MATCHED:
-        raise ScopeUnavailable(TOO_MANY)
+        raise TooManyUnits(TOO_MANY)
     ids = UnitIds(_canonical(unit, row_id) for row_id, _ in picked if row_id)
     if (
         not limit

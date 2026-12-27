@@ -1,10 +1,10 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 
+import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
 import Iconify from "src/components/iconify";
 import ViewerLock from "../../../components/ViewerLock";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../workspace.constants";
-import { formatCreditsWithUnit } from "./debugCostTooltip";
 import { useRegradeEvals } from "./useRegradeEvals";
 
 export interface ChangedEvalRef {
@@ -49,7 +49,7 @@ function buttonLabel(
 ): string {
   if (isPending) return "Re-grading…";
   if (estimatedCredits != null && estimatedCredits > 0) {
-    return `Re-grade · ≈ ${formatCreditsWithUnit(estimatedCredits)}`;
+    return `Re-grade · ≈ ${formatRunCreditsWithUnit(estimatedCredits)}`;
   }
   return "Re-grade";
 }

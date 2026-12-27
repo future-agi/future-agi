@@ -28,7 +28,7 @@ from tracer.utils.langfuse_upsert import (
     upsert_langfuse_trace,
 )
 from tracer.utils.otel import get_or_create_project
-from tracer.utils.parsers import IngestSafeJSONParser
+from tracer.utils.parsers import LangfuseSafeJSONParser
 from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
@@ -137,7 +137,7 @@ class LangfuseIngestionView(APIView):
 
     # Use plain JSONParser — the Langfuse SDK sends camelCase keys (traceId,
     # startTime, etc.) and we must NOT convert them to snake_case.
-    parser_classes = [IngestSafeJSONParser]
+    parser_classes = [LangfuseSafeJSONParser]
     authentication_classes = [LangfuseBasicAuthentication, APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
 

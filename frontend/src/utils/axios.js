@@ -17,6 +17,7 @@ import {
   setSession,
 } from "src/auth/context/jwt/utils";
 import {
+  TOKEN_TRANSPORT_CODE,
   TOKEN_TRANSPORT_COOKIE,
   TOKEN_TRANSPORT_HEADER,
 } from "src/auth/context/jwt/refresh-credential";
@@ -232,6 +233,15 @@ export const usesCookieTokenTransport = (config) => {
   );
 };
 
+// This app counts simulation credits in $1.00. The API counts in $0.01 credits,
+// both ways, for a caller that does not say so
+// (futureagi/simulate/services/run_limit_unit.py), so every simulation call says
+// it, reads included.
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+const readsSimulationCredits = (config) =>
+  requestPathname(config).includes("/simulate/");
+
 // Reports a request's final failure to analytics (src/utils/apiErrorEvent.js).
 // Called once per request, where the interceptor gives up on it; a retry
 // reports its own outcome. Analytics never replaces the caller's error.
@@ -243,23 +253,21 @@ const reportApiError = (error) => {
   }
 };
 
-// Every run credit limit this app sends is in $1.00 credits. The API refuses a
-// browser's limit that does not say so: a page loaded before credits changed
-// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
-export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
-const DOLLAR_CREDIT_UNIT = "usd_1";
-// The address first: no other request's body is looked at here.
-const carriesRunLimit = (config) =>
-  String(config.url || "").includes("/simulate/") &&
-  (config.data?.max_credits != null || config.data?.max_run_credits != null);
+// The calls that start a Google, GitHub, Microsoft or SAML sign-in.
+const PROVIDER_SIGN_IN_PATHS = ["/saml2_auth/login/", "/saml2_auth/idp-login/"];
 
+export const startsProviderSignIn = (config) => {
+  if (String(config?.method ?? "get").toLowerCase() !== "get") return false;
+  const path = requestPathname(config);
+  return PROVIDER_SIGN_IN_PATHS.some((suffix) => path.endsWith(suffix));
+};
 axiosInstance.interceptors.request.use((config) => {
   // Start time for the error event's duration. A retried request keeps the
   // first attempt's start, so the duration includes a token refresh.
   if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
     config[API_ERROR_STARTED_AT] = performance.now();
   }
-  if (carriesRunLimit(config)) {
+  if (readsSimulationCredits(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
       CREDIT_UNIT_HEADER,
       DOLLAR_CREDIT_UNIT,
@@ -271,6 +279,14 @@ axiosInstance.interceptors.request.use((config) => {
       TOKEN_TRANSPORT_COOKIE,
     );
     config.withCredentials = true;
+  }
+  if (startsProviderSignIn(config)) {
+    // A header, not a query parameter: the API refuses unknown parameters, and
+    // releases before one-time codes already accept this header cross-origin.
+    config.headers = AxiosHeaders.from(config.headers).set(
+      TOKEN_TRANSPORT_HEADER,
+      TOKEN_TRANSPORT_CODE,
+    );
   }
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
@@ -1873,6 +1889,14 @@ export const endpoints = {
         apiPath("/model-hub/datasets/{dataset_id}/runs/", {
           dataset_id: datasetId,
         }),
+      // GET each evaluator's score over the finished runs, oldest first
+      trend: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/experiment-trend/", {
+          dataset_id: datasetId,
+        }),
+      // GET one run by its id (Try on one row polls its status)
+      run: (runId) =>
+        apiPath("/model-hub/experiment-runs/{run_id}/", { run_id: runId }),
       // PUT · DELETE R2 pinned dataset baseline
       baseline: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/baseline/", {
@@ -1900,6 +1924,11 @@ export const endpoints = {
         }),
     },
     w5: {
+      // POST test (dry_run), create or edit an expression column
+      addExpressionColumn: (datasetId) =>
+        apiPath("/model-hub/develops/{dataset_id}/add_expression_column/", {
+          dataset_id: datasetId,
+        }),
       // GET · PUT a dataset's custom result columns
       resultColumns: (datasetId) =>
         apiPath("/model-hub/datasets/{dataset_id}/result-columns/", {
@@ -2256,6 +2285,21 @@ export const endpoints = {
         project_id: projectId,
       }),
     runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Automation rules of a project (project-automation-rules.jsx).
+    automationRules: (projectId) =>
+      apiPath("/model-hub/projects/{project_id}/automation-rules/", {
+        project_id: projectId,
+      }),
+    automationRule: (projectId, id) =>
+      apiPath("/model-hub/projects/{project_id}/automation-rules/{id}/", {
+        project_id: projectId,
+        id,
+      }),
+    automationRuleRun: (projectId, id) =>
+      apiPath(
+        "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/",
+        { project_id: projectId, id },
+      ),
     // Per-project OTLP trace forwarding (Owner or Admin).
     otlpForwarding: (projectId) =>
       apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
@@ -3368,6 +3412,12 @@ export const endpoints = {
     endApiKeyGracePeriod: (id) =>
       apiPath("/agentcc/api-keys/{id}/end-grace-period/", { id: id }),
     syncApiKeys: apiPath("/agentcc/api-keys/sync/"),
+    // GET and PUT: what each agent key of the workspace may spend per period.
+    workspaceAgentKeyPolicy: (workspaceId) =>
+      apiPath(
+        "/agentcc/mcp/service/workspaces/{workspace_id}/agent-key-policy/",
+        { workspace_id: workspaceId },
+      ),
     guardrailPolicies: apiPath("/agentcc/guardrail-policies/"),
     guardrailPolicyDetail: (id) =>
       apiPath("/agentcc/guardrail-policies/{id}/", { id: id }),

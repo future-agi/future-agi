@@ -22,7 +22,8 @@ REASONING = (
     "The verdict is Fail because the speech has an unnatural, robotic "
     "rhythm and pacing throughout the call."
 )
-_PATCH = "ee.agenthub.trace_scanner.eval_cluster_title.generate_eval_cluster_meta"
+# The boundary keeps its own reference from the moment it is imported.
+_PATCH = "tracer.ee_boundary._generate_eval_cluster_meta"
 
 
 def test_uses_full_meta_when_available():

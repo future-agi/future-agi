@@ -69,9 +69,11 @@ const CompareDatasetsTop = ({
     setLocalSelectedDatasets(updatedDatasets);
     setSelectedDatasetData(updatedDatasets);
 
-    // Get the corresponding values for the updated datasets
-    const updatedValues = datasetOptions
-      .filter((option) => updatedDatasets.includes(option.label))
+    // The ids in the order of the names: the comparison pairs the two by
+    // position.
+    const updatedValues = updatedDatasets
+      .map((name) => datasetOptions.find((option) => option.label === name))
+      .filter(Boolean)
       .map((option) => option.value);
 
     // Update parent's selected dataset values
@@ -347,10 +349,7 @@ const CompareDatasetsTop = ({
                 border: "1px solid",
                 borderColor: "action.hover",
               }}
-              onClick={() => {
-                setCompareDatasetDrawerVisible(true);
-                setBaseColumn(null);
-              }}
+              onClick={() => setCompareDatasetDrawerVisible(true)}
             >
               <Typography
                 variant="s1"

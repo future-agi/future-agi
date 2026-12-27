@@ -33,6 +33,7 @@ import { Button, IconButton, Typography } from "@mui/material";
 import { useShellNavData } from "./useShellNavData";
 import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 import SVGColor from "src/components/svg-color";
+import Iconify from "src/components/iconify";
 import { useNavigate } from "react-router";
 
 // ----------------------------------------------------------------------
@@ -126,13 +127,10 @@ export default function NavVertical({
               aria-label="Close navigation"
               onClick={onCloseNav}
               size="small"
-              sx={{ mr: 0.5 }}
+              // Above the settings panel, which covers the rest of this row.
+              sx={{ mr: 0.5, zIndex: 1 }}
             >
-              <SVGColor
-                src="/assets/icons/custom/lucide--x.svg"
-                width={18}
-                height={18}
-              />
+              <Iconify icon="solar:close-linear" width={18} />
             </IconButton>
           )}
         </Stack>

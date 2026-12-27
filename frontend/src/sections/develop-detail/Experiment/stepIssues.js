@@ -3,12 +3,11 @@
 // on the first step with issues. Pure: values in, messages out.
 import {
   CONCURRENCY_RANGE,
-  MAX_RUNS_PER_EXPERIMENT,
   PROMPT_CONFIG_TYPE,
   R2_RUN_TYPES,
   TRIALS_RANGE,
 } from "./constants";
-import { flattenRuns, isExistingCard, runCount, targetTypeOf } from "./runPlan";
+import { flattenRuns, isExistingCard, targetTypeOf } from "./runPlan";
 import { mappingStatus, unmappedMessage } from "./variableMapping";
 import { REFERENCE_ROLE } from "./readsOnSampleModel";
 import { toolIssues, toolWarnings } from "./toolSetup";
@@ -95,8 +94,6 @@ export function configurationIssues(values, { nameTaken = false } = {}) {
     issues.push("Add at least one run");
     return issues;
   }
-  if (runCount(type, config) > MAX_RUNS_PER_EXPERIMENT)
-    issues.push(`Up to ${MAX_RUNS_PER_EXPERIMENT} runs per experiment`);
   if (type !== "llm") {
     config.forEach((item) => {
       if (!(item?.model ?? []).some((m) => m?.value))

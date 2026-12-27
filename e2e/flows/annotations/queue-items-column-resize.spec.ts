@@ -112,7 +112,8 @@ test('ANNOT-E2E-007: queue managers widen item data columns while selection and 
   expect(seededList.results).toHaveLength(1);
   expect(Number(seededList.results[0].source_preview.row_order)).toBe(rowOrder);
   const itemId = seededList.results[0].id;
-  const previewText = `${datasetName} - Row ${rowOrder}`;
+  // row_order counts from 0; the page names the row as the dataset's table does, from 1.
+  const previewText = `${datasetName} - Row ${rowOrder + 1}`;
 
   const readItem = () => probe.pg<ItemRow>(
     `SELECT id, deleted, queue_id, dataset_row_id, status, updated_at

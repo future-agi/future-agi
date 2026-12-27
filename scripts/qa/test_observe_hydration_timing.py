@@ -1,6 +1,6 @@
 """Timing-only gates: fake clock/import/client, no Django setup or DB/socket."""
 import builtins
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 import json
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -29,12 +29,7 @@ class TimingTests(unittest.TestCase):
         self.view._decode_projected_trace_attribute_value = json.loads
         merge = ModuleType("tracer.services.clickhouse.v2.span_selectors")
         merge.merge_content_rows = lambda rows, content, **kw: None
-        # The store is not readable here: no pointer is read or hydrated.
-        state = ModuleType("tracer.services.clickhouse.v2.trajectory_hydration")
-        state.read_state_snapshot = lambda source=None: nullcontext(
-            SimpleNamespace(projects_pointers=False)
-        )
-        fakes = {module.__name__: module for module in (merge, state)}
+        fakes = {merge.__name__: merge}
         self.stack.enter_context(patch.dict(q.sys.modules, fakes))
         self.stack.enter_context(patch.object(q, "normalize_filters", return_value=[]))
 

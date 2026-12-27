@@ -105,6 +105,7 @@ from simulate.services.run_export import (
     rlds_jsonl_from_queryset,
     sft_jsonl_from_queryset,
 )
+from simulate.services.run_limit_unit import CallersCreditUnitMixin
 from simulate.services.run_regrade import regrade_drift_for_execution
 from simulate.services.run_reliability_v3 import (
     ScenarioRollup,
@@ -1534,7 +1535,7 @@ def _facet_calls(
     return calls.filter(id__in=call_ids) if call_ids else calls
 
 
-class RunCallsV3View(APIView):
+class RunCallsV3View(CallersCreditUnitMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(

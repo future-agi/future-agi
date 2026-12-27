@@ -315,6 +315,8 @@ class SavedViewCreateSerializer(StrictInputSerializer):
             "users",
             "user_detail",
             "sessions",
+            # The trace drawer's display, kept apart from the trace list's views.
+            "trace_drawer",
         ]
     )
     visibility = serializers.ChoiceField(
@@ -369,6 +371,7 @@ class SavedViewReorderSerializer(StrictInputSerializer):
             "users",
             "user_detail",
             "sessions",
+            "trace_drawer",
         ],
         required=False,
     )

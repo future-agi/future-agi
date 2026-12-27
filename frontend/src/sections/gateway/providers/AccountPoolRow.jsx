@@ -26,14 +26,17 @@ function formatCooldown(cooldownUntil) {
   return `429 cooldown · ${mins}m ${secs}s`;
 }
 
+// The stored sign-in is gone or was refused: only a new one helps.
+function needsNewSignIn(account) {
+  return (
+    Boolean(account?.needs_reconnect) || account?.status === "reauth_required"
+  );
+}
+
+// Only the short-lived access token ran out. The gateway keeps the account in
+// use and renews the token with the next request or its half-hourly run.
 function isTokenExpired(account) {
-  if (
-    account?.needs_reconnect ||
-    account?.status === "reauth_required" ||
-    account?.status === "expired"
-  ) {
-    return true;
-  }
+  if (account?.status === "expired") return true;
   if (!account?.token_expires_at) return false;
   const diffMs = new Date(account.token_expires_at).getTime() - Date.now();
   return Number.isFinite(diffMs) && diffMs <= 0;
@@ -68,11 +71,28 @@ function getLiveHealth(account) {
       detail: formatCooldown(account?.quota?.cooldown_until) || "429 cooldown",
     };
   }
-  if (isTokenExpired(account)) {
+  if (needsNewSignIn(account)) {
     return {
       label: "Re-auth needed",
       color: "error",
-      detail: "OAuth token expired — reconnect to resume",
+      detail: "The saved sign-in no longer works. Reconnect to resume.",
+    };
+  }
+  if (isTokenExpired(account)) {
+    return {
+      label: "Token expired",
+      color: "warning",
+      detail:
+        "The gateway renews it with the next request if the provider allows it. Select Refresh to renew it now.",
+    };
+  }
+  // The gateway gives every account a status; a row without one is the saved
+  // copy (agentcc/views/account_pools.py, source "persisted").
+  if (!account?.status) {
+    return {
+      label: "Status unknown",
+      color: "default",
+      detail: "The gateway has not reported this account's status.",
     };
   }
   return {
@@ -140,6 +160,22 @@ function QuotaAndCacheCell({ account }) {
   }
   const capsSummary = capParts.join(" · ");
 
+  // Only the saved copy of an account comes without a status and a quota.
+  if (!account.status && !account.quota) {
+    return (
+      <Stack sx={{ minWidth: 168 }}>
+        <Typography variant="s3" color="text.secondary">
+          Usage unknown
+        </Typography>
+        {capsSummary && (
+          <Typography variant="s3" color="text.secondary">
+            {capsSummary}
+          </Typography>
+        )}
+      </Stack>
+    );
+  }
+
   return (
     <Box sx={{ minWidth: 168 }}>
       <Stack
@@ -189,6 +225,7 @@ export default function AccountPoolRow({
   account,
   mobile,
   busy,
+  refreshFailed = false,
   canMutate = true,
   canToggleScope = true,
   onToggleScope,
@@ -205,7 +242,9 @@ export default function AccountPoolRow({
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team pool" : "Only me";
   const health = getLiveHealth(account);
-  const needsReauth = health.label === "Re-auth needed";
+  // An expired token whose refresh just failed gets the way out as well.
+  const needsReauth =
+    needsNewSignIn(account) || (refreshFailed && isTokenExpired(account));
   const ownerName = account.owner_name || "";
   const ownerEmail = account.email || account.owner_email || "";
   const secondaryIdentity =
@@ -441,6 +480,7 @@ AccountPoolRow.propTypes = {
   account: PropTypes.object.isRequired,
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
+  refreshFailed: PropTypes.bool,
   canMutate: PropTypes.bool,
   canToggleScope: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,

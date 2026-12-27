@@ -123,7 +123,8 @@ def test_without_the_catalogue_file_nothing_is_offered_and_the_page_stays(auth_c
 
 def test_a_provider_with_a_key_is_told_as_before(auth_client):
     provider = _provider(auth_client, "stripe", "bearer")
-    assert not {"connect", "account_modes", "url_template"} & set(provider)
+    assert "connect" not in provider
+    assert provider["account_modes"] == ["agent"]
 
 
 def test_an_app_that_is_set_up_says_where_this_person_signs_in(auth_client, answers):
@@ -161,7 +162,9 @@ def test_one_persons_account_is_not_anothers(
     assert _server(colleague)["connected"] is False
 
     _, other = make_company()
-    assert "servers" not in _card(other)
+    other_card = _card(other)
+    assert other_card["servers"] == []
+    assert other_card["connected"] is False
     assert other.get(MINE).json()["result"]["connections"] == []
     assert _set_up(other).status_code == 201
     assert _server(other)["connected"] is False

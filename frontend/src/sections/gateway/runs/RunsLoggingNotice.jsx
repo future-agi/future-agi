@@ -8,7 +8,9 @@ import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 // empty list does not mean that no agent ran.
 export default function RunsLoggingNotice() {
   const { gatewayId } = useGatewayContext();
-  const { data: config } = useGatewayConfig(gatewayId);
+  const { data: config } = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   return (
     <RequestLoggingOffBanner
       logging={config?.logging}

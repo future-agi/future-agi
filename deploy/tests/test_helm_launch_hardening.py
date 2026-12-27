@@ -76,6 +76,53 @@ def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
 
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
+    def test_in_worker_code_evals_without_the_sandbox_are_refused(self) -> None:
+        # Up to v1.68 these values ran code evals; they would now all fail.
+        fallback = (
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set",
+            "codeExecutor.localFallback=true",
+        )
+        url = "extraEnv.CODE_EXECUTOR_URL=http://sandbox.example:8060"
+        for name, values in {
+            "sandbox off": ("--set", "codeExecutor.enabled=false"),
+            "empty address": ("--set-string", "config.extraEnv.CODE_EXECUTOR_URL="),
+            "blank address": ("--set-string", "config.extraEnv.CODE_EXECUTOR_URL= "),
+            "backend only": ("--set-string", f"backend.{url}"),
+            "workers only": ("--set-string", f"worker.{url}"),
+        }.items():
+            with self.subTest(name):
+                with self.assertRaises(subprocess.CalledProcessError) as refused:
+                    _render(*fallback, *values)
+                self.assertIn(
+                    "codeExecutor.localFallback=true no longer runs code evals in the worker pods",
+                    refused.exception.stderr,
+                )
+
+        # The chart's sandbox, or one of the operator's own that the backend
+        # and the workers are pointed at.
+        for name, values in {
+            "sandbox on": ("--set", "codeExecutor.enabled=true"),
+            "own, shared": ("--set-string", f"config.{url}"),
+            "own, per component": (
+                "--set-string",
+                f"backend.{url}",
+                "--set-string",
+                f"worker.{url}",
+            ),
+            "own, per queue": (
+                "--set-string",
+                f"backend.{url}",
+                "--set",
+                "worker.queues[0].name=tasks_s",
+                "--set-string",
+                f"worker.queues[0].{url}",
+            ),
+        }.items():
+            with self.subTest(name):
+                _render(*fallback, *values)
+
     def test_code_executor_network_isolated_by_default(self) -> None:
         docs = _render(
             "-f",
@@ -389,11 +436,70 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         self.assertIn("codeExecutor.enabled=true", disabled_branch)
         self.assertNotIn("built-in function evals such as is_json", enabled_branch)
 
-    def test_bundled_postgres_sets_idle_in_transaction_session_timeout(self) -> None:
+    JOBS = ("-bootstrap", "-post-upgrade", "-harness-backfill")
+
+    def _job_env(self, docs: list[dict[str, Any]], variable: str) -> list[str | None]:
+        return [
+            _container_env(_by_kind_and_suffix(docs, "Job", job)).get(variable)
+            for job in self.JOBS
+        ]
+
+    def test_bundled_postgres_idle_limit_is_set_by_the_bootstrap_job(self) -> None:
         docs = _render("-f", str(CHART / "examples" / "bundled.yaml"))
         pg_sts = _by_kind_and_suffix(docs, "StatefulSet", "-postgres")
-        pg_args = pg_sts["spec"]["template"]["spec"]["containers"][0]["args"]
-        self.assertIn("idle_in_transaction_session_timeout=60s", pg_args)
+        # v1.68.0's arguments: another default restarts every bundled database
+        # on upgrade.
+        self.assertEqual(
+            pg_sts["spec"]["template"]["spec"]["containers"][0]["args"],
+            ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"],
+        )
+        self.assertEqual(
+            self._job_env(docs, "FI_BUNDLED_POSTGRES_IDLE_LIMIT"),
+            ["database", None, None],
+        )
+        self.assertEqual(
+            self._job_env(docs, "PGOPTIONS"),
+            ["-c idle_in_transaction_session_timeout=1080s"] * 3,
+        )
+
+    def test_bundled_postgres_parameters_win_over_the_default_idle_limit(self) -> None:
+        for name in (
+            "idle_in_transaction_session_timeout",
+            "Idle-In-Transaction-Session-Timeout",
+        ):
+            with self.subTest(name):
+                docs = _render(
+                    "-f",
+                    str(CHART / "examples" / "bundled.yaml"),
+                    "--set-string",
+                    f"postgres.bundled.parameters.{name}=5min",
+                )
+                pg_sts = _by_kind_and_suffix(docs, "StatefulSet", "-postgres")
+                self.assertIn(
+                    f"{name}=5min",
+                    pg_sts["spec"]["template"]["spec"]["containers"][0]["args"],
+                )
+                self.assertEqual(
+                    self._job_env(docs, "FI_BUNDLED_POSTGRES_IDLE_LIMIT"),
+                    ["server", None, None],
+                )
+                self.assertEqual(self._job_env(docs, "PGOPTIONS"), [None] * 3)
+
+    def test_external_postgres_never_gets_an_idle_limit(self) -> None:
+        docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        for variable in ("FI_BUNDLED_POSTGRES_IDLE_LIMIT", "PGOPTIONS"):
+            self.assertEqual(self._job_env(docs, variable), [None] * 3)
+
+    def test_the_jobs_keep_your_own_pgoptions(self) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set-string",
+            "config.extraEnv.PGOPTIONS=-c statement_timeout=0",
+        )
+        self.assertEqual(
+            self._job_env(docs, "PGOPTIONS"), ["-c statement_timeout=0"] * 3
+        )
 
     def test_dedicated_logs_webhook_off_by_default_and_isolated_when_enabled(
         self,

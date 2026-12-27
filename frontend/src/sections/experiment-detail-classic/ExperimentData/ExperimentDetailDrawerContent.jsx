@@ -261,10 +261,9 @@ export default function ExperimentDetailDrawerContent({
           }
         } else {
           // Sort to match grid order: alphabetical by base name, -reason after base
-          const firstCol = value[0];
-          const rest = value.slice(1);
+          const sorted = [...value];
           // eslint-disable-next-line no-shadow
-          rest.sort((a, b) => {
+          sorted.sort((a, b) => {
             const nameA = a?.name || "";
             const nameB = b?.name || "";
             const baseA = nameA.replace(/-reason$/, "");
@@ -277,7 +276,7 @@ export default function ExperimentDetailDrawerContent({
             return 0;
           });
 
-          datasetCols.push(firstCol, ...rest);
+          datasetCols.push(...sorted);
         }
       }
     }

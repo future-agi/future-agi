@@ -38,6 +38,7 @@ import {
 } from "../monitoring/alertingModel";
 import { useTyped } from "./typedEntries";
 import { channelNameProblem, lacksUrl } from "./valueProblems";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const CONDITIONS = [
   { value: ">=", label: ">=" },
@@ -232,6 +233,7 @@ const AlertingConfigTab = ({
                       />
                     ) : (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="URL"
                         value={ch.url || ""}

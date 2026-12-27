@@ -464,6 +464,9 @@ func requestUserID(rc *models.RequestContext, byHeader bool) string {
 			return v
 		}
 	}
+	if rc.EmbeddingRequest != nil {
+		return rc.EmbeddingRequest.User // rc.UserID is the key's owner there
+	}
 	u := rc.UserID
 	if u != "" && u == rc.Metadata["auth_key_owner"] && !bodyNamesUser(rc, u) {
 		return ""
@@ -473,13 +476,7 @@ func requestUserID(rc *models.RequestContext, byHeader bool) string {
 
 // bodyNamesUser reports whether the request body's own user field is u.
 func bodyNamesUser(rc *models.RequestContext, u string) bool {
-	switch {
-	case rc.Request != nil:
-		return rc.Request.User == u
-	case rc.EmbeddingRequest != nil:
-		return rc.EmbeddingRequest.User == u
-	}
-	return false
+	return rc.Request != nil && rc.Request.User == u
 }
 
 // requestModels returns the model names counted for this request: the requested
@@ -1173,6 +1170,8 @@ func (p *Plugin) heldTokens(ctx context.Context, rc *models.RequestContext, orgR
 // and fallback min(1024, cap) for unknown models. With default_output_tokens
 // unset (or no org config, as for a key's own rate_limit_tpm) nothing is
 // reserved for output, so a request without max_tokens holds its prompt only.
+// The call has to fit under the limit first, so its text counts as
+// tokenizer.EstimateDenseTokens counts it.
 func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, orgRL *tenant.RateLimitConfig) int64 {
 	if rc == nil {
 		return 0
@@ -1185,14 +1184,14 @@ func (p *Plugin) estimateTokens(ctx context.Context, rc *models.RequestContext, 
 	}
 	switch {
 	case rc.Request != nil:
-		input := int64(tokenizer.EstimateTokens(rc.Request.RequiredMessages()))
+		input := int64(tokenizer.EstimateDenseTokens(rc.Request.RequiredMessages()))
 		return input + p.estimateOutputTokens(rc, rc.Request.MaxCompletionTokens, rc.Request.MaxTokens, orgRL)
 	case rc.EmbeddingRequest != nil:
 		return estimateEmbeddingTokens(rc.EmbeddingRequest)
 	case rc.PassThrough != nil:
 		chatReq, _ := rc.PassThrough.ChatRequest(ctx)
 		if chatReq != nil {
-			input := int64(tokenizer.EstimateTokens(chatReq.Messages))
+			input := int64(tokenizer.EstimateDenseTokens(chatReq.Messages))
 			return input + p.estimateOutputTokens(rc, chatReq.MaxCompletionTokens, chatReq.MaxTokens, orgRL)
 		}
 	}

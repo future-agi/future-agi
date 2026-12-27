@@ -146,7 +146,7 @@ var providerStatusCodes = map[string]int{
 // one in its code ("provider_<status>", or a named code above). Retry and
 // circuit breaker lists match it beside e.Status (contract K5), so a list
 // naming the provider's 503 matches the 502 the gateway answers for it.
-// Failover lists do not match both: see MatchesFailoverStatus.
+// Failover lists match both too, with exceptions: see MatchesFailoverStatus.
 func UpstreamStatus(e *models.APIError) int {
 	if e.UpstreamStatus > 0 {
 		return e.UpstreamStatus
@@ -188,11 +188,14 @@ func MatchesStatusCode(codes []int, err error) bool {
 }
 
 // MatchesFailoverStatus reports whether codes, a failover status list, moves a
-// request that failed with err to another provider or model. Unlike
-// MatchesStatusCode, a provider's 4xx is judged by that status alone: an
-// adapter that cannot parse its body answers 502, and the body's format must
-// not decide. A 401, 402, 403 or 404 of the gateway's own, and a provider's
-// content-moderation 403, never move a request.
+// request that failed with err to another provider or model. Like
+// MatchesStatusCode, it matches the provider's own status and the one that the
+// client gets: a provider's 4xx that an adapter answers with 502, because it
+// cannot parse the body or does not know its error type, moves the request as a
+// 502 does. So does one that it reads from another form than the API's error
+// object (APIError.FailoverAs502). Unlike there, a 401, 402, 403 or 404 of the
+// gateway's own never moves a request. A provider's 403 for content moderation
+// counts like any other; only the default list does not cover it (ShouldFailover).
 func MatchesFailoverStatus(codes []int, err error) bool {
 	var apiErr *models.APIError
 	if !errors.As(err, &apiErr) {
@@ -202,18 +205,35 @@ func MatchesFailoverStatus(codes []int, err error) bool {
 	if up == 0 {
 		up = UpstreamStatus(apiErr)
 	}
-	// An outage of the gateway's own account keeps the 503 it was given.
-	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
-	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
-		return slices.Contains(codes, up) && !(up == http.StatusForbidden && IsContentModerationBlock(apiErr))
-	}
 	if up == 0 {
 		switch apiErr.Status {
 		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
 			return false
 		}
 	}
-	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up)
+	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up) ||
+		apiErr.FailoverAs502 && slices.Contains(codes, http.StatusBadGateway)
+}
+
+// isModerationRefusal reports whether err is a provider's 403 for content
+// moderation. A moderation code or the provider's own mark says so whatever status
+// the client gets. The words of a 403 that counts as a 502, such as a text or an
+// HTML page that nobody can read, do not: it moves a request as any other 502.
+func isModerationRefusal(err error) bool {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || !IsContentModerationBlock(apiErr) {
+		return false
+	}
+	if apiErr.Status == http.StatusBadGateway || apiErr.FailoverAs502 {
+		if !IsContentModerationBlock(&models.APIError{Code: apiErr.Code, ContentModerated: apiErr.ContentModerated}) {
+			return false
+		}
+	}
+	if apiErr.ProviderStatus != 0 {
+		return apiErr.ProviderStatus == http.StatusForbidden
+	}
+	// An outage of the gateway's own account keeps the 503 it was given.
+	return UpstreamStatus(apiErr) == http.StatusForbidden && !models.IsGatewayCode(apiErr.Code)
 }
 
 // IsProviderTimeout reports whether err indicates the provider did not
@@ -615,6 +635,9 @@ func ShouldAutoFallback(err error) bool {
 	}
 	if !hasAPI {
 		return false
+	}
+	if apiErr.Status >= http.StatusInternalServerError || apiErr.FailoverAs502 {
+		return true // a provider's 4xx that counts as a 502 moves on as one
 	}
 	status := apiErr.ProviderStatus
 	if status == 0 {

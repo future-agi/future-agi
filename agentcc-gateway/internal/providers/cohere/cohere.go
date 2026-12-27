@@ -294,8 +294,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 			return
 		}
+		// A stream that closes in good order is complete, also without a message-end.
 		if ctx.Err() == nil && sent {
-			errs <- models.ErrStreamEnded("upstream stream ended before completing")
+			slog.Info("cohere: upstream stream ended without a finish reason", "provider", p.id)
 		}
 	}()
 

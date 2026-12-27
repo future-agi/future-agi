@@ -48,10 +48,6 @@ from tracer.models.trace_investigation import (
     TraceInvestigationReport,
 )
 from tracer.services.clickhouse.span_attribute_lookups import AttributeBucket
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 
 
 @pytest.fixture
@@ -855,14 +851,11 @@ class TestFailedReadsAreNotEmptyResults:
 
     @pytest.fixture
     def refusing_clickhouse(self):
-        with (
-            patch(
-                "tracer.services.clickhouse.cluster_rca_spans._analytics."
-                "execute_ch_query",
-                side_effect=RuntimeError("Max query size exceeded"),
-            ) as execute,
-            pinned_read_state(TrajectoryReadState.NOT_READY),
-        ):
+        with patch(
+            "tracer.services.clickhouse.cluster_rca_spans._analytics."
+            "execute_ch_query",
+            side_effect=RuntimeError("Max query size exceeded"),
+        ) as execute:
             yield execute
 
     @pytest.mark.parametrize(

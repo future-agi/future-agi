@@ -63,25 +63,22 @@ func TestResolveContinuationTarget_PinsCreatingProviderAndPreserves404(t *testin
 		t.Fatalf("PutWithRefreshErr: %v", err)
 	}
 
-	// Valid continuation pins to target-a and locks provider so failover/LB cannot switch to target-b.
-	rc := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{}}
-	got, apiErr := h.resolveContinuationTarget(context.Background(), rc, "org-1", nil, "org-1", "resp_from_a")
+	// A known response names the provider that created it.
+	got, id, apiErr := h.resolveContinuationTarget(context.Background(), "org-1", nil, "org-1", "resp_from_a")
 	if apiErr != nil {
 		t.Fatalf("resolveContinuationTarget error: %+v", apiErr)
 	}
-	if got == nil || got.ID() != "target-a" || rc.Provider != "target-a" || !rc.ProviderLocked {
-		t.Fatalf("got provider=%v rc.Provider=%q locked=%v, want target-a locked", got, rc.Provider, rc.ProviderLocked)
+	if got == nil || got.ID() != "target-a" || id != "target-a" {
+		t.Fatalf("got provider=%v with the ID %q, want target-a", got, id)
 	}
 
 	// Foreign org still gets 404 response_not_found.
-	rcForeign := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{}}
-	if _, err := h.resolveContinuationTarget(context.Background(), rcForeign, "org-2", nil, "org-2", "resp_from_a"); err == nil || err.Status != http.StatusNotFound || err.Code != "response_not_found" {
+	if _, _, err := h.resolveContinuationTarget(context.Background(), "org-2", nil, "org-2", "resp_from_a"); err == nil || err.Status != http.StatusNotFound || err.Code != "response_not_found" {
 		t.Fatalf("foreign org err = %+v, want 404 response_not_found", err)
 	}
 
 	// Unknown ID still gets 404 response_not_found.
-	rcUnknown := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{}}
-	if _, err := h.resolveContinuationTarget(context.Background(), rcUnknown, "org-1", nil, "org-1", "resp_missing"); err == nil || err.Status != http.StatusNotFound || err.Code != "response_not_found" {
+	if _, _, err := h.resolveContinuationTarget(context.Background(), "org-1", nil, "org-1", "resp_missing"); err == nil || err.Status != http.StatusNotFound || err.Code != "response_not_found" {
 		t.Fatalf("unknown ID err = %+v, want 404 response_not_found", err)
 	}
 
@@ -89,8 +86,7 @@ func TestResolveContinuationTarget_PinsCreatingProviderAndPreserves404(t *testin
 	if _, err := store.PutWithRefreshErr("resp_from_gone", "org-1", "bind-gone", "target-gone", []byte(`{"id":"resp_from_gone"}`), nil); err != nil {
 		t.Fatalf("PutWithRefreshErr: %v", err)
 	}
-	rcGone := &models.RequestContext{Model: "gpt-4o", Metadata: map[string]string{}}
-	if _, err := h.resolveContinuationTarget(context.Background(), rcGone, "org-1", nil, "org-1", "resp_from_gone"); err == nil || err.Status != http.StatusServiceUnavailable {
+	if _, _, err := h.resolveContinuationTarget(context.Background(), "org-1", nil, "org-1", "resp_from_gone"); err == nil || err.Status != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable target err = %+v, want 503", err)
 	}
 }

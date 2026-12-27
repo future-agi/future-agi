@@ -9,6 +9,7 @@ import {
   Collapse,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import ViewerLock from "../../components/ViewerLock";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
@@ -98,6 +99,7 @@ export function Turn({ turn }) {
         >
           {/* pre-wrap keeps the line breaks the user typed. */}
           <Typography
+            {...(turn.replayBlocked ? replayBlockProps() : {})}
             sx={{
               typography: "m3",
               color: "text.primary",
@@ -189,6 +191,8 @@ Turn.propTypes = {
     steps: PropTypes.arrayOf(STEP_SHAPE),
     // A user line still waiting for the builder.
     queued: PropTypes.bool,
+    // Session replay keeps only an empty box for this line.
+    replayBlocked: PropTypes.bool,
     // A short note with one button, e.g. how a fix ended.
     card: PropTypes.shape({
       text: PropTypes.string,

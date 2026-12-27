@@ -344,7 +344,7 @@ export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const runTestId = env?.platform?.runTestId;
   const enabled = !!runTestId && !mockRuns;
 
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: enabled && poll,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -369,17 +369,21 @@ export function useRunFilterIndex(env, envState, { poll = true } = {}) {
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active:
-          poll &&
-          (queryState.state.data?.runs || []).some((run) =>
-            ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-          ),
+    refetchInterval: (queryState) => {
+      const active =
+        poll &&
+        (queryState.state.data?.runs || []).some((run) =>
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+        );
+      // With the socket up too, as the page rows below.
+      if (connected && active) return ACTIVE_INDEX_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         // The index keeps its slower base cadence; page rows poll faster.
         baseMs: ACTIVE_INDEX_POLL_MS,
         signature: runsStatusSignature(queryState.state.data?.runs),
-      }),
+      });
+    },
   });
 
   if (mockRuns) {
@@ -435,7 +439,7 @@ export function useEnvironmentRuns(
   const enabled =
     !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
 
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -495,14 +499,19 @@ export function useEnvironmentRuns(
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
-        active: (queryState.state.data?.runs || []).some((run) =>
-          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-        ),
+    refetchInterval: (queryState) => {
+      const active = (queryState.state.data?.runs || []).some((run) =>
+        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+      );
+      // With the socket up too: a waiting run moves up the queue when another
+      // environment's run leaves it, and one failed call sends no event.
+      if (connected && active) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
+        active,
         baseMs: MIN_FALLBACK_POLL_MS,
         signature: runsStatusSignature(queryState.state.data?.runs),
-      }),
+      });
+    },
   });
 
   const pageOf = (list) => list.slice(page * pageSize, (page + 1) * pageSize);

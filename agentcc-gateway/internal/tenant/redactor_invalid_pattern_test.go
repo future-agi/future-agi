@@ -17,19 +17,22 @@ func redactorFor(t *testing.T, cfg *PrivacyConfig) func(string) string {
 	}
 }
 
-// A stored pattern that does not compile must not leave the text it names in
-// the clear: the org's content is redacted in full until it is corrected.
-func TestRedactor_PatternThatDoesNotCompile_RedactsEverything(t *testing.T) {
+// A stored pattern that does not compile is passed over: the org's other
+// patterns still mask, and the rest of the text is kept.
+func TestRedactor_PatternThatDoesNotCompile_IsPassedOver(t *testing.T) {
 	const text = "card 4111111111111111"
 	card := &RedactPatternConfig{Name: "card", Pattern: `(?<!\d)\d{16}(?!\d)`}
 	other := &RedactPatternConfig{Name: "other", Pattern: "secret"}
+	visa := &RedactPatternConfig{Name: "visa", Pattern: "4111"}
 	cases := []struct {
 		name string
 		cfg  *PrivacyConfig
 		want string
 	}{
-		{"default mode", &PrivacyConfig{Enabled: true, Patterns: []*RedactPatternConfig{other, card}}, "[REDACTED]"},
-		{"patterns mode", &PrivacyConfig{Enabled: true, Mode: "patterns", Patterns: []*RedactPatternConfig{card}}, "[REDACTED]"},
+		{"default mode", &PrivacyConfig{Enabled: true, Patterns: []*RedactPatternConfig{other, card}}, text},
+		{"patterns mode", &PrivacyConfig{Enabled: true, Mode: "patterns", Patterns: []*RedactPatternConfig{card}}, text},
+		{"beside one that matches", &PrivacyConfig{Enabled: true, Patterns: []*RedactPatternConfig{card, visa}}, "card [REDACTED:visa]111111111111"},
+		{"mode full", &PrivacyConfig{Enabled: true, Mode: "full", Patterns: []*RedactPatternConfig{card}}, "[REDACTED]"},
 		{"turned off", &PrivacyConfig{Patterns: []*RedactPatternConfig{card}}, text},
 		{"mode none", &PrivacyConfig{Enabled: true, Mode: "none", Patterns: []*RedactPatternConfig{card}}, text},
 		{"corrected", &PrivacyConfig{Enabled: true, Patterns: []*RedactPatternConfig{{Name: "card", Pattern: `\b\d{16}\b`}}}, "card [REDACTED:card]"},

@@ -90,35 +90,104 @@ func TestAnthropicNativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
 	}
 }
 
-func TestGenAINativeStreamCleanEOFWithoutTerminalFails(t *testing.T) {
+// A server in OpenAI's format can close its stream in good order without a finish
+// reason and [DONE]. Each kind of client then gets the whole answer, and the call is
+// recorded as served.
+func TestStreamClosedInGoodOrderCompletes(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(
-			"data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}]}\n\n",
+			"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"whole answer\"}}]}\n\n" +
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2,\"total_tokens\":7}}\n\n",
 		))
 	}))
 	defer up.Close()
 
 	off := false
-	srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
-		"gemini": {BaseURL: up.URL, APIKey: "gm-test-key", APIFormat: "gemini", Models: []string{"gemini-2.5-flash"}, AutoDiscover: &off},
-	})
+	for _, format := range []string{"openai", "azure"} {
+		for _, route := range []struct{ path, body, end string }{
+			{"/v1/chat/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hi"}]}`, "data: [DONE]"},
+			{"/v1/messages", `{"model":"gpt-4o","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`, "event: message_stop"},
+		} {
+			t.Run(format+route.path, func(t *testing.T) {
+				srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
+					format: {BaseURL: up.URL, APIKey: "sk-test", APIFormat: format, Models: []string{"gpt-4o"}, AutoDiscover: &off},
+				})
+				req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(route.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("anthropic-version", "2023-06-01")
+				w := httptest.NewRecorder()
+				srv.httpServer.Handler.ServeHTTP(w, req)
 
-	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	srv.httpServer.Handler.ServeHTTP(w, req)
+				body := w.Body.String()
+				if w.Code != http.StatusOK || !strings.Contains(body, "whole answer") || !strings.Contains(body, route.end) || strings.Contains(body, `"error"`) {
+					t.Fatalf("status = %d, want 200 with the whole answer and %q; body=%s", w.Code, route.end, body)
+				}
+				if route.path == "/v1/chat/completions" && !strings.Contains(body, `"total_tokens":7`) {
+					t.Errorf("the usage is missing: %s", body)
+				}
+				if got := rec.status.Load(); got != http.StatusOK {
+					t.Errorf("recorded status = %d, want 200", got)
+				}
+			})
+		}
+	}
+}
 
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 SSE; body=%s", w.Code, w.Body.String())
-	}
-	body := w.Body.String()
-	if !strings.Contains(body, `"error"`) || !strings.Contains(body, "ended before completing") {
-		t.Fatalf("expected error chunk on incomplete GenAI clean EOF, got:\n%s", body)
-	}
-	if rec.status.Load() != http.StatusBadGateway {
-		t.Errorf("recorded status = %d, want 502", rec.status.Load())
+// A client in Google's format gets what a server in that format sent, unchanged, when
+// the stream closes in good order: without a finish reason, with another end mark, or
+// as one JSON array. A stream that sent nothing, and one whose connection breaks, end
+// with an error chunk.
+func TestGenAINativeStreamClosedInGoodOrderCompletes(t *testing.T) {
+	const chunk = `{"candidates":[{"content":{"role":"model","parts":[{"text":"whole answer"}]}}]}`
+	const usage = `{"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":2,"totalTokenCount":7}}`
+	for _, tc := range []struct {
+		name, sent    string
+		broken, fails bool
+	}{
+		{name: "no finish reason", sent: "data: " + chunk + "\n\n"},
+		{name: "usage is last", sent: "data: " + chunk + "\n\ndata: " + usage + "\n\n"},
+		{name: "done is last", sent: "data: " + chunk + "\n\ndata: [DONE]\n\n"},
+		{name: "finish reason in snake case", sent: `data: {"candidates":[{"content":{"role":"model","parts":[{"text":"whole answer"}]},"finish_reason":"STOP"}]}` + "\n\n"},
+		{name: "one JSON array", sent: "[" + chunk + ",\r\n" + usage + "]"},
+		{name: "nothing", fails: true},
+		{name: "keep-alive only", sent: ": ping\n\n", fails: true},
+		{name: "broken connection", sent: "data: " + chunk + "\n\n", broken: true, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(tc.sent))
+				if tc.broken {
+					w.(http.Flusher).Flush()
+					panic(http.ErrAbortHandler)
+				}
+			}))
+			defer up.Close()
+
+			off := false
+			srv, rec := newIncompleteEOFTestServer(t, map[string]config.ProviderConfig{
+				"gemini": {BaseURL: up.URL, APIKey: "gm-test-key", APIFormat: "gemini", Models: []string{"gemini-2.5-flash"}, AutoDiscover: &off},
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", strings.NewReader(`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+
+			body, wantStatus := w.Body.String(), int32(http.StatusOK)
+			if tc.fails {
+				wantStatus = http.StatusBadGateway
+			}
+			if w.Code != http.StatusOK || !strings.HasPrefix(body, tc.sent) || strings.Contains(body, `"error"`) != tc.fails || !tc.fails && body != tc.sent {
+				t.Fatalf("status = %d, want 200 with what the server sent, and an error chunk: %t; body=%s", w.Code, tc.fails, body)
+			}
+			if got := rec.status.Load(); got != wantStatus {
+				t.Errorf("recorded status = %d, want %d", got, wantStatus)
+			}
+		})
 	}
 }
 

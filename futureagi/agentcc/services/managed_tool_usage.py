@@ -38,6 +38,7 @@ from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.services.config_push import (
     lock_org_payload,
     push_org_config,
+    stored_managed_tools,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
@@ -357,17 +358,6 @@ def usage_page(
     return Page(rows=rows, next_cursor=next_cursor)
 
 
-def _read_tools_section(config: AgentccOrgConfig | None) -> dict[str, object]:
-    if config is None:
-        return {}
-    tools_attr = getattr(config, "tools", None)
-    if isinstance(tools_attr, dict) and "managed" in tools_attr:
-        return tools_attr
-    if isinstance(config.tool_policy, dict):
-        return config.tool_policy
-    return {}
-
-
 def settings_for(
     org: Organization | None, workspace: Workspace | None
 ) -> ManagedToolSettings:
@@ -377,8 +367,7 @@ def settings_for(
     config = AgentccOrgConfig.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     ).first()
-    tools_section = _read_tools_section(config)
-    managed = tools_section.get("managed")
+    managed = stored_managed_tools(config) if config is not None else None
     org_enabled_raw = managed.get("enabled") if isinstance(managed, dict) else None
     org_enabled = org_enabled_raw if isinstance(org_enabled_raw, bool) else True
     workspaces_map = managed.get("workspaces") if isinstance(managed, dict) else None
@@ -442,7 +431,9 @@ def apply_settings_change(
 ) -> AgentccOrgConfig:
     """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it.
 
-    Raises ``OrgConfigRejected`` when the gateway cannot accept the result."""
+    Raises ``OrgConfigRejected``, keeping the active version, when the gateway
+    cannot accept the new one. The new version is pushed once it is committed.
+    """
     if org is None or workspace is None or workspace.organization_id != org.pk:
         raise UsageQueryError("workspace", "Workspace not found in organization.")
 

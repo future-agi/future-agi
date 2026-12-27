@@ -40,7 +40,7 @@ import MetricStrip from "src/components/metric-strip";
 import LoadFailedState from "src/components/load-failed-state";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
-import { fCurrency, fUsage, formatUsageUnit } from "src/utils/format-number";
+import { fCurrency, fUsage } from "src/utils/format-number";
 import { seriesColor } from "src/theme/data-colors";
 import { paths } from "src/routes/paths";
 import { runPolicyKey } from "src/api/simulate-environments/runPolicy";
@@ -54,6 +54,8 @@ import UsageChart from "./UsageChart";
 import WorkspaceBreakdown from "./WorkspaceBreakdown";
 import LoadingValue from "./LoadingValue";
 import UpdatedAgo from "./UpdatedAgo";
+import { fMoney } from "./usage-pricing";
+import { formatTierRange, formatUsageUnit } from "./usage-units";
 
 // ── Config ────────────────────────────────────────────────────────────────
 
@@ -194,14 +196,14 @@ export const DIMENSION_CONFIG = {
     label: "Simulation",
   },
   text_sim_tokens: {
-    icon: "solar:play-circle-linear",
+    icon: "solar:file-search-linear",
     colorIndex: 3,
-    label: "Simulation",
+    label: "Text Simulation",
   },
   voice_sim_minutes: {
-    icon: "solar:phone-linear",
-    colorIndex: 3,
-    label: "Simulation",
+    icon: "solar:microphone-3-linear",
+    colorIndex: 5,
+    label: "Voice Simulation",
   },
   real_call_scoring_minutes: {
     icon: "solar:phone-linear",
@@ -264,6 +266,14 @@ const SIMULATION_SUBLABEL_BY_KEY = {
   rl_environment_model_usd: "Model credits",
 };
 
+const OLD_SIMULATION_KEYS = new Set(["text_sim_tokens", "voice_sim_minutes"]);
+
+// A plan from before Pricing V2 gives each of these meters its own allowance
+// and price steps. The new plans send neither.
+const hasOldPlanTerms = (dim) =>
+  OLD_SIMULATION_KEYS.has(dim.key) &&
+  (Number(dim.free_allowance || 0) > 0 || dim.tier_breakdown?.length > 0);
+
 /**
  * Fold separate Text/Voice/RL Simulation dimensions into a single unified
  * Simulation usage card while retaining every source dimension for drill-down.
@@ -271,13 +281,16 @@ const SIMULATION_SUBLABEL_BY_KEY = {
  * Heterogeneous quantities (tokens, minutes, USD) are never summed together;
  * the folded card aggregates by USD cost while preserving per-source metrics
  * in ``simulation_breakdown`` and ``source_dimensions``.
+ *
+ * Organizations on an older plan keep one card per meter: a card in USD cannot
+ * show an allowance of tokens or minutes.
  */
 export function foldSimulationDimensions(dimensions) {
   if (!Array.isArray(dimensions) || dimensions.length === 0) return [];
   const simDims = dimensions.filter((d) =>
     SIMULATION_DIMENSION_KEYS.has(d?.key),
   );
-  if (simDims.length === 0) return dimensions;
+  if (simDims.length === 0 || simDims.some(hasOldPlanTerms)) return dimensions;
 
   const primary =
     simDims.find((d) => d.key === "rl_environment_model_usd") ||
@@ -287,10 +300,12 @@ export function foldSimulationDimensions(dimensions) {
     ) ||
     simDims[0];
 
-  const totalCost = simDims.reduce(
-    (sum, d) => sum + Number(d.estimated_cost || 0),
-    0,
-  );
+  // Each cost comes in whole cents, their float sum does not:
+  // 1.1 + 2.2 = 3.3000000000000003.
+  const totalCost =
+    Math.round(
+      simDims.reduce((sum, d) => sum + Number(d.estimated_cost || 0), 0) * 100,
+    ) / 100;
   const hasActivity = simDims.some(
     (d) =>
       Number(d.current_usage || 0) > 0 || Number(d.estimated_cost || 0) > 0,
@@ -328,8 +343,12 @@ export function foldSimulationDimensions(dimensions) {
       free_allowance: 0,
       estimated_cost: totalCost,
       has_activity: hasActivity,
+      // The card is in USD, its price steps are in the unit of their meter.
       tier_breakdown: simDims.flatMap((d) =>
-        Array.isArray(d.tier_breakdown) ? d.tier_breakdown : [],
+        (d.tier_breakdown || []).map((tier) => ({
+          ...tier,
+          unit: d.display_unit,
+        })),
       ),
       simulation_breakdown: subMetrics,
       source_dimensions: simDims,
@@ -356,18 +375,6 @@ const dimensionColor = (theme, config) =>
   config.colorIndex === undefined
     ? undefined
     : seriesColor(theme, config.colorIndex);
-
-function readableTierRange(range, unit) {
-  return String(range ?? "")
-    .split(" ")
-    .map((word) => (word === unit ? formatUsageUnit(unit) : word))
-    .join(" ");
-}
-
-function getSingularUnit(unit) {
-  if (!unit) return "unit";
-  return formatUsageUnit(unit, 1) || "unit";
-}
 
 function formatTierRate(rateStr) {
   if (rateStr == null) return "$0";
@@ -430,10 +437,9 @@ function formatUsageNumber(value, unit, { exact = false } = {}) {
 }
 
 function formatUsage(value, unit, options) {
-  const normalizedValue = normalizeUsageValue(value, unit);
+  const unitName = formatUsageUnit(unit, normalizeUsageValue(value, unit));
   const formattedNumber = formatUsageNumber(value, unit, options);
-  const label = formatUsageUnit(unit, normalizedValue);
-  return label ? `${formattedNumber} ${label}` : formattedNumber;
+  return unitName ? `${formattedNumber} ${unitName}` : formattedNumber;
 }
 
 function parseTierRate(rate) {
@@ -590,6 +596,12 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
 
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
+
+  const tierUnits = new Set(
+    (dim.tier_breakdown || []).map((tier) => tier.unit || dim.display_unit),
+  );
+  const rangeUnit =
+    tierUnits.size === 1 ? formatUsageUnit([...tierUnits][0]) : "";
 
   return (
     <Section variant="panel" sx={{ overflow: "hidden" }}>
@@ -799,7 +811,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
+                    {`Range${rangeUnit ? ` (${rangeUnit})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -839,7 +851,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     }}
                   >
                     <Typography variant="caption" color="text.secondary">
-                      {readableTierRange(tier.range, dim.display_unit)}
+                      {formatTierRange(tier.range)}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -847,7 +859,13 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                       sx={{ textAlign: "right" }}
                     >
                       <LoadingValue loading={loading}>
-                        {fUsage(tier.usage, dim.display_unit)}
+                        {fUsage(
+                          tier.usage,
+                          formatUsageUnit(
+                            tier.unit || dim.display_unit,
+                            tier.usage,
+                          ),
+                        )}
                       </LoadingValue>
                     </Typography>
                     <Typography
@@ -856,7 +874,8 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                       sx={{ textAlign: "right" }}
                     >
                       {formatTierRate(tier.rate)}/
-                      {getSingularUnit(dim.display_unit)}
+                      {formatUsageUnit(tier.unit || dim.display_unit, 1) ||
+                        "unit"}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -891,6 +910,7 @@ const dimensionPropType = PropTypes.shape({
     PropTypes.shape({
       range: PropTypes.string,
       rate: PropTypes.string,
+      unit: PropTypes.string,
       cost: PropTypes.number,
     }),
   ),
@@ -1149,6 +1169,7 @@ const USAGE_QUERY_KEYS = [
 // ── Main Component ────────────────────────────────────────────────────────
 
 UsageSummaryV2.propTypes = {
+  // The gateway credit summary, when the organization has credits.
   credits: PropTypes.object,
 };
 
@@ -1255,13 +1276,21 @@ export default function UsageSummaryV2({ credits = null }) {
     return overview.plan || "—";
   }, [overview]);
 
-  const daysRemaining = useMemo(() => {
-    if (!overview || overview.plan === "free") return null;
+  const daysToPeriodEnd = useMemo(() => {
     if (!effectiveBillingPeriodEnd) return null;
     const end = new Date(effectiveBillingPeriodEnd);
     const now = new Date();
-    return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
-  }, [overview, effectiveBillingPeriodEnd]);
+    return Math.ceil((end - now) / (1000 * 60 * 60 * 24));
+  }, [effectiveBillingPeriodEnd]);
+  // A period that has ended is neither the open billing period nor the range on
+  // the page, so its dates and days are not shown.
+  const isPeriodOver = daysToPeriodEnd !== null && daysToPeriodEnd < 0;
+  const daysRemaining =
+    daysToPeriodEnd === null ||
+    isPeriodOver ||
+    ["free", "developer"].includes(overview?.plan)
+      ? null
+      : Math.max(0, daysToPeriodEnd);
 
   const displayDimensions = useMemo(
     () => foldSimulationDimensions(overview?.dimensions),
@@ -1396,7 +1425,7 @@ export default function UsageSummaryV2({ credits = null }) {
                 border: "none",
               }}
             />
-            {overview?.billing_period_start && (
+            {overview?.billing_period_start && !isPeriodOver && (
               <Typography variant="body2" color="text.secondary">
                 <LoadingValue loading={loading}>
                   {formatBillingPeriodRange(
@@ -1596,9 +1625,10 @@ export default function UsageSummaryV2({ credits = null }) {
           },
           {
             label: "Free tier savings",
+            // Computed here, so to the cent: fCurrency keeps every digit.
             value: (
               <LoadingValue loading={loading}>
-                {freeTierSavings > 0 ? fCurrency(freeTierSavings) : "$0"}
+                {freeTierSavings > 0 ? fMoney(freeTierSavings) : "$0"}
               </LoadingValue>
             ),
             hint: "included with your plan",
@@ -1871,7 +1901,13 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
           <Stack direction="row" spacing={1} alignItems="center">
             <Typography variant="caption" color="text.disabled">
               <LoadingValue loading={loading}>
-                {fUsage(activeSource.current_usage, activeSource.display_unit)}
+                {fUsage(
+                  activeSource.current_usage,
+                  formatUsageUnit(
+                    activeSource.display_unit,
+                    activeSource.current_usage,
+                  ),
+                )}
               </LoadingValue>{" "}
               total
             </Typography>

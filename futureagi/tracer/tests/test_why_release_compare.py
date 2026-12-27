@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.models.why import WhyExplanation
-from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.clickhouse.v2.query_builders import why_compare, why_events
 from tracer.services.why import compare, explanations, lanes
 from tracer.services.why.collectors import agent
 
@@ -72,6 +72,49 @@ def test_the_comparison_reads_traces_by_their_spans_releases():
     assert "notEmpty(releases)" in sql
     assert "has(releases, %(value)s)" in sql
     assert params["value"] == "agent-1.9"
+
+
+@pytest.mark.parametrize(
+    "metric",
+    (
+        {"type": "system_metric", "id": "error_rate"},
+        {"type": "eval_metric", "id": "e1", "output": "SCORE"},
+    ),
+)
+@pytest.mark.parametrize("kind", why_compare.KINDS)
+def test_only_a_release_comparison_reads_the_release_column(kind, metric):
+    sql, _ = why_compare.compare_query(
+        "p1", metric, T0, END, {"kind": kind, "value": "v"}, [why_compare.DAY]
+    )
+    # Both branches of the spans read, or neither.
+    reads = 0 if kind == why_compare.RELEASE else 2
+    assert sql.count("'' AS release, is_deleted") == reads
+
+
+@pytest.mark.parametrize(
+    "metric",
+    (
+        {"type": "system_metric", "id": "error_rate"},
+        {"type": "eval_metric", "id": "e1", "output": "SCORE"},
+    ),
+)
+@pytest.mark.parametrize(
+    "kind,ceiling",
+    (
+        (why_compare.PROMPT, 4 * 1024**3),
+        (why_compare.MODEL, 4 * 1024**3),
+        (why_compare.RELEASE, why_events.MAX_READ_BYTES),
+    ),
+)
+def test_a_prompt_or_model_comparison_may_read_a_larger_window(kind, ceiling, metric):
+    sql, params = why_compare.compare_query(
+        "p1", metric, T0, END, {"kind": kind, "value": "v"}, [why_compare.DAY]
+    )
+    assert "max_bytes_to_read = %(read_bytes)s" in sql
+    assert params["read_bytes"] == ceiling
+    # One lane's ramp keeps its own ceiling.
+    _, ramp = why_events.model_ramp_query("p1", T0, END)
+    assert ramp["read_bytes"] == why_events.MAX_READ_BYTES == 1024**3
 
 
 def _change():

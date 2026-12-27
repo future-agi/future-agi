@@ -1,6 +1,26 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  Box,
+  Button,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Link,
+  Stack,
+  Typography,
+} from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
+import {
+  scoreErrorOf,
+  useCustomPrices,
+} from "src/sections/evals/alignment/alignmentApi";
+import {
+  costClause,
+  judgeCallsCost,
+} from "src/sections/evals/alignment/judgeCost";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -97,7 +117,39 @@ function normalizeRunProgress(progress) {
     scoredRows,
     failedRows,
     pendingRows,
+    stalled: Boolean(progress.stalled),
   };
+}
+
+const POLL_MS = 3000;
+const ENDED = new Set(["completed", "partial", "failed", "cancelled"]);
+const SEVERITY = { completed: "success", partial: "warning", failed: "error" };
+
+/** What the ranked run is doing now, from the rows the server has stored. */
+function runStateText({ status, totalRows, scoredRows, failedRows, stalled }) {
+  const rows = `${scoredRows}/${totalRows} rows scored${
+    failedRows ? `, ${failedRows} failed` : ""
+  }`;
+  if (status === "cancelled") return `Stopped (${rows})`;
+  if (status === "failed") return `No row could be scored (${rows})`;
+  if (ENDED.has(status)) return `Finished (${rows})`;
+  if (stalled) return `Scoring has stopped before the last row (${rows})`;
+  return `Scoring in the background (${rows})`;
+}
+
+/** The confirm before every row is scored: how many calls, and their price. */
+function promoteConfirmText({ rowCount, model, datasetName, customPrices }) {
+  const rows =
+    rowCount > 1
+      ? `all ${rowCount.toLocaleString("en-US")} rows`
+      : rowCount
+        ? "the 1 row"
+        : "all rows";
+  const cost =
+    model && rowCount
+      ? ` · ${costClause(judgeCallsCost(rowCount, [model], customPrices))}`
+      : "";
+  return `Score ${rows} of ${datasetName || "this dataset"}${cost}. Each row is charged like any evaluation run.`;
 }
 
 function buildRunHref(datasetId, runId, appUrl) {
@@ -125,16 +177,59 @@ export default function DatasetPreviewRankNotice({
   result,
   mapping,
   columns,
+  rowCount,
+  model,
   onPromoteToRankedRun,
 }) {
-  const [promoting, setPromoting] = useState(false);
-  const [promotedRun, setPromotedRun] = useState(null);
-  const [promoteError, setPromoteError] = useState(null);
+  const [confirming, setConfirming] = useState(false);
+  const normalizedTemplateId = normalizeId(templateId);
+  const normalizedConfigId = normalizeId(customEvalConfigId);
+  // A run belongs to one dataset and evaluator. The others stay remembered, so
+  // coming back to one never offers to score its rows a second time.
+  const runKey = [datasetId, normalizedTemplateId, normalizedConfigId].join();
+  const [promotions, setPromotions] = useState({});
+  const {
+    promoting = false,
+    createdRun = null,
+    promoteError = null,
+  } = promotions[runKey] ?? {};
+  const setPromotion = (change) =>
+    setPromotions((all) => ({
+      ...all,
+      [runKey]: { ...all[runKey], ...change },
+    }));
+  const { customPrices, refresh: refreshPrices } = useCustomPrices();
+  const { data: live } = useQuery({
+    queryKey: ["promoted-run", createdRun?.datasetId, createdRun?.id],
+    queryFn: () =>
+      axios
+        .get(endpoints.develop.w5.promotePreviewRun(createdRun.datasetId), {
+          params: { run_id: createdRun.id },
+        })
+        .then((res) => res?.data?.result ?? null),
+    // The answer to the request itself says whether rows are still to do.
+    enabled: Boolean(
+      createdRun?.id &&
+        createdRun.progress &&
+        !ENDED.has(createdRun.progress.status),
+    ),
+    refetchInterval: (query) =>
+      ENDED.has(query.state.data?.progress?.status) ? false : POLL_MS,
+  });
 
   if (!datasetId) return null;
 
-  const normalizedTemplateId = normalizeId(templateId);
-  const normalizedConfigId = normalizeId(customEvalConfigId);
+  const promotedRun =
+    createdRun && live?.run_id === createdRun.id
+      ? {
+          ...createdRun,
+          progress: normalizeRunProgress(live.progress),
+          persistedScore: extractPersistedScore(live),
+        }
+      : createdRun;
+  const ended =
+    !promotedRun?.progress || ENDED.has(promotedRun.progress.status);
+
   const previewScore = formatPreviewScore(result);
   const experimentsHref = `/dashboard/develop/${encodeURIComponent(datasetId)}?tab=experiments${
     normalizedTemplateId
@@ -143,10 +238,16 @@ export default function DatasetPreviewRankNotice({
   }`;
   const leaderboardsHref = paths.dashboard.leaderboards;
 
-  const handlePromote = async () => {
-    setPromoting(true);
-    setPromoteError(null);
-    setPromotedRun(null);
+  // With a run id the server continues that run instead of making another.
+  const handlePromote = async (resumeId) => {
+    setConfirming(false);
+    setPromotion({
+      promoting: true,
+      promoteError: null,
+      // A resume that fails can be tried again.
+      ...(resumeId ? {} : { createdRun: null }),
+    });
+    const setPromotedRun = (run) => setPromotion({ createdRun: run });
     try {
       if (!normalizedTemplateId && !normalizedConfigId) {
         throw createSafePromotionError(
@@ -168,6 +269,7 @@ export default function DatasetPreviewRankNotice({
         ...(Object.keys(columnNameMapping).length > 0
           ? { column_mapping: columnNameMapping }
           : {}),
+        ...(resumeId ? { run_id: resumeId } : {}),
       };
 
       if (typeof onPromoteToRankedRun === "function") {
@@ -223,16 +325,19 @@ export default function DatasetPreviewRankNotice({
         });
       }
     } catch (err) {
-      setPromoteError(
-        err?.isSafeUserMessage && typeof err.message === "string"
-          ? err.message
-          : getSafeActionErrorMessage(
-              err,
-              "Could not promote preview to a ranked experiment run. Open Dataset Experiments to run it directly.",
-            ),
-      );
+      setPromotion({
+        // Plan, credit and queue refusals of this request are worded for users.
+        promoteError:
+          [402, 403, 503].includes(err?.statusCode) ||
+          (err?.isSafeUserMessage && typeof err.message === "string")
+            ? scoreErrorOf(err)
+            : getSafeActionErrorMessage(
+                err,
+                "Could not promote preview to a ranked experiment run. Open Dataset Experiments to run it directly.",
+              ),
+      });
     } finally {
-      setPromoting(false);
+      setPromotion({ promoting: false });
     }
   };
 
@@ -250,9 +355,10 @@ export default function DatasetPreviewRankNotice({
       <Stack spacing={1}>
         <Typography variant="caption" color="text.secondary">
           Preview output is local only and is not ranked on leaderboards.
-          Promoting creates and runs a new persisted experiment run on this
-          dataset so leaderboards can rank it; local preview scores are not
-          copied to leaderboards.
+          Promoting creates a persisted experiment run that scores every row of
+          this dataset in the background, so leaderboards can rank it; local
+          preview scores are not copied to leaderboards. The run uses the
+          evaluator&apos;s saved version, without unsaved changes.
         </Typography>
 
         {result && (
@@ -266,8 +372,16 @@ export default function DatasetPreviewRankNotice({
             <Button
               size="small"
               variant="contained"
-              disabled={promoting}
-              onClick={handlePromote}
+              disabled={promoting || !ended}
+              onClick={async () => {
+                // Without an evaluator there is nothing to confirm: say so.
+                if (!normalizedTemplateId && !normalizedConfigId) {
+                  handlePromote();
+                  return;
+                }
+                await refreshPrices();
+                setConfirming(true);
+              }}
               data-testid="promote-preview-to-ranked-run"
             >
               {promoting ? "Creating ranked run..." : "Promote to ranked run"}
@@ -293,16 +407,33 @@ export default function DatasetPreviewRankNotice({
 
         {promotedRun && (
           <Alert
-            severity="success"
+            severity={
+              promotedRun.progress?.stalled
+                ? "warning"
+                : SEVERITY[promotedRun.progress?.status] ?? "info"
+            }
             variant="outlined"
             data-testid="promoted-ranked-run-confirmation"
+            action={
+              promotedRun.progress?.stalled ? (
+                <Button
+                  size="small"
+                  color="inherit"
+                  disabled={promoting}
+                  onClick={() => handlePromote(promotedRun.id)}
+                  data-testid="promoted-run-resume"
+                >
+                  Resume
+                </Button>
+              ) : null
+            }
           >
             <Typography variant="caption">
               Created persisted experiment run
               {promotedRun.label ? ` ${promotedRun.label}` : ""}
               {promotedRun.id ? ` (${promotedRun.id})` : ""}
               {promotedRun.progress
-                ? ` · status ${promotedRun.progress.status} (${promotedRun.progress.scoredRows}/${promotedRun.progress.totalRows} rows scored)`
+                ? ` · ${runStateText(promotedRun.progress)}`
                 : ""}
               {promotedRun.persistedScore != null
                 ? ` · persisted score ${promotedRun.persistedScore}${
@@ -349,6 +480,25 @@ export default function DatasetPreviewRankNotice({
           </Alert>
         )}
       </Stack>
+      <ClosableDialog open={confirming} onClose={() => setConfirming(false)}>
+        <DialogTitle>Promote to ranked run</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" data-testid="promote-confirm-text">
+            {promoteConfirmText({ rowCount, model, datasetName, customPrices })}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={() => handlePromote()}
+            data-testid="promote-confirm-go"
+          >
+            Score all rows
+          </Button>
+        </DialogActions>
+      </ClosableDialog>
     </Box>
   );
 }
@@ -362,5 +512,8 @@ DatasetPreviewRankNotice.propTypes = {
   result: PropTypes.object,
   mapping: PropTypes.object,
   columns: PropTypes.array,
+  rowCount: PropTypes.number,
+  // The judge each row is sent to; absent when no one model scores them.
+  model: PropTypes.string,
   onPromoteToRankedRun: PropTypes.func,
 };

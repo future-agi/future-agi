@@ -794,7 +794,7 @@ func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, o
 	return own
 }
 
-// resolveOrgProvider finds the org's own provider for model (orgRouteFor)
+// resolveOrgProvider finds the org's own provider for model (orgRouteForKey)
 // for a handler that does not apply the org's model_map: a model_map alias
 // whose provider would be sent another model name is not taken here, so it
 // resolves as before the map was read. It returns the provider, its ID and
@@ -803,7 +803,7 @@ func (h *Handlers) overrideWithOrgKey(rc *models.RequestContext, orgID string, o
 // that the call is the org's own (byok) and the id the org registered when it
 // differs from model (metaOrgUpstreamModel).
 func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
-	p, providerID, upstream, host, _ := h.orgRouteFor(rc, orgID, orgCfg, model)
+	p, providerID, upstream, host := h.orgRouteForKey(rc, orgID, orgCfg, model)
 	if p == nil {
 		return nil, "", ""
 	}
@@ -854,6 +854,18 @@ func (h *Handlers) orgProviderFor(rc *models.RequestContext, orgID string, orgCf
 // it returns the first failure and that provider's ID instead.
 func (h *Handlers) orgRouteFor(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
 	return h.orgRouteForExcluding(rc, orgID, orgCfg, model, nil, dryRun...)
+}
+
+// orgRouteForKey is orgRouteFor among the providers that the key's own provider
+// list allows. When the list leaves out every one that serves model, the choice
+// is orgRouteFor's: the caller's own check then refuses the call with the list
+// as the reason.
+func (h *Handlers) orgRouteForKey(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string, string) {
+	p, providerID, upstream, host, denied, _, _ := h.orgRouteForFiltered(rc, orgID, orgCfg, model, nil, rc.Metadata[metaKeyAllowedProviders])
+	if p == nil && denied > 0 {
+		p, providerID, upstream, host, _ = h.orgRouteFor(rc, orgID, orgCfg, model)
+	}
+	return p, providerID, upstream, host
 }
 
 func (h *Handlers) orgRouteForExcluding(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
@@ -1091,13 +1103,10 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 		rc.Metadata["org_cache_backend"] = cache.Backend
 	}
 
-	// Semantic caching is opt-in per org: default OFF unless the org explicitly
-	// enables cache.semantic.enabled, so by default only an identical prompt
-	// is answered from the cache.
-	if cache.Semantic != nil && cache.Semantic.Enabled {
-		rc.Metadata["org_cache_semantic_enabled"] = "true"
-	} else {
-		rc.Metadata["org_cache_semantic_enabled"] = "false"
+	// An org without cache.semantic.enabled has not chosen: the gateway's own
+	// cache.semantic applies.
+	if cache.Semantic != nil && cache.Semantic.Enabled != nil {
+		rc.Metadata["org_cache_semantic_enabled"] = strconv.FormatBool(*cache.Semantic.Enabled)
 	}
 }
 
@@ -1793,7 +1802,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
-	h.noteTarget(rc, provider)
+	h.tellsTools(rc)
 	if apiErr := capbudget.QualifyCapChat(rc, h.capPrices(rc), int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
 		return
@@ -2081,6 +2090,11 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 							return
 						}
 						apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+						if apiErr == nil && platformRunOutsideOrgRules(rc, orgCfg) {
+							// The route's own check leaves the provider of a
+							// platform run as it is, so a fallback is judged here.
+							apiErr = h.orgPolicyRefusal(rc, orgCfg, fbProviderID, upstreamModel, fbP)
+						}
 					})
 					if apiErr != nil {
 						if refused == nil {
@@ -2117,9 +2131,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	if len(rc.OrgModelMap) > 0 {
 		if providerID, ok := rc.OrgModelMap[model]; ok {
 			p, found := h.registry.GetProvider(providerID)
-			if found && passedOver(h.orgPolicyRefusal(rc, rules, providerID, model, p), model, providerID) {
+			if found && passedOver(h.choiceRefusal(rc, rules, providerID, model, p), model, providerID) {
 				for id, pcfg := nextOrgProviderListing(rules, model, "", false); pcfg != nil; id, pcfg = nextOrgProviderListing(rules, model, id, true) {
-					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.orgPolicyRefusal(rc, rules, id, model, other), model, id) {
+					if other, ok := h.registry.GetProvider(id); ok && !passedOver(h.choiceRefusal(rc, rules, id, model, other), model, id) {
 						providerID, p = id, other
 						break
 					}

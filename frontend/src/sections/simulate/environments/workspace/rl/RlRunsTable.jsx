@@ -13,6 +13,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { formatCreditTotal } from "src/api/simulate-environments/runCost";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
 import StatusBadge from "src/components/status-badge";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
@@ -138,7 +139,7 @@ const credits = (value) =>
       {RL_RUNS_COPY.notPriced}
     </Box>
   ) : (
-    value.toLocaleString()
+    formatCreditTotal(value)
   );
 
 // The passed/scored fraction is capped like the held-out cell's longest value, so big

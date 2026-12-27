@@ -345,11 +345,18 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
     billing,  # noqa: F811
     cloud,
 ):
-    """That job has days for every company, also for one without a saved row."""
+    """Recording audio is deleted only by a window the organization chose, never
+    by plan windows or the Cloud job's shorter plan days."""
     from ee.usage.tasks import retention as cloud_job
 
     saved, plain = _company("saved"), _company("plain")
     rp.OrganizationRetentionPolicy.objects.filter(organization=plain[0]).delete()
+    PlanEntitlement.objects.create(
+        organization=plain[0],
+        plan="custom",
+        feature="retention_sim_recordings_days",
+        value_int=14,
+    )
     days = {str(saved[0].pk): 90, str(plain[0].pk): 14}
     with patch.object(
         cloud_job,
@@ -364,7 +371,7 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
         for line in lines
         if line.get("data") == "simulation_recordings"
     }
-    assert found == {str(saved[0].pk): (90, 4), str(plain[0].pk): (14, 6)}
+    assert found == {str(saved[0].pk): (365, 2)}
 
 
 @pytest.mark.parametrize("days", [30, 730])

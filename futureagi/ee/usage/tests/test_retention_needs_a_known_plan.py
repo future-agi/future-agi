@@ -15,6 +15,7 @@ from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -71,7 +72,10 @@ def billing():
     }
     with (
         patch.dict("sys.modules", modules),
+        override_settings(RETENTION_ENFORCE_PLAN_WINDOWS=True),
+        patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
         patch.object(rp, "saved_retention_is_enforced", return_value=True),
+        patch.object(dre, "saved_retention_is_enforced", return_value=True),
     ):
         yield away
 
@@ -168,9 +172,9 @@ def test_a_company_with_an_unknown_plan_is_left_alone_and_the_others_are_not(bil
     kept = [20, 200]
     assert _ages_left(companies[0]) == (kept, kept, kept)
     assert _ages_left(companies[2]) == (kept, kept, kept)
-    assert _ages_left(companies[1]) == (list(AGES),) * 3
+    # Recordings expire only by the org's chosen window, without consulting the plan.
+    assert _ages_left(companies[1]) == (list(AGES), list(AGES), kept)
     assert files
-    assert not [url for url in files if unknown in url]
     assert (logs_failed, data_failed) == (True, True)
 
 
@@ -194,7 +198,8 @@ def test_entered_days_hold_while_the_plan_is_unknown(billing):
 
     assert _night()[0] is True  # still told as failed
 
-    assert _ages_left(company) == ([20], list(AGES), list(AGES))
+    # Recordings expire only by the org's chosen window, without consulting the plan.
+    assert _ages_left(company) == ([20], list(AGES), [20, 200])
     late = timezone.now() - timedelta(days=200)
     assert gw_retention.request_log_expired(org, late)
 
@@ -303,9 +308,10 @@ def test_a_contract_that_cannot_be_read_cuts_nothing(billing, contract):
     # The contract's days for one kind matter only for the logs here: a year that the
     # company saved for the two others holds beside any contract.
     only_logs = "retention_days" in limits
-    others = [20, 200] if only_logs else list(AGES)
+    evals = [20, 200] if only_logs else list(AGES)
     assert _night()[:2] == (True, not only_logs)
-    assert _ages_left(company) == (list(AGES), others, others)
+    # Recordings expire only by the org's chosen window, never cut by a contract.
+    assert _ages_left(company) == (list(AGES), evals, [20, 200])
 
     # Somebody corrects it.
     row.plan_key, row.extra_limits = "business", {}

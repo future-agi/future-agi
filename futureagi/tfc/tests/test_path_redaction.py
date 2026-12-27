@@ -1,13 +1,15 @@
 """Link tokens in request paths are logged as "[token]".
 
 Activation, password-reset and invitation links carry a one-time token in the
-URL path, as do public shared trace links and hosted harness ingress. Every
+URL path, as do public shared links, outside review links and hosted harness
+ingress. Every
 request logger the application controls, and the request span, records that
 segment as "[token]"; other paths are logged unchanged.
 """
 
 import importlib
 import logging
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +20,7 @@ from django.urls import resolve
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
 from structlog.testing import capture_logs
 
 from tfc.utils.path_redaction import (
@@ -57,6 +60,12 @@ CAPABILITY_PATHS = [
         f"/simulate/api/harness/ingress/{INGRESS_TOKEN}/v1/chat/completions",
         "/simulate/api/harness/ingress/[token]/v1/chat/completions",
     ),
+    (f"/model-hub/review-links/{SHARE_TOKEN}/", "/model-hub/review-links/[token]/"),
+    (
+        f"/model-hub/review-links/{SHARE_TOKEN}/items/{TRACE_ID}/",
+        f"/model-hub/review-links/[token]/items/{TRACE_ID}/",
+    ),
+    (f"/review/{SHARE_TOKEN}", "/review/[token]"),
 ]
 
 
@@ -117,6 +126,9 @@ def test_capability_link_redaction_inside_a_url_or_request_line():
         "/accounts/organization/invite/",
         "/accounts/notifications/unsubscribe/",
         "/model-hub/datasets/5f1e8a3b/rows/9a1b2c3d/",
+        "/model-hub/review-links/",
+        f"/model-hub/annotation-queues/{TRACE_ID}/invites/",
+        f"/tracer/topics/review/{TRACE_ID}/",
         "/tracer/shared/",
         "/tracer/shared-links/",
         f"/tracer/shared-links/{TRACE_ID}/",
@@ -166,10 +178,54 @@ def test_filter_rewrites_mapping_arguments():
     assert record.getMessage() == f'"GET /accounts/accept-invitation/{UID}/[token]/"'
 
 
-def test_app_startup_attaches_the_filter_to_django_request_loggers():
+def test_app_startup_attaches_the_filter_to_the_request_loggers():
     # Attached by TfcConfig.ready(), before this test calls anything.
+    assert {"django.request", "django.server", "granian.access"} == set(REQUEST_LOGGERS)
     for name in REQUEST_LOGGERS:
         assert TOKEN_PATH_FILTER in logging.getLogger(name).filters
+
+
+@pytest.mark.parametrize(
+    "path, logged",
+    [
+        *CAPABILITY_PATHS[-3:-1],
+        (
+            f"/accounts/password-reset-confirm/{UID}/{RESET_TOKEN}/",
+            f"/accounts/password-reset-confirm/{UID}/[token]/",
+        ),
+    ],
+)
+def test_the_server_access_log_shows_the_placeholder(path, logged):
+    from granian.log import DEFAULT_ACCESSLOG_FMT, log_request_builder
+
+    lines = _MessageList()
+    logger = logging.getLogger("granian.access")
+    disabled, level = logger.disabled, logger.level
+    logger.disabled = False
+    logger.setLevel(logging.INFO)
+    logger.addHandler(lines)
+    try:
+        log_request_builder(DEFAULT_ACCESSLOG_FMT)(
+            time.time(),
+            time.perf_counter(),
+            {
+                "addr_remote": "127.0.0.1",
+                "path": path,
+                "qs": "",
+                "method": "GET",
+                "scheme": "http",
+                "protocol": "HTTP/1.1",
+                "headers": lambda name: None,
+            },
+            200,
+        )
+    finally:
+        logger.removeHandler(lines)
+        logger.setLevel(level)
+        logger.disabled = disabled
+
+    (line,) = lines.messages
+    assert f"GET {logged} HTTP/1.1" in line
 
 
 def test_installing_again_keeps_one_filter_per_logger():
@@ -327,3 +383,39 @@ def test_reset_link_request_logs_the_placeholder(
     assert django_lines.messages
     assert not [line for line in django_lines.messages if RESET_TOKEN in line]
     assert [line for line in django_lines.messages if redacted in line]
+
+
+@pytest.mark.django_db
+def test_a_refused_sign_in_scope_logs_the_placeholder(
+    organization, workspace, monkeypatch
+):
+    from accounts import authentication
+    from accounts.models.user import User
+    from accounts.tests.test_rbac_regressions import _viewer_client
+
+    # As above: a fresh logger, so capture_logs sees its events.
+    monkeypatch.setattr(
+        authentication, "logger", structlog.get_logger(authentication.__name__)
+    )
+    path = f"/tracer/shared/{SHARE_TOKEN}/"
+    person = User.objects.create_user(
+        email="no-organization@example.com",
+        password="Synthetic-1a!",
+        name="No Organization",
+        config={},
+    )
+    auth = authentication.APIKeyAuthentication()
+    request = RequestFactory().get(path)
+    viewer = _viewer_client(organization, workspace)
+    with capture_logs() as events:
+        with pytest.raises(PermissionDenied):
+            auth._set_workspace_context(request, person)
+        with pytest.raises(PermissionDenied):
+            auth._resolve_workspace_access(request, person, organization, False)
+        assert viewer.post(path).status_code == status.HTTP_403_FORBIDDEN
+
+    refused = {e["reason"]: e["path"] for e in events if e["event"] == "access_denied"}
+    assert refused == dict.fromkeys(
+        ("no_organization", "not_an_organization_member", "read_only"),
+        "/tracer/shared/[token]/",
+    )

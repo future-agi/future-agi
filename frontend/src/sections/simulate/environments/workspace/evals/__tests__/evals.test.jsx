@@ -492,7 +492,7 @@ describe("EvalsStep — remove on a backend-backed env", () => {
 
     expect(await screen.findByText("no_misselling")).toBeInTheDocument();
     expect(screen.getByText("· Library")).toBeInTheDocument();
-    expect(screen.getByText("0.5 credits / call")).toBeInTheDocument();
+    expect(screen.getByText("0.001 credits / call")).toBeInTheDocument();
     expect(screen.getByText("conversation")).toBeInTheDocument();
     expect(screen.getByText("Call recording")).toBeInTheDocument();
     expect(screen.getByText("agent_prompt")).toBeInTheDocument();

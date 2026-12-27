@@ -371,6 +371,20 @@ export function waitingTagWords(name, action) {
   };
 }
 
+// Whether a budget has model limits and no limit of its own, and its entry does not
+// say that they hold alone (per_model_alone). They do not apply then, except on a
+// tag budget that waits for no save (tagBudgetWaits).
+export function modelLimitsIdle(entry) {
+  return (
+    !(Number(entry?.limit) > 0) &&
+    entry?.per_model_alone !== true &&
+    entryAction(entry) !== "warn" &&
+    Object.values(entry?.per_model || entry?.perModel || {}).some(
+      (limit) => Number(limit) > 0,
+    )
+  );
+}
+
 // Whether the tag budget `name` counts every request with its tag, but blocks or
 // throttles by that only after somebody has saved it again. `waiting` is the
 // config read's waiting_tag_budgets. An entry with request_tags is one that is to

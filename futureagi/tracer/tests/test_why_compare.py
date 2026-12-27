@@ -915,7 +915,7 @@ def test_each_trace_carries_the_other_measures_in_the_same_bounded_read(metric):
         assert "start_time >= %(start)s" in query
     # The groups are still defined by the LLM spans' linked versions.
     assert "latest_prompt_version_id IS NOT NULL) AS prompts" in query
-    assert params["read_bytes"] == 1024**3 and params["result_rows"] == 50_000
+    assert params["read_bytes"] == 4 * 1024**3 and params["result_rows"] == 50_000
 
 
 @pytest.mark.parametrize("metric", [PASS_RATE, ERROR_RATE])

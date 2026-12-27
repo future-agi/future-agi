@@ -9,7 +9,8 @@ configs in the window."""
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from clickhouse_driver.errors import ServerException
@@ -19,6 +20,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.clickhouse.v2.query_builders import why_events
+from tracer.services.why.collectors import agent
 
 pytestmark = pytest.mark.integration
 
@@ -130,6 +132,20 @@ def test_prompt_reads_split_linked_and_unlinked_llm_spans(ch):
         (r["version_id"], r["template_name"], r["template_version"], r["n"])
         for r in unlinked
     ] == [("", "Support", "v2", 1)]
+
+
+def test_releases_are_unread_on_a_spans_table_without_their_column(ch):
+    """This table has no ``release`` column: the server's own refusal reads
+    as an answer the lane could not get, not as a fault."""
+    project = SimpleNamespace(id=PROJECT)
+    start, end = (at.replace(tzinfo=UTC) for at in (H0, H0 + timedelta(hours=2)))
+
+    def read(sql, params):
+        return fetch(ch, sql, params)
+
+    assert agent._span_releases(project, start, end, read) is None
+    with pytest.raises(ServerException):
+        agent._span_releases(project, start, end, lambda *_: fetch(ch, "SELECT", {}))
 
 
 def test_model_ramp_reads_the_project_hourly_llm_counts(ch):

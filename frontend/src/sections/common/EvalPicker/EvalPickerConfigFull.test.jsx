@@ -8,6 +8,7 @@ import EvalPickerConfigFull from "./EvalPickerConfigFull";
 
 const { capturedProps } = vi.hoisted(() => ({
   capturedProps: {
+    dataset: null,
     tracing: null,
     simulation: null,
     llmPrompt: null,
@@ -523,7 +524,9 @@ describe("pinned decision binding hydration", () => {
 
   it("resets to an explicitly chosen version and does not reapply the saved binding on refetch", async () => {
     const evalData = savedBinding();
-    const view = renderConfigFull({ evalData });
+    // A host that runs the picked version.
+    const source = "simulation";
+    const view = renderConfigFull({ source, evalData });
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Authored bad"),
     );
@@ -537,7 +540,7 @@ describe("pinned decision binding hydration", () => {
         usage_count: 3,
       })),
     };
-    view.rerender(configFullTree({ evalData }));
+    view.rerender(configFullTree({ source, evalData }));
     await waitFor(() =>
       expect(screen.getByLabelText("Level 0")).toHaveValue("Version two bad"),
     );
@@ -668,6 +671,33 @@ describe("EvalPickerConfigFull — task preview time window", () => {
       ),
     ).toBe(false);
   });
+});
+
+describe("EvalPickerConfigFull — dataset test of a built-in evaluator", () => {
+  const originalDetail = stableEvalDetail.data;
+  beforeEach(() => {
+    capturedProps.dataset = null;
+  });
+  afterEach(() => {
+    stableEvalDetail.data = originalDetail;
+  });
+
+  // The dataset test offers no ranked run for a built-in evaluator.
+  it.each([
+    { source: "dataset", owner: "system", builtIn: true },
+    { source: "custom", owner: "system", builtIn: true },
+    { source: "dataset", owner: "user", builtIn: false },
+    { source: "custom", owner: "user", builtIn: false },
+  ])(
+    "says built-in: $builtIn for a $owner evaluator on $source",
+    async ({ source, owner, builtIn }) => {
+      stableEvalDetail.data = { ...DEFAULT_DETAIL, owner };
+      renderConfigFull({ source });
+      await waitFor(() =>
+        expect(capturedProps.dataset?.isSystemEval).toBe(builtIn),
+      );
+    },
+  );
 });
 
 describe("EvalPickerConfigFull — model hydration on edit", () => {

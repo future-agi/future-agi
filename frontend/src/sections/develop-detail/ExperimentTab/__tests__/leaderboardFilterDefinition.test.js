@@ -60,6 +60,28 @@ describe("leaderboard filter definition", () => {
     ]);
   });
 
+  it("offers no field the server's list of runs leaves without a value", () => {
+    // As results_catalog.project_run lists a run: no target, creator, tags or
+    // version number.
+    const listed = {
+      run_id: "e7010d3d-28f6-58ec-95b5-dad30c662e14",
+      label: "#14",
+      name: "Describe v2-gpt-4o",
+      status: "completed",
+      task_kind: "prompt",
+      source: "native",
+      kind: "execution",
+      config: { model: { name: "gpt-4o", params: {} }, tools: [] },
+      dataset_version: {
+        id: "01284c75-5d1e-4c6c-b5fd-dc3d3f57847f",
+        content_hash: "44615a320fcf4c3e",
+      },
+    };
+    expect(
+      leaderboardFilterDefinition([listed], []).map((x) => x.propertyId),
+    ).toEqual(["kind", "status", "split", "run_id", "has_errors", "trials"]);
+  });
+
   it("emits rows filterRuns understands (the ComplexFilter shape)", () => {
     const row = {
       column_id: "status",

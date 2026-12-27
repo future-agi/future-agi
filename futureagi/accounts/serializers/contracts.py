@@ -190,6 +190,8 @@ class AccountsUserProfileResponseSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True, allow_null=True)
     email = IDNAEmailField()
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
+    has_password = serializers.BooleanField()
+    signs_in_with_sso = serializers.BooleanField()
 
 
 class CreatedGatewayKeyRefSerializer(serializers.Serializer):

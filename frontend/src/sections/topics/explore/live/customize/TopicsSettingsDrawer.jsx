@@ -134,7 +134,13 @@ export default function TopicsSettingsDrawer({
   const units = unitWords(config);
   const paused = config.status === "paused_credits";
   const savedRate = config.coverage_rate ?? 1;
-  const [mode, setMode] = useState(config.reading_mode ?? "basic");
+  const savedMode =
+    config.basic_only == null
+      ? (config.reading_mode ?? "basic")
+      : config.basic_only
+        ? "basic"
+        : "model";
+  const [mode, setMode] = useState(savedMode);
   const [model, setModel] = useState(config.reading_model || "fast");
   const [all, setAll] = useState(savedRate >= 1);
   const [sample, setSample] = useState(
@@ -202,13 +208,13 @@ export default function TopicsSettingsDrawer({
   const atSaved =
     rate === savedRate &&
     model === (config.reading_model || "fast") &&
-    mode === (config.reading_mode ?? "basic");
+    mode === savedMode;
   const serverWeek = pricing.data?.week_estimate?.credits;
   let week = basic ? 0 : credits(model);
   if (!basic && atSaved && Number.isFinite(serverWeek))
     week = Math.round(serverWeek);
   const onCount = Object.values(enabled).filter(Boolean).length;
-  const needsConsent = !basic && config.reading_mode !== "model";
+  const needsConsent = !basic && savedMode !== "model";
   // An alert switched on with nowhere to send it is caught here, before
   // any request: the webhook field says what it needs.
   const noDestination = Boolean(alerts) && needsWebhook(saved, alerts);

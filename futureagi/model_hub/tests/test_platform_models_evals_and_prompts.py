@@ -157,6 +157,33 @@ def test_model_pickers_merge_discovered_models_prune_stale_and_honor_gateway_byo
     assert [m for m in AVAILABLE_MODELS if isinstance(m, dict)] == catalog_before
 
 
+def test_speech_models_keep_their_voices_after_an_openai_key_is_listed(
+    auth_client, organization, workspace
+):
+    key = ApiKey.objects.create(
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        key="synthetic-openai-key",
+    )
+    # OpenAI lists its speech models by their bare ids; tts-1-hd is not listed.
+    key.record_discovered_models(["tts-1", "gpt-4o"])
+
+    listed = auth_client.get("/model-hub/api/models_list/?search=tts-1")
+    assert listed.status_code == 200, listed.content
+    names = {r["model_name"] for r in listed.json()["results"]}
+    assert "openai/tts-1" in names
+    assert not names & {"tts-1", "tts-1-hd", "openai/tts-1-hd"}
+
+    # A saved prompt may name the bare id, or a model the picker hides.
+    for name in ("openai/tts-1", "tts-1", "openai/tts-1-hd"):
+        response = auth_client.get(f"/model-hub/api/model_voices/?model={name}")
+        assert response.status_code == 200, response.content
+        result = response.json()["result"]
+        assert len(result["supported_voices"]) == 6
+        assert result["default_voice"] == "alloy"
+
+
 def test_gateway_model_ids_resolve_for_eval_judges_with_direct_and_openrouter_byok(
     organization, workspace
 ):

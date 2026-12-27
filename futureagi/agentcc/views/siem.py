@@ -5,7 +5,10 @@ Owners and Admins manage; Members and Viewers can read, for the organization the
 request acts on; every queryset is built per request from that organization,
 so another org's destination or delivery is a 404. A webhook's signing secret
 appears in the create and rotate answers only; an OTLP header value never.
+Members and Viewers get a destination's URL without its path.
 """
+
+from urllib.parse import urlsplit
 
 from django.db.models import Count
 from django.http import Http404
@@ -58,13 +61,16 @@ def _time(value):
     return value.isoformat() if value else None
 
 
-def destination_json(destination, counts=None):
+def destination_json(destination, counts=None, *, full_url=True):
     counts = counts or {}
+    url = destination.url
+    if not full_url:
+        url = urlsplit(url)._replace(path="").geturl()
     return {
         "id": str(destination.id),
         "name": destination.name,
         "kind": destination.kind,
-        "url": destination.url,
+        "url": url,
         "streams": list(destination.streams or []),
         "enabled": destination.enabled,
         "auth_header": destination.auth_header,
@@ -184,12 +190,14 @@ class SIEMDestinationListView(_SIEMView):
             )
         counts = _counts(organization)
         destinations = AgentccSIEMDestination.objects.filter(organization=organization)
+        can_manage = is_gateway_admin(request)
         return self._gm.success_response(
             {
                 "export_available": export_enabled(),
-                "can_manage": is_gateway_admin(request),
+                "can_manage": can_manage,
                 "destinations": [
-                    destination_json(d, counts.get(d.id)) for d in destinations
+                    destination_json(d, counts.get(d.id), full_url=can_manage)
+                    for d in destinations
                 ],
             }
         )
@@ -223,7 +231,9 @@ class SIEMDestinationDetailView(_SIEMView):
         if destination is None:
             return self._gm.not_found("SIEM destination not found")
         counts = _counts(destination.organization).get(destination.id)
-        return self._gm.success_response(destination_json(destination, counts))
+        return self._gm.success_response(
+            destination_json(destination, counts, full_url=is_gateway_admin(request))
+        )
 
     @validated_request(
         request_serializer=SIEMDestinationUpdateRequestSerializer,

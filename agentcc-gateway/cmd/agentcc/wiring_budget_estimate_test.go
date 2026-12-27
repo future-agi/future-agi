@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -486,6 +488,59 @@ func TestStrictBudgetRefusesUnlimitedCallExceedingRemainingBudget(t *testing.T) 
 	if res := p.ProcessRequest(context.Background(), rc); res.Error == nil {
 		t.Fatalf("expected refusal for unlimited %s call under $%.4f strict budget", model, limit)
 	}
+}
+
+// A strict budget counts a prompt of numbers and code by the count for such text,
+// for a new call and for a fallback. Another budget counts about four characters
+// to a token, whatever the text is.
+func TestAStrictBudgetCountsDenseTextAsSuch(t *testing.T) {
+	const model, cheap = "gpt-4o", "gpt-4o-mini"
+	db := modeldb.New(modeldb.BundledModels, nil)
+	listed, _ := db.Get(model)
+	text := strings.Repeat("9f3a07c4e1b85d26", 25_000)
+	limit := 1.7 * float64(len(text)/4) * listed.Pricing.InputPerToken
+	call := func(model, text string) *models.RequestContext {
+		rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+		content, _ := json.Marshal(text)
+		rc.Request.Messages = []models.Message{{Role: "user", Content: content}}
+		rc.Metadata["auth_key_id"], rc.Metadata["auth_key_name"] = burstKey, "ci"
+		return rc
+	}
+	refused := func(p *budgetplugin.Plugin, rc *models.RequestContext) bool {
+		return p.ProcessRequest(context.Background(), rc).Error != nil
+	}
+	prose := strings.Repeat("some plain words ", len(text)/17)
+	for _, tc := range []struct {
+		name, text   string
+		strict, want bool
+	}{
+		{"strict", text, true, true},
+		{"strict, prose of the same size", prose, true, false},
+		{"not strict", text, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := refused(burstPlugin(limit, tc.strict), call(model, tc.text)); got != tc.want {
+				t.Errorf("a new call: refused = %t, want %t", got, tc.want)
+			}
+			p := burstPlugin(limit, tc.strict)
+			rc := call(cheap, tc.text)
+			if refused(p, rc) {
+				t.Fatalf("the call to %s was refused", cheap)
+			}
+			rc.RoutedModel = model
+			if got := p.HoldAttempt(context.Background(), rc, models.AttemptModelFallback, "openai", model) != nil; got != tc.want {
+				t.Errorf("its fallback: refused = %t, want %t", got, tc.want)
+			}
+		})
+	}
+	t.Run("a budget in the config file", func(t *testing.T) {
+		p := budgetplugin.New(budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, Keys: map[string]config.BudgetLevelConfig{"ci": {Limit: limit}}}),
+			budgetplugin.NewPricingLookup(nil), true, tenant.NewStore())
+		p.SetAdmissionEstimator(realEstimatorReserving(nil, 4096))
+		if refused(p, call(model, text)) {
+			t.Error("the call was refused, want it counted as any text of its size")
+		}
+	})
 }
 
 // Future AGI credits charge nothing for a call recorded with no cost, so a

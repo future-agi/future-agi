@@ -4,6 +4,7 @@ next to the release markers."""
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 
 from tracer.models.why import ChangeMarker
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
@@ -101,12 +102,62 @@ def test_a_spans_read_that_cannot_answer_leaves_the_markers(observe_project):
     def busy(*_):
         raise ReadDeadlineExceeded("budget")
 
-    origin, found = agent.collect(observe_project, START, END, busy)
-    assert origin == agent.FROM_MARKERS
-    assert [event["ref"] for event in found] == [str(recorded.id)]
-    # With no marker either, the lane is not connected.
+    with pytest.raises(lanes.PartlyRead) as unread:
+        agent.collect(observe_project, START, END, busy)
+    assert [event["ref"] for event in unread.value.events] == [str(recorded.id)]
+    assert _agent_lane(observe_project, busy) == (lanes.UNAVAILABLE, ["2.0"])
+    # With no marker either, the lane still says it could not be read.
     recorded.delete()
-    assert agent.collect(observe_project, START, END, busy) == ("", [])
+    assert _agent_lane(observe_project, busy) == (lanes.UNAVAILABLE, [])
+
+
+def _agent_lane(project, run):
+    """The lane's state and its events' labels, as the change list has them."""
+    found = events.collect(project, START, END, kinds=("agent",), run=run)
+    (row,) = found["sources"]
+    return row["state"], [event["label"] for event in found["events"]]
+
+
+@pytest.mark.django_db
+def test_the_other_lanes_answer_when_the_releases_cannot_be_read(observe_project):
+    models = [
+        {
+            "hour": hour.replace(tzinfo=None),
+            "model": name,
+            "provider": "",
+            "n": 10,
+        }
+        for hour, name in ((START - HOUR, "a"), (START + HOUR, "b"))
+    ]
+
+    def run(query, _params):
+        if "GROUP BY hour, release" in query:
+            raise ServerException("limit", code=ErrorCodes.TOO_MANY_BYTES)
+        return models
+
+    found = events.collect(
+        observe_project, START, END, kinds=("model", "agent"), run=run
+    )
+    states = {row["source"]: row["state"] for row in found["sources"]}
+    assert states == {"model": lanes.CONNECTED, "agent": lanes.UNAVAILABLE}
+    assert [event["label"] for event in found["events"]] == ["b"]
+
+
+@pytest.mark.django_db
+def test_a_spans_table_without_the_release_column_leaves_the_markers(observe_project):
+    marker(observe_project, "2.0", START + HOUR)
+
+    def no_column(*_):
+        raise ServerException("release", code=ErrorCodes.UNKNOWN_IDENTIFIER)
+
+    assert _agent_lane(observe_project, no_column) == (lanes.UNAVAILABLE, ["2.0"])
+
+    # Any other refusal is a fault in the statement, and says so.
+    def broken(*_):
+        raise ServerException("syntax", code=ErrorCodes.SYNTAX_ERROR)
+
+    with pytest.raises(ServerException):
+        _agent_lane(observe_project, broken)
 
 
 @pytest.mark.django_db

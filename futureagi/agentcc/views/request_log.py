@@ -1,5 +1,6 @@
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from typing import cast
 
 import structlog
@@ -41,15 +42,19 @@ from agentcc.serializers.request_log import (
     AgentccRequestVolumeQuerySerializer,
     AgentccRequestVolumeResponseSerializer,
     AgentccRequestVolumeSerializer,
+    AgentccRunListResponseSerializer,
+    AgentccRunSerializer,
     AgentccSessionSerializer,
 )
 from agentcc.serializers.request_queries import (
     GatewayRequestLogQuerySerializer,
     GatewayRequestLogStatusQuerySerializer,
+    GatewayRunQuerySerializer,
 )
 from agentcc.services.analytics import (
     ChartWindowTooLarge,
     InvalidGranularity,
+    check_volume_window,
     get_request_volume,
     parse_time_zone,
     parse_volume_time_range,
@@ -65,10 +70,27 @@ from agentcc.services.failed_attempts import (
     failed_provider_matches,
     with_failed_attempts,
 )
+from agentcc.services.provider_label import MANAGED, is_managed_label
 from agentcc.services.read_time_limit import limit_read_time
+from agentcc.services.request_log_facts import (
+    DENIED,
+    FACTS_KEY,
+    agent_q,
+    error_category_q,
+    error_class_q,
+    policy_variant_q,
+    within_own_period,
+)
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
+from agentcc.services.request_log_runs import (
+    count_unrecorded,
+    describe_runs,
+    group_runs,
+)
+from tfc.services.csv_export import wants_exact_csv_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import ExtendedPageNumberPagination
 
 logger = structlog.get_logger(__name__)
 
@@ -134,33 +156,45 @@ def _number_property_names(organization):
     )
 
 
-# Query param: column of the log entry v2 list filters.
+# Query param: column of the log entry v2 list filters not covered by _FACT_FILTERS.
 V2_LIST_FILTERS = {
     "credential_type": "credential_type",
-    "agent_id": "agent_id",
-    "run_id": "agent_run_id",
-    "step": "agent_step",
-    "policy_variant": "policy_variant",
     "env": "agent_env",
 }
 
 
 def _error_category_q(categories):
-    """Rows in any of the categories: the column, or for a row without one the
-    metadata key that rows stored before the column existed carry. The volume
-    strip (get_request_volume) reads a row's category the same way."""
-    return Q(error_category__in=categories) | Q(
-        error_category__isnull=True, metadata__error_category__in=categories
-    )
+    """Rows in any of the categories: the column, gateway_log facts, or for a
+    denied tool call stored before either existed, metadata.error_category."""
+    match = Q(error_category__in=categories) | error_category_q(categories)
+    if DENIED in categories:
+        match |= Q(
+            error_category__isnull=True,
+            metadata__error_category=DENIED,
+        ) & ~Q(metadata__has_key=FACTS_KEY)
+    return match
 
 
 def _error_class_q(error_classes):
-    """Rows whose metadata or any recorded attempt carries one of the error classes."""
+    """Rows whose metadata, recorded attempts, or gateway_log facts carry one of the error classes."""
     match = Q()
     for error_class in error_classes:
         match |= Q(metadata__contains={"error_class": error_class})
         match |= Q(metadata__contains={"attempts": [{"error_class": error_class}]})
-    return match
+    return match | error_class_q(error_classes)
+
+
+# Filters on what the gateway recorded about a request, by query parameter
+# (matching both v2 columns / legacy metadata and gateway_log facts).
+_FACT_FILTERS: dict[str, Callable[..., Q]] = {
+    "agent_id": lambda values: Q(agent_id__in=values) | agent_q("agent_id", values),
+    "step": lambda values: Q(agent_step__in=values) | agent_q("step", values),
+    "error_class": _error_class_q,
+    "error_category": _error_category_q,
+    "policy_variant": lambda values: (
+        Q(policy_variant__in=values) | policy_variant_q(values)
+    ),
+}
 
 
 def _apply_search(queryset, raw_query, request, since):
@@ -178,6 +212,11 @@ def _apply_search(queryset, raw_query, request, since):
         | Q(session_id__icontains=q)
         | failed_provider_matches(q, get_request_organization(request), since)
     )
+
+
+class _RunPagination(ExtendedPageNumberPagination):
+    page_size = 50
+    max_page_size = 100
 
 
 class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelViewSet):
@@ -204,6 +243,43 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
     def get_queryset(self):
         queryset = super().get_queryset()
         return self._apply_filters(queryset)
+
+    def _apply_fact_filters(self, queryset, params):
+        """Filters on what the gateway recorded about a request (request_log_facts).
+
+        A run names few of an organization's requests, which the metadata index
+        finds, and so do the tool calls the gateway refused. Any other value can
+        name a large part of them, so it needs a start time or a run: counting it
+        over the whole history would read most of the table.
+        """
+        # The volume strip reads its own window, a session its own requests.
+        bounded = getattr(self, "action", None) in (
+            "volume",
+            "session_detail",
+        ) or bool(parse_datetime(params.get("started_after") or ""))
+        few = False
+        raw_run_ids = params.get("run_id")
+        if raw_run_ids:
+            few = True
+            run_ids = _parse_csv(raw_run_ids)
+            # Only separators name no run, which is not the same as no filter.
+            queryset = (
+                queryset.filter(Q(agent_run_id__in=run_ids) | agent_q("run_id", run_ids))
+                if run_ids
+                else queryset.none()
+            )
+        for name, matching in _FACT_FILTERS.items():
+            values = _parse_csv(params.get(name))
+            if not values:
+                continue
+            if name == "error_category" and set(values) == {DENIED}:
+                few = True
+            elif not bounded and not raw_run_ids:
+                raise ValueError(
+                    f"Choose a start time (started_after) to filter by {name}."
+                )
+            queryset = queryset.filter(matching(values))
+        return within_own_period(queryset) if few and not bounded else queryset
 
     def _apply_filters(self, queryset):
         """Apply all supported query param filters."""
@@ -233,7 +309,14 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
 
         providers = _parse_csv(params.get("provider"))
         if providers:
-            queryset = queryset.filter(provider__in=providers)
+            provider_match = Q(provider__in=providers)
+            # The console names a managed call's provider by this label; the
+            # row itself stores the upstream's id.
+            if any(is_managed_label(provider) for provider in providers):
+                provider_match |= _metadata_matches_any("billing_mode", [MANAGED])
+            queryset = queryset.filter(provider_match)
+
+        queryset = self._apply_fact_filters(queryset, params)
 
         for tag in RequestLogTag:
             values = _parse_csv(params.get(tag.value))
@@ -262,19 +345,16 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                 | _metadata_matches_any("billing_mode", billing_modes)
             )
 
-        error_categories = _parse_csv(params.get("error_category"))
-        if error_categories:
-            queryset = queryset.filter(_error_category_q(error_categories))
-
-        error_classes = _parse_csv(params.get("error_class"))
-        if error_classes:
-            queryset = queryset.filter(_error_class_q(error_classes))
-
         # Log entry v2 filters: any listed value matches.
         for param, column in V2_LIST_FILTERS.items():
             values = _parse_csv(params.get(param))
             if values:
-                queryset = queryset.filter(**{f"{column}__in": values})
+                if param == "env":
+                    queryset = queryset.filter(
+                        Q(agent_env__in=values) | agent_q("env", values)
+                    )
+                else:
+                    queryset = queryset.filter(**{f"{column}__in": values})
 
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
@@ -322,18 +402,6 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         is_stream = params.get("is_stream")
         if is_stream not in (None, ""):
             queryset = queryset.filter(is_stream=_parse_bool(is_stream))
-
-        account_pool_raw = params.get("account_pool_id")
-        if account_pool_raw:
-            account_pool_ids = [
-                part.strip()
-                for part in str(account_pool_raw).split(",")
-                if part.strip()
-            ]
-            if account_pool_ids:
-                queryset = queryset.filter(
-                    metadata__account_pool_id__in=account_pool_ids
-                )
 
         is_unpriced = params.get("is_unpriced")
         if is_unpriced not in (None, ""):
@@ -554,10 +622,11 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             period_start, period_end, granularity = parse_volume_time_range(
                 request.query_params
             )
-            queryset = self.get_queryset()
-            # get_queryset applied the error_category filter.
+            check_volume_window(
+                get_request_organization(request), period_start, period_end
+            )
             result = get_request_volume(
-                queryset,
+                self.get_queryset(),
                 period_start,
                 period_end,
                 granularity,
@@ -571,6 +640,40 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         except Exception as e:
             logger.exception("request_log_volume_error", error=str(e))
             return self._gm.bad_request("Could not count requests over time")
+
+    @validated_request(
+        auto_schema=ExplicitQueryAutoSchema,
+        query_serializer=GatewayRunQuerySerializer,
+        responses={
+            200: AgentccRunListResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=_RunPagination)
+    def runs(self, request):
+        """Agent runs with a request in a time window, last active first."""
+        query = request.validated_query_data
+        start, end = query["start"], query["end"]
+        # The caller's log scope, without the list's own filters: q is a run's.
+        logs = super().get_queryset()
+        try:
+            page = self.paginate_queryset(
+                group_runs(logs, start, end, search=query.get("q", ""))
+            )
+            response = self.get_paginated_response(
+                AgentccRunSerializer(describe_runs(logs, page), many=True).data
+            )
+            response.data["start"] = start
+            response.data["end"] = end
+            response.data["unrecorded_request_count"] = count_unrecorded(
+                logs, start, end
+            )
+            return response
+        except (Http404, NotFound) as e:
+            return self._gm.not_found(str(e))
+        except Exception as e:
+            logger.exception("request_log_runs_error", error=str(e))
+            return self._gm.bad_request("Could not group requests by run")
 
     @action(detail=False, methods=["get"])
     @limit_read_time
@@ -725,6 +828,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
                             queryset,
                             property_names,
                             number_names=set(_number_property_names(organization)),
+                            escape_cells=not wants_exact_csv_values(request),
                         ),
                         request,
                         organization,

@@ -431,6 +431,56 @@ describe("AgentConnectionsTab", () => {
     );
   });
 
+  it("takes the API key again when the server asks for it to move the endpoint", async () => {
+    const endpointAgent = {
+      ...HOSTED_AGENT_DETAIL,
+      id: "endpoint-moved",
+      agent_type: "text",
+      agent_kind: "endpoint",
+      provider: "others",
+      source: null,
+      assistant_id: null,
+      contact_number: null,
+      websocket_url: "https://orders.example.com/v1/chat",
+    };
+    const editUrl = `/simulate/agent-definitions/${endpointAgent.id}/edit/`;
+    const movedUrl = "https://orders-v2.example.com/v1/chat";
+    const refusal =
+      "Enter the API key again to change where the endpoint URL connects.";
+    serveAgent(endpointAgent);
+    (axios.put as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce({ response: { data: { detail: refusal } } })
+      .mockResolvedValueOnce({ data: {} });
+
+    renderTab(endpointAgent.id);
+
+    fireEvent.click(await screen.findByTestId("connections-endpoint-edit"));
+    const keyInput = screen.getByTestId("connections-endpoint-key-input");
+    expect(keyInput).toHaveAttribute("type", "password");
+    fireEvent.change(screen.getByTestId("connections-endpoint-input"), {
+      target: { value: movedUrl },
+    });
+    fireEvent.click(screen.getByTestId("connections-endpoint-save"));
+
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(axios.put).toHaveBeenLastCalledWith(editUrl, {
+      websocket_url: movedUrl,
+    });
+
+    fireEvent.change(keyInput, { target: { value: " sk-chat-new " } });
+    fireEvent.click(screen.getByTestId("connections-endpoint-save"));
+
+    await waitFor(() =>
+      expect(axios.put).toHaveBeenLastCalledWith(editUrl, {
+        websocket_url: movedUrl,
+        api_key: "sk-chat-new",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("connections-endpoint-key-input")).toBeNull(),
+    );
+  });
+
   it("locks the endpoint URL edit for an endpoint agent an environment manages", async () => {
     const endpointAgent = {
       ...HOSTED_AGENT_DETAIL,

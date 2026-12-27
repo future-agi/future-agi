@@ -41,7 +41,6 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
-    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -284,11 +283,11 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(
-            filter_user_environment_names(
-                getattr(runtime, "required_variable_names", None) or []
-            )
-        )
+        {
+            name
+            for name in getattr(runtime, "required_variable_names", None) or []
+            if isinstance(name, str) and name and not is_reserved_environment_name(name)
+        }
         - held
     )
 
@@ -342,9 +341,12 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(
-            filter_user_environment_names(version_credential_names(production))
-        )
+        # Names a person saved a value under, so any of them may be needed.
+        names |= {
+            name
+            for name in version_credential_names(production)
+            if not is_reserved_environment_name(name)
+        }
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]

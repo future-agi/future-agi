@@ -41,7 +41,7 @@ def absent(monkeypatch, dotted: str) -> None:
 def billing_module(monkeypatch, *, price=2.0, applies=True):
     module = type(sys)("ee.agenthub.topics.billing")
     module.applies = lambda organization: applies
-    module.price_per_1k = lambda reading_model: price
+    module.price_per_1k = lambda reading_model, org_id: price
     monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", module)
     parent = sys.modules.get("ee.agenthub.topics")
     if parent is not None:

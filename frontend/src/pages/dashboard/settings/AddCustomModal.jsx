@@ -22,14 +22,10 @@ import PropTypes from "prop-types";
 import { useForm, useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
-import { customModelValidation } from "./validation";
+import { customModelValidation, readCredentialText } from "./validation";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ConfigureCustomModel from "./ConfigureCustomModel";
-import CustomModelPatternFields, {
-  validMatchPattern,
-  validMatchPriority,
-} from "src/components/custom-model-dropdown/CustomModelPatternFields";
 import APIKeyForm from "src/components/custom-model-dropdown/APIKeyForm";
 import { ShowComponent } from "src/components/show";
 import {
@@ -165,20 +161,6 @@ const AddCustomModalForm = ({
   isValid,
 }) => {
   const [radioValue, setRadioValue] = useState(RADIO_VALUES.CUSTOM_PROVIDER);
-  const matchPattern = useWatch({ control, name: "matchPattern" }) ?? "";
-  const matchPriority = useWatch({ control, name: "matchPriority" }) ?? 0;
-  const setMatchPattern = (value) =>
-    setValue("matchPattern", value, {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-  const setMatchPriority = (value) =>
-    setValue("matchPriority", value, {
-      shouldDirty: true,
-      shouldValidate: true,
-    });
-  const matchingValid =
-    validMatchPattern(matchPattern) && validMatchPriority(matchPriority);
   const clearedFieldsRef = useRef({});
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -225,6 +207,7 @@ const AddCustomModalForm = ({
     onSuccess: (data) => {
       const message = data?.data?.message;
       queryClient.invalidateQueries({ queryKey: ["customModals"] });
+      queryClient.invalidateQueries({ queryKey: ["model-list"] });
       enqueueSnackbar(
         message || `Model has been ${edit ? "updated" : "added"}`,
         { variant: "success" },
@@ -235,7 +218,6 @@ const AddCustomModalForm = ({
   });
 
   const onSubmit = (data) => {
-    if (!matchingValid) return;
     let configJson = {};
 
     if (data.modelProvider === MODEL_PROVIDERS.CUSTOM) {
@@ -245,8 +227,7 @@ const AddCustomModalForm = ({
           configJson.headers[element.key.trim()] = element.value.trim();
         }
       });
-      configJson.api_base =
-        data.apiBase || configJson.headers.api_base || "";
+      configJson.api_base = data.apiBase || configJson.headers.api_base || "";
       configJson.custom_provider = true;
       delete data.apiBase;
     }
@@ -270,14 +251,7 @@ const AddCustomModalForm = ({
       data.modelProvider === MODEL_PROVIDERS.SAGEMAKER
     ) {
       if (currentTab === TABS.JSON && data[FIELD_NAMES.AWS_CREDENTIALS_JSON]) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.AWS_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.AWS_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.AWS_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = data[FIELD_NAMES.AWS_CREDENTIALS_JSON];
-        }
+        configJson = readCredentialText(data[FIELD_NAMES.AWS_CREDENTIALS_JSON]);
       } else {
         configJson.aws_access_key_id = data.awsAccessKeyId;
         configJson.aws_secret_access_key = data.awsSecretAccessKey;
@@ -290,14 +264,9 @@ const AddCustomModalForm = ({
         currentTab === TABS.JSON &&
         data[FIELD_NAMES.AZURE_CREDENTIALS_JSON]
       ) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.AZURE_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.AZURE_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.AZURE_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = data[FIELD_NAMES.AZURE_CREDENTIALS_JSON];
-        }
+        configJson = readCredentialText(
+          data[FIELD_NAMES.AZURE_CREDENTIALS_JSON],
+        );
       } else {
         configJson.api_base = data.azureApiBase;
         if (data.azureApiVersion) {
@@ -313,14 +282,10 @@ const AddCustomModalForm = ({
         currentTab === TABS.JSON &&
         data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON]
       ) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = { key: data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON] };
-        }
+        configJson = readCredentialText(
+          data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON],
+          { plainKey: true },
+        );
       } else {
         configJson.key = data.key;
         configJson.api_base = data.apiBaseUrl;
@@ -332,8 +297,6 @@ const AddCustomModalForm = ({
       model_provider: data.modelProvider,
       input_token_cost: data.inputTokenCost,
       output_token_cost: data.outputTokenCost,
-      match_pattern: matchPattern,
-      match_priority: Number(matchPriority),
       config_json: configJson,
     };
 
@@ -553,13 +516,6 @@ const AddCustomModalForm = ({
           </RadioGroup>
         </Stack>
         <Box sx={dynamicFieldsWrapperStyles}>
-          <CustomModelPatternFields
-            pattern={matchPattern}
-            priority={matchPriority}
-            onPatternChange={setMatchPattern}
-            onPriorityChange={setMatchPriority}
-            disabled={loading}
-          />
           <ShowComponent
             condition={radioValue === RADIO_VALUES.CUSTOM_PROVIDER}
           >
@@ -893,7 +849,7 @@ const AddCustomModalForm = ({
             size="small"
             loading={loading}
             aria-label={edit ? "Update custom model" : "Add custom model"}
-            disabled={!isValid || !matchingValid}
+            disabled={!isValid}
           >
             {edit ? "Update" : "Add"} Custom model
           </LoadingButton>
@@ -1052,7 +1008,9 @@ const AddCustomModal = ({ open, onClose, onRefresh, data, edit }) => {
     >
       <Box sx={drawerBoxStyles}>
         <AddCustomModalForm
-          onClose={onClose}
+          // After a save too: the next model starts from an empty form, not
+          // from the last one's name and key.
+          onClose={resetFormAndClose}
           handleClose={handleClose}
           onRefresh={onRefresh}
           edit={edit}

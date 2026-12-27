@@ -22,7 +22,8 @@ import { useState } from "react";
 
 import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
-import { formatUsageUnit, fUsage } from "src/utils/format-number";
+import { fUsage } from "src/utils/format-number";
+import { formatUsageUnit } from "./usage-units";
 
 WorkspaceBreakdown.propTypes = {
   dimension: PropTypes.string.isRequired,

@@ -24,6 +24,7 @@ from simulate.services.harness_agent_versions import (
     credential_set,
     missing_required_choices,
     values_gate,
+    values_to_warn_of,
     version_credential_names,
 )
 from simulate.services.harness_versioning import hashing
@@ -425,6 +426,21 @@ def test_a_change_with_every_required_value_names_none(auth_client, agent, produ
     body = _set(auth_client, agent, secret_values={"DB_URL": "pg://x"})
 
     assert body["missing_required_names"] == []
+
+
+def test_a_value_production_has_and_a_version_lacks_is_named(
+    auth_client, agent, production
+):
+    saved = {"DB_URL": "pg://x", "GIT_SHA": "a" * 40, "NODE_OPTIONS": "--no-warnings"}
+    first = _set(auth_client, agent, secret_values=saved)
+    _passed(first["version"]["id"])
+    second = _set(auth_client, agent, remove_names=["GIT_SHA", "NODE_OPTIONS"])
+    held, lacking = (
+        HarnessAgentVersionRuntime.objects.get(agent_version_id=one["version"]["id"])
+        for one in (first, second)
+    )
+
+    assert values_to_warn_of(lacking, held) == ["GIT_SHA", "NODE_OPTIONS"]
 
 
 # --- the gate before a build, rebuild or run -------------------------------------------

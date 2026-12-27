@@ -9,8 +9,12 @@ from unittest.mock import patch
 import pytest
 from django.test import Client, override_settings
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from accounts.models import Organization
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.services.token_service import issue_tokens
+from accounts.tests.waitlist_fixtures import waitlist_on  # noqa: F401
 from agentcc.key_permissions import explicit_scope_matches
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.mcp_connect_generation import (
@@ -100,6 +104,68 @@ def _complete_user_connect(client, vendor, server_id=SERVER_ID):
     code, state = vendor.authorize(url)
     page = browser.get(CALLBACK_PATH, {"code": code, "state": state, "iss": ISSUER})
     assert page.status_code == 200, page.content
+
+
+def _signed_in(user):
+    """A client with a real sign-in, so the routes' own authentication runs."""
+    client = APIClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {issue_tokens(user)['access']}")
+    return client
+
+
+def _own_account_replies(client):
+    return [
+        client.post(START.format(SERVER_ID), {}, format="json"),
+        client.delete(f"/agentcc/mcp/connect/{SERVER_ID}/"),
+    ]
+
+
+def _per_user_server(organization):
+    entry = {
+        "url": SERVER_URL,
+        "transport": "http",
+        "credential": {"mode": "per_user"},
+    }
+    seed_config(organization, {SERVER_ID: entry})
+
+
+def test_own_account_routes_follow_the_required_second_factor(
+    organization, user, workspace, vendor, purges
+):
+    _per_user_server(organization)
+    client = _signed_in(user)
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa=True,
+        require_2fa_grace_period_days=0,
+        require_2fa_enforced_at=timezone.now() - timedelta(days=30),
+    )
+    for reply in _own_account_replies(client):
+        assert reply.status_code == 403, reply.content
+        assert "2fa_required" in reply.content.decode()
+
+    # Within the grace period, and with a second factor, the routes answer.
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa_grace_period_days=60
+    )
+    _complete_user_connect(client, vendor)
+    Organization.objects.filter(pk=organization.pk).update(
+        require_2fa_grace_period_days=0
+    )
+    UserTOTPDevice.objects.create(
+        user=user, secret_encrypted="synthetic-secret", confirmed=True
+    )
+    assert [r.status_code for r in _own_account_replies(client)] == [200, 200]
+
+
+@pytest.mark.usefixtures("waitlist_on")
+def test_own_account_routes_follow_the_launch_waitlist(organization, user, workspace):
+    client = _signed_in(user)
+    for reply in _own_account_replies(client):
+        assert reply.status_code != 403, reply.content
+    Organization.objects.filter(pk=organization.pk).update(waitlist_gated=True)
+    for reply in _own_account_replies(client):
+        assert reply.status_code == 403, reply.content
+        assert "waitlisted" in reply.content.decode()
 
 
 def test_personal_key_toggle_enforces_owner_only_and_org_isolation(

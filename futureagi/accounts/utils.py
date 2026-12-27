@@ -25,7 +25,7 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from slack_sdk import WebhookClient
 
-from accounts.invite_tokens import invite_token_generator
+from accounts.invite_tokens import invite_token_generator, record_accept_link_sent
 from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
@@ -1022,6 +1022,7 @@ def send_invite_email(
     }
     template = "existing_user_invite.html"
     link = None
+    has_accept_link = False
     if not existing.is_active:
         template = "invite_user.html"
         if (
@@ -1053,6 +1054,7 @@ def send_invite_email(
         and offer.accepted_by_id in (None, existing.pk)
     ):
         context["invite_link"] = build_existing_user_invite_accept_link(existing, offer)
+        has_accept_link = True
 
     recipient = existing.email
     user_id = str(existing.pk)
@@ -1061,6 +1063,8 @@ def send_invite_email(
     def deliver():
         try:
             email_helper(subject, template, context, [recipient])
+            if has_accept_link:
+                record_accept_link_sent(offer)
         except Exception as exc:  # noqa: BLE001 - mail failures log the class only
             logger.error(
                 "invite_email_failed",

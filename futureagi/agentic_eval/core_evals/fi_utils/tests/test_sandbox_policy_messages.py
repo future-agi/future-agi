@@ -1,7 +1,7 @@
 """What a code eval's sandbox refusal says must be what the sandbox enforces.
 
-A code eval (custom_code_eval) runs on the code-executor service with its
-default network, "egress" (code-executor/server.py). There:
+A code eval (custom_code_eval) runs on the code-executor service
+(code-executor/server.py). There:
 
 - Files: nsjail binds the container's root read only (server.py _jail_mounts,
   "-R /") and gives each run its own empty tmpfs /tmp and /dev/shm. Writing
@@ -10,9 +10,10 @@ default network, "egress" (code-executor/server.py). There:
   fa-code-executor AppArmor profile denies some kernel interfaces. Opening a
   file that uid may not open fails with EACCES, whether the code meant to
   read it or to write it; the error text does not say which.
-- Network: egress_guard.py's nftables policy lets the run resolve names and
-  connect to public addresses on CODE_EXECUTOR_EGRESS_PORTS (80 and 443 by
-  default) and rejects private, local and other non-public destinations.
+- Network: none by default. With CODE_EXECUTOR_ALLOW_NETWORK=true,
+  egress_guard.py's nftables policy lets the run resolve names and connect to
+  public addresses on CODE_EXECUTOR_EGRESS_PORTS (80 and 443 by default) and
+  rejects private, local and other non-public destinations.
 
 So no message may say a code eval cannot write files or cannot use the
 network, and a refused read is never called a file write.
@@ -147,6 +148,15 @@ def test_the_executor_still_allows_public_egress_on_80_and_443_by_default():
     message = exceptions.SANDBOX_POLICY_MESSAGES["network"]
     assert "public internet addresses" in message
     assert "80 and 443" in message
+
+
+def test_the_network_message_says_access_is_off_until_it_is_turned_on():
+    server = (CODE_EXECUTOR / "server.py").read_text(encoding="utf-8")
+
+    # Runs share the container's network (-N) only with the setting on.
+    assert '["-N"] if _allow_network_setting() else []' in server
+    message = exceptions.SANDBOX_POLICY_MESSAGES["network"]
+    assert "only where this deployment turns it on" in message
 
 
 def test_in_worker_fallback_is_completely_removed(monkeypatch):

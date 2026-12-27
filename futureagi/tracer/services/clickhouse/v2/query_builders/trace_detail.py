@@ -32,10 +32,6 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    content_unavailable_sides,
-)
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
@@ -523,6 +519,7 @@ def retrieve_trace_detail_ch(
         TraceDetailNotFound,
         read_saved_tags,
         read_trace_detail,
+        read_trace_row_tags,
     )
     from tracer.views.trace import _project_workspace_scope_q
 
@@ -782,11 +779,6 @@ def retrieve_trace_detail_ch(
             "eval_status": None,
             "prompt_version": None,
         }
-        unavailable = content_unavailable_sides(row)
-        if unavailable:
-            # The stored preview is shown; the UI marks it as not the full
-            # content.
-            span_data[CONTENT_UNAVAILABLE_KEY] = unavailable
 
         span_map[span_id] = {
             "observation_span": span_data,
@@ -1028,13 +1020,22 @@ def retrieve_trace_detail_ch(
     # tags, else the root span's ingested tags (never the span's saved tags).
     # Both are read outside the span entries the step below cleans, so they go
     # through it as ``header_tags`` and are served cleaned where the trace is
-    # withheld. With it off the header shows the root span's tags, as before.
+    # withheld. With it off the header shows the tags of the trace's own row
+    # and, for a trace nobody tagged, the root span's tags.
     header_tags: list[Any] | None = None
     if trace_data is None and saved_tags_enabled():
         header_tags = list(
             saved_trace_tags
             if saved_trace_tags is not None
             else parse_ingested_tags(ingested_span_tags.get(root_span_id or ""))
+        )
+    elif trace_data is None:
+        # Tagged in Observe: the tags the trace list shows for it.
+        header_tags = (
+            read_trace_row_tags(
+                analytics=analytics, project_id=project_id, trace_id=str(trace_id)
+            )
+            or None
         )
     trace_data, trace_withheld = _withhold_trace_recordings(
         request,
@@ -1102,10 +1103,6 @@ def retrieve_trace_detail_ch(
                 header_tags if header_tags is not None else (root_obs.get("tags") or [])
             ),
         }
-        # The header copies the root's input/output: when a side is only the
-        # stored preview, the header says so too (inline roots are unchanged).
-        if root_unavailable := root_obs.get(CONTENT_UNAVAILABLE_KEY):
-            trace_data[CONTENT_UNAVAILABLE_KEY] = list(root_unavailable)
 
     result: TraceDetail = {
         "trace": trace_data,

@@ -6,6 +6,10 @@ import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { BestMark } from "./BoardParts";
 import { LEADERBOARD_TEMPLATES } from "./leaderboardModel";
+import useCanEditLeaderboards, {
+  VIEWER_LEADERBOARD_REASON,
+} from "./useCanEditLeaderboards";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 
 const EXAMPLE = [
   { name: "gpt-4o · concise-v2", score: "95.0%", fill: 0.95 },
@@ -71,6 +75,7 @@ function ExamplePreview() {
 }
 
 export default function LeaderboardsEmpty({ onNew, onTemplate }) {
+  const canEdit = useCanEditLeaderboards();
   return (
     <Stack
       alignItems="center"
@@ -86,16 +91,19 @@ export default function LeaderboardsEmpty({ onNew, onTemplate }) {
           rises to the top.
         </Typography>
       </Box>
-      <Button
-        variant="contained"
-        color="primary"
-        size="small"
-        startIcon={<Iconify icon="solar:add-linear" width={18} />}
-        onClick={onNew}
-        sx={{ typography: "body2" }}
-      >
-        New leaderboard
-      </Button>
+      <ViewerLock locked={!canEdit} title={VIEWER_LEADERBOARD_REASON}>
+        <Button
+          variant="contained"
+          color="primary"
+          size="small"
+          disabled={!canEdit}
+          startIcon={<Iconify icon="solar:add-linear" width={18} />}
+          onClick={onNew}
+          sx={{ typography: "body2" }}
+        >
+          New leaderboard
+        </Button>
+      </ViewerLock>
       <Stack
         direction={{ xs: "column", sm: "row" }}
         gap={1}
@@ -104,9 +112,11 @@ export default function LeaderboardsEmpty({ onNew, onTemplate }) {
         {LEADERBOARD_TEMPLATES.map((t) => (
           <ButtonBase
             key={t.id}
+            disabled={!canEdit}
             onClick={() => onTemplate(t.initial)}
             data-testid={`leaderboards-template-${t.id}`}
             sx={{
+              "&.Mui-disabled": { opacity: 0.6 },
               flex: 1,
               display: "block",
               textAlign: "left",

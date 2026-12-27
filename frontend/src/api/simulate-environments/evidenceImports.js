@@ -342,7 +342,7 @@ export function useAddEvidenceCases(envId, importId) {
 export function useEvidenceImports(envId) {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  useEnvironmentStatusSocket({
     enabled: isEnabled,
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
@@ -360,13 +360,13 @@ export function useEvidenceImports(envId) {
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
     retry: false,
+    // With the socket up too: a last batch with nothing left to draft ends the
+    // drafting without an event.
     refetchInterval: (query) =>
-      fallbackRefetchInterval(query, {
-        active:
-          Array.isArray(query.state.data) &&
-          query.state.data.some((item) => item.status === "drafting"),
-        baseMs: REVIEW_POLL_MS,
-      }),
+      Array.isArray(query.state.data) &&
+      query.state.data.some((item) => item.status === "drafting")
+        ? REVIEW_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

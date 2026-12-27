@@ -424,8 +424,8 @@ func (q *QuotaTracker) IsCapped(acct *Account) bool {
 // hold is what keeps acct from taking a request for model now: a cap it has
 // reached (the daily token cap resets at the next UTC day, the monthly USD cap
 // at the next UTC month), or else its own rest or the model's. A resting hold
-// with no wait is an account whose calls in flight hold what is left of a cap
-// (Reserve).
+// with no wait is an account that Reserve refused, though its cap is not
+// reached here yet.
 func (q *QuotaTracker) hold(acct *Account, model string) AccountHold {
 	now := q.now().UTC()
 	snap := q.Snapshot(acct)

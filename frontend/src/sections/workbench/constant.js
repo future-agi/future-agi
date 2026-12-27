@@ -28,6 +28,13 @@ export const createDraftPayload = {
   ],
 };
 
+// The window the editor opens on a new draft: `fromOption` in the navigation
+// state of the Prompts start page and its create menu (PromptSection reads it).
+export const PROMPT_START = {
+  GENERATE: "gen_ai",
+  IMPROVE: "improve_prompt",
+};
+
 export const dummyEvaluationData = {
   status: true,
   result: {

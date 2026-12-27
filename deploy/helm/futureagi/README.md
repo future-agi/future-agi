@@ -85,16 +85,13 @@ helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VER
 - The packaged chart is also attached to the GitHub Release `vX.Y.Z` (see
   [Verify](#verify)), for registries that cannot proxy GHCR.
 
-> **Before the first published chart.** Until a platform release that
-> contains this chart ships, `oci://ghcr.io/future-agi/charts/futureagi` has
-> no versions. Install from a git checkout instead: `helm install futureagi
-> deploy/helm/futureagi ...` in place of `oci://... --version "$VERSION"`
-> (see [Developing from a git checkout](#developing-from-a-git-checkout)),
-> and point `image.tag` (and `image.registry`) at images built from the same
-> branch and pushed where your cluster can pull them. The bootstrap job runs
-> `python manage.py bootstrap_install`, which no image published
-> before this chart contains; with such an image it fails with
-> `Unknown command: 'bootstrap_install'`.
+> **Published versions.** The registry has no chart for 1.68.0, 1.68.1 and
+> 1.68.2. To run a version without a chart, install from a git checkout:
+> `helm install futureagi deploy/helm/futureagi ...` in place of
+> `oci://... --version "$VERSION"` (see
+> [Developing from a git checkout](#developing-from-a-git-checkout)), and point
+> `image.tag` (and `image.registry`) at images built from the same branch and
+> pushed where your cluster can pull them.
 
 Helm waits for the bootstrap job (migrations and schema, a few minutes on
 the first install), then prints the next steps. If Helm times out first,
@@ -211,7 +208,7 @@ version, so reusing the values is safe):
 
 ```sh
 helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION" \
-  -n futureagi --reset-then-reuse-values --set secrets.llm.openaiApiKey=sk-... --timeout 20m
+  -n futureagi --reset-then-reuse-values --set secrets.llm.openaiApiKey=sk-... --wait --timeout 20m
 ```
 
 This restarts the application pods, not the bundled datastores.
@@ -485,9 +482,8 @@ membership models in particular, need the same review first.
   change-data-capture landing tables with it. The job's native schema step
   also needs the privileges below. It reads the storage policy, the
   database's table and column metadata and `spans`, and on an existing
-  install it adds the new tables and the trajectory store's columns to
-  `spans` (`native:040_trajectory_store`, see
-  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)).
+  install it adds any new tables and upgrades pre-028 `spans` tables (see
+  [UPGRADING.md](UPGRADING.md#external-clickhouse-privileges-for-upgrades)).
 
   ```sql
   GRANT SELECT ON system.storage_policies TO <user>;
@@ -495,6 +491,10 @@ membership models in particular, need the same review first.
   GRANT SELECT ON <database>.spans TO <user>;
   GRANT CREATE TABLE ON <database>.* TO <user>;
   GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- Change data capture adds this release's new columns to three tables:
+  GRANT ALTER ADD COLUMN ON <database>.model_hub_dataset TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.model_hub_score TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.simulate_agent_version TO <user>;
   -- With a password set, the trace, end-user and session dictionaries
   -- read their source tables as this user:
   GRANT SELECT ON <database>.traces TO <user>;
@@ -542,13 +542,6 @@ membership models in particular, need the same review first.
   GRANT SELECT ON system.role_grants TO <user>;
   GRANT SELECT ON system.storage_policies TO <user>;
   GRANT SELECT ON system.data_skipping_indices TO <user>;
-  ```
-
-  A span writer on a replicated cluster with the trajectory store on also
-  needs:
-
-  ```sql
-  GRANT SELECT(database, table, total_replicas, active_replicas) ON system.replicas TO <user>;
   ```
 - Keep `access_control_improvements.select_from_system_db_requires_grant`
   at its default, `true`. With it, system tables other than the few
@@ -720,7 +713,7 @@ kubectl -n futureagi patch pvc data-futureagi-postgres-0 \
 kubectl -n futureagi delete statefulset futureagi-postgres --cascade=orphan
 # my-values.yaml now has postgres.bundled.persistence.size: 40Gi
 helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version "$VERSION" \
-  -n futureagi -f my-values.yaml --timeout 20m
+  -n futureagi -f my-values.yaml --wait --timeout 20m
 ```
 
 Turning Redis persistence on or off works the same way, without the patch.
@@ -1108,7 +1101,7 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   restricted SCC assigns them; `<datastore>.bundled.podSecurityContext` and
   `containerSecurityContext` override the bundled datastores. The code
   sandbox needs an SCC allowing init-time `NET_ADMIN` and
-  `allowPrivilegeEscalation` (non-privileged; `codeExecutor.localFallback` has no effect).
+  `allowPrivilegeEscalation` (non-privileged; `codeExecutor.localFallback` does not replace it).
 - **Secrets from a store** and rollouts on rotation: see [Secrets](#secrets).
 
 ## Secrets
@@ -1268,19 +1261,23 @@ path permits it. The documented default leaves a failed rollout for diagnosis.
 The bootstrap job (`<release>-bootstrap`) runs first (`pre-upgrade`) with the new image:
 migrations, seeds, ClickHouse schema, CDC and schedules, all idempotent.
 Only then are the Deployments rolled. Generated secrets are read back and
-never regenerated.
+never regenerated, except keys that a rollback to an older chart removed (see
+[Restoring API key secrets before a rollback](UPGRADING.md#restoring-api-key-secrets-before-a-rollback)).
 
 After the Deployments roll, the post-upgrade job (`<release>-post-upgrade`,
 for example `futureagi-post-upgrade`) runs as a Helm `post-upgrade` / Argo CD
 `PostSync` hook (sync wave `1`) executing `python manage.py reconcile_oss_upgrade_data --phase post-rollout`
 to encrypt legacy plaintext monitor delivery webhook URLs at rest (`enc:v1:`).
-`--wait` (and Argo CD / Flux health gating before `PostSync`) starts the Job
-after the updated pods are ready; old pods may still be finishing in-flight
-work for up to their termination grace period (backend 90 s, workers 105 s by
-default). When upgrading from `v1.67.0` or earlier (supported upgrade floor
-`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and if that termination
-window matters, scale the old workers down before upgrading or upgrade in a
-maintenance window.
+It also encrypts the stored API keys, which releases up to `v1.68` cannot
+read. So the Job first waits until no backend, worker or collector pod of the
+earlier release is left, terminating ones included, with or without `--wait`.
+If one is still there 300 seconds before `bootstrap.activeDeadlineSeconds`,
+because the new pods do not become ready for example, the Job changes nothing
+and succeeds: keys and credentials keep working as they are, its log names what
+it waited for, and the next upgrade encrypts them. To do it before, see
+[Post-rollout credential backfill](UPGRADING.md#post-rollout-credential-backfill).
+`bootstrap.waitForRollout=false` turns the wait off. Pass `--wait` all the same,
+so that Helm reports a rollout that does not finish.
 
 A failed bootstrap (`<release>-bootstrap`) stops the upgrade before any Deployment is rolled:
 `kubectl -n futureagi logs job/futureagi-bootstrap` says why.
@@ -1520,8 +1517,8 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   Admission `baseline` and `restricted` namespaces still refuse it (`NET_ADMIN`
   and `allowPrivilegeEscalation: true` for init file capabilities). With the sandbox
   off, code evals are refused, including built-in code-backed evals (`is_json`,
-  `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
-  and eval code never runs inside worker pods.
+  `equals`, `regex`, `bleu_score`, etc.): eval code never runs inside worker
+  pods, and `codeExecutor.localFallback=true` without a sandbox is refused.
 - `networkPolicy.enabled` (on by default) limits the datastores, gateway,
   serving and the sandbox to this release's pods, lets
   `networkPolicy.ingressFrom` (or anyone) reach the UI, API and collector,
@@ -1757,7 +1754,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`; changing one restarts the bundled PostgreSQL. `idle_in_transaction_session_timeout` is 60s without being listed: the bootstrap job sets it on the database, which needs no restart. Set it here to choose your own value (`0`: no limit). |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1768,7 +1765,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] the app's ClickHouse user, also used by the bootstrap job. External: besides read and write access to the database, it needs SELECT on `system.storage_policies` and `spans`, SHOW COLUMNS and CREATE TABLE on the database and ALTER ADD COLUMN on `spans`, `model_hub_dataset`, `model_hub_score` and `simulate_agent_version`, and with a password SELECT on `traces`, `end_users` and `trace_sessions`; a fresh install, or a changed user or password, needs more (statements in the ClickHouse section of this README). The bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |
@@ -1831,7 +1828,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `objectStorage.mode` | `"external"` | `external` (AWS S3, GCS or any S3-compatible service) or `bundled` (one MinIO, for evaluation). |
 | `objectStorage.backend` | `"s3"` | [STORAGE_BACKEND] `s3` (AWS), `gcs` (Google Cloud Storage with HMAC keys) or `minio` (any other S3-compatible endpoint). Bundled always uses `minio`. |
 | `objectStorage.bucket` | `"futureagi"` | [UPLOAD_BUCKET_NAME] bucket for uploads, datasets and exports. Created on the first upload (not on GCS) with a public-read policy. |
-| `objectStorage.privateBucket` | `""` | [PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; external `gcs` requires it. |
+| `objectStorage.privateBucket` | `""` | [PRIVATE_STORAGE_BUCKET] dedicated private bucket with no public/anonymous access for agent code, harness archives, knowledge bases, Falcon attachments and RL logs. Must differ from `bucket`. Bundled mode defaults to `futureagi-private` when empty; a first install on external `gcs` requires it. |
 | `objectStorage.region` | `"us-east-1"` | [S3_REGION, AWS_DEFAULT_REGION] bucket region. |
 | `objectStorage.accessKey` | `""` | [S3_ACCESS_KEY, or GCS_HMAC_ACCESS_KEY for gcs]. External: required unless `existingSecret`. Bundled: empty generates one. |
 | `objectStorage.secretKey` | `""` | [S3_SECRET_KEY, or GCS_HMAC_SECRET_KEY for gcs]. External: required unless `existingSecret`. Bundled: empty generates one. |
@@ -1866,9 +1863,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.granian.threads` | `2` | Runtime threads per Granian worker. |
 | `backend.granian.accessLog` | `false` | Log every request. |
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
-| `backend.trajectoryStore.readMode` | `""` | [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty). |
-| `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
-| `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |
 | `backend.service.annotations` | `{}` | Service annotations. |
@@ -2012,15 +2006,6 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.maxBodyMiB` | `0` | [FI_OTLP_MAX_BODY_MIB] largest OTLP/HTTP body, in MiB, as sent and after gzip decompression (413 above it). 0: 16, lowered when the ingest budget cannot hold a body that size. |
 | `fiCollector.grpcMaxRecvMiB` | `0` | [FI_GRPC_MAX_RECV_MIB] largest OTLP/gRPC message, in MiB (INVALID_ARGUMENT above it). 0: the OTLP/HTTP body cap, lowered like it. |
 | `fiCollector.maxConnections` | `0` | [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap. |
-| `fiCollector.trajectory.dedupMode` | `"off"` | [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`. |
-| `fiCollector.trajectory.canaryProjects` | `""` | [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used). |
-| `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
-| `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
-| `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
-| `fiCollector.trajectory.seenRedis.address` | `""` | [FI_TRAJECTORY_SEEN_REDIS_ADDR] the seen store's own Redis, `host:port` or a `redis://` or `rediss://` URL whose path picks the database. Empty: the store shares the collector's Redis. Rendered only with dedup on, which this release refuses. Point the backend's FI_TRAJECTORY_SEEN_REDIS_URL at the same Redis through `config.extraEnvFrom`. An address with a user or password is refused. |
-| `fiCollector.trajectory.seenRedis.tls` | `false` | [FI_TRAJECTORY_SEEN_REDIS_TLS] connect to `address` over TLS (a `rediss://` address always does). |
-| `fiCollector.trajectory.seenRedis.existingSecret` | `""` | Secret holding the password of `address` [FI_TRAJECTORY_SEEN_REDIS_PASSWORD], read with `passwordKey`; the chart takes no plain password for it. Empty: no password. Keep the password out of `address`. |
-| `fiCollector.trajectory.seenRedis.passwordKey` | `"password"` | Key of the password in `existingSecret`. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -2127,7 +2112,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `serving.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `serving.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `codeExecutor.enabled` | `false` | nsjail sandbox for custom code evals. Uses `privileged: false`, non-root UID/GID 65534 and a read-only root filesystem. Drops ALL capabilities, then adds NET_ADMIN; `allowPrivilegeEscalation: true` permits the fixed init launcher's file capabilities, dropped before the server starts. nsjail uses an unprivileged user namespace. Baseline and Restricted Pod Security are not supported (NET_ADMIN, seccomp/AppArmor). Use a privileged-level namespace label or equivalent exemption; the cluster must allow unprivileged user namespaces. |
-| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] Has no effect: eval code never runs inside the worker pods. With the sandbox off (or unreachable), code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them. |
+| `codeExecutor.localFallback` | `false` | [CODE_EXECUTOR_LOCAL_FALLBACK] Leave `false`: eval code never runs inside the worker pods. `true` with the sandbox off is refused, unless `CODE_EXECUTOR_URL` in `config.extraEnv` (or in both `backend.extraEnv` and `worker.extraEnv`) names a sandbox of your own. Without a sandbox, code evals fail with "Code executor unavailable"; set `codeExecutor.enabled` to run them. |
 | `codeExecutor.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `codeExecutor.image.repository` | `"futureagi/code-executor"` | Repository of the code sandbox image. |
 | `codeExecutor.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
@@ -2147,8 +2132,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `bootstrap.propertyCatalog` | `true` | Create the observed-attribute index database and its two ClickHouse users (needs CREATE USER and GRANT). `false`: create them yourself. |
 | `bootstrap.waitTimeoutSeconds` | `600` | Seconds to wait for each datastore to accept connections. |
 | `bootstrap.clickhouseTimeoutSeconds` | `600` | Deadline of the ClickHouse schema step, in seconds. |
-| `bootstrap.backoffLimit` | `2` | Retries of a failed job. |
+| `bootstrap.backoffLimit` | `5` | Retries of a failed job. During an upgrade a migration can lose a lock to the running release and pass on the next try. |
 | `bootstrap.activeDeadlineSeconds` | `1080` | Deadline of the whole job, in seconds. Keep it below `helm install/upgrade --timeout` (20m in every documented command), so Helm reports how the job ended; raise both together for a long migration. |
+| `bootstrap.waitForRollout` | `true` | After an upgrade, the post-upgrade job encrypts stored API keys and credentials only once no pod of the earlier release is left, which cannot read them encrypted. It waits until 300 seconds before its deadline, then changes nothing and says so. `false`: it starts at once, for example when a workload of the release is scaled to zero. |
 | `bootstrap.ttlSecondsAfterFinished` | `86400` | Seconds a finished job (and its logs) is kept. `0`: deleted as soon as it finishes. Empty: kept until the next install or upgrade replaces it. |
 | `bootstrap.resources` | see values.yaml | Resources of the bootstrap job. |
 | `bootstrap.serviceAccount.create` | `true` | Create a dedicated ServiceAccount for the job (it exists before any other resource on install). |

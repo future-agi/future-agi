@@ -8,11 +8,13 @@ deleted gateway logs, eval results and recordings for good.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.apps import apps
+from django.test import override_settings
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -255,7 +257,12 @@ class TestTheDeletionWorkerWithoutCloud:
         assert _ages_left_after_the_night(org) == [2, 20]
 
         _buy(org, 10)
-        assert _ages_left_after_the_night(org) == [2]
+        assert _ages_left_after_the_night(org) == [2, 20]
+        with (
+            override_settings(RETENTION_ENFORCE_PLAN_WINDOWS=True),
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+        ):
+            assert _ages_left_after_the_night(org) == [2]
 
     @pytest.mark.parametrize(
         ("plan", "saved", "shortened_to", "expected"),
@@ -382,6 +389,15 @@ class TestTheDeletionWorkerWithoutCloud:
         assert _ages_left_after_the_night(organization) == [2, 20, 400]
 
 
+@contextmanager
+def _plan_windows(enabled: bool):
+    with (
+        override_settings(RETENTION_ENFORCE_PLAN_WINDOWS=enabled),
+        patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+    ):
+        yield
+
+
 class TestCloud:
     """Plan, purchase, contract and entered days count. The row of the storage mode
     holds the days of the plan on which the mode was chosen, and shortens nothing."""
@@ -403,20 +419,24 @@ class TestCloud:
     def test_a_storage_mode_that_was_chosen_on_another_plan_changes_no_days(
         self, org, mode_chosen_with, given, left
     ):
-        _buy(org, given)
-        assert _ages_left_after_the_night(org) == left
+        with _plan_windows(True):
+            _buy(org, given)
+            assert _ages_left_after_the_night(org) == left
 
-        OrganizationRetentionPolicy.objects.create(
-            organization=org,
-            data_type="gateway_logs",
-            retention_days=mode_chosen_with,
-            gateway_log_storage_mode="raw_050",
-        )
+            OrganizationRetentionPolicy.objects.create(
+                organization=org,
+                data_type="gateway_logs",
+                retention_days=mode_chosen_with,
+                gateway_log_storage_mode="raw_050",
+            )
 
-        assert _ages_left_after_the_night(org) == left
+            assert _ages_left_after_the_night(org) == left
 
+    @pytest.mark.parametrize("plan_windows", [False, True])
     @pytest.mark.parametrize("saved", [14, 30, 90, 500])
-    def test_a_row_counts_only_when_it_is_longer_than_the_contract(self, org, saved):
+    def test_a_row_counts_only_when_it_is_longer_than_the_contract(
+        self, org, plan_windows, saved
+    ):
         OrganizationBillingContract.objects.create(
             organization=org,
             plan_key="enterprise",
@@ -428,33 +448,74 @@ class TestCloud:
             organization=org, data_type="gateway_logs", retention_days=saved
         )
 
-        days = rp.get_effective_retention_days(str(org.pk), "gateway_logs")
-        assert days == max(180, saved)
-        left = [2, 20, 400] if saved == 500 else [2, 20]
-        assert _ages_left_after_the_night(org) == left
+        with _plan_windows(plan_windows):
+            days = rp.get_effective_retention_days(str(org.pk), "gateway_logs")
+            assert days == max(180, saved)
+            if not plan_windows and saved == 14:
+                left = [2, 20, 400]
+            else:
+                left = [2, 20, 400] if saved == 500 else [2, 20]
+            assert _ages_left_after_the_night(org) == left
+
+    @pytest.mark.parametrize("plan_windows", [False, True])
+    @pytest.mark.parametrize(
+        ("saved", "shortened_to"),
+        [
+            pytest.param(365, None, id="enterprise-mode-row-365d"),
+            pytest.param(365, 90, id="matured-shortening-90d"),
+        ],
+    )
+    def test_a_365_day_row_does_not_delete_logs_under_a_730_day_contract(
+        self, org, plan_windows, saved, shortened_to
+    ):
+        """A storage-mode 365-day row (or matured shortening) never cuts gateway
+        logs below a 730-day contract on Cloud, whether plan windows are off or on."""
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=timezone.now().date() - timedelta(days=30),
+            extra_limits={"retention_days": {"gateway_logs": 730}},
+        )
+        OrganizationRetentionPolicy.objects.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=saved,
+            pending_days=shortened_to,
+            pending_effective_at=(
+                timezone.now() - timedelta(days=1) if shortened_to else None
+            ),
+            gateway_log_storage_mode="raw_050",
+        )
+
+        with _plan_windows(plan_windows):
+            assert gw_retention.resolve_org_gateway_log_policy_days(str(org.pk)) == 730
+            assert _ages_left_after_the_night(org) == [2, 20, 400]
 
     @pytest.mark.parametrize("grandfathered", [False, True])
     def test_the_choice_of_a_storage_mode_leaves_the_days_as_they_are(
         self, org, grandfathered
     ):
-        if grandfathered:
-            _migration_0044(org)
+        with _plan_windows(True):
+            if grandfathered:
+                _migration_0044(org)
 
-        def days():
-            return (
-                gw_retention.resolve_org_gateway_log_retention_days(str(org.pk)),
-                rp.get_effective_retention_days(str(org.pk), "gateway_logs"),
-                rp.get_org_retention_summary(org)["retention_days"],
+            def days():
+                return (
+                    gw_retention.resolve_org_gateway_log_retention_days(str(org.pk)),
+                    rp.get_effective_retention_days(str(org.pk), "gateway_logs"),
+                    rp.get_org_retention_summary(org)["retention_days"],
+                )
+
+            before = days()
+            rp.apply_retention_change(
+                org, {"gateway_log_storage_mode": "raw_050"}, self_hosted=True
             )
 
-        before = days()
-        rp.apply_retention_change(
-            org, {"gateway_log_storage_mode": "raw_050"}, self_hosted=True
-        )
+            assert before[0] == (30 if grandfathered else None)
+            assert days() == before
 
-        assert before[0] == (30 if grandfathered else None)
-        assert days() == before
-
+    @pytest.mark.parametrize("plan_windows", [False, True])
     @pytest.mark.parametrize(
         ("plan", "saved"),
         [
@@ -467,24 +528,30 @@ class TestCloud:
             ("enterprise", 90),
         ],
     )
-    def test_a_row_is_no_window_on_any_plan(self, org, plan, saved):
+    def test_a_row_is_no_window_on_any_plan(self, org, plan_windows, plan, saved):
         OrganizationRetentionPolicy.objects.create(
             organization=org, data_type="gateway_logs", retention_days=saved
         )
-        with patch.object(
-            rp,
-            "resolve_org_plan_config",
-            return_value=rp.PLAN_RETENTION_CONFIGS[plan],
+        with (
+            _plan_windows(plan_windows),
+            patch.object(
+                rp,
+                "resolve_org_plan_config",
+                return_value=rp.PLAN_RETENTION_CONFIGS[plan],
+            ),
         ):
             assert rp.get_effective_retention_days(str(org.pk), "gateway_logs") is None
-        assert _ages_left_after_the_night(org) == [2, 20, 400]
+            assert gw_retention.resolve_org_gateway_log_policy_days(str(org.pk)) is None
+            assert _ages_left_after_the_night(org) == [2, 20, 400]
 
-    def test_without_the_plan_the_row_deletes_nothing(self, org):
+    @pytest.mark.parametrize("plan_windows", [False, True])
+    def test_without_the_plan_the_row_deletes_nothing(self, org, plan_windows):
         OrganizationRetentionPolicy.objects.create(
-            organization=org, data_type="gateway_logs", retention_days=14
+            organization=org, data_type="gateway_logs", retention_days=30
         )
         logs = _logs(org)
         with (
+            _plan_windows(plan_windows),
             patch.object(rp, "resolve_org_plan_config", side_effect=RuntimeError),
             pytest.raises(gw_retention.RetentionPurgeError),
         ):
@@ -493,7 +560,10 @@ class TestCloud:
         kept = AgentccRequestLog._base_manager.filter(organization=org).count()
         assert kept == len(logs)
 
-    def test_a_window_that_was_shortened_counts_after_its_grace(self, org):
+    @pytest.mark.parametrize("plan_windows", [False, True])
+    def test_a_window_that_was_shortened_counts_after_its_grace(
+        self, org, plan_windows
+    ):
         OrganizationRetentionPolicy.objects.create(
             organization=org,
             data_type="eval_results",
@@ -502,10 +572,13 @@ class TestCloud:
             days_saved_at=timezone.now(),
             pending_effective_at=timezone.now() + timedelta(days=5),
         )
-        with patch.object(
-            rp,
-            "resolve_org_plan_config",
-            return_value=rp.PLAN_RETENTION_CONFIGS["business"],
+        with (
+            _plan_windows(plan_windows),
+            patch.object(
+                rp,
+                "resolve_org_plan_config",
+                return_value=rp.PLAN_RETENTION_CONFIGS["business"],
+            ),
         ):
             assert dre.active_retention_days_by_org("eval_results") == {str(org.pk): 90}
             OrganizationRetentionPolicy.objects.update(

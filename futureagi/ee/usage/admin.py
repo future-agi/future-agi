@@ -521,8 +521,8 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
 RETENTION_FEATURE_PREFIX = "retention_"
 RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
 RETENTION_UNENFORCED_MESSAGE = (
-    "Retention windows are not enforced in this build: automatic retention "
-    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "Plan retention windows and trace retention are not enforced in this build: "
+    "they need the private ee.cloud package (ee-billing-v2 mounted at "
     "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
     "delete any data."
 )
@@ -713,27 +713,6 @@ class UsageSummaryAdmin(admin.ModelAdmin):
     list_filter = ("dimension", "period")
     search_fields = ("organization__name",)
     readonly_fields = ("created_at", "updated_at")
-
-    def get_readonly_fields(self, request, obj=None):
-        fields = list(super().get_readonly_fields(request, obj))
-        from ee.usage.services.retention_policy import (
-            _retention_deletion_worker_available,
-        )
-
-        if not _retention_deletion_worker_available():
-            for fname in ("retention_days", "pending_days", "pending_effective_at"):
-                if fname not in fields:
-                    fields.append(fname)
-        return tuple(fields)
-
-    def has_add_permission(self, request):
-        from ee.usage.services.retention_policy import (
-            _retention_deletion_worker_available,
-        )
-
-        if not _retention_deletion_worker_available():
-            return False
-        return super().has_add_permission(request)
 
 
 @admin.register(UsageEventLog)

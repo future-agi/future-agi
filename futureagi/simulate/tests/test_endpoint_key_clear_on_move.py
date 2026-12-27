@@ -6,7 +6,7 @@ versions included), its legacy row, its definition, and the endpoint key
 entries of its harness credential sets. The same holds when the agent leaves a
 voice provider, by an edit, a new version or a restore. A run built before a move
 does not send the moved agent's key to the old endpoint, and a harness build sends
-the key only to the agent's own https endpoint; a version reaching another
+the key only to the agent's own endpoint; a version reaching another
 endpoint carries none.
 """
 
@@ -55,6 +55,7 @@ VOICE_KEY = "saved-voice-key"
 TYPED_KEY = "x"
 UNREADABLE_URL = "https://[::1/v1/chat/completions"
 OTHER_URL = "https://another.example.test/v1/chat/completions"
+HTTP_URL = "http://agent.example.test:8000/chat"
 TARGET_KEY = "ALK_RUNNER_TARGET_API_KEY"
 NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 ACTIVE = AgentVersion.StatusChoices.ACTIVE
@@ -587,7 +588,7 @@ def _resolve_for(version, job_url):
 @pytest.mark.parametrize(
     "job_url",
     [MOVED_URL, "http://chat.example.test/v1/chat/completions"],
-    ids=["another_endpoint", "plain_http"],
+    ids=["another_endpoint", "another_scheme"],
 )
 def test_a_build_aimed_elsewhere_gets_no_stored_endpoint_key(
     organization, workspace, job_url
@@ -613,6 +614,31 @@ def test_a_build_aimed_at_the_agents_endpoint_gets_its_key(organization, workspa
     resolved = _resolve_for(version, SAVED_URL)
 
     assert resolved[TARGET_KEY] == SAVED_KEY
+
+
+def test_a_build_sends_the_key_to_an_http_endpoint_it_is_saved_for(
+    organization, workspace
+):
+    # The key saved for an http:// endpoint is sent to that endpoint.
+    agent = _agent(organization, workspace)
+    AgentDefinition.objects.filter(pk=agent.pk).update(websocket_url=HTTP_URL)
+    agent.refresh_from_db()
+    version, _ = _version(agent, ACTIVE)
+    _credential_set(
+        agent, version, {TARGET_KEY: SAVED_KEY}, payload=_http_payload(HTTP_URL)
+    )
+
+    assert _resolve_for(version, HTTP_URL)[TARGET_KEY] == SAVED_KEY
+    # Another host, port or scheme is another endpoint.
+    for job_url in (
+        "http://other.example.test:8000/chat",
+        "http://agent.example.test:9000/chat",
+        "https://agent.example.test:8000/chat",
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            _resolve_for(version, job_url)
+        assert refused.value.code == "endpoint_key_refused"
+        assert SAVED_KEY not in str(refused.value)
 
 
 # ---------------------------------------------------------------------------
@@ -783,21 +809,25 @@ def test_a_version_with_no_endpoint_sends_no_stored_endpoint_key(
     assert SAVED_KEY not in str(refused.value)
 
 
-def test_an_unpinned_jobs_own_vault_key_keeps_the_https_check(organization, workspace):
+@pytest.mark.parametrize("job_url", [OTHER_URL, HTTP_URL], ids=["https", "http"])
+def test_an_unpinned_jobs_own_vault_key_goes_to_the_jobs_endpoint(
+    organization, workspace, job_url
+):
     # The author's own secret, not a value read from the environment's version.
     agent = _agent(organization, workspace)
     version, _ = _version(agent, ACTIVE)
     environment = _environment_job(organization, workspace, version)
     own = mint_secret_refs(organization, {"API_KEY": "authors-own-value"})
-    job = _unpinned_job(environment, OTHER_URL, own)
 
-    resolved = PlatformSecretResolver().resolve(job)
+    resolved = PlatformSecretResolver().resolve(
+        _unpinned_job(environment, job_url, own)
+    )
 
     assert resolved["API_KEY"] == "authors-own-value"
-    # Over http it is still refused.
+    # A URL that is neither http nor https names no endpoint for it.
     with pytest.raises(HostedHarnessError) as refused:
         PlatformSecretResolver().resolve(
-            _unpinned_job(environment, "http://another.example.test/v1", own)
+            _unpinned_job(environment, "ws://another.example.test/v1", own)
         )
     assert refused.value.code == "endpoint_key_refused"
 

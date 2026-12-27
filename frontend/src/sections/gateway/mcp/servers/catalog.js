@@ -70,9 +70,12 @@ export function toolCountsByServer(tools) {
 }
 
 // A server's tool count: the status API's own, else what the tool list holds;
-// null when neither says.
+// null when neither says or when the gateway's own row omits it.
 export function serverToolCount(live, counts, id) {
-  return getMCPServerToolCount(live) ?? (counts ? counts.get(id) || 0 : null);
+  const ownCount = getMCPServerToolCount(live);
+  if (ownCount !== null) return ownCount;
+  if (live?.server_id) return null;
+  return counts ? counts.get(id) || 0 : null;
 }
 
 // With statusRead false (the status read failed), each server's health is

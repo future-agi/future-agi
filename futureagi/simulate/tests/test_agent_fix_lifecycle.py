@@ -22,6 +22,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     AgentFixCandidate,
@@ -33,7 +34,6 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
-    LEGACY_BUDGET_CREDITS_MAX,
     CandidateOutcome,
     CheckRunRequest,
     Ending,
@@ -114,11 +114,13 @@ from simulate.tests.test_agent_fix_verify import _add_candidate_version
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EPOCH_COMPLETION
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 
 def _tar_gz(files: dict[str, bytes]) -> bytes:
@@ -304,6 +306,84 @@ class TestTimeEstimateAndNotifications:
             closed = close_fix_run(fix2.id, AgentFixRun.State.NO_IMPROVEMENT)
         assert closed.state == AgentFixRun.State.NO_IMPROVEMENT
 
+    def _notified(self, source_run, creator, *subscribers):
+        fix = _fix_run(source_run, state=AgentFixRun.State.RUNNING, created_by=creator)
+        fix.notify_user_ids = [str(one.id) for one in subscribers]
+        fix.save(update_fields=["notify_user_ids"])
+        with patch(
+            "simulate.services.agent_fix_notify.email_helper", return_value=1
+        ) as send_mail:
+            close_fix_run(fix.id, AgentFixRun.State.READY)
+        if not send_mail.called:
+            return []
+        return sorted(send_mail.call_args.kwargs["to_email_list"])
+
+    def _account(self, organization, role, level):
+        account = get_user_model().objects.create_user(
+            email=f"epoch-{uuid.uuid4().hex[:8]}@example.com",
+            password="pw",
+            organization=organization,
+            organization_role=role,
+        )
+        membership = OrganizationMembership.no_workspace_objects.create(
+            organization=organization,
+            user=account,
+            role=role,
+            level=level,
+            is_active=True,
+        )
+        return account, membership
+
+    @pytest.mark.parametrize("change", ["removed", "deactivated"])
+    def test_a_member_is_notified_while_they_hold_a_workspace_seat(
+        self, change, source_run, user, organization
+    ):
+        workspace = source_run.workspace
+        member, membership = self._account(
+            organization, OrganizationRoles.MEMBER, Level.MEMBER
+        )
+        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).delete()
+        seat = WorkspaceMembership.no_workspace_objects.create(
+            user=member,
+            workspace=workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=membership,
+            is_active=True,
+        )
+        assert self._notified(source_run, user, member) == [member.email]
+
+        if change == "removed":
+            seat.delete()
+        else:
+            seat.is_active = False
+            seat.save(update_fields=["is_active"])
+
+        # An owner opens every workspace, so needs no seat in this one.
+        assert self._notified(source_run, user, member, user) == [user.email]
+
+    def test_an_admin_is_notified_without_a_workspace_seat(
+        self, source_run, user, organization
+    ):
+        admin, membership = self._account(
+            organization, OrganizationRoles.ADMIN, Level.ADMIN
+        )
+        # An owner whose account predates membership rows keeps their role's access.
+        early_owner = get_user_model().objects.create_user(
+            email=f"early-{uuid.uuid4().hex[:8]}@example.com",
+            password="pw",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        OrganizationMembership.all_objects.filter(user=early_owner).delete()
+        assert self._notified(source_run, user, admin, early_owner) == sorted(
+            [admin.email, early_owner.email]
+        )
+
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+        assert self._notified(source_run, user, admin) == []
+
     def test_issue_job_pre_epoch_ending_notifies_once(
         self, environment, user, organization
     ):
@@ -484,8 +564,7 @@ class TestBudgetPreservationAndContinue:
             notified_at=timezone.now(),
         )
 
-        # Empty body or cap over LEGACY_BUDGET_CREDITS_MAX refused with 400; a cap
-        # between BUDGET_CREDITS_MAX and that is read as legacy $0.01 credits.
+        # Empty body or cap over BUDGET_CREDITS_MAX refused with 400.
         assert (
             browser_client.post(
                 f"{BASE}/{fix.id}/continue/", {}, format="json"
@@ -494,20 +573,23 @@ class TestBudgetPreservationAndContinue:
         )
         too_high = browser_client.post(
             f"{BASE}/{fix.id}/continue/",
-            {"budget_credits": LEGACY_BUDGET_CREDITS_MAX + 1},
+            {"budget_credits": BUDGET_CREDITS_MAX + 1},
             format="json",
         )
         assert too_high.status_code == 400
 
-        # A legacy $0.01-credit budget of 1000 is $10: not above the lineage's $10.
+        # A caller that names no unit counts in $0.01 credits: 1000 is $10, not above
+        # the lineage's $10, and the answer says so in its credits.
         with patch("simulate.services.agent_fix_runs.require_agent_fix_usage"):
-            legacy_too_low = browser_client.post(
+            cents_too_low = browser_client.post(
                 f"{BASE}/{fix.id}/continue/",
                 {"budget_credits": 1000},
                 format="json",
+                HTTP_X_FI_CREDIT_UNIT="",
             )
-            assert legacy_too_low.status_code == 400
-            assert legacy_too_low.data["error"] == "fix_budget_too_low"
+            assert cents_too_low.status_code == 400
+            assert cents_too_low.data["error"] == "fix_budget_too_low"
+            assert "higher than 1,000 credits" in cents_too_low.data["message"]
 
         # Budget <= current lineage budget refused with 400
         with patch(
@@ -606,6 +688,64 @@ class TestBudgetPreservationAndContinue:
         assert is_continuable(fix) is False
         with pytest.raises(HostedHarnessError):
             continue_fix_run(fix, budget_credits=BUDGET_CREDITS_MAX + 100, user=user)
+
+    @pytest.mark.parametrize(
+        ("state", "taken", "unit"),
+        [
+            (
+                AgentFixRun.State.OUT_OF_BUDGET,
+                {"budget_credits": 25},
+                {"HTTP_X_FI_CREDIT_UNIT": "usd_1"},
+            ),
+            (AgentFixRun.State.OUT_OF_TIME, {"extra_minutes": 60}, {}),
+        ],
+        ids=["current-page", "time-only-from-old-page"],
+    )
+    def test_continue_refuses_a_budget_from_a_page_that_counts_old_credits(
+        self,
+        browser_client,
+        entitled,
+        source_run,
+        user,
+        temporal,
+        any_suite_may_launch,
+        state,
+        taken,
+        unit,
+    ):
+        """A browser sends Origin; the current page also names its credit unit."""
+        fix = _fix_run(source_run, state=state, budget_usd=10.0, created_by=user)
+        AgentFixRun.no_workspace_objects.filter(id=fix.id).update(
+            spent_usd=Decimal("8.50"), finished_at=timezone.now()
+        )
+
+        def extend(body, **headers):
+            with (
+                patch("simulate.services.agent_fix_runs.require_agent_fix_usage"),
+                TestCase.captureOnCommitCallbacks(execute=True),
+            ):
+                return browser_client.post(
+                    f"{BASE}/{fix.id}/continue/",
+                    body,
+                    format="json",
+                    HTTP_ORIGIN="https://app.example.com",
+                    **headers,
+                )
+
+        refused = extend({"budget_credits": 500, "extra_minutes": 60})
+        assert refused.status_code == 422, refused.data
+        assert refused.data["error"] == "fix_budget_page_outdated"
+        assert "Reload the page" in refused.data["message"]
+        fix.refresh_from_db()
+        assert (fix.state, fix.request["budget_usd"]) == (state, 10.0)
+        temporal.start.assert_not_called()
+
+        extended = extend(taken, **unit)
+        assert extended.status_code == 201, extended.data
+        assert extended.data["state"] == AgentFixRun.State.QUEUED
+        assert extended.data["lineage_budget_credits"] == taken.get(
+            "budget_credits", 10
+        )
 
     def test_continue_counts_check_run_spend_and_sets_cumulative_budget(
         self,

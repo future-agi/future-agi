@@ -15,6 +15,7 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   useUpdateAlertChannel,
   useUpdateConfig,
@@ -66,7 +67,8 @@ const CreateChannelDialog = ({
     editing ? headerRows(channel.headers) : [],
   );
 
-  const createConfig = useUpdateConfig();
+  // The form shows a refused save itself.
+  const createConfig = useUpdateConfig({ meta: { errorHandled: true } });
   const updateChannel = useUpdateAlertChannel();
   const pending = editing ? updateChannel.isPending : createConfig.isPending;
 
@@ -162,11 +164,6 @@ const CreateChannelDialog = ({
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
-        onError: () => {
-          enqueueSnackbar("The channel could not be created", {
-            variant: "error",
-          });
-        },
       },
     );
   };
@@ -198,6 +195,7 @@ const CreateChannelDialog = ({
         editing
           ? "The channel could not be saved"
           : "The channel could not be created",
+        { channels: existingChannels, names: [channel?.name, trimmedName] },
       )
     : null;
 
@@ -264,7 +262,9 @@ const CreateChannelDialog = ({
             ))}
           </TextField>
           {type !== "log" && (
+            // The URL and the header values can hold a token: not in replay.
             <TextField
+              {...replayBlockProps()}
               label="URL / Endpoint"
               fullWidth
               required={!savedUrl}
@@ -305,6 +305,7 @@ const CreateChannelDialog = ({
                     sx={{ flex: 1 }}
                   />
                   <TextField
+                    {...replayBlockProps()}
                     label="Value"
                     size="small"
                     value={header.value}

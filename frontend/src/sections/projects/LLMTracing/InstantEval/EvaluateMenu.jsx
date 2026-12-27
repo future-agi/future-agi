@@ -35,7 +35,8 @@ ActionLock.propTypes = {
  * them, or run saved evaluators. Each action shows only when its handler is
  * given; with none, nothing renders. Instant eval and Insights are
  * Enterprise: without them an action is marked and still opens, onto the
- * upgrade gate its page shows.
+ * upgrade gate its page shows. With `addEvaluatorsDisabledReason` "Add
+ * evaluators" stays listed, switched off, and says why in place of its detail.
  *
  * With the Insights hub on, each item says in one short line what it does
  * and its tooltip says the rest and where the result lands (Insights › Ask,
@@ -49,6 +50,7 @@ export default function EvaluateMenu({
   onAddEvaluators,
   topicsHref,
   count,
+  addEvaluatorsDisabledReason,
   onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
@@ -83,10 +85,15 @@ export default function EvaluateMenu({
       key: "evaluators",
       icon: "solar:list-check-linear",
       title: "Add evaluators",
-      detail: hub
-        ? "Saved evaluators"
-        : "Run saved evaluators on this view, once or continuously.",
-      tip: "Run saved evaluators on this view, once or continuously",
+      detail:
+        addEvaluatorsDisabledReason ||
+        (hub
+          ? "Saved evaluators"
+          : "Run saved evaluators on this view, once or continuously."),
+      tip: addEvaluatorsDisabledReason
+        ? undefined
+        : "Run saved evaluators on this view, once or continuously",
+      disabled: Boolean(addEvaluatorsDisabledReason),
       onClick: onAddEvaluators,
     },
     onScoreAnalytics && {
@@ -213,7 +220,9 @@ export default function EvaluateMenu({
             <MenuItem
               key={action.key}
               {...action.link}
+              disabled={action.disabled}
               onClick={() => {
+                if (action.disabled) return;
                 setAnchor(null);
                 action.onClick?.();
               }}
@@ -246,5 +255,6 @@ EvaluateMenu.propTypes = {
   topicsHref: PropTypes.string,
   // How many rows are in view, when known: Ask's tip names them.
   count: PropTypes.number,
+  addEvaluatorsDisabledReason: PropTypes.string,
   onScoreAnalytics: PropTypes.func,
 };

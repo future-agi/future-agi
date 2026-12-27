@@ -1,6 +1,7 @@
 """The service-state entries of GET /api/capabilities/: huggingface_import
 says whether this install can import the datasets package, custom_code_evals
-follows the deployment's custom code pause. Neither is a license grant."""
+follows the deployment's custom code pause, observe_exports whether its file
+storage can keep an export private. None is a license grant."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -75,11 +76,33 @@ def test_service_entries_keep_existing_fields_and_advertise_nothing_unbuilt(oss_
     assert "metrics_enabled" in data
     assert "coding_agent_attempts_enabled" in data
     assert "voice_provider_import_enabled" in data
-    # Stars and dataset metadata are reported by the changes that ship their
-    # routes and fields, never before. Run sources ship with their report.
-    assert "dataset_stars" not in data["features"]
-    assert "dataset_metadata" not in data["features"]
-    assert set(data["experiment_run_sources"]) == {"workspace_id", "sources"}
+    # A request with no workspace can run nothing, and says so.
+    report = data["experiment_run_sources"]
+    assert report["workspace_id"] is None
+    assert not any(source["available"] for source in report["sources"].values())
+
+
+@pytest.mark.parametrize("stars", [True, False])
+def test_dataset_stars_and_metadata_are_reported_as_the_server_keeps_them(
+    oss_view, stars
+):
+    with override_settings(DSX_DATASET_STARS_ENABLED=stars):
+        response = _get()
+
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+    features = response.data["features"]
+    # The star route answers 404 while its switch is off.
+    assert features["dataset_stars"]["allowed"] is stars
+    assert features["dataset_stars"]["reason_code"] == (
+        None if stars else "SERVICE_UNAVAILABLE"
+    )
+    assert features["dataset_metadata"]["allowed"] is True
+    for feature in ("dataset_stars", "dataset_metadata"):
+        assert features[feature]["kind"] == "service"
+
+
+def test_dataset_stars_are_on_unless_turned_off(oss_view):
+    assert _get().data["features"]["dataset_stars"]["allowed"] is True
 
 
 @pytest.mark.parametrize("paused", [False, True])
@@ -111,6 +134,47 @@ def test_custom_code_evals_capability_reads_the_deployment_setting(oss_view, pau
         response = _get()
 
     assert response.data["features"]["custom_code_evals"]["allowed"] is not paused
+
+
+@pytest.mark.parametrize(
+    ("backend", "private_bucket", "available"),
+    [
+        ("s3", "", True),
+        ("minio", "", True),
+        ("gcs", "content-private", True),
+        ("gcs", "", False),
+        ("gcs", "content", False),
+    ],
+)
+def test_observe_exports_capability_follows_the_file_storage(
+    oss_view, backend, private_bucket, available
+):
+    with override_settings(
+        STORAGE_BACKEND=backend,
+        UPLOAD_BUCKET_NAME="content",
+        PRIVATE_STORAGE_BUCKET=private_bucket,
+        # Shares the public upload bucket: never enough for an export.
+        ALLOW_INSECURE_GCS_SINGLE_BUCKET=True,
+    ):
+        response = _get()
+
+    assert response.status_code == 200
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+    feature = response.data["features"]["observe_exports"]
+    assert feature["kind"] == "service"
+    assert feature["display_name"] == "Observe exports"
+    assert feature["allowed"] is available
+    assert feature["reason_code"] == (None if available else "SERVICE_UNAVAILABLE")
+    assert feature["requires_network"] is False
+    assert feature["oss_baseline"] is True
+    if available:
+        assert "reason" not in feature
+    else:
+        assert feature["reason"] == (
+            "This installation cannot store private export files. Exports need a "
+            "private storage bucket (PRIVATE_STORAGE_BUCKET) that is separate from "
+            "the upload bucket."
+        )
 
 
 def test_feature_serializer_rejects_unknown_kind():

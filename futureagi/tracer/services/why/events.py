@@ -313,8 +313,10 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
     """Events and source states. A lane whose read runs out of budget is
     reported unavailable and the others still answer; when at least one
     ClickHouse lane ran and none of them answered, the budget error
-    propagates. A Postgres lane's budget error never does. A lane switched
-    off read nothing, so it neither answers nor fails."""
+    propagates. A Postgres lane's budget error never does. A lane read only
+    in part is unavailable too, and keeps the changes it could read
+    (``lanes.PartlyRead``). A lane switched off read nothing, so it neither
+    answers nor fails."""
     run = run or clickhouse_rows
     start, end = whole_hours(start, end)
     claimed, unavailable, events = {}, set(), []
@@ -337,6 +339,8 @@ def collect(project, start, end, kinds=None, run=None, *, settings_since=None) -
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
             unavailable.add(lane)
+            if isinstance(exc, lanes.PartlyRead):
+                events.extend(exc.events)
             if clickhouse:
                 error = exc
             continue

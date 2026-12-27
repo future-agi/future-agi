@@ -41,6 +41,7 @@ from model_hub.models.annotation_queues import (
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
+from model_hub.utils.annotation_queue_helpers import source_read_project_ids
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.error_codes import get_error_message
 from tracer.models.project import Project
@@ -381,6 +382,48 @@ def test_pinned_span_read_reads_notes_from_the_pinned_copy(
     assert [note["notes"] for note in response.data["span_notes"]] == [
         "checked the refund policy"
     ]
+
+
+@pytest.mark.django_db
+def test_unpinned_span_read_reads_notes_from_a_copy_in_scope(
+    auth_client, user, replayed_span
+):
+    # The foreign copy is the newest write; it must not answer for the caller.
+    SpanNotes.objects.create(
+        span_id=SPAN_ID,
+        notes="checked the refund policy",
+        created_by_user=user,
+        created_by_annotator=user.email,
+    )
+
+    response = _for_source(auth_client, replayed_span, "observation_span")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [note["notes"] for note in response.data["span_notes"]] == [
+        "checked the refund policy"
+    ]
+
+
+@pytest.mark.django_db
+def test_unpinned_read_scope_has_no_limit_above_the_project_cap(
+    user, workspace, replayed_span, monkeypatch
+):
+    reachable = {
+        str(project.id)
+        for project in (replayed_span.older, replayed_span.newer, replayed_span.empty)
+    }
+
+    def scope():
+        return source_read_project_ids(
+            None, organization=user.organization, workspace=workspace
+        )
+
+    assert reachable <= set(scope())
+    assert str(replayed_span.foreign.id) not in scope()
+    monkeypatch.setattr(
+        "model_hub.utils.annotation_queue_helpers._MAX_SOURCE_SCOPE_PROJECTS", 1
+    )
+    assert scope() is None
 
 
 @pytest.mark.django_db
@@ -735,6 +778,29 @@ def test_pinned_queue_read_offers_the_pinned_copys_default_queue_without_an_item
 
     assert [(entry["queue"]["id"], entry["item"]) for entry in entries] == [
         (str(older_default.id), None)
+    ]
+
+
+@pytest.mark.django_db
+def test_unpinned_queue_read_offers_the_default_queue_of_a_copy_in_scope(
+    auth_client, user, replayed_span
+):
+    # No copy has an item yet. The foreign organization holds the newest copy;
+    # the newest copy the caller can reach decides which default is offered.
+    newer_default = AnnotationQueue.objects.create(
+        name="Default - newer",
+        is_default=True,
+        project=replayed_span.newer,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=user.organization,
+        workspace=replayed_span.newer.workspace,
+        created_by=user,
+    )
+
+    entries = _queues_for_drawer(auth_client, replayed_span)
+
+    assert [(entry["queue"]["id"], entry["item"]) for entry in entries] == [
+        (str(newer_default.id), None)
     ]
 
 

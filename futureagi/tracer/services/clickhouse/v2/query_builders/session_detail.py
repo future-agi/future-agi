@@ -25,11 +25,6 @@ _TRACES_SPAN_COLUMNS = (
     "completion_tokens, input, output"
 )
 
-_TRACES_SPAN_COLUMNS_WITH_TRAJ = (
-    _TRACES_SPAN_COLUMNS + ", input_item_hashes, output_item_hashes, tool_def_hashes, "
-    "item_scope_id, payload_encoding, payload_envelope, created_at"
-)
-
 
 _USAGE_COVERAGE = usage_coverage_sql(
     attrs="spans.attrs_string", prefix="spans.", include_summary=True
@@ -159,31 +154,8 @@ def build_session_detail_traces_query(
         raise ValueError(
             "Session detail pagination must be positive limit/nonnegative offset"
         )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
-
-    include_traj = trajectory_read_state().projects_pointers
-    traj_outer = (
-        """,
-            trace_messages.3 AS input_item_hashes,
-            trace_messages.4 AS output_item_hashes,
-            trace_messages.5 AS tool_def_hashes,
-            trace_messages.6 AS item_scope_id,
-            trace_messages.7 AS payload_encoding,
-            trace_messages.8 AS payload_envelope,
-            trace_messages.9 AS created_at"""
-        if include_traj
-        else ""
-    )
-    msg_tuple = (
-        "tuple(input, output, input_item_hashes, output_item_hashes, "
-        "tool_def_hashes, item_scope_id, payload_encoding, payload_envelope, "
-        "created_at)"
-        if include_traj
-        else "tuple(input, output)"
-    )
-    columns = _TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
+    msg_tuple = "tuple(input, output)"
+    columns = _TRACES_SPAN_COLUMNS
     pagination = "LIMIT %(limit)s OFFSET %(offset)s"
     # The earlier aggregate is only a planning hint. Both plans apply LIMIT
     # and OFFSET in SQL even if membership changes after the aggregate.
@@ -215,7 +187,7 @@ def build_session_detail_traces_query(
         SELECT
             trace_id,
             trace_messages.1 AS input,
-            trace_messages.2 AS output{traj_outer},
+            trace_messages.2 AS output,
             root_latency_ms,
             usage_metrics.2 AS total_cost,
             trace_min_start_time,

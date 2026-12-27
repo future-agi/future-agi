@@ -5,6 +5,7 @@ import {
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -63,11 +64,7 @@ import EditKeyDialog from "./EditKeyDialog";
 import KeyDetailDrawer from "./KeyDetailDrawer";
 import OneTimeKeyReveal from "./OneTimeKeyReveal";
 import RotateSecretDialog from "./RotateSecretDialog";
-import {
-  CONFIG_KEY_ROTATE_REASON,
-  canRotateSecret,
-  isConfigKey,
-} from "./secretRotation";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import { useKeyRevocation } from "./useKeyRevocation";
 import {
   canRotate,
@@ -92,6 +89,7 @@ import {
   effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   keyReferenceName,
   liveKeysFirst,
@@ -212,7 +210,7 @@ function accessCell(field, noun, everything) {
 // The owner's name whole: a usual name fits the column on one line, and a
 // longer one wraps onto a second line (TWO_LINE_SX), whole on hover.
 function OwnerCell({ data }) {
-  const owner = String(data?.owner ?? "").trim();
+  const owner = keyOwnerName(data);
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Box component="span" title={owner || undefined} sx={TWO_LINE_SX}>
@@ -326,12 +324,15 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
+  const rotateReasonId = useId();
   const effectiveStatus = effectiveKeyStatus(data);
   if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
   const canAct = context.canWrite || canRevoke;
+  const rotatable = canRotateSecret(data, context.canRevoke, context.userId);
+  const rotateRefusal = rotateSecretRefusal(data, context.userId);
   const run = (allowed, fn) => (event) => {
     event.stopPropagation();
     setAnchor(null);
@@ -387,15 +388,25 @@ function ActionsCell({ data, context }) {
         )}
         {effectiveStatus === "active" && canRevoke && (
           <MenuItem
-            disabled={!canRotateSecret(data, context.canRevoke)}
-            title={isConfigKey(data) ? CONFIG_KEY_ROTATE_REASON : undefined}
-            onClick={run(
-              canRotateSecret(data, context.canRevoke),
-              context.onRotateSecret,
-            )}
+            disabled={!rotatable}
+            aria-describedby={rotateRefusal ? rotateReasonId : undefined}
+            onClick={run(rotatable, context.onRotateSecret)}
           >
             Rotate secret
           </MenuItem>
+        )}
+        {/* A disabled item shows no tooltip, so its reason is a line below. */}
+        {effectiveStatus === "active" && canRevoke && rotateRefusal && (
+          <Typography
+            id={rotateReasonId}
+            component="li"
+            role="none"
+            typography="s3"
+            color="text.secondary"
+            sx={{ px: 2, py: 0.75, maxWidth: 260 }}
+          >
+            {rotateRefusal}
+          </Typography>
         )}
         <MenuItem
           disabled={!canRevoke}
@@ -783,18 +794,19 @@ export default function KeyManagementSection() {
     });
   };
 
-  // Rotate secret takes the same permission as Revoke (TH-14033).
+  // Rotate secret takes the permission of Revoke, but not on another person's
+  // key (TH-14033).
   const requestRotateSecret = useCallback(
     (key) => {
-      if (canRotateSecret(key, canRevoke)) setRotateSecretTarget(key);
+      if (canRotateSecret(key, canRevoke, userId)) setRotateSecretTarget(key);
     },
-    [canRevoke],
+    [canRevoke, userId],
   );
 
   // The server refused a new key for this one: a new secret is what is left.
   const onlySecret =
     rotateTarget?.refused?.code === KEY_CANNOT_BE_REPLACED &&
-    canRotateSecret(rotateTarget, canRevoke);
+    canRotateSecret(rotateTarget, canRevoke, userId);
 
   const gridContext = useMemo(
     () => ({
@@ -853,7 +865,7 @@ export default function KeyManagementSection() {
       {
         colId: "owner",
         headerName: "Owner",
-        field: "owner",
+        valueGetter: ({ data }) => keyOwnerName(data),
         valueFormatter: ({ value }) => value || "—",
         cellRenderer: OwnerCell,
         // "Alex Rivera" (65 px in the cell font) and the cell padding; a
@@ -1023,7 +1035,7 @@ export default function KeyManagementSection() {
               >
                 {keyPrefixLabel(key.keyPrefix)}
               </Box>,
-              `Owner: ${key.owner || "—"}`,
+              `Owner: ${keyOwnerName(key) || "—"}`,
               <span key="last-used">
                 Last used{" "}
                 <EventTime value={key.last_used_at} fallback="never" />

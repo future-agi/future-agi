@@ -8,6 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
+import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
 
 const { post, get, patch, del, enqueueSnackbar } = vi.hoisted(() => ({
   post: vi.fn(),
@@ -117,6 +118,68 @@ describe("export schedule management", () => {
       within(second).getByRole("switch", { name: /enabled/i }),
     ).not.toBeChecked();
     expect(dialog).not.toHaveTextContent(/secret|access key/i);
+  });
+
+  it("shows how each schedule is doing", async () => {
+    const soon = new Date(Date.now() + 3600_000).toISOString();
+    const past = new Date(Date.now() - 3600_000).toISOString();
+    const at = (bucket, changes) => ({
+      ...daily,
+      id: bucket,
+      destination: { ...daily.destination, bucket },
+      last_status: null,
+      last_error: null,
+      next_run_at: soon,
+      ...changes,
+    });
+    await openSchedules([
+      at("new-bucket", {}),
+      at("done-bucket", {
+        last_run_at: "2026-11-17T10:00:00Z",
+        last_status: "completed",
+      }),
+      at("busy-bucket", { last_status: "running", next_run_at: past }),
+      at("failing-bucket", {
+        last_status: "failed",
+        last_error: "Export could not be completed. Please retry.",
+        next_run_at: past,
+      }),
+      at("off-bucket", { enabled: false, next_run_at: null }),
+    ]);
+    await screen.findByText(/new-bucket/);
+
+    expect(rowFor("new-bucket")).toHaveTextContent(
+      `Never exported · Next run after ${new Date(soon).toLocaleString()}`,
+    );
+    expect(rowFor("done-bucket")).toHaveTextContent(
+      `Exported up to ${new Date("2026-11-17T10:00:00Z").toLocaleString()}`,
+    );
+    expect(rowFor("done-bucket")).not.toHaveTextContent(/failed/i);
+    expect(rowFor("busy-bucket")).toHaveTextContent("Exporting now");
+    expect(rowFor("failing-bucket")).toHaveTextContent(
+      "Last attempt failed: Export could not be completed. Please retry.",
+    );
+    expect(rowFor("failing-bucket")).not.toHaveTextContent(/next run/i);
+    expect(rowFor("off-bucket")).not.toHaveTextContent(/next run/i);
+  });
+
+  it("says how a failed schedule is tried again, while it is on", async () => {
+    const failed = {
+      ...daily,
+      last_status: "failed",
+      last_error: "Export could not be completed. Please retry.",
+      next_run_at: "2026-11-02T00:15:00Z",
+    };
+    const hint = /tried again after a wait of up to one day/;
+    await openSchedules([failed]);
+    expect(await screen.findByText(hint)).toBeInTheDocument();
+
+    patch.mockResolvedValueOnce({
+      data: { ...failed, enabled: false, next_run_at: null },
+    });
+    fireEvent.click(screen.getByRole("switch", { name: /enabled/i }));
+    await waitFor(() => expect(screen.queryByText(hint)).toBeNull());
+    expect(patch).toHaveBeenCalledWith(detailPath, { enabled: false });
   });
 
   it("shows the empty state", async () => {
@@ -256,8 +319,19 @@ describe("schedule creation", () => {
   it("posts the prefix exactly as typed and shows a success toast", async () => {
     get.mockResolvedValue({ data: { fields: columns } });
     post.mockResolvedValueOnce({ data: { ...daily } });
-    renderButton();
-    fireEvent.click(screen.getByRole("button", { name: "Schedule export" }));
+    render(
+      <BulkExportScheduleDialog
+        schedule
+        projectId="project"
+        rowType="traces"
+        filters={{ filters: [] }}
+        format="csv"
+        initialFields={[]}
+        initialCompression="none"
+        onApply={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
     await screen.findByLabelText("Trace Name");
     for (const [label, value] of [
       ["Bucket", "export-bucket"],

@@ -12,6 +12,7 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from model_hub.models.ai_model import AIModel
+from model_hub.models.annotation_queues import AnnotationQueue
 from model_hub.models.score import Score
 from tracer.models.project import Project
 
@@ -100,6 +101,22 @@ def test_mint_refuses_other_organization(auth_client, feedback_source):
     )
     assert response.status_code == 400
     assert not Score.no_workspace_objects.exists()
+
+
+def test_mint_restores_archived_default_queue(auth_client, feedback_source):
+    mint(auth_client, feedback_source)
+    queue = AnnotationQueue.objects.get(
+        project_id=feedback_source.project_id, is_default=True, deleted=False
+    )
+    response = auth_client.delete(f"/model-hub/annotation-queues/{queue.pk}/")
+    assert response.status_code == 200, response.content
+    assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
+
+    token = mint(auth_client, feedback_source)
+    assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+    response = APIClient().post(SUBMIT_URL, {"token": token, "score": 1}, format="json")
+    assert response.status_code == 200, response.content
+    assert Score.no_workspace_objects.get().queue_item.queue_id == queue.pk
 
 
 @pytest.mark.parametrize("source_type", ["trace", "span"])

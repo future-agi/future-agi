@@ -94,6 +94,21 @@ class TestWithPauseBudgets:
         pause_budget(monkeypatch, organization, 2, 2.4)
         assert _check(organization, 0.06).error_code == "BUDGET_LIMIT"
 
+    def test_usage_kept_for_budgets_alone_counts_too(self, monkeypatch, organization):
+        # A Startup organization: 0.5 credits before the update, 0.7 since.
+        from ee.usage.services.metering import _get_current_period
+
+        pause_budget(monkeypatch, organization, 2, 0.5)
+        usage_key = f"usage:{organization.id}:ai_credits:{_get_current_period()}"
+        counters = {usage_key: "0.5", f"budget_{usage_key}": "0.7"}
+        monkeypatch.setattr(
+            "ee.usage.services.budgets.get_redis",
+            lambda: SimpleNamespace(get=counters.get),
+        )
+        assert _check(organization, 0.8) is ALLOWED
+        refused = _check(organization, 0.9)
+        assert (refused.error_code, refused.current_usage) == ("BUDGET_LIMIT", 1.2)
+
     @pytest.mark.parametrize("action", ["notify", "warn"])
     def test_budgets_that_only_notify_or_warn_dont_refuse(
         self, monkeypatch, organization, action

@@ -260,6 +260,41 @@ class TestTraceSessionRetrieveAPI:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
+    @pytest.mark.parametrize(
+        "stored,served", [("Refund flow", "Refund flow"), ("", None)]
+    )
+    def test_retrieve_session_carries_its_name(
+        self, auth_client, trace_session, stored, served
+    ):
+        """The session window names a session reached with Next or Prev, which
+        is not the row it was opened from."""
+        TraceSession.objects.filter(id=trace_session.id).update(name=stored)
+        response = auth_client.get(f"/tracer/trace-session/{trace_session.id}/")
+        assert get_result(response)["session_metadata"]["name"] == served
+
+    @pytest.mark.parametrize(
+        "display_name,external,served",
+        [
+            ("Renamed here", "sess-7", "Renamed here"),
+            (None, "sess-7", "sess-7"),
+            (None, None, None),
+        ],
+    )
+    def test_retrieve_ch_only_session_carries_its_name(
+        self, auth_client, observe_project, display_name, external, served
+    ):
+        with mock.patch(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            return_value={
+                "project_id": str(observe_project.id),
+                "external_session_id": external,
+                "display_name": display_name,
+            },
+        ):
+            response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["name"] == served
+
     def test_retrieve_session_has_navigation_fields(self, auth_client, trace_session):
         """Session detail response includes previous/next session IDs in session_metadata."""
         response = auth_client.get(f"/tracer/trace-session/{trace_session.id}/")

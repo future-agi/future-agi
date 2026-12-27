@@ -11,6 +11,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { palette } from "src/theme/palette";
 import {
   resetEnvironmentsStore,
@@ -18,6 +19,8 @@ import {
 } from "../store/useEnvironmentsStore";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// The test setup lets everyone edit; here the role decides.
+vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
 
 // The persona list has its own tests; a stub proves the tab mounts it and
 // shows the toolbar actions the tab hands it.
@@ -103,7 +106,7 @@ function LocationProbe() {
   return null;
 }
 
-const renderHome = (route) => {
+const renderHome = (route, role) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -112,7 +115,9 @@ const renderHome = (route) => {
       <QueryClientProvider client={client}>
         <ThemeProvider theme={theme}>
           <CssBaseline />
-          <EnvironmentsHome />
+          <AuthContext.Provider value={{ authenticated: true, role }}>
+            <EnvironmentsHome />
+          </AuthContext.Provider>
           <LocationProbe />
         </ThemeProvider>
       </QueryClientProvider>
@@ -150,6 +155,34 @@ describe("EnvironmentsHome", () => {
     ).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Billing Chat Agent")).toBeInTheDocument();
   });
+
+  it.each(["workspace_viewer", "Viewer"])(
+    "keeps Build environment off for %s, with the reason",
+    async (role) => {
+      renderHome("/dashboard/simulate/environments", role);
+      expect(
+        await screen.findByRole("button", { name: "Build environment" }),
+      ).toBeDisabled();
+      expect(
+        screen.getByLabelText(
+          "You don't have permission to create environments.",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  // Undefined: the role has not loaded yet.
+  it.each(["workspace_member", "Member", undefined])(
+    "opens Build environment for %s",
+    async (role) => {
+      const user = userEvent.setup();
+      renderHome("/dashboard/simulate/environments", role);
+      await user.click(
+        await screen.findByRole("button", { name: "Build environment" }),
+      );
+      expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
+    },
+  );
 
   it("has no Build environment tab", () => {
     renderHome("/dashboard/simulate/environments");

@@ -466,6 +466,24 @@ def test_a_lane_not_checked_caps_the_verdict_at_likely(monkeypatch):
     assert unread["confidence_capped_by"] == ["tool"]
 
 
+def test_a_lane_read_in_part_shows_the_change_it_has():
+    found = [MODEL, PROMPT, EVAL, RELEASE]
+    comparisons = {PROMPT["id"]: compared(-35.0), MODEL["id"]: compared(-1.0, p=0.6)}
+    part = explain.explain(
+        change(), sources(unavailable=("agent",)), found, comparisons
+    )
+    row = next(row for row in part["sources"] if row["source"] == "agent")
+    assert row["event_id"] == RELEASE["id"]
+    assert row["word"].startswith("Agent 1.9")
+    assert "agent" in part["confidence_capped_by"]
+    # With no change to show it never reads "No change".
+    none = explain.explain(
+        change(), sources(unavailable=("agent",)), found[:-1], comparisons
+    )
+    words = {row["source"]: row["word"] for row in none["sources"]}
+    assert words["agent"] == "Could not be read for this window"
+
+
 def test_groups_that_are_not_alike_stay_at_likely(monkeypatch):
     monkeypatch.setattr(explain, "VERY_LIKELY_ENABLED", True)
     unlike = compared(-35.0, balanced=False)
@@ -935,6 +953,33 @@ def test_a_normal_range_never_reads_below_what_its_unit_can_hold():
     # A unit that is not known keeps the band as read.
     kept = explain.explain({**NOISE, "normal_band": raw}, sources(), [], latest=1.2)
     assert kept["odds"]["lo"] == -20.34
+
+
+@pytest.mark.parametrize(
+    ("unit", "lo", "hi", "latest", "limits"),
+    [
+        ("%", -42.0, 75.0, 0.0, "0 to 75"),
+        ("%", 60.0, 118.0, 90.0, "60 to 100"),
+        ("ms", -300.0, 1300.0, 500.0, "0 to 1300"),
+        # explain.bounded clamps percentage bands to [0, 100] before formatting.
+        ("%", 80.0, 140.0, 120.0, "80 to 100"),
+        # The user sentiment runs from 1 to 5.
+        ("score", 3.6, 5.4, 4.5, "3.6 to 5"),
+        ("score", 0.6, 1.8, 1.2, "1 to 1.8"),
+    ],
+)
+def test_the_normal_range_is_written_within_what_the_number_can_be(
+    unit, lo, hi, latest, limits
+):
+    band = {"lo": lo, "hi": hi, "method": "before_change"}
+    result = explain.explain(
+        {**NOISE, "normal_band": band}, sources(), [], latest=latest, unit=unit
+    )
+    assert check(result, "timing")["text"] == (
+        f"It stays within its normal range, {limits}."
+    )
+    # The printed bounds are clamped by explain.bounded; p and inside come from the raw band.
+    assert result["odds"] == explain.bounded(explain._band_odds(band, latest), unit)
 
 
 def test_a_lane_with_events_and_no_points_reads_its_last_change():

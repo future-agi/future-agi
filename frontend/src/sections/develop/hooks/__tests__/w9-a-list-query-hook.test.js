@@ -122,7 +122,7 @@ describe("helpers", () => {
 
 
 describe("datasetListQueryConfig server query routing", () => {
-  it("routes starred-only and folder filters via datasets/query when capabilities are enabled, and falls back when disabled", async () => {
+  it("reads every list page via datasets/query, and falls back when it is not served", async () => {
     const { vi } = await import("vitest");
     vi.resetModules();
     const apiGet = vi.fn().mockResolvedValue({ data: { result: { datasets: [] } } });
@@ -142,9 +142,39 @@ describe("datasetListQueryConfig server query routing", () => {
       launch: true,
       madeReal: [],
     });
+    // The plain list reads the same query, whose rows carry the star, folder,
+    // owner, metadata and agents, and leaves the value lists out.
+    const plainCfg = datasetListQueryConfig(
+      { search: "refund", sortBy: "updated_at", sortOrder: "asc" },
+      true,
+    );
+    expect(plainCfg.queryKey).toEqual([
+      "datasets",
+      "list",
+      "query",
+      {
+        page: 0,
+        page_size: 25,
+        search_text: "refund",
+        sort: JSON.stringify([{ column_id: "updated_at", type: "ascending" }]),
+        include_facets: "false",
+      },
+    ]);
+    // The menus ask for them, and an agent condition needs the agents' names.
+    const paramsOf = (args) => datasetListQueryConfig(args, true).queryKey[3];
+    expect(paramsOf({ pageSize: 1, includeFacets: true })).toEqual({
+      page: 0,
+      page_size: 1,
+    });
+    const byAgent = JSON.stringify([{ column_id: "agent" }]);
+    expect(paramsOf({ filters: byAgent })).toEqual({
+      page: 0,
+      page_size: 25,
+      filters: byAgent,
+    });
 
     const starredCfg = datasetListQueryConfig({ starred: true }, true);
-    expect(starredCfg.queryKey[1]).toBe("query");
+    expect(starredCfg.queryKey[2]).toBe("query");
     expect(JSON.parse(starredCfg.queryKey.at(-1).filters)).toEqual([
       {
         column_id: "starred",
@@ -161,7 +191,7 @@ describe("datasetListQueryConfig server query routing", () => {
     });
 
     const folderCfg = datasetListQueryConfig({ folderPath: "support" }, true);
-    expect(folderCfg.queryKey[1]).toBe("query");
+    expect(folderCfg.queryKey[2]).toBe("query");
     expect(JSON.parse(folderCfg.queryKey.at(-1).filters)).toEqual([
       {
         column_id: "folder",

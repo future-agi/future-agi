@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from simulate.services.agent_definition import mask_websocket_url
+
 if TYPE_CHECKING:
     from simulate.models import AgentDefinition, AgentVersion
 
@@ -115,6 +117,10 @@ def compute_parameter_diff(
             change_type = "removed"
         else:
             change_type = "modified"
+
+        if key == "websocket_url":
+            # Compared as stored, shown as the agent shows it: no password or token.
+            val_a, val_b = mask_websocket_url(val_a), mask_websocket_url(val_b)
 
         changes.append(
             {

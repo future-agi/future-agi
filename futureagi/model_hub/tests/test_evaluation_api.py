@@ -2615,6 +2615,45 @@ class TestSingleRowEvaluationView:
         assert eval_cell.value is None
         assert eval_cell.value_infos == {}
 
+    def test_an_evaluation_that_cannot_start_keeps_the_results(
+        self, auth_client, dataset, row, user_eval_metric
+    ):
+        eval_column = Column.objects.create(
+            name="Eval Output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+            status=StatusType.COMPLETED.value,
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            column=eval_column,
+            row=row,
+            value="existing",
+            value_infos={"reason": "kept"},
+            status=CellStatus.PASS.value,
+        )
+
+        with patch(
+            "model_hub.views.develop_dataset.run_evaluation_task.apply_async",
+            side_effect=RuntimeError("the job queue is down"),
+        ):
+            response = auth_client.post(
+                "/model-hub/evaluate-rows/",
+                {
+                    "row_ids": [str(row.id)],
+                    "user_eval_metric_ids": [str(user_eval_metric.id)],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        eval_cell.refresh_from_db()
+        assert eval_cell.status == CellStatus.PASS.value
+        assert eval_cell.value == "existing"
+        assert eval_cell.value_infos == {"reason": "kept"}
+
     def test_evaluate_single_row_rejects_row_outside_metric_dataset(
         self, auth_client, organization, workspace, user_eval_metric
     ):

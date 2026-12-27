@@ -961,13 +961,46 @@ def platform_price_instant(at: datetime | None = None) -> datetime | None:
     return at if held is None else min(_pricing_instant(at), held)
 
 
-def platform_model_cost(model_name: str, gateway_cost: float) -> float:
-    """``gateway_cost``, what the gateway says a call just made cost, at the
-    rates of ``platform_price_instant``: the gateway prices at those of now."""
-    held = platform_price_instant()
-    if held is None:
+# Input and output price per 1M tokens that the platform's own AI features charge
+# for these catalogue entries where PLATFORM_AI_PRICES_AT is set. The catalogue
+# has their newer list price without a date; here it counts from the day below.
+_PLATFORM_RATES = {
+    "gpt-6.2-astra": (4.0, 20.0),
+    "mistral/mistral-large-latest": (0.5, 1.5),
+}
+_PLATFORM_RATES_END = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def platform_model_pricing(model_name: str, at: datetime | None = None) -> dict | None:
+    """``get_model_pricing`` at the rates the platform's own AI features charge
+    for usage at ``at`` (None is the clock)."""
+    from django.conf import settings
+
+    instant = platform_price_instant(at)
+    pricing = get_model_pricing(model_name, at=instant)
+    if (
+        pricing is None
+        or getattr(settings, "PLATFORM_AI_PRICES_AT", None) is None
+        or _pricing_instant(instant) >= _PLATFORM_RATES_END
+    ):
+        return pricing
+    resolved = _catalogue_pricing(model_name)
+    rates = _PLATFORM_RATES.get(resolved[0]) if resolved is not None else None
+    if rates is not None:
+        pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"] = rates
+    return pricing
+
+
+def platform_model_cost(
+    model_name: str, gateway_cost: float, at: datetime | None = None
+) -> float:
+    """``gateway_cost``, what the gateway said a call at ``at`` (None is a call
+    just made) cost, at the rates of ``platform_model_pricing``: the gateway
+    prices at those of the schedule."""
+    if platform_price_instant(at) is None:
         return gateway_cost
-    then, now = get_model_pricing(model_name, at=held), get_model_pricing(model_name)
+    then = platform_model_pricing(model_name, at)
+    now = get_model_pricing(model_name, at)
     if not then or not now or then == now:
         return gateway_cost
     # A call's token mix is not known here. One step moves all rates alike

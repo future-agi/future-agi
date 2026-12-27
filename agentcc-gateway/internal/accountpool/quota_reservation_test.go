@@ -196,6 +196,24 @@ func TestAccountPoolQuota_TwoReplicasShareRedisCountersAndReservations(t *testin
 	if _, ok := replicaB.Reserve(acct2, 1, 0); !ok {
 		t.Fatalf("after release, replica B must be admitted")
 	}
+	// Without an estimate, as the gateway's calls are, the cap is what finished calls used.
+	acct3 := &Account{ID: "acct-redis-3", DailyTokenCap: 100, MonthlyUSDCap: 1}
+	id, ok = replicaA.Reserve(acct3, 0, 0)
+	if !ok || replicaA.OpenReservations(acct3.ID) != 1 {
+		t.Fatalf("a call without an estimate: ok=%v, %d open", ok, replicaA.OpenReservations(acct3.ID))
+	}
+	other, ok := replicaB.Reserve(acct3, 0, 0)
+	if !ok {
+		t.Fatalf("a call at the same time on the other replica must be admitted")
+	}
+	replicaA.Settle(id, 100, 0)
+	if _, ok := replicaB.Reserve(acct3, 0, 0); ok {
+		t.Fatalf("replica B must refuse the account whose cap a call on replica A used up")
+	}
+	replicaB.Release(other)
+	if a, b := replicaA.OpenReservations(acct3.ID), replicaB.OpenReservations(acct3.ID); a != 0 || b != 0 {
+		t.Fatalf("%d and %d reservations are open after the calls", a, b)
+	}
 }
 
 func TestAccountPoolQuota_SelectSkipsAccountWhoseReservationIsRefusedAndReleasesOnUpstreamError(t *testing.T) {

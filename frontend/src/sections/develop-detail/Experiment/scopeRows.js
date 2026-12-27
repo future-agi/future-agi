@@ -2,6 +2,7 @@
 // single request never stands for a whole scope: read page after page.
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { pickedRowsFilters } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import { pinnedVersionOf, scopeRequestOf } from "./useVersionScope";
 
 /** The largest page the dataset table returns. */
@@ -22,6 +23,15 @@ export async function readAllTableRows(
 ) {
   const rows = [];
   const remaining = rowIds?.length ? new Set(rowIds) : null;
+  const query = remaining
+    ? {
+        ...params,
+        filters: JSON.stringify([
+          ...JSON.parse(params.filters ?? "[]"),
+          ...pickedRowsFilters([...remaining]),
+        ]),
+      }
+    : params;
   let scanned = 0;
   let total = null;
   for (let page = 0; ; page += 1) {
@@ -29,7 +39,7 @@ export async function readAllTableRows(
     const res = await get(url, {
       ...(signal && { signal }),
       params: {
-        ...params,
+        ...query,
         page_size: TABLE_PAGE_ROWS,
         current_page_index: page,
       },

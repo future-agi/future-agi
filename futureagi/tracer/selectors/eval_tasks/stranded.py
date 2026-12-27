@@ -33,6 +33,11 @@ _UNDRAINED = (EvalEntryStatus.PENDING, EvalEntryStatus.RUNNING)
 # Temporal's describe still decides.
 STALE_CONTINUOUS_CURSOR = timedelta(minutes=30)
 
+# A task with no cursor restarts from the time its coverage was accepted, so
+# restarting one that stopped long ago evaluates, and bills, every arrival since
+# then with nobody asking. Older than this, an idle one waits for its owner.
+MAX_CURSORLESS_RECOVERY_AGE = timedelta(hours=24)
+
 
 def sweepable_statuses() -> list[str]:
     statuses = list(_SWEEPABLE)
@@ -80,6 +85,9 @@ def find_stranded_task_candidates(
     workflow can legitimately have one, and only Temporal's describe
     establishes liveness. The idle ring is ordered by id, not by cursor age,
     so live tasks with old cursors cannot hold the head slots on every tick.
+    An idle task with no cursor is left out once its coverage was accepted (the
+    later of ``start_time`` and ``last_run``, as in ``continuous_coverage_floor``)
+    more than ``MAX_CURSORLESS_RECOVERY_AGE`` ago.
     Drained historical tasks stay excluded. Both managers exclude soft-deleted
     rows and ignore ambient workspace scope.
 
@@ -129,12 +137,19 @@ def find_stranded_task_candidates(
         eval_task_id=Cast(OuterRef("id"), output_field=TextField()),
         status__in=_UNDRAINED,
     )
+    now = timezone.now()
+    oldest_acceptance = now - MAX_CURSORLESS_RECOVERY_AGE
     idle = (
         tasks.filter(run_type=RunType.CONTINUOUS)
         .filter(
             ~Q(status=EvalTaskStatus.RUNNING)
             | Q(continuous_cursor__isnull=True)
-            | Q(continuous_cursor__lt=timezone.now() - STALE_CONTINUOUS_CURSOR)
+            | Q(continuous_cursor__lt=now - STALE_CONTINUOUS_CURSOR)
+        )
+        .filter(
+            Q(continuous_cursor__isnull=False)
+            | Q(start_time__gte=oldest_acceptance)
+            | Q(last_run__gte=oldest_acceptance)
         )
         .exclude(id__in=backlog_ids)
         .filter(~Exists(undrained))
@@ -208,6 +223,7 @@ def only_unreclaimable_claims_remain(
 
 
 __all__ = [
+    "MAX_CURSORLESS_RECOVERY_AGE",
     "STALE_CONTINUOUS_CURSOR",
     "automatic_recovery_eligibility",
     "find_stranded_task_candidates",

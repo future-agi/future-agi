@@ -233,6 +233,15 @@ def test_a_value_past_the_mask_budget_is_hidden_on_its_own(monkeypatch) -> None:
     assert spans[2]["input"].startswith("<EMAIL> ")
 
 
+def test_masked_values_are_not_hidden_by_the_scrub_clock() -> None:
+    # Both clocks start with the projection: a value masked in the last second
+    # of the mask budget still has to pass the credential scrub.
+    assert (
+        shared_trace_projection.SHARED_SCRUB_MAX_SECONDS
+        > shared_trace_projection.SHARED_MASK_MAX_SECONDS
+    )
+
+
 def test_a_masking_error_hides_the_content_of_the_whole_page(monkeypatch) -> None:
     scrubber = shared_trace_projection.pii_scrubber
 

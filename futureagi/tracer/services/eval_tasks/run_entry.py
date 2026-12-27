@@ -14,6 +14,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -39,6 +40,10 @@ logger = logging.getLogger(__name__)
 # belongs to whoever holds it now, and the drain must not report a verdict, a
 # spent attempt or a clustering seed for a row it does not own.
 RECLAIMED = "reclaimed"
+
+# The task's run condition reads a result that is not there yet: the entry is
+# pending again and is claimed after a pause (``entries.hand_back_to_wait``).
+WAITING = "waiting"
 
 # Prefix of the skip reason recorded when billing refuses an entry's evaluator
 # call; billing's error code and its own message follow it.
@@ -74,7 +79,9 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     retry policy. An entry whose evaluator call billing refuses is recorded
     ``"skipped"`` with the refusal as its reason, and nothing is evaluated.
     So is an entry of a task whose weekly spend limit is reached, or whose
-    recorded spend this week includes an unknown cost.
+    recorded spend this week includes an unknown cost, and one the task's run
+    condition leaves out. While that condition has no answer for the row yet,
+    the entry goes back to pending (``"waiting"``).
 
     ``feedback_id`` is set when a user's feedback asked for the recompute
     (Recalculate on a task result): the eval is then billed and logged as a
@@ -132,13 +139,20 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
     task_project = task.project
     config_hash = resolved_config_hash(config)
 
+    # The task's run condition: the result another task gave this row. First,
+    # so a row it leaves out is recorded as left out, not as held back by the
+    # spend limit.
+    held = _held_by_condition(task, fresh, config_hash)
+    if held is not None:
+        return held
+
     # The task's own weekly spend limit, read from the costs recorded for its
     # earlier entries (primary), before anything is billed. Task-level, so a
     # composite is gated too. A database error propagates to the activity's
     # retry rather than letting the entry run unchecked.
-    from tracer.services.eval_tasks.gates import spend_gate
+    from tracer.services.eval_tasks.gates import running_spend, spend_gate
 
-    over_limit = spend_gate(task)
+    over_limit = spend_gate(task, reader=running_spend)
     if over_limit:
         landed = mark_terminal(
             fresh,
@@ -255,6 +269,61 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         fresh.custom_eval_config = config
         _reseed_eval_clustering(fresh, config.project_id)
     return status
+
+
+def _held_by_condition(
+    task: EvalTask, entry: EvalLogger, config_hash: str
+) -> str | None:
+    """What the task's run condition makes of this entry instead of a run, or
+    None when it runs.
+
+    ``"waiting"``: the task it reads has not decided this row yet, so the entry
+    goes back to pending and is claimed again later. ``"skipped"``: the row
+    does not meet the condition, or its result is not coming.
+    """
+    # Task-like callers predating this optional field have no condition.
+    if not getattr(task, "run_condition", None):
+        return None
+    from tracer.models.observation_span import EvalRecalculation
+    from tracer.services.eval_tasks.entries import hand_back_to_wait
+    from tracer.services.eval_tasks.gates import (
+        UPSTREAM_IN_FLIGHT,
+        upstream_backoff,
+        upstream_gate,
+    )
+
+    # Recalculate replaces a result the condition already let through, and its
+    # person is waiting for the answer.
+    if EvalRecalculation.objects.filter(replacement_id=entry.id).exists():
+        return None
+    now = timezone.now()
+    wait = entry.upstream_wait if isinstance(entry.upstream_wait, dict) else {}
+    since = parse_datetime(str(wait.get("since") or "")) or now
+    reason = upstream_gate(task, entry, waited=now - since)
+    if reason == UPSTREAM_IN_FLIGHT:
+        waits = int(wait.get("waits") or 0)
+        handed_back = hand_back_to_wait(
+            entry,
+            after=upstream_backoff(waits),
+            wait={"since": since.isoformat(), "waits": waits + 1},
+        )
+        return WAITING if handed_back else RECLAIMED
+    if wait:
+        # Decided: a later requeue of this entry starts its own wait.
+        EvalLogger.objects.filter(
+            id=entry.id, status=EvalEntryStatus.RUNNING, updated_at=entry.updated_at
+        ).update(upstream_wait=None)
+    if reason is None:
+        return None
+    landed = mark_terminal(
+        entry,
+        EvalEntryStatus.SKIPPED,
+        config_hash=config_hash,
+        error=False,
+        skipped_reason=reason,
+        epoch=entry.updated_at,
+    )
+    return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
 
 def _usage_refusal(config: CustomEvalConfig, task_project) -> str | None:

@@ -175,6 +175,27 @@ def price_trace_investigation_usage(
     return TraceInvestigationUsagePricing(True, amount, "")
 
 
+def plan_credit_amount(
+    org_id: object, credits: Decimal, raw_cost_usd: Decimal
+) -> Decimal:
+    """What ``org_id``'s plan is billed for an investigation whose usage event
+    names ``credits``: a plan from before Pricing V2 pays a markup on top."""
+    try:
+        from ee.usage.services.plan_credits import billed_credits
+    except ImportError:
+        return credits
+    return Decimal(
+        str(
+            billed_credits(
+                org_id,
+                float(credits),
+                "trace_error_analysis",
+                {"raw_cost_usd": raw_cost_usd},
+            )
+        )
+    )
+
+
 @dataclass(frozen=True)
 class UsageCheck:
     """Billing's answer to a usage check where nothing is billed: allowed."""
@@ -187,19 +208,25 @@ class UsageCheck:
 NOT_BILLED = UsageCheck()
 
 
-def jev_credits_per_answer() -> float | None:
-    """What Jev charges for one answer, in credits, or None where its
-    answers aren't billed: without ee's billing, or off Cloud. On Cloud a
+def jev_credits_per_answer(org_id: object = None) -> float | None:
+    """What one Jev answer costs ``org_id``'s plan, in credits, or None where
+    its answers aren't billed: without ee's billing, or off Cloud. On Cloud a
     billing config that fails to load raises, so the caller refuses rather
     than run unchecked."""
     try:
         from ee.jev.metering import credits_per_answer
         from ee.usage.deployment import DeploymentMode
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.services.plan_credits import billed_credits
     except ImportError:
         return None
     if not DeploymentMode.is_cloud():
         return None
-    return float(credits_per_answer())
+    return float(
+        billed_credits(
+            org_id, credits_per_answer(), BillingEventType.JEV_EVALUATOR.value
+        )
+    )
 
 
 def jev_key_messages() -> frozenset[str]:

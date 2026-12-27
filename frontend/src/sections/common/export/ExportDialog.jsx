@@ -268,6 +268,7 @@ function DatasetExportContent({
   const [rowsChoice, setRowsChoice] = useState("all");
   const [generated, setGenerated] = useState(true);
   const [rowMetadata, setRowMetadata] = useState(false);
+  const [safeForSpreadsheets, setSafeForSpreadsheets] = useState(false);
   const [roles, setRoles] = useState(null);
   const [system, setSystem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -438,6 +439,7 @@ function DatasetExportContent({
         versionNo != null ? `v${versionNo}` : null,
         splitName ?? (useFilter ? "filtered" : null),
       ],
+      safeForSpreadsheets,
     });
   }, [
     data,
@@ -457,6 +459,7 @@ function DatasetExportContent({
     splitName,
     useFilter,
     currentFilter,
+    safeForSpreadsheets,
   ]);
 
   const lineCount = useMemo(() => {
@@ -587,7 +590,9 @@ function DatasetExportContent({
           </FormControl>
         )}
         {!splitsOn && !hasFilter ? (
-          <Typography typography="s2">All current rows</Typography>
+          <Typography typography="s2">
+            {isLatest ? "All current rows" : `All rows of v${version.number}`}
+          </Typography>
         ) : (
           <FormControl size="small" sx={{ flex: 1 }}>
             <Typography sx={labelSx}>Rows</Typography>
@@ -724,6 +729,27 @@ function DatasetExportContent({
                 <Typography typography="s1">
                   {`Row metadata as columns (${metaKeys.join(", ")})`}
                 </Typography>
+              }
+            />
+          )}
+          {format === "csv" && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={safeForSpreadsheets}
+                  onChange={(e) => setSafeForSpreadsheets(e.target.checked)}
+                  inputProps={{ "data-testid": "export-safe-spreadsheets" }}
+                />
+              }
+              label={
+                <Box>
+                  <Typography typography="s1">Safe for spreadsheets</Typography>
+                  <Typography typography="s3" color="text.secondary">
+                    Puts an apostrophe before text that Excel or Sheets would
+                    run as a formula
+                  </Typography>
+                </Box>
               }
             />
           )}

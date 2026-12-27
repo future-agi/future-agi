@@ -119,9 +119,13 @@ def _evidence(contract=None, **overrides):
     return EnvironmentEvidence(**{**values, **overrides})
 
 
-def _serialized_contract(evidence, connector="http", seed=42, mode=None):
+def _serialized_contract(evidence, connector="http", seed=42, mode=None, metadata=None):
     job = SimpleNamespace(
-        payload={"agent": {"connector": connector, "mode": mode}, "seed": seed}
+        payload={
+            "agent": {"connector": connector, "mode": mode},
+            "seed": seed,
+            **({"metadata": metadata} if metadata is not None else {}),
+        }
     )
     with patch(
         "simulate.services.harness_environment._provenance",
@@ -143,6 +147,24 @@ def _serialized_contract(evidence, connector="http", seed=42, mode=None):
             cast=[],
         )
     return HarnessEnvironmentContractSerializer(section).data
+
+
+@pytest.mark.parametrize(
+    ("metadata", "status"),
+    [
+        ({"release_composition": {"environment": []}}, "simulated"),
+        ({"adaptation": {}}, "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_a_ready_release_says_its_world_answers_the_tools(metadata, status):
+    contract = {"tools": [{"name": "verify_identity", "description": "Verify."}]}
+
+    section = _serialized_contract(_evidence(contract=contract), metadata=metadata)
+
+    [row] = section["tool_status"]
+    assert row["status"] == status
+    assert row["tables"]["recorded"] is False
 
 
 @pytest.mark.parametrize("seed", [0, 42, 8537093545867607782, 2**63 - 1])

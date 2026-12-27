@@ -270,6 +270,9 @@ export default function SpendLimitCard() {
               billingPackage?.total_spend_budgets_enforced,
             )}
           </Typography>
+          <Typography variant="body2" color="text.secondary">
+            The limit is for usage. Plan and add-on fees do not count toward it.
+          </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">
               {LIMIT_EDIT_REASON}

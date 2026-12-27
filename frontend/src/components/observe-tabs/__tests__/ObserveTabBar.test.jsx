@@ -209,8 +209,16 @@ describe("ObserveTabBar — Query integration", () => {
 
 describe("ObserveTabBar — workspace roles", () => {
   beforeEach(() => {
+    // This person's own view.
     mockSavedViewsList = [
-      { id: "saved", name: "Saved traces", tab_type: "traces" },
+      {
+        id: "saved",
+        name: "Saved traces",
+        tab_type: "traces",
+        is_owner: true,
+        can_edit: true,
+        can_delete: true,
+      },
     ];
   });
   afterEach(() => {
@@ -227,6 +235,59 @@ describe("ObserveTabBar — workspace roles", () => {
       expect(document.querySelector("[data-create-view-btn]")).toBeNull();
     },
   );
+
+  // The server refuses a Viewer every change of a saved view, their own
+  // included (futureagi/tracer/tests/test_viewer_saved_view_writes.py).
+  const closeView = () =>
+    screen.queryByRole("button", { name: "Delete Saved traces" });
+  const openMenu = () => {
+    useTabStore.setState({ contextMenuAnchor: null });
+    fireEvent.contextMenu(screen.getByText("Saved traces"));
+    return useTabStore.getState().contextMenuAnchor;
+  };
+
+  it.each(["Viewer", "workspace_viewer"])(
+    "opens a saved view, without closing, renaming or moving it, for role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      const onTabChange = vi.fn();
+      renderWithCtx({ onTabChange });
+      expect(closeView()).toBeNull();
+      expect(openMenu()).toBeNull();
+      expect(
+        document.querySelector('[aria-roledescription="sortable"]'),
+      ).toBeNull();
+      fireEvent.click(screen.getByText("Saved traces"));
+      expect(onTabChange).toHaveBeenCalledWith("view-saved");
+    },
+  );
+
+  it.each(["workspace_member", "workspace_admin", "Member"])(
+    "closes, renames and moves a saved view for role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      renderWithCtx();
+      expect(closeView()).toBeInTheDocument();
+      expect(openMenu()).toMatchObject({ viewId: "saved" });
+      expect(
+        document.querySelector('[aria-roledescription="sortable"]'),
+      ).not.toBeNull();
+    },
+  );
+
+  it("shows no tab for the trace drawer's display, which is no list view", () => {
+    mockSavedViewsList = [
+      ...mockSavedViewsList,
+      {
+        id: "drawer",
+        name: "Default trace drawer view",
+        tab_type: "trace_drawer",
+      },
+    ];
+    renderWithCtx();
+    expect(screen.getByText("Saved traces")).toBeVisible();
+    expect(screen.queryByText("Default trace drawer view")).toBeNull();
+  });
 
   it.each(["workspace_member", "workspace_admin"])(
     "offers Create view to role %s",

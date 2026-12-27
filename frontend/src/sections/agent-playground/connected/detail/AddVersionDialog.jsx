@@ -16,7 +16,15 @@ const nextLabel = (agent) => `v${(agent.versionCount || 0) + 1}`;
  * again makes no version: the server answers with the one that already stands
  * for it.
  */
-function AddVersionForm({ agent, open, startPrompt, saving, onClose, onSave }) {
+function AddVersionForm({
+  agent,
+  open,
+  startPrompt,
+  becomesProduction,
+  saving,
+  onClose,
+  onSave,
+}) {
   const [prompt, setPrompt] = useState(startPrompt);
   const next = nextLabel(agent);
 
@@ -35,8 +43,9 @@ function AddVersionForm({ agent, open, startPrompt, saving, onClose, onSave }) {
     >
       <Stack spacing={1.5}>
         <Typography sx={{ typography: "s2_1", color: "text.secondary" }}>
-          Edit the prompt as it now stands. The new version is checked, and then
-          you can set it as production.
+          {becomesProduction
+            ? `Edit the prompt as it now stands. No version that builds can use is in production, so ${next} becomes production as soon as its check passes.`
+            : "Edit the prompt as it now stands. The new version is checked, and then you can set it as production."}
         </Typography>
         <LabeledField id="add-version-prompt" label="Prompt" required>
           <TextField
@@ -60,6 +69,7 @@ AddVersionForm.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   startPrompt: PropTypes.string.isRequired,
+  becomesProduction: PropTypes.bool.isRequired,
   saving: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSave: PropTypes.func.isRequired,
@@ -121,6 +131,9 @@ export default function AddVersionDialog({ agent, open, onClose, onMade }) {
       agent={agent}
       open={open}
       startPrompt={startPrompt}
+      // The server keeps a production version only when it has a check: one
+      // from before versions were checked gives way to the new one.
+      becomesProduction={!agent.activeVersionId || version.data?.check === null}
       saving={change.isPending}
       onClose={onClose}
       onSave={save}

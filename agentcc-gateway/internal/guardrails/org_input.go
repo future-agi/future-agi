@@ -62,8 +62,9 @@ func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
 }
 
 // redactStandIn is part of a check that takes the place of one that cannot run:
-// with the action redact it counts as a check that rewrites, so its failure
-// follows fail_open.
+// for pii-detection, secret-detection, and keyword-blocklist with the action
+// redact, it counts as a check that rewrites and refuses the request regardless
+// of fail_open.
 type redactStandIn struct{}
 
 func (redactStandIn) MutatesInput() bool { return false }

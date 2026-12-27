@@ -137,6 +137,13 @@ describe("a run's menu door to its experiment", () => {
     expect(itemNames().filter((name) => /undefined/.test(name))).toEqual([]);
   });
 
+  it("offers no simulated results on a run that waits for them", async () => {
+    window.innerWidth = 1600;
+    openMenu(realRun({ status: "WaitingForResults" }));
+    await screen.findByRole("menuitem", { name: "Copy run ID" });
+    expect(itemNames().filter((name) => /Simulate/.test(name))).toEqual([]);
+  });
+
   it("offers no experiment door for a run outside any experiment", async () => {
     window.innerWidth = 1600;
     openMenu(realRun({ experiment_id: null, experiment_name: null }));

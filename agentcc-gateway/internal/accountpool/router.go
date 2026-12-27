@@ -39,9 +39,9 @@ type SelectRequest struct {
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
-	// EstimatedTokens / EstimatedUSD are this request's pre-dispatch estimate (max output tokens plus
-	// counted prompt tokens, and its price). Select reserves them against the chosen account's caps
-	// atomically; an account whose reservation is refused is skipped like a capped one.
+	// EstimatedTokens / EstimatedUSD are an estimate that Select reserves against the chosen account's
+	// caps atomically; an account whose reservation is refused is skipped like a capped one. The
+	// gateway's requests leave both 0: a cap counts what finished calls used.
 	EstimatedTokens int64
 	EstimatedUSD    float64
 	// Peek only asks for an account that could take the request: nothing is
@@ -662,7 +662,7 @@ const (
 	HoldNotAllowed                   // only accounts of providers the key may not use
 	HoldReauth                       // needs a new sign-in
 	HoldCapped                       // at its own daily or monthly cap until ResetsAt
-	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+	HoldResting                      // rate-limited, cooling down or refused by Reserve for Wait
 )
 
 // AccountHold is what keeps an account from taking a request.
@@ -1262,8 +1262,8 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	reservationID := ""
 	for {
 		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, withoutModelRests(candidates), strategy, prefixHash, policy)
-		// reserve the request's estimate atomically before dispatch, so concurrent requests
-		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
+		// Check the caps once more on the use that all replicas share, and reserve the request's
+		// estimate, if it has one, in the same step. A refused account is skipped.
 		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
 		if ok {
 			reservationID = id

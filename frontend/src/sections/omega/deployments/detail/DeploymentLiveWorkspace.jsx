@@ -16,6 +16,7 @@ import { useSnackbar } from "notistack";
 import { Link as RouterLink } from "react-router-dom";
 
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
+import { replayBlockProps } from "src/utils/replay-block";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
 import {
@@ -589,6 +590,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
                     {k}
                   </Typography>
                   <Typography
+                    {...replayBlockProps()}
                     typography="s2"
                     color="text.secondary"
                     sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}

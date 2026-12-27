@@ -20,6 +20,7 @@ from simulate.models import (
 )
 from simulate.services.harness_bundle_upload import (
     _BUNDLE_CLEANUP_CURSOR_CACHE_KEY,
+    _BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY,
     _index_key,
     cleanup_unused_uploaded_bundles,
 )
@@ -29,10 +30,18 @@ from simulate.tasks.harness_bundle_upload import (
 
 
 @pytest.fixture(autouse=True)
-def _reset_bundle_cleanup_cursor():
+def _reset_bundle_cleanup_state():
+    """No saved cursor, and a clean-up that has been running since long before every
+    upload in these tests."""
     cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+    cache.set(
+        _BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY,
+        datetime(2026, 1, 1, tzinfo=UTC).isoformat(),
+        timeout=None,
+    )
     yield
     cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
+    cache.delete(_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY)
 
 
 UPLOAD_BUCKET = "fi-uploads"
@@ -375,6 +384,54 @@ def test_cleans_index_objects_in_both_buckets_as_one_listing(organization, works
     # A key whose newest copy is fresh is kept in both buckets.
     assert fake.buckets[PRIVATE_BUCKET] == {fresh_copy_key: now}
     assert fake.buckets[UPLOAD_BUCKET] == {fresh_copy_key: old}
+
+
+@pytest.mark.django_db
+def test_unused_upload_is_kept_for_thirty_days_by_default(organization, workspace):
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    recent_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    expired_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    fake = _FakeStorageClient(
+        [
+            (recent_key, now - timedelta(days=29)),
+            (expired_key, now - timedelta(days=31)),
+        ]
+    )
+
+    with patch("tfc.utils.storage_client.get_storage_client", return_value=fake):
+        cleanup_unused_uploaded_bundles(now=now)
+
+    assert fake.removed == [expired_key]
+    assert set(fake.entries) == {recent_key}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stored", [None, "not a date"])
+def test_uploads_made_before_the_first_run_are_never_removed(
+    organization, workspace, stored
+):
+    """An install that upgrades has unused uploads older than any limit. Neither the
+    first run nor a later one removes them; later uploads expire as usual."""
+    cache.delete(_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY)
+    if stored is not None:
+        cache.set(_BUNDLE_CLEANUP_FIRST_RUN_CACHE_KEY, stored, timeout=None)
+    first_run = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    before_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    after_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    fake = _FakeStorageClient(
+        [(before_key, first_run - timedelta(days=90))],
+    )
+
+    with patch("tfc.utils.storage_client.get_storage_client", return_value=fake):
+        first = cleanup_unused_uploaded_bundles(now=first_run)
+        assert first["deleted"] == 0
+        assert set(fake.entries) == {before_key}
+
+        fake.buckets[PRIVATE_BUCKET][after_key] = first_run + timedelta(hours=1)
+        cleanup_unused_uploaded_bundles(now=first_run + timedelta(days=40))
+
+    assert fake.removed == [after_key]
+    assert set(fake.entries) == {before_key}
 
 
 def test_ignores_malformed_keys_and_handles_missing_bucket():

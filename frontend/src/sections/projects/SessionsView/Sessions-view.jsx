@@ -1,6 +1,7 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
-import { Box } from "@mui/material";
+import { Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
+import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   classifySavedViewError,
   useGetSavedViews,
@@ -1039,9 +1040,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const idsFromNodes = nodes
       .map((n) => n.data?.session_id || n.data?.id)
       .filter(Boolean);
+    // With a select-all, toggledNodes are the rows left out, so an empty list
+    // means none. Community tables also mark the loaded rows as selected.
     const toggled =
-      Array.isArray(ssState.toggledNodes) && ssState.toggledNodes.length > 0
-        ? ssState.toggledNodes
+      ssState.selectAll || ssState.toggledNodes?.length > 0
+        ? ssState.toggledNodes || []
         : idsFromNodes;
     useSessionsGridStore.setState({
       toggledNodes: toggled,
@@ -1118,28 +1121,45 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     setSessionFilterSelectionMode(false);
   }, [finalFilters]);
 
+  // For a select-all the server replays every session of the project: it reads
+  // neither the filters and dates nor the unticked rows. So the page asks.
+  const [askReplayAll, setAskReplayAll] = useState(false);
+  const startReplay = useCallback(() => {
+    setAskReplayAll(false);
+    const replayData = {
+      project_id: observeId,
+      replay_type: REPLAY_MODULES.SESSIONS,
+      ids: toggledNodes,
+      select_all: selectAll,
+    };
+    createReplaySessions(replayData, {
+      onSuccess: (data) => {
+        setCreatedReplay(data?.data?.result);
+        setReplayType(REPLAY_TYPES.NEW_GROUP);
+        setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
+      },
+      onError: () => {
+        enqueueSnackbar("Failed to start replay", { variant: "error" });
+      },
+    });
+  }, [
+    observeId,
+    toggledNodes,
+    selectAll,
+    createReplaySessions,
+    setCreatedReplay,
+    setReplayType,
+    setOpenReplaySessionDrawer,
+  ]);
+
   const handleBulkAction = useCallback(
     (action, event) => {
       if (action === EVIDENCE_ACTION_ID) {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
         if (!observeId) return;
-        const replayData = {
-          project_id: observeId,
-          replay_type: REPLAY_MODULES.SESSIONS,
-          ids: toggledNodes,
-          select_all: selectAll,
-        };
-        createReplaySessions(replayData, {
-          onSuccess: (data) => {
-            setCreatedReplay(data?.data?.result);
-            setReplayType(REPLAY_TYPES.NEW_GROUP);
-            setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
-          },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
-          },
-        });
+        if (selectAll) setAskReplayAll(true);
+        else startReplay();
       } else if (action === "annotation-queue") {
         if (!observeId && selectAll) return;
         // Choosing the queue action is an explicit request to operate on the
@@ -1151,16 +1171,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setQueueAnchorEl(event?.currentTarget || null);
       }
     },
-    [
-      observeId,
-      toggledNodes,
-      selectAll,
-      sessionFilterSelectionMode,
-      createReplaySessions,
-      setCreatedReplay,
-      setReplayType,
-      setOpenReplaySessionDrawer,
-    ],
+    [observeId, selectAll, sessionFilterSelectionMode, startReplay],
   );
 
   // --- Refresh ---
@@ -1632,6 +1643,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
       <SelectAllBanner
         visible={Boolean(observeId) && selectAll && !sessionFilterSelectionMode}
+        everyPageSelected
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1717,6 +1729,18 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           setViewConflict(null);
           refreshSavedViews();
         }}
+      />
+
+      <ConfirmDialog
+        open={askReplayAll}
+        onClose={() => setAskReplayAll(false)}
+        title="Replay all sessions of this project?"
+        content="This takes every session of the project, also those outside the current filters and dates and the rows you unticked. To replay only some, clear the selection and tick them."
+        action={
+          <Button size="small" variant="contained" onClick={startReplay}>
+            Replay all sessions
+          </Button>
+        }
       />
     </>
   );

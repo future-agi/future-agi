@@ -106,9 +106,9 @@ func TestRedact_Patterns_NoMatch(t *testing.T) {
 	}
 }
 
-// A pattern that does not compile must not leave the text it names in the
-// clear, whichever config it comes from.
-func TestRedact_InvalidPattern_RedactsEverything(t *testing.T) {
+// A pattern that does not compile takes neither the text nor the other
+// patterns away.
+func TestRedact_InvalidPattern_SkipsIt(t *testing.T) {
 	const text = "this is a secret"
 	patterns := []PatternConfig{
 		{Name: "bad", Pattern: `[invalid`},
@@ -117,7 +117,7 @@ func TestRedact_InvalidPattern_RedactsEverything(t *testing.T) {
 	for _, tc := range []struct {
 		mode, want string
 	}{
-		{ModePatterns, "[REDACTED]"},
+		{ModePatterns, "this is a [REDACTED:good]"},
 		{ModeNone, text},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {

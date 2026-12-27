@@ -1,4 +1,15 @@
-const conditionPayload = (condition = {}) => {
+const isPlainValue = (value) =>
+  ["string", "boolean", "number"].includes(typeof value);
+
+const parsedOrNull = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+export const conditionPayload = (condition = {}) => {
   let value = condition.value;
   if (condition.operator === "fail") value = null;
   else if (["gt", "lt"].includes(condition.operator)) {
@@ -11,17 +22,54 @@ const conditionPayload = (condition = {}) => {
   } else if (typeof value === "string") {
     // Equality accepts JSON numbers/booleans or literal text. Quoted JSON
     // strings let callers distinguish the string "0" from numeric zero.
-    try {
-      value = JSON.parse(value);
-    } catch {
-      /* Keep literal text. */
-    }
+    const parsed = parsedOrNull(value);
+    if (isPlainValue(parsed)) value = parsed;
   }
   return {
     eval_config_id: condition.eval_config_id,
     operator: condition.operator,
     value,
   };
+};
+
+// A saved condition as the form's text fields hold it; saving it unchanged
+// sends the same value back. Text that reads as a number or a boolean is
+// quoted, so it stays text.
+export const conditionToForm = (condition) => {
+  if (!condition || typeof condition !== "object") return null;
+  const { value } = condition;
+  let text = "";
+  if (typeof value === "string")
+    text = isPlainValue(parsedOrNull(value)) ? JSON.stringify(value) : value;
+  else if (value !== null && value !== undefined) text = String(value);
+  return { ...condition, value: text };
+};
+
+// What is missing or wrong in a condition, by field path under `path`.
+export const conditionErrors = (
+  condition,
+  path,
+  { evaluationListed, evaluationMessage },
+) => {
+  const errors = {};
+  if (!evaluationListed) errors[`${path}.eval_config_id`] = evaluationMessage;
+  const operator = condition?.operator;
+  if (!["gt", "lt", "eq", "fail"].includes(operator)) {
+    errors[`${path}.operator`] = "Choose a condition operator.";
+  }
+  const { value } = conditionPayload(condition || {});
+  if (["gt", "lt"].includes(operator) && !Number.isFinite(value)) {
+    errors[`${path}.value`] = "Enter a finite numeric threshold.";
+  }
+  if (
+    operator === "eq" &&
+    (!isPlainValue(value) ||
+      value === "" ||
+      (typeof value === "number" && !Number.isFinite(value)))
+  ) {
+    errors[`${path}.value`] = "Enter text, a boolean or a finite number.";
+  }
+  return errors;
 };
 
 // The server keeps a saved webhook URL write-only: reads say only whether one
@@ -34,6 +82,9 @@ export const keepsSavedWebhook = (data) =>
 // shape. `copy` marks a create from an existing task (Duplicate): the saved
 // URL is not readable, so a copy carries a webhook only when one is typed.
 export const webhookPayload = (data, { copy = false } = {}) => {
+  // Results of session tasks are not sent, and the server takes no webhook on
+  // one; what was typed for another row type is not sent with it.
+  if (data.rowType === "sessions") return {};
   // A webhook the task never had is omitted so create/duplicate/update
   // payloads keep their shape; clearing a saved webhook sends the clear below.
   const conditionTouched = Object.values(data.webhook_condition || {}).some(
@@ -65,6 +116,7 @@ export const settleWebhookAfterSave = (setValue, payload = {}) => {
   const options = { shouldDirty: true };
   if (Object.prototype.hasOwnProperty.call(payload, "webhook_url")) {
     setValue("webhook_saved", Boolean(payload.webhook_url), options);
+    if (!payload.webhook_url) setValue("webhook_condition", null, options);
   }
   setValue("webhook_url", null, options);
   setValue("webhook_replace", false, options);
@@ -72,49 +124,38 @@ export const settleWebhookAfterSave = (setValue, payload = {}) => {
 };
 
 export const webhookErrors = (data) => {
+  if (data.rowType === "sessions") return {};
   const typed = Boolean(data.webhook_url?.trim());
   // A saved webhook keeps its rule, so the rule is checked without a URL.
   if (!typed && !keepsSavedWebhook(data)) return {};
   const errors = {};
   if (typed) {
     try {
-      const url = new URL(data.webhook_url);
+      const url = new URL(data.webhook_url.trim());
       if (
-        !["http:", "https:"].includes(url.protocol) ||
+        // The server delivers over HTTPS only.
+        url.protocol !== "https:" ||
         url.username ||
         url.password ||
         url.hash
       )
         throw new Error();
     } catch {
-      errors.webhook_url = "Enter a public HTTP(S) webhook URL.";
+      errors.webhook_url =
+        "Enter a public address that starts with https://, without a user name.";
     }
   }
   const condition = data.webhook_condition;
-  if (
-    !condition?.eval_config_id ||
-    !data.evalsDetails?.includes(condition.eval_config_id)
-  ) {
-    errors["webhook_condition.eval_config_id"] =
-      "Choose an evaluation on this task.";
-  }
-  if (!["gt", "lt", "eq", "fail"].includes(condition?.operator)) {
-    errors["webhook_condition.operator"] = "Choose a condition operator.";
-  }
-  const value = conditionPayload(condition || {}).value;
-  if (
-    ["gt", "lt"].includes(condition?.operator) &&
-    (typeof value !== "number" || !Number.isFinite(value))
-  ) {
-    errors["webhook_condition.value"] = "Enter a finite numeric threshold.";
-  }
-  if (
-    condition?.operator === "eq" &&
-    (!["string", "boolean", "number"].includes(typeof value) ||
-      (typeof value === "number" && !Number.isFinite(value)))
-  ) {
-    errors["webhook_condition.value"] =
-      "Enter text, a boolean or a finite number.";
-  }
-  return errors;
+  return {
+    ...errors,
+    ...conditionErrors(condition, "webhook_condition", {
+      evaluationListed: Boolean(
+        condition?.eval_config_id &&
+          (data.evalsDetails || []).some(
+            (item) => (item?.id ?? item) === condition.eval_config_id,
+          ),
+      ),
+      evaluationMessage: "Choose an evaluation on this task.",
+    }),
+  };
 };

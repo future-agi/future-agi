@@ -61,8 +61,7 @@ export const attemptsFromApi = (data = {}) => ({
     // complete | step_limit | grading_error | cancelled | running | not_started
     status: row.status ?? null,
     steps: row.steps ?? null,
-    // An unpriced stack sends "0" as well as null: both read Not priced.
-    credits: Number(row.credits) ? creditsFromApi(row.credits) : null,
+    credits: creditsFromApi(row.credits),
   })),
 });
 

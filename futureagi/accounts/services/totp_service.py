@@ -9,7 +9,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 
-from accounts.authentication import decrypt_message, generate_encrypted_message
+from accounts.authentication import decrypt_stored_message, generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
@@ -65,7 +65,7 @@ def confirm_totp_device(user, code):
         return False
 
     # Decrypt the secret
-    decrypted = decrypt_message(device.secret_encrypted)
+    decrypted = decrypt_stored_message(device.secret_encrypted)
     secret = decrypted.get("secret")
     if not secret:
         return False
@@ -114,7 +114,7 @@ def verify_totp_code(user, code):
     if device.last_used_at and (now - device.last_used_at).total_seconds() < 30:
         return False
 
-    decrypted = decrypt_message(device.secret_encrypted)
+    decrypted = decrypt_stored_message(device.secret_encrypted)
     secret = decrypted.get("secret")
     if not secret:
         return False

@@ -3,6 +3,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -91,25 +92,20 @@ func TestTheByteCounterOfKeptUsage(t *testing.T) {
 	mr.Close()
 	u.EmitIngestion("org", 1, 1, 1_000, "") // its write fails, and that of its bytes
 	longWait(t, func() bool { return u.UsageSnapshot().Kept == 1 })
-	claim := testClaim()
 	u.EmitIngestion("org", 1, 1, 20, "")
-	u.EmitIngestionClaimed("org", 1, 1, 3, "trace", claim)
-	longWait(t, func() bool { return u.UsageSnapshot().Kept == 3 })
+	longWait(t, func() bool { return u.UsageSnapshot().Kept == 2 })
 	if err := mr.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	longWait(t, func() bool { return u.UsageSnapshot().Written == 3 })
+	longWait(t, func() bool { return u.UsageSnapshot().Written == 2 })
 	u.Close()
 
 	counted, err := rdb.Get(context.Background(), ObserveIngestKey("org", time.Now().UTC())).Int()
-	if err != nil || counted != 23 {
-		t.Fatalf("%d bytes are counted (%v), want 23", counted, err)
+	if err != nil || counted != 20 {
+		t.Fatalf("%d bytes are counted (%v), want 20", counted, err)
 	}
-	if _, events := streamAmounts(t, rdb); events != 3 {
-		t.Fatalf("%d events are in the stream, want 3", events)
-	}
-	if n := rdb.Exists(context.Background(), claim.key("org", billingEventID("trace"))).Val(); n != 1 {
-		t.Fatal("the claimed event has no claim")
+	if _, events := streamAmounts(t, rdb); events != 2 {
+		t.Fatalf("%d events are in the stream, want 2", events)
 	}
 }
 
@@ -222,6 +218,24 @@ func TestKeptUsageHasALimit(t *testing.T) {
 	}
 }
 
+func usageLossLines(t *testing.T, raw []byte) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal(line, &rec); err != nil {
+			t.Fatalf("log line is not JSON: %s", line)
+		}
+		if rec["msg"] == "usage loss" {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 func TestKeptUsageAtTheEnd(t *testing.T) {
 	for _, back := range []bool{true, false} {
 		t.Run(fmt.Sprintf("Redis is back %v", back), func(t *testing.T) {
@@ -230,7 +244,6 @@ func TestKeptUsageAtTheEnd(t *testing.T) {
 			u.EmitIngestion("org", 1, 1, 1, "")
 			longWait(t, func() bool { return u.UsageSnapshot().Kept == 1 })
 			u.EmitIngestion("org", 1, 1, 2, "")
-			u.EmitIngestionClaimed("org", 1, 1, 3, "trace", testClaim())
 			if back {
 				if err := mr.Restart(); err != nil {
 					t.Fatal(err)
@@ -241,20 +254,20 @@ func TestKeptUsageAtTheEnd(t *testing.T) {
 			if took := time.Since(start); took > 7*time.Second {
 				t.Errorf("Close took %s", took)
 			}
-			got, want := u.UsageSnapshot(), UsageSnapshot{Written: 3}
+			got, want := u.UsageSnapshot(), UsageSnapshot{Written: 2}
 			if !back {
-				want = UsageSnapshot{Failed: 3, ClaimedFailedBatch: 1}
+				want = UsageSnapshot{Failed: 2}
 			}
 			if got != want {
 				t.Fatalf("at the end %+v, want %+v", got, want)
 			}
 			if back {
-				if _, events := streamAmounts(t, rdb); events != 3 {
-					t.Fatalf("%d events are in the stream, want 3", events)
+				if _, events := streamAmounts(t, rdb); events != 2 {
+					t.Fatalf("%d events are in the stream, want 2", events)
 				}
 				return
 			}
-			if lines := usageLossLines(t, logs.Bytes()); len(lines) != 2 || lines[0]["failed_total"] != float64(3) {
+			if lines := usageLossLines(t, logs.Bytes()); len(lines) != 1 || lines[0]["failed_total"] != float64(2) {
 				t.Fatalf("usage loss lines: %v", lines)
 			}
 		})
@@ -343,85 +356,5 @@ func (h beforeUsageWrites) ProcessPipelineHook(next redis.ProcessPipelineHook) r
 			h()
 		}
 		return next(ctx, cmds)
-	}
-}
-
-// claimsRefused answers as a Redis does that does not allow one of the claims: the
-// whole MULTI/EXEC that holds it is thrown away.
-type claimsRefused struct {
-	beforeUsageWrites
-	refuses func(claimKey string) bool
-}
-
-type redisAnswer string
-
-func (e redisAnswer) Error() string { return string(e) }
-func (redisAnswer) RedisError()     {}
-
-func (h claimsRefused) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
-	return func(ctx context.Context, cmds []redis.Cmder) error {
-		for _, cmd := range cmds {
-			if cmd.Name() != "set" || !h.refuses(cmd.Args()[1].(string)) {
-				continue
-			}
-			err := redisAnswer("EXECABORT Transaction discarded because of previous errors.")
-			for _, cmd := range cmds {
-				cmd.SetErr(err)
-			}
-			return err
-		}
-		return next(ctx, cmds)
-	}
-}
-
-func TestAClaimThatRedisRefusesHoldsUpNothing(t *testing.T) {
-	u, rdb, _, _ := keptUsageRig(t)
-	claim := testClaim()
-	bad := claim.key("org", billingEventID("bad"))
-	rdb.AddHook(claimsRefused{refuses: func(key string) bool { return key == bad }})
-
-	started, release := make(chan struct{}), make(chan struct{})
-	u.submit(func() map[string]any { close(started); <-release; return nil })
-	<-started
-	u.EmitIngestion("org", 1, 1, 1, "")
-	u.EmitIngestionClaimed("org", 1, 1, 2, "bad", claim)
-	u.EmitIngestionClaimed("org", 1, 1, 3, "good", claim)
-	u.EmitIngestion("org", 1, 1, 4, "")
-	close(release)
-
-	longWait(t, func() bool { s := u.UsageSnapshot(); return s.Written == 3 && s.Kept == 1 })
-	if amounts, _ := streamAmounts(t, rdb); amounts["1"] != 1 || amounts["2"] != 0 || amounts["3"] != 1 || amounts["4"] != 1 {
-		t.Fatalf("the stream holds %v", amounts)
-	}
-	if n := rdb.Exists(context.Background(), claim.key("org", billingEventID("good"))).Val(); n != 1 {
-		t.Fatal("the good event has no claim")
-	}
-	// It is given up as any other event that is refused while Redis takes the rest.
-	for sent := uint64(3); u.UsageSnapshot().Failed == 0; time.Sleep(5 * time.Millisecond) {
-		sent++
-		u.EmitIngestion("org", 1, 1, int64(sent), "")
-		longWait(t, func() bool { return u.UsageSnapshot().Written == sent })
-		if sent > 5_000 {
-			t.Fatalf("it is still held: %+v", u.UsageSnapshot())
-		}
-	}
-	if s := u.UsageSnapshot(); s.Failed != 1 || s.ClaimedFailedBatch != 1 || s.Kept != 0 || s.Dropped != 0 {
-		t.Fatalf("afterwards: %+v", s)
-	}
-}
-
-// Without the right to set any claim, usage without one goes on.
-func TestUsageGoesOnWhenRedisRefusesEveryClaim(t *testing.T) {
-	u, rdb, _, _ := keptUsageRig(t)
-	rdb.AddHook(claimsRefused{refuses: func(string) bool { return true }})
-	const each = 300
-	for i := range each {
-		u.EmitIngestion("org", 1, 1, int64(i+1), "")
-		u.EmitIngestionClaimed("org", 1, 1, 1_000_000, fmt.Sprintf("trace-%d", i), testClaim())
-	}
-	longWait(t, func() bool { return u.UsageSnapshot().Written == each })
-	amounts, _ := streamAmounts(t, rdb)
-	if len(amounts) != each || amounts["1000000"] != 0 {
-		t.Fatalf("%d amounts are in the stream, want %d; %d claimed", len(amounts), each, amounts["1000000"])
 	}
 }

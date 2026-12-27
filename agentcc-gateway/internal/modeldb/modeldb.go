@@ -75,6 +75,10 @@ type ModelDB struct {
 	// byVendor are the databases of ServedBy, nil when no price in the config is
 	// for one vendor only.
 	byVendor map[string]*ModelDB
+
+	// prepaid makes the lookups by provider answer what a prepaid key pays
+	// (ForPrepaidKeys).
+	prepaid bool
 }
 
 var (
@@ -413,7 +417,10 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
+	if db.prepaid && db.models[model] != nil && !strings.Contains(model, "/") {
+		return model
+	}
+	for _, name := range db.priceNames(provider, table) {
 		if name == "" {
 			continue
 		}
@@ -422,6 +429,16 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 		}
 	}
 	return model
+}
+
+// priceNames are the names that the price table can have provider's own entries
+// under, some of them empty.
+func (db *ModelDB) priceNames(provider, table string) []string {
+	names := []string{provider, table, tableProviderNames[provider]}
+	if db.prepaid {
+		return names
+	}
+	return append(names, DBPrefix(provider))
 }
 
 // tableProviderNames spells a provider the way the price table keys it, where
@@ -490,7 +507,7 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
+	for _, name := range db.priceNames(provider, table) {
 		if name == "" {
 			continue
 		}

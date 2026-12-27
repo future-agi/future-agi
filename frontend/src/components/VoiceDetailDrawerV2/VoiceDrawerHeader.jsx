@@ -1,8 +1,9 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
   <Tooltip title={tooltip} arrow placement="bottom">
@@ -77,14 +78,10 @@ const VoiceDrawerHeader = ({
 }) => {
   // Keyboard: ArrowUp = previous call, ArrowDown = next call.
   // Arrows (not j/k) because TranscriptView owns j/k for turn-level nav inside a call.
+  const headerRef = useRef(null);
   const handleKeyDown = useCallback(
     (e) => {
-      if (
-        e.target.tagName === "INPUT" ||
-        e.target.tagName === "TEXTAREA" ||
-        e.target.isContentEditable
-      )
-        return;
+      if (!takesArrowStep(e, headerRef.current)) return;
 
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
@@ -114,6 +111,7 @@ const VoiceDrawerHeader = ({
 
   return (
     <Stack
+      ref={headerRef}
       direction="row"
       alignItems="center"
       justifyContent="space-between"

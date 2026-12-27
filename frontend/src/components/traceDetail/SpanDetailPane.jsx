@@ -95,6 +95,10 @@ import ScoresListSection from "src/components/ScoresListSection/ScoresListSectio
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
 import ProjectTagInput from "./ProjectTagInput";
+import AddEvalsButton from "./AddEvalsButton";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
 import EvalRollupBreakdown from "./EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
@@ -107,8 +111,6 @@ import {
 } from "src/components/multimodal/extractMediaSrc";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "src/sections/develop-detail/Common/SingleImageViewer/SingleImageViewerProvider";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { resolveSpanUsageMetrics } from "./traceUsageTotals";
 
 /* ── helpers ──────────────────────────────────────────── */
@@ -796,7 +798,6 @@ const LogViewRow = ({
           >
             {name}
           </Typography>
-          <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
               sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
@@ -1115,8 +1116,6 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
   const handleCopyAll = useCallback(() => {
     const data = filtered.map((item) => {
       const s = item.span;
-      // Mark copied previews so they are never mistaken for full content.
-      const isMarked = knownUnavailableSides(s.content_unavailable).length > 0;
       return {
         name: s.name,
         type: s.observation_type,
@@ -1125,7 +1124,6 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         cost: s.cost,
         input: s.input,
         output: s.output,
-        ...(isMarked && { content_unavailable: s.content_unavailable }),
       };
     });
     navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
@@ -1459,6 +1457,8 @@ const InlineTagsRow = ({
 }) => {
   const [isAdding, setIsAdding] = useState(false);
   const queryClient = useQueryClient();
+  // The server refuses a Viewer every change of the tags.
+  const isViewer = !useCanStartRuns();
 
   const normalized = useMemo(() => normalizeTags(tags), [tags]);
 
@@ -1501,7 +1501,7 @@ const InlineTagsRow = ({
           name={tag.name}
           color={tag.color}
           size="small"
-          readOnly={readOnly}
+          readOnly={readOnly || isViewer}
           onRemove={() => persist(normalized.filter((_, i) => i !== idx))}
           onColorChange={(c) =>
             persist(
@@ -1539,14 +1539,17 @@ const InlineTagsRow = ({
             />
           </Box>
         ) : (
-          <Button
-            size="small"
-            variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={11} />}
-            onClick={() => setIsAdding(true)}
-          >
-            tag
-          </Button>
+          <ViewerLock locked={isViewer} title={viewerCant("add tags")}>
+            <Button
+              size="small"
+              variant="text"
+              startIcon={<Iconify icon="solar:add-linear" width={11} />}
+              disabled={isViewer}
+              onClick={() => setIsAdding(true)}
+            >
+              tag
+            </Button>
+          </ViewerLock>
         ))}
     </Stack>
   );
@@ -2533,7 +2536,6 @@ const SpanDetailPane = ({
           {chips.map((c) => (
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
-          <ContentUnavailableChip sides={span?.content_unavailable} />
         </Stack>
 
         {/* Tags — span-level, inline add/remove */}
@@ -2796,6 +2798,11 @@ const SpanDetailPane = ({
             emptyMessage="No evaluations for this span or its children"
             showErrorLocalization={!readOnly}
             showFixWithFalcon={!readOnly}
+            addEvalsAction={
+              readOnly ? null : (
+                <AddEvalsButton projectId={projectId} span={span} />
+              )
+            }
             onFixWithFalcon={({ level, ev, failingEvals, allEvals }) => {
               const traceId = span?.trace;
               if (level === "eval" && ev) {

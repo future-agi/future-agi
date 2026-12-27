@@ -65,8 +65,10 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// req.User goes to the provider, and names the user for the limits that count
+	// embeddings (ratelimit.requestUserID). It is not rc.UserID: an embeddings call
+	// belongs to the key's owner in budgets, routing rules and logs.
 	rc.Model = req.Model
-	rc.UserID = req.User
 	rc.EmbeddingRequest = &req
 	// The checks on the request read its text (rc.PassThrough, in the chat
 	// shape), and a check's rewrite of it goes into the input, which the provider

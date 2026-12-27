@@ -8,6 +8,8 @@ from simulate.credential_validation import (
     RUNTIME_STEERING_ENVIRONMENT_PREFIXES,
     check_credential_values,
     check_variable_values,
+    filter_user_environment_names,
+    is_never_requested_environment_name,
     is_reserved_environment_name,
     is_runner_reserved_environment,
     is_tool_credential_name,
@@ -35,6 +37,8 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "NODE_EXTRA_CA_CERTS",
             "LANG",
             "LC_ALL",
+            "ENV",
+            "BROWSER",
         )
         for name in customer_names:
             with self.subTest(name=name):
@@ -67,10 +71,27 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
                 self.assertEqual(check_credential_values({name: "value"}), [])
                 self.assertIsNone(_validate_env_name(name))
 
-    def test_runtime_steering_and_runner_names_rejected_everywhere(self) -> None:
-        reserved_names = (
-            "NODE_OPTIONS",
-            "node_options",
+    def test_runner_names_rejected_everywhere(self) -> None:
+        for name in (
+            "ALK_CUSTOM_FLAG",
+            "HARNESS_PLATFORM_API_KEY",
+            "HARNESS_OBSERVABILITY_API_KEY",
+            "DOCKER_HOST",
+            "HOME",
+            "PATH",
+            "PYTHONPATH",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(is_runner_reserved_environment(name))
+                self.assertTrue(is_reserved_environment_name(name))
+                self.assertTrue(is_never_requested_environment_name(name))
+                self.assertTrue(check_variable_values({name: "value"}))
+                self.assertTrue(check_credential_values({name: "value"}))
+                self.assertIsNotNone(_validate_env_name(name))
+
+    def test_a_person_may_enter_a_name_the_product_never_asks_for(self) -> None:
+        for name in (
+            "ENV",
             "NODE_PATH",
             "NODE_REPL_EXTERNAL_MODULE",
             "NODE_TLS_REJECT_UNAUTHORIZED",
@@ -83,10 +104,10 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "PYTHONBREAKPOINT",
             "PYTHONPLATLIBDIR",
             "BASH_ENV",
-            "ENV",
             "LD_PRELOAD",
             "ld_library_path",
             "DYLD_INSERT_LIBRARIES",
+            "GIT_SHA",
             "GIT_SSH_COMMAND",
             "git_config_global",
             "GIT_ASKPASS",
@@ -96,7 +117,6 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "COMPOSE_FILE",
             "BUILDKIT_PROGRESS",
             "BUILDX_BUILDER",
-            "CLAUDE_CODE_USE_VERTEX",
             "CLAUDE_CONFIG_DIR",
             "XDG_CONFIG_HOME",
             "OPENSSL_CONF",
@@ -111,26 +131,48 @@ class ReservedEnvironmentUnificationTests(unittest.TestCase):
             "LOCPATH",
             "NLSPATH",
             "RES_OPTIONS",
-            "BROWSER",
             "PERL5OPT",
             "PERL5LIB",
             "RUBYOPT",
             "RUBYLIB",
-            "ALK_CUSTOM_FLAG",
-            "HARNESS_PLATFORM_API_KEY",
-            "HARNESS_OBSERVABILITY_API_KEY",
-            "DOCKER_HOST",
-            "HOME",
-            "PATH",
-            "PYTHONPATH",
-        )
-        for name in reserved_names:
+        ):
             with self.subTest(name=name):
-                self.assertTrue(is_runner_reserved_environment(name))
-                self.assertTrue(is_reserved_environment_name(name))
-                self.assertTrue(check_variable_values({name: "value"}))
-                self.assertTrue(check_credential_values({name: "value"}))
+                self.assertFalse(is_runner_reserved_environment(name))
+                self.assertFalse(is_reserved_environment_name(name))
+                self.assertTrue(is_never_requested_environment_name(name))
+                self.assertEqual(filter_user_environment_names([name]), [])
+                self.assertEqual(check_variable_values({name: "value"}), [])
+                self.assertEqual(check_credential_values({name: "value"}), [])
+                self.assertIsNone(_validate_env_name(name))
+
+    def test_an_answer_to_a_paused_build_cannot_set_the_shells_own_names(self) -> None:
+        for name in (
+            "NODE_OPTIONS",
+            "node_options",
+            "PWD",
+            "SHELL",
+            "USER",
+            "VIRTUAL_ENV",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(is_never_requested_environment_name(name))
+                self.assertEqual(check_variable_values({name: "value"}), [])
+                self.assertEqual(check_credential_values({name: "value"}), [])
                 self.assertIsNotNone(_validate_env_name(name))
+
+    def test_agent_sdk_names_are_asked_for_and_accepted(self) -> None:
+        # An agent built on the Claude Agent SDK cannot use other names.
+        for name in (
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
+        ):
+            with self.subTest(name=name):
+                self.assertFalse(is_never_requested_environment_name(name))
+                self.assertEqual(filter_user_environment_names([name]), [name])
+                self.assertEqual(check_variable_values({name: "value"}), [])
+                self.assertEqual(check_credential_values({name: "value"}), [])
+                self.assertIsNone(_validate_env_name(name))
 
     def test_simulator_prefix_rejected_in_credentials_and_build_inputs(self) -> None:
         for name in ("SIMULATOR_API_KEY", "simulator_openai_api_key"):

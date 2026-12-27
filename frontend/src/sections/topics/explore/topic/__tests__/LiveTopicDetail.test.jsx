@@ -117,7 +117,7 @@ vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => {
 vi.mock("../loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
-    return <section aria-label="Close the loop" />;
+    return <section id="fix-plan" tabIndex={-1} aria-label="Close the loop" />;
   },
 }));
 // Three steps, as where Ask is denied and Create eval is left out.
@@ -585,6 +585,16 @@ describe("live topic page header", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The 3-step plan below",
     );
+  });
+
+  it("moves the focus to the fix plan card from its button", () => {
+    mount();
+    const card = screen.getByRole("region", { name: "Close the loop" });
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(card).toHaveFocus();
   });
 
   it("names a saved explanation of a move for the better Why it improved", () => {
@@ -2812,33 +2822,6 @@ describe("live topic conversations", () => {
     ).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
     expect(within(drawer).queryByText("Conversation unavailable")).toBeNull();
-  });
-
-  it("says a conversation whose text can't be read can't be shown", () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [],
-        timeline: [],
-        summary: "Asked where a refund is",
-        text_missing: true,
-        content_unavailable: true,
-        links: {},
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(
-      within(drawer).getByText("Asked where a refund is"),
-    ).toBeInTheDocument();
-    // Its text is stored, not gone, and there is nothing to retry.
-    expect(within(drawer).queryByText("No retained transcript")).toBeNull();
-    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
   });
 
   it("keeps Retry for a conversation that failed to load", () => {

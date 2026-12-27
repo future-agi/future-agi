@@ -256,6 +256,11 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "total_traces_count": "traces_count",
     }
 
+    # A duration filter compares whole seconds, as the session graph does
+    # (``session_duration``) and saved views expect: "equals 30" matches 30.4 s.
+    # The selected ``duration`` keeps its fraction for display and sorting.
+    _DURATION_FILTER_SQL = "dateDiff('second', min(start_time), max(end_time))"
+
     MESSAGE_FILTER_MAP: dict[str, str] = {
         "first_message": "first_message",
         "last_message": "last_message",
@@ -984,6 +989,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         session whose newest raw root is below a proved cutoff cannot move ahead
         of that cutoff after latest-version/tombstone replay.
         """
+
+        return True
+
+    @staticmethod
+    def filter_seed_can_skip_held_identities() -> bool:
+        """``build_filter_seed_page`` takes ``newer_seeds_are_held``."""
 
         return True
 
@@ -2766,6 +2777,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         limit: int,
         before_start_time: datetime | None = None,
         before_id: str | None = None,
+        newer_seeds_are_held: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Seed a finite newest-first superset of session IDs.
 
@@ -2773,6 +2785,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         Newer tombstones may create false-positive seeds, but cannot hide a
         live session; ``build_filter_match_query`` replays latest state before
         admitting any seed into the result.
+
+        ``newer_seeds_are_held`` says that the caller still holds every session
+        seeded above the keyset of this slice. Each session is then seeded once
+        per slice, at its newest root, instead of again at each older root.
         """
 
         if not self.supports_bounded_filter_scan():
@@ -2842,6 +2858,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 "%(filter_before_start_time_us)s, 'UTC') AND "
                 "toString({session_id}) < %(filter_before_session_id)s))"
             )
+        outer_predicates: list[str] = []
+        if seed_keyset_template and newer_seeds_are_held:
+            outer_predicates.append(
+                seed_keyset_template.format(
+                    start_time="start_time", session_id="session_id"
+                )
+            )
+            seed_keyset_template = ""
         # A session ranks by its oldest live root. Restrict raw roots before
         # taking their maximum so a held match remains reachable below a
         # continuation checkpoint, even when it also has a newer root.
@@ -2854,7 +2878,6 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if seed_keyset_template
             else ""
         )
-        outer_predicates: list[str] = []
         if self._bounded_sampling_rate is not None:
             params["bounded_sampling_salt"] = str(self._bounded_sampling_salt)
             params["bounded_sampling_rate"] = float(self._bounded_sampling_rate)
@@ -4718,6 +4741,9 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ch_col = (
                 self.SESSION_FILTER_MAP.get(col_id) or self.MESSAGE_FILTER_MAP[col_id]
             )
+            if col_id == "duration" and not self._has_resolved_span_source():
+                # The sampling statements select whole seconds as ``duration``.
+                ch_col = self._DURATION_FILTER_SQL
 
             if col_id in self.MESSAGE_FILTER_MAP:
                 if filter_op in ("is_null", "is_not_null"):

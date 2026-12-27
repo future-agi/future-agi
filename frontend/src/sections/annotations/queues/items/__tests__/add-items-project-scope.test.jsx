@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
   queryClient: {},
   api: null,
   selectedIds: [],
+  projectSource: "sdk",
   projects: [
     { id: "project-a", name: "Project A" },
     { id: "project-b", name: "Project B" },
@@ -62,7 +63,34 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   },
 }));
 vi.mock("src/api/project/project-detail", () => ({
-  useGetProjectDetails: () => ({ data: { source: "sdk" } }),
+  useGetProjectDetails: () => ({ data: { source: harness.projectSource } }),
+}));
+// What CallLogsGrid.jsx reports once every call of its page is ticked. One of
+// these three has no trace id, so it is not among the ids.
+vi.mock("src/sections/agents/CallLogs/CallLogsGrid", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ onSelectionChanged, onSelectionMeta }) => (
+    <button
+      type="button"
+      onClick={() => {
+        const traceIds = ["call-1", "call-2"];
+        onSelectionChanged(traceIds);
+        onSelectionMeta({
+          traceIds,
+          selectedCount: 2,
+          unavailableSelectedCount: 0,
+          isAllOnPageSelected: true,
+          currentPageSize: 3,
+          totalPages: 2,
+          pageLimit: 3,
+          totalMatching: 30,
+          totalMatchingIsLowerBound: false,
+        });
+      }}
+    >
+      Tick this page of calls
+    </button>
+  ),
 }));
 vi.mock("src/hooks/useDashboards", () => ({
   useDashboardFilterValues: () => ({ data: [] }),
@@ -120,6 +148,7 @@ beforeEach(() => {
   harness.enqueueSnackbar.mockReset();
   harness.onClose.mockReset();
   harness.selectedIds = [];
+  harness.projectSource = "sdk";
   harness.api = {
     setGridOption: vi.fn(),
     getGridOption: () => ({}),
@@ -192,6 +221,64 @@ function selectTelemetryRows(sourceType, count) {
   fireEvent.click(screen.getByRole("button", { name: "Select fixture rows" }));
   return sourceIds;
 }
+
+describe("the select-all banner says what Add to queue takes", () => {
+  const openTraces = async (user) => {
+    render(
+      <AddItemsDialog open queueId="queue-scope" onClose={harness.onClose} />,
+    );
+    fireEvent.click(screen.getByText("From Traces"));
+    await chooseProject(user, "Project B");
+  };
+
+  it("counts the calls of the page, and goes once every matching call is taken", async () => {
+    const user = userEvent.setup();
+    harness.projectSource = "simulator";
+    await openTraces(user);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tick this page of calls" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "2 calls on this page selected.",
+    );
+    expect(addButton()).toHaveTextContent("(2) Add to queue");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Select all 30 calls matching your filter",
+      }),
+    );
+    expect(addButton()).toHaveTextContent("(30) Add to queue");
+    await waitFor(() =>
+      expect(screen.queryByText(/on this page selected/)).toBeNull(),
+    );
+  });
+
+  it("counts the traces shown when the header is ticked, which are the ones added", async () => {
+    const user = userEvent.setup();
+    harness.api.getServerSideSelectionState = () => ({
+      selectAll: true,
+      toggledNodes: ["trace-2"],
+    });
+    harness.api.getRenderedNodes = () =>
+      ["trace-1", "trace-2", "trace-3"].map((trace_id) => ({
+        data: { trace_id },
+      }));
+    harness.api.getGridOption = () => ({ totalRowCount: 40 });
+    await openTraces(user);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Select fixture rows" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "2 traces on this page selected.",
+    );
+    fireEvent.click(addButton());
+    expect(harness.addItems.mock.calls[0][0].items).toEqual([
+      { source_type: "trace", source_id: "trace-1" },
+      { source_type: "trace", source_id: "trace-3" },
+    ]);
+  });
+});
 
 describe("L02 active selector project scope", () => {
   describe.each(telemetryCases)("$label", ({ label, sourceType }) => {

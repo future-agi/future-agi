@@ -2248,6 +2248,8 @@ export default function AppDetailDrawer({
                 appId={app.id}
                 appName={app.name}
                 baseUrl={snippetBase?.url}
+                // Adding an app names its virtual server after it.
+                virtualServer={server ? server.virtual_server?.slug : app.id}
                 placeholder={snippetBase?.kind !== "configured"}
               />
             )}

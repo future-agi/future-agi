@@ -1232,7 +1232,7 @@ class WorkflowWiringTests(unittest.TestCase):
         # these limits are sized for that, not for a push to dev.
         for workflow, start, end, minutes in (
                 ("update-ci.yml", "  safety:\n", "\n  unit:", 15),
-                ("backend-ci.yml", "  update-safety:\n", "\n  plan:", 30)):
+                ("backend-ci.yml", "  update-safety:\n", "\n  plan:", 45)):
             with self.subTest(workflow=workflow):
                 text = (ROOT / ".github/workflows" / workflow).read_text()
                 job = text.split(start, 1)[1].split(end, 1)[0]

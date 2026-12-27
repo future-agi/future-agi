@@ -1,6 +1,10 @@
 from rest_framework import serializers
 
-from model_hub.serializers.contracts import DerivedVariableDetailSerializer
+from model_hub.serializers.contracts import (
+    DATASET_COLUMN_ROLES,
+    DerivedVariableDetailSerializer,
+)
+from model_hub.serializers.dataset_row_read import DatasetRowReadMetaSerializer
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -114,6 +118,26 @@ class DatasetListResponseSerializer(serializers.Serializer):
     result = DatasetListResultSerializer()
 
 
+class DatasetTableFailuresSerializer(serializers.Serializer):
+    column_id = serializers.UUIDField()
+    name = serializers.CharField(allow_blank=True)
+    count = serializers.IntegerField()
+
+
+class DatasetTableCountsSerializer(serializers.Serializer):
+    failed_rows = serializers.IntegerField(
+        help_text="Shown rows with a stored failed result."
+    )
+    failed_by_eval = DatasetTableFailuresSerializer(many=True)
+    status = serializers.DictField(
+        child=serializers.IntegerField(),
+        help_text="Rows per row status, archived rows included.",
+    )
+    tags = serializers.DictField(
+        child=serializers.IntegerField(), help_text="Shown rows per tag."
+    )
+
+
 class DatasetTableMetadataSerializer(serializers.Serializer):
     dataset_name = serializers.CharField()
     experiment_id = serializers.UUIDField(required=False)
@@ -151,6 +175,13 @@ class DatasetTableMetadataSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False
     )
     status = serializers.JSONField(required=False, allow_null=True)
+    counts = DatasetTableCountsSerializer(
+        required=False,
+        help_text=(
+            "On the first page of an unfiltered read only, and never on a read "
+            "with an API key."
+        ),
+    )
 
 
 class DatasetTableColumnSerializer(serializers.Serializer):
@@ -171,10 +202,30 @@ class DatasetTableColumnSerializer(serializers.Serializer):
     eval_tag = serializers.ListField(child=serializers.CharField(), default=list)
     metadata = serializers.JSONField()
     choices_map = serializers.JSONField()
+    role = serializers.ChoiceField(
+        choices=DATASET_COLUMN_ROLES,
+        required=False,
+        allow_null=True,
+        help_text="The role a data column was marked with; null when it has none.",
+    )
+
+
+class DatasetTableRowMetaSerializer(DatasetRowReadMetaSerializer):
+    split_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    created_at = serializers.DateTimeField(required=False)
+    updated_at = serializers.DateTimeField(
+        required=False,
+        help_text="When the row, or one of its data cells, was last changed.",
+    )
 
 
 class DatasetTableRowSerializer(serializers.Serializer):
     row_id = serializers.UUIDField()
+    order = serializers.IntegerField(required=False)
+    row_meta = DatasetTableRowMetaSerializer(
+        required=False,
+        help_text="Not part of an exact snapshot page or of a read with an API key.",
+    )
 
 
 class DatasetTableResultSerializer(serializers.Serializer):

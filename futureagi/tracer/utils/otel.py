@@ -2491,24 +2491,20 @@ def _custom_model_pricing(
                 .values("id", "input_token_cost", "output_token_cost")
                 .get()
             )
-            history = list(
-                CustomAIModelPrice.objects.filter(custom_model_id=row["id"])
-                .order_by("effective_from")
-                .values_list("effective_from", "input_token_cost", "output_token_cost")
-            )
-            if history:
-                custom_pricing = {
-                    "froms": [effective_from for effective_from, _, _ in history],
-                    "rates": [
-                        [float(in_cost or 0), float(out_cost or 0)]
-                        for _, in_cost, out_cost in history
-                    ],
-                }
-            else:
-                custom_pricing = {
-                    "input_cost": float(row["input_token_cost"] or 0),
-                    "output_cost": float(row["output_token_cost"] or 0),
-                }
+            history = CustomAIModelPrice.objects.filter(custom_model_id=row["id"])
+            custom_pricing = {
+                "input_cost": float(row["input_token_cost"] or 0),
+                "output_cost": float(row["output_token_cost"] or 0),
+                # The dated prices, oldest first: start, input and output rate.
+                "history": [
+                    [start.timestamp(), input_cost, output_cost]
+                    for start, input_cost, output_cost in history.order_by(
+                        "effective_from"
+                    ).values_list(
+                        "effective_from", "input_token_cost", "output_token_cost"
+                    )
+                ],
+            }
         except CustomAIModel.DoesNotExist:
             logger.warning(
                 "custom_model_pricing_not_found",
@@ -2529,6 +2525,21 @@ def _custom_model_pricing(
         return None
     input_cost, output_cost = custom_pricing["rates"][idx]
     return {"input_cost": input_cost, "output_cost": output_cost}
+
+
+def _custom_rates_at(custom_pricing: dict, at: datetime | None) -> tuple[float, float]:
+    """The input and output rate in effect at ``at`` (the clock when None).
+
+    Selected as ``CustomAIModel.price_at`` does: the latest dated price that
+    began by then, else the earliest; without any, the model's own rates.
+    """
+    history = custom_pricing.get("history")
+    if not history:
+        return custom_pricing["input_cost"], custom_pricing["output_cost"]
+    when = (at or timezone.now()).timestamp()
+    begun = [price for price in history if price[0] <= when]
+    _, input_cost, output_cost = begun[-1] if begun else history[0]
+    return input_cost, output_cost
 
 
 # Repo-owned archive of per-token rates for retired/older model IDs that
@@ -2823,8 +2834,9 @@ def calculate_cost_from_tokens(
             or _provider_prefixed_key(model) is not None
         )
         unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
-        total = prompt_tokens * (custom_pricing["input_cost"] / unit) + (
-            completion_tokens * (custom_pricing["output_cost"] / unit)
+        input_rate, output_rate = _custom_rates_at(custom_pricing, at)
+        total = prompt_tokens * (input_rate / unit) + (
+            completion_tokens * (output_rate / unit)
         )
         return total if math.isfinite(total) and total >= 0 else unavailable
 

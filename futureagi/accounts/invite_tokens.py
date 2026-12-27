@@ -5,6 +5,7 @@ import uuid
 
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
+from django.core.cache import cache
 from django.utils.crypto import constant_time_compare
 from django.utils.http import base36_to_int
 
@@ -152,6 +153,19 @@ def make_existing_user_invite_token(user, offer) -> str:
         "u": str(user.pk),
     }
     return signing.dumps(payload, salt=EXISTING_USER_INVITE_TOKEN_SALT, compress=True)
+
+
+def _accept_link_sent_key(offer) -> str:
+    return f"existing_user_invite_link_sent:{offer.pk}"
+
+
+def record_accept_link_sent(offer) -> None:
+    """Remember, for as long as the link lasts, that its email has gone out."""
+    cache.set(_accept_link_sent_key(offer), True, INVITE_TOKEN_TIMEOUT_SECONDS)
+
+
+def accept_link_was_sent(offer) -> bool:
+    return bool(cache.get(_accept_link_sent_key(offer)))
 
 
 def parse_existing_user_invite_token(token: str) -> dict[str, str] | None:

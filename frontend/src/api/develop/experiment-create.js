@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { absentTemplateOf } from "src/launch/absentPathGuard";
 import { SHOW_UNRELEASED_PARTS, isLaunchBuild } from "src/launch/launchSwitch";
 import { tableRequestFor } from "src/sections/develop-detail/DataTab/Versions/versionedSource";
@@ -255,66 +256,105 @@ export const useCreateExperiment = (options = {}) =>
     options,
   );
 
-const previewCache = new Map();
-
+/**
+ * The counts of a carry-over answer (the count's, or a create's own):
+ * `variants` in the order of the runs that were sent, and the most rows any
+ * one run carries or runs.
+ */
 export const readPreview = (res) => {
-  // The server nests the counts under `carry_over`.
-  const r = res?.data?.result?.carry_over ?? res?.data?.result ?? {};
-  const variants = (r.variants ?? []).map((v) => ({
-    variantId: v.variant_id ?? null,
-    carried: Number(v.carried) || 0,
-    toRun: Number(v.to_run) || 0,
-    reason: v.reason ?? null,
-  }));
-  // The server's totals add up every run's rows; the form speaks of rows, so
-  // with several runs it reads the most rows any one of them carries or runs.
-  const rows = (key, total) =>
-    variants.length ? Math.max(0, ...variants.map((v) => v[key])) : total;
-  return {
-    carried: rows("carried", Number(r.carried) || 0),
-    toRun: rows("toRun", Number(r.to_run) || 0),
-    variants,
-  };
+  const r = res?.data?.result?.carry_over ?? {};
+  const variants = (r.variants ?? [])
+    .map((v, i) => ({
+      order: Number.isInteger(v.order) ? v.order : i,
+      carried: Number(v.carried) || 0,
+      toRun: Number(v.to_run) || 0,
+      reason: v.reason ?? null,
+    }))
+    .sort((a, b) => a.order - b.order);
+  const most = (key) => Math.max(0, ...variants.map((v) => v[key]));
+  return { carried: most("carried"), toRun: most("toRun"), variants };
+};
+
+// The server counts by making the experiment and throwing it away, so a form
+// that is still changing waits this long before it asks.
+const COUNT_AFTER_MS = 400;
+// body -> {answer, readers}: one request for every reader of the same body (the
+// footer, Review, the toggle), kept only while one of them shows it, because
+// the dataset's current rows can change after the form is closed.
+const counts = new Map();
+// The count the server is making, until it ends. A count can't be stopped, so
+// a form that changed meanwhile waits for it and then asks for its newest body
+// only: counts never pile up on the server.
+let counting = null;
+
+const countError = (error) => {
+  const status = Number(error?.response?.status ?? error?.statusCode);
+  // A refusal says why every row runs; anything else is only a failed count.
+  return status >= 400 && status < 500
+    ? getRequestErrorMessage(error, "") || null
+    : null;
 };
 
 /**
- * POST experiments/v2/carry-over-preview/: `{carried, toRun, variants}`, the
- * server's count of rows a Start from carries over unchanged. Reads only.
- * One request per distinct body, shared by every reader (the footer, Review,
- * the toggle), so it needs no query client.
- * @returns {{preview: object|null, failed: boolean}}
+ * POST experiments/v2/carry-over-preview/: the server's count of rows a Start
+ * from carries over unchanged (readPreview). Creates nothing.
+ * @returns {{preview: object|null, failed: boolean, reason: string|null,
+ *   pending: boolean}}  reason: the server's own words for a refusal
  */
 export const useCarryOverPreview = (body, { enabled = true } = {}) => {
   const key = enabled && body?.dataset_id ? JSON.stringify(body) : null;
-  const [state, setState] = useState({
-    key: null,
-    preview: null,
-    failed: false,
-  });
+  const [state, setState] = useState({ key: null, preview: null });
   useEffect(() => {
     if (!key) return undefined;
     let live = true;
-    let entry = previewCache.get(key);
-    if (!entry) {
-      entry = axios
-        .post(endpoints.develop.experiment.carryOverPreview(), JSON.parse(key))
-        .then(readPreview);
-      previewCache.set(key, entry);
-      // A failed count is asked again next time, not remembered.
-      entry.catch(() => previewCache.delete(key));
-    }
-    entry.then(
-      (preview) => live && setState({ key, preview, failed: false }),
-      () => live && setState({ key, preview: null, failed: true }),
+    const entry = counts.get(key) ?? { answer: null, readers: 0 };
+    entry.readers += 1;
+    counts.set(key, entry);
+    const timer = setTimeout(
+      async () => {
+        while (live && !entry.answer && counting) await counting;
+        if (!live) return;
+        if (!entry.answer) {
+          entry.answer = axios
+            .post(
+              endpoints.develop.experiment.carryOverPreview(),
+              JSON.parse(key),
+            )
+            .then(readPreview);
+          const ended = () => {
+            counting = null;
+          };
+          counting = entry.answer.then(ended, ended);
+        }
+        entry.answer.then(
+          (preview) => live && setState({ key, preview }),
+          (error) =>
+            live &&
+            setState({
+              key,
+              preview: null,
+              failed: true,
+              reason: countError(error),
+            }),
+        );
+      },
+      entry.answer ? 0 : COUNT_AFTER_MS,
     );
     return () => {
       live = false;
+      clearTimeout(timer);
+      entry.readers -= 1;
+      if (!entry.readers && counts.get(key) === entry) counts.delete(key);
     };
   }, [key]);
   // An answer for an older body is not the answer for this one.
-  return state.key === key && key
-    ? { preview: state.preview, failed: state.failed }
-    : { preview: null, failed: false };
+  const mine = Boolean(key) && state.key === key;
+  return {
+    preview: mine ? state.preview : null,
+    failed: Boolean(mine && state.failed),
+    reason: (mine && state.reason) || null,
+    pending: Boolean(key) && !mine,
+  };
 };
 
 /** PUT experiments/v2/{id}/ (one call; the backend re-runs what changed). */

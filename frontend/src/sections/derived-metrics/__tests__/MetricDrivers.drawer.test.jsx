@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
 import {
@@ -91,9 +91,16 @@ vi.mock("src/utils/logger", () => ({ default: { debug: vi.fn() } }));
 
 let client;
 let responses;
-const readMetric = async (url) => ({
-  data: responses[url.split("/").at(-1)],
-});
+const readMetric = async (url) =>
+  url === "/model-hub/annotation-queues/for-source/"
+    ? { data: { status: true, result: [] } }
+    : { data: responses[url.split("/").at(-1)] };
+
+// Preload TracesDrawer so the first test does not spend its 5s drawer wait
+// transforming InlineAnnotator's transitive generated Zod contract module.
+beforeAll(async () => {
+  await import("src/sections/projects/TracesDrawer/TracesDrawer");
+}, 30000);
 
 beforeEach(() => {
   window.history.replaceState({}, "", "/dashboard/metrics/metric-a");
@@ -254,6 +261,49 @@ it.each(
 );
 
 it("loads default project annotation labels when opening a conversation driver from /dashboard/metrics/:metricId", async () => {
+  const forSourceUrl = "/model-hub/annotation-queues/for-source/";
+  mock.get.mockImplementation(async (url) => {
+    if (url === forSourceUrl) {
+      return {
+        data: {
+          status: true,
+          result: [
+            {
+              queue: {
+                id: "11111111-1111-4111-8111-111111111111",
+                name: "Default",
+                instructions: "",
+                is_default: true,
+              },
+              item: {
+                id: "22222222-2222-4222-8222-222222222222",
+                status: "pending",
+                source_type: "trace_session",
+                source_id: "session-a",
+              },
+              labels: [
+                {
+                  id: "33333333-3333-4333-8333-333333333333",
+                  name: "Helpfulness",
+                  type: "thumbs_up_down",
+                  settings: {},
+                  allow_notes: false,
+                  required: false,
+                  order: 0,
+                },
+              ],
+              existing_scores: {},
+              existing_notes: "",
+              existing_label_notes: {},
+              span_notes: [],
+            },
+          ],
+        },
+      };
+    }
+    return readMetric(url);
+  });
+
   render(
     <QueryClientProvider client={client}>
       <Routes>
@@ -269,11 +319,19 @@ it("loads default project annotation labels when opening a conversation driver f
   fireEvent.click(await screen.findByRole("button", { name: "session-a" }));
 
   await waitFor(() =>
-    expect(mock.post).toHaveBeenCalledWith(
-      "/model-hub/annotation-queues/get-or-create-default/",
-      { project_id: metric.project_id },
+    expect(mock.get).toHaveBeenCalledWith(
+      forSourceUrl,
+      expect.objectContaining({
+        params: {
+          sources: JSON.stringify([
+            { source_type: "trace_session", source_id: "session-a" },
+          ]),
+          project_id: metric.project_id,
+        },
+      }),
     ),
   );
+  expect(mock.post).not.toHaveBeenCalled();
   fireEvent.click(
     await screen.findByRole("button", { name: "Annotate" }, { timeout: 5000 }),
   );

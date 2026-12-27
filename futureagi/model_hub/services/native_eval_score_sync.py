@@ -30,7 +30,11 @@ from model_hub.models.native_experiment_runs import (
     NativeExampleBinding,
     NativeRunBinding,
 )
-from model_hub.services.experiment_run_writes import _RUN_KEY
+from model_hub.services.experiment_run_writes import (
+    _RUN_KEY,
+    evaluator_reason,
+    picked_labels,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -172,6 +176,7 @@ def _build_score_ref(
             "evaluator_version_id": version_id,
             "status": "assessed",
             "value": numeric,
+            **picked_labels(value),
         }
     else:
         ref = {
@@ -181,10 +186,11 @@ def _build_score_ref(
             "reason": "non_numeric_evaluator_output",
         }
     if isinstance(response, Mapping):
-        explanation = response.get("reason", response.get("explanation"))
-        if not explanation and isinstance(response.get("summary"), str):
-            explanation = response["summary"]
-        if isinstance(explanation, str) and explanation:
+        # A composite evaluator's text is its summary.
+        explanation = evaluator_reason(response) or evaluator_reason(
+            {"reason": response.get("summary")}
+        )
+        if explanation:
             ref["explanation"] = explanation
     return ref
 

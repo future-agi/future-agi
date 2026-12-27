@@ -8,8 +8,17 @@ from django.db import transaction
 from django.db.models import Q
 
 
-def revoke_personal_keys(user_id, organization_id=None, *, using: str = "default"):
-    """Revoke a departing user's service grants, OrgApiKeys, gateway keys, and MCP grants."""
+def revoke_personal_keys(
+    user_id,
+    organization_id=None,
+    *,
+    using: str = "default",
+    revoke_ordinary_gateway_keys=False,
+    actor=None,
+):
+    """Revoke a departing user's service grants, OrgApiKeys, gateway agent and
+    grant keys, and MCP grants. The ordinary gateway keys the user created stay
+    with the organization unless ``revoke_ordinary_gateway_keys`` is set."""
     from accounts import api_key_revocation
     from accounts.models import OrgApiKey
     from accounts.services.gateway_key_refs import (
@@ -40,5 +49,10 @@ def revoke_personal_keys(user_id, organization_id=None, *, using: str = "default
         )
 
     if organization_id is not None:
-        revoke_member_gateway_keys_in_atomic(organization_id, user_id)
+        revoke_member_gateway_keys_in_atomic(
+            organization_id,
+            user_id,
+            revoke_ordinary=revoke_ordinary_gateway_keys,
+            actor=actor,
+        )
     revoke_member_mcp_oauth_grants(user_id, organization_id=organization_id)

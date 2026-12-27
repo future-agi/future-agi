@@ -19,9 +19,13 @@ import uuid
 from datetime import datetime, timedelta
 
 import pytest
+from clickhouse_driver.errors import ServerException
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.clickhouse.read_budget import (
+    is_clickhouse_api_read_unavailable_error,
+)
 from tracer.services.clickhouse.v2.query_builders import (
     why_compare,
     why_events,
@@ -709,6 +713,46 @@ def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
     # Balanced on the model the traces' LLM spans ran.
     models = {row["model_set"] for row in rows if row["member"] and row["had"]}
     assert models == {"openai/gpt-5", "openai/gpt-4o"}
+
+
+def test_a_model_comparison_does_not_work_out_older_rows_releases():
+    """Rows stored before the ``release`` column take it from their
+    attributes at read time. A model comparison answers without it: on a
+    table with no such column, and within a budget the attributes exceed."""
+    project = uuid.UUID(int=707)
+    with _ch_test_owned_database("test_why_compare_older_") as database:
+        with _ch_test_native_client(database=database) as client:
+            client.execute(SPANS_DDL)
+            client.execute("ALTER TABLE spans DROP COLUMN release")
+            client.execute(
+                "INSERT INTO spans (project_id, observation_type, start_time,"
+                " trace_id, id, model, attrs_string) "
+                "SELECT toUUID(%(project)s), 'llm', %(at)s, toString(number), 'a',"
+                " if(modulo(number, 2) = 0, 'a', 'b'), map('service.version',"
+                " toString(modulo(number, 2)), 'description', repeat('x', 2048))"
+                " FROM numbers(65536)",
+                {"project": str(project), "at": H0},
+            )
+
+            def compared(kind, value):
+                candidate = {"kind": kind, "value": value}
+                query, params = why_compare.compare_query(
+                    project, ERROR_RATE, *WINDOW, candidate, []
+                )
+                # The attribute values alone total 128 MiB.
+                return run(client, (query, {**params, "read_bytes": 48 * 1024**2}))
+
+            sides = {1: (32768,), 0: (32768,)}
+            assert by_side(compared("model", "a"), "traces") == sides
+            client.execute(
+                "ALTER TABLE spans ADD COLUMN release LowCardinality(String)"
+                " DEFAULT attrs_string['service.version']"
+            )
+            assert by_side(compared("model", "a"), "traces") == sides
+            # A release comparison needs those values, so it says it is over.
+            with pytest.raises(ServerException) as over:
+                compared(why_compare.RELEASE, "1")
+            assert is_clickhouse_api_read_unavailable_error(over.value)
 
 
 def test_the_speech_read_takes_voice_spans_by_their_keys_alone(ch_runs):

@@ -297,10 +297,10 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
       'create a voice project and an observe project (SDK source, not simulator) and opt both into attachments (operator step, test-image endpoint)',
       'with the org API key, bootstrap an F01 capture session per trace and upload a LiveKit and a Pipecat Ogg/Opus call recording, a WAV, a placed PNG and a PDF (initialize, PUT, complete)',
       'send through the collector a 7 s LiveKit call (untyped job_entrypoint root with lk.job_id and three timed turns, agent_session child carrying the recording, a nested lookup_order tool span), a Pipecat call (CONVERSATION root carrying the recording, a check_inventory tool span, no transcript) and the model trace',
-      'on the https app origin, open the LiveKit trace, select agent_session and open Conversation: see lookup_order between the turns around it, seek by clicking turns while paused, select lookup_order to open its span on the right without moving the recording, and play to the native end',
-      'open the Pipecat trace and play the root\'s recording to the end with peaks unavailable, with check_inventory listed under it as background activity',
+      'on the https app origin, open the LiveKit trace on its full-page route, select agent_session and open Conversation: see lookup_order between the turns around it, seek by clicking turns while paused, select lookup_order to open its span on the right without moving the recording, and play to the native end',
+      'open the Pipecat trace the same way and play the root\'s recording to the end with peaks unavailable, with check_inventory listed under it as background activity',
       'revisit the LiveKit recording after its derivative is ready: see tall waveform bars for the tones and none for silence, move the paused media by clicking turns, and watch the waveform while real audio plays',
-      'open the model trace, select the model span, switch to Chat and see the PNG inside user message 2',
+      'open the model trace from its project\'s trace list, select the model span, switch to Chat and see the PNG inside user message 2',
       'play the WAV beside turn.audio in Attributes, and download the PDF, which has no inline preview',
       'open each call on the dedicated Voice full-page route and play its Attachment recording to the end',
       'delete only the LiveKit CH session through the supported session API',
@@ -503,11 +503,19 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
     });
 
     const tracesTab = (projectId: string) => `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/llm-tracing?tab=traces`;
+    // LLMTracingView lists calls, not traces, for a project whose recent roots are all
+    // conversations (project detail has_voice_calls). A call's trace opens on its own page
+    // (dashboard.jsx TraceFullPage), which renders the same TraceDetailDrawerV2.
+    const tracePage = (projectId: string, id: string) => `${E2E.attachmentsAppUrl}/dashboard/observe/${projectId}/trace/${id}`;
     const openTrace = async (projectId: string, id: string) => {
       const detail = page.waitForResponse(r => new URL(r.url()).pathname === TRACE_DETAIL(id)
         && r.request().method() === 'GET', { timeout: UI_READY });
-      await page.goto(tracesTab(projectId));
-      await page.locator(`.clean-data-table:visible .ag-row[row-id="${id}"] [col-id="trace_name"]`).click({ timeout: UI_READY });
+      if (projectId === voiceProject) {
+        await page.goto(tracePage(projectId, id));
+      } else {
+        await page.goto(tracesTab(projectId));
+        await page.locator(`.clean-data-table:visible .ag-row[row-id="${id}"] [col-id="trace_name"]`).click({ timeout: UI_READY });
+      }
       const body = await (await detail).json() as { result: { observation_spans: DetailEntry[] } };
       return { spans: flatten(body.result.observation_spans),
         drawer: page.locator('.MuiDrawer-paper:visible').filter({ has: page.getByText(id, { exact: true }) }) };
@@ -824,7 +832,7 @@ test('OBS-E2E-066: a recorded voice call and a traced image play and render on t
 
     // dashboard.jsx VoiceFullPage -> VoiceDetailDrawerV2 -> AudioPlayerCustom
     // selects RecordingAttachmentPlayer from the authorized recording_attachment.
-    // SDK projects do not need a simulator-only Voice list to open this route.
+    // The route opens a call by its trace id, without the project's call list.
     const voiceHeaders: Record<string, Record<string, string>> = {};
     for (const [callId, item, label] of [
       [livekitTraceId, livekitRecording, 'livekit'], [pipecatTraceId, pipecatRecording, 'pipecat'],

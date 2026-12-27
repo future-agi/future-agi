@@ -27,9 +27,9 @@ func buildAttrs() pcommon.Map {
 	m.PutDouble("ratio.inf", math.Inf(+1))
 	m.PutEmptySlice("models").AppendEmpty().SetStr("gpt-4o")
 	m.PutEmptyMap("nested").PutStr("k", "v")
-	m.PutStr("llm.prompt.0.role", "user")      // overflow prefix
-	m.PutStr("input.value", "Hi")              // overflow prefix
-	m.PutStr("raw_log", `{"id":"call_1"}`)     // overflow prefix (voice blob, string-typed)
+	m.PutStr("llm.prompt.0.role", "user")  // overflow prefix
+	m.PutStr("input.value", "Hi")          // overflow prefix
+	m.PutStr("raw_log", `{"id":"call_1"}`) // overflow prefix (voice blob, string-typed)
 	return m
 }
 

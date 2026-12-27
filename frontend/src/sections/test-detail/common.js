@@ -709,6 +709,8 @@ const IGNORED_KEYS = [
   "agent_type",
   "total_duration",
   "is_inbound",
+  // Saved dataset rows a run skipped; the message at run start tells it, no card shows it.
+  "skipped_dataset_row_count",
 ];
 
 function calculatePercentage(value, obj) {
@@ -793,6 +795,7 @@ export const ToolEvalStatus = {
   RUNNING: "running",
   FAILED: "failed",
   COMPLETED: "completed",
+  SKIPPED: "skipped",
 };
 
 export function replaceToolOutputIdsWithNames(data) {

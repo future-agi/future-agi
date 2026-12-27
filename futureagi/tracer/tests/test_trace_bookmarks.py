@@ -7,6 +7,7 @@ Covers the toggle endpoint, the per-row ``bookmarked`` list flag, the
 """
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import mock
 
@@ -18,6 +19,8 @@ from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.selectors.trace_filter_reads import BoundedFilterPage
+from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+from tracer.services.clickhouse.runtime_cohorts import LATENCY_DESC, cohort_filter
 from tracer.tests import test_traces_of_session_pagination as pagination_tests
 from tracer.tests.test_trace_root_physical_replay import complete_root_row
 
@@ -205,7 +208,7 @@ class TestTraceListBookmarks:
         view = self.helper._make_view()
         request = self.helper._make_request(page_size=page.get("page_size", 5))
         analytics = self.helper._routing_analytics(trace_rows=trace_rows)
-        captured = {}
+        captured = {"analytics": analytics}
 
         def read_page(**kwargs):
             captured["filters"] = list(kwargs.get("filters") or [])
@@ -366,6 +369,84 @@ class TestTraceListBookmarks:
         assert [row["trace_id"] for row in payload["table"]] == starred[2:]
         assert all(row["bookmarked"] for row in payload["table"])
         assert payload["metadata"]["total_rows"] == 4
+
+    @pytest.mark.parametrize("column", ["total_tokens", "cost"])
+    @pytest.mark.parametrize("bookmarked", [True, False])
+    def test_bookmarked_filter_works_with_a_usage_sort(
+        self, observe_project, column, bookmarked
+    ):
+        starred = str(uuid.uuid4())
+        _overlay(observe_project.id, starred)
+
+        status_name, payload, captured = self._list(
+            observe_project.id,
+            [],
+            total=0,
+            validated_extra={
+                "bookmarked": bookmarked,
+                "sort_params": [{"column_id": column, "direction": "desc"}],
+            },
+        )
+
+        assert status_name == "ok"
+        assert payload["metadata"]["total_rows"] == 0
+        query, params = captured["analytics"].execute_ch_query.call_args_list[0].args
+        operator = "IN" if bookmarked else "NOT IN"
+        assert f"AND trace_id {operator} %(usage_trace_ids_0)s" in query
+        assert params["usage_trace_ids_0"] == (starred,)
+
+    @pytest.mark.parametrize(
+        "bookmarked,starred,expected",
+        [(True, [0, 2], [0, 2]), (False, [0, 2], [1]), (True, [], [])],
+    )
+    def test_bookmarked_filter_works_with_the_slowest_first_link(
+        self, observe_project, monkeypatch, bookmarked, starred, expected
+    ):
+        dates = [datetime(2026, 11, day, tzinfo=UTC) for day in (1, 2)]
+        cohort = [str(uuid.uuid4()) for _ in range(3)]
+        for index in starred:
+            _overlay(observe_project.id, cohort[index])
+        if starred:
+            _overlay(observe_project.id, str(uuid.uuid4()))  # not in the link's set
+        analytics = self.helper._routing_analytics(trace_rows=[])
+        analytics.execute_ch_query.side_effect = lambda *_args, **_kwargs: (
+            SimpleNamespace(data=[{"total": len(expected), "page": []}])
+        )
+        monkeypatch.setattr(
+            self.helper, "_routing_analytics", lambda **_kwargs: analytics
+        )
+
+        status_name, payload, _ = self._list(
+            observe_project.id,
+            [],
+            total=0,
+            validated_extra={
+                "bookmarked": bookmarked,
+                "sort_params": LATENCY_DESC,
+                "filters": [
+                    {
+                        "column_id": "created_at",
+                        "filter_config": {
+                            "filter_type": "datetime",
+                            "filter_op": "between",
+                            "filter_value": [day.isoformat() for day in dates],
+                        },
+                    },
+                    cohort_filter(
+                        observe_project.id,
+                        cohort,
+                        latency_window=[_unix_microseconds(day) for day in dates],
+                    ),
+                ],
+            },
+        )
+
+        assert status_name == "ok"
+        assert payload["metadata"]["total_rows"] == len(expected)
+        query, params = analytics.execute_ch_query.call_args_list[0].args
+        # No bookmark of the link's set: nothing is read from the spans.
+        assert ("FROM spans" in query) is bool(expected)
+        assert set(params.get("cohort_ids", ())) == {cohort[n] for n in expected}
 
     def test_bookmarked_filter_id_set_is_bounded(self, observe_project, monkeypatch):
         from tracer.views import trace as trace_views

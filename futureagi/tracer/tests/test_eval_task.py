@@ -3231,3 +3231,83 @@ class TestUpdateEvalTaskConfigUpdates:
         task.refresh_from_db()
         assert custom_eval_config.eval_template_id == alt_template.id
         assert task.continuous_cursor is None
+
+    def test_pinned_version_set_and_clear_persist_and_trigger_change_detection(
+        self, auth_client, project, custom_eval_config, monkeypatch
+    ):
+        from model_hub.models.evals_metric import EvalTemplateVersion
+        from tracer.services.eval_tasks.config_hash import resolved_config_hash
+
+        monkeypatch.setattr(
+            eval_task_views, "start_eval_task_workflow_sync", lambda *a, **kw: None
+        )
+        v1 = EvalTemplateVersion.objects.create(
+            eval_template=custom_eval_config.eval_template,
+            version_number=1,
+            organization=project.organization,
+            workspace=project.workspace,
+            criteria="Version 1 criteria",
+            model="gpt-4o",
+        )
+        EvalTemplateVersion.objects.create(
+            eval_template=custom_eval_config.eval_template,
+            version_number=2,
+            is_default=True,
+            organization=project.organization,
+            workspace=project.workspace,
+            criteria="Version 2 default criteria",
+            model="gpt-4.1",
+        )
+        task = self._make_task(project, custom_eval_config)
+        initial_hash = resolved_config_hash(custom_eval_config)
+
+        pin_resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "pinned_version": str(v1.id),
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert pin_resp.status_code == status.HTTP_200_OK, pin_resp.content
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.pinned_version_id == v1.id
+        pinned_hash = resolved_config_hash(custom_eval_config)
+        assert pinned_hash != initial_hash
+        assert task.continuous_cursor is None
+
+        # Restore cursor and clear the pin back to default via version-only edit.
+        EvalTask.objects.filter(id=task.id).update(
+            status=EvalTaskStatus.PAUSED,
+            continuous_cursor=timezone.now() - timedelta(minutes=30),
+        )
+        clear_resp = auth_client.patch(
+            "/tracer/eval-task/update_eval_task/",
+            {
+                "eval_task_id": str(task.id),
+                "evals": [str(custom_eval_config.id)],
+                "eval_config_updates": [
+                    {
+                        "id": str(custom_eval_config.id),
+                        "pinned_version": None,
+                    }
+                ],
+                "edit_type": "edit_rerun",
+            },
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK, clear_resp.content
+        custom_eval_config.refresh_from_db()
+        task.refresh_from_db()
+        assert custom_eval_config.pinned_version_id is None
+        assert resolved_config_hash(custom_eval_config) == initial_hash
+        assert resolved_config_hash(custom_eval_config) != pinned_hash
+        assert task.continuous_cursor is None

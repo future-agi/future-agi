@@ -147,6 +147,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 			return preparedExport{}, &rejection{reason: "attachments", kind: rejectBusy, retryAfter: "5", msg: "attachment binding unavailable"}
 		}
 	}
+	unmeasured := normalization.Prepare(req.Traces())
 	if rej := s.pricePreparedExport(ctx, req.Traces(), held); rej != nil {
 		return preparedExport{}, rej
 	}
@@ -157,7 +158,7 @@ func (s *Server) prepareExportAttempt(ctx context.Context, decode exportDecoder,
 			return preparedExport{}, err
 		}
 	}
-	out.ctx = pricing.WithProjectTypes(ctx, req.Traces())
+	out.ctx = withUnmeasuredBytes(pricing.WithProjectTypes(ctx, req.Traces()), unmeasured)
 	return out, nil
 }
 

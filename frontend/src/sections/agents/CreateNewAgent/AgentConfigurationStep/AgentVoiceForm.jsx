@@ -38,6 +38,7 @@ import { useFormContext, useWatch } from "react-hook-form";
 import { useMutation } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { replayBlockProps } from "src/utils/replay-block";
 import { spin } from "../../../../animations/animations";
 import { pinCodeOptions } from "src/components/agent-definitions/helper";
 import { useAuthContext } from "src/auth/hooks";
@@ -707,6 +708,7 @@ export default function AgentVoiceForm() {
               required
             />
             <FormTextFieldV2
+              {...replayBlockProps()}
               control={control}
               fieldName="password"
               label="Password"
@@ -724,6 +726,7 @@ export default function AgentVoiceForm() {
           }
         >
           <FormTextFieldV2
+            {...replayBlockProps()}
             control={control}
             fieldName="token"
             label="Token"

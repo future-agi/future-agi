@@ -50,6 +50,20 @@ describe("dataset availability gates", () => {
       screen.queryByText(/foreign|another organization/i),
     ).not.toBeInTheDocument();
   });
+  it("says why a filter was refused and offers the way back to the rows", () => {
+    const clear = vi.fn();
+    const refused = {
+      statusCode: 400,
+      result:
+        "This filter can't be applied. Unknown or inaccessible dataset split.",
+    };
+    render(<DatasetReadError error={refused} onClearFilters={clear} />);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Unknown or inaccessible dataset split.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(clear).toHaveBeenCalledOnce();
+  });
   it("offers explicit retry after a server read failure", () => {
     const retry = vi.fn();
     render(<DatasetReadError error={{ statusCode: 500 }} onRetry={retry} />);

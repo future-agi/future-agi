@@ -1,5 +1,5 @@
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
@@ -50,11 +50,6 @@ vi.mock("../../logs/RequestDetailDrawer", () => ({
     drawer.props = props;
     return props.open ? <div role="dialog">drawer {props.logId}</div> : null;
   },
-}));
-// Run links as they are once the runs pages are visible.
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
 }));
 
 const row = (over) => ({
@@ -135,10 +130,11 @@ function renderAt(url) {
   );
 }
 
+// Only this file's own mock: restoring them all would also drop the test
+// setup's matchMedia, which the page reads for its layout.
 beforeEach(() => {
   mockGet.mockReset();
 });
-afterEach(() => vi.restoreAllMocks());
 
 describe("Runs list", () => {
   it("asks the server for the last 7 days, newest run first", async () => {
@@ -192,7 +188,9 @@ describe("Runs list", () => {
     expect(
       await screen.findByText("No agent runs in the last 7 days"),
     ).toBeInTheDocument();
-    expect(screen.getByText(/x-agentcc-run-id/)).toBeInTheDocument();
+    expect(screen.getByText(/x-agentcc-run-id/)).toHaveTextContent(
+      "Requests stored before run ids were recorded belong to no run.",
+    );
     await userEvent.click(
       screen.getByRole("button", { name: "Show all stored runs" }),
     );
@@ -371,6 +369,92 @@ describe("Runs list", () => {
       (await screen.findAllByRole("link", { name: "Open run" }))[0],
     ).toBeInTheDocument();
   });
+
+  it("keeps its period and search when it goes to the last page", async () => {
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?range=30d&search=agent&page=9");
+    await waitFor(() =>
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/dashboard/gateway/runs?range=30d&search=agent&page=3",
+      ),
+    );
+    await waitFor(() =>
+      expect(lastParams()).toMatchObject({
+        days: 30,
+        search: "agent",
+        page: 3,
+      }),
+    );
+  });
+
+  it("tries the same page again when it failed", async () => {
+    const user = userEvent.setup();
+    mockGet.mockRejectedValueOnce({ statusCode: 500, message: "Down" });
+    renderAt("/dashboard/gateway/runs?page=2");
+    expect(await screen.findByText("Down")).toBeInTheDocument();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText(/^120 runs in/);
+    expect(agents()[0]).toBe("agent-50");
+    expect(lastParams().page).toBe(2);
+  });
+
+  it("asks the server for another period, from its first page", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?page=2");
+    await screen.findByText(/^120 runs in the last 7 days/);
+    await user.click(screen.getByRole("button", { name: "30 days" }));
+    expect(
+      await screen.findByText(/^120 runs in the last 30 days/),
+    ).toBeInTheDocument();
+    expect(lastParams()).toMatchObject({ days: 30, page: 1 });
+    expect(lastParams()).not.toHaveProperty("as_of");
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/dashboard/gateway/runs?range=30d",
+    );
+  });
+
+  it("opens on the period, search and page of its address", async () => {
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs?range=30d&search=plan&page=2");
+    await screen.findAllByRole("link", { name: "Open run" });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(lastParams()).toMatchObject({ days: 30, search: "plan", page: 2 });
+  });
+
+  it("never shows one period's runs under another while it loads", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementationOnce(runsApi(ROWS));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findAllByRole("link", { name: "Open run" });
+    mockGet.mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "30 days" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("link", { name: "Open run" })).toBeNull();
+    expect(screen.queryByText(/runs in the last/)).toBeNull();
+  });
+
+  it("refreshes to the list as it is now, from its first page", async () => {
+    const user = userEvent.setup();
+    mockGet.mockImplementation(runsApi(manyRuns));
+    renderAt("/dashboard/gateway/runs");
+    await screen.findByText(/^120 runs in/);
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(lastParams()).toMatchObject({ page: 1 });
+
+    await user.click(screen.getByRole("button", { name: /next page/i }));
+    await waitFor(() => expect(agents()[0]).toBe("agent-50"));
+    expect(lastParams()).toHaveProperty("as_of");
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    expect(lastParams()).toMatchObject({ page: 1 });
+    expect(lastParams()).not.toHaveProperty("as_of");
+    expect(screen.getByTestId("where").textContent).toBe(
+      "/dashboard/gateway/runs",
+    );
+  });
 });
 
 describe("Run detail", () => {
@@ -456,6 +540,21 @@ describe("Run detail", () => {
     expect(
       await screen.findByText("No requests carry this run id"),
     ).toBeInTheDocument();
+    expect(screen.getByText(/^Check the id/)).toHaveTextContent(
+      "requests stored before run ids were recorded belong to no run.",
+    );
+  });
+
+  it("never asks for several runs as one: an id with a comma names no run", async () => {
+    mockGet.mockImplementation(runsApi(RUN));
+    renderAt("/dashboard/gateway/runs/run-1%2Crun-2");
+    expect(
+      await screen.findByText("No requests carry this run id"),
+    ).toBeInTheDocument();
+    // The summary takes the id whole; without a run no requests are read.
+    expect(mockGet.mock.calls).toEqual([
+      ["/agentcc/agent-runs/summary/", { params: { run_id: "run-1,run-2" } }],
+    ]);
   });
 
   it("adds up every call of a long run and pages its timeline", async () => {

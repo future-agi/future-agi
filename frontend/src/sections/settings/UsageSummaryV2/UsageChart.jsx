@@ -12,7 +12,7 @@ import ApexChart from "react-apexcharts";
 
 import LoadFailedState from "src/components/load-failed-state";
 import axios, { endpoints } from "src/utils/axios";
-import { formatUsageUnit } from "src/utils/format-number";
+import { formatUsageUnit } from "./usage-units";
 
 UsageChart.propTypes = {
   dimension: PropTypes.string.isRequired,

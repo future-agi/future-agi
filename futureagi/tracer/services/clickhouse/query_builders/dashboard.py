@@ -17,7 +17,8 @@ import json
 import logging
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -64,6 +65,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     _validate_attribute_key,
     compile_span_attribute_row_predicate,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.trace_project_scope import (
     latest_live_project_traces_sql,
 )
@@ -77,12 +79,15 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
     RELEASE_READ_SQL,
 )
 from tracer.services.clickhouse.value_recording_gate import (
+    UrlValueVerdicts,
     decide_url_values,
+    link_placeholders,
+    link_values_may_need_a_verdict,
     value_holds_a_url,
 )
 
 if TYPE_CHECKING:
-    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.query_service import QueryExecutor
     from tracer.services.simulation_recordings import EvidenceExecute
 
 logger = logging.getLogger(__name__)
@@ -96,7 +101,32 @@ DASHBOARD_QUERY_METADATA_FIELDS = (
     "query_sampling_interval_seconds",
     "query_sample_limit",
     "query_sample_per_bucket",
+    "breakdown_values_omitted",
 )
+
+# How long one request looks up the recording verdicts of its URL labels; the
+# snapshot worker goes on for longer (``gate_breakdown_results``).
+_BREAKDOWN_LOOKUP_REQUEST_WALL_MS = 10_000
+_NO_URL_VERDICTS = UrlValueVerdicts(frozenset(), frozenset(), frozenset())
+
+
+@dataclass(frozen=True, slots=True)
+class _BreakdownLabel:
+    """A breakdown label some parts of which hold a link that is not shown."""
+
+    # Each part of the label, and whether it is shown as it is.
+    parts: tuple[tuple[str, bool], ...]
+    prefix: str = ""
+    # A skill-agent label is a JSON list, which ``format_results`` reads.
+    as_json: bool = False
+
+    def hidden(self) -> list[str]:
+        return [text for text, shown in self.parts if not shown]
+
+    def render(self, placeholders: Mapping[str, str]) -> str:
+        texts = [text if shown else placeholders[text] for text, shown in self.parts]
+        return json.dumps(texts) if self.as_json else self.prefix + " / ".join(texts)
+
 
 # Allowed characters for ClickHouse map keys: alphanumeric, dots, underscores, hyphens
 _SAFE_ATTR_KEY_RE = re.compile(r"^[a-zA-Z0-9._\-]+$")
@@ -3697,6 +3727,8 @@ class DashboardQueryBuilder:
                     slots.append(("other", bd_name))
                 elif bd_name == "tag":
                     slots.append(("eval_tag", "tag"))
+                elif bd_name in {"user", "user_id", "user_id_type"}:
+                    slots.append(("end_user", bd_name))
                 elif system_metric_url_source_spec(bd_name) is not None:
                     slots.append(("system_metric", bd_name))
                 else:
@@ -3727,6 +3759,73 @@ class DashboardQueryBuilder:
                 slots.append(("other", bd_name))
         return slots
 
+    def _breakdown_label_parts(
+        self, label: str, slots: list[tuple[str, str]]
+    ) -> tuple[str, list[str]]:
+        """The fixed prefix of a breakdown label, and its part per slot. A label
+        that does not split into the slots is one part."""
+        if self.group_by:
+            # One dimension: ``value:<text>``, or the rest under ``other``.
+            prefix = "value:" if label.startswith("value:") else ""
+            return prefix, [label[len(prefix) :]]
+        parts = label.split(" / ") if len(slots) > 1 else [label]
+        return "", parts if len(parts) == len(slots) else [label]
+
+    def _links_may_need_a_verdict(
+        self,
+        labels_by_metric: list[tuple[dict, list[str]]],
+        organization: Any,
+        memo: dict[Any, Any],
+    ) -> bool:
+        """Whether a recording verdict can matter for the widget's link labels
+        (``link_values_may_need_a_verdict``)."""
+        values: dict[str | None, set[str]] = {None: set()}
+        for metric_info, labels in labels_by_metric:
+            slots = self._breakdown_slots_for_metric(metric_info)
+            for label in labels:
+                _prefix, parts = self._breakdown_label_parts(label, slots)
+                if len(parts) != len(slots):
+                    continue
+                for (slot_kind, slot_key), part in zip(slots, parts, strict=True):
+                    if slot_kind == "custom_attribute":
+                        values.setdefault(slot_key, set()).add(part)
+        return any(
+            link_values_may_need_a_verdict(
+                organization, parts, attribute_key=key, memo=memo
+            )
+            for key, parts in values.items()
+        )
+
+    def _publishable_labels(self, rows: list[dict]) -> Collection[str]:
+        """The labels among which the published series are (``rank_and_cap_series``),
+        and as many again: rows of an unset user are left out later."""
+        totals: dict[str, float] = {}
+        for row in rows:
+            label = row.get("breakdown_value")
+            if isinstance(label, str):
+                totals[label] = totals.get(label, 0) + (row.get("value") or 0)
+        if self.group_by:
+            # SQL has already bounded these.
+            return totals.keys()
+        return set(
+            sorted(totals, key=totals.__getitem__, reverse=True)[
+                : 2
+                * settings.DASHBOARD_BREAKDOWN_MAX_SERIES  # type: ignore[misc]  # a runtime setting
+            ]
+        )
+
+    @staticmethod
+    def _skill_agent_label(label: str) -> _BreakdownLabel | None:
+        try:
+            parts = json.loads(label)
+        except ValueError:
+            return None
+        if not isinstance(parts, list) or not all(isinstance(p, str) for p in parts):
+            return None
+        return _BreakdownLabel(
+            tuple((part, not value_holds_a_url(part)) for part in parts), as_json=True
+        )
+
     def gate_breakdown_results(
         self,
         metric_results: list[tuple[dict, list[dict]]],
@@ -3736,80 +3835,114 @@ class DashboardQueryBuilder:
         trace_execute: "EvidenceExecute | None" = None,
         memo: dict[Any, Any] | None = None,
         degrade_on_lookup_error: bool = False,
+        analytics: "QueryExecutor | None" = None,
     ) -> list[tuple[dict, list[dict]]]:
         """Gate URL-bearing dashboard breakdown labels by trace recording verdicts.
 
-        A row whose label holds a URL is kept only when every URL-bearing part
-        has a source trace that keeps its recordings. Rows that are withheld or
-        cannot be verified (a slot with no span source such as an annotation
-        label or an end user, a label that does not split into the breakdown
-        slots, a failed or timed-out lookup, a read-only lane) are dropped. The
-        metric keeps its completeness, so the widget still renders every other
-        row instead of failing the whole query.
+        Every row keeps its numbers. A label is shown as it is when no recording
+        verdict can matter (``link_values_may_need_a_verdict``, no lookup at
+        all) or when each of its parts that holds a URL has a source trace that
+        keeps its recordings. Any other such part (withheld, or without a
+        verdict: a slot with no span source such as an annotation label, an end
+        user without ``analytics`` to look it up, a label that does not split
+        into the breakdown slots, a failed or timed-out lookup, a read-only
+        lane, a series too small to be published) reads ``[link not shown N]``,
+        with one number per distinct part in all metrics of the widget.
 
-        With ``degrade_on_lookup_error`` (the exact-snapshot worker), a metric
-        whose lookup failed or timed out is marked degraded instead, so the
-        snapshot is not published and the refresh is retried.
+        ``breakdown_lookup_over_budget`` marks a metric whose lookup was stopped
+        at a read or time limit. With ``degrade_on_lookup_error`` (the
+        exact-snapshot worker), a metric whose lookup failed is marked degraded,
+        so the snapshot is not published and the refresh is retried. A lookup
+        stopped at a limit is not a failure: the retry would stop there again.
         """
         if not self.breakdowns or not metric_results:
             return metric_results
-        has_url_row = any(
-            isinstance(row.get("breakdown_value"), str)
-            and value_holds_a_url(row.get("breakdown_value"))
-            for _metric_info, rows in metric_results
-            for row in rows
-        )
-        if not has_url_row:
+        # The distinct labels that hold a link, of each metric.
+        holds_link: dict[str, bool] = {}
+        labels_by_metric: list[tuple[dict, list[str]]] = []
+        for metric_info, rows in metric_results:
+            labels = dict.fromkeys(
+                row["breakdown_value"]
+                for row in rows
+                if isinstance(row.get("breakdown_value"), str)
+            )
+            for label in labels:
+                if label not in holds_link:
+                    holds_link[label] = value_holds_a_url(label)
+            labels_by_metric.append(
+                (metric_info, [label for label in labels if holds_link[label]])
+            )
+        if not any(labels for _metric_info, labels in labels_by_metric):
             return metric_results
+
+        from tracer.services.simulation_recordings import RecordingLookupUnavailable
+
+        active_memo: dict[Any, Any] = memo if memo is not None else {}
+        lookup_failed = False
+        try:
+            if not self._links_may_need_a_verdict(
+                labels_by_metric, organization, active_memo
+            ):
+                return metric_results
+        except RecordingLookupUnavailable:
+            lookup_failed = True
 
         start_date, end_date = self.parse_time_range()
         project_ids = [str(project) for project in self.project_ids if project]
-        active_memo: dict[Any, Any] = memo if memo is not None else {}
-        gated_results: list[tuple[dict, list[dict]]] = []
+        if deadline is not None:
+            # The widget is still finished after the lookups, on what they
+            # leave of the same wall.
+            wall_ms = int((deadline.total_ms - deadline.elapsed_ms()) * 0.8)
+            if not degrade_on_lookup_error:
+                wall_ms = min(wall_ms, _BREAKDOWN_LOOKUP_REQUEST_WALL_MS)
+            deadline = ReadDeadline.start(max(1, wall_ms))
+        # The verdicts of each slot, shared by the metrics of the widget: they
+        # are split by the same values.
+        decided: dict[tuple[str, str, bool], UrlValueVerdicts] = {}
+        gated_infos: list[dict] = []
+        masked_by_metric: list[dict[str, _BreakdownLabel]] = []
 
-        for metric_info, rows in metric_results:
-            if not any(
-                isinstance(row.get("breakdown_value"), str)
-                and value_holds_a_url(row.get("breakdown_value"))
-                for row in rows
-            ):
-                gated_results.append((metric_info, rows))
+        for (metric_info, link_labels), (_info, rows) in zip(
+            labels_by_metric, metric_results, strict=True
+        ):
+            masked: dict[str, _BreakdownLabel] = {}
+            masked_by_metric.append(masked)
+            if not link_labels:
+                gated_infos.append(metric_info)
                 continue
 
             metric_type = self._metric_type_for_info(metric_info)
             slots = self._breakdown_slots_for_metric(metric_info)
             widen_on_miss = metric_type == "eval_metric"
             needed: dict[tuple[int, str, str], list[str]] = {}
-            parsed_rows: list[tuple[dict, bool, list[str] | None]] = []
+            publishable = self._publishable_labels(rows)
 
-            for row in rows:
-                raw_label = row.get("breakdown_value")
-                if not isinstance(raw_label, str) or not value_holds_a_url(raw_label):
-                    parsed_rows.append((row, False, None))
+            for label in link_labels:
+                _prefix, parts = self._breakdown_label_parts(label, slots)
+                if label not in publishable or len(parts) != len(slots):
                     continue
-                if not slots:
-                    parsed_rows.append((row, True, None))
-                    continue
-                parts = [raw_label] if len(slots) == 1 else raw_label.split(" / ")
-                if len(parts) != len(slots):
-                    parsed_rows.append((row, True, None))
-                    continue
-                row_checkable = True
                 for slot_idx, part in enumerate(parts):
-                    if not value_holds_a_url(part):
-                        continue
                     slot_kind, slot_key = slots[slot_idx]
-                    if slot_kind in {"custom_attribute", "system_metric", "eval_tag"}:
+                    if (
+                        slot_kind in {"custom_attribute", "system_metric", "eval_tag"}
+                        or (slot_kind == "end_user" and analytics is not None)
+                    ) and value_holds_a_url(part):
                         needed.setdefault((slot_idx, slot_kind, slot_key), []).append(
                             part
                         )
-                    else:
-                        row_checkable = False
-                parsed_rows.append((row, True, parts if row_checkable else None))
 
-            served_by_slot: dict[int, frozenset[str]] = {}
-            lookup_errored = False
+            verdicts_by_slot: dict[int, UrlValueVerdicts] = {}
             for (slot_idx, slot_kind, slot_key), candidates in needed.items():
+                known = decided.get(
+                    (slot_kind, slot_key, widen_on_miss), _NO_URL_VERDICTS
+                )
+                candidates = [
+                    value
+                    for value in candidates
+                    if value not in known.served
+                    and value not in known.withheld
+                    and value not in known.omitted
+                ]
                 attribute_key: str | None = None
                 use_tag_array = False
                 if slot_kind == "custom_attribute":
@@ -3819,6 +3952,8 @@ class DashboardQueryBuilder:
                 elif slot_kind == "eval_tag":
                     value_sql = "toString(tags)"
                     held_sql = "tags != '' AND tags != '[]'"
+                elif slot_kind == "end_user":
+                    value_sql = held_sql = ""
                 else:
                     from tracer.services.clickhouse.filter_value_reads import (
                         system_metric_url_source_spec,
@@ -3829,47 +3964,108 @@ class DashboardQueryBuilder:
                         continue
                     value_sql, held_sql, use_tag_array = spec
 
-                verdicts = decide_url_values(
-                    candidates,
-                    project_ids=project_ids,
-                    value_sql=value_sql,
-                    held_sql=held_sql,
-                    attribute_key=attribute_key,
-                    window_start=start_date,
-                    window_end=end_date,
-                    widen_on_miss=widen_on_miss,
-                    use_tag_array=use_tag_array,
-                    organization=organization,
-                    deadline=deadline,
-                    trace_execute=trace_execute,
-                    memo=active_memo,
+                scope: dict[str, Any] = {
+                    "project_ids": project_ids,
+                    "window_start": start_date,
+                    "window_end": end_date,
+                    "widen_on_miss": widen_on_miss,
+                    "slice_over_budget": True,
+                    "organization": organization,
+                    "deadline": deadline,
+                    "trace_execute": trace_execute,
+                    "memo": active_memo,
+                }
+                if not candidates:
+                    verdicts = _NO_URL_VERDICTS
+                elif slot_kind == "end_user" and analytics is not None:
+                    from tracer.services.clickhouse.filter_value_reads import (
+                        decide_end_user_url_values,
+                    )
+
+                    verdicts = decide_end_user_url_values(
+                        analytics,
+                        candidates,
+                        source_column=(
+                            "user_id_type" if slot_key == "user_id_type" else "user_id"
+                        ),
+                        **scope,
+                    )
+                else:
+                    verdicts = decide_url_values(
+                        candidates,
+                        value_sql=value_sql,
+                        held_sql=held_sql,
+                        attribute_key=attribute_key,
+                        use_tag_array=use_tag_array,
+                        **scope,
+                    )
+                verdicts = known.joined(verdicts)
+                decided[(slot_kind, slot_key, widen_on_miss)] = verdicts
+                verdicts_by_slot[slot_idx] = verdicts
+
+            for label in link_labels:
+                if slots == [("other", "skill_agent")]:
+                    agent_label = self._skill_agent_label(label)
+                    if agent_label is not None:
+                        masked[label] = agent_label
+                        continue
+                prefix, parts = self._breakdown_label_parts(label, slots)
+                if len(parts) != len(slots):
+                    masked[label] = _BreakdownLabel(((label, False),))
+                    continue
+                shown = tuple(
+                    (
+                        part,
+                        part in verdicts_by_slot.get(slot_idx, _NO_URL_VERDICTS).served
+                        or not value_holds_a_url(part),
+                    )
+                    for slot_idx, part in enumerate(parts)
                 )
-                served_by_slot[slot_idx] = verdicts.served
-                lookup_errored = lookup_errored or verdicts.errored
+                if not all(is_shown for _part, is_shown in shown):
+                    masked[label] = _BreakdownLabel(shown, prefix=prefix)
 
-            filtered_rows: list[dict] = []
-            for row, is_url_row, row_parts in parsed_rows:
-                if not is_url_row:
-                    filtered_rows.append(row)
-                    continue
-                if row_parts is None:
-                    continue
-                if all(
-                    (not value_holds_a_url(part))
-                    or part in served_by_slot.get(slot_idx, frozenset())
-                    for slot_idx, part in enumerate(row_parts)
-                ):
-                    filtered_rows.append(row)
-
-            if lookup_errored and degrade_on_lookup_error:
-                updated_info = dict(metric_info)
+            lookups = verdicts_by_slot.values()
+            updated_info = dict(metric_info)
+            if any(verdicts.over_budget for verdicts in lookups):
+                updated_info["breakdown_lookup_over_budget"] = True
+            if degrade_on_lookup_error and (
+                lookup_failed or any(verdicts.errored for verdicts in lookups)
+            ):
                 updated_info["query_complete"] = False
                 updated_info["query_status"] = "degraded"
                 updated_info["query_error_code"] = "query_failed"
-                gated_results.append((updated_info, filtered_rows))
-            else:
-                gated_results.append((metric_info, filtered_rows))
+            gated_infos.append(updated_info)
 
+        placeholders = link_placeholders(
+            part
+            for masked in masked_by_metric
+            for masked_label in masked.values()
+            for part in masked_label.hidden()
+        )
+        gated_results: list[tuple[dict, list[dict]]] = []
+        for metric_info, masked, (_info, rows) in zip(
+            gated_infos, masked_by_metric, metric_results, strict=True
+        ):
+            labels_shown = {
+                label: masked_label.render(placeholders)
+                for label, masked_label in masked.items()
+            }
+            gated_results.append(
+                (
+                    metric_info,
+                    [
+                        (
+                            {
+                                **row,
+                                "breakdown_value": labels_shown[row["breakdown_value"]],
+                            }
+                            if row.get("breakdown_value") in labels_shown
+                            else row
+                        )
+                        for row in rows
+                    ],
+                )
+            )
         return gated_results
 
     def format_results(
@@ -4027,6 +4223,7 @@ class DashboardQueryBuilder:
                 series_total = len(series_data)
             else:
                 series_data, series_total = rank_and_cap_series(series_data)
+            series_total += metric_info.get("breakdown_series_below_cap", 0)
 
             # Preserve the ranked order from ``series_data``.
             series = []

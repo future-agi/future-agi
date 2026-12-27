@@ -764,9 +764,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		//   clean closes stay void (502) rather than network-drop (provider_0).
 		// - OpenAI-compatible upstreams that emitted finish_reason without a
 		//   trailing [DONE] sentinel still complete normally.
-		// - Mid-generation clean EOF without [DONE] or finish_reason fails.
+		// - So do those that close in good order after their output and send neither
+		//   mark: a caller gets the whole text. Only the log says that a mark is missing.
 		if ctx.Err() == nil && sawOutput && !sawFinishReason {
-			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+			slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 		}
 	}()
 
@@ -1557,13 +1558,13 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 		} `json:"error"`
 	}
 	var errResp openAIErrorEnvelope
-	parsed := false
+	parsed, inArray := false, false
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var arr []openAIErrorEnvelope
 		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
 			errResp = arr[0]
-			parsed = true
+			parsed, inArray = true, true
 		}
 	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
 		parsed = true
@@ -1614,6 +1615,7 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 			UpstreamStatus:   status,
 			ProviderStatus:   status,
 			ContentModerated: isModerationMetadata(errResp.Error.Metadata),
+			FailoverAs502:    inArray,
 		}
 		if errResp.Error.Param != nil {
 			e.ProviderParam = *errResp.Error.Param
@@ -1654,9 +1656,9 @@ func parseProviderError(status int, body []byte, secrets ...string) (result *mod
 	// This fallback read a real HTTP error, not a synthetic gateway failure.
 	e.ProviderStatus = status
 	if common.IsRefusedRequest(status, body) {
-		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeInvalidRequest, true
 	} else if common.IsRateLimited(status, body) {
-		e.Status, e.Type = status, models.ErrTypeRateLimit
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeRateLimit, true
 	}
 	e.RecordRemovedSecrets(string(body), secrets...)
 	return e

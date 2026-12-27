@@ -118,8 +118,8 @@ def reader_mock(saved_rows=()):
 
     Set the winner answer with ``reader.execute_ch_query.return_value``. The
     saved-tags query (found by its ``FROM saved_tags`` text, the way
-    test_span_reader_tenancy.py and test_trajectory_hydration.py tell that read
-    apart) answers ``saved_rows``: no rows by default, so ingested tags show.
+    test_span_reader_tenancy.py tells that read apart) answers ``saved_rows``:
+    no rows by default, so ingested tags show.
     """
     reader = MagicMock()
 
@@ -794,12 +794,6 @@ def detail_engine(request):
         "trace_session_id Nullable(UUID)",
         "metadata Map(String, String)",
         "resource_attrs JSON(max_dynamic_paths=512)",
-        "input_item_hashes Array(String) DEFAULT []",
-        "output_item_hashes Array(String) DEFAULT []",
-        "tool_def_hashes Array(String) DEFAULT []",
-        "item_scope_id String DEFAULT ''",
-        "payload_encoding LowCardinality(String) DEFAULT 'inline'",
-        "payload_envelope String DEFAULT ''",
     ):
         run(f"ALTER TABLE spans ADD COLUMN {definition}")
 

@@ -29,6 +29,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.audit_log import AuditLog
+from mcp_server.api_executor import load_urlconf_outside_workspace
 from tfc.temporal.topics import resort
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -77,6 +78,9 @@ VECTOR = [1.0, 0.0]
 
 @pytest.fixture(autouse=True)
 def topics_on(_keep_service_state, settings, monkeypatch):
+    # The first request of a process imports every view. Made by the second
+    # side, that would take longer than ``blocked_query`` waits for it.
+    load_urlconf_outside_workspace()
     switch_on(settings, monkeypatch, "insights", "turing_models")
     # Without the starters module a decision starts no sorting.
     monkeypatch.setitem(sys.modules, "tfc.temporal.topics.starters", None)
@@ -180,6 +184,68 @@ def test_an_erasure_waits_for_a_batch_being_stored_and_erases_it(observe_project
     assert not TopicAssignment._base_manager.exists()
 
 
+def _read(project, unit_id) -> TopicSessionFact:
+    """A unit read in the lens, with its vector."""
+    return _fact(
+        project,
+        unit_id,
+        lens_readings={LENS: {"answer": "A refund", "label": ""}},
+        embeddings={LENS: VECTOR},
+        embed_model="m1",
+    )
+
+
+def _sortable(project, monkeypatch, **fields) -> Topic:
+    """A lens of one added topic, near every unit: a re-sort of it takes them
+    all."""
+    nearest_first = SimpleNamespace(
+        nearest=lambda vectors, centroids, _: [
+            (str(centroids[0].topic_id), 0.0) for _ in vectors
+        ]
+    )
+    monkeypatch.setattr(
+        resort,
+        "_ee_modules",
+        lambda: (nearest_first, SimpleNamespace(ASSIGN_MIN_SIM={"*": 0.5})),
+    )
+    live(project, embed_model="m1")
+    TopicTaxonomyVersion.objects.create(project=project, lens=LENS, version=1)
+    added = topic(project, "Refunds", origin="user", **fields)
+    TopicCentroid.objects.create(
+        project=project,
+        lens=LENS,
+        taxonomy_version=1,
+        topic=added,
+        vector=VECTOR,
+        embed_model="m1",
+        frozen_at=timezone.now(),
+    )
+    return added
+
+
+def test_a_session_removed_during_a_re_sort_is_not_sorted_again(
+    observe_project, monkeypatch
+):
+    """The pass sorts the sessions it loaded when it began: one deleted since
+    gets no place, and no topic counts it."""
+    added = _sortable(observe_project, monkeypatch)
+    for unit_id in ("s1", "s2"):
+        _place(observe_project, _read(observe_project, unit_id))
+    lens_facts = resort._lens_facts
+
+    def removed_meanwhile(*args):
+        loaded = lens_facts(*args)
+        store.tombstone_units(str(observe_project.id), ["s1"])
+        return loaded
+
+    monkeypatch.setattr(resort, "_lens_facts", removed_meanwhile)
+
+    moved = resort.run_resort(str(observe_project.id), LENS, topic_ids=[str(added.id)])
+
+    assert moved == {"moved": 1}
+    placed = store.assignments(observe_project, LENS)
+    assert list(placed.values_list("unit_id", "topic_id")) == [("s2", added.id)]
+    assert TopicCentroid.objects.get(topic=added).member_count == 1
 @pytest.mark.parametrize("drawn_before", [True, False], ids=["moved", "new"])
 def test_a_unit_being_removed_gets_no_point_on_the_map(observe_project, drawn_before):
     """A layout reads its units' vectors, works out where they go, and only
@@ -254,8 +320,6 @@ def test_a_layout_waits_for_a_removal_before_it_takes_old_points_off_the_map(
     laid_out_at = TopicConfig.objects.get(project=observe_project).last_layout_at
     [by_the_layout] = points.filter(deleted_at=laid_out_at)
     assert by_the_layout.unit_id == "old2"
-
-
 # ─── Locks taken in the same order ───────────────────────────────────────────
 def test_a_review_decision_waits_for_a_removal_that_needs_its_item(
     auth_client, observe_project
@@ -355,8 +419,6 @@ def test_a_first_session_being_stored_holds_no_trace_while_it_waits_for_the_proj
     assert ObservationSpan.objects.filter(trace__in=traces).count() == count
     observe_project.refresh_from_db()
     assert observe_project.session_config
-
-
 def _rename(client, project, row):
     response = client.post(
         "/tracer/topics/edits/",
@@ -374,49 +436,6 @@ def _rename(client, project, row):
 
 def _sort_into(client, project, row):
     resort.run_resort(str(project.id), LENS, topic_ids=[str(row.id)])
-
-
-def _sortable(project, monkeypatch, **fields) -> Topic:
-    """A lens of one added topic, near every unit: a re-sort of it takes them
-    all."""
-    monkeypatch.setattr(
-        resort,
-        "_ee_modules",
-        lambda: (
-            SimpleNamespace(
-                nearest=lambda vectors, centroids, _: [
-                    (str(centroids[0].topic_id), 0.0) for _ in vectors
-                ]
-            ),
-            SimpleNamespace(ASSIGN_MIN_SIM={"*": 0.5}),
-        ),
-    )
-    live(project, embed_model="m1")
-    TopicTaxonomyVersion.objects.create(project=project, lens=LENS, version=1)
-    added = topic(project, "Refunds", origin="user", **fields)
-    TopicCentroid.objects.create(
-        project=project,
-        lens=LENS,
-        taxonomy_version=1,
-        topic=added,
-        vector=VECTOR,
-        embed_model="m1",
-        frozen_at=timezone.now(),
-    )
-    return added
-
-
-def _read(project, unit_id) -> TopicSessionFact:
-    """A unit read in the lens, with its vector."""
-    return _fact(
-        project,
-        unit_id,
-        lens_readings={LENS: {"answer": "A refund", "label": ""}},
-        embeddings={LENS: VECTOR},
-        embed_model="m1",
-    )
-
-
 @pytest.mark.parametrize("change", [_rename, _sort_into], ids=["edit", "re-sort"])
 def test_a_change_to_topics_waits_for_a_removal_that_needs_them(
     auth_client, observe_project, monkeypatch, change
@@ -487,8 +506,6 @@ def test_a_suggestion_of_units_being_sorted_waits_for_the_whole_batch(
         fact.refresh_from_db()
         assert fact.lens_readings[LENS]["suggestion"] == review_id
         assert fact.assignments.get(lens=LENS).topic_id == added.id
-
-
 def test_a_refit_takes_the_next_version_after_a_change_that_holds_the_project(
     observe_project, monkeypatch
 ):
@@ -599,6 +616,10 @@ def test_a_topic_being_sorted_is_not_lost_to_a_refit_that_lands_first(
         assert sorted_in.result(timeout=10) == {"moved": 2}
 
     assert refitted["version"] == 2
+    # A pass that is not the last writes nothing into the version it read once
+    # that one is no longer the lens's.
+    late = TopicCentroid.objects.filter(topic=added, taxonomy_version=1)
+    assert late.exists() is (passes == 1)
     version, rows = store.active_centroids(observe_project, LENS)
     active = {row.topic_id: (row.embed_model, row.vector) for row in rows}
     assert version == 2 and set(active) == {refunds.pk, added.pk}
@@ -755,6 +776,68 @@ def test_a_suggestions_units_are_found_before_the_project_is_taken(
     assert placed.last().topic_id == into.id
 
 
+def _absorb_by_centroid(project, refunds):
+    """The nightly run moves the units near a merged suggestion into the topic
+    it was merged into."""
+    refit = pytest.importorskip("ee.agenthub.topics.refit")
+    item = TopicReviewItem.objects.create(
+        project=project,
+        lens=LENS,
+        proposed_name="Late refunds",
+        centroid=VECTOR,
+        embed_model="m1",
+        state="merged",
+        decided_at=timezone.now(),
+    )
+    TopicEdit.objects.create(
+        project=project,
+        lens=LENS,
+        op="accept",
+        payload={
+            "review_id": str(item.id),
+            "action": "merge",
+            "topic_id": str(refunds.id),
+        },
+        taxonomy_version=1,
+    )
+    return lambda: refit.absorb_merged(project, LENS, timezone.now(), "m1")
+
+
+def _resort(project, refunds):
+    return lambda: _sort_into(None, project, refunds)
+
+
+@pytest.mark.parametrize("sort", [_resort, _absorb_by_centroid], ids=["re-sort", "refit"])
+def test_sorting_holds_no_unit_a_persons_move_needs(observe_project, monkeypatch, sort):
+    """A person's move holds the project and its topic, then takes the units
+    one by one. Sorting takes a unit and then needs its topic, so it has to
+    wait for the project before it takes any."""
+    refunds = _sortable(observe_project, monkeypatch)
+    facts = [_read(observe_project, unit_id) for unit_id in ("s1", "s2")]
+    for fact in facts:
+        _place(observe_project, fact)
+    sorting = sort(observe_project, refunds)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with first(lambda: _hold_project(observe_project)):
+            sorted_in, pid = second(pool, sorting)
+            assert _table(Project) in blocked_query(pid)
+            for fact in facts:
+                store.assign(
+                    observe_project,
+                    LENS,
+                    fact,
+                    None,
+                    assigned_by="human",
+                    taxonomy_version=1,
+                )
+        sorted_in.result(timeout=10)
+
+    # What the person placed meanwhile is theirs.
+    rows = store.assignments(observe_project, LENS)
+    assert set(rows.values_list("topic_id", "assigned_by")) == {(None, "human")}
+
+
 def test_a_move_and_its_undo_read_no_words_and_no_vectors(auth_client, observe_project):
     """A move from the map can carry thousands of units, and reads them while
     it holds the project: only what placing them needs."""
@@ -823,8 +906,6 @@ def test_a_move_from_the_map_finds_its_units_before_it_takes_the_project(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["result"]["moved"] == 2
     assert free == [True]
-
-
 def _collector_trace(project, session):
     trace_delete._retire_ch_only_dependents(project, [str(uuid.uuid4())])
 
@@ -874,18 +955,22 @@ def test_a_delete_asks_clickhouse_about_its_sessions_before_it_takes_the_project
     observe_project, monkeypatch, delete
 ):
     """Which ids a session was merged with is a ClickHouse read, which can be
-    slow: no transaction is open for it, and nothing waits on the project."""
+    slow: no transaction is open for it, and nothing waits on the project. Nor
+    for marking the traces' own rows there."""
     session = TraceSession.objects.create(project=observe_project)
     fact = _fact(observe_project, str(session.pk))
     asked = []
 
     def ask(answer):
-        def read(*args):
+        def read(*args, **kwargs):
             asked.append((connection.in_atomic_block, project_is_free(observe_project)))
             return answer(*args)
 
         return read
 
+    monkeypatch.setattr(
+        collector_tombstones, "tombstone_trace_rows", ask(lambda *args: 0)
+    )
     monkeypatch.setattr(
         collector_tombstones,
         "session_ids_of_traces",
@@ -926,8 +1011,10 @@ def spans_of(observe_project, monkeypatch):
     def tombstone(project_id, trace_ids, **_):
         return sum(live_spans.pop(trace_id, 0) for trace_id in trace_ids)
 
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
     monkeypatch.setattr(collector_tombstones, "live_span_counts", count)
     monkeypatch.setattr(collector_tombstones, "tombstone_spans", tombstone)
+    monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", Mock())
     monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *_: [])
     return SimpleNamespace(live=live_spans, asked=asked)
 

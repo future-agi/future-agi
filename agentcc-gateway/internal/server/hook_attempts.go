@@ -130,7 +130,7 @@ func (h *Handlers) startAttempt(ctx context.Context, rc *models.RequestContext, 
 		h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, model)
 		return ctx, nil, models.ReasonPolicy
 	}
-	h.noteTarget(rc, selected...)
+	h.tellsTools(rc)
 	if h.holdAttemptBudget(ctx, rc, kind, providerID, model) != nil {
 		h.observeHook(hookFinishAttempt, rc)
 		return ctx, nil, models.ReasonSkippedBudget

@@ -13,7 +13,6 @@ with nothing added, never "not found".
 
 from __future__ import annotations
 
-import re
 from typing import Any, cast
 
 import structlog
@@ -55,7 +54,6 @@ logger = structlog.get_logger(__name__)
 WRITE_ORG_RATE_SETTING = "TRACER_PUBLIC_QUEUE_WRITE_ORG_THROTTLE_RATE"
 WRITE_KEY_RATE_SETTING = "TRACER_PUBLIC_QUEUE_WRITE_KEY_THROTTLE_RATE"
 
-_NOT_FOUND_ERROR = re.compile(r"^Not found: ([a-z_]+)=(.+)$")
 _PUBLIC_TYPE_OF_SOURCE = {source: name for name, (source, _) in OBJECT_TYPES.items()}
 _UNAVAILABLE_MESSAGE = "Annotation queues are temporarily unavailable."
 
@@ -241,15 +239,16 @@ class PublicQueueItemsView(_QueueView):
                 )
         except Exception as exc:  # noqa: BLE001 - mapped to a fixed 503
             return self._unavailable("public_queue_add_failed", exc)
-        if response.status_code != status.HTTP_200_OK:
+        # When no object could be added the app answers 400 with the same counts
+        # and errors; this route names each such object instead.
+        result = response.data.get("result")
+        if not isinstance(result, dict) or "errors" not in result:
             return response
-        result = response.data["result"]
         not_found = []
-        for message in result["errors"]:
-            match = _NOT_FOUND_ERROR.match(message)
-            kind = _PUBLIC_TYPE_OF_SOURCE.get(match.group(1)) if match else None
-            if match is not None and kind:
-                not_found.append({"object_type": kind, "object_id": match.group(2)})
+        for error in result["errors"]:
+            kind = _PUBLIC_TYPE_OF_SOURCE.get(error["source_type"])
+            if error["code"] == "not_found" and kind:
+                not_found.append({"object_type": kind, "object_id": error["source_id"]})
         # The app gives only a reason for these, so name them from the sources
         # read above. It checks availability first: none is also in not_found.
         unavailable = []

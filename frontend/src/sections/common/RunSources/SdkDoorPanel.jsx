@@ -29,6 +29,11 @@ import {
 import ScriptBlock, { downloadText } from "./ScriptBlock";
 import { PY_FILE, traceUploadSteps } from "./snippets/python";
 import { TS_FILE, npmPackages, traceUploadStepsTs } from "./snippets/typescript";
+import {
+  HARNESS_AGENT_FILE,
+  harnessAgentFile,
+  harnessInstallLine,
+} from "./snippets/harnessAgent";
 import { sampleRowsJsonl } from "./snippets/runLocal";
 import { useInstallCollectorUrl } from "./snippets/installCollector";
 
@@ -62,8 +67,10 @@ Line.propTypes = {
   copy: PropTypes.string.isRequired,
 };
 
-export default function SdkDoorPanel({ door, context, onRunInApp }) {
-  const [lang, setLang] = useState("python");
+export default function SdkDoorPanel({ door, context, onRunInApp, harness }) {
+  const [picked, setLang] = useState("python");
+  // A harness comes with its agent.py, which the Python runner calls.
+  const lang = harness ? "python" : picked;
   const c = context ?? {};
   const datasetId = c.dataset?.id ?? "";
   const datasetName = c.dataset?.name ?? "";
@@ -93,6 +100,7 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
       inputColumn,
       tries,
       collectorUrl,
+      globalTracer: Boolean(harness),
     };
     return isTs
       ? traceUploadStepsTs({ entry: undefined, ids })
@@ -106,7 +114,13 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
     inputColumn,
     tries,
     collectorUrl,
+    harness,
   ]);
+  const agentFile = useMemo(
+    () => (harness ? harnessAgentFile({ entry: harness, inputColumn }) : null),
+    [harness, inputColumn],
+  );
+  const harnessInstall = harness ? harnessInstallLine(harness) : null;
   const install = isTs
     ? { install: `npm i ${npmPackages(undefined)}` }
     : sdkInstallInfo();
@@ -122,29 +136,44 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
         flexWrap="wrap"
       >
         <Typography typography="s1" fontWeight="fontWeightMedium">
-          {isUpload ? "Upload results" : "Your code (SDK / CLI)"}
+          {isUpload
+            ? "Upload results"
+            : harness
+              ? `${harness.name}, run by your code`
+              : "Your code (SDK / CLI)"}
         </Typography>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          value={lang}
-          onChange={(_, next) => {
-            if (next) setLang(next);
-          }}
-          aria-label="Script language"
-          data-testid="sdk-door-lang"
-        >
-          <ToggleButton value="python" data-testid="sdk-door-lang-python">
-            Python
-          </ToggleButton>
-          <ToggleButton
-            value="typescript"
-            data-testid="sdk-door-lang-typescript"
+        {harness ? null : (
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={lang}
+            onChange={(_, next) => {
+              if (next) setLang(next);
+            }}
+            aria-label="Script language"
+            data-testid="sdk-door-lang"
           >
-            TypeScript
-          </ToggleButton>
-        </ToggleButtonGroup>
+            <ToggleButton value="python" data-testid="sdk-door-lang-python">
+              Python
+            </ToggleButton>
+            <ToggleButton
+              value="typescript"
+              data-testid="sdk-door-lang-typescript"
+            >
+              TypeScript
+            </ToggleButton>
+          </ToggleButtonGroup>
+        )}
       </Stack>
+      {harness ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="sdk-door-harness"
+        >
+          {`Future AGI does not start ${harness.custom ? "your command" : harness.name}: the script runs it on your machine, once per row, with its own sign-in, and uploads each answer as a run on this dataset.`}
+        </Typography>
+      ) : null}
       <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
         {typeof onRunInApp === "function" ? (
           <Button
@@ -207,6 +236,30 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
       >
         {SDK_CREDENTIALS_LINE}
       </Typography>
+      {harnessInstall ? (
+        <Line
+          text={harnessInstall}
+          testId="sdk-door-harness-install"
+          copy={`Copy the ${harness.name} install command`}
+        />
+      ) : null}
+      {agentFile ? (
+        <>
+          <Typography typography="s2" color="text.secondary">
+            {`Save both files in one folder. ${HARNESS_AGENT_FILE} runs ${harness.custom ? "your command" : harness.name}; set AGENT_WORKDIR to the repository each try should work on.`}
+          </Typography>
+          <Box sx={{ maxHeight: 320, overflow: "auto", minWidth: 0 }}>
+            <ScriptBlock
+              text={agentFile}
+              language="python"
+              copyTooltip={`Copy ${HARNESS_AGENT_FILE}`}
+              fileName={HARNESS_AGENT_FILE}
+              testId="sdk-door-agent-file"
+              full
+            />
+          </Box>
+        </>
+      ) : null}
       <Box sx={{ maxHeight: 320, overflow: "auto", minWidth: 0 }}>
         <ScriptBlock
           text={runner.file}
@@ -256,9 +309,12 @@ export default function SdkDoorPanel({ door, context, onRunInApp }) {
           color="text.secondary"
           data-testid="sdk-door-help"
         >
-          {isTs
-            ? `Save ${fileName} above and pass --agent file.ts:target (for example src/app.ts:target) when running the script. Try one row first: ${runner.tryCommand}`
-            : `Save ${fileName} above and pass --agent file.py:target (for example agent.py:graph) when running the script. Try one row first: ${runner.tryCommand}`}
+          {harness
+            ? null
+            : isTs
+              ? `Save ${fileName} above and pass --agent file.ts:target (for example src/app.ts:target) when running the script. `
+              : `Save ${fileName} above and pass --agent file.py:target (for example agent.py:graph) when running the script. `}
+          {`Try one row first: ${runner.tryCommand}`}
         </Typography>
       )}
     </Stack>
@@ -268,4 +324,6 @@ SdkDoorPanel.propTypes = {
   door: PropTypes.oneOf(["code", "upload"]).isRequired,
   context: PropTypes.object,
   onRunInApp: PropTypes.func,
+  /** The catalog entry of an agent harness: its agent.py comes with the script. */
+  harness: PropTypes.object,
 };

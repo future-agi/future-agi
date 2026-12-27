@@ -196,6 +196,16 @@ def test_auto_reload_is_off_until_an_operator_turns_it_on(monkeypatch, value, ex
         assert managed_credits._default_auto_reload_available() is expected
 
 
+@override_settings(
+    FRONTEND_BASE_URL="https://ui.example.org",
+    CORS_ALLOWED_ORIGINS=[],
+    CSRF_TRUSTED_ORIGINS=[],
+)
+def test_checkout_may_return_to_the_ui_address():
+    request = SimpleNamespace(get_host=lambda: "api.example.com")
+    assert "ui.example.org" in managed_credits._allowed_checkout_redirect_hosts(request)
+
+
 @pytest.mark.django_db
 def test_auto_reload_availability_override_and_console_routes():
     org, ws, owner = _make_org_user("console-a", Level.OWNER)

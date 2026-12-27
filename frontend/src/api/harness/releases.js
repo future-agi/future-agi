@@ -164,7 +164,7 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
     agentVersionId,
     pairing || null,
   ];
-  const { fallbackRefetchInterval: fitFallbackInterval } =
+  const { connected, fallbackRefetchInterval: fitFallbackInterval } =
     useEnvironmentStatusSocket({
       enabled: fitEnabled,
       matches: (event) =>
@@ -202,14 +202,19 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
-    refetchInterval: (queryState) =>
-      fitFallbackInterval(queryState, {
-        active: fitStillReading(
-          queryState.state.error,
-          queryState.state.errorUpdateCount - pollStart.current.count,
-        ),
+    refetchInterval: (queryState) => {
+      const active = fitStillReading(
+        queryState.state.error,
+        queryState.state.errorUpdateCount - pollStart.current.count,
+      );
+      // With the socket up too: the server times out a lost reading only when it
+      // is asked, and the ten minutes are counted in refusals.
+      if (connected && active) return FIT_READ_POLL_MS;
+      return fitFallbackInterval(queryState, {
+        active,
         baseMs: FIT_READ_POLL_MS,
-      }),
+      });
+    },
     meta: { errorHandled: true },
   });
   const progressQueryKey = ["harness-release-fit-progress", progressId];
@@ -439,7 +444,7 @@ export function useHarnessRunReport(
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId && runId);
   const queryKey = harnessRunReportKey(envId, runId, baseline);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled && live,
     matches: (event) =>
       (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
@@ -467,11 +472,14 @@ export function useHarnessRunReport(
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (queryState) =>
-      fallbackRefetchInterval(queryState, {
+    refetchInterval: (queryState) => {
+      // Trials land while the run is live, and not every one sends an event.
+      if (connected && live) return MIN_FALLBACK_POLL_MS;
+      return fallbackRefetchInterval(queryState, {
         active: live,
         baseMs: MIN_FALLBACK_POLL_MS,
-      }),
+      });
+    },
     retry: (count, error) =>
       error?.statusCode !== 409 && error?.statusCode !== 404 && count < 2,
     meta: { errorHandled: true },

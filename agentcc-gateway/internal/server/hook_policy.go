@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -65,7 +66,9 @@ func (v *Verdict) apiError() *models.APIError {
 // A route it allows takes the verdict's endpoint set,
 // effective data policy and deprecation header. A request still naming the
 // literal auto here (a provider lock skips auto routing) is judged as an
-// auto candidate and takes nothing. Keep observeHookAt as its first call.
+// auto candidate and takes nothing. The org's provider lock and data policy
+// leave the provider of a platform run as it is (platformRunServedBy). Keep
+// observeHookAt as its first call.
 func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, selected ...providers.Provider) *Verdict {
 	h.observeHookAt(hookCheckEligibility, rc, providerID, model)
 	auto := routing.IsAutoModel(rc.Model)
@@ -73,7 +76,11 @@ func (h *Handlers) checkEligibility(rc *models.RequestContext, orgCfg *tenant.Or
 	if !auto {
 		aclModel = rc.Model // the explicit route: the model the caller asked for
 	}
-	v := h.judge(rc, orgCfg, providerID, model, aclModel, auto, selected...)
+	judged := orgCfg
+	if h.platformRunServedBy(rc, orgCfg, providerID) {
+		judged = orgCfg.WithoutProviderRules()
+	}
+	v := h.judge(rc, judged, providerID, model, aclModel, auto, selected...)
 	if !v.OK {
 		return refusal(&v)
 	}
@@ -224,16 +231,59 @@ func (h *Handlers) orgPolicyInput(rc *models.RequestContext, orgCfg *tenant.OrgC
 	return in
 }
 
+// orgRulesReach reports whether the org's provider lock and data policy hold on
+// rc's call: on chat completions and Messages, and on every other endpoint when
+// the org extends them (routing.provider_rules_all_endpoints). The callers that
+// send a copy of a request (mirror_guard.go), run a queued chat job, which its
+// submit judged (server.go), run a scheduled job's failover
+// (orgRulesHoldOnFailover), or serve a platform run (platformRunServedBy) ask
+// for the wider reach themselves.
+func orgRulesReach(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
+	if orgCfg.ProviderRulesOnAllEndpoints() {
+		return true
+	}
+	switch rc.EndpointType {
+	case "chat", "anthropic_messages", "anthropic_count_tokens":
+		return true
+	}
+	return false
+}
+
+// platformRunOutsideOrgRules reports whether rc is an evaluation or a prompt
+// run, which the platform sends as a chat call with its own key for the org,
+// of an org whose provider rules hold on chat completions and Messages only.
+func platformRunOutsideOrgRules(rc *models.RequestContext, orgCfg *tenant.OrgConfig) bool {
+	return rc.Metadata[platformByokMetadata] == "true" && !orgCfg.ProviderRulesOnAllEndpoints()
+}
+
+// platformRunServedBy reports whether rc is such a run (platformRunOutsideOrgRules)
+// and providerID the provider of the org that it was routed to, which serves
+// it whatever the org's provider rules say. The rules hold on every other step
+// of the run: the choice among the providers of its model, an auto candidate, a
+// failover target, a model fallback and a managed provider. The org's other
+// limits hold on all of it.
+func (h *Handlers) platformRunServedBy(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID string) bool {
+	return platformRunOutsideOrgRules(rc, orgCfg) && providerID == rc.Provider && !h.managedCandidate(rc, orgCfg, providerID, false)
+}
+
+// orgRulesHoldOnFailover reports whether the org's provider rules hold on the
+// targets of a failover that runs on ctx. A scheduled job's failover is judged
+// only when the org extends them to every endpoint.
+func orgRulesHoldOnFailover(ctx context.Context, orgCfg *tenant.OrgConfig) bool {
+	return orgCfg.ProviderRulesOnAllEndpoints() || !isScheduledReplay(ctx)
+}
+
 // orgPolicyRefusal holds a call to the org's provider lock and data policy
 // where the eligibility engine does not run: an endpoint that is not routed,
 // and a failover target. p is the instance that would be called, on
 // providerID with model. The refusal is the one an explicit chat route gets.
 // It changes nothing on rc: what the engine's verdict sets there
 // (applyVerdict) is how a chat attempt is held and paid. An org with neither
-// rule ends here at once, and so does a call that only removes an object or
-// stops a run (onlyRemoves).
+// rule ends here at once, and so does a call the rules do not reach
+// (orgRulesReach) and one that only removes an object or stops a run
+// (onlyRemoves).
 func (h *Handlers) orgPolicyRefusal(rc *models.RequestContext, orgCfg *tenant.OrgConfig, providerID, model string, p providers.Provider) *models.APIError {
-	if !orgCfg.RestrictsProviders() || onlyRemoves(rc) {
+	if !orgCfg.RestrictsProviders() || !orgRulesReach(rc, orgCfg) || onlyRemoves(rc) {
 		return nil
 	}
 	in := h.orgPolicyInput(rc, orgCfg, h.catalog.Load(), providerID, model, h.managedCandidate(rc, orgCfg, providerID, false))

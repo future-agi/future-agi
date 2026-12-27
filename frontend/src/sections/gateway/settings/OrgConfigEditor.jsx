@@ -855,6 +855,7 @@ const ScopedOrgConfigEditor = ({
               >
                 <BudgetsConfigTab
                   budgets={budgetsForSave}
+                  savedBudgets={saved.budgets}
                   gatewayId={gatewayId}
                   waitingTags={gatewayConfigQuery.data?.waiting_tag_budgets}
                   admissionActive={admissionActive}

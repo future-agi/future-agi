@@ -603,6 +603,8 @@ def execution_slot(project_id: UUID) -> Iterator[bool]:
     try:
         database.set_autocommit(False)
         with database.cursor() as cursor:
+            # Idle by design until the pass ends: exempt from the database's limit.
+            cursor.execute("SET LOCAL idle_in_transaction_session_timeout = 0")
             # Separate namespace from lifecycle/deletion serialization locks.
             key = int.from_bytes(
                 sha256(str(project_id).encode()).digest()[:4], "big", signed=True

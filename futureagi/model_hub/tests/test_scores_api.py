@@ -12,10 +12,13 @@ Tests cover:
 """
 
 import uuid
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
+from rest_framework.test import APIClient
 
+from accounts.models.user import OrgApiKey
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
@@ -36,7 +39,6 @@ from model_hub.tests.annotation_queue_auth import (
     create_workspace_member,
     jwt_workspace_client,
 )
-from model_hub.utils.annotation_queue_helpers import DEFAULT_QUEUE_ARCHIVED_MESSAGE
 from tracer.models.trace_annotation import TraceAnnotation
 
 SCORE_URL = "/model-hub/scores/"
@@ -394,7 +396,7 @@ class TestCreateScore:
 
 @pytest.mark.django_db
 class TestScoreWriteDefaultQueueMembership:
-    def test_score_write_then_archive_then_remove_member_leaves_no_active_membership(
+    def test_score_write_after_archive_and_remove_member_restores_queue_and_member(
         self, auth_client, user, observation_span, star_label
     ):
         queues_url = "/model-hub/annotation-queues/"
@@ -430,26 +432,19 @@ class TestScoreWriteDefaultQueueMembership:
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
 
         # A later score write that resolves the default queue (no queue item)
-        # neither restores the archived queue nor adds the writer back.
+        # restores the archived queue and adds the writer back as an annotator.
         payload["value"] = {"rating": 5}
         resp = auth_client.post(SCORE_URL, payload, format="json")
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
-        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
-        assert not AnnotationQueueAnnotator.objects.filter(
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        joined = AnnotationQueueAnnotator.objects.get(
             queue=queue, user=user, deleted=False
-        ).exists()
+        )
+        assert joined.role == AnnotatorRole.ANNOTATOR.value
 
-    @pytest.mark.parametrize("bulk", [False, True])
-    def test_writer_score_on_archived_default_queue_is_refused(
-        self,
-        auth_client,
-        organization,
-        workspace,
-        observation_span,
-        star_label,
-        bulk,
-    ):
+    @staticmethod
+    def _score_then_archive_default_queue(auth_client, observation_span, star_label):
+        """Score a span, archive its project's default queue and return the queue."""
         resp = auth_client.post(
             SCORE_URL,
             {
@@ -466,6 +461,22 @@ class TestScoreWriteDefaultQueueMembership:
         )
         resp = auth_client.delete(f"/model-hub/annotation-queues/{queue.pk}/")
         assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
+        return queue
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    def test_writer_score_restores_archived_default_queue(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observation_span,
+        star_label,
+        bulk,
+    ):
+        queue = self._score_then_archive_default_queue(
+            auth_client, observation_span, star_label
+        )
 
         writer = create_workspace_member(
             organization, workspace, email_prefix="score-writer"
@@ -488,12 +499,128 @@ class TestScoreWriteDefaultQueueMembership:
                 "value": {"rating": 2},
             }
         resp = client.post(url, body, format="json")
-        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
-        assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        score = Score.no_workspace_objects.get(label=star_label, annotator=writer)
+        assert score.value == {"rating": 2}
+        assert score.queue_item.queue_id == queue.pk
+        membership = AnnotationQueueAnnotator.objects.get(
+            queue=queue, user=writer, deleted=False
+        )
+        assert membership.role == AnnotatorRole.ANNOTATOR.value
+        assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
+
+    def test_api_key_score_restores_archived_default_queue(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        observation_span,
+        star_label,
+    ):
+        queue = self._score_then_archive_default_queue(
+            auth_client, observation_span, star_label
+        )
+        key = OrgApiKey.no_workspace_objects.create(
+            name="score key",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            type="user",
+        )
+        auth_client.stop_workspace_injection()
+        client = APIClient()
+        client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+        resp = client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 1},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is False
+        score = Score.no_workspace_objects.get(label=star_label, annotator=user)
+        assert score.value == {"rating": 1}
+
+    def test_score_on_item_of_archived_default_queue_keeps_it_archived(
+        self, auth_client, user, observation_span, star_label
+    ):
+        queue = self._score_then_archive_default_queue(
+            auth_client, observation_span, star_label
+        )
+        item_id = Score.objects.get(label=star_label, annotator=user).queue_item_id
+        resp = auth_client.post(
+            SCORE_URL,
+            {
+                "source_type": "observation_span",
+                "source_id": observation_span.id,
+                "label_id": str(star_label.id),
+                "value": {"rating": 5},
+                "queue_item_id": str(item_id),
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = Score.objects.get(label=star_label, annotator=user)
+        assert score.value == {"rating": 5}
+        assert score.queue_item_id == item_id
         assert AnnotationQueue.all_objects.get(pk=queue.pk).deleted is True
-        assert not AnnotationQueueAnnotator.all_objects.filter(
-            queue=queue, user=writer
+
+    def test_bulk_score_uses_the_default_queue_that_became_active_meanwhile(
+        self, auth_client, organization, workspace, user, observation_span, star_label
+    ):
+        archived = self._score_then_archive_default_queue(
+            auth_client, observation_span, star_label
+        )
+        active = AnnotationQueue.objects.create(
+            name="Active default",
+            is_default=True,
+            project=observation_span.project,
+            organization=organization,
+            workspace=workspace,
+            status=AnnotationQueueStatusChoices.ACTIVE.value,
+        )
+        real_filter = AnnotationQueue.objects.filter
+        lookups = []
+
+        def filter_before_the_queue_is_active(*args, **kwargs):
+            if kwargs.get("is_default") is True and kwargs.get("deleted") is False:
+                lookups.append(kwargs)
+                if len(lookups) == 1:
+                    return AnnotationQueue.objects.none()
+            return real_filter(*args, **kwargs)
+
+        with patch.object(
+            AnnotationQueue.objects,
+            "filter",
+            side_effect=filter_before_the_queue_is_active,
+        ):
+            resp = auth_client.post(
+                f"{SCORE_URL}bulk/",
+                {
+                    "source_type": "observation_span",
+                    "source_id": observation_span.id,
+                    "scores": [
+                        {"label_id": str(star_label.id), "value": {"rating": 3}}
+                    ],
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert len(lookups) >= 2
+        assert Score.objects.filter(
+            label=star_label,
+            annotator=user,
+            queue_item__queue=active,
+            value={"rating": 3},
         ).exists()
+        assert AnnotationQueue.all_objects.get(pk=archived.pk).deleted is True
 
     def test_writer_score_on_active_default_queue_joins_as_annotator(
         self, auth_client, organization, workspace, observation_span, star_label
@@ -1479,6 +1606,62 @@ class TestAutoCompleteQueueItems:
             )
         item.refresh_from_db()
         assert item.status == QueueItemStatus.COMPLETED.value
+
+    @pytest.mark.parametrize("bulk", [False, True])
+    @pytest.mark.parametrize(
+        "queue_state", ["draft", "paused", "completed", "archived"]
+    )
+    def test_scores_on_an_item_are_saved_in_every_state_of_its_queue(
+        self,
+        auth_client,
+        user,
+        observation_span,
+        star_label,
+        thumbs_label,
+        queue_setup,
+        queue_state,
+        bulk,
+    ):
+        from django.test import TestCase
+
+        queue, item = queue_setup
+        if queue_state == "archived":
+            resp = auth_client.delete(f"/model-hub/annotation-queues/{queue.pk}/")
+            assert resp.status_code == status.HTTP_200_OK, resp.data
+        else:
+            queue.status = queue_state
+            queue.save(update_fields=["status"])
+
+        target = {
+            "source_type": "observation_span",
+            "source_id": observation_span.id,
+            "queue_item_id": str(item.id),
+        }
+        scores = [
+            {"label_id": str(star_label.id), "value": {"rating": 4}},
+            {"label_id": str(thumbs_label.id), "value": {"value": "up"}},
+        ]
+        requests = (
+            [(f"{SCORE_URL}bulk/", {**target, "scores": scores})]
+            if bulk
+            else [(SCORE_URL, {**target, **score}) for score in scores]
+        )
+        for url, body in requests:
+            with TestCase.captureOnCommitCallbacks(execute=True):
+                resp = auth_client.post(url, body, format="json")
+            assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        saved = Score.no_workspace_objects.filter(
+            queue_item=item, annotator=user, deleted=False
+        )
+        assert {str(score.label_id): score.value for score in saved} == {
+            score["label_id"]: score["value"] for score in scores
+        }
+        item.refresh_from_db()
+        assert item.status == QueueItemStatus.COMPLETED.value
+        queue = AnnotationQueue.all_objects.get(pk=queue.pk)
+        assert queue.deleted is (queue_state == "archived")
+        assert queue.status == ("active" if queue.deleted else queue_state)
 
     def test_no_auto_complete_partial_scoring(
         self,

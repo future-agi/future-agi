@@ -188,18 +188,61 @@ def _claim(event):
     return lease if claimed else None
 
 
+# What a delivered request event keeps for an organization that stores no
+# gateway logs.
+_UNSTORED_EVENT_FIELDS = ("event", "request_id")
+
+
+class _DeliveredPayloads:
+    """Cuts the payload of a delivered event down to what is kept of it.
+
+    An organization whose gateway log storage is off gets its webhooks, but the
+    details of its requests are kept only until they are delivered: the event
+    then keeps its type, the request ID, its status and its times. An event that
+    could not be delivered keeps them, since it can be sent again from the
+    console.
+    """
+
+    def __init__(self):
+        self._stores_logs = {}
+
+    def cut(self, event):
+        if (
+            event.status == AgentccWebhookEvent.DELIVERED
+            and isinstance(event.payload, dict)
+            and "request_id" in event.payload
+            and not self._org_stores_logs(event.organization_id)
+        ):
+            event.payload = {
+                field: event.payload[field]
+                for field in _UNSTORED_EVENT_FIELDS
+                if field in event.payload
+            }
+
+    def _org_stores_logs(self, org_id):
+        if org_id not in self._stores_logs:
+            from agentcc.services.config_push import resolve_org_log_storage_mode
+
+            self._stores_logs[org_id] = resolve_org_log_storage_mode(org_id) != "off"
+        return self._stores_logs[org_id]
+
+
 def _record_attempt(event, lease):
     """Store the outcome of a claimed event's attempt. Nothing is stored when
     the claim ran out and another sender took the event."""
-    _pending_events().filter(pk=event.pk, next_retry_at=lease).update(
-        status=event.status,
-        attempts=event.attempts,
-        last_attempt_at=event.last_attempt_at,
-        last_response_code=event.last_response_code,
-        last_error=event.last_error,
-        next_retry_at=event.next_retry_at,
-        updated_at=timezone.now(),
-    )
+    changes = {
+        "status": event.status,
+        "attempts": event.attempts,
+        "last_attempt_at": event.last_attempt_at,
+        "last_response_code": event.last_response_code,
+        "last_error": event.last_error,
+        "next_retry_at": event.next_retry_at,
+        "updated_at": timezone.now(),
+    }
+    if event.status == AgentccWebhookEvent.DELIVERED:
+        # _DeliveredPayloads may have cut it.
+        changes["payload"] = event.payload
+    _pending_events().filter(pk=event.pk, next_retry_at=lease).update(**changes)
 
 
 def _next_events(queryset, of_one_webhook):
@@ -451,6 +494,7 @@ class _Senders:
         # this call: their other events wait for the next one.
         self._unreachable: set[Any] = set()
         self._slow_failures = _SlowFailures()
+        self._payloads = _DeliveredPayloads()
         self.delivered = 0
         self.failed = 0
 
@@ -626,6 +670,7 @@ class _Senders:
         )
 
     def _store(self, event, lease):
+        self._payloads.cut(event)
         _record_attempt(event, lease)
         if event.status == AgentccWebhookEvent.DELIVERED:
             self.delivered += 1

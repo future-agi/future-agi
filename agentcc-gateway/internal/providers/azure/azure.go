@@ -375,8 +375,10 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return nil
 	}
+	// A stream that closes in good order is complete, also without a finish reason
+	// and [DONE].
 	if ctx.Err() == nil && sawOutput && !sawFinishReason {
-		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+		slog.Info("upstream stream ended without a finish reason", "provider", p.id)
 	}
 	return nil
 }
@@ -713,9 +715,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	if common.IsRefusedRequest(status, body) {
-		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeInvalidRequest, true
 	} else if common.IsRateLimited(status, body) {
-		e.Status, e.Type = status, models.ErrTypeRateLimit
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeRateLimit, true
 	}
 	return e
 }

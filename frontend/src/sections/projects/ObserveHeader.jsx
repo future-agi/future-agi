@@ -57,6 +57,13 @@ import {
   OBSERVE_PAGE_CHANGED_EVENT,
   PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The rule form brings the filter panels with it; people who may only read
+// the workspace never load it (the server refuses them the rules too).
+const ProjectAutomationRules = lazyWithRetry(
+  () => import("./project-automation-rules"),
+);
 
 const parseUrlFilterArray = (raw) => {
   if (!raw) return [];
@@ -108,7 +115,7 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
-  const { canEdit: canEditProject } = useObserveProjectPermissions();
+  const { canEdit } = useObserveProjectPermissions();
 
   const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
     useGetProjectDetails(observeId, false);
@@ -425,8 +432,11 @@ const ObserveHeader = ({
       headerConfig?.selectedTab ??
       searchParams.get("selectedTab") ??
       "trace";
+    // A voice project lists its calls, whichever of Trace and Spans is pressed.
     const isSpansExport =
-      !isSessionsExport && (activeTab === "spans" || activeTab === "span");
+      !isSessionsExport &&
+      (activeTab === "spans" || activeTab === "span") &&
+      projectDetail?.source !== PROJECT_SOURCE.SIMULATOR;
     const endpoint = isSessionsExport
       ? endpoints.project.projectSessionListExport
       : isSpansExport
@@ -439,10 +449,14 @@ const ObserveHeader = ({
       : isSpansExport
         ? filterSpan ?? headerConfig?.filterSpan
         : filterTrace ?? headerConfig?.filterTrace;
+    // The Spans tab hands over every filter of its list, so nothing is added.
+    const hasListFilters = isSpansExport && Array.isArray(localFilters);
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
-      typeof getViewConfig === "function" ? getViewConfig() : null;
+      !hasListFilters && typeof getViewConfig === "function"
+        ? getViewConfig()
+        : null;
     if (
       combinedFilters.length === 0 &&
       Array.isArray(viewConfig?.filters) &&
@@ -457,11 +471,11 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...combinedFilters, ...viewConfig.extra_filters];
     }
-    if (combinedFilters.length === 0) {
+    if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
         : isSpansExport
-          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+          ? ["primarySpanFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
         const parsed = parseUrlFilterArray(searchParams.get(key));
@@ -536,6 +550,7 @@ const ObserveHeader = ({
     location.search,
     observeId,
     projectDetail?.name,
+    projectDetail?.source,
     selectedTab,
     text,
   ]);
@@ -556,7 +571,7 @@ const ObserveHeader = ({
           display="flex"
           alignItems="center"
           gap={1.5}
-          flexWrap={isLLMTracingTab ? "wrap" : undefined}
+          flexWrap={isLLMTracingTab || canEdit ? "wrap" : undefined}
         >
           {/* Back button */}
           <Button
@@ -712,7 +727,7 @@ const ObserveHeader = ({
               key={observeId}
               projectId={observeId}
               projectName={currentProject?.label}
-              readOnly={!canEditProject}
+              readOnly={!canEdit}
             />
           )}
           {/* Linked agent in header */}
@@ -723,6 +738,14 @@ const ObserveHeader = ({
               projectName={projectDetail.name || currentProject?.label}
               linkedAgent={projectDetail.linked_agent ?? null}
             />
+          )}
+          {observeId && projectDetail && canEdit && (
+            <React.Suspense fallback={null}>
+              <ProjectAutomationRules
+                key={`automation-rules-${observeId}`}
+                projectId={observeId}
+              />
+            </React.Suspense>
           )}
 
           {isLLMTracingTab && observeId && projectDetail && (

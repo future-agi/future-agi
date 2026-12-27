@@ -43,10 +43,16 @@ import BulkExportButton from "./BulkExportButton";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
 import { unitMeta } from "./InstantEval/instantEvalUnits";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
 import { pillSx } from "./toolbarStyles";
 import { useTabStoreShallow } from "./tabStore";
 import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { observePresetDateFilter } from "../timeWindowPresets";
 import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
@@ -123,6 +129,19 @@ PhoneEvaluationAction.propTypes = {
   feature: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
 };
+
+// Only the server's explicit "no" takes the export away. While its answer is
+// loading or could not be read, a refused export request shows the reason.
+function ObserveExport(props) {
+  const { allowed, isKnown, reason } = useFeatureAllowed(
+    CAPABILITY.OBSERVE_EXPORTS,
+  );
+  const unavailableReason =
+    isKnown && !allowed
+      ? reason || "This installation cannot store private export files."
+      : undefined;
+  return <BulkExportButton {...props} unavailableReason={unavailableReason} />;
+}
 
 // Views whose rows Instant eval can ask about (traces mode covers the Spans
 // tab too). Insights runs on all of them but spans.
@@ -285,8 +304,15 @@ const ObserveToolbar = ({
   // Open Topics), so they sit in the toolbar rather than a row of their own.
   endActions = null,
 }) => {
-  const isViewer = useIsObserveViewer();
+  // A Viewer reads every list; the server refuses them the writes offered
+  // here: saving or sharing a view, and an evaluation task.
+  const viewsOnly = useIsObserveViewer();
+  const canStartRuns = useCanStartRuns();
+  const isViewer = viewsOnly || !canStartRuns;
   const canSaveView = Boolean(canSaveViewProp) && !isViewer;
+  const addEvalsDisabledReason = isViewer
+    ? viewerCant("add evaluators")
+    : undefined;
   // Traces, Sessions and project Users draw a Compare graph with its own
   // date and filters. The standalone users page (no observeId, as in
   // DisplayPanel) and a view with a compareDisabledReason draw none, so they
@@ -745,10 +771,16 @@ const ObserveToolbar = ({
               />
             )}
             {onAddEvals && (
-              <ListItemButton onClick={actFromSheet(onAddEvals)}>
+              <ListItemButton
+                disabled={isViewer}
+                onClick={actFromSheet(onAddEvals)}
+              >
                 <ListItemText
                   primary="Add evaluators"
-                  secondary="Run saved evaluators on this view, once or continuously."
+                  secondary={
+                    addEvalsDisabledReason ||
+                    "Run saved evaluators on this view, once or continuously."
+                  }
                 />
               </ListItemButton>
             )}
@@ -1142,8 +1174,12 @@ const ObserveToolbar = ({
             isCompareActive={isGraphCompareActive}
             compareDisabledReason={compareDisabledReason}
             onResetView={onResetView}
-            onSetDefaultView={onSetDefaultView}
-            setDefaultDisabledReason={setDefaultDisabledReason}
+            onSetDefaultView={isViewer ? undefined : onSetDefaultView}
+            setDefaultDisabledReason={
+              isViewer && onSetDefaultView
+                ? viewerCant("save or share views")
+                : setDefaultDisabledReason
+            }
             setDefaultLabel={setDefaultLabel}
             onSaveAsNewView={isViewer ? undefined : onSaveAsNewView}
             isSimulator={isSimulator}
@@ -1165,7 +1201,7 @@ const ObserveToolbar = ({
                 },
               }}
             >
-              <BulkExportButton
+              <ObserveExport
                 projectId={bulkExport.projectId}
                 rowType={bulkExport.rowType}
                 filters={bulkExport.filters}
@@ -1188,6 +1224,7 @@ const ObserveToolbar = ({
               onAddEvaluators={onAddEvals}
               topicsHref={topicsHref}
               count={rowCount}
+              addEvaluatorsDisabledReason={addEvalsDisabledReason}
               onScoreAnalytics={onScoreAnalytics}
             />
           )}

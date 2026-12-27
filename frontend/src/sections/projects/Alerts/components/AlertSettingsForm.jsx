@@ -22,8 +22,12 @@ import {
   alertDefinitionOptions,
   convertFiltersToPayload,
   evalUsesChoiceThreshold,
+  feedbackThresholdHelp,
   isSpanAttrFilterValid,
   notificationPayload,
+  otherDestinations,
+  scoreSourceFilter,
+  scoreSourceOptions,
   allowStoredNoEmails,
 } from "../common";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
@@ -46,6 +50,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useAlertStore } from "../store/useAlertStore";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { replayBlockProps } from "src/utils/replay-block";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
@@ -72,6 +77,17 @@ export function matchPrefillEvaluation(evaluations, prefillMetric) {
   );
 }
 
+// The metric types that watch one picked thing, whose id is the `metric`: an
+// evaluation, or a feedback label.
+const PICKED_METRIC_TYPES = ["evaluation_metrics", "annotation_score"];
+
+// Whether the picked evaluation or feedback label is measured as the share of
+// one of its choices, which the alert then names.
+const usesChoice = (metricType, picked) =>
+  metricType === "annotation_score"
+    ? Boolean(picked?.choices?.length)
+    : evalUsesChoiceThreshold(picked);
+
 export function buildAlertPreviewPayload({
   name,
   observeId,
@@ -85,7 +101,9 @@ export function buildAlertPreviewPayload({
   metric,
   thresholdMetricValue,
   selectedEval,
+  scoreSource,
 }) {
+  const isFeedback = metricType === "annotation_score";
   const { observation_type, span_attributes_filters } =
     convertFiltersToPayload(filters);
   const payload = {
@@ -99,17 +117,20 @@ export function buildAlertPreviewPayload({
       warning_threshold_value: warningThresholdValue,
     }),
     alert_frequency: alertFrequency,
-    filters: {
-      ...(observation_type.length > 0 && { observation_type }),
-      ...(!isSpanAttrFilterValid(span_attributes_filters)
-        ? {}
-        : { span_attributes_filters }),
-    },
+    // Scores are not spans: only who gave them narrows a feedback alert.
+    filters: isFeedback
+      ? scoreSourceFilter(scoreSource)
+      : {
+          ...(observation_type.length > 0 && { observation_type }),
+          ...(!isSpanAttrFilterValid(span_attributes_filters)
+            ? {}
+            : { span_attributes_filters }),
+        },
   };
 
-  if (metricType === "evaluation_metrics") {
+  if (metricType === "evaluation_metrics" || isFeedback) {
     payload.metric = metric;
-    if (thresholdMetricValue && evalUsesChoiceThreshold(selectedEval)) {
+    if (thresholdMetricValue && usesChoice(metricType, selectedEval)) {
       payload.threshold_metric_value = thresholdMetricValue;
     }
   }
@@ -224,6 +245,13 @@ export default function AlertSettingsForm({
   const metric = watch("metric");
 
   const selectedNotificationMethod = watch("notification.method");
+  // What an edit of the shown channel leaves as it is (notificationPayload).
+  const keptDestinations =
+    openSheetView &&
+    !duplicateAlertName &&
+    selectedNotificationMethod === defaultValues?.notification?.method
+      ? otherDestinations(matchingAlertDetails, selectedNotificationMethod)
+      : "";
   const thresholdType = watch("threshold_type");
 
   useEffect(() => {
@@ -246,6 +274,9 @@ export default function AlertSettingsForm({
   );
 
   const debounceWatchedFilters = useDebounce(watch("filters"), 300);
+  const scoreSource = watch("score_source");
+  const pagerdutyConfigured = watch("notification.pagerduty.configured");
+  const dynatraceConfigured = watch("notification.dynatrace.configured");
 
   const { data: expandedEvaluations } = useQuery({
     queryKey: ["observe-evaluations", observeId],
@@ -285,9 +316,26 @@ export default function AlertSettingsForm({
     setValue,
   ]);
 
+  // The labels the server lets an alert of this project watch.
+  const isFeedback = metricType === "annotation_score";
+  const { data: feedbackLabels, isSuccess: feedbackLabelsLoaded } = useQuery({
+    queryKey: ["feedback-alert-labels", observeId],
+    queryFn: () =>
+      axios.get(endpoints.project.getMonitorMetricOptions, {
+        params: { project_id: observeId },
+      }),
+    select: (res) =>
+      res?.data?.result?.filter(
+        (option) => option?.metric_type === "annotation_score",
+      ),
+    enabled: Boolean(observeId && isFeedback),
+  });
+  const pickable = isFeedback ? feedbackLabels : expandedEvaluations;
+
+  // The picked evaluation or, for a feedback score alert, the picked label.
   const selectedEval = useMemo(
-    () => expandedEvaluations?.find((evaluation) => evaluation?.id === metric),
-    [expandedEvaluations, metric],
+    () => pickable?.find((option) => option?.id === metric),
+    [pickable, metric],
   );
   const selectedEvalOutputType = selectedEval?.output_type ?? null;
   // The eval the preview payload actually names. The payload carries the
@@ -295,11 +343,8 @@ export default function AlertSettingsForm({
   // eval; gating on the live one in that window previews a choice eval with no
   // label, and the backend rejects it.
   const debouncedSelectedEval = useMemo(
-    () =>
-      expandedEvaluations?.find(
-        (evaluation) => evaluation?.id === debouncedMetric,
-      ),
-    [expandedEvaluations, debouncedMetric],
+    () => pickable?.find((option) => option?.id === debouncedMetric),
+    [pickable, debouncedMetric],
   );
   // Choice and Pass/Fail evals aggregate to a rate between 0 and 1; score
   // evals are avg(output_float) with no upper bound, so only the bounded
@@ -312,9 +357,15 @@ export default function AlertSettingsForm({
     ["choices", "Pass/Fail"].includes(selectedEvalOutputType);
   const isPercentScale = thresholdType === "percentage_change";
 
+  const feedbackHelp = feedbackThresholdHelp({
+    metricType,
+    thresholdType,
+    labelType: selectedEvalOutputType,
+  });
+
   const selectedMetricOptions = useMemo(() => {
-    if (expandedEvaluations?.length > 0 && metric) {
-      if (!evalUsesChoiceThreshold(selectedEval)) return [];
+    if (pickable?.length > 0 && metric) {
+      if (!usesChoice(metricType, selectedEval)) return [];
       return (
         selectedEval?.choices?.map((choice) => ({
           label: choice,
@@ -323,7 +374,11 @@ export default function AlertSettingsForm({
       );
     }
     return [];
-  }, [expandedEvaluations, metric, selectedEval]);
+  }, [pickable, metric, metricType, selectedEval]);
+  const showChoice =
+    PICKED_METRIC_TYPES.includes(metricType) &&
+    Boolean(metric) &&
+    selectedMetricOptions.length > 0;
 
   const queryPayload = useMemo(
     () =>
@@ -340,6 +395,7 @@ export default function AlertSettingsForm({
         metric: debouncedMetric,
         thresholdMetricValue: debouncedThresHoldMetricValue,
         selectedEval: debouncedSelectedEval,
+        scoreSource,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -353,23 +409,22 @@ export default function AlertSettingsForm({
     debouncedMetric,
     debouncedThresHoldMetricValue,
     debouncedSelectedEval,
+    scoreSource,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     JSON.stringify(debounceWatchedFilters),
   ]);
 
   // Validation logic
   const isQueryEnabled = useMemo(() => {
-    // Anomaly detection bands are learned from history after save; the backend
-    // preview explicitly returns anomaly_not_supported rather than replaying.
-    if (debouncedType === "anomaly_detection") {
-      return false;
-    }
+    // An anomaly alert has no levels: its range comes from the history.
+    const hasLevels = debouncedType !== "anomaly_detection";
     const relevantFields = [
       "metric_type",
       "threshold_operator",
       "threshold_type",
-      "critical_threshold_value",
-      "warning_threshold_value",
+      ...(hasLevels
+        ? ["critical_threshold_value", "warning_threshold_value"]
+        : []),
       "alert_frequency",
     ];
     const hasErrors = relevantFields.some((field) => errors[field]);
@@ -381,11 +436,11 @@ export default function AlertSettingsForm({
       debouncedType &&
       // Presence, not truthiness — 0 is a valid threshold and would
       // otherwise disable the preview graph for the whole form.
-      debouncedCritical !== undefined &&
-      debouncedWarning !== undefined &&
+      (!hasLevels ||
+        (debouncedCritical !== undefined && debouncedWarning !== undefined)) &&
       debouncedFrequency &&
       !hasErrors &&
-      (debouncedMetricType === "evaluation_metrics"
+      (PICKED_METRIC_TYPES.includes(debouncedMetricType)
         ? debouncedMetric &&
           // Wait for the debounced metric to catch up with the picker, so the
           // preview never runs for the eval the user just left.
@@ -395,11 +450,12 @@ export default function AlertSettingsForm({
           debouncedSelectedEval &&
           // A choice-thresholded eval's graph requires the chosen label; firing
           // the preview before it is set 400s. Score evals need no choice.
-          (!evalUsesChoiceThreshold(debouncedSelectedEval) ||
+          (!usesChoice(debouncedMetricType, debouncedSelectedEval) ||
             debouncedThresHoldMetricValue)
         : true);
 
     const isThresholdValid = (() => {
+      if (!hasLevels) return true;
       if (
         debouncedOperator === "less_than" ||
         debouncedOperator === "greater_than"
@@ -434,10 +490,12 @@ export default function AlertSettingsForm({
   // A choice-thresholded eval with no label yet has nothing to preview; the
   // chart says so rather than keep drawing the eval the user just left.
   const previewAwaitingLabel = Boolean(
-    debouncedMetricType === "evaluation_metrics" &&
+    PICKED_METRIC_TYPES.includes(debouncedMetricType) &&
       debouncedMetric === metric &&
-      evalUsesChoiceThreshold(debouncedSelectedEval) &&
-      !debouncedThresHoldMetricValue,
+      (debouncedMetricType === "annotation_score" && !debouncedMetric
+        ? true
+        : usesChoice(debouncedMetricType, debouncedSelectedEval) &&
+          !debouncedThresHoldMetricValue),
   );
 
   useEffect(() => {
@@ -457,6 +515,10 @@ export default function AlertSettingsForm({
   const { mutate: createAlert, isPending: isCreating } = useCreateAlertMutation(
     {
       metricType,
+      notificationMethod: selectedNotificationMethod,
+      // The server makes a copy, so that a destination this form only holds
+      // masked, or not at all, comes from the original alert.
+      duplicateId: duplicateAlertName ? openSheetView : undefined,
       reset: () => reset(getDefaultAlertConfigValues()),
       handleClose: handleCloseCreateAlert,
       onSuccessCallback: () => {
@@ -492,7 +554,11 @@ export default function AlertSettingsForm({
         variant: "success",
       });
       trackEvent(Events.createAlertConfirmed, {
-        [PropertyName.formFields]: alertEventFields(variables, metricType),
+        [PropertyName.formFields]: alertEventFields(
+          variables,
+          metricType,
+          selectedNotificationMethod,
+        ),
       });
       handleCloseCreateAlert();
       refreshGrid();
@@ -526,7 +592,7 @@ export default function AlertSettingsForm({
     // would 400 with no visible field to clear. A new alert has no stored
     // choice to fall back on, so it keeps sending what the form holds.
     const sendChoice = selectedEval
-      ? evalUsesChoiceThreshold(selectedEval)
+      ? usesChoice(data?.metric_type, selectedEval)
       : !isUpdate;
 
     return {
@@ -535,17 +601,22 @@ export default function AlertSettingsForm({
       project: observeId,
       ...(currentOrganizationId && { organization: currentOrganizationId }),
       alert_frequency: data?.alert_frequency,
-      filters: {
-        ...(observation_type.length > 0 && { observation_type }),
-        ...(span_attributes_filters.length > 0 && { span_attributes_filters }),
-      },
+      filters:
+        data?.metric_type === "annotation_score"
+          ? scoreSourceFilter(data?.score_source)
+          : {
+              ...(observation_type.length > 0 && { observation_type }),
+              ...(span_attributes_filters.length > 0 && {
+                span_attributes_filters,
+              }),
+            },
       threshold_type: data?.threshold_type,
       threshold_operator: data?.threshold_operator,
       ...(data?.threshold_type !== "anomaly_detection" && {
         critical_threshold_value: data?.critical_threshold_value,
         warning_threshold_value: data?.warning_threshold_value,
       }),
-      ...(data?.metric_type === "evaluation_metrics" && {
+      ...(PICKED_METRIC_TYPES.includes(data?.metric_type) && {
         metric: data?.metric,
         ...(data?.threshold_metric_value &&
           sendChoice && {
@@ -564,7 +635,7 @@ export default function AlertSettingsForm({
 
     if (
       selectedMetricOptions?.length > 0 &&
-      data?.metric_type === "evaluation_metrics" &&
+      PICKED_METRIC_TYPES.includes(data?.metric_type) &&
       !data?.threshold_metric_value
     ) {
       setError("threshold_metric_value", {
@@ -696,6 +767,15 @@ export default function AlertSettingsForm({
                   // lookup) both see the metric the user just picked, not
                   // the one they're leaving.
                   setValue("metric_type", e?.target?.value);
+                  // An evaluation is no feedback label, nor the other way
+                  // round: what was picked for the one is not kept.
+                  if (
+                    e?.target?.value !== metricType &&
+                    (isFeedback || e?.target?.value === "annotation_score")
+                  ) {
+                    setValue("metric", "");
+                    setValue("threshold_metric_value", "");
+                  }
                   // Reset the thresholds only when the switch actually moves
                   // them onto a different scale. Overwriting unconditionally
                   // would destroy a saved value (e.g. a stored 250) on a
@@ -730,18 +810,10 @@ export default function AlertSettingsForm({
                     value: `__group_${group.category}`,
                     isGroup: true,
                   },
-                  ...group.options
-                    .filter(
-                      (opt) =>
-                        !opt.unsupported ||
-                        (isUpdate &&
-                          (alertRuleDetails?.metricType ??
-                            alertRuleDetails?.metric_type) === opt.value),
-                    )
-                    .map((opt) => ({
-                      label: opt.label,
-                      value: opt.value,
-                    })),
+                  ...group.options.map((opt) => ({
+                    label: opt.label,
+                    value: opt.value,
+                  })),
                   {
                     isDivider: true,
                     component:
@@ -774,6 +846,25 @@ export default function AlertSettingsForm({
                   // }}
                 />
               </ShowComponent>
+              <ShowComponent condition={isFeedback}>
+                <Typography>on</Typography>
+                <FormSearchSelectFieldControl
+                  control={control}
+                  fieldName={"metric"}
+                  label="Label"
+                  required
+                  size="small"
+                  options={feedbackLabels?.map((label) => ({
+                    label: label?.name,
+                    value: label?.id,
+                  }))}
+                  fullWidth
+                  inputProps={{ "data-alert-field": "feedback-label" }}
+                  onChange={() => {
+                    setValue("threshold_metric_value", "");
+                  }}
+                />
+              </ShowComponent>
               <FormSearchSelectFieldControl
                 control={control}
                 fieldName={"alert_frequency"}
@@ -789,8 +880,24 @@ export default function AlertSettingsForm({
                 // }}
               />
             </Box>
+            {isFeedback &&
+              feedbackLabelsLoaded &&
+              !(feedbackLabels?.length > 0) && (
+                <Alert
+                  severity="info"
+                  sx={{ mx: 3, mb: 3 }}
+                  data-testid="no-feedback-labels"
+                >
+                  This project has no thumbs, star, number or category label
+                  yet. Add one on a trace under Annotations, then choose it
+                  here.
+                </Alert>
+              )}
           </CardWrapper>
-          <CardWrapper order={1} title="Filter Events">
+          <CardWrapper
+            order={1}
+            title={isFeedback ? "Filter Scores" : "Filter Events"}
+          >
             <Box
               sx={{
                 padding: 3,
@@ -799,11 +906,24 @@ export default function AlertSettingsForm({
                 gap: 2,
               }}
             >
-              <AlertFilterBar
-                control={control}
-                setValue={setValue}
-                projectId={observeId}
-              />
+              {isFeedback ? (
+                <FormSearchSelectFieldControl
+                  control={control}
+                  fieldName={"score_source"}
+                  label="Source"
+                  size="small"
+                  options={scoreSourceOptions}
+                  showClear={false}
+                  inputProps={{ "data-alert-field": "score-source" }}
+                  sx={{ maxWidth: "400px" }}
+                />
+              ) : (
+                <AlertFilterBar
+                  control={control}
+                  setValue={setValue}
+                  projectId={observeId}
+                />
+              )}
             </Box>
           </CardWrapper>
           <CardWrapper order={2} title="Define Alert">
@@ -905,13 +1025,7 @@ export default function AlertSettingsForm({
                         gap: 2,
                       }}
                     >
-                      <ShowComponent
-                        condition={
-                          metricType === "evaluation_metrics" &&
-                          metric &&
-                          selectedMetricOptions?.length > 0
-                        }
-                      >
+                      <ShowComponent condition={showChoice}>
                         <Stack
                           sx={{
                             flexDirection: "row",
@@ -996,7 +1110,7 @@ export default function AlertSettingsForm({
                         helperText={
                           isEvalFractionScale
                             ? "Fraction between 0 and 1, e.g. 0.095 for 9.5%"
-                            : undefined
+                            : feedbackHelp
                         }
                         size="small"
                         fullWidth
@@ -1024,13 +1138,7 @@ export default function AlertSettingsForm({
                         gap: 2,
                       }}
                     >
-                      <ShowComponent
-                        condition={
-                          metricType === "evaluation_metrics" &&
-                          metric &&
-                          selectedMetricOptions?.length > 0
-                        }
-                      >
+                      <ShowComponent condition={showChoice}>
                         <Stack
                           sx={{
                             flexDirection: "row",
@@ -1116,7 +1224,7 @@ export default function AlertSettingsForm({
                         helperText={
                           isEvalFractionScale
                             ? "Fraction between 0 and 1, e.g. 0.095 for 9.5%"
-                            : undefined
+                            : feedbackHelp
                         }
                         size="small"
                         fullWidth
@@ -1186,9 +1294,10 @@ export default function AlertSettingsForm({
                         color={"text.primary"}
                         fontWeight={"fontWeightRegular"}
                       >
-                        Decide if you want to be alerted to anomalies that are
-                        moving above, below, or in both directions in relation
-                        to your threshold.
+                        Choose the side to watch. The usual range is learned
+                        from the metric&apos;s last periods; at least 3 with
+                        data are needed. The first check only learns, and you
+                        get one alert each time the metric leaves the range.
                       </Typography>
                       <Stack
                         sx={{
@@ -1197,13 +1306,7 @@ export default function AlertSettingsForm({
                           alignItems: "center",
                         }}
                       >
-                        <ShowComponent
-                          condition={
-                            metricType === "evaluation_metrics" &&
-                            metric &&
-                            selectedMetricOptions?.length > 0
-                          }
-                        >
+                        <ShowComponent condition={showChoice}>
                           <Stack
                             sx={{
                               flexDirection: "row",
@@ -1311,6 +1414,7 @@ export default function AlertSettingsForm({
                   }}
                 >
                   <FormTextFieldV2
+                    {...replayBlockProps()}
                     control={control}
                     required
                     placeholder="Enter webhook URL"
@@ -1341,6 +1445,7 @@ export default function AlertSettingsForm({
                   }}
                 >
                   <FormTextFieldV2
+                    {...replayBlockProps()}
                     control={control}
                     required
                     placeholder="Enter webhook URL (e.g. https://example.com/webhook)"
@@ -1354,62 +1459,67 @@ export default function AlertSettingsForm({
               <ShowComponent
                 condition={selectedNotificationMethod === "pagerduty"}
               >
-                <Stack
-                  sx={{
-                    padding: 3,
-                    gap: 3,
-                  }}
-                >
+                <Stack sx={{ padding: 3, gap: 3 }}>
                   <FormTextFieldV2
                     control={control}
-                    required
-                    fieldType="password"
+                    required={!pagerdutyConfigured}
                     placeholder={
-                      defaultValues?.notification?.pagerduty?.configured
-                        ? "Saved routing key (leave unchanged or enter a new key)"
-                        : "Enter PagerDuty Events API v2 routing key"
+                      pagerdutyConfigured
+                        ? "Leave empty to keep the saved key"
+                        : "Enter the integration key"
                     }
                     fieldName="notification.pagerduty.routingKey"
-                    label="PagerDuty Routing Key"
+                    label="Integration key"
+                    helperText="From an Events API v2 integration of a PagerDuty service"
                     size="small"
                     fullWidth
+                    fieldType="password"
+                    inputProps={{ autoComplete: "new-password" }}
                   />
                 </Stack>
               </ShowComponent>
               <ShowComponent
                 condition={selectedNotificationMethod === "dynatrace"}
               >
-                <Stack
-                  sx={{
-                    padding: 3,
-                    gap: 3,
-                  }}
-                >
+                <Stack sx={{ padding: 3, gap: 3 }}>
                   <FormTextFieldV2
                     control={control}
                     required
-                    placeholder="Enter Dynatrace environment URL (e.g. https://abc12345.live.dynatrace.com)"
+                    placeholder="https://abc12345.live.dynatrace.com"
                     fieldName="notification.dynatrace.environmentUrl"
-                    label="Dynatrace Environment URL"
+                    label="Environment URL"
                     size="small"
                     fullWidth
                   />
                   <FormTextFieldV2
                     control={control}
-                    required
-                    fieldType="password"
+                    required={!dynatraceConfigured}
                     placeholder={
-                      defaultValues?.notification?.dynatrace?.configured
-                        ? "Saved API token (leave unchanged or enter a new token)"
-                        : "Enter Dynatrace API token (events.ingest scope)"
+                      dynatraceConfigured
+                        ? "Leave empty to keep the saved token"
+                        : "Enter the API token"
                     }
                     fieldName="notification.dynatrace.apiToken"
-                    label="Dynatrace API Token"
+                    label="API token"
+                    helperText="An access token with the scope events.ingest"
                     size="small"
                     fullWidth
+                    fieldType="password"
+                    inputProps={{ autoComplete: "new-password" }}
                   />
                 </Stack>
               </ShowComponent>
+              {keptDestinations && (
+                <Typography
+                  variant="s1"
+                  color="text.secondary"
+                  fontWeight="fontWeightRegular"
+                  data-testid="other-destinations"
+                >
+                  This alert also sends to {keptDestinations}. Saving keeps
+                  that, unless you choose another channel.
+                </Typography>
+              )}
             </Box>
           </CardWrapper>
           <ThresholdPreview

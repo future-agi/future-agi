@@ -42,18 +42,22 @@ const (
 func orgRuleRefuses(provider string) bool { return strings.HasPrefix(provider, "refused-") }
 
 // orgPolicyFailoverRules set up an org that holds a credential for each of
-// its providers, attested or in the region except for the refused ones.
+// its providers, attested or in the region except for the refused ones. The
+// rules hold on every endpoint.
 var orgPolicyFailoverRules = []struct {
 	name, reason string
 	routing      tenant.RoutingConfig
 }{
-	{"deny_providers", eligibility.CodeOrgProviderDenied,
-		tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"refused-*"}}}},
-	{"allowed_providers", eligibility.CodeOrgProviderDenied,
-		tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"allowed-*"}}}},
-	{"zdr", eligibility.CodeDataPolicyZDR, tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{ZDR: true}}},
-	{"data_collection", eligibility.CodeDataPolicyCollection, tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{DataCollection: "deny"}}},
-	{"allowed_regions", eligibility.CodeRegionNotAllowed, tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{AllowedRegions: []string{"eu"}}}},
+	{"deny_providers", eligibility.CodeOrgProviderDenied, tenant.RoutingConfig{ProviderRulesAllEndpoints: &onAllEndpoints,
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"refused-*"}}}},
+	{"allowed_providers", eligibility.CodeOrgProviderDenied, tenant.RoutingConfig{ProviderRulesAllEndpoints: &onAllEndpoints,
+		ProviderLock: &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: []string{"allowed-*"}}}},
+	{"zdr", eligibility.CodeDataPolicyZDR, tenant.RoutingConfig{ProviderRulesAllEndpoints: &onAllEndpoints,
+		DataPolicy: &tenant.DataPolicyConfig{ZDR: true}}},
+	{"data_collection", eligibility.CodeDataPolicyCollection, tenant.RoutingConfig{ProviderRulesAllEndpoints: &onAllEndpoints,
+		DataPolicy: &tenant.DataPolicyConfig{DataCollection: "deny"}}},
+	{"allowed_regions", eligibility.CodeRegionNotAllowed, tenant.RoutingConfig{ProviderRulesAllEndpoints: &onAllEndpoints,
+		DataPolicy: &tenant.DataPolicyConfig{AllowedRegions: []string{"eu"}}}},
 }
 
 // orgAttemptsProbe is attemptsProbe with the model of each attempt:
@@ -403,6 +407,7 @@ func TestCompletionsServesAKeyHeldToItsLists(t *testing.T) {
 		srv, calls := orgPolicyGateway(t, "", func(r *tenant.RoutingConfig, _ *tenant.ProviderConfig) {
 			if denied != "" {
 				r.ProviderLock = &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{denied}}
+				r.ProviderRulesAllEndpoints = &onAllEndpoints
 			}
 		})
 		for _, lists := range []struct {
@@ -457,18 +462,46 @@ func TestResolutionFallbackIsHeldToTheOrgRules(t *testing.T) {
 	}
 }
 
-// A scheduled chat job's failover is held to the org's rules as they are when
-// it runs: a refused target gets no call, and allowed ones serve as before.
+// Rules that the org has not extended to every endpoint hold on chat's failover
+// and leave the failover of Responses as it was: the target they refuse serves.
+func TestFailoverIsHeldToTheOrgRulesWhereTheyReach(t *testing.T) {
+	for _, rule := range orgPolicyFailoverRules {
+		for _, route := range failoverRoutes {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/stream=%t", rule.name, route.name, stream), func(t *testing.T) {
+					routing := rule.routing
+					routing.ProviderRulesAllEndpoints = nil
+					srv, hosts, _ := newOrgPolicyFailoverGateway(t, &routing,
+						[]orgPolicyTarget{{"allowed-a", http.StatusServiceUnavailable}, {"refused-b", http.StatusOK}}, "")
+					w := orgPolicyPost(srv, orgPolicyKey, route.path, fmt.Sprintf(route.body, orgPolicyModel, stream))
+					status, calls := http.StatusOK, 1
+					if route.name == "chat" {
+						status, calls = http.StatusBadGateway, 0
+					}
+					if n := len(hosts["refused-b"].calls()); w.Code != status || n != calls {
+						t.Errorf("answer %s after %d calls of the refused target, want %d after %d", failoverAnswer(w), n, status, calls)
+					}
+				})
+			}
+		}
+	}
+}
+
+// A scheduled chat job's failover is held to the rules that the org extends to
+// every endpoint, as they are when it runs: a refused target gets no call, and
+// allowed ones serve as before. Other rules leave the failover as it is.
 func TestScheduledFailoverIsHeldToTheOrgRules(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		deny   []string
-		served string // "" when the job fails
+		name     string
+		deny     []string
+		extended *bool
+		served   string // "" when the job fails
 	}{
-		{"no_rule", nil, "sched-b"},
-		{"targets_allowed", []string{"other"}, "sched-b"},
-		{"refused_then_allowed", []string{"sched-b"}, "sched-c"},
-		{"no_allowed_target_left", []string{"sched-b", "sched-c"}, ""},
+		{"no_rule", nil, nil, "sched-b"},
+		{"targets_allowed", []string{"other"}, &onAllEndpoints, "sched-b"},
+		{"refused_then_allowed", []string{"sched-b"}, &onAllEndpoints, "sched-c"},
+		{"no_allowed_target_left", []string{"sched-b", "sched-c"}, &onAllEndpoints, ""},
+		{"rules_not_extended", []string{"sched-b", "sched-c"}, nil, "sched-b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ups := map[string]*scheduledTargetUpstream{
@@ -479,7 +512,7 @@ func TestScheduledFailoverIsHeldToTheOrgRules(t *testing.T) {
 			f := newScheduledFailoverFixture(t, []config.RoutingTargetConfig{{Provider: "sched-a"}, {Provider: "sched-b"}, {Provider: "sched-c"}}, ups, nil)
 			if tc.deny != nil {
 				org := *f.srv.handlers.tenantStore.Get("alpha")
-				org.Routing = &tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: tc.deny}}
+				org.Routing = &tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: tc.deny}, ProviderRulesAllEndpoints: tc.extended}
 				f.srv.handlers.tenantStore.Set("alpha", &org)
 			}
 			out, err := f.srv.executeScheduled(scheduledCreatorJob(f))
@@ -497,6 +530,37 @@ func TestScheduledFailoverIsHeldToTheOrgRules(t *testing.T) {
 			}
 			if served := err == nil && strings.Contains(string(out), "target answer"); served != (tc.served != "") {
 				t.Errorf("result %s, error %v; want served=%t", out, err, tc.served != "")
+			}
+		})
+	}
+}
+
+// The same holds for a scheduled job's failover over the org's own providers,
+// which the org turns on for its keys.
+func TestScheduledOrgFailoverIsHeldToTheOrgRules(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		extended *bool
+		served   bool
+	}{
+		{"rules_extended", &onAllEndpoints, false},
+		{"rules_not_extended", nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ups := map[string]*scheduledTargetUpstream{
+				"sched-a": newScheduledTargetUpstream(t, http.StatusServiceUnavailable),
+				"sched-b": newScheduledTargetUpstream(t, http.StatusOK),
+			}
+			f := newScheduledFailoverFixture(t, nil, ups, nil)
+			org := *f.srv.handlers.tenantStore.Get("alpha")
+			org.Routing = customerFailoverRouting(tenant.RoutingConfig{ProviderRulesAllEndpoints: tc.extended,
+				ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{"sched-b"}}}, 2)
+			f.srv.handlers.tenantStore.Set("alpha", &org)
+			// Wherever the strategy starts, only sched-b can answer.
+			out, err := f.srv.executeScheduled(scheduledCreatorJob(f))
+			served := err == nil && strings.Contains(string(out), "target answer")
+			if n := ups["sched-b"].calls.Load(); served != tc.served || (n == 1) != tc.served {
+				t.Errorf("result %s, error %v after %d calls of the refused provider; want served=%t", out, err, n, tc.served)
 			}
 		})
 	}
@@ -562,6 +626,7 @@ func TestOrgRulesNeverMoveACallToCredits(t *testing.T) {
 					org.Routing = &tenant.RoutingConfig{}
 				}
 				org.Routing.ProviderLock = &tenant.ProviderLockConfig{Enabled: true, DenyProviders: []string{denied}}
+				org.Routing.ProviderRulesAllEndpoints = &onAllEndpoints
 				g := newManagedTestGatewayWith(t, org, managedGatewayOptions{authPlugin: true, configure: func(cfg *config.Config) {
 					for id, host := range hosts {
 						p := cfg.Providers[id]

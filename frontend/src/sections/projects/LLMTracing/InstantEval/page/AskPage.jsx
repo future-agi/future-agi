@@ -63,6 +63,7 @@ import {
   runQueryFilter,
   useAskRun,
 } from "./useAskRun";
+import { ASK_SPLIT_PARAM, changeParam } from "./askChange";
 import { rerunScope, seedScope } from "./askScope";
 import { originFromSeed } from "./askOrigin";
 import { MAX_HANDOVER } from "./askPopulation";
@@ -125,6 +126,7 @@ function RunPane({
   onEditAsNew,
   onDeleted,
   onLiveSaved,
+  change,
 }) {
   const run = useAskRun({
     projectId,
@@ -183,6 +185,7 @@ function RunPane({
       onEditAsNew={onEditAsNew}
       onDeleted={onDeleted}
       onLiveSaved={onLiveSaved}
+      change={change}
     />
   );
 }
@@ -209,6 +212,7 @@ RunPane.propTypes = {
   onEditAsNew: PropTypes.func,
   onDeleted: PropTypes.func,
   onLiveSaved: PropTypes.func,
+  change: PropTypes.string,
 };
 
 function Welcome({ onNew }) {
@@ -410,6 +414,8 @@ function ProjectAskPage() {
   // Keep `unit` and `tab` in the URL in step with the run's real unit, for
   // links that carry only ?run=.
   const tabParam = searchParams.get(OBSERVE_TAB_PARAM);
+  // The change this run was asked about, for its answers' two sides.
+  const change = searchParams.get(ASK_SPLIT_PARAM);
   const syncRunUnit = useCallback(
     (runUnit) => {
       if (unitParam === runUnit && (inHub || tabParam === tabForUnit(runUnit)))
@@ -419,11 +425,12 @@ function ProjectAskPage() {
           [ASK_RUN_PARAM]: runId,
           [ASK_UNIT_PARAM]: runUnit,
           ...(questionParam ? { [ASK_QUESTION_PARAM]: questionParam } : {}),
+          ...(change && { [ASK_SPLIT_PARAM]: change }),
         },
         { replace: true },
       );
     },
-    [inHub, unitParam, tabParam, runId, questionParam, go],
+    [inHub, unitParam, tabParam, runId, questionParam, change, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
@@ -604,8 +611,14 @@ function ProjectAskPage() {
       // Replace the new-question entry, so Back from the run skips it. It is
       // a move of the viewer's own: the hub's first-visit strip retires.
       retireHubFirstVisitStrip();
+      // A question about a change, asked again too, keeps what to compare.
+      const compare = isNew ? changeParam(handedOff) : change;
       go(
-        { [ASK_RUN_PARAM]: started.taskId, [ASK_UNIT_PARAM]: unit },
+        {
+          [ASK_RUN_PARAM]: started.taskId,
+          [ASK_UNIT_PARAM]: unit,
+          ...(compare && { [ASK_SPLIT_PARAM]: compare }),
+        },
         { replace: isNew },
       );
       return started;
@@ -861,6 +874,7 @@ function ProjectAskPage() {
         onEditAsNew={editAsNew}
         onDeleted={afterDelete}
         onLiveSaved={refreshLive}
+        change={change || undefined}
       />
     );
   } else if (runId) {

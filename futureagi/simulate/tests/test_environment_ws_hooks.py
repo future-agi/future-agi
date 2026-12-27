@@ -31,13 +31,16 @@ from simulate.models import (
     HostedHarnessJob,
     RunTest,
     Scenarios,
+    SimulateAsk,
     TestExecution,
 )
 from simulate.services import (
     agent_version_steps,
+    ask_engine,
     harness_agent_versions,
     ready_agent_reading,
 )
+from simulate.services.ask_selection import FrozenSelection, SelectionKind
 from simulate.services.harness_fit import FitProgress
 from simulate.services.harness_source_generation import process as process_generation
 from simulate.services.hosted_harness import fail_unscheduled, fail_unscheduled_run
@@ -727,3 +730,44 @@ def test_record_activation_non_moving_outcome_publishes_versioning_after_commit(
     assert payload["data"]["agent_definition_id"] == str(version.agent_definition_id)
     assert payload["data"]["agent_version_id"] == str(version.id)
     assert payload["data"]["state"] == preflight_status
+
+
+def test_an_asks_updates_name_the_run_it_was_asked_on(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    # The run's list of asks takes only the updates that name its run.
+    run_id = str(uuid4())
+    selection = FrozenSelection(
+        kind=SelectionKind.RUNS,
+        call_ids=(str(uuid4()),),
+        description={"kind": "runs", "run_ids": [run_id], "note": ""},
+        agent_definition_id=str(uuid4()),
+        organization_id=str(organization.id),
+        workspace_id=str(workspace.id),
+    )
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        ask = SimulateAsk.objects.create(
+            organization=organization,
+            workspace=workspace,
+            selection=selection.as_json(),
+            questions=[],
+            shown={},
+        )
+        ask_engine._stop_ask(ask.id, ask_engine.STOPPED_BY_PERSON)
+
+    sent = [payload["data"] for _, payload in _group_calls(layer)]
+    assert [
+        (one["resource"], one["ask_id"], one["state"], one.get("test_execution_id"))
+        for one in sent
+    ] == [
+        (EnvironmentUpdateResource.RUN_ASK, str(ask.id), "running", run_id),
+        (EnvironmentUpdateResource.RUN_ASK, str(ask.id), "stopped", run_id),
+    ]

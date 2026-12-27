@@ -42,6 +42,9 @@ INSIGHTS_ROUTES = [
     "/tracer/why/explanations/",
     "/tracer/why",
     "/tracer/why.json",
+    "/tracer/topics/overview/",
+    f"/simulate/v3/test-executions/{RUN}/insights/runs/",
+    f"/simulate/v3/test-executions/{RUN}/insights/runs/{RUN}/ask/",
 ]
 
 OTHER_ROUTES = [
@@ -49,6 +52,7 @@ OTHER_ROUTES = [
     "/tracer/insights-archive/",
     "/tracer/whyx/",
     "/tracer/project/",
+    f"/simulate/v3/test-executions/{RUN}/calls/",
 ]
 
 INSIGHTS_VIEW_MODULES = (
@@ -56,6 +60,8 @@ INSIGHTS_VIEW_MODULES = (
     "tracer.views.insights_evidence",
     "tracer.views.instant_eval",
     "tracer.views.instant_eval_scale",
+    "tracer.views.run_insights",
+    "tracer.views.topics",
     "tracer.views.why",
 )
 
@@ -170,6 +176,8 @@ def test_the_prefixes_cover_whole_namespaces():
         "/tracer/internal/insights/",
         "/tracer/instant-eval/",
         "/tracer/why/",
+        "/tracer/topics/",
+        "/simulate/v3/test-executions/*/insights/",
     )
 
 

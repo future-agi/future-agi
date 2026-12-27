@@ -656,7 +656,6 @@ START_OVER = {
     "steps_again": ["reading", "world", "scenarios", "validation", "checks"],
     "reason": "new_tool",
 }
-CHECKPOINT = "harness/checkpoints/old.tar.gz"
 
 
 def _made_default(auth_client, user, workspace, storage, key, **metadata):
@@ -769,20 +768,23 @@ class TestPlainRetryAfterMakeDefault:
             storage,
             "fb-plain-over",
             authoring_object_key="harness/authoring/old.tar.gz",
-            **{
-                BUILD_CHECKPOINT_KEY: {
-                    "object_key": CHECKPOINT,
-                    "resume_stage": "validation",
-                }
-            },
         )
+        checkpoint = (
+            f"harness-build-checkpoints/{environment.organization_id}"
+            f"/{environment.id}/old.tar.gz"
+        )
+        environment.payload["metadata"][BUILD_CHECKPOINT_KEY] = {
+            "object_key": checkpoint,
+            "resume_stage": "validation",
+        }
+        environment.save(update_fields=["payload"])
         stack, queued, _decided, _reading, removed = _retrying(return_value=START_OVER)
         with stack:
             _job, point = _retry(environment, user)
 
         assert queued.call_args.kwargs["start_over"] is True
         assert point == "start"
-        removed.assert_called_once_with(CHECKPOINT)
+        removed.assert_called_once_with(checkpoint)
         environment.refresh_from_db()
         metadata = environment.payload["metadata"]
         assert "authoring_object_key" not in metadata

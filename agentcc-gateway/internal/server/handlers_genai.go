@@ -350,6 +350,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
 	h.tellsFirstForm(ctx, rc)
+	h.noteOnlyProvider(ctx, rc, orgCfg, upstreamModel)
 
 	switch action {
 	case "generateContent":
@@ -657,10 +658,11 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	events := streaming.NewEventReader(flushes.Before(stream))
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
-	var sawTerminal bool
+	var began, sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
+			began = true
 			models.StreamStarted(ctx)
 		}
 		// The usage is counted before any read error: tokens a cut-off event
@@ -721,10 +723,16 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 		}
 		if readErr == io.EOF {
-			if !sawTerminal {
+			// A stream that closes in good order is complete, also without a finish
+			// reason, and as one JSON array in place of events. One that sent
+			// nothing is no answer.
+			if !began {
 				nativeReason = capbudget.NativeProviderDisconnected
 				fail(incompleteStreamError())
 				return
+			}
+			if !sawTerminal {
+				slog.Info("genai stream ended without a finish reason", "request_id", rc.RequestID, "provider", rc.Provider)
 			}
 			nativeReason = capbudget.NativeCompleted
 			finalize(false)

@@ -3459,12 +3459,12 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and (
-                auth_error is not None or is_provider_auth_error(e)
-            ):
+            # A 403, or a message that only looks like one, does not count: three
+            # of them would stop every run on a key that works for other models.
+            if key_entry is not None and auth_error is not None:
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
-                record_auth_failure(key_entry, (auth_error or e).__class__.__name__)
+                record_auth_failure(key_entry, auth_error.__class__.__name__)
                 raise ProviderKeyRejectedError(provider) from None
             raise Exception(concise_error) from auth_safe_cause(e)
 
@@ -3583,13 +3583,12 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and (
-                auth_error is not None or is_provider_auth_error(e)
-            ):
+            # As in _litellm_response_new: only a rejected key counts, not a 403.
+            if key_entry is not None and auth_error is not None:
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 await sync_to_async(record_auth_failure)(
-                    key_entry, (auth_error or e).__class__.__name__
+                    key_entry, auth_error.__class__.__name__
                 )
                 raise ProviderKeyRejectedError(provider) from None
             raise Exception(concise_error) from auth_safe_cause(e)

@@ -29,6 +29,10 @@ import {
   ALL_STATUSES,
   STATUS_OPTIONS,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "src/sections/simulate/environments/workspace/workspace.constants";
+import { useAuthContext } from "src/auth/hooks";
 
 import {
   type AgentDetailModel,
@@ -177,18 +181,24 @@ export default function AgentEpochsTab() {
       ? environments
       : [...environments, { id: envId, name: "Selected environment" }];
 
+  const { role } = useAuthContext() as { role?: string };
+  const { canRun } = useSimulationAccess();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotRun = Boolean(role) && !canRun;
   const newEpochButton = (
-    <Button
-      size="small"
-      variant="contained"
-      color="primary"
-      disabled={!presetAgent}
-      startIcon={<Iconify icon="solar:add-linear" width={14} />}
-      onClick={() => setCreating(true)}
-      data-testid="agent-epochs-new-button"
-    >
-      {COPY.newEpoch}
-    </Button>
+    <ViewerLock locked={cannotRun} title={WORKSPACE_COPY.viewer.run}>
+      <Button
+        size="small"
+        variant="contained"
+        color="primary"
+        disabled={!presetAgent || cannotRun}
+        startIcon={<Iconify icon="solar:add-linear" width={14} />}
+        onClick={() => setCreating(true)}
+        data-testid="agent-epochs-new-button"
+      >
+        {COPY.newEpoch}
+      </Button>
+    </ViewerLock>
   );
 
   const firstRunEmpty =

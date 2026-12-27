@@ -16,9 +16,11 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from model_hub.models.annotation_queues import QueueItem
+from model_hub.models.annotation_queues import (
+    QueueItem,
+    user_has_annotation_queue_admin_access,
+)
 from model_hub.models.choices import (
-    AnnotationQueueStatusChoices,
     AnnotationTypeChoices,
     AnnotatorRole,
     QueueItemStatus,
@@ -51,6 +53,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_organization_and_workspace,
     source_project,
+    source_read_project_ids,
     span_source_trace_id,
     tracer_project_id_for_source,
 )
@@ -98,37 +101,24 @@ class QueueItemAccessError(Exception):
 
 
 def _check_explicit_queue_item_access(queue_item, user) -> None:
-    """Enforce queue archive, status, role, and rework checks on explicit items."""
+    """Enforce queue role and rework checks on explicit items.
+
+    An item takes scores in every status of its queue, and also while the
+    queue is archived; the queue then keeps its status and stays archived.
+    """
     from model_hub.views.annotation_queues import (
         _has_queue_role,
         _targeted_rework_denies_user,
     )
 
     queue = queue_item.queue
-    if queue.deleted:
-        if queue.is_default:
-            raise DefaultQueueArchived()
-        raise QueueItemAccessError(status.HTTP_404_NOT_FOUND, "Queue not found.")
     if queue.is_default:
         return
 
-    is_completed_skipped_retry = (
-        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
-        and queue_item.status == QueueItemStatus.SKIPPED.value
-    )
-    is_completed_item_edit = (
-        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
-        and queue_item.status == QueueItemStatus.COMPLETED.value
-    )
-    if (
-        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
-        and not is_completed_skipped_retry
-        and not is_completed_item_edit
-    ):
-        raise QueueItemAccessError(
-            status.HTTP_400_BAD_REQUEST,
-            "Annotations can only be submitted when the queue is active.",
-        )
+    # Admins count as managers of the queue. Asked on the loaded row, because
+    # _has_queue_role knows them only while the queue is not archived.
+    if user_has_annotation_queue_admin_access(queue, user):
+        return
 
     if not _has_queue_role(
         queue.id,
@@ -152,12 +142,15 @@ def _check_explicit_queue_item_access(queue_item, user) -> None:
         )
 
 
-def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
+def _resolve_queue_item(
+    queue_item_id, source_type, source_obj, organization, user, *, request=None
+):
     """Return a ``QueueItem`` to attribute a score to.
 
     If the request includes ``queue_item_id``, validate and return it.
     Otherwise fall back to the source's default queue, creating both the
-    queue and the item if necessary.
+    queue and the item if necessary, or restoring an archived default queue
+    when *request* comes from a workspace writer.
     """
     if queue_item_id:
         try:
@@ -187,7 +180,7 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
         _check_explicit_queue_item_access(queue_item, user)
         return queue_item
     return resolve_default_queue_item_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, user, request=request
     )
 
 
@@ -269,11 +262,12 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
     if source_pk is None:
         return
 
-    # Find queue items pointing to this source that are not yet completed
+    # Find queue items pointing to this source that are not yet completed.
+    # Items of an archived queue count too, so they are up to date when the
+    # queue is restored.
     queue_items = QueueItem.objects.filter(
         **{f"{fk_field}_id": source_pk},
         deleted=False,
-        queue__deleted=False,
         status__in=[QueueItemStatus.PENDING.value, QueueItemStatus.IN_PROGRESS.value],
     ).select_related("queue")
 
@@ -321,7 +315,7 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
                     annotator,
                     AnnotatorRole.ANNOTATOR.value,
                     AnnotatorRole.MANAGER.value,
-                )
+                ) or user_has_annotation_queue_admin_access(qi.queue, annotator)
                 role_cache[qi.queue_id] = can_annotate
             if not can_annotate:
                 continue
@@ -594,7 +588,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     )
                 )
                 item = _resolve_queue_item(
-                    None, source_type, source, organization, request.user
+                    None,
+                    source_type,
+                    source,
+                    organization,
+                    request.user,
+                    request=request,
                 )
                 if item is None or str(item.project_id) != str(project.pk):
                     raise ValidationError("No feedback queue for this project.")
@@ -825,6 +824,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 source_obj,
                 request.organization,
                 request.user,
+                request=request,
             )
         except DefaultQueueArchived:
             return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
@@ -1012,6 +1012,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     source_obj,
                     request.organization,
                     request.user,
+                    request=request,
                 )
             except DefaultQueueArchived:
                 return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
@@ -1317,9 +1318,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # FK that's still in PG). Read the lean ``scope_by_ids`` projection
             # (project_id + trace_id only): pulling the full span row here blows
             # the shared ClickHouse memory limit (code 241) on fat voice spans.
+            read_project_ids = source_read_project_ids(
+                pinned_project_ids,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+            )
             with get_reader() as reader:
                 span_scope = reader.scope_by_ids(
-                    [str(source_id)], project_ids=pinned_project_ids
+                    [str(source_id)], project_ids=read_project_ids
                 ).get(str(source_id))
             span_belongs_to_org = False
             trace_id = None

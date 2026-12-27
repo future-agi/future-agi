@@ -1432,23 +1432,6 @@ _ATTRIBUTE_KEYS = tuple(
         )
     )
 )
-# Trajectory READY-mode surface contract: simulation_recordings SQL reads only
-# these non-content metadata/link keys from ``attributes_extra``, never the
-# promoted LLM input/output payload keys compacted into ``trajectory_items``.
-TRAJECTORY_ATTRIBUTES_EXTRA_KEYS: tuple[str, ...] = _ATTRIBUTE_KEYS
-
-
-def assert_recording_attributes_not_promoted(promoted_keys: Iterable[str]) -> None:
-    """Verify none of the ``attributes_extra`` keys read by recording SQL are
-    compacted by trajectory promotion; fail closed with a non-retryable
-    ``TrajectoryHydrationUnavailable`` if any key ever overlaps."""
-    overlap = set(TRAJECTORY_ATTRIBUTES_EXTRA_KEYS).intersection(promoted_keys)
-    if overlap:
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        raise TrajectoryHydrationUnavailable("logical_recording_attributes_unsupported")
 
 
 # The containers decoded, by the alias suffix of their columns.
@@ -3169,12 +3152,18 @@ def withhold_trace_headers(
     evidence: TraceEvidence | None = None
     # A trace marked only in the resource attributes of its spans names
     # nothing in its row: one bounded probe of the page's traces finds it, and
-    # is asked only where nothing else starts the read.
+    # is asked only where nothing else starts the read. A trace that needs no
+    # verdict is left out of it: here the organization has no call that a mark
+    # on it could withhold from another row.
     if trace_keys and (
         spans_may_link_a_call(
             organization, list(zip(attributes, metadata, strict=True)), memo
         )
-        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
+        or read_resource_marked_traces(
+            [key for key in trace_keys if key not in verdict_free],
+            execute=execute,
+            deadline=deadline,
+        )
     ):
         evidence = read_page_trace_evidence(
             list(zip(attributes, metadata, strict=True)),
@@ -3194,6 +3183,60 @@ def withhold_trace_headers(
     )
     for row, row_attributes, key in zip(rows, attributes, keys, strict=True):
         gate.payload(row, row_attributes, key)
+
+
+def trace_header_is_withheld(
+    organization,
+    header: Mapping[str, Any],
+    execute: EvidenceExecute,
+    memo: dict | None = None,
+    *,
+    deadline: ReadDeadline,
+) -> bool:
+    """Return True when a single trace row ``header`` is known to be withheld
+    under the same evidence and metadata rules as ``withhold_trace_headers``.
+
+    A write uses this to leave URLs out of the stored row, which cannot be
+    undone, so a trace the read set aside with no verdict (``strict``) is
+    decided by the row's own metadata alone. Every read still serves such a
+    trace in strict mode.
+    """
+    row = dict(header)
+    key = (
+        (_key_text(row["project"]), _key_text(row["id"]))
+        if row.get("project") and row.get("id")
+        else None
+    )
+    metadata = [row.get("metadata")]
+    attributes: list[dict] = [{}]
+    trace_keys = [key] if key is not None else []
+    evidence: TraceEvidence | None = None
+    if trace_keys and (
+        spans_may_link_a_call(
+            organization, list(zip(attributes, metadata, strict=True)), memo
+        )
+        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
+    ):
+        evidence = read_page_trace_evidence(
+            list(zip(attributes, metadata, strict=True)),
+            trace_keys,
+            verdict_free,
+            execute=execute,
+            deadline=deadline,
+            missing="strict",
+        )
+    gate = TracePageRecordingGate(
+        organization,
+        attributes,
+        [key],
+        span_metadata=metadata,
+        evidence=evidence,
+        memo=memo,
+    )
+    no_verdict = evidence is not None and key in evidence.strict
+    if gate.withholds_trace(key) and not no_verdict:
+        return True
+    return gate._gate.withholds(attributes[0], metadata=metadata[0])
 
 
 def trace_header_is_withheld(

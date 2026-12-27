@@ -146,9 +146,18 @@ def is_account_signin_blocked(email: str) -> bool:
         return False
 
 
+def is_signin_unlock_email_enabled() -> bool:
+    """Return True only when sign-in unlock link emails are explicitly enabled."""
+    return bool(getattr(settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", False))
+
+
 def build_signin_unlock_url(raw_token: str) -> str:
     """Build the frontend sign-in unlock URL for a one-time unlock token."""
-    base_url = str(getattr(settings, "FRONTEND_URL", "") or "").rstrip("/")
+    base_url = str(
+        getattr(settings, "FRONTEND_BASE_URL", "")
+        or getattr(settings, "FRONTEND_URL", "")
+        or ""
+    ).rstrip("/")
     query = urlencode({"token": raw_token})
     return f"{base_url}/auth/jwt/unlock-account?{query}"
 
@@ -202,9 +211,13 @@ def request_signin_unlock(email: str) -> bool:
     """Send a one-time unlock email if ``email`` belongs to an active account
     that is currently blocked by the account-wide sign-in failure limit.
 
-    Callers should return a uniform response regardless of the boolean result
-    so unknown, inactive, or unblocked accounts are not distinguishable.
+    Disabled by default (``SIGNIN_UNLOCK_EMAIL_ENABLED=False``) until the
+    unlock endpoint and frontend page are available. Callers should return a
+    uniform response regardless of the boolean result so unknown, inactive, or
+    unblocked accounts are not distinguishable.
     """
+    if not is_signin_unlock_email_enabled():
+        return False
     if not isinstance(email, str) or not email.strip():
         return False
     normalized = _normalize_email(email)

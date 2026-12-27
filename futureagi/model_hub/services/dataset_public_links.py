@@ -492,25 +492,35 @@ def listing(request):
 @sharing.respond_to_refusal
 def reissue(request, link):
     """Replace a public dataset link made before versioning with a current one."""
+    from model_hub.services import dataset_public_link
+    from tracer.models.shared_link import AccessType, ResourceType
+    from tracer.serializers.shared_link import SharedLinkDetailSerializer
+
     dataset, workspace = _scope(request, link.resource_id)
-    if not sharing.admin(request, workspace):
+    if not sharing.admin(request, workspace) or not request.user.can_write_to_workspace(
+        workspace
+    ):
         sharing.fail(403, "Only workspace admins can create public links.")
     if link.workspace_id != workspace.pk:
         sharing.fail(404, "Dataset link not found")
-    if link.access_type != "public":
+    if link.access_type != AccessType.PUBLIC:
         sharing.fail(400, "Only public links made before versioning can be reissued.")
     if DatasetPublicLink.objects.filter(link_id=link.pk).exists():
         sharing.fail(400, "Only links made before versioning can be reissued.")
-    if not link.is_active:
+    if link.deleted or not link.is_active or link.revoked_at is not None:
         sharing.fail(409, "This link was already turned off or reissued.")
     policy = sharing.policy_view(request, workspace)
     if not policy["public_links"]:
         sharing.fail(403, f"Public links are off for {workspace.name}.")
-    data = {
-        "version": "frozen",
-        "include": {"rows": True, "experiments": False, "feedback": False},
-        "expires_in_days": policy["default_expiry_days"],
-    }
+    chosen = [str(column.pk) for column in dataset_public_link._visible_columns(dataset)]
+    if len(chosen) > dataset_public_link.MAX_COLUMNS:
+        sharing.fail(
+            400,
+            f"A public link shows at most {dataset_public_link.MAX_COLUMNS} columns. "
+            "Choose fewer.",
+        )
+    days = policy["default_expiry_days"]
+    now = timezone.now()
     with transaction.atomic():
         # Re-check under a row lock so two concurrent reissues of the same
         # legacy link cannot both create a replacement.
@@ -523,18 +533,50 @@ def reissue(request, link):
             sharing.fail(404, "Dataset link not found")
         if DatasetPublicLink.objects.filter(link_id=link.pk).exists():
             sharing.fail(400, "Only links made before versioning can be reissued.")
-        if not link.is_active:
+        if link.deleted or not link.is_active or link.revoked_at is not None:
             sharing.fail(409, "This link was already turned off or reissued.")
-        result = _issue(request, dataset, workspace, policy, data)
+        new_link = SharedLink.no_workspace_objects.create(
+            resource_type=ResourceType.DATASET.value,
+            resource_id=str(dataset.pk),
+            access_type=AccessType.PUBLIC,
+            expires_at=now + timedelta(days=days),
+            created_by=request.user,
+            organization=workspace.organization,
+            workspace=workspace,
+        )
+        DatasetPublicLink.objects.create(
+            link_id=new_link.pk,
+            dataset=dataset,
+            payload={
+                "expires_in_days": days,
+                "column_ids": chosen,
+                "views": 0,
+                "last_opened_at": None,
+            },
+        )
         link.is_active = False
-        link.save(update_fields=["is_active"])
+        link.revoked_at = now
+        link.save(update_fields=["is_active", "revoked_at"])
         sharing.audit(
             request,
             workspace,
-            AuditAction.DATASET_SHARE_LINK_REVOKED,
+            AuditAction.DATASET_PUBLIC_LINK_CREATED,
             dataset.pk,
-            {"link_id": str(link.pk), "reissued_as": result["id"]},
+            {
+                "link_id": str(new_link.pk),
+                "expires_at": new_link.expires_at.isoformat(),  # type: ignore[union-attr]
+                "column_ids": chosen,
+            },
         )
+        sharing.audit(
+            request,
+            workspace,
+            AuditAction.DATASET_PUBLIC_LINK_REVOKED,
+            dataset.pk,
+            {"link_id": str(link.pk), "reissued_as": str(new_link.pk)},
+        )
+    data = SharedLinkDetailSerializer(new_link, context={"request": request}).data
+    result = {**data, **dataset_public_link.describe([new_link]).get(str(new_link.pk), {})}
     return Response({"status": True, "result": result}, status=201)
 
 

@@ -12,9 +12,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework.test import APIRequestFactory
 
-from simulate.utils.csv_export import escape_csv_cell, prepare_csv_cell
-from simulate.views import run_results_v3, run_test
-from simulate.views.run_test import CSVExportView, _escape_csv_cell
+from simulate.utils.csv_export import (
+    escape_csv_cell,
+    escape_csv_cell_unless_plain,
+    prepare_csv_cell,
+)
+from simulate.views import run_results_v3
+from simulate.views.run_test import CSVExportView
 
 
 def _run_csv_export(
@@ -22,6 +26,7 @@ def _run_csv_export(
     eval_cfg_ids: list[str],
     *,
     keeps_recordings: bool = True,
+    api_key: object | None = None,
 ) -> list[list[str]]:
     qs = MagicMock()
     qs.select_related.return_value = qs
@@ -38,6 +43,7 @@ def _run_csv_export(
         is_authenticated=True,
         organization=request.organization,
     )
+    request.org_api_key = api_key
 
     view = CSVExportView()
     with (
@@ -67,7 +73,6 @@ def _run_csv_export(
 
 
 def test_shared_escape_csv_cell_helper():
-    assert run_test._escape_csv_cell is escape_csv_cell
     assert run_results_v3._escape_csv_cell is escape_csv_cell
 
 
@@ -88,7 +93,27 @@ def test_shared_escape_csv_cell_helper():
     ],
 )
 def test_escape_csv_cell(raw, expected):
-    assert _escape_csv_cell(raw) == expected
+    assert escape_csv_cell(raw) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("-5", "-5"),
+        ("+14155550100", "+14155550100"),
+        ("@cf/meta/llama-3.1-8b", "@cf/meta/llama-3.1-8b"),
+        ("- too long", "- too long"),
+        ("=SUM(A1:A2)", "'=SUM(A1:A2)"),
+        ("-2+3", "'-2+3"),
+        ("- x|' /C calc'!A0", "'- x|' /C calc'!A0"),
+        ("\tformula", "'\tformula"),
+        ("normal text", "normal text"),
+        (-0.5, -0.5),
+        (None, ""),
+    ],
+)
+def test_escape_csv_cell_unless_plain(raw, expected):
+    assert escape_csv_cell_unless_plain(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -128,7 +153,7 @@ def test_csv_export_view_escapes_formula_headers_and_cells():
         eval_outputs={
             "cfg-1": {
                 "name": "=EvalHeader",
-                "output": "@eval_value",
+                "output": "@SUM(1)",
                 "reason": "-bad reason",
             }
         },
@@ -152,11 +177,20 @@ def test_csv_export_view_escapes_formula_headers_and_cells():
 
     row_by_col = dict(zip(header, data_row, strict=True))
     assert row_by_col["Scenario"] == '\'=HYPERLINK("https://example.com")'
-    assert row_by_col["Provider call ID"] == "'+1234567890"
-    assert row_by_col["'=EvalHeader"] == "'@eval_value"
+    # A phone number is no formula.
+    assert row_by_col["Provider call ID"] == "+1234567890"
+    assert row_by_col["'=EvalHeader"] == "'@SUM(1)"
     assert row_by_col["'=EvalHeader_reason"] == "'-bad reason"
     assert row_by_col["'+ToolHeader"] == "'\ttool_value"
     assert row_by_col["'+ToolHeader_reason"] == "'\rtool_reason"
+
+    # A program with an API key reads the values themselves.
+    header, data_row = _run_csv_export([call_exec], ["cfg-1"], api_key=object())
+    row_by_col = dict(zip(header, data_row, strict=True))
+    assert row_by_col["Scenario"] == '=HYPERLINK("https://example.com")'
+    assert row_by_col["=EvalHeader"] == "@SUM(1)"
+    assert row_by_col["=EvalHeader_reason"] == "-bad reason"
+    assert row_by_col["+ToolHeader"] == "\ttool_value"
 
 
 def test_csv_export_view_preserves_negative_numeric_eval_and_tool_values():
@@ -201,7 +235,7 @@ def test_csv_export_view_preserves_negative_numeric_eval_and_tool_values():
     assert row_by_col["NumericEval_reason"] == "-1"
     assert row_by_col["NumericTool"] == "-10"
     assert row_by_col["NumericTool_reason"] == "-0.25"
-    assert row_by_col["StringEval"] == "'-0.5"
+    assert row_by_col["StringEval"] == "-0.5"
     assert row_by_col["StringEval_reason"] == "'-text reason"
 
 

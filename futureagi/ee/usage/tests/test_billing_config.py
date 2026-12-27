@@ -302,13 +302,15 @@ class TestEntitlementsSection:
 
     def test_free_allowances(self):
         # Pricing V2 (ee billing.yaml): Free (Developer) has 1 GB of storage
-        # and no AI credits or gateway requests; usage beyond that is paid
-        # from the wallet. Pay-as-you-go keeps the earlier allowances.
+        # and no AI credits; usage beyond that is paid from the wallet. Gateway
+        # requests are included, so they have no monthly cap: the gateway reads
+        # 0 as "refuse every request". Pay-as-you-go keeps the earlier
+        # allowances.
         raw = load_raw_yaml()
         ent = raw["entitlements"]
         assert ent["free_storage_gb"]["free"] == 1
         assert ent["free_ai_credits"]["free"] == 0
-        assert ent["free_gateway_requests"]["free"] == 0
+        assert ent["free_gateway_requests"]["free"] == -1
         assert ent["free_storage_gb"]["payg"] == 50
         assert ent["free_ai_credits"]["payg"] == 2000
         assert ent["free_gateway_requests"]["payg"] == 100000

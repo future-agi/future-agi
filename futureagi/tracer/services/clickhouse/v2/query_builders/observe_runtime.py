@@ -14,6 +14,9 @@ from tracer.services.clickhouse.runtime_cohorts import (
     latency_cohort_token,
     resolve_cohort,
 )
+from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+    trace_id_filter,
+)
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
@@ -41,7 +44,11 @@ class RuntimeLatencyQueryBuilderV2(TraceListQueryBuilderV2):
         including roots outside the load window. Return the exact count even
         beyond the last numbered page. Only page-sized tuples leave ClickHouse.
         """
-        token = latency_cohort_token(sort_params, self.filters)
+        # The list's own Bookmarked scope comes on top of the link's two filters.
+        bookmarked = [item for item in self.filters if trace_id_filter(item)]
+        token = latency_cohort_token(
+            sort_params, [item for item in self.filters if not trace_id_filter(item)]
+        )
         if (
             not token
             or not self.project_id
@@ -60,6 +67,11 @@ class RuntimeLatencyQueryBuilderV2(TraceListQueryBuilderV2):
             )
         except ValueError as exc:
             raise UnsupportedFilterShapeError(str(exc)) from exc
+        for item in bookmarked:
+            config = item["filter_config"]
+            chosen = set(config["filter_value"])
+            wanted = config["filter_op"] == "in"
+            ids = tuple(i for i in ids if (i in chosen) is wanted)
         if (
             len(ids) > MAX_COHORT_TRACES
             or any(not isinstance(i, str) or not i for i in ids)

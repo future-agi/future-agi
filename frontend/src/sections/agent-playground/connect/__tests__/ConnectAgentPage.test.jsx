@@ -69,6 +69,11 @@ vi.mock("src/pages/dashboard/harness/sourceUpload", async (importOriginal) => ({
 
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
 
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCapabilities: () => ({ data: { voice_provider_import_enabled: true } }),
+}));
+
 vi.mock("../useConnectPreflight", () => ({
   default: () => ({
     ready: true,

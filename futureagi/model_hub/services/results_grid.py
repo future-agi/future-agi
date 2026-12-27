@@ -1,10 +1,12 @@
 """Grid and full-row projections, with explicit missing evidence and bounds."""
 
+import json
+from collections import Counter
 from math import fsum, isfinite, ldexp, sqrt
+from typing import Any
 
 from rest_framework.renderers import JSONRenderer
 
-from model_hub.services.experiment_run_read import _bounded
 from model_hub.services.results_catalog import (
     ResultsReadError,
     metric_definitions,
@@ -12,17 +14,21 @@ from model_hub.services.results_catalog import (
     project_run,
 )
 from model_hub.services.results_group_values import group_values, metadata_summary
+from model_hub.services.results_ops import _tokens
 from model_hub.services.results_root_causes import (
     PASS_FAIL_OUTPUTS,
     pinned_pass_rule,
     pinned_score_passes,
 )
 from model_hub.services.row_failures import coded_message
+from model_hub.services.trial_reducers import reducer_key
 from tracer.utils.trace_ids import stored_trace_id
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # A grid cell's stored failure reason; keeps a large failed run under the bound.
 MAX_CELL_EXPLANATION = 2000
+# The part of a long output a grid cell carries; the full row has all of it.
+MAX_CELL_OUTPUT_BYTES = 4096
 # The largest n "at least n of the row's tries passing" is served for.
 AT_LEAST_MAX = 100
 # A try that ran and failed to give an answer: it errored, or its
@@ -58,6 +64,13 @@ def assessed_scores(refs, bindings):
             "evaluator_version_id": str(version),
             "explanation": ref.get("explanation"),
         }
+        # The picked labels (picked_labels) and the evaluator's own trace, only
+        # for a score that recorded them.
+        display, trace_id = ref.get("display"), ref.get("trace_id")
+        if status == "assessed" and isinstance(display, str) and display.strip():
+            result[key]["display"] = display
+        if isinstance(trace_id, str) and trace_id.strip():
+            result[key]["eval_trace_id"] = stored_trace_id(trace_id)
     for key, pin in bindings.items():
         result.setdefault(
             key,
@@ -85,6 +98,7 @@ def trial_record(item, number, run, bindings):
             "wall_ms": None,
             "cost": None,
             "latency_ms": None,
+            "tokens": None,
             "trace_id": None,
             "result_id": None,
             "carried": False,
@@ -106,6 +120,8 @@ def trial_record(item, number, run, bindings):
             key: {**score, "value": None, "passed": None, "status": "not_assessed"}
             for key, score in scores.items()
         }
+        for score in scores.values():
+            score.pop("display", None)
     return {
         "trial_number": number,
         "status": status,
@@ -116,6 +132,7 @@ def trial_record(item, number, run, bindings):
         "wall_ms": item.latency_ms,
         "cost": item.cost,
         "latency_ms": item.latency_ms,
+        "tokens": _tokens(item.token_usage),
         # Runs record OpenTelemetry's 32 hex digits; trace views use the
         # span store's dashed form of the same id.
         "trace_id": stored_trace_id(item.trace_id),
@@ -205,6 +222,38 @@ def first_failure_message(evidence):
     return None
 
 
+def failed_scores(evidence):
+    """What a run that answered is missing, as progress keys: how many scores
+    its evaluators failed to give, and the usage refusal that is the reason
+    most often (None for any other: a stored text may be raw, and only the
+    cell's own read shows it). Empty for a run that is missing none."""
+    from tfc.utils.error_codes import get_error_message
+
+    refusals = {
+        get_error_message("RATE_LIMIT_REACHED"),
+        get_error_message("INSUFFICIENT_CREDITS"),
+    }
+    reasons = [
+        ref.get("explanation")
+        for item in evidence.values()
+        if item.status == "completed"
+        and item.error is None
+        and isinstance(item.score_refs, list)
+        for ref in item.score_refs
+        if isinstance(ref, dict) and ref.get("status") == "error"
+    ]
+    if not reasons:
+        return {}
+    told = Counter(
+        r.strip() for r in reasons if isinstance(r, str) and r.strip() in refusals
+    )
+    common = told.most_common(1)
+    return {
+        "scores_failed": len(reasons),
+        "scores_failed_reason": common[0][0] if common else None,
+    }
+
+
 def result_cell(trials):
     states = {t["status"] for t in trials}
     state = next(
@@ -236,6 +285,10 @@ def result_cell(trials):
         }
         # Preserve each try's verdict; the numeric mean is not a verdict.
         scores[key]["trials"] = [t["scores"].get(key, {}).get("passed") for t in trials]
+        # The picked labels name the cell only when every scored try picked them.
+        labels = {score.get("display") for score in known}
+        if len(labels) == 1 and None not in labels:
+            scores[key]["display"] = labels.pop()
         # A cell no try scored carries its first failed try's
         # stored reason, as stored (bounded here; the full row keeps it whole).
         stored = next(
@@ -278,6 +331,11 @@ def result_cell(trials):
         "cost_usd": cost,
         "cost": cost,
         "latency_ms": mean([t["wall_ms"] for t in trials]),
+        "tokens": (
+            sum(t["tokens"] for t in trials)
+            if trials and all(t.get("tokens") is not None for t in trials)
+            else None
+        ),
         "carried": any(t["carried"] for t in trials),
     }
 
@@ -422,8 +480,9 @@ def native_example_view(selection):
 def build_rows(selection):
     rows = []
     view = native_example_view(selection) if selection.runs else None
-    for position, example in enumerate(selection.examples):
+    for index, example in enumerate(selection.examples):
         eid = str(example.example_id)
+        position = selection.row_places.get(eid, index)
         results = {}
         for run in selection.runs:
             rid = str(run.id)
@@ -527,6 +586,7 @@ def progress_by_run(runs, *, items=None):
             "recorded_unit": "trials",
             # Lifted to the run's own first_error by project_run.
             "first_error": first_failure_message(evidence),
+            **failed_scores(evidence),
         }
         result[rid] = progress
         try:
@@ -673,6 +733,8 @@ def per_try_aggregates(rows, run_id, key, binding, k):
     mode        the most common verdict of the row's scored tries (1 pass,
                 0 fail; a tie is a fail)
     max         the best assessed value of the row's tries
+    median      the middle of the row's assessed values, an errored try as 0
+                (the page's Median is the middle of the rows' values instead)
     pass_at_k   1 when at least one of the row's tries passed
     pass_hat_k  1 when every one of the row's tries passed; each row is read
                 against its own planned tries, so a row with a try that did
@@ -681,7 +743,7 @@ def per_try_aggregates(rows, run_id, key, binding, k):
     Errored and infrastructure-failed tries count as failed tries for
     pass_at_k, pass_hat_k and at_least (row_tries). A row none of whose tries
     counts is left out. An evaluation with no pass/fail rule has no verdicts:
-    only max has a value. On a pass/fail evaluation an assessed value other
+    only max and median have a value. On a pass/fail evaluation an assessed value other
     than 0 or 1 is unknown for every one of them. `k` is the most tries a
     row of the run holds.
     Each entry is {value, n (rows counted), ci95}: a share carries its
@@ -695,7 +757,7 @@ def per_try_aggregates(rows, run_id, key, binding, k):
         metric_shape(binding)["output_type"] == "pass_fail"
         or binding.get("output_type_normalized") in PASS_FAIL_OUTPUTS
     )
-    best, mode, at_k, hat_k = [], [], [], []
+    best, middle, mode, at_k, hat_k = [], [], [], [], []
     at_least = {n: [] for n in range(1, min(max(k, 1), AT_LEAST_MAX) + 1)}
     for row in rows:
         cell = row["results"].get(run_id)
@@ -706,6 +768,9 @@ def per_try_aggregates(rows, run_id, key, binding, k):
         values, judged, tried = row_tries(trials, key, binary=pass_fail)
         if values:
             best.append(max(values))
+        errored = sum(trial.get("status") == "error" for trial in trials)
+        if values or errored:
+            middle.append(median([*values, *[0.0] * errored]))
         if not has_rule:
             continue
         if judged:
@@ -718,18 +783,18 @@ def per_try_aggregates(rows, run_id, key, binding, k):
                 hat_k.append(1 if passes == len(tried) else 0)
             for n, shares in at_least.items():
                 shares.append(1 if passes >= n else 0)
-    best_value = mean(best)
+
+    def of_values(rows):
+        value = mean(rows)
+        interval = (
+            wilson_interval(value, len(rows)) if pass_fail else mean_interval(rows)
+        )
+        return {"value": value, "n": len(rows), "ci95": interval}
+
     return {
         "mode": _share_of(mode),
-        "max": {
-            "value": best_value,
-            "n": len(best),
-            "ci95": (
-                wilson_interval(best_value, len(best))
-                if pass_fail
-                else mean_interval(best)
-            ),
-        },
+        "max": of_values(best),
+        "median": of_values(middle),
         "pass_at_k": _share_of(at_k),
         "pass_hat_k": _share_of(hat_k),
         **{f"at_least:{n}": _share_of(shares) for n, shares in at_least.items()},
@@ -755,9 +820,34 @@ def summary(selection):
         for run in selection.runs
     }
     bindings = getattr(selection, "bindings", None) or {}
+    runs = []
+    progress = progress_by_run(selection.runs, items=selection.items.values())
+    for run in selection.runs:
+        counts = {}
+        for (rid, _, _), item in selection.items.items():
+            if rid == str(run.id):
+                counts[item.status] = counts.get(item.status, 0) + 1
+        runs.append(
+            project_run(
+                run,
+                include=("target",),
+                counts=counts,
+                progress=progress[str(run.id)],
+            )
+        )
+    # How each run reads a row's tries, when it set anything but their mean.
+    own = {
+        run["run_id"]: run["trial_reducer"]
+        for run in runs
+        if reducer_key(run["trial_reducer"])
+    }
     aggregates = {}
     for definition in defs:
         key = definition["key"]
+        # The page's default reading of this column: each run by its own rule.
+        definition["run_reducers"] = {
+            rid: own[rid] for rid in definition["runs"] if rid in own
+        }
         # The page offers the per-try aggregates when a run in view plays
         # more than one try per row.
         definition["trials_k"] = max(
@@ -797,15 +887,9 @@ def summary(selection):
                 "reducers": per_try_aggregates(
                     selection.rows, rid, key, bindings.get(rid, {}).get(key), tries[rid]
                 ),
+                # The entry of `reducers` the run itself is read by; None: `value`.
+                "run_reducer": reducer_key(own.get(rid)),
             }
-    runs = []
-    progress = progress_by_run(selection.runs, items=selection.items.values())
-    for run in selection.runs:
-        counts = {}
-        for (rid, _, _), item in selection.items.items():
-            if rid == str(run.id):
-                counts[item.status] = counts.get(item.status, 0) + 1
-        runs.append(project_run(run, counts=counts, progress=progress[str(run.id)]))
     return {
         "runs": runs,
         "metrics": defs,
@@ -945,6 +1029,146 @@ def bound_response(payload):
     return payload
 
 
+def attach_reasons(selection, rows):
+    """Add the evaluators' texts to the tries of these rows.
+
+    A large selection is read without them (results_catalog.bounded_list);
+    here only the rows on show are read again.
+    """
+    from model_hub.models.experiments import ExperimentRunItem
+    from model_hub.services.evaluator_comparison_identity import comparison_keys
+
+    tries = {
+        trial["result_id"]: trial
+        for row in rows
+        for cell in row["results"].values()
+        for trial in cell["trials_detail"]
+        if trial["result_id"]
+    }
+    keys = {str(run.id): comparison_keys(run) for run in selection.runs}
+    stored = ExperimentRunItem.no_workspace_objects.filter(
+        id__in=list(tries), deleted=False
+    ).values_list("id", "run_id", "score_refs")
+    for item_id, run_id, refs in stored:
+        shown = keys.get(str(run_id), {})
+        for ref in refs if isinstance(refs, list) else []:
+            score = tries[str(item_id)]["scores"].get(
+                shown.get(str(ref.get("metric_id")))
+            )
+            if score is not None:
+                # A failed evaluation's text is raw: it only goes out under that
+                # status, by which the page knows to word it itself.
+                raw = ref.get("status") == "error" and score["status"] != "error"
+                score["explanation"] = None if raw else ref.get("explanation")
+
+
+def attach_cell_reasons(selection, row):
+    """The open row's reasons of a run recorded before its scores kept them.
+
+    The experiment's own "-reason" cell holds the text of the last try that
+    wrote it, so it is read only for the try it was written in: between that
+    try's claim and its seal. A text of any other time says nothing about this
+    score and is left out.
+    """
+    from model_hub.models.choices import CellStatus, SourceChoices
+    from model_hub.models.develop_dataset import Cell
+    from model_hub.services.evaluator_comparison_identity import comparison_keys
+    from model_hub.services.results_feedback import feedback_targets
+
+    def missing(trial, key):
+        score = trial["scores"].get(key) or {}
+        return score.get("status") == "assessed" and not score.get("explanation")
+
+    keys = {str(run.id): comparison_keys(run) for run in selection.runs}
+    if not any(
+        missing(trial, key)
+        for cell in row["results"].values()
+        for trial in cell["trials_detail"]
+        for key in trial["scores"]
+    ):
+        return
+    wanted: dict[Any, Any] = {}
+    for rid, target in feedback_targets(selection.runs).items():
+        cell = row["results"].get(rid) or {}
+        if not cell.get("feedback_row_id"):
+            continue
+        for metric_id, column_id in target["metrics"].items():
+            if column_id:
+                source = f"{column_id}-sourceid-{metric_id}"
+                wanted.setdefault((source, str(cell["feedback_row_id"])), []).append(
+                    (rid, keys[rid].get(metric_id))
+                )
+    if not wanted:
+        return
+    cells = Cell.no_workspace_objects.filter(
+        column__source=SourceChoices.EVALUATION_REASON.value,
+        column__source_id__in={source for source, _ in wanted},
+        column__deleted=False,
+        row_id__in={row_id for _, row_id in wanted},
+        status=CellStatus.PASS.value,
+        deleted=False,
+    ).values_list("column__source_id", "row_id", "value", "updated_at")
+    for source_id, row_id, reason, written in cells:
+        if not isinstance(reason, str) or not reason.strip():
+            continue
+        for rid, key in wanted.get((source_id, str(row_id)), []):
+            for trial in row["results"][rid]["trials_detail"]:
+                item = selection.items.get(
+                    (rid, row["example_id"], trial["trial_number"])
+                )
+                if (
+                    item is not None
+                    and missing(trial, key)
+                    and item.created_at <= written <= item.updated_at
+                ):
+                    trial["scores"][key]["explanation"] = reason
+
+
+def scores_with_reasons(cell, limit=None):
+    """A cell's scores with the text of one try each: a failing try's first.
+
+    Only a try that did not error: a cell no try scored keeps the text of its
+    failure, which result_cell already gave it.
+    """
+    result = {}
+    for key, score in cell["scores"].items():
+        tries = [trial["scores"].get(key) or {} for trial in cell["trials_detail"]]
+        texts = [
+            (t.get("passed") is not False, t["explanation"])
+            for t in tries
+            if t.get("status") != "error"
+            and isinstance(t.get("explanation"), str)
+            and t["explanation"].strip()
+        ]
+        if texts and "explanation" not in score:
+            text = min(texts, key=lambda entry: entry[0])[1]
+            score = {**score, "explanation": text[:limit]}
+        result[key] = score
+    return result
+
+
+def grid_output(value):
+    """A grid cell's copy of an output: (value, whether it is cut, its bytes).
+
+    A long text stays text: it is cut between two characters and ends with the
+    page's cut mark. An agent's one answer ({port: text}) keeps its shape; any
+    other long value is cut as its JSON.
+    """
+    if value is None:
+        return None, False, 0
+    port, text = None, value
+    if isinstance(value, dict) and len(value) == 1:
+        port, text = next(iter(value.items()))
+    if not isinstance(text, str):
+        port = None
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+    raw = text.encode("utf-8", "replace")
+    if len(raw) <= MAX_CELL_OUTPUT_BYTES:
+        return value, False, len(raw)
+    cut = raw[:MAX_CELL_OUTPUT_BYTES].decode("utf-8", "ignore") + "…"
+    return (cut if port is None else {port: cut}), True, len(raw)
+
+
 def grid_results(selection, query):
     from model_hub.services.result_columns import attach_columns
 
@@ -969,6 +1193,12 @@ def grid_results(selection, query):
             },
         }
         attach_columns(selection, [row])
+        attach_reasons(selection, [row])
+        attach_cell_reasons(selection, row)
+        row["results"] = {
+            rid: {**cell, "scores": scores_with_reasons(cell)}
+            for rid, cell in row["results"].items()
+        }
         payload["rows"] = [row]
         payload["pagination"].update(page=0, page_size=1, has_more=False, next=None)
     else:
@@ -978,11 +1208,17 @@ def grid_results(selection, query):
             payload["example_ids"] = [r["example_id"] for r in page_rows]
         else:
             attach_columns(selection, page_rows)
+            if query.get("reasons"):
+                attach_reasons(selection, page_rows)
             output_rows = []
             for row in page_rows:
                 cells = {}
                 for rid, original in row["results"].items():
                     cell = {k: v for k, v in original.items() if k != "trials_detail"}
+                    if query.get("reasons"):
+                        cell["scores"] = scores_with_reasons(
+                            original, MAX_CELL_EXPLANATION
+                        )
                     # Match the row Runs trace contract without repeating large
                     # outputs or evaluator explanations in a paginated grid.
                     cell["trials_detail"] = [
@@ -993,7 +1229,7 @@ def grid_results(selection, query):
                         for trial in original.get("trials_detail", [])
                     ]
                     cell["output"], cell["output_truncated"], cell["output_bytes"] = (
-                        _bounded(cell["output"], 4096)
+                        grid_output(cell["output"])
                     )
                     cells[rid] = cell
                 output_rows.append({**row, "results": cells})

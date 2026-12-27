@@ -279,6 +279,12 @@ describe("an alert already on the topic", () => {
     expect(step("Watch after release")).toHaveAttribute("data-done", "false");
     expect(within(card()).getByText("0/2 saved")).toBeVisible();
     const dialog = await openWatch();
+    // Edit Rule in Observe opens this dialog directly, so it says it itself.
+    expect(
+      within(dialog).getByText(
+        "This topic’s alert is off. Saving changes it and turns it back on.",
+      ),
+    ).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(
         within(dialog).getByRole("button", { name: "Save alert" }),
@@ -294,10 +300,24 @@ describe("an alert already on the topic", () => {
     );
   });
 
-  it("does not count an alert that is off with its hidden topic as done", () => {
-    mount({ alert: { ...existing, status: "disabled" } });
+  it("does not count an alert that is off with its hidden topic as done", async () => {
+    mount({
+      topic: { ...topic, hidden: true },
+      alert: { ...existing, status: "disabled" },
+    });
     expect(step("Watch after release")).toHaveAttribute("data-done", "false");
     expect(within(card()).getByText("0/2 saved")).toBeVisible();
+    // The server turns no alert on while its topic is hidden.
+    const dialog = await openWatch();
+    expect(within(dialog).queryByText(/turns it back on/)).toBeNull();
+    expect(
+      within(dialog).getByText(
+        "This topic is hidden, so no alert can watch it. Show the topic first.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "Save alert" }),
+    ).toBeDisabled();
   });
 });
 
@@ -480,6 +500,62 @@ describe("Close the loop on the live topic page", () => {
     });
   });
 
+  // The 400 of TopicAlertsView (test_an_alert_names_the_refused_destination in
+  // futureagi/tracer/tests/test_topics_topic_page_2_alerts_api.py), as the
+  // axios layer rejects it: the body with its statusCode.
+  it.each([
+    [
+      "slack_webhook_url",
+      "Enter a valid Slack incoming-webhook URL.",
+      "Slack webhook URL: enter the incoming-webhook address Slack gave you (https://hooks.slack.com/services/…).",
+    ],
+    [
+      "emails",
+      "0: Enter a valid email address.",
+      "Email recipient: enter a valid email address.",
+    ],
+    [
+      "threshold",
+      "A measure threshold is a share from 0 to 1.",
+      "threshold: A measure threshold is a share from 0 to 1.",
+    ],
+  ])(
+    "names the destination the server refused (%s)",
+    async (field, reason, shown) => {
+      mount();
+      const dialog = await openWatch();
+      const text = `${field}: ${reason}`;
+      h.save.mockRejectedValueOnce({
+        status: false,
+        type: "validation_error",
+        code: "invalid",
+        detail: text,
+        message: text,
+        error: text,
+        result: text,
+        attr: field,
+        details: { [field]: [reason] },
+        statusCode: 400,
+      });
+      await act(async () => {
+        fireEvent.click(
+          within(dialog).getByRole("button", { name: "Save alert" }),
+        );
+      });
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(shown);
+    },
+  );
+
+  it("keeps the Slack webhook URL out of session replay", async () => {
+    mount();
+    const dialog = await openWatch();
+    expect(
+      within(dialog)
+        .getByLabelText("Slack webhook URL")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
+  });
+
   it("reads an existing alert as the step done", () => {
     mount({
       alert: {
@@ -526,9 +602,35 @@ describe("Close the loop on the live topic page", () => {
         measure: "resolution_rate",
         threshold: 0.85,
         is_mute: false,
-        emails: ["me@example.com"],
       }),
     });
+    // Nor does it take the alert from the people it goes to: the person
+    // changing the threshold typed no address.
+    expect(h.save.mock.calls[0][0].body).not.toHaveProperty("emails");
+  });
+
+  it("replaces an existing alert's recipients only with a typed address", async () => {
+    mount({
+      alert: {
+        id: "a1",
+        measure: "resolution_rate",
+        threshold: 0.85,
+        kind: "measure_above",
+      },
+    });
+    const dialog = await openWatch();
+    const email = within(dialog).getByLabelText("Email recipient");
+    expect(email).toHaveValue("");
+    expect(
+      within(dialog).getByText(/Leave empty to keep the saved recipients/),
+    ).toBeInTheDocument();
+    fireEvent.change(email, { target: { value: "new@example.com" } });
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: "Save alert" }),
+      );
+    });
+    expect(h.save.mock.calls[0][0].body.emails).toEqual(["new@example.com"]);
   });
 
   it("keeps an existing alert's recipients when the email is left blank", async () => {
@@ -541,9 +643,6 @@ describe("Close the loop on the live topic page", () => {
       },
     });
     const dialog = await openWatch();
-    fireEvent.change(within(dialog).getByLabelText("Email recipient"), {
-      target: { value: "" },
-    });
     fireEvent.change(within(dialog).getByLabelText("Slack webhook URL"), {
       target: { value: "https://hooks.slack.com/services/T/B/x" },
     });

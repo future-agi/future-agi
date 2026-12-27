@@ -4829,11 +4829,6 @@
       "line": 29
     },
     {
-      "icon": "solar:danger-triangle-linear",
-      "file": "src/components/traceDetailDrawer/ContentUnavailableChip.jsx",
-      "line": 33
-    },
-    {
       "icon": "solar:like-linear",
       "file": "src/components/traceDetailDrawer/CustomRenderer/AnnotationValues.jsx",
       "line": 53

@@ -4,6 +4,8 @@ import { v4 as uuidv4 } from "uuid";
 export const criticalMustExceedWarning = (operator, thresholdType) =>
   thresholdType === "percentage_change" || operator === "greater_than";
 
+const withoutTrailingSlash = (url) => (url ?? "").trim().replace(/\/+$/, "");
+
 export const AlertConfigValidationSchema = z
   .object({
     name: z.string().min(1, {
@@ -11,6 +13,8 @@ export const AlertConfigValidationSchema = z
     }),
     metric_type: z.string().min(1, "Metric is required"),
     metric: z.string().optional(),
+    // Feedback score only: who gave the scores that count.
+    score_source: z.string().optional(),
     alert_frequency: z.coerce.number().min(1, "Interval is required"),
     filters: z
       .array(
@@ -69,9 +73,12 @@ export const AlertConfigValidationSchema = z
     ),
     notification: z
       .object({
-        method: z.enum(["email", "slack", "webhook", "pagerduty", "dynatrace"], {
-          error: "Select notification method",
-        }),
+        method: z.enum(
+          ["email", "slack", "webhook", "pagerduty", "dynatrace"],
+          {
+            error: "Select notification method",
+          },
+        ),
         emails: z
           .array(z.string().email("Invalid email address"))
           .max(5, "To add more email id's contact sales")
@@ -90,6 +97,8 @@ export const AlertConfigValidationSchema = z
             url: z.string().optional(),
           })
           .optional(),
+        // `configured`: the server holds a key or token for this alert, which
+        // it never sends, so its field may stay empty.
         pagerduty: z
           .object({
             routingKey: z.string().optional(),
@@ -99,6 +108,7 @@ export const AlertConfigValidationSchema = z
         dynatrace: z
           .object({
             environmentUrl: z.string().optional(),
+            savedEnvironmentUrl: z.string().optional(),
             apiToken: z.string().optional(),
             configured: z.boolean().optional(),
           })
@@ -106,6 +116,45 @@ export const AlertConfigValidationSchema = z
       })
       .superRefine((notif, ctx) => {
         const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
+
+        if (
+          notif.method === "pagerduty" &&
+          !notif.pagerduty?.routingKey?.trim() &&
+          !notif.pagerduty?.configured
+        ) {
+          ctx.addIssue({
+            path: ["pagerduty", "routingKey"],
+            code: "custom",
+            message: "Integration key is required",
+          });
+        }
+
+        if (notif.method === "dynatrace") {
+          const url = notif.dynatrace?.environmentUrl?.trim() ?? "";
+          if (!/^https:\/\/[^\s/$.?#].[^\s]*$/i.test(url)) {
+            ctx.addIssue({
+              path: ["dynatrace", "environmentUrl"],
+              code: "custom",
+              message: url
+                ? "Enter an address that starts with https://"
+                : "Environment URL is required",
+            });
+          }
+          if (!notif.dynatrace?.apiToken?.trim()) {
+            const sameAddress =
+              withoutTrailingSlash(url) ===
+              withoutTrailingSlash(notif.dynatrace?.savedEnvironmentUrl);
+            if (!notif.dynatrace?.configured || !sameAddress) {
+              ctx.addIssue({
+                path: ["dynatrace", "apiToken"],
+                code: "custom",
+                message: notif.dynatrace?.configured
+                  ? "Enter the API token again for the new address"
+                  : "API token is required",
+              });
+            }
+          }
+        }
 
         if (notif.method === "email" && !notif.keepNoEmails) {
           if (!notif.emails || notif.emails.length === 0) {
@@ -148,42 +197,6 @@ export const AlertConfigValidationSchema = z
             });
           }
         }
-
-        if (notif.method === "pagerduty") {
-          const routingKey = notif.pagerduty?.routingKey?.trim();
-          if (!routingKey && !notif.pagerduty?.configured) {
-            ctx.addIssue({
-              path: ["pagerduty", "routingKey"],
-              code: "custom",
-              message: "PagerDuty routing key is required",
-            });
-          }
-        }
-
-        if (notif.method === "dynatrace") {
-          const environmentUrl = notif.dynatrace?.environmentUrl?.trim();
-          if (!environmentUrl) {
-            ctx.addIssue({
-              path: ["dynatrace", "environmentUrl"],
-              code: "custom",
-              message: "Dynatrace environment URL is required",
-            });
-          } else if (!urlPattern.test(environmentUrl)) {
-            ctx.addIssue({
-              path: ["dynatrace", "environmentUrl"],
-              code: "custom",
-              message: "Invalid Dynatrace environment URL",
-            });
-          }
-          const apiToken = notif.dynatrace?.apiToken?.trim();
-          if (!apiToken && !notif.dynatrace?.configured) {
-            ctx.addIssue({
-              path: ["dynatrace", "apiToken"],
-              code: "custom",
-              message: "Dynatrace API token is required",
-            });
-          }
-        }
       }),
   })
   .superRefine((data, ctx) => {
@@ -209,6 +222,15 @@ export const AlertConfigValidationSchema = z
         path: ["metric"],
         code: "custom",
         message: "Metric is required for evaluation metrics",
+      });
+    }
+
+    // A feedback score alert watches one label; its id is the metric.
+    if (metric_type === "annotation_score" && !metric) {
+      ctx.addIssue({
+        path: ["metric"],
+        code: "custom",
+        message: "Choose a feedback label",
       });
     }
 
@@ -388,6 +410,10 @@ export function getThresholdValueDefaults(metricType, thresholdType) {
   if (metricType === "evaluation_metrics" && thresholdType === "static") {
     return { critical: 0.4, warning: 0.3 };
   }
+  // A share of thumbs up or of one option, from 0 to 100.
+  if (metricType === "annotation_score" && thresholdType === "static") {
+    return { critical: 80, warning: 70 };
+  }
   // Every other combination keeps the pre-existing placeholder rather than
   // going blank — the form validates on change and AlertSettingsForm
   // re-triggers these two fields after a mode switch, so an empty value
@@ -411,10 +437,10 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     "slackWebhookUrl",
     "slack_webhook_url",
   );
-  const pagerdutyRoutingKey = readAlertField(
+  const notificationEmails = readAlertField(
     existingConfig,
-    "pagerdutyRoutingKey",
-    "pagerduty_routing_key",
+    "notificationEmails",
+    "notification_emails",
   );
   const pagerdutyConfigured = Boolean(
     readAlertField(
@@ -423,16 +449,12 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       "pagerduty_configured",
     ),
   );
-  const dynatraceEnvironmentUrl = readAlertField(
-    existingConfig,
-    "dynatraceEnvironmentUrl",
-    "dynatrace_environment_url",
-  );
-  const dynatraceApiToken = readAlertField(
-    existingConfig,
-    "dynatraceApiToken",
-    "dynatrace_api_token",
-  );
+  const dynatraceUrl =
+    readAlertField(
+      existingConfig,
+      "dynatraceEnvironmentUrl",
+      "dynatrace_environment_url",
+    ) || "";
   const dynatraceConfigured = Boolean(
     readAlertField(
       existingConfig,
@@ -440,11 +462,15 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       "dynatrace_configured",
     ),
   );
-  const notificationEmails = readAlertField(
-    existingConfig,
-    "notificationEmails",
-    "notification_emails",
-  );
+  const method = webhookUrl
+    ? "webhook"
+    : slackWebhookUrl
+      ? "slack"
+      : pagerdutyConfigured
+        ? "pagerduty"
+        : dynatraceUrl || dynatraceConfigured
+          ? "dynatrace"
+          : "email";
   const metricType =
     readAlertField(existingConfig, "metricType", "metric_type") || "";
   const thresholdType =
@@ -461,6 +487,9 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     name: existingConfig?.name || "",
     metric_type: metricType,
     metric: existingConfig?.metric || "",
+    score_source:
+      readAlertField(existingConfig?.filters, "scoreSource", "score_source") ||
+      "all",
     alert_frequency: numberOr(
       readAlertField(existingConfig, "alertFrequency", "alert_frequency"),
       ALERT_CONFIG_DEFAULTS.alert_frequency,
@@ -504,16 +533,7 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method:
-        dynatraceEnvironmentUrl || dynatraceConfigured
-          ? "dynatrace"
-          : pagerdutyRoutingKey || pagerdutyConfigured
-            ? "pagerduty"
-            : webhookUrl
-              ? "webhook"
-              : slackWebhookUrl
-                ? "slack"
-                : "email",
+      method,
       emails: notificationEmails || [],
       slack: {
         webhookUrl: slackWebhookUrl || "",
@@ -523,13 +543,11 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       webhook: {
         url: webhookUrl || "",
       },
-      pagerduty: {
-        routingKey: pagerdutyRoutingKey || "",
-        configured: pagerdutyConfigured,
-      },
+      pagerduty: { routingKey: "", configured: pagerdutyConfigured },
       dynatrace: {
-        environmentUrl: dynatraceEnvironmentUrl || "",
-        apiToken: dynatraceApiToken || "",
+        environmentUrl: dynatraceUrl,
+        savedEnvironmentUrl: dynatraceUrl,
+        apiToken: "",
         configured: dynatraceConfigured,
       },
     },

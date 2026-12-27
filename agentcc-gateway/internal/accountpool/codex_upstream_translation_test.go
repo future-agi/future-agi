@@ -200,6 +200,34 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 			absent: []string{"text", "response_format"},
 		},
 		{
+			name:   "json_schema without a schema is left out",
+			req:    `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":{"name":"answer"}},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"text"},
+		},
+		{
+			name:   "json_schema with a null schema is left out",
+			req:    `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":{"name":"answer","schema":null}},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"text"},
+		},
+		{
+			name:   "json_schema that cannot be read is left out",
+			req:    `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":["answer"]},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"text"},
+		},
+		{
+			name: "an image part without a url is left out",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":""}}]},{"role":"user","content":[{"type":"text","text":"hi"},{"type":"image_url"}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "",
+				"input.1.content.0.text": "hi",
+			},
+			absent: []string{"input.0.content.1", "input.1.content.1"},
+		},
+		{
 			name: "system prompt becomes instructions; provider prefix stripped",
 			req:  `{"model":"openai/gpt-5.3-codex","messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"hi"}]}`,
 			want: map[string]any{"model": "gpt-5.3-codex", "instructions": "Be terse."},
@@ -263,16 +291,6 @@ func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing
 			req:      `{"model":"  ","messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "missing_model",
 		},
-		{
-			name:     "json_schema without a schema",
-			req:      `{"model":"gpt-5.3-codex","response_format":{"type":"json_schema","json_schema":{"name":"answer"}},"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode: "invalid_response_format",
-		},
-		{
-			name:     "image part without a url",
-			req:      `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":""}}]}]}`,
-			wantCode: "invalid_image_url",
-		},
 	}
 
 	for _, tc := range cases {
@@ -295,6 +313,97 @@ func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing
 				t.Fatalf("upstream calls = %d, want 0 for a refused request", calls.Load())
 			}
 		})
+	}
+}
+
+// A format, an effort or an image that OpenAI refuses for the account is left out of a second
+// request, which is answered, and the answer names it. Any other refusal is the answer.
+func TestCodexUpstream_SendsAgainWithoutWhatIsRefused(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	const (
+		jsonMode = `"response_format":{"type":"json_object"},`
+		schema   = `"response_format":{"type":"json_schema","json_schema":{"schema":{"type":"object"},"strict":true}},`
+		effort   = `"reasoning_effort":"minimal",`
+		plain    = `"messages":[{"role":"system","content":"Answer in JSON"},{"role":"user","content":"hi"}]}`
+		image    = `"messages":[{"role":"user","content":[{"type":"text","text":"hi"},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}]}`
+		onlyPic  = `"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}]}`
+	)
+	settings := []string{`"text":{`, `"reasoning":{`}
+	pictures := []string{`"input_image"`}
+	for _, tc := range []struct {
+		name, req string
+		refuses   []string // the server answers status while one of these is in the body
+		status    int
+		calls     int32
+		left      []string // what the answer names
+		sent      []string // in the last request
+	}{
+		{name: "JSON mode", req: jsonMode + plain, refuses: settings, status: 400, calls: 2, left: []string{"response_format_unsupported"}, sent: []string{"Answer in JSON", `"text":"hi"`}},
+		{name: "a schema", req: schema + plain, refuses: settings, status: 400, calls: 2, left: []string{"json_schema_unsupported"}},
+		{name: "an effort", req: effort + plain, refuses: settings, status: 400, calls: 2, left: []string{"reasoning_effort_unsupported"}},
+		{name: "an effort in a reasoning object", req: `"reasoning":{"effort":"minimal"},` + plain, refuses: settings, status: 400, calls: 2, left: []string{"reasoning_unsupported"}},
+		{name: "a format beside an image", req: jsonMode + image, refuses: settings, status: 400, calls: 2, left: []string{"response_format_unsupported"}, sent: []string{"pic.png"}},
+		{name: "an image", req: image, refuses: pictures, status: 400, calls: 2, left: []string{"image_unsupported"}, sent: []string{`[{"text":"hi","type":"input_text"}]`}},
+		{name: "a message with an image only", req: onlyPic, refuses: pictures, status: 400, calls: 2, left: []string{"image_unsupported"}, sent: []string{`[{"text":"","type":"input_text"}]`}},
+		{name: "an image beside a format", req: jsonMode + image, refuses: pictures, status: 400, calls: 3, left: []string{"response_format_unsupported", "image_unsupported"}},
+		{name: "taken as it is", req: jsonMode + effort + image, status: 400, calls: 1, sent: []string{`"json_object"`, `"minimal"`, "pic.png"}},
+		{name: "a plain request", req: plain, refuses: []string{`"input"`}, status: 400, calls: 1},
+		{name: "a rate limit", req: jsonMode + plain, refuses: settings, status: 429, calls: 1},
+		{name: "a refused sign-in", req: jsonMode + plain, refuses: settings, status: 401, calls: 1},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(tc.name+"/stream="+strconv.FormatBool(stream), func(t *testing.T) {
+				var calls atomic.Int32
+				var last []byte
+				refused := false
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					last, _ = io.ReadAll(r.Body)
+					refused = slices.ContainsFunc(tc.refuses, func(part string) bool { return strings.Contains(string(last), part) })
+					if refused {
+						w.WriteHeader(tc.status)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, `data: {"type":"response.output_text.delta","delta":"ok"}`+"\n\n"+
+						`data: {"type":"response.completed","response":{"id":"resp_1","model":"gpt-5.3-codex"}}`+"\n\n")
+				}))
+				defer srv.Close()
+				provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+				req := codexChatRequest(t, `{"model":"gpt-5.3-codex",`+tc.req)
+				forms := &models.SentForms{}
+				forms.Set(models.SentForm{Request: req})
+				ctx := models.WithSentForms(context.Background(), forms)
+
+				var err error
+				if stream {
+					chunks, errs := provider.StreamChatCompletion(ctx, req)
+					for range chunks {
+					}
+					err = <-errs
+				} else {
+					_, err = provider.ChatCompletion(ctx, req)
+				}
+
+				if calls.Load() != tc.calls {
+					t.Errorf("%d requests, want %d", calls.Load(), tc.calls)
+				}
+				var apiErr *models.APIError
+				if refused != (err != nil) || (refused && (!errors.As(err, &apiErr) || apiErr.UpstreamStatus != tc.status)) {
+					t.Errorf("err = %v, refused at last = %v with %d", err, refused, tc.status)
+				}
+				if got := forms.Get().LeftOut; !slices.Equal(got, tc.left) {
+					t.Errorf("the answer names %q, want %q", got, tc.left)
+				}
+				for _, part := range tc.sent {
+					if !strings.Contains(string(last), part) {
+						t.Errorf("the last request has no %s: %s", part, last)
+					}
+				}
+			})
+		}
 	}
 }
 

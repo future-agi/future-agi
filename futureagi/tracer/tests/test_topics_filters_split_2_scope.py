@@ -320,6 +320,29 @@ def test_filters_keeping_every_session_are_marked_as_all(reads, monkeypatch):
     assert isinstance(again, scope.AllUnits) and again.window == found.window
 
 
+def test_every_match_is_given_or_the_filters_are_refused(reads, monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 3)
+    reads["ids"] = ["t-1", "t-2", "t-3"]
+    found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert found == {"t-1", "t-2", "t-3"}
+    # One more than the most is asked for, so a cut answer is known as one.
+    assert reads["picks"][0]["n"] == 4
+
+    cache.clear()
+    reads["ids"] = ["t-1", "t-2", "t-3", "t-4"]
+    with pytest.raises(scope.ScopeUnavailable) as raised:
+        scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert str(raised.value) == scope.TOO_MANY
+
+
+def test_a_caller_with_its_own_limit_is_given_that_many(reads, monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 1)
+    reads["ids"] = ["t-1", "t-2"]
+    found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW, limit=2)
+    assert found == {"t-1", "t-2"}
+    assert reads["picks"][0]["n"] == 2
+
+
 def test_filters_the_server_cannot_read_are_unavailable(monkeypatch):
     def refuse(filters, row_type):
         raise rows_service.PopulationUnavailable(

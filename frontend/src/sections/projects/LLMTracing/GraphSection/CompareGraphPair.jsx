@@ -8,6 +8,10 @@ import PrimaryGraph from "./PrimaryGraph";
  * a companion compare graph with its own date range and filter controls.
  * Shared by Sessions and Users observe views so toggling Compare graph in the
  * Display panel produces a live side-by-side comparison.
+ *
+ * `primaryFilters` and `compareFilters` are the pages' whole filter lists, the
+ * panel's filters included, so only they go to the graphs. The `*ExtraFilters`
+ * props only say whether a graph has panel filters of its own.
  */
 const CompareGraphPair = ({
   showCompare = false,
@@ -34,7 +38,6 @@ const CompareGraphPair = ({
     <>
       <PrimaryGraph
         filters={primaryFilters}
-        extraFilters={primaryExtraFilters}
         dateFilter={primaryDateFilter}
         setDateFilter={onPrimaryDateFilterChange}
         showDateFilter={showCompare}
@@ -52,7 +55,6 @@ const CompareGraphPair = ({
       {showCompare && (
         <PrimaryGraph
           filters={compareFilters}
-          extraFilters={compareExtraFilters}
           dateFilter={compareDateFilter}
           setDateFilter={onCompareDateFilterChange}
           showDateFilter

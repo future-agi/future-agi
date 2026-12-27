@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -23,7 +24,8 @@ const (
 )
 
 // SetDefaultHold gives the plugin budgets.default_hold_usd, what a call with a
-// price but no estimate holds; set it before the gateway serves.
+// price but no estimate holds, at most on a route other than chat (levelHold); set
+// it before the gateway serves.
 func (p *Plugin) SetDefaultHold(usd float64) { p.defaultHold = usd }
 
 // SetMaxCallTime gives the plugin server.max_request_timeout, the longest a
@@ -292,6 +294,31 @@ func (p *Plugin) holdAmount(e CallEstimate) int64 {
 	return models.SpendMicros(p.defaultHold)
 }
 
+// shortCallTokens is the prompt and the answer of a short call (levelHold).
+const shortCallTokens = 32
+
+// levelHold is what a call for model holds at the level of bc, of amount, the most
+// that it holds anywhere. A chat call holds all of it, and so does every call under
+// budgets.admission_estimate (admit). A call on another route, such as Responses or
+// Messages, holds what the dearest call of the level has cost since the gateway began
+// to count, or a short call at the budget's own price for the model when that is more:
+// parallel calls then share a small budget. When neither is known it holds amount.
+func (p *Plugin) levelHold(rc *models.RequestContext, bc *orgBudgetCounter, model string, amount int64, admit bool) int64 {
+	if admit || isChat(rc) {
+		return amount
+	}
+	bc.mu.Lock()
+	usual := bc.largest
+	bc.mu.Unlock()
+	if price, ok := p.pricing.lookupModelPricing(cmp.Or(model, rc.SpendModel())); ok {
+		usual = max(usual, models.SpendMicros(shortCallTokens*(price.inputPerMTok+price.outputPerMTok)/1e6))
+	}
+	if usual <= 0 {
+		return amount
+	}
+	return min(amount, usual)
+}
+
 // holdVerdict is a blocking limit's answer to a call.
 type holdVerdict int
 
@@ -351,7 +378,7 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 	}
 	res.durable, _ = p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend)
 	for _, h := range holds {
-		amount := uniform
+		amount := p.levelHold(rc, h.counter, e.Model, uniform, admit)
 		if unpriced {
 			amount = unpricedHold(h.counter, h.limit, 0)
 		}
@@ -414,7 +441,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	if same {
 		return nil
 	}
-	a := Attempt{Kind: kind, Provider: provider, Model: model, FullOutput: res.admit}
+	a := Attempt{Kind: kind, Provider: provider, Model: model, FullOutput: res.admit, DenseText: res.admit}
 	e := p.callEstimate(ctx, rc, a)
 	if res.admit {
 		if err := requireEstimate(rc, e); err != nil {
@@ -445,7 +472,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		booked := h.bookedModel(rc)
 		modelLimit, _ := perModelLimit(h.perModel, booked, h.isProvider)
 		modelLimit = max(modelLimit, 0)
-		amount := uniform
+		amount := p.levelHold(rc, h.counter, model, uniform, res.admit)
 		if unpriced {
 			amount = unpricedHold(h.counter, h.limit, res.quoted)
 		}

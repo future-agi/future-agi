@@ -328,8 +328,9 @@ jobs:
   # by the recorded file times in frontend/.vitest-durations.json).
   # One job ran it in 44 to 51 minutes. With coverage on dev pushes, six
   # shards grew to 35 to 40+ minutes each and hit the 40-minute limit, so the
-  # suite runs over eight. vitest-count proves that the shards together ran
-  # every discovered test file once.
+  # suite runs over eight. On a release branch push one of the eight reached
+  # 40 minutes too, so a shard may take 60. vitest-count proves that the shards
+  # together ran every discovered test file once.
   #
   # Pushes, scheduled and manual runs also collect coverage here: the suite
   # runs once per event. With coverage on, vitest converts the coverage on its
@@ -344,7 +345,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

@@ -15,6 +15,8 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -194,6 +196,44 @@ def test_execute_raw_error_gets_no_raw_confirmation(executor):
     assert resp.media["status"] == "error"
     assert "boom" in resp.media["data"]
     assert executor.RESULT_MODE_HEADER not in resp.headers
+
+
+def test_javascript_code_is_given_the_names_node_gives_a_script_file(executor):
+    script = executor._build_js_script("function evaluate() { return 1; }", {})
+
+    names = "require, module, exports, __filename, __dirname"
+    assert f"inputData, _MARKER, {names}" in script
+    declared = script.split("new Function(", 1)[1].split("_userCode", 1)[0]
+    assert "".join(declared.split()) == (
+        "'inputData','__marker','require','module','exports','__filename','__dirname',"
+    )
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+@pytest.mark.parametrize(
+    "code",
+    [
+        "const crypto = require('crypto');\n"
+        "function evaluate(i) {\n"
+        "  return crypto.createHash('md5').update(i.text).digest('hex').length === 32;\n"
+        "}\n",
+        "function evaluate(i) { return i.text === 'a'; }\n"
+        "module.exports = { evaluate };\n",
+    ],
+    ids=["require", "module-exports"],
+)
+def test_javascript_evaluator_can_use_a_node_module(executor, tmp_path, code):
+    # The script itself, as node runs it in the jail. The fallback runner's
+    # process limit counts every process of a shared test machine's user.
+    script = tmp_path / "run.js"
+    script.write_text(executor._build_js_script(code, {"text": "a"}), encoding="utf-8")
+
+    run = subprocess.run(
+        [shutil.which("node"), str(script)], capture_output=True, text=True, timeout=30
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == {"status": "success", "data": True}
 
 
 def test_javascript_ignores_raw_result(executor):

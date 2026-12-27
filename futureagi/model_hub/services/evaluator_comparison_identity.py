@@ -51,7 +51,8 @@ def with_comparison_identity(pin, metric, version, dataset):
     """
     from django.db.models import Q
 
-    from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
+    from model_hub.models.evals_metric import UserEvalMetric
+    from model_hub.services.recorded_evaluators import recorded_version
 
     identity = _identity(metric, version)
     key = str(metric.id)
@@ -68,12 +69,10 @@ def with_comparison_identity(pin, metric, version, dataset):
             deleted=False,
         )
         for source in candidates:
-            resolved = EvalTemplateVersion.objects.resolve_for_metric(source)
-            if (
-                resolved is not None
-                and resolved.id == version.id
-                and _identity(source, resolved) == identity
-            ):
+            resolved = recorded_version(
+                source, dataset.organization_id, dataset.workspace_id
+            )
+            if resolved.id == version.id and _identity(source, resolved) == identity:
                 matches.append(str(source.id))
                 if len(matches) > 1:
                     break

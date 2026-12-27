@@ -13,8 +13,9 @@ Resume re-checks the stored settings as the app's ``PATCH {"enabled": true}``
 does (the export query and the warehouse format rule), on a running schedule
 too, and answers 400 with the app's message without enabling it. Untouched
 stored export fields are not re-checked, because a column deleted since the
-schedule was saved exports as empty. Pause checks nothing, so a schedule whose
-settings went stale can still be stopped.
+schedule was saved exports as empty. Pause checks nothing, as the app's
+``PATCH {"enabled": false}``, so a schedule whose settings went stale can still
+be stopped.
 
 Pause and resume spend their own budget
 (``TRACER_PUBLIC_EXPORT_SCHEDULE_WRITE_*_THROTTLE_RATE``), apart from the reads.
@@ -260,8 +261,8 @@ class PublicExportScheduleResumeView(_ScheduleSwitchView):
         operation_id="tracer_public_v1_export_schedules_resume",
         operation_summary="Resume a scheduled export",
         operation_description=(
-            "Switches the schedule on; the next run is one interval after the "
-            "last run (or creation). The stored settings are checked as the "
+            "Switches the schedule on; `next_run_at` says when its next run is "
+            "due. The stored settings are checked as the "
             "app checks them; settings it would refuse answer 400 and the "
             "schedule stays as it was. Resuming a running schedule with valid "
             "settings answers 200 unchanged. Needs a full key whose user may "

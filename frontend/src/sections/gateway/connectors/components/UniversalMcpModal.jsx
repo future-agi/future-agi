@@ -589,7 +589,7 @@ export default function UniversalMcpModal({
                     virtual server.
                     <InfoHint
                       label="Why /mcp shows 0 tools"
-                      title="Catalog connectors are not served on the default /mcp compatibility view unless the key is bound to a virtual server or an organization default virtual server is set."
+                      title="Tools reach the default /mcp endpoint when the key is bound to a virtual server or an organization default virtual server is set. A named endpoint keeps key access explicit."
                     />
                   </>
                 )}

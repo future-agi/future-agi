@@ -28,8 +28,6 @@ from tfc.utils.slack import escape_slack_text
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
-    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
-    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
@@ -44,21 +42,33 @@ from tracer.services.clickhouse.read_budget import (
     clickhouse_read_error_cause,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryHydrationUnavailable,
+from tracer.utils.monitor_anomaly import (
+    ANOMALY,
+    INSUFFICIENT_HISTORY,
+    AnomalyResult,
+    aligned_history_window,
+    evaluate_anomaly,
+    full_period_values,
+    max_history_periods,
+    metric_floor,
 )
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
+# The nominal timeout of one monitor statement. Application reads never send it to
+# the server: ``MONITOR_STATEMENT_SERVER_CAP_MS`` is what ClickHouse enforces.
+MONITOR_QUERY_TIMEOUT_MS = 50_000
 # How long ClickHouse may spend on one statement of a check: the statement's
 # ``max_execution_time``, sent as ``server_execution_cap_ms`` because application
-# reads carry no other server deadline. It is shorter than the 60 s between two
-# ``check_alerts`` runs.
-MONITOR_QUERY_TIMEOUT_MS = 50_000
-# Memory for one monitor statement. The application read policy lowers it to its
-# own ceiling when that is smaller, and turns the other per-statement caps off.
-MONITOR_CH_SETTINGS = {"max_threads": 4, "max_memory_usage": 8 * 1024**3}
+# reads carry no other server deadline. It only stops a runaway statement: a check
+# over a large project may need minutes. Checks of one monitor never pile up,
+# because ``check_alerts`` starts them under a fixed task id. The two statements of
+# a check fit into the time limit of ``process_monitor_task``.
+MONITOR_STATEMENT_SERVER_CAP_MS = 1_500_000
+# The memory of one monitor statement is the application read policy's ceiling. The
+# policy turns the other per-statement caps off.
+MONITOR_CH_SETTINGS = {"max_threads": 4}
 
 # A check stopped at its time limit waits for the monitor's next check when that
 # is at most this far away, and is retried within the task otherwise.
@@ -71,14 +81,6 @@ _EVAL_OUTPUT_TYPE_MAP = {
     EvalOutputType.PASS_FAIL.value: "PASS_FAIL",
     EvalOutputType.CHOICES.value: "CHOICES",
 }
-
-# The refusal raised while the read kill switch pauses reads of stored span
-# content. It is temporary and says nothing about the monitor's own filters.
-_CONTENT_READS_PAUSED_CODE = "kill_switch"
-
-# Start of the alert-log message that records a check skipped because a
-# filter could not be evaluated exactly.
-_SKIPPED_CHECK_MESSAGE_PREFIX = "Monitor check skipped"
 
 
 def monitor_eval_output(eval_template) -> str | None:
@@ -133,8 +135,6 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
     if monitor.metric_type in TOPIC_METRIC_TYPES:
         raise MonitorConfigError("Topic alerts are drawn on their topic page.")
-    if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
-        raise MonitorConfigError(UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE)
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -144,6 +144,13 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         # Duck-types the monitor builder protocol (value/historical queries);
         # it is not a MonitorMetricsQueryBuilder subclass.
         return DerivedMonitorQueryBuilder(monitor)  # type: ignore[return-value]
+
+    if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        from tracer.services.feedback_score_alerts import FeedbackScores
+
+        # Scores are Postgres rows: this one reads its numbers itself
+        # (``value``, ``stats``, ``series``) and builds no ClickHouse query.
+        return FeedbackScores(monitor)  # type: ignore[return-value]
 
     eval_config_id = None
     eval_output_type = None
@@ -500,8 +507,9 @@ def _handle_alert_trigger(
     now: datetime | None = None,
     current_value: float | None = None,
     threshold_value: float | None = None,
-) -> None:
-    """Handles the actions when an alert is triggered."""
+) -> bool:
+    """Handles the actions when an alert is triggered. False when the monitor
+    was muted meanwhile, so nothing was recorded or sent for the window."""
     # Re-check mute status and window uniqueness under a row lock so a
     # concurrent mute or duplicate tick cannot fire twice for the same window.
     with transaction.atomic():
@@ -516,7 +524,7 @@ def _handle_alert_trigger(
                 "monitor_alert_suppressed_muted",
                 monitor_id=str(monitor.id),
             )
-            return
+            return False
         if (
             now is not None
             and UserAlertMonitorLog.all_objects.filter(
@@ -529,7 +537,7 @@ def _handle_alert_trigger(
                 "monitor_alert_window_already_fired",
                 monitor_id=str(monitor.id),
             )
-            return
+            return True
         UserAlertMonitorLog.objects.create(
             alert=monitor,
             type=alert_type,
@@ -552,43 +560,7 @@ def _handle_alert_trigger(
     _send_dynatrace_notification(
         monitor, message, alert_type, current_value, threshold_value
     )
-
-
-def _skipped_check_message(code: str) -> str:
-    """The alert-log message for a check skipped by an unanswerable filter."""
-    return (
-        f"{_SKIPPED_CHECK_MESSAGE_PREFIX}: a filter on span input, output, "
-        "their lengths or raw attributes could not be evaluated exactly "
-        f"(reason: {code}), so the metric was not computed. The next scheduled "
-        "check tries again; if this repeats, change or remove that filter."
-    )
-
-
-def _record_skipped_check(monitor: UserAlertMonitor, code: str) -> None:
-    """Record on the monitor that a check was skipped by its filters.
-
-    The record is a warning entry in the monitor's alert log, the list the
-    user reads the monitor's alerts from; no notification is sent and no time
-    window is set. While an unresolved entry with the same message exists no
-    new one is added, so a filter that keeps failing leaves one entry until
-    the user resolves it.
-    """
-    message = _skipped_check_message(code)
-    with force_primary():
-        if UserAlertMonitorLog.objects.filter(
-            alert=monitor, resolved=False, message=message
-        ).exists():
-            return
-        UserAlertMonitorLog.objects.create(
-            alert=monitor,
-            type=AlertTypeChoices.WARNING,
-            message=message,
-        )
-    logger.info(
-        "monitor_check_skip_recorded",
-        monitor_id=str(monitor.id),
-        error_code=code,
-    )
+    return True
 
 
 @temporal_activity(
@@ -654,9 +626,10 @@ def check_alerts() -> None:
 
 @temporal_activity(
     max_retries=3,
-    # At most two statements and the notifications. The monitor's next check
-    # cannot start before this one closes, so a hung attempt is given up here.
-    time_limit=600,
+    # At most two statements (``MONITOR_STATEMENT_SERVER_CAP_MS`` each) and the
+    # notifications. The monitor's next check cannot start before this one closes,
+    # so a hung attempt is given up here.
+    time_limit=3600,
     queue="tasks_l",
 )
 def process_monitor_task(monitor_id: str, now_iso: str) -> None:
@@ -678,31 +651,6 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
         logger.warning(
             "monitor_misconfigured", monitor_id=str(monitor.id), error=str(e)
         )
-        return
-    except TrajectoryHydrationUnavailable as e:
-        if e.code == _CONTENT_READS_PAUSED_CODE:
-            # Reads of stored span content are paused. Retrying within this
-            # task cannot outlast the pause, and the monitor itself is not at
-            # fault: this check is skipped without failing the task and
-            # without a record on the monitor, and the next scheduled check
-            # runs it again.
-            logger.warning(
-                "monitor_content_reads_paused",
-                monitor_id=str(monitor.id),
-                metric_type=monitor.metric_type,
-            )
-            return
-        if e.retryable:
-            raise
-        # A filter on content that cannot be evaluated exactly: retrying
-        # cannot help, so the skipped check is recorded on the monitor.
-        logger.warning(
-            "monitor_content_filter_unavailable",
-            monitor_id=str(monitor.id),
-            metric_type=monitor.metric_type,
-            error_code=e.code,
-        )
-        _record_skipped_check(monitor, e.code)
         return
     except Exception as e:
         if is_read_budget_error(e):
@@ -817,9 +765,11 @@ def _get_metric_value(
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
 ) -> float | None:
     """Metric value for the time window, from ClickHouse. Raises on CH errors."""
-    analytics = AnalyticsQueryService()
     builder = builder or build_monitor_ch_builder(monitor)
     metric_type = monitor.metric_type
+    if metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        return builder.value(start_time, end_time)  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
+    analytics = AnalyticsQueryService()
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
     ch_start = start_time
@@ -836,13 +786,13 @@ def _get_metric_value(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_STATEMENT_SERVER_CAP_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if hasattr(builder, "validate_result"):
         builder.validate_result()
     if result.data:
-        return result.data[0].get("value")
+        return result.data[0].get("value")  # type: ignore[no-any-return]  # untyped row
     return None
 
 
@@ -853,8 +803,10 @@ def _get_historical_stats(
     builder: Optional["MonitorMetricsQueryBuilder"] = None,
 ) -> tuple[float | None, float | None]:
     """Historical (mean, stddev) for the window, from ClickHouse. Raises on CH errors."""
-    analytics = AnalyticsQueryService()
     builder = builder or build_monitor_ch_builder(monitor)
+    if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        return builder.stats(start_time, end_time)  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
+    analytics = AnalyticsQueryService()
 
     query, params = builder.build_historical_stats_query(
         monitor.metric_type,
@@ -866,13 +818,172 @@ def _get_historical_stats(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
-        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_STATEMENT_SERVER_CAP_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if result.data:
         row = result.data[0]
         return row.get("mean"), row.get("stddev")
     return None, None
+
+
+def _get_metric_series(
+    monitor: UserAlertMonitor,
+    start_time: datetime,
+    end_time: datetime,
+    period_seconds: int,
+    builder: Optional["MonitorMetricsQueryBuilder"] = None,
+) -> list[dict]:
+    """``{timestamp, value}`` per period of the window. Raises on CH errors."""
+    builder = builder or build_monitor_ch_builder(monitor)
+    if monitor.metric_type == MonitorMetricTypeChoices.ANNOTATION_SCORE:
+        return builder.series(  # type: ignore[attr-defined,no-any-return]  # FeedbackScores
+            start_time, end_time, period_seconds
+        )
+    query, params = builder.build_time_series_query(
+        monitor.metric_type, start_time, end_time, period_seconds
+    )
+    return (
+        AnalyticsQueryService()
+        .execute_ch_query(
+            query,
+            params,
+            timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+            server_execution_cap_ms=MONITOR_STATEMENT_SERVER_CAP_MS,
+            settings=MONITOR_CH_SETTINGS,
+        )
+        .data
+        or []
+    )
+
+
+def evaluation_period_seconds(monitor: UserAlertMonitor) -> int:
+    """How long one evaluated value covers: a trailing day or 30 days for the
+    daily and monthly metrics, whatever the check interval, else the interval."""
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
+        return 24 * 60 * 60
+    if monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
+        return 30 * 24 * 60 * 60
+    return monitor.alert_frequency * 60
+
+
+# A period in which nothing was spent has no value (``_get_metric_value`` gives
+# None for it), while its bucket of a series is 0.
+_NO_DATA_AT_ZERO = (
+    MonitorMetricTypeChoices.TOKEN_USAGE,
+    MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
+)
+
+
+def anomaly_period_values(
+    monitor: UserAlertMonitor, rows, start: datetime, end: datetime
+) -> list[float]:
+    """The values an anomaly band is learned from: one per whole past period of
+    ``[start, end)`` that has data."""
+    values = full_period_values(rows, start, end, evaluation_period_seconds(monitor))
+    if monitor.metric_type in _NO_DATA_AT_ZERO:
+        return [value for value in values if value]
+    return [value for value in values if value is not None]
+
+
+def judge_anomaly(
+    monitor: UserAlertMonitor, current_value: float, history
+) -> AnomalyResult:
+    """``current_value`` against the band the monitor's settings draw around
+    ``history``; the worker and the graph judge with this one."""
+    return evaluate_anomaly(
+        current_value,
+        history,
+        monitor.anomaly_std_multiplier,
+        monitor.threshold_operator,
+        metric_floor=metric_floor(str(monitor.metric_type)),
+    )
+
+
+def _check_anomaly(
+    monitor: UserAlertMonitor,
+    current_value: float,
+    time_window_start: datetime,
+    now: datetime,
+    builder: Optional["MonitorMetricsQueryBuilder"] = None,
+) -> None:
+    """Judge the value against the range the metric kept lately, and alert when
+    it leaves it.
+
+    One alert per departure: sent when the value goes outside, not again at
+    every check while it stays there. The first judgement of a monitor never
+    sends: monitors saved long before they were judged at all would otherwise
+    all alert at once. A value still outside at the next check does.
+    """
+    period_seconds = evaluation_period_seconds(monitor)
+    value_start = min(time_window_start, now - timedelta(seconds=period_seconds))
+    start, end = aligned_history_window(
+        value_start,
+        period_seconds,
+        min(monitor.anomaly_history_periods, max_history_periods(period_seconds)),
+    )
+    rows = _get_metric_series(monitor, start, end, period_seconds, builder)
+    result = judge_anomaly(
+        monitor, current_value, anomaly_period_values(monitor, rows, start, end)
+    )
+
+    state = result.state
+    if state == ANOMALY and not _departure_already_sent(monitor, now):
+        if monitor.last_evaluation_at is None or (
+            monitor.last_evaluation_state == INSUFFICIENT_HISTORY
+        ):
+            # Left empty, so the next check may send.
+            state = ""
+        elif not _send_anomaly(monitor, current_value, result, time_window_start, now):
+            return
+
+    # Only on the rule that was judged: an edit made meanwhile starts anew.
+    UserAlertMonitor.objects.filter(
+        pk=monitor.pk, updated_at=monitor.updated_at
+    ).update(last_evaluation_state=state, last_evaluation_at=now)
+
+
+# A monitor not judged for this many checks (muted, or no data) starts a new
+# departure when it is judged outside again.
+_DEPARTURE_GAP_CHECKS = 3
+
+
+def _departure_already_sent(monitor: UserAlertMonitor, now: datetime) -> bool:
+    if monitor.last_evaluation_state != ANOMALY or monitor.last_evaluation_at is None:
+        return False
+    gap = timedelta(minutes=monitor.alert_frequency * _DEPARTURE_GAP_CHECKS)
+    return now - monitor.last_evaluation_at <= gap
+
+
+def _send_anomaly(
+    monitor: UserAlertMonitor,
+    current_value: float,
+    result: AnomalyResult,
+    time_window_start: datetime,
+    now: datetime,
+) -> bool:
+    """Alert on a value outside the band; False when the monitor was muted."""
+    above = monitor.threshold_operator != ComparisonOperatorChoices.LESS_THAN
+    message = (
+        f"Metric '{monitor.name}' for project '{monitor.project.name}' "  # type: ignore[union-attr]  # its reader requires a project
+        f"({current_value:.2f}) is {'above' if above else 'below'} the range it "
+        f"usually keeps ({result.lower:.2f} to {result.upper:.2f}, average "
+        f"{result.mean:.2f})."
+    )
+    return _handle_alert_trigger(
+        monitor,
+        message,
+        AlertTypeChoices.CRITICAL,
+        time_window_start,
+        now,
+        current_value=current_value,
+        threshold_value=result.upper if above else result.lower,
+    )
 
 
 def _check_thresholds_and_alert(
@@ -891,6 +1002,9 @@ def _check_thresholds_and_alert(
         _check_percentage_change_threshold(
             monitor, current_value, time_window_start, now, builder
         )
+
+    elif monitor.threshold_type == ThresholdCalculationMethodChoices.ANOMALY_DETECTION:
+        _check_anomaly(monitor, current_value, time_window_start, now, builder)
 
 
 def _check_static_threshold(
@@ -919,7 +1033,7 @@ def _check_static_threshold(
 
     if alert_type:
         message = (
-            f"Metric '{monitor.name}' for Project '{monitor.project.name}'"
+            f"Metric '{monitor.name}' for Project '{monitor.project.name}'"  # type: ignore[union-attr]  # its reader requires a project
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val})."
         )
@@ -1004,7 +1118,7 @@ def _check_percentage_change_threshold(
 
     if alert_type:
         message = (
-            f"Metric '{monitor.name}' for project '{monitor.project.name}' "
+            f"Metric '{monitor.name}' for project '{monitor.project.name}' "  # type: ignore[union-attr]  # its reader requires a project
             f"({current_value:.2f}) breached the {alert_type} threshold "
             f"({monitor.threshold_operator} {threshold_val:.2f}) based on historical data "
             f"(previous period mean: {historical_mean:.2f})."

@@ -42,6 +42,10 @@ from tracer.services.clickhouse.v2.adapter import (
     _RELEASE_ATTR_KEYS,
     CH_INSERT_COLUMNS,
 )
+from tracer.services.clickhouse.v2.env_release_columns import (
+    ENVIRONMENT_RELEASE_COLUMNS,
+    environment_release_columns_exist,
+)
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     _append_v2_settings,
@@ -723,9 +727,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 if column == "attrs_string"
                 else (column, f"dashboard_candidate_source.{column}")
             )
-        for column in ("environment", "release"):
-            if column in env_rel_dims:
-                packed.append((column, f"dashboard_candidate_source.{column}"))
+        if env_rel_dims and environment_release_columns_exist():
+            for column in ENVIRONMENT_RELEASE_COLUMNS:
+                if column in env_rel_dims:
+                    packed.append((column, f"dashboard_candidate_source.{column}"))
         return tuple(packed)
 
     def _saved_tags_joined(self) -> bool:

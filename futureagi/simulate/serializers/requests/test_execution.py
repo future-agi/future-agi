@@ -1,5 +1,4 @@
 import re
-from decimal import Decimal
 
 from rest_framework import serializers
 
@@ -8,7 +7,7 @@ from simulate.credential_validation import (
     has_encrypted_prefix,
     is_runner_reserved_environment,
 )
-from simulate.models.run_policy import MAX_RUN_CREDITS
+from simulate.serializers.run_policy import RunLimitCreditsField
 
 
 class TestExecutionCancelSerializer(serializers.Serializer):
@@ -47,15 +46,7 @@ class CallExecutionRerunSerializer(serializers.Serializer):
         ),
     )
     # Raise this run's credit limit before resuming; allowed only with unfinished_only.
-    max_credits = serializers.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        coerce_to_string=False,
-        min_value=Decimal("0.01"),
-        max_value=Decimal(str(MAX_RUN_CREDITS)),
-        required=False,
-        allow_null=True,
-    )
+    max_credits = RunLimitCreditsField(required=False)
 
     environment_values = serializers.DictField(
         child=serializers.CharField(

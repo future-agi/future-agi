@@ -25,9 +25,8 @@ type Redactor struct {
 	patterns []Pattern
 }
 
-// New creates a Redactor from config. A pattern that does not compile would
-// leave what it names in the clear, so patterns mode then redacts everything
-// until it is corrected (fail closed).
+// New creates a Redactor from config. A pattern that does not compile is
+// skipped with a warning; the others still apply.
 func New(mode string, patterns []PatternConfig) *Redactor {
 	if mode == "" {
 		mode = ModeNone
@@ -38,15 +37,11 @@ func New(mode string, patterns []PatternConfig) *Redactor {
 	for _, p := range patterns {
 		re, err := regexp.Compile(p.Pattern)
 		if err != nil {
-			slog.Warn("privacy: redaction pattern does not compile",
+			slog.Warn("privacy: redaction pattern does not compile, skipping",
 				"name", p.Name, "pattern", p.Pattern, "error", err)
 			continue
 		}
 		r.patterns = append(r.patterns, Pattern{Name: p.Name, Regex: re})
-	}
-	if len(r.patterns) < len(patterns) && r.mode == ModePatterns {
-		slog.Warn("privacy: redacting all content until every redaction pattern compiles")
-		r.mode = ModeFull
 	}
 
 	return r

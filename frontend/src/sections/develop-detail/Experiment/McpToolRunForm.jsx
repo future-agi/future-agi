@@ -1,7 +1,8 @@
-// MCP server tool run (options-truth L1 G5 C3): connect a server (stdio
-// command or Streamable HTTP URL, plus an env secret), list its tools, pick
-// one, map each argument of its JSON schema from a column, a constant or
-// nothing, test one row with `tools/call`, then run: one call per row and try.
+// MCP server tool run (options-truth L1 G5 C3): connect a server (its
+// Streamable HTTP URL and auth), list its tools, pick one, map each argument of
+// its JSON schema from a column, a constant or nothing, test one row with
+// `tools/call`, then run: one real call per row. Future AGI's servers start no
+// command, so a stdio server is not offered (the prototype's mocks take one).
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
@@ -25,17 +26,55 @@ import RunCardShell from "./RunCardShell";
 import { useExperimentForm } from "./ExperimentFormContext";
 import { useCardValue } from "./cardWatch-g2";
 import { isAutoMcpName, mcpRunName } from "./endpointCards-g2";
-import { McpEnvField } from "src/sections/common/RunSources/endpoint/httpCardParts";
+import { typedArguments } from "./experimentFormValues";
+import { mcpAuthProblem } from "./serverBlockCopy";
+import {
+  A2aAuthField,
+  McpEnvField,
+} from "src/sections/common/RunSources/endpoint/httpCardParts";
 import StandInTag from "src/sections/common/RunSources/endpoint/StandInTag";
+import { a2aRequestHeaders } from "src/sections/common/RunSources/endpoint/a2aMessage";
 import { mcpEnvSecrets } from "src/sections/common/RunSources/endpoint/requestModel";
+import CustomTooltip from "src/components/tooltip";
+import { isPrototypeMode } from "src/utils/prototype";
 
 const LIST_TOOLS = apiPath("/model-hub/r4/mcp/list-tools/");
 const CALL = apiPath("/model-hub/r4/mcp/call/");
 
 const resultOf = (res) => res?.data?.result ?? null;
 // The app's axios rejects with the response body spread (`e.result`).
-const errorOf = (e) =>
-  e?.result ?? e?.response?.data?.result ?? e?.message ?? "The request failed";
+const errorOf = (e) => {
+  const v = e?.result ?? e?.response?.data?.result ?? e?.message;
+  return typeof v === "string" && v.trim() ? v : "The request failed";
+};
+
+/** Why a stdio server is greyed: the server refuses one for a run. */
+export const STDIO_REASON =
+  "A command would have to start on Future AGI's servers, which run none. Serve your MCP server over Streamable HTTP.";
+
+/**
+ * What a one-row test shows, from the server's answer
+ * (futureagi/model_hub/views/mcp_tool_test.py) or the prototype's
+ * `{request, result}` one. Pure.
+ */
+export function mcpTestOf(answer, args = {}) {
+  if (!answer) return null;
+  if (answer.request && answer.result)
+    return {
+      call: `${answer.request.name}(${JSON.stringify(answer.request.arguments)})`,
+      latencyMs: answer.result.latency_ms,
+      isError: Boolean(answer.result.isError),
+      text: answer.result.content?.map((c) => c.text).join("\n") ?? "",
+      simulated: true,
+    };
+  return {
+    call: `${answer.tool}(${Object.keys(args).join(", ")})`,
+    latencyMs: Math.round(Number(answer.latency_ms) || 0),
+    isError: Boolean(answer.error),
+    text: answer.error ?? answer.output ?? "",
+    simulated: answer.simulated === true,
+  };
+}
 
 /**
  * Default argument mappings for a tool (pure): a property whose name is a
@@ -125,11 +164,26 @@ export default function McpToolRunForm({
     if (runName !== wantName && isAutoMcpName(runName))
       setValue(`${fieldPrefix}.name`, wantName, { shouldDirty: true });
   }, [runName, wantName, fieldPrefix, setValue]);
+  const stdioOffered = isPrototypeMode();
   const server = m.server ?? {
-    transport: "stdio",
+    transport: "http",
     command: "",
     url: "",
     env_secret: "",
+  };
+  // The server the two calls reach, with its auth as secret references. Null
+  // when the auth cannot be sent.
+  const reached = () => {
+    if (server.transport !== "http") return server;
+    const headers = a2aRequestHeaders(m.auth);
+    return headers
+      ? {
+          transport: "http",
+          url: String(server.url ?? "").trim(),
+          name: m.server?.name ?? "",
+          headers,
+        }
+      : null;
   };
   const tools = m.tools ?? [];
   const toolDef = tools.find((t) => t.name === m.tool) ?? null;
@@ -150,11 +204,16 @@ export default function McpToolRunForm({
       return;
     }
     setFieldErr(null);
+    setTest(null);
+    const target = reached();
+    if (!target) {
+      setErr(mcpAuthProblem(m.auth));
+      return;
+    }
     setBusy("connect");
     setErr(null);
-    setTest(null);
     try {
-      const r = resultOf(await axios.post(LIST_TOOLS, server));
+      const r = resultOf(await axios.post(LIST_TOOLS, target));
       const first = r?.tools?.[0] ?? null;
       const kept = r?.tools?.find((t) => t.name === m.tool) ?? null;
       const keep = kept ?? first;
@@ -213,20 +272,26 @@ export default function McpToolRunForm({
     set({ arguments: { ...(m.arguments ?? {}), [k]: v } });
 
   const runTest = async () => {
+    const target = reached();
+    if (!target) {
+      setErr(mcpAuthProblem(m.auth));
+      return;
+    }
     setBusy("test");
     setErr(null);
     try {
+      const args = typedArguments(toolDef, m.arguments);
       const r = resultOf(
         await axios.post(CALL, {
-          server: { ...server, name: m.server?.name },
+          server: target,
           tool: m.tool,
-          arguments: m.arguments ?? {},
-          side_effects: m.side_effects ?? "stubs",
+          arguments: args,
+          side_effects: stdioOffered ? m.side_effects ?? "real" : "real",
           dataset_id: datasetId,
           row_id: sampleRow?.row_id ?? sampleRow?.id ?? null,
         }),
       );
-      setTest(r);
+      setTest(mcpTestOf(r, args));
     } catch (e) {
       setErr(errorOf(e));
     } finally {
@@ -252,18 +317,32 @@ export default function McpToolRunForm({
           <ToggleButtonGroup
             size="small"
             exclusive
-            value={server.transport ?? "stdio"}
+            value={server.transport ?? "http"}
             onChange={(_, v) =>
               v && v !== server.transport && changeServer({ transport: v })
             }
           >
-            <ToggleButton value="stdio">
+            <ToggleButton value="http">Streamable HTTP</ToggleButton>
+            <ToggleButton value="stdio" disabled={!stdioOffered}>
               stdio command
             </ToggleButton>
-            <ToggleButton value="http">
-              Streamable HTTP
-            </ToggleButton>
           </ToggleButtonGroup>
+          {stdioOffered ? null : (
+            <CustomTooltip
+              show
+              title={STDIO_REASON}
+              size="small"
+              placement="top"
+            >
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="mcp-stdio-reason"
+              >
+                Why no command?
+              </Typography>
+            </CustomTooltip>
+          )}
         </Stack>
         <Stack direction="row" gap={1} alignItems="flex-start">
           <TextField
@@ -300,12 +379,16 @@ export default function McpToolRunForm({
             {busy === "connect" ? <CircularProgress size={14} /> : "Connect"}
           </Button>
         </Stack>
-        <McpEnvField
-          server={server}
-          onChange={(env) =>
-            set({ server: { ...server, env, env_secret: undefined } })
-          }
-        />
+        {server.transport === "http" ? (
+          <A2aAuthField auth={m.auth} onChange={(auth) => set({ auth })} />
+        ) : (
+          <McpEnvField
+            server={server}
+            onChange={(env) =>
+              set({ server: { ...server, env, env_secret: undefined } })
+            }
+          />
+        )}
         {tools.length ? (
           <Box data-testid="mcp-tools">
             <Typography typography="s2" fontWeight="fontWeightMedium">
@@ -444,24 +527,34 @@ export default function McpToolRunForm({
                 alignItems="center"
                 data-testid="mcp-side-effects"
               >
-                <Typography typography="s2">{`${toolDef.name} changes data:`}</Typography>
-                <RadioGroup
-                  row
-                  value={m.side_effects ?? "stubs"}
-                  onChange={(e) => set({ side_effects: e.target.value })}
-                >
-                  {SIDE_EFFECTS.map((s) => (
-                    <FormControlLabel
-                      key={s.id}
-                      value={s.id}
-                      control={<Radio size="small" sx={{ p: 0.5 }} />}
-                      label={s.label}
-                      sx={{
-                        "& .MuiFormControlLabel-label": { typography: "s2" },
-                      }}
-                    />
-                  ))}
-                </RadioGroup>
+                {stdioOffered ? (
+                  <>
+                    <Typography typography="s2">{`${toolDef.name} changes data:`}</Typography>
+                    <RadioGroup
+                      row
+                      value={m.side_effects ?? "real"}
+                      onChange={(e) => set({ side_effects: e.target.value })}
+                    >
+                      {SIDE_EFFECTS.map((s) => (
+                        <FormControlLabel
+                          key={s.id}
+                          value={s.id}
+                          control={<Radio size="small" sx={{ p: 0.5 }} />}
+                          label={s.label}
+                          sx={{
+                            "& .MuiFormControlLabel-label": {
+                              typography: "s2",
+                            },
+                          }}
+                        />
+                      ))}
+                    </RadioGroup>
+                  </>
+                ) : (
+                  <Typography typography="s2" color="warning.dark">
+                    {`${toolDef.name} changes data. The test and every row of the run call it for real: point this at a server that is safe to change.`}
+                  </Typography>
+                )}
               </Stack>
             ) : null}
             <Stack direction="row" gap={1} alignItems="center">
@@ -491,23 +584,26 @@ export default function McpToolRunForm({
                   flexWrap="wrap"
                 >
                   <Typography typography="s3" color="text.secondary">
-                    {`Row ${test.row_no ?? 1} · tools/call ${test.request.name}(${JSON.stringify(test.request.arguments)}) · ${test.result.latency_ms} ms${test.result.isError ? " · isError" : ""}`}
+                    {`Row 1 · tools/call ${test.call} · ${test.latencyMs} ms${test.isError ? " · error" : ""}`}
                   </Typography>
-                  <StandInTag
-                    who={m.server?.name ?? server.url ?? server.command}
-                    testId="mcp-test-simulated"
-                  />
+                  {/* Only a simulated answer says so. */}
+                  {test.simulated ? (
+                    <StandInTag
+                      who={m.server?.name ?? server.url ?? server.command}
+                      testId="mcp-test-simulated"
+                    />
+                  ) : null}
                 </Stack>
                 <Typography
                   typography="s2"
-                  color={test.result.isError ? "error.main" : "text.primary"}
+                  color={test.isError ? "error.main" : "text.primary"}
                   sx={{
                     mt: 0.5,
                     whiteSpace: "pre-wrap",
                     wordBreak: "break-word",
                   }}
                 >
-                  {test.result.content?.map((c) => c.text).join("\n")}
+                  {test.text}
                 </Typography>
               </Box>
             ) : null}

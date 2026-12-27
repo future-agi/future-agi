@@ -285,7 +285,7 @@ export default function SessionDetailDrawer({
                     value: (
                       <CostTotal
                         value={cleanCost(stats.total_cost)}
-                        unpriced={stats.unpriced_requests}
+                        unpriced={stats.unpriced_request_count}
                         requests={stats.request_count}
                       />
                     ),

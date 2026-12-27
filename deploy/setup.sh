@@ -224,10 +224,9 @@ if [[ -f "$ENV_FILE" ]]; then
     say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   fi
   say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
-  # Releases up to v1.68.0 published the UI and gateway on every interface; the
-  # compose files now default both binds to 127.0.0.1. Say so; never write them.
-  # That default is for an unset bind only: set to empty, in the file or the
-  # shell, it is every interface.
+  # The compose files publish the UI and gateway on every interface while their
+  # binds are unset, as releases up to v1.68.0 did. Say so; never write them. A
+  # bind set to empty, in the file or the shell, is every interface by choice.
   unset_binds="" unset_ports=""
   for name in FI_UI_BIND FI_GATEWAY_BIND; do
     if ! setting_assigned "$name" && [[ -z "${!name+x}" ]]; then
@@ -237,7 +236,7 @@ if [[ -f "$ENV_FILE" ]]; then
     fi
   done
   if [[ -n "$unset_binds" ]]; then
-    warn "$ENV_FILE does not set $unset_binds, so this release publishes $unset_ports on 127.0.0.1 only; releases up to v1.68.0 used every interface. If a proxy, load balancer or client on another machine reaches it, set ${unset_binds// and /=0.0.0.0 and }=0.0.0.0 in $ENV_FILE, firewall the port to it, and run setup again. A proxy on this host forwarding to 127.0.0.1 needs nothing. See deploy/README.md, Upgrading a production install."
+    warn "$ENV_FILE does not set $unset_binds, so this release publishes $unset_ports on every interface over plain HTTP, as releases up to v1.68.0 did. Docker's published ports bypass host firewalls such as ufw. If only a proxy on this host reaches it, set ${unset_binds// and /=127.0.0.1 and }=127.0.0.1 in $ENV_FILE and run setup again; otherwise firewall the port to the proxy, load balancer or clients that use it. See deploy/README.md, Upgrading a production install."
   fi
 else
   warn "New configuration only: for retained data, restore the original environment file instead."
@@ -324,6 +323,10 @@ FRONTEND_URL=${FRONTEND_URL}
 BASE_URL=${BASE_URL}
 VITE_HOST_API=${VITE_HOST_API}
 APP_URL=${APP_URL:-${FRONTEND_URL}}
+# Browsers may call the API only from the UI's own address (FRONTEND_URL,
+# APP_URL). To let other web addresses call it, list them in
+# CORS_ALLOWED_ORIGINS; that list must then name the UI as well.
+CORS_RESTRICT_TO_UI=true
 FUTURE_AGI_TELEMETRY_DISABLED=true
 
 # Host binds of the UI (3000) and LLM gateway (8090): this machine only, for a

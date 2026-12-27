@@ -523,6 +523,59 @@ class ImageInitTests(unittest.TestCase):
         self.assertEqual(answer.get("status"), "success", answer)
         return answer.get("data")
 
+    def test_a_python_run_uses_the_packages_of_the_app_image(self):
+        """The packages Python code evals commonly import, each used in a run of its
+        own under the run's address-space and process limits. No run needs a network."""
+        runs = {
+            "jsonschema": "import jsonschema\n"
+            "    jsonschema.validate({'a': 1}, {'required': ['a']})\n    return 'ok'",
+            "yaml": "import yaml\n    return yaml.safe_load('a: ok')['a']",
+            "pydantic": "import pydantic\n"
+            "    Row = pydantic.create_model('Row', a=(str, ...))\n"
+            "    return Row(a='ok').a",
+            "bs4": "import bs4\n"
+            "    return bs4.BeautifulSoup('<b>ok</b>', 'lxml').b.text",
+            "lxml": "import lxml.etree\n    return lxml.etree.fromstring('<a>ok</a>').text",
+            "json_repair": "import json_repair\n    return json_repair.loads('{a: \"ok\"')['a']",
+            "orjson": "import orjson\n    return orjson.loads(orjson.dumps('ok'))",
+            "tenacity": "import tenacity\n"
+            "    return tenacity.Retrying(stop=tenacity.stop_after_attempt(1))(lambda: 'ok')",
+            "sqlparse": "import sqlparse\n    return sqlparse.format('ok')",
+            "sqlglot": "import sqlglot\n    return sqlglot.parse_one('select ok').selects[0].name",
+            "openai": "import openai\n    openai.OpenAI(api_key='synthetic')\n    return 'ok'",
+            "anthropic": "import anthropic\n"
+            "    anthropic.Anthropic(api_key='synthetic')\n    return 'ok'",
+            # Its encodings are downloaded on first use.
+            "tiktoken": "import tiktoken\n"
+            "    return 'ok' if tiktoken.list_encoding_names() else 'none'",
+        }
+        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
+        for package, code in runs.items():
+            body = {
+                "code": f"def evaluate(**kwargs):\n    {code}\n",
+                "language": "python",
+                "timeout": 30,
+            }
+            with self.subTest(package=package):
+                ran = subprocess.run(
+                    ["docker", "exec", "-i", name, "python3", "-I", "-c", EXECUTE_CLIENT],
+                    input=self.TOKEN + "\n" + json.dumps(body),
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr + self.logs(name))
+                answer = json.loads(ran.stdout)
+                if str(answer.get("data")).startswith(SANDBOX_HOST_REFUSAL):
+                    self.skipTest(
+                        "nsjail cannot create namespaces on this host: " + answer["data"]
+                    )
+                self.assertEqual(answer.get("status"), "success", answer)
+                # A string the eval returns is its reason.
+                self.assertEqual(
+                    answer.get("data"), {"result": 1.0, "reason": "ok"}, answer
+                )
+
     def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
         """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py
         and turns /health into 503 with the boot error log line."""

@@ -105,6 +105,10 @@ from simulate.utils.processing_outcomes import (
     is_harness_verdict_withheld,
 )
 from simulate.utils.scenario_rows import org_cells
+from simulate.utils.template_rows import (
+    is_detached_from_template_row,
+    kept_template_row_data,
+)
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -162,6 +166,10 @@ CALL_ROW_METADATA_KEYS = (
     "row_id",
     "persona",
     "persona_attribution",
+    # Read together to tell which row's values a result carries.
+    "scenario_name",
+    "template_row_data_replaced",
+    "template_row_id_replaced",
     "use_case",
     "goal",
     "hosted_harness_receipt",
@@ -662,7 +670,7 @@ def _row_sources(
 ) -> _RowSources:
     metadata = call_row_metadata(call)
     metadata = metadata if isinstance(metadata, dict) else {}
-    row_data = metadata.get("row_data")
+    row_data = kept_template_row_data(metadata, call) or metadata.get("row_data")
     row_data = row_data if isinstance(row_data, dict) else {}
     row_id = str(call.row_id or metadata.get("row_id") or "")
     harness_scenario = harness_scenarios.get(str(call.id))
@@ -718,8 +726,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
-    if detached_template:
+    if is_detached_from_template_row(metadata, call):
         ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
         situation = row_data.get("situation")
     else:
@@ -1279,6 +1286,28 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     return reason[:1].upper() + reason[1:] or None
 
 
+def _cut_off_reason(
+    execution: TestExecution,
+    call: CallExecution,
+    harness_scenario: HostedHarnessScenario | None,
+    receipt: Mapping[str, Any],
+) -> str | None:
+    """What a run that ended as a whole said on a call it cut off: the run's own reason,
+    or the sentence on a harness call that got no receipt (a failed re-run clears the
+    run's). Any other ``ended_reason`` is a provider's code. Raw text, which runs kept
+    before public sentences, is not shown."""
+    from simulate.services.harness_failure_attribution import sanitize_public_text
+
+    reason = (call.ended_reason or "").strip()
+    if not reason or "\n" in reason:
+        return None
+    if call.ended_reason != execution.error_reason and (
+        harness_scenario is None or receipt or " " not in reason
+    ):
+        return None
+    return reason if sanitize_public_text(reason, limit=0) == reason else None
+
+
 def _background_noise_fields(
     call: CallExecution, harness_scenario: HostedHarnessScenario | None
 ) -> dict[str, Any]:
@@ -1496,6 +1525,11 @@ def build_call_rows(
                 )
                 or _concurrency_limit_reason(call)
                 or _errored_reason(outcome, call.error_message)
+                or (
+                    _cut_off_reason(execution, call, harness_scenario, receipt)
+                    if outcome == "error"
+                    else None
+                )
                 or (
                     SILENT_AGENT_SKIP_REASON
                     if silent_agent and outcome != "failed"

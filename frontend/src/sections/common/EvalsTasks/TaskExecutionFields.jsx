@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Autocomplete,
   Box,
   ButtonBase,
@@ -16,49 +17,57 @@ import axios, { endpoints } from "src/utils/axios";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import { webhookPayload } from "./task_webhook";
+import { hasRuleValue, hasText } from "./task_execution";
 
-const hasText = (v) => v !== undefined && v !== null && String(v).trim() !== "";
-// A field the task never had (null, or an untouched empty condition) is
-// omitted, so existing create/duplicate/update payloads keep their shape. A
-// field the user cleared ("" or a condition without a task ID) sends null.
-export const executionPayload = (data) => {
-  const rule = data.run_condition;
-  const ruleTouched =
-    rule && typeof rule === "object" && Object.values(rule).some(hasText);
-  const limit = data.weekly_spend_limit_usd;
-  return {
-    ...(ruleTouched
-      ? {
-          run_condition: rule.task_id?.trim()
-            ? {
-                ...webhookPayload({
-                  webhook_url: "enabled",
-                  webhook_condition: rule,
-                }).webhook_condition,
-                task_id: rule.task_id.trim(),
-              }
-            : null,
-        }
-      : {}),
-    ...(limit === undefined || limit === null
-      ? {}
-      : { weekly_spend_limit_usd: limit === "" ? null : Number(limit) }),
-  };
+export { executionPayload } from "./task_execution";
+
+// What the weekly spend limit does to a task now, from the task's detail read.
+// Null while it holds nothing back.
+export const spendNoticeText = (task) => {
+  const reached = Boolean(task?.spend_limit_reached);
+  const held = Boolean(task?.spend_limit_holds_rows);
+  if (!reached && !held) return null;
+  const why =
+    task.spend_limit_reason === "spend_unknown"
+      ? "This week's spend could not be confirmed, so new evaluations are on hold."
+      : reached
+        ? "Weekly spend limit reached: new evaluations are on hold."
+        : "The weekly spend limit held rows back.";
+  // An unknown charge holds rows back whatever the amount is, so only no limit
+  // or a new week lets them go on.
+  const remedy =
+    task.spend_limit_reason === "spend_unknown" ? "Remove" : "Raise";
+  // A continuous task goes on by itself; a finished pass over past rows does
+  // not, so it is paused until someone resumes it.
+  if (task.run_type === "continuous")
+    return reached
+      ? `${why} They go on after Monday 00:00 UTC, or once you ${remedy.toLowerCase()} the limit.`
+      : null;
+  if (!held) return `${why} The limit resets Monday 00:00 UTC.`;
+  const status = String(task.status || "").toLowerCase();
+  if (status === "pending" || status === "running")
+    return reached
+      ? `${why} The task pauses when the other rows are done.`
+      : null;
+  const next = status === "paused" ? "resume" : "re-run";
+  return reached
+    ? `${why} ${remedy} the limit, or wait until Monday 00:00 UTC, then ${next} the task for the remaining rows.`
+    : `${why} There is room again: ${next} the task for the remaining rows.`;
 };
-export function SpendNotice({ reached, reason }) {
-  if (!reached) return null;
+
+export function SpendNotice({ task, sx }) {
+  const text = spendNoticeText(task);
+  if (!text) return null;
   return (
-    <Typography variant="s1" role="status">
-      {reason === "spend_unknown"
-        ? "New runs are on hold: this week's spend could not be confirmed."
-        : "Weekly spend limit reached. Runs already in progress may finish past the limit (resets Monday 00:00 UTC)"}
-    </Typography>
+    <Alert severity="warning" role="status" sx={sx}>
+      {text}
+    </Alert>
   );
 }
-SpendNotice.propTypes = { reached: PropTypes.bool, reason: PropTypes.string };
-const hasRuleValue = (rule) =>
-  rule && typeof rule === "object" && Object.values(rule).some(hasText);
+SpendNotice.propTypes = { task: PropTypes.object, sx: PropTypes.object };
+
+// Digits and one decimal point, up to the six places the server keeps.
+const LIMIT_TEXT = /^\d*\.?\d{0,6}$/;
 
 const OPERATORS = [
   { value: "gt", label: "above" },
@@ -110,8 +119,14 @@ function useLoaded(load, args) {
   return state.key === key ? state : { loading: Boolean(key) };
 }
 
+// A voice call is evaluated on its conversation span, so its result can decide
+// for a span task and the other way round.
+const rowsOf = (rowType) => (rowType === "voiceCalls" ? "spans" : rowType);
+
 // The same page size the task list sends; typing a name searches the rest.
-const loadProjectTasks = async (project, name) => {
+// Only tasks over the same kind of rows, and never the task itself: the server
+// takes no other.
+const loadProjectTasks = async (project, name, rowType, ownTaskId) => {
   const response = await axios.get(endpoints.project.getEvalTaskList(), {
     params: {
       project_id: project,
@@ -122,7 +137,13 @@ const loadProjectTasks = async (project, name) => {
   });
   const table = response?.data?.result?.table;
   return (Array.isArray(table) ? table : [])
-    .filter((task) => task && typeof task.id === "string")
+    .filter(
+      (task) =>
+        task &&
+        typeof task.id === "string" &&
+        task.id !== ownTaskId &&
+        (!task.row_type || rowsOf(task.row_type) === rowsOf(rowType)),
+    )
     .map((task) => ({ id: task.id, label: task.name || "Untitled task" }));
 };
 
@@ -223,9 +244,12 @@ IdPicker.propTypes = {
   onSearch: PropTypes.func,
 };
 
-export default function TaskExecutionFields({ control, disabled = false }) {
+function RunConditionFields({ control, rowType, disabled }) {
   const rule = useWatch({ control, name: "run_condition" });
   const project = useWatch({ control, name: "project" });
+  // The task being edited, which cannot wait for itself.
+  const ownTaskId = useWatch({ control, name: "samplingTaskId" }) || null;
+  const runType = useWatch({ control, name: "runType" });
   const taskController = useController({
     control,
     name: "run_condition.task_id",
@@ -245,7 +269,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
   const tasks = useLoaded(
     loadProjectTasks,
     open && project && typeof project === "string"
-      ? [project, debouncedTaskSearch]
+      ? [project, debouncedTaskSearch, rowType, ownTaskId]
       : null,
   );
   const upstream = useLoaded(
@@ -279,10 +303,7 @@ export default function TaskExecutionFields({ control, disabled = false }) {
     />
   );
   return (
-    <Box
-      data-run-only-when
-      sx={{ pt: 2, pb: 1, display: "flex", flexDirection: "column", gap: 2 }}
-    >
+    <>
       <ButtonBase
         onClick={() => setUserOpen(!open)}
         aria-expanded={open}
@@ -296,7 +317,9 @@ export default function TaskExecutionFields({ control, disabled = false }) {
       >
         <Iconify
           icon={
-            open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"
+            open
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
           }
           width={14}
         />
@@ -429,25 +452,77 @@ export default function TaskExecutionFields({ control, disabled = false }) {
           sx={{ display: "block", pt: 1 }}
         >
           Leave Task empty to run on every row.
+          {ownTaskId &&
+            (runType === "continuous"
+              ? " A change applies to rows that arrive from now on."
+              : " Rows left out earlier are checked again on every run.")}
         </Typography>
       </Collapse>
-      {field("weekly_spend_limit_usd", "Weekly spend limit", {
-        fieldType: "number",
-        // A text field with a numeric keypad, not the browser's number
-        // spinner; the form still gets a number.
-        type: "text",
-        placeholder: "No limit",
-        inputProps: { inputMode: "decimal", style: { textAlign: "left" } },
-        InputLabelProps: { shrink: true },
-        InputProps: {
+    </>
+  );
+}
+RunConditionFields.propTypes = {
+  control: PropTypes.object.isRequired,
+  rowType: PropTypes.string.isRequired,
+  disabled: PropTypes.bool,
+};
+
+export default function TaskExecutionFields({ control, disabled = false }) {
+  const rowType = useWatch({ control, name: "rowType" }) || "spans";
+  const limit = useController({
+    control,
+    name: "weekly_spend_limit_usd",
+    // Null is "never set", which a save leaves out; "" is a cleared limit.
+    defaultValue: null,
+  });
+  return (
+    <Box
+      data-run-only-when
+      sx={{ pt: 2, pb: 1, display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      {rowType === "sessions" ? (
+        <Typography variant="s2" color="text.secondary">
+          A run condition can be set on tasks that evaluate spans, traces or
+          voice calls, not on session tasks.
+        </Typography>
+      ) : (
+        <RunConditionFields
+          control={control}
+          rowType={rowType}
+          disabled={disabled}
+        />
+      )}
+      {/* The form keeps the amount as typed: a number would lose the point of
+          "12.5" while it is being typed and turn it into 125. */}
+      <TextField
+        name={limit.field.name}
+        inputRef={limit.field.ref}
+        value={limit.field.value ?? ""}
+        onBlur={limit.field.onBlur}
+        onChange={(event) => {
+          const text = event.target.value.replace(/[\s,$]/g, "");
+          if (LIMIT_TEXT.test(text)) limit.field.onChange(text);
+        }}
+        label="Weekly spend limit"
+        size="small"
+        fullWidth
+        disabled={disabled}
+        type="text"
+        placeholder="No limit"
+        inputProps={{ inputMode: "decimal", style: { textAlign: "left" } }}
+        InputLabelProps={{ shrink: true }}
+        InputProps={{
           startAdornment: <InputAdornment position="start">$</InputAdornment>,
           endAdornment: (
             <InputAdornment position="end">per week</InputAdornment>
           ),
-        },
-        helperText:
-          "New evaluation runs stop once recorded spend reaches this weekly limit. Runs already in progress finish and can take spend past it. Blank means no limit. Resets Monday 00:00 UTC.",
-      })}
+        }}
+        error={Boolean(limit.fieldState.error)}
+        helperText={
+          limit.fieldState.error?.message ||
+          "New evaluation runs stop once recorded spend reaches this weekly limit. Runs already in progress finish and can take spend past it. Blank means no limit. Resets Monday 00:00 UTC."
+        }
+      />
     </Box>
   );
 }

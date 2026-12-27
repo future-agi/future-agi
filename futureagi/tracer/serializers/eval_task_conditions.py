@@ -59,10 +59,14 @@ def validate_run_condition(attrs, instance=None):
         if evals is None:
             evals = instance.evals.all()
         eval_ids = {str(getattr(config, "id", config)) for config in evals}
+        # A condition names a task of its own project only, so the dependents
+        # are read inside this project.
         incoming = EvalTask.no_workspace_objects.filter(
-            run_condition__task_id=str(instance.id), deleted=False
-        ).values_list("project_id", "run_condition")
-        for project_id, rule in incoming:
+            project_id=instance.project_id,
+            run_condition__task_id=str(instance.id),
+            deleted=False,
+        ).values_list("name", "project_id", "run_condition")
+        for name, project_id, rule in incoming:
             if (
                 project is None
                 or project_id != project.id
@@ -70,9 +74,18 @@ def validate_run_condition(attrs, instance=None):
                 or str(rule["eval_config_id"]) not in eval_ids
             ):
                 raise serializers.ValidationError(
-                    {"run_condition": "This edit would invalidate a dependent task."}
+                    {
+                        "run_condition": (
+                            f"The run condition of task '{name}' reads an "
+                            "evaluation of this task. Change that condition first."
+                        )
+                    }
                 )
 
+    # An edit that touches none of these cannot break the saved condition, and
+    # a rename must not fail because the task it names was deleted since.
+    if instance is not None and not attrs.keys() & {"run_condition", "project"}:
+        return
     condition = attrs.get("run_condition", getattr(instance, "run_condition", None))
     if not condition:
         return
@@ -89,7 +102,12 @@ def validate_run_condition(attrs, instance=None):
     ).first()
     if upstream is None:
         raise serializers.ValidationError(
-            {"run_condition": "Upstream task must belong to the same project."}
+            {
+                "run_condition": (
+                    "The task this condition reads is not in this project. Choose "
+                    "another task, or clear the run condition."
+                )
+            }
         )
     # The gate looks up upstream results by target type, so a mismatch would
     # leave every downstream row waiting on a result that never exists.
@@ -101,8 +119,8 @@ def validate_run_condition(attrs, instance=None):
         raise serializers.ValidationError(
             {
                 "run_condition": (
-                    "Choose an upstream task that evaluates the same type of rows "
-                    "as this task."
+                    "Choose a task that evaluates the same type of rows as this "
+                    "task: its result is looked up row by row."
                 )
             }
         )
@@ -110,7 +128,12 @@ def validate_run_condition(attrs, instance=None):
         id=condition["eval_config_id"], project=project
     ).exists():
         raise serializers.ValidationError(
-            {"run_condition": "Choose an evaluation configured on the upstream task."}
+            {
+                "run_condition": (
+                    "The chosen evaluation is not on that task. Choose one of its "
+                    "evaluations."
+                )
+            }
         )
 
     def next_task(task_id):

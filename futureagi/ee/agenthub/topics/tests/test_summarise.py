@@ -2,6 +2,7 @@
 model is stubbed; nothing leaves the process)."""
 
 import copy
+import json
 import re
 
 import pytest
@@ -246,6 +247,23 @@ class TestReading:
         assert sent == [summarise.max_tokens_for(len(LENSES))]
         assert spend.calls == 1
 
+    def test_a_larger_model_is_asked_once_more_with_more_room(self, monkeypatch):
+        sent = []
+
+        def complete(messages, model, max_tokens, temperature):
+            sent.append(max_tokens)
+            reply = json.dumps(REPLY) if len(sent) > 1 else ""
+            return reply, 0.0, 10, 20
+
+        monkeypatch.setattr(llm, "_complete", complete)
+        monkeypatch.setattr(llm, "model_for", lambda tier: "thinking-model")
+
+        reading = summarise.summarise(CONTENT, LENSES, tier=llm.THINKING)
+
+        room = summarise.max_tokens_for(len(LENSES))
+        assert sent == [room, min(room * 2, 8000)]
+        assert reading["lenses"]["want"]["answer"]
+
     def test_signals_parse_to_zero_or_one(self, monkeypatch):
         _stub(monkeypatch, REPLY)
 
@@ -420,6 +438,17 @@ class TestReading:
 
         assert reading["lenses"]["short"]["label"] == "Address change refused"
         assert reading["lenses"]["c_goal"]["label"] == "New delivery address"
+
+    def test_a_list_question_that_does_not_apply_keeps_its_label(self, monkeypatch):
+        """A list lens sorts by its label, so it never comes back without one."""
+        reply = copy.deepcopy(REPLY)
+        reply["lenses"]["q2"] = {"answer": "not applicable", "label": "N/A"}
+        _stub(monkeypatch, reply)
+
+        reading = summarise.summarise(CONTENT, LENSES)
+
+        kept = {"answer": "not applicable", "label": "Other"}
+        assert reading["lenses"]["c_plan"] == kept
 
     def test_one_fast_call_with_room_for_every_lens(self, monkeypatch):
         calls = _stub(monkeypatch, REPLY)
@@ -613,6 +642,23 @@ class TestText:
             summarise.summarise(content, LENSES, redact_pii=True)
 
         assert calls == []
+
+    @pytest.mark.parametrize("redact_pii", [True, False])
+    def test_half_an_emoji_does_not_cost_a_session_its_reading(
+        self, monkeypatch, scanner, redact_pii
+    ):
+        """What a sender's own cut leaves of an emoji can't be encoded: the
+        scanner takes no such text, and no model call can carry it."""
+        calls = _stub(monkeypatch, REPLY)
+        content = "[Turn 1] User: Great \ud83d\nAssistant: Thanks, \U0001f600."
+
+        summarise.summarise(content, LENSES, redact_pii=redact_pii)
+        assert summarise._redacted(content)
+
+        prompt = calls[0]["user"]
+        assert "User: Great ?\nAssistant: Thanks, \U0001f600." in prompt
+        for text in [prompt, *scanner]:
+            text.encode("utf-8")
 
     @pytest.mark.parametrize("limit", [26, 22])
     def test_what_a_cut_field_kept_of_a_value_is_redacted(

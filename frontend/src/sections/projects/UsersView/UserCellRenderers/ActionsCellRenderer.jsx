@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import PropTypes from "prop-types";
-import { getDefaultObserveListDateRangeForMode } from "../../dateRangeDefaults";
+import { userDetailPath } from "../userDetailPath";
 
 const ActionsCellRenderer = (props) => {
   const [anchorEl, setAnchorEl] = useState(null);
@@ -30,20 +30,9 @@ const ActionsCellRenderer = (props) => {
     // Route to the user detail page (not the project-level observe page).
     // CrossProjectUserDetailPage reads `userTab` to select the sub-view
     // and renders LLMTracingView / SessionsView in `mode="user"`, which
-    // already scopes the grid to this user. The detail page defaults to
-    // Today, so carry the Users list's date window to both of its tabs.
+    // already scopes the grid to this user.
     const userTab = action === "viewTraces" ? "traces" : "sessions";
-    const dateWindow =
-      searchParams.get("userDateFilter") ||
-      JSON.stringify(getDefaultObserveListDateRangeForMode(false));
-    const detailParams = new URLSearchParams({
-      userTab,
-      sessionDateFilter: dateWindow,
-      primaryTraceDateFilter: dateWindow,
-    });
-    navigate(
-      `/dashboard/users/${encodeURIComponent(userId)}?${detailParams.toString()}`,
-    );
+    navigate(userDetailPath(userId, userTab, searchParams));
   };
 
   const iconStyles = {

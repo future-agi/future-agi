@@ -17,6 +17,9 @@ func TestTextToken(t *testing.T) {
 		"mark before a line break": {"first line.\nsecond line", "first line\nsecond line"},
 		"mark after another word":  {"Über alles.", "über alles"},
 		"depth of indentation":     {"if x:\n  return y", "if x:\n    return y"},
+		"question mark at the end": {"how do i reset my password?", "How do I reset my password"},
+		"question mark, spaces":    {"which is in 2026?  ", "which is in 2026"},
+		"exclamation mark at end":  {"say hello to the team!", "say hello to the team."},
 	}
 	for name, texts := range same {
 		if TextToken(texts[0]) != TextToken(texts[1]) {
@@ -31,8 +34,13 @@ func TestTextToken(t *testing.T) {
 		"a word in a long text":      {long + "Name the biggest risk", long + "Name the smallest risk"},
 		"an id":                      {"balance of user_123", "balance of user_456"},
 		"an id with a longer number": {"reply R3GR-CLEAN", "reply R3GR-CLEAN7"},
-		"question mark":              {"it is ready?", "it is ready."},
+		"question mark inside":       {"is it ready? tell me", "is it ready tell me"},
+		"question mark on its own":   {"what is this ?", "what is this"},
+		"two question marks":         {"is it ready??", "is it ready"},
 		"exclamation mark":           {"!ready", "ready"},
+		"factorial of a number":      {"what is 5!", "what is 5"},
+		"factorial of a letter":      {"what is n!", "what is n"},
+		"factorial in a question":    {"what is 5!?", "what is 5?"},
 		"operator":                   {"x > y", "x < y"},
 		"mark inside a number":       {"add 1.5", "add 15"},
 		"mark inside a word":         {"open a.b", "open ab"},

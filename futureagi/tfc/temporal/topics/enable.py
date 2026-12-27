@@ -40,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import ModuleType
 
 from temporalio import activity, workflow
@@ -381,14 +381,10 @@ def _distance(vector, centroid) -> float | None:
 
 
 def _parse_time(value):
-    if isinstance(value, datetime):
-        return value
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+    """The time with its zone; a stored span time without one is UTC."""
+    from tracer.services.analysis_retention import source_time
+
+    return source_time(value)
 
 
 def _quotes(reading: dict) -> list[dict]:
@@ -748,7 +744,7 @@ def run_enable_discover(input: dict) -> dict:
             if readings and not by_attribute:
                 config.reading_mode = (
                     "basic"
-                    if any(r.get("reading_mode") == "basic" for r in readings.values())
+                    if all(r.get("reading_mode") == "basic" for r in readings.values())
                     else "model"
                 )
                 config.save(update_fields=["reading_mode", "updated_at"])

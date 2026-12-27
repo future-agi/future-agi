@@ -43,7 +43,7 @@ import {
   GatewayPageFrame,
 } from "../components/frame";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { snippetBaseUrl } from "../utils/snippetBaseUrl";
+import { requestBaseUrl } from "../utils/gatewayEndpoint";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
@@ -57,7 +57,13 @@ import {
 } from "../mcp/hooks/useMCPReleaseFeatures";
 import Typography from "@mui/material/Typography";
 import { MCP_SETUP_GUIDE } from "../mcp/MCPOffState";
-import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
+import { MCP_SAVED_SERVERS } from "../mcp/runtimeStrings";
+import { getMCPServerId, getMCPServerToolCount } from "../mcp/utils";
+import ServersTab from "../mcp/servers/ServersTab";
+import {
+  isMCPRuntimeKnownOn,
+  isMCPRuntimeOff,
+} from "../mcp/hooks/mcpRuntimeState";
 import {
   HOSTED_UNAVAILABLE_MESSAGE,
   HOSTED_UNAVAILABLE_TITLE,
@@ -583,9 +589,10 @@ export default function IntegrationsSection() {
     hosted,
     deploymentModeConfirmed,
   } = useGatewayContext();
-  // The address the drawer's copy-ready snippets use: the gateway's public
-  // URL when a reader could call it, else the labelled placeholder.
-  const snippetBase = snippetBaseUrl(gatewayInfo?.baseUrl, {
+  // The address the drawers' copy-ready snippets and Connect via MCP use: the
+  // gateway's public URL when a reader could call it, else the one worked out
+  // from this page, else the labelled placeholder.
+  const snippetBase = requestBaseUrl(gatewayInfo?.baseUrl, {
     hosted,
     deploymentModeConfirmed,
   });
@@ -1253,6 +1260,19 @@ export default function IntegrationsSection() {
       connectedApps,
     };
   }, [apps, readinessByApp]);
+  // The connected apps' tool counts, then each saved server's as the gateway
+  // reports it: a server added by hand is no app. A server with no count in
+  // the status stays unknown.
+  const mcpToolCounts = useMemo(
+    () => [
+      ...connectedSummary.connectedApps,
+      ...(statusError ? [] : mcpStatus?.servers || []).map((row) => ({
+        serverIds: [getMCPServerId(row)],
+        toolCount: getMCPServerToolCount(row),
+      })),
+    ],
+    [connectedSummary.connectedApps, mcpStatus, statusError],
+  );
   const visible = useMemo(() => {
     if (scopeFilter === "all") return baseVisible;
     return baseVisible.filter(
@@ -1691,8 +1711,25 @@ export default function IntegrationsSection() {
       )}
     </>
   );
+  // The page is closed where the gateway does not serve MCP, and every MCP
+  // address leads here: servers saved in the organization's config stay below
+  // it, so an Owner or Admin can still check, change or remove them.
+  const savedServers = mcpStatus?.servers?.length > 0 && (
+    <Box sx={{ mt: 3, display: "flex", flexDirection: "column", gap: 1.5 }}>
+      <Typography component="h2" typography="s1">
+        {MCP_SAVED_SERVERS}
+      </Typography>
+      <ServersTab
+        gatewayId={gatewayId}
+        runtimeOff={mcpOff || hostedSurfaceClosed}
+      />
+    </Box>
+  );
+  // Not after the gateway has said that it serves MCP: returning here would
+  // unmount the open tab with whatever is typed in it.
   if (
     hostedDeployment &&
+    !isMCPRuntimeKnownOn(mcpStatus) &&
     (statusError || mcpStatus?.reason === "gateway_unreachable")
   ) {
     return (
@@ -1708,6 +1745,7 @@ export default function IntegrationsSection() {
           reason={HOSTED_UNKNOWN_MESSAGE}
           onRetry={() => statusRead.refetch?.()}
         />
+        {savedServers}
       </GatewayPageFrame>
     );
   }
@@ -1734,6 +1772,7 @@ export default function IntegrationsSection() {
             guideHref={mcpOff && canEdit ? MCP_SETUP_GUIDE : undefined}
           />
         )}
+        {savedServers}
       </GatewayPageFrame>
     );
   }
@@ -2375,7 +2414,7 @@ export default function IntegrationsSection() {
         mcpConfigLoading={Boolean(universalMcpConfigQuery.isPending)}
         mcpConfigError={Boolean(universalMcpConfigQuery.isError)}
         gatewayKeys={universalMcpKeysQuery.data || []}
-        connectedApps={connectedSummary.connectedApps}
+        connectedApps={mcpToolCounts}
         virtualServersEnabled={
           !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
         }

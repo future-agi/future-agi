@@ -1,12 +1,14 @@
 """Selected-result imports: authored first; execution belongs to the integrator."""
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from django.db import IntegrityError, connection
 from django.urls import path, resolve
+from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.generators import OpenAPISchemaGenerator
 from rest_framework.test import APIClient
@@ -138,6 +140,9 @@ def test_new_dataset_copies_requested_order_full_output_and_zero_score(
 def test_existing_mapping_uses_selected_trial_and_leaves_other_rows(auth_client, world):
     w = world
     old = Row.no_workspace_objects.create(dataset=w.target, order=9)
+    target = Dataset.no_workspace_objects.filter(pk=w.target.pk)
+    long_ago = timezone.now() - timedelta(days=3)
+    target.update(updated_at=long_ago)
     mapping = {
         "input:question": str(w.columns["Question"].id),
         "output": str(w.columns["Reply"].id),
@@ -152,6 +157,8 @@ def test_existing_mapping_uses_selected_trial_and_leaves_other_rows(auth_client,
         trial=2,
     )
     assert response.status_code == 200, response.content
+    # The dataset list's Updated time moves with the added rows.
+    assert target.get().updated_at > long_ago
     result = response.json()["result"]
     assert result["rows_added"] == 3
     assert Row.no_workspace_objects.get(id=old.id).order == 9

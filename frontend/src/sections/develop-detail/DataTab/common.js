@@ -40,6 +40,7 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
+import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
@@ -738,8 +739,8 @@ export const columnActionMenuItems = (
         icon: menuIcons["Edit Column Type"],
       });
     }
-    // L4: a data column's role is stored by edit_dataset_behavior (and read
-    // back from get-dataset-table) on every dataset grid, not only versioned.
+    // A data column's role is stored by edit_dataset_behavior and read back
+    // from get-dataset-table; the server refuses one on a generated column.
     if (roleContext.datasetId && column?.originType === "OTHERS") {
       const current = column?.role ?? null;
       const choose = (role) => () =>
@@ -850,10 +851,12 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const handlerOnSuccess = params?.onSuccess;
 
   const updateCellValue = async (payload, onSuccess, onError) => {
+    const stored = replacesPendingCell(dataset, rowId, columnId);
     try {
       await queueCellWrite(dataset, rowId, columnId, () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
       );
+      stored();
       onSuccess?.();
       if (typeof handlerOnSuccess === "function") {
         handlerOnSuccess();
@@ -867,8 +870,11 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
     } catch (e) {
       logger.error("Failed to update cell:", e);
       onError?.();
+      // A dataset set to reject answers which row and column broke its schema.
+      const reason =
+        e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
       enqueueSnackbar(
-        "Failed to update cell value. Reverting to previous value.",
+        `${reason || "Failed to update cell value."} Reverting to previous value.`,
         {
           variant: "error",
         },
@@ -1199,9 +1205,13 @@ export const normalizeEvalResult = (value, outputType) => {
   return { kind: "empty" };
 };
 
-export const getLabel = (value) => {
+export const getLabel = (value, output) => {
   const v = parsePythonReprIfNeeded(value);
   if (Array.isArray(v) && v[0]) return v[0];
+  // Only a score is a percentage: a choice named "3" stays 3.
+  if (typeof v === "string" && ["choices", "numeric"].includes(output)) {
+    return v;
+  }
 
   if (v && typeof v === "object") {
     const arr = extractChoiceArray(v);

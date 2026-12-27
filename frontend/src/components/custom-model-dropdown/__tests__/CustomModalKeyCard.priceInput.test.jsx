@@ -42,7 +42,10 @@ it("enables saving when an incomplete exponent is cleared without a value change
   fireEvent.input(input); // Clearing the displayed text leaves input.value === "".
   expect(save).toBeEnabled();
   fireEvent.click(save);
-  await waitFor(() => expect(axios.patch).toHaveBeenCalledExactlyOnceWith("/edit/", {
-    id: "model-id", output_token_cost: 0, match_pattern: "", match_priority: 0,
-  }));
+  await waitFor(() =>
+    expect(axios.patch).toHaveBeenCalledExactlyOnceWith("/edit/", {
+      id: "model-id",
+      output_token_cost: 0,
+    }),
+  );
 });

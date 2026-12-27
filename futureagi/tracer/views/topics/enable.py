@@ -207,22 +207,21 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                 preview_id = None
         # A first sort whose workflow ended without marking it live or off
         # would answer "backfilling" below forever: it is recorded as the
-        # failed start it is, and this request starts it again. Asked
-        # outside the lock: it may wait on Temporal.
-        stalled = TopicConfig._base_manager.filter(
+        # failed start it is, and this request starts it again. All of these
+        # may ask Temporal, ClickHouse, the cache or billing, so they run
+        # outside the lock, which a delete and a trace's arrival wait for.
+        saved = TopicConfig._base_manager.filter(
             project_id=scoped.id, deleted=False
         ).first()
-        if stalled is not None:
-            settle_stalled_start(stalled)
-        # These may ask ClickHouse, the cache or billing: outside the lock
-        # too, which a delete and a trace's arrival wait for.
-        unit = setup_preview.default_unit(scoped) if stalled is None else None
-        is_live = stalled is not None and stalled.status == TopicConfigStatus.LIVE
+        if saved is not None:
+            settle_stalled_start(saved)
+        unit = setup_preview.default_unit(scoped) if saved is None else None
+        is_live = saved is not None and saved.status == TopicConfigStatus.LIVE
         covered = _coverage(scoped) if is_live else {}
         capped = (
-            stalled is not None
+            saved is not None
             and not is_live
-            and not stalled.basic_only
+            and not saved.basic_only
             and _cap_reached(organization, scoped)
         )
         month = min(

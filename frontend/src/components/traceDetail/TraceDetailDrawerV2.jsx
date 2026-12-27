@@ -53,10 +53,21 @@ import {
   useDeleteSavedView,
   useReorderSavedViews,
   getOwnViewNames,
-  DEFAULT_VIEW_NAME,
+  defaultViewNameFor,
   findOwnDefaultView,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
+import {
+  completeDrawerView,
+  findSharedDrawerDefault,
+  readOwnDrawerView,
+  readTakenOverDefault,
+  rememberTakenOverDefault,
+  takesOverSharedDefault,
+} from "./sharedDrawerView";
 import { useAuthContext } from "src/auth/hooks";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
@@ -77,16 +88,10 @@ import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
 import AnnotationSidebarContent from "src/components/traceDetailDrawer/AnnotationSidebarContent";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
-import {
-  buildPromptConfigFromSpan,
-  PROMPT_SEED_UNAVAILABLE_MESSAGE,
-  PromptSeedUnavailableError,
-} from "./promptFromSpan";
+import { buildPromptConfigFromSpan } from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import {
   resolveSpanField,
@@ -171,7 +176,6 @@ const ACTION_ITEMS = [
     id: "dataset",
     label: "Move to dataset",
     icon: "solar:database-linear",
-    write: true,
   },
   {
     id: "workbench",
@@ -183,22 +187,26 @@ const ACTION_ITEMS = [
     id: "playground",
     label: "Iterate in agent playground",
     icon: "solar:gamepad-linear",
-    write: true,
   },
-  { id: "tags", label: "Add Tags", icon: "solar:tag-linear", write: true },
-  {
-    id: "annotate",
-    label: "Annotate",
-    icon: "solar:chat-round-line-linear",
-    write: true,
-  },
+  { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
+  { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
   {
     id: "queue",
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
-    write: true,
   },
 ];
+
+// The actions that write, which the server refuses a Viewer: they stay
+// listed, switched off, and say why. Annotate also reads what others noted,
+// so it opens for everyone.
+const VIEWER_OFF_ACTIONS = {
+  dataset: "move traces to a dataset",
+  workbench: "create prompts",
+  playground: "create agents",
+  tags: "add tags",
+  queue: "add to an annotation queue",
+};
 
 // A call whose recording is an attachment (LiveKit, Pipecat) can also open
 // as the Voice Observability left panel. The tab is pinned beside Trace and
@@ -640,8 +648,11 @@ const TraceDetailDrawerV2 = ({
   const navigate = useNavigate();
   const canDeleteTraces = useCanDeleteTraces();
   const { canEdit } = useObserveProjectPermissions();
-  const canWrite = !readOnly && canEdit;
+  // The person's role, unlike `readOnly`: a drawer opened as a shared view.
+  const isViewer = !useCanStartRuns() || !canEdit;
+  const canWrite = !readOnly && !isViewer;
   const viewsReadOnly = !canWrite;
+  const viewReason = isViewer ? viewerCant("save or share views") : undefined;
   const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
   const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
@@ -717,18 +728,11 @@ const TraceDetailDrawerV2 = ({
 
   // Display panel state — load defaults from localStorage
   const storageKey = `trace-view-default-${projectId}`;
-  const readSavedTraceDefault = useCallback((key) => {
-    try {
-      const raw = localStorage?.getItem(key);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }, []);
   const savedDefault = useMemo(
-    () => readSavedTraceDefault(storageKey),
-    [readSavedTraceDefault, storageKey],
+    () => readOwnDrawerView(storageKey),
+    [storageKey],
   );
+  // The Trace tab's display as it was last, for a browser that stores nothing.
   const traceViewStateRef = React.useRef(
     savedDefault ? { key: storageKey, config: savedDefault } : null,
   );
@@ -819,28 +823,69 @@ const TraceDetailDrawerV2 = ({
     }
     return tabs;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customViews, activeDrawerTab]);
+  }, [customViews, activeDrawerTab, viewsReadOnly]);
+
+  const applyDrawerView = useCallback((view) => {
+    const next = completeDrawerView(view);
+    setViewMode(next.viewMode);
+    setSpanTypeFilter(next.spanTypeFilter);
+    setVisibleMetrics(next.visibleMetrics);
+    setShowAgentGraph(next.showAgentGraph);
+    setSpanFilters(next.filters);
+  }, []);
+
+  // The display a member set for everyone. The views arrive after the drawer
+  // opens, so it is taken over then, and each version is looked at once: a
+  // change made in the open drawer is never undone by it.
+  const sharedDefault = useMemo(
+    () => (readOnly ? null : findSharedDrawerDefault(customViews)),
+    [customViews, readOnly],
+  );
+  const lookedAtSharedRef = React.useRef(null);
+  useEffect(() => {
+    if (!sharedDefault || activeDrawerTab !== "trace") return;
+    const version = `${projectId}|${sharedDefault.at}`;
+    if (lookedAtSharedRef.current === version) return;
+    lookedAtSharedRef.current = version;
+    const current = {
+      viewMode,
+      spanTypeFilter,
+      visibleMetrics,
+      showAgentGraph,
+      filters: spanFilters,
+    };
+    const takenOver = readTakenOverDefault(projectId);
+    if (
+      !takesOverSharedDefault({ shared: sharedDefault, takenOver, current })
+    ) {
+      return;
+    }
+    rememberTakenOverDefault(projectId, sharedDefault);
+    applyDrawerView(sharedDefault.view);
+  }, [
+    sharedDefault,
+    activeDrawerTab,
+    projectId,
+    viewMode,
+    spanTypeFilter,
+    visibleMetrics,
+    showAgentGraph,
+    spanFilters,
+    applyDrawerView,
+  ]);
 
   // Apply saved view config when switching tabs
   const handleTabChange = useCallback(
     (tabId) => {
       setActiveDrawerTab(tabId);
       if (tabId === "trace") {
-        // Restore the latest saved Trace settings rather than the stale
-        // mount-time snapshot, falling back to in-memory state if storage fails.
-        const fallback =
+        // Back to the person's own display, as the Trace tab last stored it,
+        // or as this drawer remembers it when storage fails.
+        const remembered =
           traceViewStateRef.current?.key === storageKey
             ? traceViewStateRef.current.config
             : null;
-        const def =
-          readSavedTraceDefault(storageKey) || fallback || DEFAULT_VIEW_CONFIG;
-        setViewMode(def.viewMode || "tree");
-        setSpanTypeFilter(def.spanTypeFilter ?? null);
-        setVisibleMetrics(
-          def.visibleMetrics || DEFAULT_VIEW_CONFIG.visibleMetrics,
-        );
-        setShowAgentGraph(def.showAgentGraph ?? true);
-        setSpanFilters(def.filters || []);
+        applyDrawerView(readOwnDrawerView(storageKey) || remembered);
         return;
       }
       const tab = drawerTabs.find((t) => t.id === tabId);
@@ -855,7 +900,7 @@ const TraceDetailDrawerV2 = ({
         setSpanFilters(tab.config.filters || []);
       }
     },
-    [drawerTabs, readSavedTraceDefault, storageKey],
+    [drawerTabs, storageKey, applyDrawerView],
   );
 
   // Auto-save display settings when they change (debounced)
@@ -905,13 +950,104 @@ const TraceDetailDrawerV2 = ({
     updateSavedView,
   ]);
 
-  // Reset view to defaults
+  // Reset view to the default for everyone, or the built-in one
   const handleResetView = useCallback(() => {
-    setViewMode(DEFAULT_VIEW_CONFIG.viewMode);
-    setSpanTypeFilter(DEFAULT_VIEW_CONFIG.spanTypeFilter);
-    setVisibleMetrics(DEFAULT_VIEW_CONFIG.visibleMetrics);
-    setShowAgentGraph(DEFAULT_VIEW_CONFIG.showAgentGraph);
-  }, []);
+    const def = sharedDefault?.view ?? DEFAULT_VIEW_CONFIG;
+    setViewMode(def.viewMode);
+    setSpanTypeFilter(def.spanTypeFilter);
+    setVisibleMetrics(def.visibleMetrics);
+    setShowAgentGraph(def.showAgentGraph);
+    // The filters a default has are part of it; without any, the person's stay.
+    if (def.filters?.length) setSpanFilters(def.filters);
+  }, [sharedDefault]);
+
+  // "Set default for everyone" — on the Trace tab, the display members who
+  // have not changed theirs get; on a saved view, the view becomes shared.
+  const handleSetDefaultView = useCallback(() => {
+    if (viewsReadOnly) return;
+    const onDone = {
+      onSuccess: () =>
+        enqueueSnackbar("View set as default for everyone", {
+          variant: "success",
+        }),
+      onError: (err) =>
+        enqueueSnackbar(
+          getRequestErrorMessage(err, "Failed to set view as default"),
+          { variant: "error" },
+        ),
+    };
+
+    if (activeDrawerTab !== "trace") {
+      // Flip visibility only. This branch handles non-"trace" (imagine) tabs,
+      // whose config is a different shape — resending the trace-shaped config
+      // below would corrupt it (the same reason auto-save skips imagine tabs).
+      updateSavedView({ id: activeDrawerTab, visibility: "project" }, onDone);
+      return;
+    }
+
+    const config = {
+      display: {
+        viewMode,
+        spanTypeFilter,
+        visibleMetrics,
+        showAgentGraph,
+        filters: spanFilters,
+      },
+    };
+
+    const onShared = {
+      ...onDone,
+      onSuccess: (response) => {
+        // The person who set it follows it like everyone else, so a later
+        // default of a teammate reaches them too.
+        const at = response?.data?.result?.updated_at;
+        if (at) {
+          rememberTakenOverDefault(projectId, { at, view: config.display });
+        }
+        onDone.onSuccess();
+      },
+    };
+
+    // The drawer's own tab type: a "traces" view belongs to the trace list,
+    // whose "Default View" this would overwrite. Adopt the user's own drawer
+    // default (a blind create would 400 on the name); a teammate's is never
+    // overwritten, the one set last counts.
+    const existingDefault = findOwnDefaultView(customViews, {
+      tabType: TRACE_DRAWER_TAB_TYPE,
+      userId: user?.id,
+    });
+    if (existingDefault) {
+      updateSavedView(
+        { id: existingDefault.id, visibility: "project", config },
+        onShared,
+      );
+      return;
+    }
+
+    createSavedView(
+      {
+        project_id: projectId,
+        name: defaultViewNameFor(TRACE_DRAWER_TAB_TYPE),
+        tab_type: TRACE_DRAWER_TAB_TYPE,
+        visibility: "project",
+        config,
+      },
+      onShared,
+    );
+  }, [
+    activeDrawerTab,
+    viewMode,
+    spanTypeFilter,
+    visibleMetrics,
+    showAgentGraph,
+    spanFilters,
+    projectId,
+    customViews,
+    user,
+    updateSavedView,
+    createSavedView,
+    viewsReadOnly,
+  ]);
 
   // Create new view from current config (called from "+" button or filter save)
   // Save View popover state
@@ -1045,6 +1181,10 @@ const TraceDetailDrawerV2 = ({
   const rawSpans = data?.observation_spans;
   const summary = data?.summary;
   const graph = data?.graph;
+  // A trace kept with an experiment's result (experiment_run_traces.py) is in
+  // no project, so nothing that acts on a stored trace finds it: no link, tag,
+  // annotation, queue or dataset row can be made from it here.
+  const locked = readOnly || data?.trace?.metadata?.source === "recorded_trace";
 
   // Only an open, writable drawer outside a shared link, scoped to a project
   // UUID, offers the Conversation view, and only for a call recorded as an
@@ -1189,18 +1329,10 @@ const TraceDetailDrawerV2 = ({
   const visibleActionItems = useMemo(() => {
     const span = selectedSpanData ? getSpan(selectedSpanData) : null;
     const type = (span?.observation_type || "").toLowerCase();
-    const hasPromptTemplate = Boolean(
-      span?.prompt_template_id || span?.promptTemplateId,
+    return ACTION_ITEMS.filter(
+      (item) => !item.spanTypes || item.spanTypes.includes(type),
     );
-    return ACTION_ITEMS.filter((item) => {
-      if (item.write && !canWrite) return false;
-      if (item.spanTypes && !item.spanTypes.includes(type)) return false;
-      if (item.id === "workbench" && !canWrite && !hasPromptTemplate) {
-        return false;
-      }
-      return true;
-    });
-  }, [selectedSpanData, canWrite]);
+  }, [selectedSpanData]);
 
   const handleAction = useCallback(
     (actionId, anchorEl) => {
@@ -1211,23 +1343,11 @@ const TraceDetailDrawerV2 = ({
       setActionsAnchorEl(null);
 
       const span = selectedSpanData ? getSpan(selectedSpanData) : null;
-      if (!canWrite) {
-        if (
-          actionId === "tags" ||
-          actionId === "annotate" ||
-          actionId === "dataset" ||
-          actionId === "queue" ||
-          actionId === "playground"
-        ) {
-          return;
-        }
-        if (
-          actionId === "workbench" &&
-          !(span?.prompt_template_id || span?.promptTemplateId)
-        ) {
-          return;
-        }
-      }
+      // Off for a Viewer in the menu, and refused here however it was asked.
+      const opensSavedPrompt =
+        actionId === "workbench" &&
+        Boolean(span?.prompt_template_id || span?.promptTemplateId);
+      if (isViewer && VIEWER_OFF_ACTIONS[actionId] && !opensSavedPrompt) return;
 
       switch (actionId) {
         case "queue":
@@ -1256,23 +1376,7 @@ const TraceDetailDrawerV2 = ({
             );
             break;
           }
-          // The input is only a shortened preview: never seed a prompt from it.
-          if (isSideUnavailable(span, "input")) {
-            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
-              variant: "warning",
-            });
-            break;
-          }
-          let promptConfig;
-          try {
-            promptConfig = buildPromptConfigFromSpan(span);
-          } catch (err) {
-            if (!(err instanceof PromptSeedUnavailableError)) throw err;
-            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
-              variant: "warning",
-            });
-            break;
-          }
+          const promptConfig = buildPromptConfigFromSpan(span);
           const {
             messages,
             variableNames,
@@ -1381,7 +1485,7 @@ const TraceDetailDrawerV2 = ({
       traceId,
       actionsAnchorEl,
       queryClient,
-      canWrite,
+      isViewer,
     ],
   );
 
@@ -1504,7 +1608,7 @@ const TraceDetailDrawerV2 = ({
           }
           isFullscreen={isFullscreen}
           onOpenNewTab={
-            readOnly || initialFullscreen || hideOpenInNewTab
+            locked || initialFullscreen || hideOpenInNewTab
               ? undefined
               : () => {
                   if (traceId && projectId) {
@@ -1530,7 +1634,7 @@ const TraceDetailDrawerV2 = ({
               enqueueSnackbar("Trace downloaded", { variant: "success" });
             }
           }}
-          onShare={canWrite ? () => setShareDialogOpen(true) : undefined}
+          onShare={locked ? undefined : () => setShareDialogOpen(true)}
           onDelete={deletable ? () => setDeleteTraceOpen(true) : undefined}
           canDelete={canDeleteTraces}
           deleteDisabledReason={TRACE_DELETE_NOTICE}
@@ -1548,7 +1652,8 @@ const TraceDetailDrawerV2 = ({
           canManageViews={!viewsReadOnly}
           onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
-          onCreateTab={handleCreateView}
+          onCreateTab={isViewer ? undefined : handleCreateView}
+          createTabDisabledReason={viewReason}
           onCreateImagineTab={handleCreateImagineTab}
           onReorderTabs={
             viewsReadOnly
@@ -1601,7 +1706,9 @@ const TraceDetailDrawerV2 = ({
             showAgentGraph={showAgentGraph}
             onToggleAgentGraph={() => setShowAgentGraph((prev) => !prev)}
             onResetView={handleResetView}
-            hideSetDefault={viewsReadOnly}
+            onSetDefaultView={isViewer ? undefined : handleSetDefaultView}
+            setDefaultDisabledReason={viewReason}
+            hideSetDefault={readOnly}
           />
         )}
 
@@ -1950,13 +2057,9 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={
-                      !readOnly && visibleActionItems.length > 0
-                        ? handleAction
-                        : undefined
-                    }
+                    onAction={locked ? undefined : handleAction}
                     canEdit={canWrite}
-                    readOnly={readOnly}
+                    readOnly={locked}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
                     drawerOpen={open}
@@ -2118,13 +2221,9 @@ const TraceDetailDrawerV2 = ({
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
-                    onAction={
-                      !readOnly && visibleActionItems.length > 0
-                        ? handleAction
-                        : undefined
-                    }
+                    onAction={locked ? undefined : handleAction}
                     canEdit={canWrite}
-                    readOnly={readOnly}
+                    readOnly={locked}
                     onSelectSpan={handleViewSpan}
                     initialEvalFocus={initialEvalFocus}
                     drawerOpen={open}
@@ -2201,35 +2300,48 @@ const TraceDetailDrawerV2 = ({
               },
             },
           }}
+          // Arrow keys reach a Viewer's switched-off items and their reason.
+          MenuListProps={{ disabledItemsFocusable: isViewer }}
         >
           {visibleActionItems.map((item) => {
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
-            // A saved prompt template opens as is; otherwise the prompt would
-            // be seeded from an input that is only a shortened preview.
-            const workbenchInputUnavailable =
+            const opensSavedPrompt =
               item.id === "workbench" &&
-              !(span?.prompt_template_id || span?.promptTemplateId) &&
-              isSideUnavailable(span, "input");
-            // A disabled MenuItem has pointer-events: none; re-enable them on
-            // the marker so its tooltip can explain why. A click on it bubbles
-            // to handleAction, whose guard only shows the warning.
-            const workbenchMarkerSx = workbenchInputUnavailable
-              ? {
-                  "&.Mui-disabled [data-testid='content-unavailable-chip']": {
-                    pointerEvents: "auto",
-                  },
-                }
-              : undefined;
+              Boolean(span?.prompt_template_id || span?.promptTemplateId);
+            const viewerOff = VIEWER_OFF_ACTIONS[item.id];
+            if (isViewer && viewerOff && !opensSavedPrompt) {
+              // aria-disabled keeps the item focusable and under the pointer,
+              // so its reason can be read; a click or Enter does nothing.
+              return (
+                <Tooltip
+                  key={item.id}
+                  title={viewerCant(viewerOff)}
+                  placement="left"
+                  describeChild
+                >
+                  <MenuItem
+                    aria-disabled="true"
+                    disableRipple
+                    sx={{
+                      opacity: (theme) => theme.palette.action.disabledOpacity,
+                      cursor: "default",
+                      "&:hover": { backgroundColor: "transparent" },
+                    }}
+                  >
+                    <Iconify icon={item.icon} width={14} />
+                    {item.label}
+                  </MenuItem>
+                </Tooltip>
+              );
+            }
             return (
               <MenuItem
                 key={item.id}
                 onClick={(e) => handleAction(item.id, e.currentTarget)}
                 disabled={
-                  workbenchInputUnavailable ||
                   (item.id === "workbench" && isCreatingDraft) ||
                   (item.id === "playground" && isCreatingGraph)
                 }
-                sx={workbenchMarkerSx}
               >
                 <Iconify icon={item.icon} width={14} />
                 {item.id === "workbench" && isCreatingDraft
@@ -2237,9 +2349,6 @@ const TraceDetailDrawerV2 = ({
                   : item.id === "playground" && isCreatingGraph
                     ? "Creating agent graph..."
                     : item.label}
-                {workbenchInputUnavailable && (
-                  <ContentUnavailableChip sides={["input"]} compact />
-                )}
               </MenuItem>
             );
           })}
@@ -2359,7 +2468,7 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Add Tags Popover */}
-        {canWrite && (
+        {!locked && canWrite && (
           <AddTagsPopover
             anchorEl={tagsAnchorEl}
             open={Boolean(tagsAnchorEl)}
@@ -2433,6 +2542,12 @@ const TraceDetailDrawerV2 = ({
               setDeleteTraceOpen(false);
               refreshParentGrid?.();
               onClose?.();
+            }}
+            onOutcomeUnknown={() => {
+              // The server may still be deleting it: only the list is read
+              // again, the drawer stays open on the trace.
+              setDeleteTraceOpen(false);
+              refreshParentGrid?.();
             }}
           />
         )}

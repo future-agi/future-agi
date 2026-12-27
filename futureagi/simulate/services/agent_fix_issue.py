@@ -10,7 +10,6 @@ launch's own rules, and a refusal becomes the job's ending.
 from __future__ import annotations
 
 from datetime import timedelta
-from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -749,7 +748,7 @@ def _run(
             raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
-            requested_budget_usd=Decimal(launch.budget_credits),
+            requested_budget_usd=launch.budget_credits,
             consume_rate=False,
         ):
             raise blocked

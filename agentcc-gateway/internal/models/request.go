@@ -71,6 +71,9 @@ type ChatCompletionRequest struct {
 	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
 	// attempt ask it once (gemini_tool_schema.go). nil works, too.
 	ToolWords *ToolWords `json:"-"`
+	// CountDense lets billing.EstimateInputTokens count the messages by
+	// tokenizer.EstimateDenseTokens. It is set on the copy that a strict budget sizes.
+	CountDense bool `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`

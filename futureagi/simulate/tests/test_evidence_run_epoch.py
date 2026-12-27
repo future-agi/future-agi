@@ -50,7 +50,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 from simulate.tests.test_harness_versioning_record import _authoring
 from tfc.ee_gating import EEFeature, FeatureUnavailable
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 
 @pytest.fixture(autouse=True)
@@ -227,6 +227,29 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     boundaries.workflow.assert_called_once_with(str(only.id))
     assert again.status_code == 409, again.content
     assert AgentFixIssueJob.no_workspace_objects.count() == 1
+
+
+def test_run_epoch_over_http_keeps_the_cents_of_a_budget_in_cent_credits(
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
+):
+    made, case = _reviewed(environment, project)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            _route(environment, made, "run-epoch/"),
+            {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 50},
+            format="json",
+            HTTP_X_FI_CREDIT_UNIT="",
+        )
+
+    assert response.status_code == 200, response.content
+    [only] = AgentFixIssueJob.no_workspace_objects.all()
+    assert only.launch["budget_credits"] == 0.5
 
 
 def test_run_epoch_over_http_without_the_plan_feature_starts_nothing(

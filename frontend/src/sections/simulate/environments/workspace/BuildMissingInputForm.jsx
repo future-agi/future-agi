@@ -22,6 +22,7 @@ import {
   useResumeBuild,
   useRetryBuild,
 } from "src/api/simulate-environments/retryBuild";
+import { replayBlockProps } from "src/utils/replay-block";
 import ViewerLock from "../components/ViewerLock";
 import { refusalText } from "./evals/refusalText";
 import { BUILD_STOPPED_COPY as C, WORKSPACE_COPY } from "./workspace.constants";
@@ -438,6 +439,9 @@ export default function BuildMissingInputForm({
 
           return (
             <TextField
+              {...(isSecret || field.kind === "env_var"
+                ? replayBlockProps()
+                : {})}
               key={field.key}
               size="small"
               fullWidth

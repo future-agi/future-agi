@@ -17,8 +17,8 @@ import {
 } from "../guardrails/catalog/rule-model";
 
 import {
+  GATEWAY_CONFIG_QUERY_KEY,
   asRequestError,
-  refreshGatewayConfig,
 } from "../providers/hooks/useGatewayConfig";
 import { writableOrgConfig } from "../utils/orgConfig";
 
@@ -479,13 +479,21 @@ export async function postGuardrailsWithCredential(
 // re-read: a next save made from the org config of before this one would send
 // its version, and be refused for the user's own change.
 export function refreshAfterConfigSave(queryClient, ...alsoStaleKeys) {
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: [ORG_CONFIG_QUERY_KEY] }),
-    refreshGatewayConfig(
-      queryClient,
-      [ORG_CONFIG_HISTORY_QUERY_KEY],
-      ...alsoStaleKeys,
+  const orgConfig = queryClient.invalidateQueries({
+    queryKey: [ORG_CONFIG_QUERY_KEY],
+  });
+  [
+    [ORG_CONFIG_HISTORY_QUERY_KEY],
+    ...alsoStaleKeys.filter(
+      ([name]) =>
+        name !== ORG_CONFIG_QUERY_KEY &&
+        name !== ORG_CONFIG_HISTORY_QUERY_KEY &&
+        name !== GATEWAY_CONFIG_QUERY_KEY,
     ),
+  ].forEach((queryKey) => queryClient.invalidateQueries({ queryKey }));
+  return Promise.all([
+    orgConfig,
+    queryClient.invalidateQueries({ queryKey: [GATEWAY_CONFIG_QUERY_KEY] }),
   ]);
 }
 

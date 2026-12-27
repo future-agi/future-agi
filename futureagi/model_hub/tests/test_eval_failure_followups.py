@@ -651,6 +651,14 @@ def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
         "mark_running",
         MagicMock(),
     )
+    # Both read the database: no recorded run scores this evaluation.
+    monkeypatch.setattr(
+        "model_hub.services.experiment_submit.recorded_run_scores",
+        lambda *_a: False,
+    )
+    monkeypatch.setattr(
+        "model_hub.services.experiment_submit.mark_results_in_cells", MagicMock()
+    )
     monkeypatch.setattr(
         user_evaluation,
         "EvaluationRunner",

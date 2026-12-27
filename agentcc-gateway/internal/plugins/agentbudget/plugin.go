@@ -65,8 +65,8 @@ type Deps struct {
 	OwnKeyPrices models.PriceLookup
 	// MaxOutput is a model's max output tokens, 0 when unknown.
 	MaxOutput func(providerID, model string) int
-	// OwnKeyHop is the price that an attempt on an own key is charged at; nil
-	// reads OwnKeyPrices. Facts is what is known about a model.
+	// OwnKeyHop is the price that an attempt on an own key is recorded at; nil
+	// reads OwnKeyPrices. Facts is what is known about a model on credits.
 	OwnKeyHop func(rc *models.RequestContext, kind models.AttemptKind, providerID, model string) (admission.Hop, bool)
 	Facts     func(rc *models.RequestContext, providerID, model string) ModelFacts
 	// OrgConfig is an org's stored config, for calls that reach the plugin
@@ -135,7 +135,7 @@ type runState struct {
 	skipStore bool // nothing to hold: no store and no budget sent, or fail-open
 	reserved  bool
 	moreHolds []string // of further attempts (holdMore)
-	estMicros int64    // the call's worst case, as held, without ListedFees
+	estMicros int64    // the call's worst case, as held
 	estPriced bool
 	// The provider and model that fit checked on an own key, for HoldAttempt.
 	fitProvider, fitModel string
@@ -335,9 +335,6 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 		return est.explain(refusal, res.RemainingMicros())
 	}
 	st.reserved, st.estMicros, st.estPriced = true, held, est.priced
-	if m := rc.Billing.Maximum; m != nil && m.InRun {
-		st.estMicros = max(est.micros, est.held-m.ListedFees)
-	}
 	if st.strict != nil {
 		st.strict.MarkRunReady()
 	}

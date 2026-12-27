@@ -17,6 +17,7 @@ import { useConfirmRemoval } from "../../hooks/useConfirmRemoval";
 import { useAvailableModels } from "../../hooks/useAvailableModels";
 import {
   entryAction,
+  modelLimitsIdle,
   tagBudgetWaits,
   waitingTagWords,
 } from "../../budgets/budgetLevels";
@@ -190,6 +191,40 @@ WaitingTag.propTypes = {
   onStart: PropTypes.func.isRequired,
 };
 
+// The model limits of a budget without a limit of its own apply only where the
+// budget says so (per_model_alone). A tag budget says it with request_tags, which
+// the server adds when the budget is saved.
+const appliesModelLimitsByField = (levelKey, entry) =>
+  levelKey !== "tags" && !(Number(entry.limit) > 0);
+
+const WaitingModelLimits = ({ name, onStart }) => (
+  <Stack
+    direction="row"
+    alignItems="center"
+    flexWrap="wrap"
+    gap={1}
+    sx={{ mt: 0.5, pl: 2 }}
+  >
+    <Typography typography="s3" color="text.secondary">
+      These model limits do not apply yet, because this budget has no limit of
+      its own. They apply once one of them is changed and saved.
+    </Typography>
+    <Button
+      size="small"
+      variant="outlined"
+      onClick={onStart}
+      aria-label={`Let the model limits of ${name} apply`}
+    >
+      Let them apply
+    </Button>
+  </Stack>
+);
+
+WaitingModelLimits.propTypes = {
+  name: PropTypes.string.isRequired,
+  onStart: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // One scope (teams, users, keys, tags): heading + note + count, disclosure,
 // aligned rows, one add row
@@ -199,6 +234,7 @@ const BudgetScopeSection = ({
   note,
   levelKey,
   entries,
+  saved,
   onUpdate,
   addLabel,
   placeholder,
@@ -251,6 +287,29 @@ const BudgetScopeSection = ({
     const updated = { ...items };
     updated[name] = { ...(updated[name] || {}), [field]: value };
     onUpdate(updated);
+  };
+
+  // A model limit that is typed here applies, also without a limit above it. When
+  // the last one is put back as it was saved, whether they apply is, too.
+  const handleModelLimits = (name, perModel) => {
+    const entry = items[name] || {};
+    const savedEntry = saved?.[name] || {};
+    const savedLimits = savedEntry.per_model || savedEntry.perModel || {};
+    const hasTyped = (limits) =>
+      Object.entries(limits || {}).some(
+        ([model, limit]) =>
+          Number(limit) > 0 && Number(limit) !== Number(savedLimits[model]),
+      );
+    const updated = { ...entry, per_model: perModel };
+    if (hasTyped(perModel)) {
+      if (appliesModelLimitsByField(levelKey, entry))
+        updated.per_model_alone = true;
+    } else if (hasTyped(entry.per_model || entry.perModel)) {
+      if (savedEntry.per_model_alone === undefined)
+        delete updated.per_model_alone;
+      else updated.per_model_alone = savedEntry.per_model_alone;
+    }
+    onUpdate({ ...items, [name]: updated });
   };
 
   return (
@@ -331,6 +390,9 @@ const BudgetScopeSection = ({
                 const config = cfg || {};
                 const hardValue =
                   config.hard !== undefined ? config.hard : true;
+                const tagWaits = tagBudgetWaits(name, config, waiting);
+                const limitsWait =
+                  (levelKey !== "tags" || tagWaits) && modelLimitsIdle(config);
                 return (
                   <Box
                     key={name}
@@ -389,7 +451,7 @@ const BudgetScopeSection = ({
                         onClick={() => handleRemove(name)}
                       />
                     </Box>
-                    {tagBudgetWaits(name, config, waiting) && (
+                    {tagWaits && !limitsWait && (
                       <WaitingTag
                         name={name}
                         entry={config}
@@ -400,14 +462,26 @@ const BudgetScopeSection = ({
                     )}
                     <PerModelLimits
                       perModel={config.per_model || config.perModel}
-                      onUpdate={(pm) =>
-                        handleEntryChange(name, "per_model", pm)
-                      }
+                      onUpdate={(pm) => handleModelLimits(name, pm)}
                       newModelName={typed[budgetField(levelKey, name)] ?? ""}
                       onType={(model) =>
                         onType({ [budgetField(levelKey, name)]: model })
                       }
                     />
+                    {limitsWait && (
+                      <WaitingModelLimits
+                        name={name}
+                        onStart={() =>
+                          handleEntryChange(
+                            name,
+                            levelKey === "tags"
+                              ? "request_tags"
+                              : "per_model_alone",
+                            true,
+                          )
+                        }
+                      />
+                    )}
                   </Box>
                 );
               })}
@@ -437,6 +511,8 @@ BudgetScopeSection.propTypes = {
   note: PropTypes.string.isRequired,
   levelKey: PropTypes.string.isRequired,
   entries: PropTypes.object,
+  // The entries as they are saved.
+  saved: PropTypes.object,
   onUpdate: PropTypes.func.isRequired,
   addLabel: PropTypes.string.isRequired,
   placeholder: PropTypes.string,

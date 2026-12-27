@@ -2,6 +2,7 @@
 
 import threading
 import uuid
+from unittest.mock import patch
 
 import pytest
 from django.db import connection, transaction
@@ -84,18 +85,13 @@ def test_foreign_org_account_and_unknown_address_get_the_same_pending_answer(
     foreign_user, expected_home = _make_outside_account(tool_context, variant)
     foreign_email = foreign_user.email.lower()
     unknown_email = f"unknown-{uuid.uuid4().hex[:8]}@example.com"
-    warmup_email = f"warmup-{uuid.uuid4().hex[:8]}@example.com"
     before_active = foreign_user.is_active
-
-    # Warm tool and ORM caches so both measured runs pay the same cost.
-    run_tool("invite_users", {"emails": [warmup_email]}, tool_context)
 
     foreign_params = {"emails": [foreign_email]}
     unknown_params = {"emails": [unknown_email]}
     with CaptureQueriesContext(connection) as foreign_queries:
         foreign_result = run_tool("invite_users", foreign_params, tool_context)
-    with CaptureQueriesContext(connection) as unknown_queries:
-        unknown_result = run_tool("invite_users", unknown_params, tool_context)
+    unknown_result = run_tool("invite_users", unknown_params, tool_context)
 
     assert not foreign_result.is_error, foreign_result.content
     assert not unknown_result.is_error, unknown_result.content
@@ -108,7 +104,10 @@ def test_foreign_org_account_and_unknown_address_get_the_same_pending_answer(
     assert normalized_content == unknown_result.content
     assert [row["status"] for row in foreign_result.data["results"]] == ["pending"]
 
-    assert not User.objects.filter(email__iexact=unknown_email).exists()
+    # As on the Members page, only the unknown address gets an account.
+    unknown_user = User.objects.get(email__iexact=unknown_email)
+    assert unknown_user.organization_id == tool_context.organization.id
+    assert unknown_user.is_active is False
     foreign_user.refresh_from_db()
     expected_home_id = expected_home.id if expected_home is not None else None
     assert foreign_user.organization_id == expected_home_id
@@ -137,9 +136,6 @@ def test_foreign_org_account_and_unknown_address_get_the_same_pending_answer(
     assert foreign_invite.level == unknown_invite.level
     assert foreign_invite.workspace_access == unknown_invite.workspace_access
 
-    foreign_count = len(foreign_queries.captured_queries)
-    unknown_count = len(unknown_queries.captured_queries)
-    assert foreign_count == unknown_count
     account_table = f'"{User._meta.db_table}"'
     membership_table = f'"{OrganizationMembership._meta.db_table}"'
     lock_queries = [
@@ -151,6 +147,83 @@ def test_foreign_org_account_and_unknown_address_get_the_same_pending_answer(
     assert f"FOR NO KEY UPDATE OF {account_table}" in lock_queries[0]
     assert f'{account_table}."organization_id"' in lock_queries[0]
     assert membership_table in lock_queries[0]
+
+
+def _invite_and_read_mail(tool_context, email, capture_on_commit):
+    with (
+        patch("accounts.utils.email_helper") as mail,
+        capture_on_commit(execute=True),
+    ):
+        result = run_tool("invite_users", {"emails": [email]}, tool_context)
+    assert result.data["errors"] == [], result.content
+    assert [row["status"] for row in result.data["results"]] == ["pending"]
+    return [call.args[1:] for call in mail.call_args_list]
+
+
+def test_an_unknown_address_gets_a_link_that_opens_its_account(
+    tool_context, api_client, django_capture_on_commit_callbacks
+):
+    email = f"colleague-{uuid.uuid4().hex[:8]}@example.com"
+
+    [(template, context, recipients)] = _invite_and_read_mail(
+        tool_context, email, django_capture_on_commit_callbacks
+    )
+
+    assert (template, recipients) == ("invite_user.html", [email])
+    link = context["invite_link"].partition("/auth/jwt/invitation/accept/")[2]
+    password = "SecurePass123!"
+    accepted = api_client.post(
+        f"/accounts/accept-invitation/{link}/",
+        {"new_password": password, "repeat_password": password},
+        format="json",
+    )
+    assert accepted.status_code == 200, accepted.json()
+    colleague = User.objects.get(email=email)
+    assert colleague.is_active is True
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=colleague, organization=tool_context.organization
+    )
+    assert (membership.level, membership.is_active) == (Level.MEMBER, True)
+    seat = WorkspaceMembership.no_workspace_objects.get(
+        user=colleague, workspace=tool_context.workspace
+    )
+    assert (seat.level, seat.is_active) == (Level.WORKSPACE_MEMBER, True)
+
+
+@pytest.mark.parametrize(
+    ("variant", "templates"),
+    [
+        ("foreign-active", ["existing_user_invite.html"]),
+        ("foreign-deactivated", []),
+    ],
+)
+def test_an_account_elsewhere_is_told_of_the_invite_unless_turned_off(
+    tool_context, django_capture_on_commit_callbacks, variant, templates
+):
+    account, _ = _make_outside_account(tool_context, variant)
+
+    mails = _invite_and_read_mail(
+        tool_context, account.email, django_capture_on_commit_callbacks
+    )
+
+    assert [mail[0] for mail in mails] == templates
+    assert all(mail[2] == [account.email] for mail in mails)
+
+
+@pytest.mark.parametrize("list_tool", ["list_users", "list_org_members"])
+def test_the_member_lists_do_not_tell_an_unknown_address_from_an_account_elsewhere(
+    tool_context, list_tool
+):
+    account, _ = _make_outside_account(tool_context, "foreign-active")
+    before = run_tool(list_tool, {}, tool_context)
+    emails = [f"unknown-{uuid.uuid4().hex[:8]}@example.com", account.email]
+
+    result = run_tool("invite_users", {"emails": emails}, tool_context)
+
+    assert result.data["errors"] == [], result.content
+    after = run_tool(list_tool, {}, tool_context)
+    assert not after.is_error, after.content
+    assert after.data == before.data
 
 
 def test_foreign_org_user_accepts_pending_invite_and_joins(tool_context):

@@ -4,8 +4,14 @@ import { Box, Tooltip, Typography, useTheme } from "@mui/material";
 import { format } from "date-fns";
 import { seriesColor } from "src/theme/data-colors";
 
-function toLocalDateKey(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// The server counts events by UTC day. This is that day, `back` days earlier,
+// as a local midnight, so its label names the same date in every time zone.
+function utcDay(at, back = 0) {
+  return new Date(
+    at.getUTCFullYear(),
+    at.getUTCMonth(),
+    at.getUTCDate() - back,
+  ).getTime();
 }
 
 function padToRange(data, days = 7) {
@@ -13,11 +19,11 @@ function padToRange(data, days = 7) {
   const now = new Date();
   const buckets = new Map();
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-    buckets.set(toLocalDateKey(d), { timestamp: d.getTime(), value: 0 });
+    const timestamp = utcDay(now, i);
+    buckets.set(timestamp, { timestamp, value: 0 });
   }
   for (const pt of data) {
-    const key = toLocalDateKey(new Date(pt.timestamp));
+    const key = utcDay(new Date(pt.timestamp));
     if (buckets.has(key)) {
       buckets.get(key).value += Number(pt.value || 0);
     }
@@ -42,7 +48,6 @@ export default function ErrorTrendSparkline({
   data,
   days = 7,
   maxScale = 4,
-  totalEvents,
 }) {
   const theme = useTheme();
   const uid = useId();
@@ -50,8 +55,8 @@ export default function ErrorTrendSparkline({
 
   const buckets = useMemo(() => padToRange(data, days), [data, days]);
   const sum = useMemo(
-    () => totalEvents ?? buckets.reduce((acc, b) => acc + b.value, 0),
-    [buckets, totalEvents],
+    () => buckets.reduce((acc, b) => acc + b.value, 0),
+    [buckets],
   );
 
   const svgWidth = 88;
@@ -194,5 +199,4 @@ ErrorTrendSparkline.propTypes = {
   ),
   days: PropTypes.number,
   maxScale: PropTypes.number,
-  totalEvents: PropTypes.number,
 };
