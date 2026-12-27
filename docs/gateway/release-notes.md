@@ -40,8 +40,11 @@ with at most `top_k` tools, so entries of the catalogue that no key can call may
   of a tool call. It gets the answer now: the text, the calls, and `stop_reason`
   `max_tokens`. The call that was cut has the parameters that came whole and not the one that
   was cut, as in Anthropic's own answers.
-- An answer with such a call says `max_tokens` also when the provider's own reason was another
-  one, so that no client runs a call that is not whole.
+- An answer with such a call says `max_tokens` also when the provider's own reason was
+  `tool_calls` or `stop`.
+- As with Anthropic itself, the block of the cut call is in the answer. Some clients and older
+  SDKs run every `tool_use` block, whatever `stop_reason` says, and then without the parameter
+  that was cut. Before, they got the error and ran nothing.
 - Streams, and clients in the formats of OpenAI and Google, got such an answer before too.
   Nothing changes for them.
 
@@ -50,8 +53,9 @@ Proof: `TestAnAnswerCutInAToolCallReachesTheClient`,
 `TestStopReasonBesideACall`.
 
 **Who notices:** applications on Anthropic's SDK that use tools with a model of another
-provider. **What to do:** nothing. As with Anthropic itself, an application asks again with a
-higher `max_tokens` when an answer that ends with it has a tool call.
+provider. **What to do:** look at `stop_reason` before you run a call. When it is
+`max_tokens`, the last call may not be whole: do not run it, and ask again with a higher limit.
+Bring the SDK up to date, because the tool runners of older ones do not look at it.
 
 ### A call on credits that ended before it was settled is charged later
 

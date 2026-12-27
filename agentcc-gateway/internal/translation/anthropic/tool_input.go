@@ -68,9 +68,9 @@ func wholeParameters(arguments string) (object string, unfinished bool) {
 	}
 }
 
-// stopReasonOf is the stop_reason for a finish_reason. A client runs the calls of an answer
-// that says tool_use, so one with a call that was cut off never does, whatever the provider
-// said.
+// stopReasonOf is the stop_reason for a finish_reason. An answer with a call that was cut off
+// says max_tokens, also when the provider said something else: a client that looks at it can
+// tell that the call is not whole. Not every client looks.
 func stopReasonOf(finishReason string, cut bool) string {
 	reason := reverseMapFinishReason(finishReason)
 	if cut && reason != "refusal" {

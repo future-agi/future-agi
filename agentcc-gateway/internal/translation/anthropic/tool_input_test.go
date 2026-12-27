@@ -71,8 +71,8 @@ func TestACallCutAnywhereHasNoHalfParameter(t *testing.T) {
 	}
 }
 
-// What stop_reason says beside a call: a client runs the calls of an answer that says
-// tool_use, so one with a cut call never does. Everything else is as before.
+// What stop_reason says beside a call: max_tokens when the call was cut off, whatever the
+// provider said, but for a refusal. Everything else is as before.
 func TestStopReasonBesideACall(t *testing.T) {
 	const cut, whole = `{"path":"a","content":"b`, `{"path":"a"}`
 	for _, tc := range []struct{ finish, arguments, stop, input string }{
