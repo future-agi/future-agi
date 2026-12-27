@@ -997,6 +997,21 @@ Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 the backend may only reach listed hosts, allow `huggingface.co` beside
 `router.huggingface.co`, or the key is saved without this check.
 
+### A chat request for several answers gets one where the provider makes one
+
+- A chat request with `n` above 1 is answered with one answer by providers that make only
+  one: Claude, Amazon Bedrock, Cohere, OpenRouter, Groq, DeepSeek and Perplexity.
+  `x-agentcc-translation-drops` names `n_unsupported` then.
+- Groq gets such a request without `n`, because it refuses any number above 1.
+- Every other provider gets `n` as before. A model paid with Future AGI credits still
+  takes one answer only and answers 400 `unsupported_field_for_managed`.
+
+Proof: `TestARequestForSeveralAnswersGetsOne`, `TestSeveralManagedAnswersAreRefused`.
+
+**Who notices:** a program that asks one of these providers for more than one answer.
+**What to do:** read the header, or count the `choices`. For more answers, send the
+request more than once.
+
 ### Perplexity's chat completions and Responses at their own addresses
 
 - On `api.perplexity.ai`, chat completions go to `/chat/completions` and every

@@ -1358,7 +1358,8 @@ func (c *responsesStreamConverter) convert(ev *responsesStreamEvent) ([]models.S
 // ChatRouteDrops names the settings omitted by a valid Responses attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
 	if !p.ChatNeedsResponses(req) {
-		return common.ChatCompletionsRouteDrops(req)
+		route, drops := common.ChatCompletionsRouteDrops(req)
+		return route, p.noteOneAnswer(req, drops)
 	}
 	return models.RouteResponses, p.overResponses().Drops(req)
 }
