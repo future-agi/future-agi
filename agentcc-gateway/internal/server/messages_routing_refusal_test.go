@@ -143,6 +143,8 @@ func TestMessagesTranslationNamesWhatItLeavesOut(t *testing.T) {
 	}{
 		{"max_tokens -1", "-1", hello, 200, "max_tokens_unsupported"},
 		{"max_tokens 0", "0", hello, 200, "max_tokens_unsupported"},
+		{"max_tokens null", "null", hello, 200, ""},
+		{"document in an assistant's turn", "32", `[{"role":"assistant","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"a page"}},{"type":"text","text":"ok"}]},{"role":"user","content":"and?"}]`, 200, "document_unsupported"},
 		{"url document", "32", block(`{"type":"document","source":{"type":"url","url":"https://example.invalid/a.pdf"}}`), 200, "document_unsupported"},
 		{"content document", "32", block(`{"type":"document","source":{"type":"content","content":"inline"}}`), 200, "document_unsupported"},
 		{"file document", "32", block(`{"type":"document","source":{"type":"file","file_id":"file_1"}}`), 200, "document_unsupported"},
@@ -170,6 +172,23 @@ func TestMessagesTranslationNamesWhatItLeavesOut(t *testing.T) {
 					t.Fatalf("%d calls, body %s", up.count(), w.Body)
 				}
 			})
+		}
+	}
+}
+
+// A max_tokens below 1 to an Anthropic model with a routing chain is translated, as a
+// request without a chain to another provider's model is: Anthropic would refuse the number.
+func TestMaxTokensBelowOneIsNoReasonToPassThrough(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"model":"m","max_tokens":0,"messages":[{"role":"user","content":"hi"}]}`, false},
+		{`{"model":"m","max_tokens":-1,"messages":[{"role":"user","content":"hi"}]}`, false},
+		{`{"model":"m","max_tokens":9,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"url","url":"https://example.invalid/a.pdf"}}]}]}`, true},
+	} {
+		if got := messagesNeedsPassThrough([]byte(tc.body), nil); got != tc.want {
+			t.Errorf("messagesNeedsPassThrough(%s) = %v, want %v", tc.body, got, tc.want)
 		}
 	}
 }

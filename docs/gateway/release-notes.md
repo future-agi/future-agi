@@ -1237,12 +1237,16 @@ in the gateway's settings.
   `x-agentcc-translation-drops` names `document_unsupported`.
 - The same holds for a `max_tokens` below 1: the model answers without that limit, and the
   header names `max_tokens_unsupported`.
-- Documents as base64 or as text reach the model.
+- The same holds for a document in an earlier answer of the assistant.
+- A document as text reaches the model. One as base64 reaches it where the provider takes
+  files. Where it does not (Amazon Bedrock, Cohere), the header names `file`.
+- Claude models that are paid with Future AGI credits are among these models.
 
-Proof: `TestMessagesTranslationNamesWhatItLeavesOut`.
+Proof: `TestMessagesTranslationNamesWhatItLeavesOut`,
+`TestAnEmptyDocumentAloneIsAnEmptyText`, `TestMaxTokensBelowOneIsNoReasonToPassThrough`.
 
 **Who notices:** programs on Anthropic's SDK that use another provider's model. **What to
-do:** when the header names a document, send its text.
+do:** when the header names `document_unsupported` or `file`, send the text of the document.
 
 ### A refused or broken call says whether it was charged
 

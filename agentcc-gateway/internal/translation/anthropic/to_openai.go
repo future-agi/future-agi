@@ -501,8 +501,8 @@ func asksForCitations(msgs []AnthropicMsg) bool {
 // an OpenAI content field. Returns a JSON string if there's only plain text;
 // returns a JSON array of content parts when any multimodal part is present.
 // Inline base64 document blocks map onto OpenAI file parts, and text documents
-// onto text parts of their own. Documents with another source are left out: the
-// Messages handler refuses them before translation. The cache marks say where each
+// onto text parts of their own. Documents with another source are left out, which the
+// Messages handler names in a header (messagesLeftOut). The cache marks say where each
 // marked block is in the content.
 func convertContentParts(blocks []ContentBlock) (json.RawMessage, []models.CacheMark, error) {
 	var marks []models.CacheMark
@@ -574,6 +574,9 @@ func convertContentParts(blocks []ContentBlock) (json.RawMessage, []models.Cache
 		if mark := b.CacheControl.mark(models.CacheMark{Part: before}); mark != nil && len(parts) > before {
 			marks = append(marks, *mark)
 		}
+	}
+	if len(parts) == 0 { // an empty document alone: providers refuse a null content
+		return json.RawMessage(`""`), nil, nil
 	}
 	content, err := json.Marshal(parts)
 	return content, marks, err

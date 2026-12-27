@@ -86,14 +86,17 @@ func messagesHasSearchResult(content json.RawMessage) bool {
 	return false
 }
 
+const documentLeftOut = "document_unsupported"
+
 // messagesLeftOut names what the translation of body leaves out and nobody else names: a
 // document that is only named, by an address or the id of a file, or has blocks of its
-// own, and a max_tokens below 1. The request is answered without it, and
-// x-agentcc-translation-drops says so.
+// own, any document in an assistant's turn, and a max_tokens below 1. The request is
+// answered without it, and x-agentcc-translation-drops says so.
 func messagesLeftOut(body []byte) []string {
 	var req struct {
 		MaxTokens *float64 `json:"max_tokens"`
 		Messages  []struct {
+			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
 	}
@@ -114,11 +117,11 @@ func messagesLeftOut(body []byte) []string {
 				Type string `json:"type"`
 				Data string `json:"data"`
 			}
-			if block.Type != "document" || json.Unmarshal(block.Source, &source) == nil &&
+			if block.Type != "document" || turn.Role != "assistant" && json.Unmarshal(block.Source, &source) == nil &&
 				(source.Type == "base64" || source.Type == "text" && source.Data != "") {
 				continue
 			}
-			left = []string{"document_unsupported"}
+			left = []string{documentLeftOut}
 		}
 	}
 	if req.MaxTokens != nil && *req.MaxTokens < 1 {
@@ -286,7 +289,8 @@ func messagesNativeHeaders(headers map[string]string) bool {
 // messagesNeedsPassThrough reports whether the translation would lose something of
 // a Messages request to a provider that speaks this API: it refuses such a request
 // (messagesRoutedTranslationError, messagesToolResultTranslationError) or leaves a
-// part of it out (messagesLeftOut).
+// document out (messagesLeftOut). A max_tokens below 1 is no reason: Anthropic refuses
+// one that the translation answers.
 func messagesNeedsPassThrough(body []byte, headers map[string]string) bool {
-	return messagesNativeHeaders(headers) || messagesRoutedTranslationError(body) != nil || messagesToolResultTranslationError(body) != nil || len(messagesLeftOut(body)) > 0
+	return messagesNativeHeaders(headers) || messagesRoutedTranslationError(body) != nil || messagesToolResultTranslationError(body) != nil || slices.Contains(messagesLeftOut(body), documentLeftOut)
 }
