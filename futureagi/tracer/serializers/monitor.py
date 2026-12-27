@@ -107,6 +107,20 @@ class UserAlertMonitorListResponseSerializer(serializers.Serializer):
     result = UserAlertMonitorListResultSerializer()
 
 
+PCT_ORDER_MESSAGE = (
+    "Critical threshold must be greater than warning threshold "
+    "for percentage change: critical is the larger change."
+)
+_THRESHOLD_ORDER_FIELDS = frozenset(
+    {
+        "threshold_type",
+        "threshold_operator",
+        "critical_threshold_value",
+        "warning_threshold_value",
+    }
+)
+
+
 class UserAlertMonitorSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.filter(trace_type="observe"), required=True
@@ -439,7 +453,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
         return False
 
-    def _validate_threshold_type(self, data):
+    def _validate_threshold_type(self, data, *, check_order: bool = True):
         threshold_type = data.get("threshold_type")
         critical_threshold_value = data.get("critical_threshold_value")
         warning_threshold_value = data.get("warning_threshold_value")
@@ -455,16 +469,23 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 )
 
             if (
-                threshold_operator in ["greater_than", "less_than"]
+                check_order
+                and threshold_operator in ["greater_than", "less_than"]
                 and warning_threshold_value is not None
             ):
-                if threshold_operator == "greater_than" and not (
+                if (
+                    threshold_type
+                    == ThresholdCalculationMethodChoices.PERCENTAGE_CHANGE.value
+                ):
+                    if not (critical_threshold_value > warning_threshold_value):
+                        raise serializers.ValidationError(PCT_ORDER_MESSAGE)
+                elif threshold_operator == "greater_than" and not (
                     critical_threshold_value > warning_threshold_value
                 ):
                     raise serializers.ValidationError(
                         "Critical threshold must be greater than warning threshold for 'greater_than' operator."
                     )
-                if threshold_operator == "less_than" and not (
+                elif threshold_operator == "less_than" and not (
                     critical_threshold_value < warning_threshold_value
                 ):
                     raise serializers.ValidationError(
@@ -550,7 +571,10 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         )
         if self._validate_metric_type(full_data, choice_from_row=choice_from_row):
             validated_data["threshold_metric_value"] = None
-        self._validate_threshold_type(full_data)
+        check_threshold_order = self.instance is None or bool(
+            _THRESHOLD_ORDER_FIELDS.intersection(data)
+        )
+        self._validate_threshold_type(full_data, check_order=check_threshold_order)
         if "filters" in validated_data and filters:
             validated_data["filters"] = self.validate_filters(filters)
 
