@@ -135,6 +135,23 @@ Proof: `TestTheCallersOwnToolsAreFoundFirst`, `TestTheCatalogIsStillSearched`,
 with at most `top_k` tools, so entries of the catalogue that no key can call may give way.
 **What to do:** nothing. To see only what a key can call, keep the entries with `callable`.
 
+### Streamed answers take less processor time
+
+- Events that a provider sends together leave the gateway together. Events with a pause
+  between them leave one by one, each before the gateway waits for the next.
+- The first event leaves at once. The last text leaves before the work at the end of the
+  call, and before an error that waits for its charge.
+- After it has sent such a group, a stream lets other work of the gateway run.
+
+**Who notices:** the people who run the gateway, by a lower processor load of long streams.
+The events, their order and their content are the same.
+**What to do:** nothing.
+
+Proof: `TestEventsThatArriveTogetherLeaveTogether`,
+`TestEventsOfAStreamLeaveBeforeTheGatewayWaits`, `TestEventsOfAStreamLeaveBeforeACheckOfItsText`,
+`TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
+`TestStreamsThatNeverWaitLetOtherWorkRun`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's
@@ -424,6 +441,9 @@ Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 - A gateway without Redis keeps the results of batches in memory. When that memory is
   full, a new batch gets 503 with `Retry-After`, and open ones can wait. With Redis, or
   with a shorter time for results, it holds more.
+- When that memory stays full, the last requests of a batch can end with an error that asks
+  for smaller batches. They are not sent to a model and cost nothing. The results that are
+  there stay. Redis keeps the results outside the gateway's memory.
 - Without Redis, a gateway that is short of memory can remove a finished batch one
   minute after its results were read, also before its `expires_at`. Use Redis or a state
   folder (`state_dir.path`, or `AGENTCC_STATE_DIR`) to keep them for the full time.
@@ -3691,7 +3711,7 @@ Proof: `TestDeepSeekGetsTheReasoningOfEveryTurn`,
 - A `/v1/responses` request with `background: true` to Groq is answered at once with the
   completed response, because Groq has no work in the background.
   `X-AgentCC-Background-Fallback: synchronous` says so, on a stream too. `GET
-  /v1/responses/{id}` finds it completed, and it is charged once.
+/v1/responses/{id}` finds it completed, and it is charged once.
 - The same header is there when another provider answers a background request at once and
   says nothing of `background`.
 - OpenRouter answers 400 `background_not_supported`, as before. Failover skips it for a

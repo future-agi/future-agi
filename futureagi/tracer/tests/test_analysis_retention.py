@@ -535,8 +535,10 @@ def test_ch_only_session_delete_retires_copies_without_a_pg_source(
 
 @pytest.mark.django_db(transaction=True)
 def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
-    observe_project, monkeypatch, cutoff, settings
+    observe_project, monkeypatch, settings, cutoff
 ):
+    # This test is about what goes once deletion is turned on.
+    settings.RETENTION_DELETES_DATA = True
     # The Cloud scheduler lives in the private ee/cloud tree, which fork CI
     # does not check out; this test runs wherever that tree exists.
     cloud_retention = pytest.importorskip(
@@ -553,7 +555,6 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity
 
-    settings.RETENTION_DELETES_DATA = True
     # Exercise the live compatibility alias and activity's numeric aggregation.
     result = soft_delete_expired_data_activity()
     assert result[str(observe_project.organization_id)]["analysis_insight_runs"] == 1

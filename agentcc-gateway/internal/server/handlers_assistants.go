@@ -340,6 +340,8 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	flusher.Flush()
+	flushes := streaming.NewFlusher(flusher)
+	defer flushes.Rest()
 
 	// Event-by-event relay, each event whole, bounded at
 	// streaming.MaxEventBytes. A run stream that fails ends with an error
@@ -347,7 +349,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
+	events := streaming.NewEventReader(flushes.Before(stream))
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
@@ -385,7 +387,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 				slog.Warn("error writing assistants stream", "request_id", rc.RequestID, "error", writeErr)
 				return
 			}
-			flusher.Flush()
+			flushes.Sent()
 		}
 		if readErr == io.EOF {
 			return
