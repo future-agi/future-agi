@@ -2,6 +2,7 @@ import React from "react";
 import {
   act,
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -527,6 +528,9 @@ const walkOf =
       show: () => {},
     };
   };
+// The address follows an opened conversation, and the page is drawn again with
+// it: longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
 const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
 // What the page handed the screen last.
 const handed = () => h.screen.mock.calls.at(-1)[0];
@@ -2211,9 +2215,9 @@ describe("live topic metric strip", () => {
     const chip = within(strip).getByText("↑ 0.30");
     // Nothing tests a score, whatever a kept answer says of it.
     expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
-    // Its chart names the server's 14 days, whatever the time range.
+    // Its chart names the days it draws, whatever the time range.
     expect(
-      screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
+      screen.getByRole("heading", { name: "Sentiment · Nov 18 to Dec 1" }),
     ).toBeVisible();
   });
 
@@ -2415,11 +2419,11 @@ describe("live topic chart", () => {
     expect(storyOrder("default", "want")[0]).toBe("time");
   });
 
-  it("labels the chart with the server's days, whatever the time range", () => {
+  it("names the days the chart draws, whatever the time range", () => {
     h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
     mount({ start: "2026-12-01T00:00:00.000Z" });
     expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
-      "Daily · last 14 days",
+      "Daily, Nov 18 to Dec 1, whatever the time range",
     );
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
@@ -2754,6 +2758,10 @@ describe("live topic breakdown", () => {
     expect(within(card).getByText("Re-asked")).toBeVisible();
     expect(within(card).getByText("+7")).toBeVisible();
     expect(within(card).getByText("±0")).toBeVisible();
+    // A bar is drawn in red, so the key says what red is.
+    expect(
+      within(card).getByText("Topic, 5 or more points above average"),
+    ).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
     expect(
       within(card).getByText("Said it was done but the tool failed"),
@@ -2841,8 +2849,34 @@ describe("live topic conversations", () => {
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
+  });
+
+  // The page is drawn again when the address changes, for seconds on a large
+  // topic: nothing showed until then.
+  it("shows a conversation at once, and names it in the address after", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
     fireEvent.click(within(section).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    expect(search().has("example")).toBe(false);
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
+  });
+
+  it("stays closed when it is closed before the address names it", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
+    fireEvent.click(within(section).getByText("Where is my refund?"));
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
   });
 
   // On a phone the drawer covers the page, and Back is how one closes it.
@@ -3092,7 +3126,7 @@ describe("live topic conversations", () => {
     });
   });
 
-  it("goes through the list of those that ended badly when opened from it", () => {
+  it("goes through the list of those that ended badly when opened from it", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3104,7 +3138,7 @@ describe("live topic conversations", () => {
     const all = screen.getByRole("dialog", { name: "All conversations" });
     fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
     fireEvent.click(within(all).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
@@ -3239,7 +3273,7 @@ describe("live topic conversations", () => {
   });
 
   // The page behind the screen stays alive.
-  it("goes through all of them again when a card opens another one", () => {
+  it("goes through all of them again when a card opens another one", async () => {
     h.examples = EXAMPLES;
     h.sessions.mockImplementation((pid, topicId, opts) =>
       opts?.kind === "examples"
@@ -3254,7 +3288,7 @@ describe("live topic conversations", () => {
     expect(h.walk).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "u1", only: "badly" }),
     );
-    expect(search().get("only")).toBe("badly");
+    await waitFor(() => expect(search().get("only")).toBe("badly"));
     const cards = screen.getByRole("region", {
       name: "Conversations",
       hidden: true,
@@ -3302,6 +3336,12 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+    // In the page's period, so the list holds as many as the link says.
+    const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+    expect(dates.dateFilter.map((d) => new Date(d).toISOString())).toEqual([
+      range.start,
+      range.end,
+    ]);
   });
 
   // Partly was a mint close to white here, and another green than the list's.
@@ -3510,6 +3550,13 @@ describe("live topic scope controls", () => {
     expect(
       screen.getByRole("button", { name: "Time range: Nov 20 – Dec 2" }),
     ).toBeVisible();
+    // The way back keeps those dates: it opened Past 7D before.
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe("2026-11-20T00:00:00.000Z");
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
   });
 
   it("applies new filters as an opaque selection", () => {
@@ -3665,7 +3712,7 @@ describe("live topic why it happens", () => {
         name: "Open the conversation quoted as #2",
       }),
     );
-    expect(search().get("example")).toBe("u2");
+    expect(conversation()).toHaveAttribute("data-id", "u2");
   });
 
   it("gives the focus back to the quote a conversation was opened from", async () => {

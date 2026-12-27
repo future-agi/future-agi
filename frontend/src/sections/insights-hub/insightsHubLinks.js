@@ -95,7 +95,7 @@ function calendarDay(start, end, now) {
  * The query string a topic page hands back to the Topics tab: the topic's
  * lens, then the page's period as `days` and its filters as `cohort`, so the
  * overview opens on what the topic page showed. A topic page holds its
- * period as `start` and `end`; only a whole Topics period goes back.
+ * period as `start` and `end`; one that is no Topics period goes back so.
  */
 export function topicsTabSearch(lens, search = "", now = Date.now()) {
   const from = new URLSearchParams(search);
@@ -107,6 +107,10 @@ export function topicsTabSearch(lens, search = "", now = Date.now()) {
   const day = from.has("days") ? null : calendarDay(start, end, now);
   if (day) next.set("days", day);
   else if (TOPICS_PERIOD_DAYS.includes(days)) next.set("days", String(days));
+  else if (start < end && !from.has("days")) {
+    next.set("start", from.get("start"));
+    next.set("end", from.get("end"));
+  }
   const cohort = from.get("cohort");
   if (cohort) next.set("cohort", cohort);
   return next.toString();

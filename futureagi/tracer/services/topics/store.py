@@ -1115,8 +1115,8 @@ def _coverage_total(
         default=str,
     )
     digest = hashlib.sha256(identity.encode()).hexdigest()[:24]
-    ends = int(window[1].timestamp())
-    key = f"topics-coverage-started:{_pid(project)}:{digest}:{ends}"
+    asked = "-".join(str(int(at.timestamp())) for at in window)
+    key = f"topics-coverage-started:{_pid(project)}:{digest}:{asked}"
     kept = cache.get(key)
     if isinstance(kept, dict) and kept["read"] <= read_count:
         held: int | None = kept["total"]
@@ -1191,19 +1191,20 @@ def coverage(project) -> dict:
     the last was read (ISO), and the progress of a sort under way (else None).
 
     The total is the read ones and those not read that began before this hour:
-    one that began since waits to be over, so nothing is missing yet."""
+    one that began since waits to be over, so nothing is missing yet. The 7
+    days end on the next whole hour, as the page's reads do, so both count the
+    same sessions."""
     config = config_for(project)
     unit = getattr(config, "unit", None) or SESSIONS
     now = timezone.now()
     until = now.replace(minute=0, second=0, microsecond=0)
-    week = timedelta(days=COVERAGE_DAYS)
-    counts = facts(project, unit=unit, window=(until - week, now)).aggregate(
-        read=Count("id", filter=Q(started_at__gte=now - week)),
+    ends = until if until == now else until + timedelta(hours=1)
+    since = ends - timedelta(days=COVERAGE_DAYS)
+    counts = facts(project, unit=unit, window=(since, ends)).aggregate(
+        read=Count("id"),
         before=Count("id", filter=Q(started_at__lt=until)),
     )
-    total = _coverage_total(
-        project, config, unit, (until - week, until), counts["before"]
-    )
+    total = _coverage_total(project, config, unit, (since, until), counts["before"])
     last = TopicSessionFact.no_workspace_objects.filter(
         project_id=_pid(project)
     ).aggregate(latest=Max("read_at"))["latest"]

@@ -297,6 +297,17 @@ const labelDay = new Intl.DateTimeFormat("en-US", {
 });
 export const shortDay = (day) =>
   Number.isFinite(Date.parse(day)) ? labelDay.format(new Date(day)) : "–";
+/**
+ * The days a chart draws, first to last: "Dec 15 to 26", "Nov 28 to Dec 11".
+ * A daily chart's days are its own whatever the time range, so its caption
+ * names them.
+ */
+export function drawnDays(first, last) {
+  const [from, to] = [shortDay(first), shortDay(last)];
+  if (from === to) return from;
+  const [month, day] = to.split(" ");
+  return `${from} to ${from.startsWith(`${month} `) ? day : to}`;
+}
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;

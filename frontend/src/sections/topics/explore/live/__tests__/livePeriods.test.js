@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  addressedPeriod,
+  currentWindow,
   periodChoices,
   periodDays,
   periodOfWindow,
@@ -63,6 +65,37 @@ describe("the time range presets", () => {
   });
 });
 
+describe("the dates an address names", () => {
+  const read = (search, short) =>
+    addressedPeriod(new URLSearchParams(search), short);
+
+  it("are the range, unless it names a preset or the server can't read them", () => {
+    expect(read("start=2026-12-16&end=2026-12-19")).toEqual({
+      id: "custom",
+      label: "Dec 16 – Dec 19",
+      disabled: true,
+      days: 3,
+      window: {
+        start: "2026-12-16T00:00:00.000Z",
+        end: "2026-12-19T00:00:00.000Z",
+      },
+      note: null,
+    });
+    expect(read("days=30&start=2026-12-16&end=2026-12-19")).toBeNull();
+    expect(read("start=2026-12-19&end=2026-12-16")).toBeNull();
+    expect(read("start=2026-12-16")).toBeNull();
+    expect(read("start=2026-01-01&end=2026-12-19")).toBeNull();
+  });
+
+  it("are their last two weeks on a view that draws no more, which it says", () => {
+    const period = read("start=2026-11-19&end=2026-12-19", true);
+    expect(period.window.start).toBe("2026-12-05T00:00:00.000Z");
+    expect(period.note).toBe(
+      "This view shows two weeks at most. Nov 19 – Dec 19 stays chosen for the other views.",
+    );
+  });
+});
+
 describe("a preset's window", () => {
   it("reads Today from midnight UTC to now", () => {
     expect(reportWindow("today", NOW)).toEqual({
@@ -75,6 +108,43 @@ describe("a preset's window", () => {
     expect(reportWindow("yesterday", NOW)).toEqual({
       start: "2026-12-16T00:00:00.000Z",
       end: "2026-12-17T00:00:00.000Z",
+    });
+  });
+
+  describe("in the last hour of the day", () => {
+    afterEach(() => vi.useRealTimers());
+    const windowAt = (now, days) => {
+      vi.useFakeTimers({ now: Date.parse(now) });
+      const { start, end } = reportWindow(days, currentWindow());
+      return [start, end, periodOfWindow(start, end)];
+    };
+
+    it("still reads the day it is as Today, and the day before as Yesterday", () => {
+      const now = "2026-12-26T23:30:00Z";
+      expect(windowAt(now, "today")).toEqual([
+        "2026-12-26T00:00:00.000Z",
+        "2026-12-27T00:00:00.000Z",
+        "today",
+      ]);
+      expect(windowAt(now, "yesterday")).toEqual([
+        "2026-12-25T00:00:00.000Z",
+        "2026-12-26T00:00:00.000Z",
+        "yesterday",
+      ]);
+    });
+
+    it("goes on to the next day once it has begun", () => {
+      const now = "2026-12-27T00:00:01Z";
+      expect(windowAt(now, "today")).toEqual([
+        "2026-12-27T00:00:00.000Z",
+        "2026-12-27T01:00:00.000Z",
+        "today",
+      ]);
+      expect(windowAt(now, "yesterday")).toEqual([
+        "2026-12-26T00:00:00.000Z",
+        "2026-12-27T00:00:00.000Z",
+        "yesterday",
+      ]);
     });
   });
 

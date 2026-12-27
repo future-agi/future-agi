@@ -191,6 +191,7 @@ export function useMapHandoffs({
       topicId: topic.topic_id,
       name: topic.name,
       back: liveTopicHref(projectId, lens, topic.topic_id),
+      range,
     });
   // The exact dots, by id: the Trace list takes at most MAP_ID_LINK_MAX.
   const dotsLink = (points) =>
