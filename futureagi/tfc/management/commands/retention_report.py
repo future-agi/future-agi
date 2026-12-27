@@ -85,8 +85,8 @@ class Command(BaseCommand):
         self._line(f"{total} rows would go, found in {windows} counts.")
         if failed:
             self._line(
-                "The days of these organizations cannot be read, so nothing of theirs "
-                "would go: " + ", ".join(sorted(failed))
+                "For these organizations some days cannot be read. What is not listed "
+                "above would stay: " + ", ".join(sorted(failed))
             )
 
     def _line(self, text: str) -> None:
