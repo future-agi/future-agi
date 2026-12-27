@@ -162,7 +162,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "anthropic: reading response")
 	}
@@ -285,7 +285,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, done, err := state.parseSSELine(currentEvent, data)
+			var chunk *models.StreamChunk
+			var done bool
+			var err error
+			answer.EventInTurn(ctx, len(data), func() { chunk, done, err = state.parseSSELine(currentEvent, data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -313,6 +316,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {
@@ -338,7 +342,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic request could not be built")
 	}
@@ -354,7 +358,7 @@ func (p *Provider) CreateAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic response")
 	}
@@ -373,7 +377,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer p.releaseSemaphore(ctx)
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages/count_tokens"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		return nil, 0, nil, models.ErrInternal("anthropic count_tokens request could not be built")
 	}
@@ -389,7 +393,7 @@ func (p *Provider) CountAnthropicTokens(ctx context.Context, reqBody []byte, hea
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "anthropic count_tokens response")
 	}
@@ -408,7 +412,7 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 	}
 	// Semaphore released when caller closes the stream.
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(reqBody))
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", p.endpoint("/v1/messages"), bytes.NewReader(withToolSchemas(reqBody)))
 	if err != nil {
 		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("streaming anthropic request could not be built")

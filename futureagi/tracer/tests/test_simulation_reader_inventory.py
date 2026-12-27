@@ -1266,6 +1266,10 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "assign_to_cluster": _EVAL_CENTROIDS,
         "find_nearest_centroid": _EVAL_CENTROIDS,
     },
+    "tracer.queries.scan_baseline": {
+        "find_success_trace_baseline": _TRACE_INPUT_VECTORS,
+        "get_cluster_trace_embeddings": _TRACE_INPUT_VECTORS,
+    },
     "tracer.queries.scan_clustering": {
         "_absorb_centroid": _SCAN_CENTROIDS,
         "assign_to_cluster": _SCAN_CENTROIDS,
@@ -2610,7 +2614,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         ),
         "CHSpanReader.root_ids_by_project": _PROJECT_WIDE_READ,
         "CHSpanReader.root_ids_by_session_ids": _READS_THE_IDS_IT_IS_GIVEN,
-        "CHSpanReader.root_ids_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader._root_id_rows": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.root_trace_candidates": filed(
             ROW_DRIVEN,
             why=(

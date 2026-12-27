@@ -48,13 +48,21 @@ func WithProviderDoneClock(ctx context.Context) (context.Context, func() (time.T
 }
 
 // MarkProviderDone records the timestamp (preserving Go's monotonic clock)
-// when the provider's response body has been fully read, before waiting for or
-// executing a decode turn.
+// when the provider's response body has been fully read, before waiting for
+// memory, and before waiting for or executing a decode turn. An attempt that
+// reads several answers is done with the last one.
 func MarkProviderDone(ctx context.Context) {
+	now := time.Now()
+	setProviderDone(ctx, &now)
+}
+
+// setProviderDone records at on the clock of ctx, and for the request of ctx: most
+// routes have no clock. It is nil when an answer begins or another call does.
+func setProviderDone(ctx context.Context, at *time.Time) {
 	if stamp, ok := ctx.Value(providerDoneKey{}).(*providerDoneStamp); ok && stamp != nil {
-		now := time.Now()
-		stamp.at.CompareAndSwap(nil, &now)
+		stamp.at.Store(at)
 	}
+	holderOf(ctx).done.at.Store(at)
 }
 
 // ProviderDone reports whether the provider finished sending its answer and
@@ -62,7 +70,7 @@ func MarkProviderDone(ctx context.Context) {
 func ProviderDone(ctx context.Context) (time.Time, bool) {
 	stamp, ok := ctx.Value(providerDoneKey{}).(*providerDoneStamp)
 	if !ok || stamp == nil {
-		return time.Time{}, false
+		stamp = &holderOf(ctx).done
 	}
 	if ts := stamp.at.Load(); ts != nil {
 		return *ts, true
@@ -99,8 +107,12 @@ func WithTurns(ctx context.Context, take func(size int) (leave func())) context.
 	return context.WithValue(ctx, turnsKey{}, &turns{take: take})
 }
 
-// WithTurnsOf returns ctx with the turns of from, for work that outlives the request.
+// WithTurnsOf returns ctx with the turns of from, for work that outlives the request. Its
+// answers share the memory of the request too, unless ctx has its own (WithOwnMemory).
 func WithTurnsOf(ctx, from context.Context) context.Context {
+	if h, ok := from.Value(holderKey{}).(*holder); ok && ctx.Value(holderKey{}) == nil {
+		ctx = context.WithValue(ctx, holderKey{}, h)
+	}
 	if t, ok := from.Value(turnsKey{}).(*turns); ok {
 		return context.WithValue(ctx, turnsKey{}, t)
 	}
@@ -134,9 +146,10 @@ func Unmarshal(ctx context.Context, data []byte, v any) (err error) {
 }
 
 // Encode is the text that a json.Encoder writes for v, an answer for the client, made
-// in its turn.
+// in its turn. Nothing works on the answer after it (Sent).
 func Encode(ctx context.Context, v any) (text []byte, err error) {
 	var b bytes.Buffer
 	InTurn(ctx, 0, func() { err = json.NewEncoder(&b).Encode(v) })
+	Sent(ctx)
 	return b.Bytes(), err
 }

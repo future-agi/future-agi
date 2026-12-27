@@ -41,7 +41,8 @@ func takesPictures(id string) bool {
 func addMiniMaxModels(models map[string]*ModelInfo) {
 	minimaxM3 := models["minimax/MiniMax-M3"]
 	if minimaxM3 == nil {
-		minimaxM3 = &ModelInfo{ID: "minimax/MiniMax-M3"}
+		minimaxM3 = &ModelInfo{ID: "minimax/MiniMax-M3", Capabilities: CapabilityFlags{
+			FunctionCallingUnstated: true, ResponseSchemaUnstated: true}}
 		models["minimax/MiniMax-M3"] = minimaxM3
 	}
 	minimaxM3.Provider = "minimax"
@@ -57,30 +58,40 @@ func addMiniMaxModels(models map[string]*ModelInfo) {
 	minimaxM3.Capabilities.PromptCaching = true
 	minimaxM3.Capabilities.Reasoning = true
 
-	models["minimax/MiniMax-M3.1-Flash"] = &ModelInfo{
-		ID:              "minimax/MiniMax-M3.1-Flash",
-		Provider:        "minimax",
-		Mode:            ModeChat,
-		MaxInputTokens:  1_000_000,
-		MaxOutputTokens: 524_288,
-		Pricing: PricingInfo{
-			InputPerToken:       0.15e-6,
-			OutputPerToken:      0.60e-6,
-			CachedInputPerToken: 0.015e-6,
-		},
-		Capabilities: CapabilityFlags{
-			Vision:          true,
-			Streaming:       true,
-			PromptCaching:   true,
-			Reasoning:       true,
-			FunctionCalling: true,
-			SystemMessages:  true,
-		},
+	// The list's own entry stays as it is; only what it leaves out is added.
+	minimaxM31Flash := models["minimax/MiniMax-M3.1-Flash"]
+	if minimaxM31Flash == nil {
+		minimaxM31Flash = &ModelInfo{
+			ID:             "minimax/MiniMax-M3.1-Flash",
+			Provider:       "minimax",
+			Mode:           ModeChat,
+			MaxInputTokens: 1_000_000,
+			Pricing: PricingInfo{
+				InputPerToken:       0.15e-6,
+				OutputPerToken:      0.60e-6,
+				CachedInputPerToken: 0.015e-6,
+			},
+			Capabilities: CapabilityFlags{
+				Vision:                 true,
+				Streaming:              true,
+				PromptCaching:          true,
+				Reasoning:              true,
+				FunctionCalling:        true,
+				ResponseSchemaUnstated: true,
+			},
+		}
+		models["minimax/MiniMax-M3.1-Flash"] = minimaxM31Flash
 	}
+	if minimaxM31Flash.MaxOutputTokens == 0 {
+		minimaxM31Flash.MaxOutputTokens = 524_288
+	}
+	minimaxM31Flash.Capabilities.SystemMessages = true
 
 	minimaxM27 := models["minimax/MiniMax-M2.7"]
 	if minimaxM27 == nil {
-		minimaxM27 = &ModelInfo{ID: "minimax/MiniMax-M2.7"}
+		// What is not known here is not stated: a "no" would refuse the request.
+		minimaxM27 = &ModelInfo{ID: "minimax/MiniMax-M2.7", Capabilities: CapabilityFlags{
+			FunctionCalling: true, VisionUnstated: true, ResponseSchemaUnstated: true}}
 		models["minimax/MiniMax-M2.7"] = minimaxM27
 	}
 	minimaxM27.Provider = "minimax"
@@ -89,7 +100,6 @@ func addMiniMaxModels(models map[string]*ModelInfo) {
 	minimaxM27.Pricing.InputPerToken = 0.3e-6
 	minimaxM27.Pricing.OutputPerToken = 1.2e-6
 	minimaxM27.Pricing.CachedInputPerToken = 0.06e-6
-	minimaxM27.Capabilities.Vision = false
 	minimaxM27.Capabilities.Streaming = true
 	minimaxM27.Capabilities.PromptCaching = true
 	minimaxM27.Capabilities.Reasoning = true

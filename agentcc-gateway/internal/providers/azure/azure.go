@@ -232,7 +232,7 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
@@ -326,7 +326,15 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 			return common.ReadError(err, 0, "stream read")
 		}
 
-		if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
+		var chunk, evidence models.StreamChunk
+		var failure *models.APIError
+		var err error
+		answer.EventInTurn(ctx, len(data), func() {
+			if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey); failure == nil {
+				err = json.Unmarshal([]byte(data), &chunk)
+			}
+		})
+		if failure != nil {
 			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
 				select {
 				case chunks <- evidence:
@@ -336,8 +344,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 			}
 			return failure
 		}
-		var chunk models.StreamChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+		if err != nil {
 			slog.Warn("failed to parse stream chunk",
 				models.ErrorTypeAttr(err), "provider", p.id)
 			continue
@@ -359,6 +366,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		case <-ctx.Done():
 			return nil
 		}
+		answer.Taken(ctx, chunks, len(data))
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -439,7 +447,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
@@ -488,7 +496,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
@@ -644,7 +652,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := answer.Read(ctx, resp.Body, 10*1024*1024)
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}

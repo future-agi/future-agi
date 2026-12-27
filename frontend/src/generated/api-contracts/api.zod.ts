@@ -41247,6 +41247,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   session_id: zod.guid().optional(),
   call_id: zod.guid().optional(),
   run_test_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   use_working_copy: zod
     .boolean()
     .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),
@@ -164620,105 +164621,18 @@ export const tracerDatasetCreateBodyNameMax = 2000;
 
 export const TracerDatasetCreateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetCreateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToExistingDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToExistingDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToExistingDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToNewDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToNewDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToNewDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPreviewSourcesBodyFailuresOnlyDefault = true;
@@ -164916,35 +164830,6 @@ export const tracerDatasetUpdateBodyNameMax = 2000;
 
 export const TracerDatasetUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetUpdateResponseNameMax = 2000;
@@ -164993,35 +164878,6 @@ export const tracerDatasetPartialUpdateBodyNameMax = 2000;
 
 export const TracerDatasetPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetPartialUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPartialUpdateResponseNameMax = 2000;
@@ -177971,6 +177827,19 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .enum(["pending", "running", "completed", "failed", "paused", "deleted"])
     .optional(),
   evals: zod.array(zod.guid()).optional(),
+  eval_config_updates: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        eval_template: zod.guid().optional(),
+        name: zod.string().min(1).optional(),
+        model: zod.string().optional(),
+        mapping: zod.record(zod.string(), zod.string()).optional(),
+        config: zod.record(zod.string(), zod.string()).optional(),
+        error_localizer: zod.boolean().optional(),
+      }),
+    )
+    .optional(),
   edit_type: zod.enum(["edit_rerun", "fresh_run"]),
   eval_task_id: zod.guid(),
 });

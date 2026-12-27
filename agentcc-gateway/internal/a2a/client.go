@@ -114,7 +114,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 
 	// Parse JSON-RPC response.
 	var rpcResp mcp.Message
-	if err := answer.DecodeInTurn(ctx, resp.Body, maxAnswerBytes, &rpcResp); err != nil {
+	if err := answer.DecodeInTurn(ctx, resp, maxAnswerBytes, &rpcResp); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
 
@@ -168,7 +168,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 	}
 
 	var rpcResp mcp.Message
-	if err := answer.DecodeInTurn(ctx, resp.Body, maxAnswerBytes, &rpcResp); err != nil {
+	if err := answer.DecodeInTurn(ctx, resp, maxAnswerBytes, &rpcResp); err != nil {
 		return nil, err
 	}
 	if rpcResp.Error != nil {

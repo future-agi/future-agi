@@ -2,6 +2,8 @@ package answer
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +21,7 @@ func TestProviderDoneClockExcludesDecodeTurnWait(t *testing.T) {
 	})
 
 	largeBody := `{"text":"` + strings.Repeat("b", 80<<10) + `"}`
-	if _, err := Read(ctx, strings.NewReader(largeBody), 1<<20); err != nil {
+	if _, err := Read(ctx, &http.Response{Body: io.NopCloser(strings.NewReader(largeBody)), ContentLength: -1}, 1<<20); err != nil {
 		t.Fatalf("Read: %v", err)
 	}
 	ts, ok := doneAt()

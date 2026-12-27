@@ -13,6 +13,7 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.paginator import EmptyPage, InvalidPage
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -37,6 +38,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -174,8 +176,8 @@ from model_hub.utils.annotation_queue_helpers import (
     automation_rule_entitlement_check,
     calculate_agreement,
     canonical_score_value,
+    create_default_queue_atomic,
     dataset_cells_by_row,
-    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -3678,6 +3680,43 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
 
         return super().get_page_size(request)
 
+    def paginate_queryset(self, queryset, request, view=None):
+        page_size = self.get_page_size(request)
+        if not page_size:
+            return None
+
+        paginator = self.django_paginator_class(queryset, page_size)
+        page_number = self.get_page_number(request, paginator)
+
+        try:
+            self.page = paginator.page(page_number)
+        except InvalidPage as exc:
+            # Clamp stale positive out-of-range pages (e.g. after the last row
+            # on the final page is archived or changes status) to the last
+            # valid page instead of failing with 404 "Invalid page.".
+            if isinstance(exc, EmptyPage) and self._is_positive_page_number(
+                page_number
+            ):
+                self.page = paginator.page(paginator.num_pages)
+            else:
+                msg = self.invalid_page_message.format(
+                    page_number=page_number, message=str(exc)
+                )
+                raise NotFound(msg) from exc
+
+        if paginator.num_pages > 1 and self.template is not None:
+            self.display_page_controls = True
+
+        self.request = request
+        return list(self.page)
+
+    @staticmethod
+    def _is_positive_page_number(page_number) -> bool:
+        try:
+            return int(page_number) >= 1
+        except (TypeError, ValueError):
+            return False
+
 
 QUEUE_EXPORT_CSV_HEADER = [
     "item_id",
@@ -5354,20 +5393,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
-                queue = AnnotationQueue.objects.create(
-                    is_default=True,
-                    name=default_queue_name(
-                        getattr(entity, "name", None)
-                        or getattr(entity, "agent_name", str(entity))
-                    ),
-                    description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
-                    status=AnnotationQueueStatusChoices.ACTIVE.value,
-                    organization=org,
-                    created_by=request.user,
-                    **lookup,
-                    **defaults_extra,
+                scope_name = getattr(entity, "name", None) or getattr(
+                    entity, "agent_name", str(entity)
                 )
-                action = "created"
+                queue, created = create_default_queue_atomic(
+                    lookup=lookup,
+                    organization=org,
+                    workspace=defaults_extra.get("workspace"),
+                    scope_name=scope_name,
+                    created_by=request.user,
+                )
+                action = "created" if created else "fetched"
 
         if action == "created":
             _ensure_default_queue_member_can_manage(queue, request.user)

@@ -90,10 +90,10 @@ func TestAFailedReadTakesNoTurn(t *testing.T) {
 	var log turnLog
 	broken := errors.New("reset")
 	text := strings.Repeat("x", 1<<20)
-	if _, err := Read(log.with(t.Context()), io.MultiReader(strings.NewReader(text), iotest.ErrReader(broken)), 2<<20); !errors.Is(err, broken) || len(log.sizes) != 0 {
+	if _, err := Read(log.with(t.Context()), response(io.MultiReader(strings.NewReader(text), iotest.ErrReader(broken))), 2<<20); !errors.Is(err, broken) || len(log.sizes) != 0 {
 		t.Errorf("%v, turns %v", err, log.sizes)
 	}
-	if got, err := Read(log.with(t.Context()), strings.NewReader(text), 2<<20); err != nil || len(got) != len(text) || len(log.sizes) != 1 {
+	if got, err := Read(log.with(t.Context()), response(strings.NewReader(text)), 2<<20); err != nil || len(got) != len(text) || len(log.sizes) != 1 {
 		t.Errorf("%d bytes, %v, turns %v", len(got), err, log.sizes)
 	}
 }

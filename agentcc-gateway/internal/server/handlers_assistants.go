@@ -160,7 +160,7 @@ func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, r *http.Reque
 		// Answered as this call, not as the call whose run it charged.
 		runs.answerAsCaller()
 	}
-	h.writeAssistantsAnswer(w, rc, err, statusCode, respBody, respHeaders)
+	h.writeAssistantsAnswer(ctx, w, rc, err, statusCode, respBody, respHeaders)
 }
 
 // pollGatePlugins are the plugins whose request stage decides whether a key
@@ -195,13 +195,13 @@ func (h *Handlers) pollRun(w http.ResponseWriter, r *http.Request, ctx context.C
 		h.engine.RunPostPlugins(context.WithoutCancel(ctx), rc)
 	}
 	runs.answerAsCaller()
-	h.writeAssistantsAnswer(w, rc, err, statusCode, respBody, respHeaders)
+	h.writeAssistantsAnswer(ctx, w, rc, err, statusCode, respBody, respHeaders)
 }
 
 // writeAssistantsAnswer answers a passed-through Assistants call: its
 // refusal or failure, or the provider's answer as it came, with the
 // provider's own headers.
-func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.RequestContext, err error, statusCode int, respBody []byte, respHeaders http.Header) {
+func (h *Handlers) writeAssistantsAnswer(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, err error, statusCode int, respBody []byte, respHeaders http.Header) {
 	if err != nil {
 		// An error quoting a credential goes out with the fixed message (see
 		// withheldProviderError), named for its provider as any other.
@@ -226,7 +226,7 @@ func (h *Handlers) writeAssistantsAnswer(w http.ResponseWriter, rc *models.Reque
 	// provider credentials and every registered value included.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
+	sendAnswer(ctx, w, redactAnswerErrors(respBody, rc.ProviderSecrets()...))
 }
 
 // withheldErrorBody is an upstream error body that carries only
@@ -340,6 +340,8 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	flusher.Flush()
+	flushes := streaming.NewFlusher(flusher)
+	defer flushes.Rest()
 
 	// Event-by-event relay, each event whole, bounded at
 	// streaming.MaxEventBytes. A run stream that fails ends with an error
@@ -347,7 +349,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
+	events := streaming.NewEventReader(flushes.Before(stream))
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
@@ -385,7 +387,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 				slog.Warn("error writing assistants stream", "request_id", rc.RequestID, "error", writeErr)
 				return
 			}
-			flusher.Flush()
+			flushes.Sent()
 		}
 		if readErr == io.EOF {
 			return

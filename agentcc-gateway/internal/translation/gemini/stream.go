@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
 )
@@ -62,15 +65,15 @@ func (t *Translator) StreamEventsFromCanonicalWithProviderErrors(
 			}
 			select {
 			case outCh <- ev:
-				return true
 			default:
+				select {
+				case outCh <- ev:
+				case <-ctx.Done():
+					return false
+				}
 			}
-			select {
-			case outCh <- ev:
-				return true
-			case <-ctx.Done():
-				return false
-			}
+			answer.Taken(ctx, outCh, len(ev))
+			return true
 		}
 
 		var providerErr error
@@ -154,6 +157,7 @@ type streamAccumulator struct {
 	unsent   bool             // usage has not gone out yet
 	blank    bool             // a chunk had an empty finish_reason, as some servers write it on each
 	last     *geminiCandidate // the end of the answer; it waits for the usage
+	said     string           // the latest reason that the provider gave
 	ended    bool             // last has gone out
 	held     string           // the text beside the latest finish_reason
 	sentAt   time.Time        // of the latest event, or the start
@@ -189,8 +193,12 @@ func (a *streamAccumulator) handleChunk(chunk models.StreamChunk) ([]byte, error
 			}
 			reason := mapFinishReasonToGemini(*sc.FinishReason)
 			// Another reason after the end went out makes another end: the last one counts.
-			a.ended = a.ended && reason == a.last.FinishReason
-			a.last.FinishReason = reason
+			// The same one again does not take back what a call that was left out has said.
+			if reason != a.said {
+				a.said = reason
+				a.ended = a.ended && reason == a.last.FinishReason
+				a.last.FinishReason = reason
+			}
 		}
 	}
 	a.held = held
@@ -243,15 +251,13 @@ func (a *streamAccumulator) addCalls(deltas []models.ToolCallDelta) {
 	}
 }
 
-// calls returns the calls so far as parts, in their order, and forgets them. The end of
-// the answer says when one of them was cut off.
+// calls returns the calls so far as parts, in their order, and forgets them. One that
+// cannot be read is left out, and the end of the answer says why.
 func (a *streamAccumulator) calls() []geminiPart {
 	var parts []geminiPart
-	for i := 0; i < len(a.toolArgs); i++ {
-		if acc, ok := a.toolArgs[i]; ok {
-			parts = append(parts, functionCallPart(acc.id, acc.name, acc.args.String()))
-			a.last.FinishReason = finishBesideCall(a.last.FinishReason, acc.args.String())
-		}
+	for _, i := range slices.Sorted(maps.Keys(a.toolArgs)) {
+		acc := a.toolArgs[i]
+		parts, a.last.FinishReason = addCall(parts, a.last.FinishReason, acc.id, acc.name, acc.args.String())
 	}
 	a.toolArgs = make(map[int]*toolCallAccum)
 	return parts
@@ -263,8 +269,8 @@ func (a *streamAccumulator) calls() []geminiPart {
 func (a *streamAccumulator) finish(text string) ([]byte, error) {
 	a.ended = true
 	a.last.Content.Parts = append(textParts(text), a.calls()...)
-	if reason := a.last.FinishReason; len(a.last.Content.Parts) == 0 && (reason == "STOP" || reason == "MAX_TOKENS") {
-		a.last.Content.Parts = []geminiPart{{}}
+	if len(a.last.Content.Parts) == 0 {
+		a.last.Content.Parts = nothingLeft(a.last.FinishReason)
 	}
 	return a.event(a.last, true)
 }
@@ -281,11 +287,15 @@ func (a *streamAccumulator) end() []byte {
 	case a.last != nil && !a.ended:
 		ev, err = a.finish(a.held)
 	case a.ended && (a.unsent || a.held != "" || len(a.toolArgs) > 0):
-		parts := append(textParts(a.held), a.calls()...)
-		if len(parts) == 0 {
-			parts = []geminiPart{{}}
+		said := a.last.FinishReason
+		late := &geminiCandidate{Content: geminiContent{Role: "model", Parts: append(textParts(a.held), a.calls()...)}}
+		if len(late.Content.Parts) == 0 {
+			late.Content.Parts = []geminiPart{{}}
 		}
-		ev, err = a.event(&geminiCandidate{Content: geminiContent{Role: "model", Parts: parts}}, true)
+		if a.last.FinishReason != said {
+			late.FinishReason = a.last.FinishReason // a late call was left out
+		}
+		ev, err = a.event(late, true)
 	case a.unsent:
 		ev, err = a.event(nil, true)
 	}

@@ -696,8 +696,8 @@ const metaAccountPoolWait = "account_pool_wait"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
 // caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
-// native GenAI maxOutputTokens), falling back to the model's output cap when no output limit is
-// set, and priced with the same model pricing the settle step uses.
+// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
+// is set, and priced with the same model pricing the settle step uses.
 func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
 	if h == nil || rc == nil {
 		return 0, 0
@@ -740,22 +740,17 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 	return total, usd
 }
 
-// accountPoolFallbackOutputCap returns the model's output cap (falling back to the gateway's
-// default reserve output when the model is unknown in ModelDB) so requests without max_tokens
-// or maxOutputTokens do not under-reserve pooled quota.
+// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
+// maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
+// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
+// models) would refuse a few parallel calls while the account's caps are almost unused; the
+// tokens really used are recorded when each call ends.
 func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
-	if modelOut := h.modelMaxOutput(rc.Provider, model); modelOut > 0 {
-		return modelOut
+	modelOut := h.modelMaxOutput(rc.Provider, model)
+	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
+		modelOut = h.modelMaxOutput(rc.Provider, rc.Model)
 	}
-	if rc.Model != "" && rc.Model != model {
-		if modelOut := h.modelMaxOutput(rc.Provider, rc.Model); modelOut > 0 {
-			return modelOut
-		}
-	}
-	if h.reserveDefaultOutputTokens > 0 {
-		return h.reserveDefaultOutputTokens
-	}
-	return 0
+	return billing.DefaultMaxOut(modelOut, h.reserveDefaultOutputTokens)
 }
 
 // releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
@@ -789,8 +784,8 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 	if len(req.Tools) > 0 {
 		tools = make([]string, 0, len(req.Tools))
 		for _, t := range req.Tools {
-			if t.Function.Name != "" {
-				tools = append(tools, t.Function.Name)
+			if name := t.OwnName(); name != "" {
+				tools = append(tools, name)
 			}
 		}
 	}
@@ -1220,7 +1215,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 		// The caller's deadline bounds each attempt's context, not ctx.
 		bounded, release := withRequestDeadline(ctx, rc)
 		defer release()
-		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) {
+		if models.NotDispatched(ctx) || h.isAccountPoolGatewayError(err) || models.CallEndedByCaller(bounded, err) || models.NotTheProviders(err) {
 			return
 		}
 	}

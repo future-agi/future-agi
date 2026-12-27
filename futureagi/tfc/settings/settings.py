@@ -456,6 +456,20 @@ def _env_switch(name: str, default: bool) -> bool:
     raise ImproperlyConfigured(f"{name} must be true or false")
 
 
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+_retention_deletes_data = os.getenv("RETENTION_DELETES_DATA", "").strip().lower()
+if _retention_deletes_data not in {"", "true", "false"}:
+    # Only the one word deletes. A typo stops the start, as for the switches above.
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("RETENTION_DELETES_DATA must be true or false")
+RETENTION_DELETES_DATA = (
+    _retention_deletes_data == "true" if _retention_deletes_data else None
+)
+
+
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
 # path answers 404.
 ADMIN_ENABLED = _env_switch("ADMIN_ENABLED", True)

@@ -1248,6 +1248,31 @@ def test_list_queries_refuse_evidence_columns_at_their_key_bounds(
     assert serializer.errors == {
         "attribute_keys": [bound_message or RESERVED_KEY_MESSAGE]
     }
+    if bound_message is not None:
+        expected_code = "attribute_keys_over_budget"
+        assert serializer.errors["attribute_keys"][0].code == expected_code
+
+
+@pytest.mark.unit
+def test_users_view_returns_attribute_keys_over_budget_error_code():
+    from types import SimpleNamespace
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    from tracer.views.trace import UsersView
+
+    keys = [f"k{n:03d}" for n in range(LIST_KEY_COUNT + 1)]
+    factory = APIRequestFactory()
+    request = factory.get(
+        "/tracer/users/",
+        {"project_id": PROJECT_ID, "attribute_keys": json.dumps(keys)},
+    )
+    force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+    response = UsersView.as_view()(request)
+
+    assert response.status_code == 400
+    assert response.data["code"] == "attribute_keys_over_budget"
+    assert response.data["details"]["attribute_keys"] == [COUNT_MESSAGE]
 
 
 def _users_key_batch(extra):

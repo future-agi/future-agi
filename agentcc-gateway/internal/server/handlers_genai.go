@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
@@ -465,7 +466,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 			respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 		}
 	})
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, gp providers.GenAINativeProvider, model string, req models.NativeBody, headers map[string]string) {
@@ -566,7 +567,9 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		held = newHeldStream(w)
 		answer.holdAll()
 	}
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
+		flushes.Rest()
 		closeStream()
 		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
 		answer.giveTo(rc)
@@ -620,6 +623,8 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher)
+	flusher = flushes
 	flusher.Flush()
 
 	// With metadata asked for, the latest chunk is held back to carry it
@@ -649,7 +654,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
+	events := streaming.NewEventReader(flushes.Before(stream))
 	// The error chunk the upstream sent in its stream, relayed as it came.
 	var sentErr *models.APIError
 	var sawTerminal bool
@@ -712,7 +717,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flusher.Flush()
+				flushes.Sent()
 			}
 		}
 		if readErr == io.EOF {
@@ -926,7 +931,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 	if genaiCarriesError(bytes.TrimSpace(respBody)) {
 		respBody = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: respBody}, rc.ProviderSecrets()...).Raw
 	}
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // nativeOnlyStatus is the status handleGenAINativeOnly answers with for the
@@ -1058,7 +1063,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleGenAIStreamViaCanonical routes a streaming Gemini
@@ -1101,7 +1106,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
 			errCh = rest
 			if err == nil {
-				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+				first, prefixes, _, err = waitForStreamStart(ctx, ctx, time.Now(), chunks, rest, false, *admitted)
 			}
 			return err
 		})
@@ -1170,8 +1175,10 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
-	var failure *models.APIError // the provider's, which can tell what the call used
+	var failure *models.APIError   // the provider's, which can tell what the call used
+	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
+		flushes.Rest()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
@@ -1216,6 +1223,8 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
+	flushes = streaming.NewFlusher(flusher)
+	flusher = flushes
 	flusher.Flush()
 
 	// With metadata asked for, the latest chunk is held back to carry it
@@ -1258,10 +1267,13 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flusher.Flush()
+		flushes.Sent()
 		return nil
 	}
 	for {
+		if len(eventCh) == 0 {
+			flushes.Rest()
+		}
 		select {
 		case <-ctx.Done():
 			markClientCancelled(ctx, rc)

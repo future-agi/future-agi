@@ -260,6 +260,9 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	if chain := messagesChainFrom(ctx); chain != nil && !chain.takes(rc, p) {
 		return nil, routing.SkipHop(prev, models.ReasonPolicy)
 	}
+	if err := h.passesOverLackedTool(rc, p, kind, providerID, prev); err != nil {
+		return nil, err
+	}
 	if err := h.uncheckedInputRefusal(ctx, rc, p); err != nil {
 		return nil, err
 	}
@@ -297,12 +300,11 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	var resp *models.ChatCompletionResponse
 	var err error
 	known := h.passedOver(rc)
-	var providerDoneAt func() (time.Time, bool)
+	clockedCtx := attemptCtx
 	if known != nil {
 		err = known
 	} else {
-		var clockedCtx context.Context
-		clockedCtx, providerDoneAt = answer.WithProviderDoneClock(attemptCtx)
+		clockedCtx, _ = answer.WithProviderDoneClock(attemptCtx)
 		resp, err = h.dispatchChatCompletion(sent.trace(clockedCtx), rc, p, handed)
 	}
 	if err != nil {
@@ -314,17 +316,11 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// This attempt's outcome and latency, once, for routing and health: on
 	// the request's context, so a client that left counts toward nothing,
 	// and only for the operator's own instance (recordProviderOutcome).
-	// Exclude gateway decode-turn wait/work from provider latency when the
-	// response body finished arriving earlier.
+	// The latency is the provider's: without the gateway's waits and its work on
+	// the answer (answer.Elapsed).
 	stampProvider(rc, err, providerID)
 	if known == nil {
-		providerLatency := time.Since(started)
-		if providerDoneAt != nil {
-			if doneAt, ok := providerDoneAt(); ok && !doneAt.Before(started) {
-				providerLatency = doneAt.Sub(started)
-			}
-		}
-		h.recordProviderOutcome(ctx, p, providerLatency, err)
+		h.recordProviderOutcome(ctx, p, answer.Elapsed(clockedCtx, started), err)
 		h.goneModels.note(rc.Ended.At, h.deprecationNow(), err)
 	}
 	if err == nil {
@@ -335,18 +331,8 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 	// Record the outcome before post-plugins finalize admission accounting.
 	// Do not flag a provider timeout when the provider's response arrived
 	// before the deadline and only gateway decode work outlived it.
-	if attemptCtx.Err() == context.DeadlineExceeded {
-		timedOutOnProvider := true
-		if err == nil && providerDoneAt != nil {
-			if doneAt, ok := providerDoneAt(); ok {
-				if dl, hasDL := attemptCtx.Deadline(); hasDL && !doneAt.After(dl) {
-					timedOutOnProvider = false
-				}
-			}
-		}
-		if timedOutOnProvider {
-			rc.Flags.Timeout = true
-		}
+	if attemptCtx.Err() == context.DeadlineExceeded && (err != nil || !answer.ProviderFinishedInTime(clockedCtx)) {
+		rc.Flags.Timeout = true
 	}
 	// Read before finish, which releases the attempt's context.
 	unanswered := resp == nil && sent.unanswered(attemptCtx, err)
@@ -364,6 +350,24 @@ func (h *Handlers) callChat(ctx context.Context, rc *models.RequestContext, p pr
 		h.notCharged(rc)
 	}
 	return resp, err
+}
+
+// passesOverLackedTool is the error by which a chain leaves p out because it does not have
+// the request's custom tools; nil when p can be asked. It is no attempt: nothing is sent
+// and nothing is said about p's health. The log has it as skipped.
+func (h *Handlers) passesOverLackedTool(rc *models.RequestContext, p providers.Provider, kind models.AttemptKind, providerID string, prev error) error {
+	lacks, ok := p.(interface {
+		LackedTool(*models.ChatCompletionRequest) error
+	})
+	if !ok || !rc.Request.UsesCustomTools() {
+		return nil
+	}
+	refusal := lacks.LackedTool(rc.Request)
+	if refusal == nil {
+		return nil
+	}
+	h.recordSkippedHop(rc, kind, models.ReasonPolicy, providerID, rc.Request.Model)
+	return routing.PassOver(prev, refusal)
 }
 
 // dispatchTrace observes, through net/http's client trace, whether an

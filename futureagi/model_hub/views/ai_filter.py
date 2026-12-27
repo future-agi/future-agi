@@ -1987,10 +1987,7 @@ def _authorize_smart_property_schema(
                     field_schema["choices"] = ["Passed", "Failed"]
                 elif normalized_output_type in {"choice", "choices"}:
                     field_schema["choices"] = list(config.eval_template.choices or [])
-                mapping = config.mapping if isinstance(config.mapping, dict) else {}
-                field_schema["_simulation_eval_key"] = str(
-                    mapping.get("key") or config.id
-                )
+                field_schema["_simulation_eval_key"] = str(config.id)
                 field_schema["_simulation_eval_output_type"] = output_type
             normalized.append(field_schema)
             continue

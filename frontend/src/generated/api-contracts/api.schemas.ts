@@ -23207,6 +23207,7 @@ export interface EvalPlayGroundApi {
   session_id?: string;
   call_id?: string;
   run_test_id?: string;
+  project_id?: string;
   use_working_copy?: boolean;
 }
 
@@ -73372,8 +73373,8 @@ export interface ObserveDatasetApi {
    */
   name: string;
   readonly organization?: string;
-  model_type?: ObserveDatasetApiModelType;
-  source?: ObserveDatasetApiSource;
+  readonly model_type?: ObserveDatasetApiModelType;
+  readonly source?: ObserveDatasetApiSource;
   readonly user?: string;
 }
 
@@ -76477,6 +76478,21 @@ export const EvalTaskUpdateRequestApiEditType = {
   fresh_run: "fresh_run",
 } as const;
 
+export type EvalConfigUpdateItemApiMapping = { [key: string]: string };
+
+export type EvalConfigUpdateItemApiConfig = { [key: string]: string };
+
+export interface EvalConfigUpdateItemApi {
+  id: string;
+  eval_template?: string;
+  /** @minLength 1 */
+  name?: string;
+  model?: string;
+  mapping?: EvalConfigUpdateItemApiMapping;
+  config?: EvalConfigUpdateItemApiConfig;
+  error_localizer?: boolean;
+}
+
 export interface EvalTaskUpdateRequestApi {
   sampling_policy?: SamplingPolicyApi;
   /** Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC. */
@@ -76501,6 +76517,7 @@ export interface EvalTaskUpdateRequestApi {
   row_type?: EvalTaskUpdateRequestApiRowType;
   status?: EvalTaskUpdateRequestApiStatus;
   evals?: string[];
+  eval_config_updates?: EvalConfigUpdateItemApi[];
   edit_type: EvalTaskUpdateRequestApiEditType;
   eval_task_id: string;
 }
