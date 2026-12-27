@@ -517,7 +517,9 @@ class TestImportKeepsItsTopic:
         made = _sent(environment, project, refunds, [Status.ADDED] * (1 + others))
         own = made.cases.get(position=0).source_id
         _sorted_into(refunds, own)
-        made.selection = {loop.TOPIC_KEY: loop.topic_reference(refunds, source_ids=[own])}
+        made.selection = {
+            loop.TOPIC_KEY: loop.topic_reference(refunds, source_ids=[own])
+        }
         made.save(update_fields=["selection"])
         run = {
             "fix_run_id": str(uuid.uuid4()),

@@ -1351,7 +1351,9 @@ describe("Build tests", () => {
     it("keeps one whose rows came in after the page read it", async () => {
       const read = { ...BUILT, rows: 0, expected_rows: 412 };
       h.made = { dataset: read };
-      h.refetch.mockResolvedValue({ data: { dataset: { ...read, rows: 412 } } });
+      h.refetch.mockResolvedValue({
+        data: { dataset: { ...read, rows: 412 } },
+      });
       const panel = await openTests();
       click(panel, "Build again");
       await waitFor(() =>
