@@ -57,7 +57,9 @@ def marked_org_budget(budgets: dict[str, Any]) -> tuple[str, dict[str, Any]] | N
     """The level and entry a save marked as the one in force, or None."""
     for level in ORG_BUDGET_LEVELS:
         entry = budgets.get(level)
-        if _has_limit(entry) and entry.get(IN_FORCE) is True:
+        if not isinstance(entry, dict) or not _has_limit(entry):
+            continue
+        if entry.get(IN_FORCE) is True:
             return level, entry
     return None
 
