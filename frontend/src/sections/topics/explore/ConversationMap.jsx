@@ -1371,6 +1371,8 @@ export function MapView({
     setFocusLobe(lobeId);
     setPanelLobe(explainPart ? lobeId : null);
     setPicked(null);
+    // An open session lies where the group's panel comes.
+    setReading(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
   const flyRef = useRef(flyTo);
