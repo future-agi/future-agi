@@ -4670,9 +4670,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue = self.get_object()
         items_qs = QueueItem.objects.filter(queue=queue, deleted=False)
 
-        # Status breakdown uses the same exposed workflow statuses as the item list.
-        # The DB-level in_progress state is internal and should not leak as a
-        # separate queue filter/analytics bucket.
+        # Status breakdown mirrors the workflow statuses exposed by the item
+        # list and progress endpoint so partly annotated items are counted as
+        # in_progress rather than in_review.
         addressed_review_items = set(
             QueueItemReviewThread.objects.filter(
                 queue_item__queue=queue,
@@ -4683,6 +4683,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         status_counts = {
             "pending": 0,
+            "in_progress": 0,
             "in_review": 0,
             "needs_changes": 0,
             "resubmitted": 0,
@@ -4697,8 +4698,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     status_counts["in_review"] += 1
             elif item.review_status == "rejected":
                 status_counts["needs_changes"] += 1
-            elif item.status == QueueItemStatus.IN_PROGRESS.value:
-                status_counts["in_review"] += 1
             elif item.status in status_counts:
                 status_counts[item.status] += 1
             else:
@@ -7709,10 +7708,29 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         )
                     )
                 else:
-                    # Score.save() writes value_history and bulk_update bypasses
+                    needs_trace_backfill = bool(span_trace_id and not score.trace_id)
+                    needs_project_update = bool(
+                        tracer_project_id
+                        and str(score.tracer_project_id or "") != str(tracer_project_id)
+                    )
+                    value_changed = score.value != value or type(
+                        score.value
+                    ) is not type(value)
+                    unchanged = (
+                        not value_changed
+                        and (score.notes or "") == (per_label_notes or "")
+                        and score.source_type == item.source_type
+                        and score.score_source == "human"
+                        and score.organization_id == request.organization.pk
+                        and not needs_trace_backfill
+                        and not needs_project_update
+                    )
+                    if unchanged:
+                        continue
+                    # Score.save() writes value_history and bulk_update skips
                     # it. The row just read IS the previous version, so the entry
                     # is built here rather than re-reading it as save() must.
-                    if score.value != value:
+                    if value_changed:
                         score.value_history = Score.appended_value_history(
                             score.value,
                             score.value_history,

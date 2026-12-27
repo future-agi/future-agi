@@ -16,6 +16,11 @@ var (
 	ErrBalanceAbsent = errors.New("credit balance absent")
 	// ErrCreditStoreUnavailable reports that the Redis credit store could not be queried.
 	ErrCreditStoreUnavailable = errors.New("credit store unavailable")
+	// ErrTopUpUnconfirmed reports that a top-up was sent and Redis did not
+	// confirm it: it may have been applied.
+	ErrTopUpUnconfirmed = errors.New("top-up not confirmed")
+	// ErrTopUpKeyReused reports an idempotency key that added another amount.
+	ErrTopUpKeyReused = errors.New("top-up idempotency key used for another amount")
 )
 
 // CreditStore provides Redis-backed credit balance operations.
@@ -84,31 +89,28 @@ if #expired > 0 then
 end
 `
 
-// keyTopUpScript atomically adds microdollars to an existing key balance.
-// It refuses to create a balance when Redis has none (returns {-1, 0}).
-// When KEYS[2] is provided, a repeat request with the same idempotency key
-// returns the recorded balance without adding again.
+// keyTopUpScript adds microdollars to an existing key balance, once for each
+// idempotency key: it is sent again after a lost connection. It returns
+// {0, balance}, {-1, 0} for a balance that Redis does not have, or {-2, 0} when
+// the idempotency key added another amount.
 var keyTopUpScript = redis.NewScript(`
 local bal_key = KEYS[1]
 local idem_key = KEYS[2]
-local amount = tonumber(ARGV[1])
-local ttl_sec = tonumber(ARGV[2])
-if not amount or amount <= 0 then
-    return {-2, 0}
-end
-if idem_key and idem_key ~= '' then
-    local prev = redis.call('GET', idem_key)
-    if prev then
-        return {1, tonumber(prev) or 0}
-    end
-end
-if redis.call('EXISTS', bal_key) == 0 then
+local record = 'added:' .. ARGV[1]
+local raw = redis.call('GET', bal_key)
+if not raw then
     return {-1, 0}
 end
-local new_bal = redis.call('INCRBY', bal_key, amount)
-if idem_key and idem_key ~= '' then
-    redis.call('SET', idem_key, new_bal, 'EX', ttl_sec)
+local prev = redis.call('GET', idem_key)
+if prev then
+    -- Gateways before this version recorded the new balance alone.
+    if prev ~= record and string.sub(prev, 1, 6) == 'added:' then
+        return {-2, 0}
+    end
+    return {0, tonumber(raw)}
 end
+local new_bal = redis.call('INCRBY', bal_key, ARGV[1])
+redis.call('SET', idem_key, record, 'EX', ARGV[2])
 return {0, new_bal}
 `)
 
@@ -436,57 +438,49 @@ func (s *CreditStore) ForceDeductMicros(keyID string, amount int64) (int64, bool
 
 const topUpIdempotencyTTLSec = 86400 // 24h
 
-// TopUpMicros atomically adds microdollars to an existing prepaid key balance
-// in Redis. It returns ErrBalanceAbsent when Redis holds no balance for keyID
-// (never creating one), and ErrCreditStoreUnavailable when Redis cannot be
-// reached. When idempotencyKey is non-empty, repeated calls with the same key
-// return the previously recorded balance without crediting again.
+// TopUpMicros adds microdollars to an existing prepaid key balance in Redis and
+// returns the balance. Repeated calls with the same idempotencyKey, which must
+// not be empty, add once. It never creates a balance (ErrBalanceAbsent). With
+// ErrCreditStoreUnavailable nothing was sent to Redis.
 func (s *CreditStore) TopUpMicros(ctx context.Context, keyID string, amount int64, idempotencyKey string) (int64, error) {
 	if amount <= 0 {
 		return 0, fmt.Errorf("top-up amount must be positive")
 	}
-	if s == nil || s.client == nil || !s.client.Available() {
-		return 0, ErrCreditStoreUnavailable
+	if idempotencyKey == "" {
+		return 0, fmt.Errorf("top-up needs an idempotency key")
 	}
-
-	if ctx == nil {
-		ctx = context.Background()
+	if s == nil || s.client == nil {
+		return 0, ErrCreditStoreUnavailable
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
 	balKey := s.prefix + keyID
-	keys := []string{balKey}
-	if idempotencyKey != "" {
-		keys = append(keys, balKey+":topup:"+idempotencyKey)
-	}
-
-	var status int64
-	var newBal int64
+	keys := []string{balKey, balKey + ":topup:" + idempotencyKey}
+	var status, balance int64
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := keyTopUpScript.Run(callCtx, rdb, keys, amount, topUpIdempotencyTTLSec).Int64Slice()
 		if err != nil {
 			return err
 		}
-		if len(res) < 2 {
+		if len(res) != 2 {
 			return fmt.Errorf("unexpected top-up script result length %d", len(res))
 		}
-		status = res[0]
-		newBal = res[1]
+		status, balance = res[0], res[1]
 		return nil
 	})
-	if err != nil {
-		slog.Debug("redis credit top-up failed", "key", keyID, "error", err)
+	switch {
+	case errors.Is(err, ErrCircuitOpen):
 		return 0, ErrCreditStoreUnavailable
-	}
-	switch status {
-	case -1:
+	case err != nil:
+		slog.Warn("redis did not confirm a credit top-up", "key", keyID, "idempotency_key", idempotencyKey, "error", err)
+		return 0, ErrTopUpUnconfirmed
+	case status == -1:
 		return 0, ErrBalanceAbsent
-	case -2:
-		return 0, fmt.Errorf("top-up amount must be positive")
-	default:
-		return newBal, nil
+	case status == -2:
+		return 0, ErrTopUpKeyReused
 	}
+	return balance, nil
 }
 
 // AddMicros atomically adds microdollars and returns the new balance.

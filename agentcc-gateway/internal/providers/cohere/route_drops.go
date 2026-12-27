@@ -17,7 +17,7 @@ func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
 	return req.TranslatedFrom == "" && models.CohereAnswerSchema(req) != nil
 }
 
-func (p *Provider) AddsParts(req *models.ChatCompletionRequest) bool {
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
 	return models.AddsParts(models.RouteCohere, req)
 }
 

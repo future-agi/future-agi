@@ -173,3 +173,35 @@ func TestBatchesRunHalfOfMaxInFlight(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchResultsGetTheMemoryThatIsLeft(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", strongToken)
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(-1))
+	const mib = 1 << 20
+	for name, tc := range map[string]struct {
+		file                      string
+		memory, want, least, most int64
+	}{
+		"1 GiB":                     {memory: 768 * mib, want: 24 * mib, least: 24 * mib, most: 528*mib - 528*mib/4},
+		"2 GiB":                     {memory: 1638 * mib, want: 1638 * mib / 32, least: 1638 * mib / 32, most: 1398*mib - 1398*mib/4},
+		"4 GiB":                     {memory: 3277 * mib, want: (3277 - 240 - 7*256) * mib, least: 3277 * mib / 32, most: 3037*mib - 3037*mib/4},
+		"4 GiB with a cache":        {file: "cache: {enabled: true, max_size_bytes: 104857600}", memory: 3277 * mib, want: (3277 - 240 - 100 - 7*256) * mib, least: 3277 * mib / 32, most: 2937*mib - 2937*mib/4},
+		"16 GiB":                    {memory: 13107 * mib, want: 2048 * mib, least: 13107 * mib / 32, most: 12867*mib - 12867*mib/4},
+		"a small body limit":        {file: "server: {max_in_flight_body_bytes: 67108864}", memory: 819 * mib, want: (819 - 240 - 7*64) * mib, least: 819 * mib / 32, most: 579*mib - 579*mib/4},
+		"a body limit of 1 GiB":     {file: "server: {max_in_flight_body_bytes: 1073741824}", memory: 3277 * mib, want: 3277 * mib / 32, least: 3277 * mib / 32, most: 3037*mib - 3037*mib/4},
+		"no memory limit to follow": {memory: math.MaxInt64},
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		debug.SetMemoryLimit(tc.memory)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if room, least, most := cfg.BatchResultsBytes(); room != tc.want || least != tc.least || most != tc.most {
+			t.Errorf("%s: %d bytes, at least %d, at most %d; want %d, %d, %d", name, room, least, most, tc.want, tc.least, tc.most)
+		}
+	}
+}
