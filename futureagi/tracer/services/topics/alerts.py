@@ -402,11 +402,13 @@ def current_value(
 
 
 class RateStart(NamedTuple):
-    """The rate an alert waits at and how many units it was read from: what it
-    was when the alert first looked, or when it last crossed its line."""
+    """The rate an alert waits at, how many units it was read from and since
+    when they are: what it was when the alert first looked, or when it last
+    crossed its line."""
 
     value: float
     units: int
+    since: datetime
 
 
 class Margins(NamedTuple):
@@ -455,7 +457,7 @@ def rate_margins(
     line: float | None,
     units: int,
     span: timedelta,
-    start: RateStart,
+    start: RateStart | None,
 ) -> Margins | None:
     """How far from ``line`` the rate of ``units`` units must be to be past it:
     further than a rate at the line goes by chance (CLEAR_ERRORS), or past it
@@ -465,6 +467,8 @@ def rate_margins(
         return None
     share = min(max(float(line), 0.0), 1.0)
     clear = CLEAR_ERRORS * math.sqrt(share * (1 - share) / units)
+    if start is None:
+        return Margins(clear, clear)
     # A rate that did not change lies between its start and the line. Of those
     # the one nearest a half moves the most.
     usual = min(max(0.5, min(start.value, share)), max(start.value, share))
@@ -490,12 +494,17 @@ def level_reading(
     and as many with a reading of the measure: one vote is no level. Against a
     ``line``, a rate is read on the first of them that puts it on one side
     (``side``), else on the longest. ``start`` is what its alert waits at; one
-    that has not looked yet would wait at this very reading. The sweep judges
-    this and the alert's row shows it, so the two can't disagree."""
+    that has not looked yet would wait at this very reading. Days from before
+    those it was read on are left out where fewer say enough: they are what it
+    changed from. The sweep judges this and the alert's row shows it, so the two
+    can't disagree."""
     units, span = 0, LEVEL_WINDOWS[-1]
     level = None
     for span in LEVEL_WINDOWS:
         window = (now - span, now)
+        older = start is not None and window[0] < start.since
+        if older and level is not None:
+            break
         units = unit_count(project, topic_id, lens, window)
         if units < MIN_UNITS:
             continue
@@ -503,8 +512,9 @@ def level_reading(
         if value is None or measured < MIN_UNITS:
             units = min(units, measured)
             continue
+        waits = start or RateStart(value, measured, window[0])
         margins = rate_margins(
-            measure_id, line, measured, span, start or RateStart(value, measured)
+            measure_id, line, measured, span, None if older else waits
         )
         level = LevelReading(value, units, span, margins=margins, measured=measured)
         if line is None or margins is None or level.side(line):
@@ -625,11 +635,12 @@ def level_state(monitor, kind, threshold) -> LevelState | None:
         return None
     if entry.get("line", threshold) != threshold or entry.get("kind", kind) != kind:
         return None
-    start = entry.get("start")
-    return LevelState(
-        entry["state"],
-        RateStart(float(start["value"]), int(start["units"])) if start else None,
-    )
+    kept = entry.get("start")
+    since = parse_datetime(str(kept["since"])) if kept else None
+    if kept is None or since is None:
+        return LevelState(entry["state"], None)
+    start = RateStart(float(kept["value"]), int(kept["units"]), since)
+    return LevelState(entry["state"], start)
 
 
 def judged_now(
@@ -1304,8 +1315,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         state = before.state if before is not None else waits
         if side:
             state = "above" if side > 0 else "below"
+        window_start = now - span
         if before is None or start is None or state != before.state:
-            start = RateStart(value, level.measured)
+            start = RateStart(value, level.measured, window_start)
         _append(
             monitor,
             {
@@ -1314,10 +1326,9 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
                 "at": now.isoformat(),
                 "kind": kind,
                 "line": threshold,
-                "start": start._asdict(),
+                "start": {**start._asdict(), "since": start.since.isoformat()},
             },
         )
-        window_start = now - span
         link = _topic_url(monitor.project_id, lens, topic_id, days=(window_start, now))
         over = span_words(span)
         higher = above_word(measure_id) == "back above"

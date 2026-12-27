@@ -374,7 +374,31 @@ def test_the_rate_an_alert_waits_at_is_kept_however_often_it_looks(
     for hour in range(1, alerts.LOG_KEEP + 5):
         watch = run(watch, NOW + timedelta(hours=hour))
     assert len(watch.logs) == alerts.LOG_KEEP
-    assert watch.logs[-1]["start"] == {"value": 0.18, "units": 60}
+    since = (NOW - timedelta(days=14)).isoformat()
+    assert watch.logs[-1]["start"] == {"value": 0.18, "units": 60, "since": since}
+
+
+def test_days_from_before_a_rise_do_not_undo_it(observe_project, monkeypatch, senders):
+    """One rise is told once: a longer look back holds the days it rose from."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.08, day=90, **{"3d": 270, "7d": 630})
+    store.counts["14d"] = 1260
+    watch = run(monitor_for(observe_project, refunds, "measure_above", 0.2))
+
+    store.values.update({"day": 0.34, "3d": 0.15, "7d": 0.11, "14d": 0.09})
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 1
+    store.values["day"] = 0.3
+    for hours in (26, 48):
+        watch = run(watch, NOW + timedelta(hours=hours))
+        assert watch.logs[-1]["state"] == "above"
+    assert alerts.alert_row(watch, now=Store.now)["level"]["days"] == 1
+
+    # Once those days are past, a longer look says what it is since.
+    store.values.update({"3d": 0.1, "7d": 0.1})
+    watch = run(watch, NOW + timedelta(days=4))
+    assert (watch.logs[-1]["state"], fired(watch)) == ("below", 1)
 
 
 @pytest.mark.parametrize("seen, first, told", [(0.45, "below", 1), (0.8, "above", 0)])
@@ -414,26 +438,26 @@ def test_a_changed_line_is_looked_at_anew(observe_project, monkeypatch, senders)
 def test_a_drop_is_told_again_while_it_stays_below(
     observe_project, monkeypatch, senders
 ):
-    """Also one that only its change told from chance, on all the days it takes
-    to say so; and a new one once the rate was back."""
+    """Also one that only its change told from chance; and a new one once the
+    rate was back."""
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     store = Store(monkeypatch, value=0.9, day=60)
     watch = run(monitor_for(observe_project, refunds, "measure_below", 0.6))
     store.values["day"] = 0.5
-    for day, told in ((1, 1), (2, 1), (16, 2)):
+    for day, told in ((1, 1), (2, 2)):
         watch = run(watch, NOW + timedelta(days=day))
         assert fired(watch) == told
 
     # Over its line again, if not clearly: nothing to tell.
     store.values["day"] = 0.62
-    watch = run(watch, NOW + timedelta(days=18))
+    watch = run(watch, NOW + timedelta(days=4))
     assert (fired(watch), watch.logs[-1]["state"]) == (2, "below")
     store.values["day"] = 0.95
-    watch = run(watch, NOW + timedelta(days=19))
+    watch = run(watch, NOW + timedelta(days=5))
     assert (fired(watch), watch.logs[-1]["state"]) == (2, "above")
     store.values["day"] = 0.5
-    watch = run(watch, NOW + timedelta(days=20))
+    watch = run(watch, NOW + timedelta(days=6))
     assert fired(watch) == 3
 
 
