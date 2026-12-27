@@ -160,6 +160,8 @@ const SessionGrid = React.forwardRef(
       () => factsOf(currentRowData, Boolean(currentRowData?.capture_coverage)),
       [currentRowData],
     );
+    // The session the open screen shows: Prev and Next go on from the row.
+    const [shownId, setShownId] = useState(null);
     const [navigationContext, setNavigationContext] = useState(null);
     const rowNavigationContexts = useRef(new WeakMap());
     const { currentWorkspaceId: workspaceId } = useWorkspace();
@@ -927,6 +929,7 @@ const SessionGrid = React.forwardRef(
         ...event.data,
         opened: (was?.opened ?? 0) + 1,
       }));
+      setShownId(event.data.session_id);
       setNavigationContext(
         rowNavigationContexts.current.get(event.data) || null,
       );
@@ -948,6 +951,13 @@ const SessionGrid = React.forwardRef(
               display: "flex",
               flexDirection: "column",
               minHeight: 0,
+              // Its row is marked, so that one sees where in the list it is.
+              ...(open &&
+                shownId && {
+                  [`& .ag-row[row-id=${JSON.stringify(shownId)}]`]: {
+                    backgroundColor: "action.selected",
+                  },
+                }),
             }}
           >
             <ListCursorContinuationNotice
@@ -1036,6 +1046,7 @@ const SessionGrid = React.forwardRef(
               <TracesDrawer
                 open={open}
                 onClose={handleDrawerClose}
+                onShow={setShownId}
                 // A user's list holds sessions of several projects.
                 projectId={projectId || currentRowData.project_id}
                 rowData={currentRowData}

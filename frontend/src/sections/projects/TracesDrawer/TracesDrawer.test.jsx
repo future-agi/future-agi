@@ -214,6 +214,17 @@ describe("Prev and Next", () => {
     expect(onOpen).toHaveBeenLastCalledWith(A);
   });
 
+  it("tell the page behind which session is shown", async () => {
+    serve(three());
+    const onShow = vi.fn();
+    render(drawer({ navigationContext: LIST, onShow }));
+    await canPress("Next");
+    expect(onShow.mock.calls).toEqual([[A]]);
+    pressNext();
+    await showsSession(B);
+    expect(onShow.mock.calls).toEqual([[A], [B]]);
+  });
+
   it("begin anew at the row that is pressed in the page behind, also at the same one", async () => {
     serve(three());
     const Page = () => {

@@ -130,6 +130,8 @@ export interface SessionScreenProps {
   navigationContext?: object | null;
   /** ... or the opener knows them. */
   walk?: Walk | null;
+  /** Told which session is shown, also after Prev and Next. */
+  onShow?(id: string): void;
   userIdForUserMode?: string;
   /** At the foot of the column. */
   actions?: ScreenAction[];

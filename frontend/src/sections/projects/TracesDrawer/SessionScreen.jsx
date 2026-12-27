@@ -90,6 +90,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     topic = null,
     navigationContext,
     walk = null,
+    onShow,
     userIdForUserMode,
     actions = NO_ACTIONS,
     more = NO_ACTIONS,
@@ -131,6 +132,11 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     open,
   });
   const { drawn, exchanges, readAhead, status } = words;
+
+  // The page behind marks the row of the one that is shown.
+  useEffect(() => {
+    if (open) onShow?.(sessionId);
+  }, [open, onShow, sessionId]);
 
   // ---- The words on their way ----
   // What the opener's row knows stands from the first paint.
@@ -852,6 +858,8 @@ SessionScreen.propTypes = {
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
   navigationContext: PropTypes.object,
   walk: PropTypes.object,
+  // Told which session is shown, also after Prev and Next.
+  onShow: PropTypes.func,
   userIdForUserMode: PropTypes.string,
   actions: PropTypes.array,
   more: PropTypes.array,

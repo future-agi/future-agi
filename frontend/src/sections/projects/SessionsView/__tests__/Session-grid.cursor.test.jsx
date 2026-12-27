@@ -1610,14 +1610,18 @@ describe("SessionGrid opening a session", () => {
     total_traces_count: 3,
     user_id: "user-1",
   };
+  // The row as the grid holds it: its list is known by that very object.
+  let held;
   const press = (event = {}) =>
-    act(async () => gridState.props.onRowClicked({ data: known, event }));
+    act(async () => gridState.props.onRowClicked({ data: held, event }));
   const loaded = async (props) => {
     getMock.mockResolvedValueOnce(
       sessionResponse({ rows: [known], hasMore: false, nextCursor: null }),
     );
     renderGrid(props);
-    await getRows(makeParams());
+    const params = makeParams();
+    await getRows(params);
+    [held] = params.success.mock.calls[0][0].rowData;
   };
 
   beforeEach(() => {
@@ -1651,6 +1655,29 @@ describe("SessionGrid opening a session", () => {
     const first = gridState.drawer.rowData.opened;
     await press();
     expect(gridState.drawer.rowData.opened).toBe(first + 1);
+  });
+
+  it("marks the row of the session that is shown, for as long as it is", async () => {
+    await loaded();
+    const box = screen.getByTestId("session-grid").parentElement.parentElement;
+    const marks = () =>
+      [...document.styleSheets]
+        .flatMap((sheet) => [...sheet.cssRules])
+        .map((rule) => rule.selectorText ?? "")
+        .filter(
+          (rule) =>
+            rule.includes("row-id") &&
+            [...box.classList].some((name) => rule.includes(`.${name} `)),
+        );
+    const row1 = expect.stringContaining('.ag-row[row-id="session-1"]');
+    const row2 = expect.stringContaining('.ag-row[row-id="session-2"]');
+    expect(marks()).toEqual([]);
+    await press();
+    expect(marks()).toEqual([row1]);
+    act(() => gridState.drawer.onShow("session-2"));
+    expect(marks()).toEqual([row2]);
+    act(() => gridState.drawer.onClose());
+    expect(marks()).toEqual([]);
   });
 
   it("opens the row's own project where the list holds several", async () => {
