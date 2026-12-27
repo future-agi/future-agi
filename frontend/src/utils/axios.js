@@ -32,6 +32,7 @@ import { resetPostHogUser } from "./PostHog/posthog";
 import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
+import { readBlobJson } from "./readBlob";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
@@ -589,12 +590,14 @@ axiosInstance.interceptors.response.use(
       return originalRequest._readQueryGetOn405(error);
     }
 
-    const errData = (error.response && error.response.data) || {
-      // Request interceptors (including the development OpenAPI guard) fail
-      // before Axios has a response. Preserve their actual explanation rather
-      // than replacing it with a generic error that cannot be diagnosed.
-      message: error?.message || "Something went wrong",
-    };
+    const decoded = await readBlobJson(error.response?.data);
+    const errData = decoded ||
+      (error.response && error.response.data) || {
+        // Request interceptors (including the development OpenAPI guard) fail
+        // before Axios has a response. Preserve their actual explanation rather
+        // than replacing it with a generic error that cannot be diagnosed.
+        message: error?.message || "Something went wrong",
+      };
 
     const customError = {
       ...errData,

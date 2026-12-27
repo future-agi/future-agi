@@ -186,6 +186,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// estimate of what was received, unless its cost could be asked for
 	// (credits waitForCost).
 	finalizeStream := func(detach bool) (final *models.StreamChunk, usage *models.Usage) {
+		sseWriter.Rest()
 		effectiveUsage := lastUsage
 		if effectiveUsage == nil && provisionalUsage != nil {
 			effectiveUsage = provisionalUsage
@@ -238,14 +239,14 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	send := func(chunk models.StreamChunk) error {
 		release, held := hold.take(chunk)
 		for _, c := range release {
-			if err := sseWriter.WriteChunk(c); err != nil {
+			if err := sseWriter.RelayChunk(c); err != nil {
 				return err
 			}
 		}
 		if held {
 			return nil
 		}
-		return sseWriter.WriteChunk(chunk)
+		return sseWriter.RelayChunk(chunk)
 	}
 	writeHeld := func(usage *models.Usage) {
 		for _, c := range hold.drain(usage) {
@@ -360,6 +361,9 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	var terminalErr *models.APIError
 	var pendingDisclaimer string
 	for {
+		if len(chunks) == 0 {
+			sseWriter.Rest()
+		}
 		// After observing a terminal error, consume queued chunks before
 		// settlement. Their identity and usage precede that error upstream.
 		// Never wait for more data once the ready queue is exhausted.
@@ -403,6 +407,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 			streamed.observe(chunk)
 
 			if streamChecker != nil {
+				sseWriter.Rest()
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return
@@ -577,6 +582,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 			// Run streaming guardrail check.
 			if streamChecker != nil {
+				sseWriter.Rest()
 				if res := streamChecker.ProcessChunk(checkerCtx, chunk); res.Blocked {
 					stopStream(markStreamBlocked(rc, res))
 					return

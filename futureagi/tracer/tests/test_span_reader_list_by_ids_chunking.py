@@ -156,6 +156,7 @@ def test_list_by_ids_does_not_chunk_light_final_reads():
 
 
 def test_dataset_trace_ids_are_read_in_bounded_statements(monkeypatch):
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.views import dataset as dataset_views
 
     reads: list[tuple[list[str], dict]] = []
@@ -167,12 +168,9 @@ def test_dataset_trace_ids_are_read_in_bounded_statements(monkeypatch):
         def __exit__(self, *args):
             return False
 
-        def roots_by_trace_ids(self, trace_ids, **scope):
+        def all_root_ids_by_trace_ids(self, trace_ids, **scope):
             reads.append((trace_ids, scope))
-            return [
-                SimpleNamespace(id=f"root-{trace_id}", project_id="proj-1")
-                for trace_id in trace_ids
-            ]
+            return [(f"root-{trace_id}", "proj-1") for trace_id in trace_ids]
 
     monkeypatch.setattr(dataset_views, "get_reader", lambda: _FakeReader())
     monkeypatch.setattr(
@@ -188,14 +186,26 @@ def test_dataset_trace_ids_are_read_in_bounded_statements(monkeypatch):
         asked, None, SimpleNamespace(id="org-1"), MagicMock()
     )
     assert project_id == "proj-1"
-    assert reads == [(ids, {"org_id": "org-1"}) for ids in chunks]
+    assert [ids for ids, _scope in reads] == chunks
+    assert all(
+        scope["project_id"] is None
+        and scope["org_id"] == "org-1"
+        and isinstance(scope["deadline"], ReadDeadline)
+        for _ids, scope in reads
+    )
 
     reads.clear()
     span_ids = dataset_views._root_span_ids_for_trace_ids(
         MagicMock(), asked, project_id="proj-1"
     )
     assert span_ids == [f"root-{trace_id}" for trace_id in trace_ids]
-    assert reads == [(ids, {"project_id": "proj-1", "org_id": None}) for ids in chunks]
+    assert [ids for ids, _scope in reads] == chunks
+    assert all(
+        scope["project_id"] == "proj-1"
+        and scope["org_id"] is None
+        and isinstance(scope["deadline"], ReadDeadline)
+        for _ids, scope in reads
+    )
 
 
 def test_span_ids_for_span_ids_uses_lightweight_non_final_read(monkeypatch):

@@ -65,6 +65,9 @@ type ModelDB struct {
 	priceOverridden map[string]bool
 	// own is this database without the managed providers' models (WithoutManaged).
 	own *ModelDB
+	// fetched holds the ids that the fetched or refreshed list prices
+	// (PricedByFetchedList).
+	fetched map[string]bool
 	// listPrices lets a lookup for a provider answer another vendor's price
 	// (WithListPrices).
 	listPrices bool
