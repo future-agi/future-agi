@@ -155,11 +155,13 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
             return
 
         enrolled = 0
+        organizations = []
         paid_sub_orgs: list[str] = []
         for sub in queryset.select_related("organization"):
             res = apply_startup_plan_preset(sub.organization, actor=request.user)
             if res.get("applied", True):
                 enrolled += 1
+                organizations.append(sub.organization)
             else:
                 paid_sub_orgs.append(
                     f"{sub.organization.name} ({res.get('active_stripe_subscription_id', '')})"
@@ -177,6 +179,7 @@ class OrganizationSubscriptionAdmin(_FinanceActionPermissionMixin, admin.ModelAd
             f"Granted Startup Plan ($1,000/mo Observe + Evaluate · 12 mo) to {enrolled} organization(s).",
             level=messages.SUCCESS,
         )
+        _say_what_does_not_count(self, request, organizations)
         if paid_sub_orgs:
             self.message_user(
                 request,
@@ -611,6 +614,13 @@ class PlanEntitlementAdmin(admin.ModelAdmin):
         ),
     )
 
+    def get_queryset(self, request):
+        # This one is no override: it says whether the organization was there before
+        # Pricing V2. Without it a new one would be taken for one of those.
+        return (
+            super().get_queryset(request).exclude(feature="existed_before_pricing_v2")
+        )
+
     @admin.display(description="Type", ordering="organization")
     def entitlement_type(self, obj):
         if obj.organization:
@@ -979,6 +989,58 @@ def _bulk_update_contracts_status(
     return updated
 
 
+COUNT_CONTRACT = "This contract is right: count it and invoice it from now on"
+TAKE_BACK_CONTRACT = "Do not count this contract yet (while nothing was invoiced)"
+# Saving one of these reads like a decision about the contract. It is none.
+_BILLING_FIELDS = frozenset(
+    {
+        "plan_key",
+        "billing_cadence",
+        "billing_cycle_months",
+        "contract_price_usd",
+        "contract_start_date",
+        "contract_end_date",
+        "next_invoice_date",
+    }
+)
+
+
+def _contracts_from_before():
+    """The part of the Cloud billing package that knows which contracts from before
+    Pricing V2 count; None where it is not installed."""
+    try:
+        from ee.cloud.billing import existing_companies
+    except ImportError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return None
+    return existing_companies if hasattr(existing_companies, "count_contract") else None
+
+
+def _say_what_does_not_count(model_admin, request, organizations) -> None:
+    """After staff has saved something about contracts from before Pricing V2 that
+    nobody has said to count."""
+    companies = _contracts_from_before()
+    if companies is None:
+        return
+    waiting = [
+        str(organization.name)
+        for organization in organizations
+        if companies.contract_is_undecided(str(organization.pk))
+    ]
+    if waiting:
+        model_admin.message_user(
+            request,
+            f"Saved, but this contract does not count yet: {', '.join(waiting)}. It was "
+            "there before Pricing V2, so it changes nothing for the organization and is "
+            "not invoiced. When it is right, select it in the list of contracts and "
+            f"choose “{COUNT_CONTRACT}”.",
+            level=messages.WARNING,
+        )
+
+
 @admin.register(OrganizationBillingContract)
 class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.ModelAdmin):
     list_display = (
@@ -989,6 +1051,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         "contract_price_usd",
         "payment_rail",
         "status",
+        "counts_for_billing",
         "active_scoped_credits_usd",
         "next_invoice_date",
     )
@@ -1005,19 +1068,29 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         "plan_display_name",
         "stripe_subscription_id",
     )
-    readonly_fields = ("status", "created_at", "updated_at", "updated_by")
+    readonly_fields = (
+        "status",
+        "counts_for_billing",
+        "created_at",
+        "updated_at",
+        "updated_by",
+    )
     inlines = (ScopedCreditGrantInline, CustomContractInvoiceInline)
     actions = (
         "action_apply_startup_preset",
         "action_refill_scoped_credits",
         "action_pause_contracts",
         "action_activate_contracts",
+        "action_count_contracts",
+        "action_take_back_contracts",
     )
     finance_actions = (
         "action_apply_startup_preset",
         "action_refill_scoped_credits",
         "action_pause_contracts",
         "action_activate_contracts",
+        "action_count_contracts",
+        "action_take_back_contracts",
     )
 
     fieldsets = (
@@ -1029,6 +1102,7 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
                     "plan_key",
                     "plan_display_name",
                     "status",
+                    "counts_for_billing",
                 )
             },
         ),
@@ -1087,6 +1161,17 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
         ),
     )
 
+    @admin.display(description="Counts for billing")
+    def counts_for_billing(self, obj):
+        companies = _contracts_from_before()
+        if companies is None or obj is None or not obj.organization_id:
+            return "-"
+        org_id = str(obj.organization_id)
+        if companies.contract_is_undecided(org_id):
+            return "Not yet: it was there before Pricing V2"
+        since = companies.contract_counts_since(org_id)
+        return f"Yes, since {since:%d %b %Y}" if since else "Yes"
+
     @admin.display(description="Active Scoped Credits ($)")
     def active_scoped_credits_usd(self, obj):
         now = timezone.now()
@@ -1115,6 +1200,8 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             if existing_status is not None:
                 obj.status = existing_status
         super().save_model(request, obj, form, change)
+        if change and _BILLING_FIELDS & set(getattr(form, "changed_data", ())):
+            _say_what_does_not_count(self, request, [obj.organization])
 
     def save_formset(self, request, form, formset, change):
         from django.db import transaction
@@ -1178,6 +1265,9 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
 
         if not scoped_credit_netting_available():
             actions.pop("action_apply_startup_preset", None)
+        if _contracts_from_before() is None:
+            actions.pop("action_count_contracts", None)
+            actions.pop("action_take_back_contracts", None)
         return actions
 
     @admin.action(
@@ -1223,6 +1313,9 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             request,
             f"Applied Startup Plan preset ($1,000/mo Observe + Evaluate · 12 mo) to {count} contract(s).",
             level=messages.SUCCESS,
+        )
+        _say_what_does_not_count(
+            self, request, [contract.organization for contract in updated_contracts]
         )
         if skipped_paid:
             self.message_user(
@@ -1312,6 +1405,77 @@ class OrganizationBillingContractAdmin(_FinanceActionPermissionMixin, admin.Mode
             f"Activated {updated} billing contract(s).",
             level=messages.SUCCESS,
         )
+        _say_what_does_not_count(
+            self,
+            request,
+            [
+                contract.organization
+                for contract in queryset.select_related("organization")
+            ],
+        )
+
+    @admin.action(description=COUNT_CONTRACT, permissions=("change",))
+    def action_count_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_count_contracts")
+        companies = _contracts_from_before()
+        counted, before, with_fee = [], [], []
+        for contract in queryset.select_related("organization"):
+            org_id, name = str(contract.organization_id), contract.organization.name
+            if not companies.count_contract(org_id, by=str(request.user.pk)):
+                before.append(name)
+                continue
+            self.log_change(request, contract, "It counts and is invoiced from now on.")
+            counted.append(name)
+            if OrganizationSubscription.objects.filter(
+                organization_id=org_id,
+                deleted=False,
+                plan__in=("boost", "scale", "enterprise"),
+            ).exists():
+                with_fee.append(name)
+        if counted:
+            self.message_user(
+                request,
+                f"Counts and is invoiced from now on: {', '.join(counted)}. As long as "
+                "nothing was invoiced you can take it back.",
+                level=messages.SUCCESS,
+            )
+        if with_fee:
+            self.message_user(
+                request,
+                f"Still on an older plan with a monthly price: {', '.join(with_fee)}. The "
+                "monthly invoice of that plan goes on, and the contract is not invoiced "
+                "beside it. Move the organization off that plan first.",
+                level=messages.WARNING,
+            )
+        if before:
+            self.message_user(
+                request,
+                f"Nothing to do, the contract counts already: {', '.join(before)}.",
+                level=messages.INFO,
+            )
+
+    @admin.action(description=TAKE_BACK_CONTRACT, permissions=("change",))
+    def action_take_back_contracts(self, request, queryset):
+        self._assert_finance_action_permission(request, "action_take_back_contracts")
+        companies = _contracts_from_before()
+        for contract in queryset.select_related("organization"):
+            why_not = companies.take_back_contract(
+                str(contract.organization_id), by=str(request.user.pk)
+            )
+            if why_not:
+                self.message_user(
+                    request,
+                    f"{contract.organization.name} stays as it is. {why_not}",
+                    level=messages.ERROR,
+                )
+                continue
+            self.log_change(request, contract, "Taken back: it does not count yet.")
+            self.message_user(
+                request,
+                f"{contract.organization.name}: the contract does not count any more, as "
+                "before the update.",
+                level=messages.SUCCESS,
+            )
 
 
 @admin.register(ScopedCreditGrant)

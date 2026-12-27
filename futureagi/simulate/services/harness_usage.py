@@ -1741,6 +1741,7 @@ def emit_harness_usage(
 
     job = attempt.job
     expected_call_action = _expected_harness_call_action(job)
+    is_model_cost_counted = _org_uses_v2_pricing(str(job.organization_id))
     emitted_ids: list[str] = []
     try:
         for item, receipt in _billable_records_with_receipts(
@@ -1786,10 +1787,12 @@ def emit_harness_usage(
                 raw_provider_cost is not None
                 and str(item.get("funding") or "").lower() != "byok"
                 and Decimal(str(raw_provider_cost)) > 0
+                and is_model_cost_counted
             ):
                 # Platform-funded RL model call with measured provider cost: emit
                 # rl_environment_model_micros only so the call is never double-billed
-                # as both text_call tokens and RL environment model usage.
+                # as both text_call tokens and RL environment model usage. A plan from
+                # before Pricing V2 counts the call itself, below.
                 emit_rl_environment_model_usage(
                     org_id=job.organization_id,
                     provider_cost_usd=raw_provider_cost,
