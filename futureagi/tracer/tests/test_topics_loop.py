@@ -399,6 +399,23 @@ class TestDataset:
         Row.objects.create(dataset=made, order=1)
         assert (read()["rows"], read()["filling"]) == (2, False)
 
+    def test_a_row_somebody_deleted_did_come_in(self, observe_project, workspace):
+        refunds = _topics.topic(observe_project, "Refunds")
+        made = _dataset_for(refunds, expected=5)
+
+        def read():
+            found = loop.loop_of(observe_project, refunds.id, workspace=workspace)
+            dataset = found["dataset"]
+            return dataset["rows"], dataset["expected_rows"], dataset["filling"]
+
+        rows = [Row.objects.create(dataset=made, order=n) for n in range(4)]
+        # As Datasets deletes them.
+        Row.objects.filter(id__in=[rows[0].id, rows[1].id]).update(deleted=True)
+        # One is still to come, not three.
+        assert read() == (2, 3, True)
+        Row.objects.create(dataset=made, order=4)
+        assert read() == (3, 3, False)
+
 
 @pytest.mark.django_db
 class TestReadings:

@@ -28,7 +28,7 @@ from collections import Counter
 from datetime import timedelta
 from typing import Any, NamedTuple
 
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.utils import timezone
 
@@ -318,8 +318,9 @@ def topic_datasets(project, ids: list[str], *, workspace=None):
 
 
 def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
-    """The newest dataset built from the topic: how many rows it has, and
-    whether more are on their way."""
+    """The newest dataset built from the topic: how many ``rows`` it has, and
+    whether more are on their way. ``expected_rows`` counts those that never
+    came in too; a row somebody deleted since did come in."""
     from model_hub.models.develop_dataset import Row
 
     found = topic_datasets(project, ids, workspace=workspace)
@@ -327,16 +328,18 @@ def topic_dataset(project, ids: list[str], *, workspace=None) -> dict | None:
     if dataset is None:
         return None
     reference = dataset.metadata.get(TOPIC_KEY) or {}
-    rows = Row.no_workspace_objects.filter(dataset_id=dataset.id).count()
+    rows = Row._base_manager.filter(dataset_id=dataset.id).aggregate(
+        written=Count("id"), kept=Count("id", filter=Q(deleted=False))
+    )
     expected = reference.get("rows")
-    expected = expected if isinstance(expected, int) else rows
+    missing = max(0, expected - rows["written"]) if isinstance(expected, int) else 0
     recent = timezone.now() - dataset.created_at < FILLING_FOR
     return {
         "id": str(dataset.id),
         "name": dataset.name,
-        "rows": rows,
-        "expected_rows": max(rows, expected),
-        "filling": rows < expected and recent,
+        "rows": rows["kept"],
+        "expected_rows": rows["kept"] + missing,
+        "filling": missing > 0 and recent,
         "filters": str(reference.get("filters") or ""),
         "made_by": maker(dataset.user),
         "created_at": dataset.created_at,
