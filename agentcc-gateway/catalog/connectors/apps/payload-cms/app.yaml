@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "payload-cms"
-version: "1.0.1"
+version: "1.0.0"
 name: "Payload CMS"
 description: "TypeScript-native open-source headless CMS managing collections, globals, and media locally."
 vendor:
@@ -21,8 +21,7 @@ tags:
 docsUrl: "https://payloadcms.com/docs/rest-api/overview"
 defaultProvider: "local"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-27"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://payloadcms.com/docs/rest-api/overview"

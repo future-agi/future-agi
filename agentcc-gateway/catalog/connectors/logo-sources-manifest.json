@@ -1266,31 +1266,6 @@
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/google-tasks.svg"
     },
-    "gorgias": {
-      "source": "nango-providers:gorgias.svg",
-      "license": "Official vendor mark (Gorgias)",
-      "light": "/assets/icons/apps/gorgias.svg"
-    },
-    "grafana": {
-      "source": "simple-icons:grafana.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/grafana.svg"
-    },
-    "granola": {
-      "source": "@iconify:thesvg-color/granola-light.svg",
-      "license": "Official vendor mark (Granola via theSVG)",
-      "light": "/assets/icons/apps/granola.svg"
-    },
-    "greenhouse": {
-      "source": "simple-icons:greenhouse.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/greenhouse.svg"
-    },
-    "gumroad": {
-      "source": "simple-icons:gumroad.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/gumroad.svg"
-    },
     "ibm-cloud-vpc": {
       "source": "@carbon/icons:ibm-cloud--virtual-server-vpc.svg",
       "license": "Apache-2.0 (IBM Carbon)",
@@ -1342,11 +1317,6 @@
       "source": "simple-icons:git.svg@16.38.1",
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/local-git-mcp.svg"
-    },
-    "local-k6-mcp": {
-      "source": "simple-icons:k6.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/local-k6-mcp.svg"
     },
     "marketo": {
       "source": "bundled-vendor-svg:marketo.svg",

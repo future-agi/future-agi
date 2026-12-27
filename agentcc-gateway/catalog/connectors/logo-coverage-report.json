@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
   "catalog_version": "2026.12.27.0",
-  "catalog_sha256": "fcab001f32c5797efcda910f7fcd57abdda25d5fa4fd1f0cb29e47384ad5a4a7",
+  "catalog_sha256": "8545f28ffa5447b24a98eff5766a04b03cb4076b5fbfc866aab5f9ae694388fb",
   "bundled_registry_entries": 817,
   "svg_asset_files": 867,
   "broken_svg_count": 0,
@@ -173,6 +173,13 @@
       "source": "bundled-vendor-svg:@iconify/json+simple-icons",
       "license": "CC0-1.0 / MIT / Official vendor mark",
       "light": "/assets/icons/apps/appwrite.svg"
+    },
+    {
+      "id": "trivy-mcp",
+      "name": "Aqua Trivy MCP",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/trivy-mcp.svg"
     },
     {
       "id": "arize",
@@ -547,6 +554,14 @@
       "light": "/assets/icons/apps/capsule-crm.svg"
     },
     {
+      "id": "captivate-fm",
+      "name": "Captivate",
+      "source": "vendor-official:https://www.captivate.fm/",
+      "license": "Official vendor mark (Captivate.fm)",
+      "light": "/assets/icons/apps/captivate-fm.svg",
+      "dark": "/assets/icons/apps/captivate-fm-dark.svg"
+    },
+    {
       "id": "cartesia",
       "name": "Cartesia",
       "source": "bundled-vendor-svg:@iconify/json+simple-icons",
@@ -559,6 +574,14 @@
       "source": "@iconify-json/logos:chargebee-icon",
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/chargebee.svg"
+    },
+    {
+      "id": "chargepoint-mcp",
+      "name": "ChargePoint EV MCP",
+      "source": "vendor-official:https://www.chargepoint.com/app/uploads/2026/10/ChargePoint-Logo.svg",
+      "license": "Official vendor mark (ChargePoint)",
+      "light": "/assets/icons/apps/chargepoint-mcp.svg",
+      "dark": "/assets/icons/apps/chargepoint-mcp-dark.svg"
     },
     {
       "id": "checkly",
@@ -1053,6 +1076,13 @@
       "light": "/assets/icons/apps/easypost.svg"
     },
     {
+      "id": "ebanx",
+      "name": "EBANX",
+      "source": "bundled-vendor-svg:@iconify/json+simple-icons",
+      "license": "CC0-1.0 / MIT / Official vendor mark",
+      "light": "/assets/icons/apps/ebanx.svg"
+    },
+    {
       "id": "elasticsearch",
       "name": "Elasticsearch",
       "source": "bundled-vendor-svg:@iconify/json+simple-icons",
@@ -1081,6 +1111,13 @@
       "source": "airbytehq/airbyte:source-encharge/icon.svg",
       "license": "MIT (Encharge)",
       "light": "/assets/icons/apps/encharge.svg"
+    },
+    {
+      "id": "ensembl-mcp",
+      "name": "Ensembl Genomics MCP",
+      "source": "vendor-official:https://www.ensembl.org/static/images/favicon.a94e5097d6f2285305b4.svg",
+      "license": "Official vendor mark (Ensembl)",
+      "light": "/assets/icons/apps/ensembl-mcp.svg"
     },
     {
       "id": "espocrm",
@@ -1280,6 +1317,14 @@
       "light": "/assets/icons/apps/gdal-gis-mcp.svg"
     },
     {
+      "id": "gep-smart",
+      "name": "GEP SMART",
+      "source": "vendor-official:https://www.gep.com/themes/custom/geptheme/gep-desktop-logo.svg",
+      "license": "Official vendor mark (GEP SMART)",
+      "light": "/assets/icons/apps/gep-smart.svg",
+      "dark": "/assets/icons/apps/gep-smart-dark.svg"
+    },
+    {
       "id": "ghost-cms",
       "name": "Ghost CMS",
       "source": "bundled-vendor-svg:ghost-cms.svg",
@@ -1428,59 +1473,17 @@
       "source": "simple-icons:googletasks.svg@16.38.1",
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/google-tasks.svg"
-    },
-    {
-      "id": "gorgias",
-      "name": "Gorgias",
-      "source": "nango-providers:gorgias.svg",
-      "license": "Official vendor mark (Gorgias)",
-      "light": "/assets/icons/apps/gorgias.svg"
-    },
-    {
-      "id": "grafana",
-      "name": "Grafana Cloud",
-      "source": "simple-icons:grafana.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/grafana.svg"
-    },
-    {
-      "id": "local-k6-mcp",
-      "name": "Grafana k6 Local MCP",
-      "source": "simple-icons:k6.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/local-k6-mcp.svg"
-    },
-    {
-      "id": "granola",
-      "name": "Granola",
-      "source": "@iconify:thesvg-color/granola-light.svg",
-      "license": "Official vendor mark (Granola via theSVG)",
-      "light": "/assets/icons/apps/granola.svg"
-    },
-    {
-      "id": "greenhouse",
-      "name": "Greenhouse",
-      "source": "simple-icons:greenhouse.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/greenhouse.svg"
-    },
-    {
-      "id": "gumroad",
-      "name": "Gumroad",
-      "source": "simple-icons:gumroad.svg@16.38.1",
-      "license": "CC0-1.0",
-      "light": "/assets/icons/apps/gumroad.svg"
     }
   ],
   "active_catalog": {
-    "total": 545,
-    "product_mark": 369,
+    "total": 559,
+    "product_mark": 378,
     "catalog_icon": 5,
     "suite_parent": 0,
-    "initials": 171,
+    "initials": 176,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 31.38,
-    "covered_product_specific": 374
+    "initials_share_pct": 31.48,
+    "covered_product_specific": 383
   },
   "full_catalog": {
     "total": 1894,
@@ -1514,6 +1517,7 @@
     "jam-dev-mcp",
     "jotform",
     "jumpcloud",
+    "justuno",
     "keepa",
     "kernel",
     "knock",
@@ -1552,6 +1556,7 @@
     "northflank-mcp",
     "olostep",
     "omnisend",
+    "onpay",
     "opentargets-mcp",
     "openbb-mcp",
     "optinmonster",
@@ -1615,6 +1620,7 @@
     "shipengine",
     "shippo",
     "shodan-mcp",
+    "simplecast",
     "sleeknote",
     "smartsheet",
     "snaptrade",
@@ -1647,6 +1653,7 @@
     "trulioo-mcp",
     "typefully",
     "udemy-business-mcp",
+    "umami-analytics-mcp",
     "uptimerobot",
     "upwind-security",
     "federal-register-mcp",
@@ -1659,6 +1666,7 @@
     "wazuh-mcp",
     "webscraping-ai",
     "whimsical",
+    "wordware",
     "workable",
     "wrike",
     "you-com",

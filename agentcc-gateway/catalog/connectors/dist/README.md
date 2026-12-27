@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.27.0, sha256 `fcab001f32c5797efcda910f7fcd57abdda25d5fa4fd1f0cb29e47384ad5a4a7`, built from commit `d7f5c79d46294de5b98fa5222655d401343202f7`.
+This generation is bundle version 2026.12.27.0, sha256 `8545f28ffa5447b24a98eff5766a04b03cb4076b5fbfc866aab5f9ae694388fb`, built from commit `8cae2b547ce9c162f2a3bea6e69417f7d974c9f6`.
 
 | File | Schema | What it is |
 | --- | --- | --- |

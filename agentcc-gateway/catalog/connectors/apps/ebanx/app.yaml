@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ebanx"
-version: "1.0.1"
+version: "1.0.0"
 name: "EBANX"
 description: "Cross-border payment processor enabling global merchants to accept Pix, OXXO, PSE, and LatAm cards."
 vendor:
@@ -22,8 +22,7 @@ tags:
 docsUrl: "https://docs.ebanx.com/docs/payments/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-27"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.ebanx.com/docs/payments/api/"

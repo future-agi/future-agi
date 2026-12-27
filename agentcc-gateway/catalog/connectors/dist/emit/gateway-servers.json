@@ -2,7 +2,7 @@
   "schema": "connector-gateway-servers/v1",
   "bundle": {
     "version": "2026.12.27.0",
-    "sha256": "fcab001f32c5797efcda910f7fcd57abdda25d5fa4fd1f0cb29e47384ad5a4a7"
+    "sha256": "8545f28ffa5447b24a98eff5766a04b03cb4076b5fbfc866aab5f9ae694388fb"
   },
   "servers": [
     {
@@ -5544,7 +5544,7 @@
       }
     },
     {
-      "catalogRef": "captivate-fm/vendor-mcp@1.0.1",
+      "catalogRef": "captivate-fm/vendor-mcp@1.0.0",
       "app": "captivate-fm",
       "provider": "vendor-mcp",
       "default": true,
@@ -5562,7 +5562,7 @@
       "server": {
         "url": "https://mcp.captivate.fm/mcp",
         "transport": "http",
-        "catalog_ref": "captivate-fm/vendor-mcp@1.0.1"
+        "catalog_ref": "captivate-fm/vendor-mcp@1.0.0"
       }
     },
     {
@@ -5917,7 +5917,7 @@
       }
     },
     {
-      "catalogRef": "chargepoint-mcp/vendor-mcp@1.0.1",
+      "catalogRef": "chargepoint-mcp/vendor-mcp@1.0.0",
       "app": "chargepoint-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -5935,7 +5935,7 @@
       "server": {
         "url": "https://mcp.chargepoint.com/mcp",
         "transport": "http",
-        "catalog_ref": "chargepoint-mcp/vendor-mcp@1.0.1"
+        "catalog_ref": "chargepoint-mcp/vendor-mcp@1.0.0"
       }
     },
     {
@@ -11153,7 +11153,7 @@
       }
     },
     {
-      "catalogRef": "ebanx/vendor-mcp@1.0.1",
+      "catalogRef": "ebanx/vendor-mcp@1.0.0",
       "app": "ebanx",
       "provider": "vendor-mcp",
       "default": true,
@@ -11171,7 +11171,7 @@
       "server": {
         "url": "https://mcp.ebanx.com/mcp",
         "transport": "http",
-        "catalog_ref": "ebanx/vendor-mcp@1.0.1"
+        "catalog_ref": "ebanx/vendor-mcp@1.0.0"
       }
     },
     {
@@ -11671,7 +11671,7 @@
       }
     },
     {
-      "catalogRef": "ensembl-mcp/vendor-mcp@1.0.1",
+      "catalogRef": "ensembl-mcp/vendor-mcp@1.0.0",
       "app": "ensembl-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -11689,7 +11689,7 @@
       "server": {
         "url": "https://mcp.rest.ensembl.org/mcp",
         "transport": "http",
-        "catalog_ref": "ensembl-mcp/vendor-mcp@1.0.1"
+        "catalog_ref": "ensembl-mcp/vendor-mcp@1.0.0"
       }
     },
     {
@@ -14253,7 +14253,7 @@
       }
     },
     {
-      "catalogRef": "gep-smart/vendor-mcp@1.0.1",
+      "catalogRef": "gep-smart/vendor-mcp@1.0.0",
       "app": "gep-smart",
       "provider": "vendor-mcp",
       "default": true,
@@ -14271,7 +14271,7 @@
       "server": {
         "url": "https://mcp.gep.com/mcp",
         "transport": "http",
-        "catalog_ref": "gep-smart/vendor-mcp@1.0.1"
+        "catalog_ref": "gep-smart/vendor-mcp@1.0.0"
       }
     },
     {
@@ -18388,7 +18388,7 @@
       }
     },
     {
-      "catalogRef": "justuno/vendor-mcp@1.0.1",
+      "catalogRef": "justuno/vendor-mcp@1.0.0",
       "app": "justuno",
       "provider": "vendor-mcp",
       "default": true,
@@ -18406,7 +18406,7 @@
       "server": {
         "url": "https://mcp.justuno.com/mcp",
         "transport": "http",
-        "catalog_ref": "justuno/vendor-mcp@1.0.1"
+        "catalog_ref": "justuno/vendor-mcp@1.0.0"
       }
     },
     {
@@ -18732,7 +18732,7 @@
       }
     },
     {
-      "catalogRef": "khan-academy-mcp/vendor-mcp@1.0.1",
+      "catalogRef": "khan-academy-mcp/vendor-mcp@1.0.0",
       "app": "khan-academy-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -18750,7 +18750,7 @@
       "server": {
         "url": "https://mcp.khanacademy.org/mcp",
         "transport": "http",
-        "catalog_ref": "khan-academy-mcp/vendor-mcp@1.0.1"
+        "catalog_ref": "khan-academy-mcp/vendor-mcp@1.0.0"
       }
     },
     {
@@ -24423,7 +24423,7 @@
       }
     },
     {
-      "catalogRef": "onpay/vendor-mcp@1.0.1",
+      "catalogRef": "onpay/vendor-mcp@1.0.0",
       "app": "onpay",
       "provider": "vendor-mcp",
       "default": true,
@@ -24441,7 +24441,7 @@
       "server": {
         "url": "https://mcp.onpay.com/v1",
         "transport": "http",
-        "catalog_ref": "onpay/vendor-mcp@1.0.1"
+        "catalog_ref": "onpay/vendor-mcp@1.0.0"
       }
     },
     {
@@ -31835,7 +31835,7 @@
       }
     },
     {
-      "catalogRef": "simplecast/vendor-mcp@1.0.1",
+      "catalogRef": "simplecast/vendor-mcp@1.0.0",
       "app": "simplecast",
       "provider": "vendor-mcp",
       "default": true,
@@ -31853,7 +31853,7 @@
       "server": {
         "url": "https://mcp.simplecast.com/mcp",
         "transport": "http",
-        "catalog_ref": "simplecast/vendor-mcp@1.0.1"
+        "catalog_ref": "simplecast/vendor-mcp@1.0.0"
       }
     },
     {
@@ -38120,7 +38120,7 @@
       }
     },
     {
-      "catalogRef": "wordware/vendor-mcp@1.0.1",
+      "catalogRef": "wordware/vendor-mcp@1.0.0",
       "app": "wordware",
       "provider": "vendor-mcp",
       "default": true,
@@ -38138,7 +38138,7 @@
       "server": {
         "url": "https://mcp.wordware.ai/v1",
         "transport": "http",
-        "catalog_ref": "wordware/vendor-mcp@1.0.1"
+        "catalog_ref": "wordware/vendor-mcp@1.0.0"
       }
     },
     {

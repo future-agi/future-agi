@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "khan-academy-mcp"
-version: "1.0.1"
+version: "1.0.0"
 name: "Khan Academy MCP"
 description: "Search Common Core aligned lessons, STEM practice exercises, and mastery units via Khan MCP."
 vendor:
@@ -21,8 +21,7 @@ tags:
 docsUrl: "https://www.khanacademy.org/developers"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-27"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://www.khanacademy.org/developers"

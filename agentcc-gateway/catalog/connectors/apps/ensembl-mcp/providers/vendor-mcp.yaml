@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "ensembl-mcp"
 id: "vendor-mcp"
-version: "1.0.1"
+version: "1.0.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -32,8 +32,7 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-27"
+  status: "active"
 sources:
   - fact: "transport.url"
     url: "https://rest.ensembl.org/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mattermost"
-version: "1.0.1"
+version: "1.0.0"
 name: "Mattermost"
 description: "Self-hosted open-source team messaging platform for secure channels, threads, and bots."
 vendor:
@@ -21,8 +21,7 @@ tags:
 docsUrl: "https://api.mattermost.com/"
 defaultProvider: "local"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-27"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://api.mattermost.com/"
