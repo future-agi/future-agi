@@ -4,7 +4,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
-const h = vi.hoisted(() => ({ sessions: vi.fn(), ahead: vi.fn() }));
+const h = vi.hoisted(() => ({
+  sessions: vi.fn(),
+  ahead: vi.fn(),
+  sight: vi.fn(),
+}));
 
 vi.mock("../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -13,6 +17,7 @@ vi.mock("../../../conversation/readAhead", () => ({
   useRestAhead: (scope) => (id) => ({
     onMouseEnter: () => h.ahead(scope, id),
   }),
+  useSightAhead: (scope, { ids, opened }) => h.sight(scope, ids, opened),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -214,6 +219,15 @@ describe("the topic's conversation cards", () => {
       { projectId: "p1", lens: "short", one: "session" },
       "u1",
     );
+  });
+
+  it("reads its cards in sight ahead, but for those moved out and beside an open one", () => {
+    mount({ lens: "short", moved: { u2: "edit-1" }, opened: "u1" });
+    const [scope, ids, opened] = h.sight.mock.calls.at(-1);
+    expect(scope).toEqual({ projectId: "p1", lens: "short", one: "session" });
+    expect(ids).toContain("u1");
+    expect(ids).not.toContain("u2");
+    expect(opened).toBe("u1");
   });
 
   it("opens the reader from anywhere on the card, with what the card knows", () => {

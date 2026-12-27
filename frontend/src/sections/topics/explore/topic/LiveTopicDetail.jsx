@@ -2026,6 +2026,7 @@ function ScopedTopic({
                 onUndo={undoMove}
                 canEdit={canRun}
                 openAll={openAll}
+                opened={example}
               />
               {parts.map || null}
               <TopicExploreFold

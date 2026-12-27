@@ -74,7 +74,7 @@ const useWorkspace = useWorkspaceJs as unknown as () => {
 };
 const read = readQuery as unknown as (
   url: string,
-  config: { params: Record<string, unknown> },
+  config: { params: Record<string, unknown>; signal?: AbortSignal },
 ) => Promise<SessionPage>;
 
 const resultOf = (page: SessionPage | undefined) => page?.data?.result;
@@ -83,9 +83,10 @@ const rowsOf = (page: SessionPage | undefined) =>
 const countRows = (pages: SessionPage[] | undefined) =>
   pages?.reduce((count, page) => count + rowsOf(page).length, 0) ?? 0;
 
-const readPage = (sessionId: string, page: number) =>
+const readPage = (sessionId: string, page: number, signal?: AbortSignal) =>
   read(endpoints.project.traceSessionQuery(sessionId), {
     params: { page_number: page, page_size: PAGE_SIZE, navigation: "none" },
+    signal,
   });
 
 const keyOf = (
@@ -122,12 +123,13 @@ const nextPage = (page: SessionPage, _: unknown, param: number) =>
   resultOf(page)?.next ? param + 1 : null;
 
 /** Reads the first words of a session before it is opened: when the mouse
- * rests on its card, and of the next one in a list. */
-export function readAhead(
+ * rests on its card, and of the next one in a list. Resolves once they are
+ * here, or can't be had. */
+export async function readAhead(
   client: QueryClient,
   asked: Asked,
   workspaceId: string | null | undefined,
-): void {
+): Promise<void> {
   const { sessionId, navigationContext } = asked;
   if (!sessionId || !isInScope(navigationContext, workspaceId)) return;
   const queryKey = keyOf(asked, workspaceId);
@@ -139,14 +141,27 @@ export function readAhead(
   ) {
     return;
   }
-  client.prefetchInfiniteQuery({
+  await client.prefetchInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) => readPage(sessionId, pageParam),
+    queryFn: ({ pageParam, signal }) => readPage(sessionId, pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: nextPage,
     staleTime: FRESH_MS,
     meta,
   });
+}
+
+/** Takes back what was asked for ahead and is still on its way, unless a
+ * screen waits for it by now. */
+export function dropAhead(
+  client: QueryClient,
+  asked: Asked,
+  workspaceId: string | null | undefined,
+): void {
+  const queryKey = keyOf(asked, workspaceId);
+  const query = client.getQueryCache().find({ queryKey, exact: true });
+  if (!query || query.getObserversCount() > 0) return;
+  client.cancelQueries({ queryKey, exact: true });
 }
 
 // True once what `id` stands for has been drawn and the browser had the time
