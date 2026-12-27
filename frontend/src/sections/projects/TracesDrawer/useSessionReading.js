@@ -117,7 +117,8 @@ export function readingOfRow(row, topic, lens = DEFAULT_LENS) {
 }
 
 /**
- * `{reading, waiting, at}` for the session `id`: `at` is when the answer came.
+ * `{reading, waiting, at, may}` for the session `id`: `at` is when the answer
+ * came, `may` that this person reads Topics of the project.
  * `after`: the first words are on the screen. `topic` ({id, name, lens}) is the
  * topic it was opened from, and `known` its row there: then it is known to be
  * read, and the reading is asked for at once. `wanted`: false once this person
@@ -133,11 +134,14 @@ export default function useSessionReading({
   wanted = true,
 }) {
   const from = lens || topic?.lens || DEFAULT_LENS;
-  const asks = Boolean(wanted && id && (after || known || topic?.id));
+  // Whether there may be one is looked up also where it is switched off: only
+  // then can it be switched on again.
+  const asks = Boolean(id && (after || known || topic?.id));
   const { readable, asking, unit } = useTopicsReadable(projectId, {
     enabled: asks,
   });
-  const enabled = asks && readable && unit === "sessions";
+  const may = asks && readable && unit === "sessions";
+  const enabled = wanted && may;
   const query = useQuery({ ...readingQuery(projectId, id, from), enabled });
   // Known once somebody named another turn: then every trace has its number.
   const { data: every } = useQuery({
@@ -162,8 +166,9 @@ export default function useSessionReading({
   const answered = enabled && query.isSuccess;
   return {
     reading: gone || answered ? read : first,
+    may,
     // Whether there may be one is asked before it is.
-    waiting: asking || (enabled && query.isLoading),
+    waiting: wanted && (asking || (enabled && query.isLoading)),
     at: query.dataUpdatedAt || 0,
   };
 }

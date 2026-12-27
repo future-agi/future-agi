@@ -733,7 +733,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       },
       // Only where there is one, or it was switched off.
       !isInsights &&
-        (session.reading || !wantsReading) && {
+        (session.reading || (!wantsReading && alone.may)) && {
           id: "reading",
           text: "AI reading",
           on: wantsReading,

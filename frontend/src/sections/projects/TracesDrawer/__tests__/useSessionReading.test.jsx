@@ -90,9 +90,17 @@ describe("in Observe", () => {
     expect(http.get.mock.calls[0][1].params).toMatchObject({ words: false });
   });
 
-  it("asks nothing of somebody who switched it off", () => {
-    mount({ after: true, wanted: false, known: row(), topic: TOPIC });
-    expect(gate.asked).toHaveBeenLastCalledWith("p1", false);
+  it("asks for none where somebody switched it off, and knows whether there may be one", () => {
+    const off = { wanted: false, known: row(), topic: TOPIC };
+    const hook = mount({ ...off, after: true });
+    expect(hook.result.current).toMatchObject({
+      reading: null,
+      waiting: false,
+      may: true,
+    });
+    gate.answer = { ...OPEN, readable: false };
+    hook.rerender({ ...off, after: true });
+    expect(hook.result.current.may).toBe(false);
     expect(http.get).not.toHaveBeenCalled();
   });
 

@@ -379,6 +379,19 @@ describe("The AI's reading, switched off", () => {
     expect(await claim()).toBeVisible();
   });
 
+  it("is not spoken of in a project without Topics", async () => {
+    gate.answer = SHUT;
+    useScreenChoices.setState({ reading: false });
+    const server = serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
+    render(drawer());
+    await showsTurns([1, 2, 3]);
+    await soon(120);
+    more();
+    await screen.findByRole("menuitem", { name: "Copy session ID" });
+    expect(screen.queryByText("AI reading")).toBeNull();
+    expect(readings(server)).toEqual([]);
+  });
+
   it("is there all the same for a session opened from its topic", async () => {
     useScreenChoices.setState({ reading: false });
     serveRead({ [A]: rows(3, 2) }, { [A]: read(A, 3, 2) });
