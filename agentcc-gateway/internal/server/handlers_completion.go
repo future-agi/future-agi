@@ -510,7 +510,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			return err
 		}
 		hold.Attach(rc)
-		firstChunkLatency = time.Since(upstreamStart)-answer.Waited(ctx, upstreamStart)
+		firstChunkLatency = time.Since(upstreamStart) - answer.Waited(ctx, upstreamStart)
 		return nil
 	}
 

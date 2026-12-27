@@ -221,6 +221,11 @@ func StreamAgain(ctx context.Context) {
 	if l == nil {
 		return
 	}
+	for o := l; o != nil; o = o.outer {
+		o.mu.Lock()
+		o.cut = false
+		o.mu.Unlock()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.started {

@@ -33,12 +33,13 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 // stream runs in live. Limits that only begin has, like that of the model, do not count
 // the time for which the gateway let the stream wait for memory. longer reports that
 // begin had ended before the stream began or failed.
-func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, managed bool) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
-	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, managed)
+func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, managed bool, received ...models.StreamChunk) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
+	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, managed, received...)
 	until, limited := begin.Deadline()
 	for limited && err == context.DeadlineExceeded && live.Err() == nil {
+		waits := models.StreamIsPaused(live) // first: a wait that ends now is in Waited then
 		left := time.Until(until) + answer.Waited(live, started)
-		if models.StreamIsPaused(live) {
+		if waits {
 			left = max(left, 50*time.Millisecond) // then it looks again
 		}
 		if left <= 0 {

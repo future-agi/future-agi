@@ -89,6 +89,7 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 	for name, tc := range map[string]struct {
 		set   func(cfg *config.Config)
 		cut   bool
+		path  string
 		short bool // the wait ends before the limit, and the event arrives after it
 	}{
 		"limit of the request": {set: func(cfg *config.Config) { cfg.Server.DefaultRequestTimeout = timeLimit }},
@@ -103,7 +104,8 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 			p.DefaultTimeout = timeLimit
 			cfg.Providers["probe"] = p
 		}},
-		"limit of the whole call": {cut: true, set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
+		"limit of the whole call":                     {cut: true, set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
+		"limit of the whole call, in Google's format": {cut: true, path: "/v1beta/models/primary:streamGenerateContent?alt=sse", set: func(cfg *config.Config) { cfg.Server.MaxRequestTimeout = timeLimit }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -144,7 +146,11 @@ func TestAnAnswerThatBeginsWithALargeEventWaitsForMemory(t *testing.T) {
 				wait = timeLimit * 9 / 10
 			}
 			time.AfterFunc(wait, free)
-			req, _ := http.NewRequest(http.MethodPost, gateway.URL+"/v1/chat/completions", strings.NewReader(`{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
+			path, call := "/v1/chat/completions", `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+			if tc.path != "" {
+				path, call = tc.path, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
+			}
+			req, _ := http.NewRequest(http.MethodPost, gateway.URL+path, strings.NewReader(call))
 			req.Header.Set("Content-Type", "application/json")
 			start := time.Now()
 			resp, err := http.DefaultClient.Do(req)
