@@ -1068,6 +1068,37 @@ def test_a_run_that_dies_lets_the_pages_go_in_minutes(world, rebuilds, clock):
     assert "Shipping" in rows and "Undone" not in rows
 
 
+def test_the_sweep_leaves_a_run_alone_that_goes_on_after_all(
+    world, rebuilds, clock, monkeypatch
+):
+    """A step that had waited for its turn began while the sweep was ending the
+    runs before it: the rest of that step ran with nothing held."""
+    from tfc.temporal.topics import drain
+
+    before = _list(world)
+    pid = str(world["project"].pk)
+    night.begin(pid)
+    made, _ = _add_a_topic(world)
+    clock.dies(pid)
+    clock(night.SIGN_S)
+    left_behind, came = night.left_behind, []
+
+    def found(project_ids):
+        dead = left_behind(project_ids)
+        if not came:
+            came.append(night.begin(pid))
+        return dead
+
+    monkeypatch.setattr(night, "left_behind", found)
+    drain._end_dead_nights([pid])
+
+    assert came and night.mark_of(pid) and night.holds(pid)
+    made.refresh_from_db()
+    assert made.status == TopicStatus.HIDDEN and _units_of(made)
+    assert _list(world) == before and rebuilds == []
+    assert night.end(pid) == 1
+
+
 def test_a_long_run_lets_go_of_the_pages_once_every_so_long(world, rebuilds, clock):
     """All pages were cold at once in the middle of it, its topics came into
     sight one after the other, and each of its steps dropped the pages again."""

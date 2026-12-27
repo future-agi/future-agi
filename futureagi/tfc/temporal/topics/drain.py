@@ -188,8 +188,11 @@ def _end_dead_nights(project_ids: list[str]) -> None:
     until = monotonic() + END_NIGHTS_S
     try:
         for project_id in night.left_behind(project_ids):
-            if night.settle(project_id, until - monotonic()):
-                night.end(project_id)
+            try:
+                night.end_dead(project_id, until - monotonic())
+            except night.UnderWay:
+                # Its next step has come meanwhile, and ends it.
+                continue
     except Exception:  # noqa: BLE001 - the next pass tries again
         logger.exception("topics_night_unended")
 

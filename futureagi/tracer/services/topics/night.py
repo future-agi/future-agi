@@ -608,15 +608,39 @@ def waiting_for(project, lens: str, topic_id) -> list[str]:
     return [str(pk) for pk in rows.values_list("pk", flat=True)]
 
 
-def settle(project, seconds: float | None = None) -> bool:
-    """Puts the night's topics in sight, then moves the sessions that wait
-    (``spot``) to the topics they go to, SETTLED_AT_ONCE in a transaction, so
-    that nobody waits long for the project. Whether none is left: not once
-    ``seconds`` have passed. Begun again, it goes on where it stopped."""
+class UnderWay(Exception):
+    """Somebody says again that the night is under way that was to be ended for
+    a run that died: a step of it had waited for its turn, or begins it anew."""
+
+
+@contextmanager
+def _held(project, dead: bool = False) -> Iterator[None]:
+    """The project, held for one transaction of its night's end. ``dead``: only
+    while nobody says that the night is under way (UnderWay else)."""
     from django.db import transaction
 
     from tracer.services.topics import store
 
+    with transaction.atomic():
+        store.lock_project(project)
+        if dead and not left_behind([_pid(project)]):
+            raise UnderWay
+        yield
+
+
+def end_dead(project, seconds: float) -> None:
+    """Ends the night of a run that died (``left_behind``), for the sweep: what
+    is left to move after ``seconds`` is for its next pass. A step that begins
+    meanwhile has the night to itself (UnderWay)."""
+    if settle(project, seconds, dead=True):
+        end(project, dead=True)
+
+
+def settle(project, seconds: float | None = None, *, dead: bool = False) -> bool:
+    """Puts the night's topics in sight, then moves the sessions that wait
+    (``spot``) to the topics they go to, SETTLED_AT_ONCE in a transaction, so
+    that nobody waits long for the project. Whether none is left: not once
+    ``seconds`` have passed. Begun again, it goes on where it stopped."""
     until = None if seconds is None else time.monotonic() + seconds
 
     def late() -> bool:
@@ -625,16 +649,14 @@ def settle(project, seconds: float | None = None) -> bool:
     waiting = list(_waiting(project))
     # First: while its sessions come, a page names the topic they are in.
     if not late() and any(_is_hidden(one) for one in waiting):
-        with transaction.atomic():
-            store.lock_project(project)
+        with _held(project, dead):
             _show(project)
     for one in waiting:
         after, moved = None, 1
         while moved:
             if late():
                 return False
-            with transaction.atomic():
-                store.lock_project(project)
+            with _held(project, dead):
                 after, moved = _move_on(one, after)
     return True
 
@@ -772,7 +794,7 @@ def _over(project) -> None:
     _cache_call("delete_many", left)
 
 
-def end(project, handoffs=()) -> int:
+def end(project, handoffs=(), *, dead: bool = False) -> int:
     """Ends the project's night: its topics are the project's from now on, those
     of ``handoffs`` (topic ids) are marked as expected hand-overs, the reads
     that keep copies are told what it moved, and the mark goes. Returns how
@@ -784,13 +806,12 @@ def end(project, handoffs=()) -> int:
     from django.utils import timezone
 
     from tracer.models.topics import Topic, TopicConfig
-    from tracer.services.topics import analytics, map_read, store
+    from tracer.services.topics import analytics, map_read
 
     topics = Topic.no_workspace_objects.filter(project=project)
     tonights = topics.filter(origin_ref__has_key=KEY)
     handing = topics.filter(pk__in=list(handoffs), expected_handoff=False)
-    with transaction.atomic():
-        store.lock_project(project)
+    with _held(project, dead):
         mark = mark_of(project)
         lenses = _lenses(project)
         changed = (
