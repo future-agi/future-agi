@@ -248,6 +248,7 @@ const SessionScreen = React.forwardRef(function SessionScreen(
           prevId: neighbours.prevId,
           nextId: neighbours.nextId,
           waiting: neighbours.state === "waiting",
+          failed: neighbours.state === "failed",
         };
     // The object is another one in every drawing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -312,13 +313,22 @@ const SessionScreen = React.forwardRef(function SessionScreen(
     }
     const id = way > 0 ? near?.nextId : near?.prevId;
     if (id) goTo(id, stay);
-    else if (near?.waiting) wanted.current = { way, stay, sessionId };
+    else if (near?.waiting || near?.failed) {
+      wanted.current = { way, stay, sessionId };
+      // They could not be read: a press asks for them again.
+      if (near.failed) neighbours.again?.();
+    }
   };
   useEffect(() => {
     const want = wanted.current;
     if (!want || near?.waiting) return;
     wanted.current = null;
-    if (want.sessionId === sessionId) step(want.way, want.stay);
+    if (want.sessionId !== sessionId) return;
+    if (near?.failed) {
+      const failed = `Couldn't load the ${want.way > 0 ? "next" : "previous"} session. Try again.`;
+      enqueueSnackbar(failed, { variant: "error" });
+      say(failed);
+    } else step(want.way, want.stay);
     // Only when the neighbours come in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [near]);
@@ -931,7 +941,9 @@ const SessionScreen = React.forwardRef(function SessionScreen(
                       labels={labels}
                       answers={answers}
                       // Until it is known there may be one: a press waits.
-                      hasNext={Boolean(near?.nextId || near?.waiting)}
+                      hasNext={Boolean(
+                        near?.nextId || near?.waiting || near?.failed,
+                      )}
                       onNext={() => step(1)}
                       onClose={() => label(false)}
                       onAddLabel={() => setAdding(true)}

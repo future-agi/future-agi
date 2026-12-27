@@ -175,6 +175,20 @@ describe("Prev and Next", () => {
     await showsSession(B);
   });
 
+  it("stay there where the neighbours could not be read, and ask again", async () => {
+    const server = serve(three());
+    const letIn = server.refuse(beside);
+    render(drawer({ navigationContext: LIST }));
+    await showsTurns([1, 2, 3]);
+    await waitFor(() =>
+      expect(button("Next")).not.toHaveAttribute("aria-busy"),
+    );
+    expect(button("Next")).toBeEnabled();
+    letIn();
+    pressNext();
+    await showsSession(B);
+  });
+
   it("are not there without a list, and nobody asks for one", async () => {
     const server = serve(three());
     render(drawer({ userIdForUserMode: "old-user" }));

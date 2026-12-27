@@ -290,7 +290,7 @@ More.propTypes = {
   buttonRef: PropTypes.any,
 };
 
-function Step({ step, id, name, waiting, onStep }) {
+function Step({ step, id, name, waiting, failed, onStep }) {
   const next = step > 0;
   const word = next ? "Next" : "Previous";
   const key = next ? "J" : "K";
@@ -303,8 +303,9 @@ function Step({ step, id, name, waiting, onStep }) {
           color="inherit"
           size="medium"
           data-step={step}
-          disabled={!id && !waiting}
-          // It waits for its neighbour, and does not say there is none.
+          disabled={!id && !waiting && !failed}
+          // It waits for its neighbour, or asks for it again, and does not say
+          // there is none.
           aria-busy={waiting || undefined}
           aria-keyshortcuts={key}
           startIcon={
@@ -326,6 +327,7 @@ Step.propTypes = {
   id: PropTypes.string,
   name: PropTypes.string,
   waiting: PropTypes.bool,
+  failed: PropTypes.bool,
   onStep: PropTypes.func.isRequired,
 };
 
@@ -419,6 +421,7 @@ export default function SessionBar({
             id={walk.prevId}
             name={walk.names?.prev}
             waiting={walk.waiting}
+            failed={walk.failed}
             onStep={onStep}
           />
           <Step
@@ -426,6 +429,7 @@ export default function SessionBar({
             id={walk.nextId}
             name={walk.names?.next}
             waiting={walk.waiting}
+            failed={walk.failed}
             onStep={onStep}
           />
         </span>

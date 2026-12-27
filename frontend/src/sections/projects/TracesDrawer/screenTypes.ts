@@ -223,9 +223,11 @@ export interface SessionWords {
   /** The neighbours the server found for `navigationContext`, asked for after
    * the words. */
   neighbours: {
-    state: "none" | "waiting" | "ready";
+    state: "none" | "waiting" | "ready" | "failed";
     prevId: string | null;
     nextId: string | null;
+    /** Asks for them again where that failed. */
+    again?(): void;
   };
   /** A page after the first one failed. */
   pageFailed: boolean;

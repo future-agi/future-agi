@@ -464,8 +464,9 @@ export default function useSessionWords(
       ? resultOf(near.data)?.session_metadata
       : undefined;
   let nearState: SessionWords["neighbours"]["state"] = "none";
-  if (hasList && inScope && !near.isError) {
-    nearState = beside ? "ready" : "waiting";
+  if (hasList && inScope) {
+    if (beside) nearState = "ready";
+    else nearState = near.isError ? "failed" : "waiting";
   }
 
   const first = resultOf(pages?.[0]);
@@ -494,6 +495,9 @@ export default function useSessionWords(
       state: nearState,
       prevId: beside?.previous_session_id ?? null,
       nextId: beside?.next_session_id ?? null,
+      again: () => {
+        near.refetch();
+      },
     },
     pageFailed:
       Boolean(data) &&
