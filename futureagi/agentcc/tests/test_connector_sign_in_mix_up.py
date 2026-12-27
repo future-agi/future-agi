@@ -26,6 +26,7 @@ from agentcc.tests.mcp_upstream_oauth_helpers import (
     _response,
 )
 from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401
+    APP,
     APP_URL,
     AppVendor,
     _query,
@@ -209,6 +210,25 @@ def test_a_made_up_address_finishes_nothing(auth_client, vendor, tag):
 
     assert page.status_code in (400, 401, 403, 404)
     assert not AgentccMCPCredential.objects.exists()
+
+
+def test_the_page_after_the_sign_in_names_the_host_it_was_for(
+    auth_client, organization, vendor
+):
+    _set_up_vendor(auth_client, vendor)
+    _add_other(organization)
+    started = _start(auth_client, "other")
+    query = _query(started)
+    path = urlsplit(query["redirect_uri"]).path
+    page = _browser(started).get(path, {"code": "c", "state": query["state"]})
+    assert b"Sign-in for this app at mcp.other.example" in page.content
+
+    # Also when nothing was connected.
+    started = _start(auth_client, "other")
+    answer = {"error": "access_denied", "state": _query(started)["state"]}
+    page = _browser(started).get(path, answer)
+    assert page.status_code == 400
+    assert b"Sign-in for this app at mcp.other.example" in page.content
 
 
 def test_the_page_after_the_sign_in_leads_to_our_console_only(

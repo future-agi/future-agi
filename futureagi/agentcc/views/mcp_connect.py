@@ -511,7 +511,10 @@ def connect_callback(request, part=""):
             "heading": heading,
             "detail": detail,
             "icon": icon,
-            "app": (result.app_name or "this app") if icon == "saved" else "",
+            "app": (result.app_name or "this app")
+            if icon == "saved" or result.server_host
+            else "",
+            "server_host": result.server_host,
             "return_url": _console_callback_return(result.app_id, outcome),
         },
     )

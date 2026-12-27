@@ -133,6 +133,7 @@ def test_an_app_that_is_set_up_says_where_this_person_signs_in(auth_client, answ
     server = _server(auth_client)
     assert server["credential_mode"] == "per_user"
     assert server["start_url"] == f"{MINE}{APP}/start/"
+    assert server["server_host"] == "mcp.sentry.dev"
     # Configured is not connected: nobody has signed in.
     assert server["connected"] is False
     assert _card(auth_client)["connected"] is False

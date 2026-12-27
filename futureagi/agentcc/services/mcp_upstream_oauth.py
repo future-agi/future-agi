@@ -293,6 +293,9 @@ class CompleteResult:
     app_id: str = ""
     app_name: str = ""
     account_mode: str = ""
+    # The host of the server that the sign-in was started for, to be named to the
+    # person again; "" when the server is not the same any more.
+    server_host: str = ""
 
 
 @dataclass(frozen=True)
@@ -768,7 +771,7 @@ def server_identity(org_id, server_id: str) -> ServerIdentity:
     vendor never vouches for it. Never raises for a catalog problem: a page
     must still be drawn."""
     entry = server_entry(org_id, server_id, include_hidden=True) or {}
-    host = _host_of(entry.get("url"))
+    host = host_of(entry.get("url"))
     card, record = _catalog_record(entry)
     if card is not None and not _on_catalog_host(entry, record):
         title = _own_title(entry)
@@ -794,7 +797,7 @@ def _own_title(entry: dict) -> str | None:
     return None
 
 
-def _host_of(url) -> str | None:
+def host_of(url) -> str | None:
     """The configured url's host, or None; a malformed url never breaks a
     page."""
     try:
@@ -2254,6 +2257,7 @@ def _complete_consumed(row, params, cookies, name, part):
                 app_id=app_id,
                 app_name=app_name,
                 account_mode=row.mode,
+                server_host=(host_of(entry.get("url")) or "") if entry else "",
             )
 
     if part != _part_of(row.redirect_uri):

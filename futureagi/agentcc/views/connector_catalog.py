@@ -223,14 +223,23 @@ def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
     return parsed.trusted_annotations is True
 
 
-def _sign_in_servers(organization, user) -> dict[str, dict[str, Any]]:
+def _sign_in_servers(
+    organization, user, configured: Mapping[str, Any]
+) -> dict[str, dict[str, Any]]:
     """What the page needs of the organization's servers that people sign in to,
-    by server id: how the account is held, whether this person has one, and
-    where they start. A stored key needs none of it."""
+    by server id: how the account is held, whether this person has one, where
+    they start, and the host it is for, from the ``configured`` servers. A stored
+    key needs none of it."""
     if user is None or not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
         return {}
     from agentcc.services import connector_catalog as _catalog_service
+    from agentcc.services.mcp_upstream_oauth import host_of
 
+    hosts = {
+        server_id: host_of(entry.get("url"))
+        for server_id, entry in configured.items()
+        if isinstance(entry, dict)
+    }
     result: dict[str, dict[str, Any]] = {}
     for servers in _catalog_service._org_connectors(organization, user).values():
         for server in servers:
@@ -239,6 +248,7 @@ def _sign_in_servers(organization, user) -> dict[str, dict[str, Any]]:
             if mode != "per_user" and not shared:
                 continue
             result[server["server_id"]] = {
+                "server_host": hosts.get(server["server_id"]),
                 "credential_mode": mode,
                 "connected": server["connected"],
                 "start_url": server.get("start_url"),
@@ -279,7 +289,7 @@ def _org_catalog_servers_by_app(
         return {}
 
     live_by_id = _live_mcp_server_status(organization)
-    sign_in = _sign_in_servers(organization, user)
+    sign_in = _sign_in_servers(organization, user, servers)
     by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
         if not isinstance(server_key, str) or not server_key:
