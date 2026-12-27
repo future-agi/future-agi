@@ -897,6 +897,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     from django.db import transaction
 
     from tracer.models.topics import Topic, TopicCentroid
+    from tracer.services.topics import night
 
     unit = getattr(config, "unit", None) or "sessions"
     version, total = p.version, p.total
@@ -1005,9 +1006,17 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 )
             }
             held_by = []
-            for fact in batch:
-                held = getattr(existing.get(str(fact.unit_id)), "topic_id", None)
+            waits_at: dict[int, str] = {}
+            for i, fact in enumerate(batch):
+                current = existing.get(str(fact.unit_id))
+                held = getattr(current, "topic_id", None)
                 held_by.append(str(held) if held else None)
+                sub_id = getattr(current, "sub_topic_id", None)
+                if sub_id and not held:
+                    waits_at[i] = str(sub_id)
+            # Those a nightly run under way has sorted, and into which topic.
+            homes = night.homes(waits_at.values())
+            goals = {i: homes[at][0] for i, at in waits_at.items() if at in homes}
             found: dict[int, tuple] = {}
             for held in set(held_by):
                 claimers = [
@@ -1038,7 +1047,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 for i, hit in zip(
                     index, assign.nearest(matrix[index], claimers, sim), strict=True
                 ):
-                    found[i] = hit
+                    if not _waits_nearer(rules, goals.get(i), matrix[i], hit[1]):
+                        found[i] = hit
             took: dict[str, dict] = {}
             for i, fact in enumerate(batch):
                 current = existing.get(str(fact.unit_id))
@@ -1062,7 +1072,11 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
                 stale = current is None or written < version
                 if unchanged and not stale:
                     continue
-                keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
+                # One that waits for a nightly run's end names no topic: where
+                # it waits is not a subtopic to keep in the one that takes it.
+                keeps_sub = unchanged or (
+                    held is not None and rules.part_of.get(topic_id or "") == held
+                )
                 placed = store.assign(
                     project,
                     lens,
@@ -1160,6 +1174,18 @@ def _note_room(store, noting: set[str]) -> dict[str, int]:
         )
         room[str(topic.id)] = store.MAX_NOTED - noted
     return room
+
+
+def _waits_nearer(
+    rules: _Rules, goal: str | None, vector, distance: float | None
+) -> bool:
+    """Whether a session is nearer than ``distance`` to the topic ``goal`` it
+    goes to at a nightly run's end: it waits on, as one that is in the topic
+    stays there."""
+    own = rules.row_of.get(goal) if goal else None
+    if own is None or distance is None or len(own.vector) != len(vector):
+        return False
+    return 1.0 - float(vector @ np.asarray(own.vector)) < distance
 
 
 def _placed_before(store, current) -> tuple:
