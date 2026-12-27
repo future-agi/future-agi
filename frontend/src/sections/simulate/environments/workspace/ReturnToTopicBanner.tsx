@@ -7,6 +7,7 @@ import Iconify from "src/components/iconify";
 import { BUILD_STATUS, ENV_STATUS } from "../myEnvironments.constants";
 import {
   CONNECTING_AGENT,
+  NEW_ENVIRONMENT,
   clearReturnToTopic,
   readReturnToTopic,
   topicStepHref,
@@ -14,7 +15,8 @@ import {
 } from "./returnToTopic";
 
 export interface ReturnToTopicBannerProps {
-  // The environment shown, or `CONNECTING_AGENT` on a page that connects one.
+  // The environment shown, `CONNECTING_AGENT` on a page that connects an agent,
+  // or `NEW_ENVIRONMENT` where one is built.
   environmentId?: string | null;
   // How the environment's build stands (`BUILD_STATUS`), and its status.
   buildStatus?: string | null;
@@ -50,6 +52,8 @@ function wordsOf(
       ? `Your agent is connected. Go back to “${name}” to build its environment.`
       : `Link this agent to the project of “${name}”, then go back to build its environment.`;
   }
+  if (environmentId === NEW_ENVIRONMENT)
+    return `Build an environment for “${name}” here. Its page leads back to add the ${units}.`;
   if (!waits)
     return filtered
       ? `Opened from “${name}” in Insights. Its filter is not kept: you go back to the whole topic.`

@@ -7,9 +7,11 @@ import { palette } from "src/theme/palette";
 import ReturnToTopicBanner from "../ReturnToTopicBanner";
 import {
   CONNECTING_AGENT,
+  NEW_ENVIRONMENT,
   RETURN_TO_TOPIC_KEY,
   readReturnToTopic,
   saveReturnToTopic,
+  takeReturnToTopic,
 } from "../returnToTopic";
 
 const appTheme = createTheme({
@@ -133,6 +135,22 @@ describe("ReturnToTopicBanner", () => {
       );
     },
   );
+
+  it("leads back from where an environment is built first, and from the one that is", () => {
+    save(true, { environmentId: NEW_ENVIRONMENT });
+    const list = show(undefined, NEW_ENVIRONMENT);
+    expect(banner()).toHaveTextContent(
+      "Build an environment for “Refund status” here. Its page leads back to add the sessions.",
+    );
+    list.unmount();
+
+    takeReturnToTopic("env-7");
+    show("building", "env-7");
+    expect(banner()).toHaveTextContent("Being built for “Refund status”.");
+    // Another build later is not the topic's.
+    takeReturnToTopic("env-8");
+    expect(readReturnToTopic()?.environmentId).toBe("env-7");
+  });
 
   it("says that a filter that was on does not come back", () => {
     save(false, { filtered: true });

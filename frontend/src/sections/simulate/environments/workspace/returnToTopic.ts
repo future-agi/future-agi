@@ -7,6 +7,11 @@ export const RETURN_TO_TOPIC_KEY = "fagi:insights:returnToTopic";
 // agent to be connected: the pages that connect one lead back.
 export const CONNECTING_AGENT = "connecting-agent";
 
+// In its place too, while the environment is still to be built: Environments
+// leads back, and the one that is built from there takes the way over
+// (`takeReturnToTopic`).
+export const NEW_ENVIRONMENT = "new-environment";
+
 export interface ReturnToTopicContext {
   // The topic page's address, of the whole topic: a filter that was on lives
   // in the open Insights page alone and is gone once that is left.
@@ -54,6 +59,13 @@ export function readReturnToTopic(): ReturnToTopicContext | null {
   } catch {
     return null;
   }
+}
+
+/** An environment was just started: it is the one a topic waits for, if one does. */
+export function takeReturnToTopic(environmentId: string): void {
+  const kept = readReturnToTopic();
+  if (kept?.environmentId === NEW_ENVIRONMENT)
+    saveReturnToTopic({ ...kept, environmentId });
 }
 
 export function clearReturnToTopic(): void {

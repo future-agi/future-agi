@@ -332,12 +332,14 @@ describe("ObserveHandoff", () => {
       [`GET ${LIST}`]: { results: [] },
     });
     const onClose = vi.fn();
+    const onLeave = vi.fn();
     const { client } = renderWithQuery(
       <ObserveHandoff
         anchorEl={document.body}
         projectId={PROJECT}
         kind="trace"
         ids={["t1", "t2"]}
+        onLeave={onLeave}
         onClose={onClose}
       />,
     );
@@ -365,6 +367,8 @@ describe("ObserveHandoff", () => {
     fireEvent.click(buildButton);
 
     expect(onClose).toHaveBeenCalled();
+    // The page that waits for it keeps a way back, before it is left.
+    expect(onLeave).toHaveBeenCalledWith("new-environment", true);
     expect(navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments?build=agent:agent-a",
     );

@@ -795,5 +795,11 @@ describe("Close the loop on a report's topic page", () => {
       environmentId: "env-1",
       waits: false,
     });
+    // One that is still to be built takes them later.
+    act(() => props.onLeave("new-environment", true));
+    expect(readReturnToTopic()).toMatchObject({
+      environmentId: "new-environment",
+      waits: true,
+    });
   });
 });

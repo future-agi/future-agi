@@ -126,6 +126,7 @@ export default function ObserveHandoff({
         linkedAgent={resolvedLinkedAgent}
         nonReadyEnvironments={nonReadyList}
         onClose={onClose}
+        onLeave={(envId) => onLeave?.(envId, true)}
         onLinked={go}
       />
     );
