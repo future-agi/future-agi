@@ -24,6 +24,8 @@ from django.apps import apps
 from django.db import transaction
 from django.utils import timezone
 
+from tfc.retention_switch import retention_deletes
+
 try:
     from ee.usage.models.retention_policy import (
         CANONICAL_RETENTION_DATA_TYPES,
@@ -1778,7 +1780,11 @@ def scrub_expired_recording_urls(
     Fail-safe: if ``delete_object_fn`` raises ``RecordingStorageDeleteError`` for
     a field, that field URL is preserved so the next retention sweep retries
     deleting the backing object instead of orphaning it in object storage.
+
+    Does nothing while ``retention_deletes`` says no, whichever job calls it.
     """
+    if not retention_deletes():
+        return {"scrubbed_rows": 0, "deleted_objects": 0}
     scrubbed_rows = 0
     deleted_objects = 0
     failed_objects = 0
