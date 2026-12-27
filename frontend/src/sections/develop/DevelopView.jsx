@@ -1489,13 +1489,8 @@ const DevelopView = () => {
                 label: "Compare datasets",
                 icon: "solar:transfer-horizontal-linear",
                 onClick: () => setCompareOpen(true),
-                // Keep the candidate's stricter count limit and prototype gate.
                 hidden: selectedItems.length < 2 || isPrototypeMode(),
-                disabled: selectedItems.length > 3,
-                tooltip:
-                  selectedItems.length > 3
-                    ? `Compare up to 3 datasets · you selected ${selectedItems.length}`
-                    : "Compare these datasets column by column",
+                tooltip: "Compare these datasets column by column",
               },
               {
                 label: "Organize",
