@@ -52,7 +52,8 @@ vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   default: () => null,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   closeSnackbar: vi.fn(),
 }));
