@@ -169,7 +169,7 @@ const isTopic = (explanation) =>
 const FROM_CHANGES = "weekly-changes";
 
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is Reports, the tab the page sits under. Opened
+// With no known origin it is Insights, the tab the page sits under. Opened
 // from Ask, it goes back to the Ask page that opened it when the link names
 // one of this project's (location.state.back), else to the Ask tab. It
 // never depends on the explanation, so it does not change once that is
@@ -209,7 +209,7 @@ function rootCrumb(from, observeId, back = null) {
   }
   return {
     key: "reports",
-    label: "Reports",
+    label: "Insights",
     to: paths.dashboard.insightsHub.tab(observeId, "reports"),
   };
 }

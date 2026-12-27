@@ -46,6 +46,7 @@ import HubTopicsHow from "./HubTopicsHow";
 import useHubShortcuts from "./useHubShortcuts";
 import { HUB_DATE_PILL_WIDTH, InsightsHubContext } from "./hubContext";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   hubPath,
   projectKindLabel,
@@ -61,24 +62,26 @@ import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
 
 const TAB_META = {
   [HUB_TABS.TOPICS]: {
-    label: "Topics",
+    label: HUB_TAB_LABELS[HUB_TABS.TOPICS],
     icon: "solar:widget-4-linear",
     feature: CAPABILITY.INSIGHTS,
   },
   [HUB_TABS.ASK]: {
-    label: "Ask",
+    label: HUB_TAB_LABELS[HUB_TABS.ASK],
     icon: "solar:magic-stick-3-linear",
     feature: CAPABILITY.INSTANT_EVAL,
   },
   [HUB_TABS.REPORTS]: {
-    label: "Reports",
+    label: HUB_TAB_LABELS[HUB_TABS.REPORTS],
     icon: "solar:stars-minimalistic-linear",
     feature: CAPABILITY.INSIGHTS,
   },
 };
 
+// The hub and its third tab are both called Insights, so a text beside the
+// hub's title says "tab" where it means the tab.
 const HUB_INFO =
-  "Ask answers one question for every row. Reports find patterns in a sample.";
+  "The Ask tab answers one question for every row. The Insights tab finds patterns in a sample.";
 
 // Each tab's question is its tooltip on the tab row. With Topics on, the ⓘ
 // beside the title opens "How they fit together" instead of HUB_INFO: the
@@ -124,7 +127,7 @@ const HAND_OFFS = [
     label: () => "track as a topic",
   },
 ];
-const FIT_TIP = "How Topics, Ask and Reports fit together";
+const FIT_TIP = "How the Topics, Ask and Insights tabs fit together";
 // The popover is wider where it also shows how Topics counts.
 const FIT_WIDTH = 420;
 const FIT_WIDTH_WITH_HOW = 640;
