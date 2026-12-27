@@ -22,9 +22,10 @@ type arriving struct {
 	err    error // that ended the body after such a wait
 }
 
-func arrivingBody(ctx context.Context, body io.Reader, events bool) *arriving {
+// arrivingBody is body, which has length bytes, or less than 0 when that is not known.
+func arrivingBody(ctx context.Context, body io.Reader, events bool, length int64) *arriving {
 	pause := func() func() { return models.StreamPaused(ctx) }
-	return &arriving{ctx: ctx, body: body, events: answer.NewAnswerEvents(ctx, events, pause)}
+	return &arriving{ctx: ctx, body: body, events: answer.NewAnswerEvents(ctx, events, length, pause)}
 }
 
 func (a *arriving) Read(p []byte) (int, error) {

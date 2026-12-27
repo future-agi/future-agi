@@ -16,11 +16,11 @@ server:
   # runs when no other large one does. A long list of short entries counts for
   # more than its bytes. Unset, it follows the Go memory limit
   # (80% of the container's memory unless GOMEMLIMIT is set): limit - 240 MiB,
-  # less a quarter of that (at least 150 MiB) for answers, and then a seventh of
-  # the rest, at most 256 MiB, so 54 MiB with GOMEMLIMIT=768MiB. The limit of a
-  # memory cache that is on is subtracted first. 0 = no limit, also none per
-  # organization unless the next setting is set.
-  # max_in_flight_body_bytes: 56623104
+  # less a quarter of that (at least 150 MiB) and a tenth for answers, and then a
+  # seventh of the rest, at most 256 MiB, so 46 MiB with GOMEMLIMIT=768MiB. The
+  # limit of a memory cache that is on is subtracted first. 0 = no limit, also
+  # none per organization unless the next setting is set.
+  # max_in_flight_body_bytes: 48234496
   # The most that one organization holds. Unset, it is three eighths of the limit
   # above, at least 64 MiB. When that limit is full, all organizations share a
   # quarter more, and one uses it only up to five sixteenths of the limit in
