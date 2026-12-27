@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readConversation, turnName } from "../../reader/conversationModel";
 import { quoteOf } from "../readingWords";
 import {
   counted,
@@ -10,17 +9,8 @@ import {
   withMine,
   WRONG,
 } from "../verdictModel";
-import {
-  brokeNow,
-  everyWord,
-  hereWords,
-  readVerdict,
-  rowWords,
-  stateWords,
-  tally,
-  UNJUDGED,
-} from "../verdictWords";
-import { answer, found, refund, said } from "./conversations";
+import { everyWord, rowWords, stateWords, tally } from "../verdictWords";
+import { found } from "./conversations";
 
 const by = (name, word, extra = {}) => ({
   ...word,
@@ -96,12 +86,15 @@ describe("the words", () => {
     [by("Asha", RIGHT), "Asha: right."],
     [mine(WRONG), "You: wrong."],
     [by("Asha", nothing), "Asha: wrong, nothing broke."],
-    [by("Asha", inTurn(6)), "Asha: wrong, broke in turn 6."],
+    // Turn 6 of the reading is turn 9 on the screen, and 7 is not loaded.
+    [by("Asha", inTurn(6)), "Asha: wrong, broke in turn 9."],
+    [by("Asha", inTurn(7)), "Asha: wrong, broke in another turn."],
     [by("Asha", inTurn(2)), "Asha: wrong, another reason."],
     [by("", WRONG), "A former member: wrong."],
     [by("Asha", WRONG, { by: { id: "a", name: "" } }), "A teammate: wrong."],
   ])("say who says what: %#", (word, expected) => {
-    expect(stateWords(word, 2)).toBe(expected);
+    const numberOf = (turn) => ({ 6: 9 })[turn] ?? null;
+    expect(stateWords(word, 2, numberOf)).toBe(expected);
   });
 
   it("list every person's word with its moment", () => {
@@ -117,7 +110,8 @@ describe("the words", () => {
     [RIGHT, "Found right"],
     [WRONG, "Found wrong"],
     [nothing, "Nothing broke"],
-    [inTurn(6), "Moved to turn 6"],
+    // A row does not know what the screen calls that turn.
+    [inTurn(6), "Broke in another turn"],
     [inTurn(2), "Found wrong"],
   ])("stand short in a row: %#", (word, expected) => {
     expect(rowWords(word, 2)).toBe(expected);
@@ -125,87 +119,15 @@ describe("the words", () => {
 
   it("count the checked ones at the head of a list", () => {
     expect(tally({ total: 9, right: 8 }, 108)).toBe(
-      "9 of 108 checked, 8 right",
+      "9 of 108 checked, 8 right, 1 wrong",
     );
-    expect(tally({ total: 1200, right: 1000 }, 8119)).toBe(
-      "1,200 of 8,119 checked, 1,000 right",
+    expect(tally({ total: 1200, right: 1200 }, 8119)).toBe(
+      "1,200 of 8,119 checked, 1,200 right",
+    );
+    expect(tally({ total: 9, right: 7 }, 58)).toBe(
+      "9 of 58 checked, 7 right, 2 wrong",
     );
     expect(tally({ total: 0, right: 0 }, 108)).toBe("");
     expect(tally(null, 108)).toBe("");
-  });
-});
-
-describe("people's words on an open conversation", () => {
-  const model = readConversation(refund());
-  const read = (list, can = true) =>
-    readVerdict(model, {
-      list,
-      newest: list[0] ?? null,
-      mine: list.find((one) => one.mine) ?? null,
-      can,
-    });
-
-  it("quiet the reading's place and name the person's", () => {
-    const verdict = read([by("Asha", inTurn(2)), mine(RIGHT)]);
-    expect(verdict).toMatchObject({
-      wrong: true,
-      quiet: true,
-      broke: 1,
-      at: 2,
-      by: "Asha",
-      can: true,
-      places: true,
-    });
-    expect(brokeNow(model, verdict)).toBe(2);
-    expect(hereWords(model, 1, verdict)).toBe("The reading says it broke here");
-    expect(hereWords(model, 2, verdict)).toBe("Broke here, by Asha");
-    expect(turnName(model, model.turns[0], verdict)).toMatch(
-      /, where the reading says it broke$/,
-    );
-    expect(turnName(model, model.turns[1], verdict)).toMatch(
-      /, broke here, by Asha$/,
-    );
-  });
-
-  it("leave everything as it is without one", () => {
-    const verdict = read([]);
-    expect(verdict).toMatchObject({ wrong: false, quiet: false, at: null });
-    expect(brokeNow(model, verdict)).toBe(1);
-    expect(hereWords(model, 1, verdict)).toBe("Broke here");
-    expect(turnName(model, model.turns[0])).toMatch(/, broke here$/);
-  });
-
-  it("go nowhere when nothing broke, or the turn is not there", () => {
-    expect(brokeNow(model, read([by("Asha", nothing)]))).toBeNull();
-    const far = read([by("Asha", inTurn(40))]);
-    expect([far.quiet, far.at]).toEqual([true, null]);
-  });
-
-  it("can't be given where there is nothing to check", () => {
-    const unread = readConversation(
-      refund({ diagnosis: found({ by_model: false }) }),
-    );
-    expect(readVerdict(unread, { list: [], can: true })).toBe(UNJUDGED);
-    expect(readVerdict(model, null)).toBe(UNJUDGED);
-    const gone = readConversation(refund({ turns: [] }));
-    const words = { list: [mine(RIGHT)], newest: mine(RIGHT), can: true };
-    expect(readVerdict(gone, words)).toMatchObject({ can: false, by: "you" });
-  });
-
-  it("name no turn of a recorded call, which is one turn for the server", () => {
-    const call = readConversation(
-      answer([
-        said(1, "user", "Hello"),
-        said(1, "agent", "Hi, who is calling?"),
-        said(1, "user", "Ana"),
-        said(1, "agent", "Your refund is done.", { broke: true }),
-      ]),
-    );
-    const words = { list: [mine(WRONG)], newest: mine(WRONG), can: true };
-    expect(readVerdict(call, words)).toMatchObject({
-      can: true,
-      places: false,
-      quiet: true,
-    });
   });
 });

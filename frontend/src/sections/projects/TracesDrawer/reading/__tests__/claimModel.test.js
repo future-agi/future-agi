@@ -1,0 +1,314 @@
+import { describe, expect, it } from "vitest";
+import {
+  endingsOf,
+  evalsRow,
+  isEchoed,
+  judged,
+  misfits,
+  sessionResults,
+  spotsOf,
+} from "../claimModel";
+import { readingOver } from "../readingModel";
+import { reactionOf } from "../readingWords";
+import { answer, found, long, refund, said, talkOf } from "./conversations";
+
+const lay = (data, change = (words) => words) => {
+  const { exchanges: all, reading } = talkOf(data);
+  const exchanges = change(all);
+  return { exchanges, reading, over: readingOver(exchanges, reading) };
+};
+const claimed = (extra, more) => {
+  const { over } = lay(refund({ diagnosis: found(extra), ...more }));
+  return [over.title, over.why];
+};
+const notes = (laid, { total = laid.exchanges.length, ...options } = {}) =>
+  misfits({ ...laid, total, ...options }).map(
+    ({ text, to, rest = "", quote = "" }) =>
+      `${text}${to?.text ?? ""}${rest}${quote}`,
+  );
+
+describe("what the claim says", () => {
+  it("says what broke, in a few words and in a sentence", () => {
+    expect(claimed()).toEqual([
+      "Refund claimed too early",
+      "The agent said the refund was done while it was still pending.",
+    ]);
+  });
+
+  it("falls back on what is known, never on a guess", () => {
+    expect(claimed({ title: "" })[0]).toBe(
+      "Claimed an action that did not happen",
+    );
+    expect(claimed({ title: "", mode: "" })[0]).toBe("Something went wrong");
+    expect(claimed({ sentence: "" })[1]).toBe(
+      "The reading gives no reason. What the agent did: Said that the refund was done.",
+    );
+    expect(claimed({ sentence: "", did: "" })[1]).toBe(
+      "The reading gives no reason.",
+    );
+  });
+
+  it.each([
+    ["resolved", "Nothing went wrong, by this reading"],
+    ["partial", "No failure found, yet partly resolved"],
+    ["unresolved", "No failure found, yet unresolved"],
+    ["unclear", "No failure found, outcome unclear"],
+  ])("without a failure and %s it says: %s", (outcome, title) => {
+    expect(
+      claimed({ failure_present: false, broke_turn: null }, { outcome }),
+    ).toEqual([title, "Said that the refund was done."]);
+  });
+
+  it("gives the letters by the turn they stand in", () => {
+    const quotes = [
+      { text: "Your refund is done.", turn: 1 },
+      { text: "Is it really done?", turn: 2 },
+    ];
+    const { over } = lay(refund({ diagnosis: found({ quotes }) }));
+    const { broke, own, others } = spotsOf(over);
+    expect(broke).toBe(1);
+    expect(own.map((v) => v.n)).toEqual(["A"]);
+    expect(others.map(({ n, quotes: list }) => [n, list[0].n])).toEqual([
+      [2, "B"],
+    ]);
+  });
+});
+
+describe("how it ended", () => {
+  const endings = (extra, { labels, ...more } = {}) => {
+    const laid = lay(refund({ diagnosis: found(extra), ...more }));
+    return endingsOf({ ...laid, labels, whole: true });
+  };
+
+  it("says the outcome and how the user took it, in one row", () => {
+    expect(endings()).toEqual({
+      row: {
+        label: "Outcome",
+        outcome: "Unresolved",
+        even: false,
+        user: "User asked again and corrected the agent. Frustrated.",
+      },
+      more: expect.objectContaining({
+        user: "User asked again and corrected the agent. Frustrated by the wait.",
+      }),
+    });
+  });
+
+  it("uses the project's own words for an outcome", () => {
+    const labels = { unresolved: "Failed" };
+    expect(endings({}, { labels }).row.outcome).toBe("Failed");
+    expect(endings({}, { outcome: "timed_out" }).row.outcome).toBe("Timed out");
+  });
+
+  it("says that it broke and still counts as resolved", () => {
+    expect(endings({}, { outcome: "resolved" }).row.even).toBe(true);
+  });
+
+  it("does not repeat the outcome the title gives", () => {
+    const { row } = endings({ failure_present: false }, { outcome: "partial" });
+    expect(row).toMatchObject({ label: "User", outcome: "" });
+  });
+
+  it("says how the user took it only from what is stored", () => {
+    const took = (extra) => reactionOf(found(extra));
+    expect(took({ signals: [], feeling: "neutral" }).text).toBe("");
+    expect(took({ signals: ["left_mid"], feeling: "" }).text).toBe(
+      "Left in the middle.",
+    );
+    expect(took({ feeling_words: "Frustrated" }).more).toBe("");
+    // One single message with nothing after it can't show any of it.
+    const one = lay(
+      answer([
+        said(1, "user", "Refund it"),
+        said(1, "agent", "Your refund is done."),
+      ]),
+    );
+    expect(endingsOf({ ...one, whole: true }).row.user).toBe("");
+    expect(endingsOf({ ...one, whole: false }).row.user).not.toBe("");
+  });
+
+  it("knows what the user wanted from their own first words", () => {
+    const wanted = { wanted: "I was charged twice, please refund one" };
+    const { exchanges } = talkOf(refund());
+    expect(isEchoed(found(wanted), exchanges)).toBe(true);
+    expect(isEchoed(found(), exchanges)).toBe(false);
+  });
+});
+
+describe("what does not fit", () => {
+  it("is nothing where everything does", () => {
+    expect(notes(lay(refund()))).toEqual([]);
+  });
+
+  it("tells a turn that is not named from one that is not stored", () => {
+    const broke = (turn) =>
+      notes(lay(refund({ diagnosis: found({ broke_turn: turn }) })));
+    expect(broke(null)).toEqual([
+      "The reading does not say in which turn it broke.",
+    ]);
+    expect(broke(9)).toEqual([
+      "The turn in which the reading says it broke is not stored any more.",
+    ]);
+  });
+
+  it("never says that words are not there while turns are not loaded", () => {
+    const quotes = [{ text: "All of these need a paid account.", turn: 1 }];
+    const laid = lay(refund({ diagnosis: found({ quotes }) }));
+    expect(notes(laid)).toEqual([
+      "Quote A could not be marked in the text: All of these need a paid account.",
+    ]);
+    expect(notes(laid, { total: 40 })).toEqual([
+      "Quote A: not found in the 2 turns loaded: All of these need a paid account.",
+    ]);
+    expect(misfits({ ...laid, total: 40 })[0].load).toBe(true);
+  });
+
+  it("says nothing of its quotes before the server has said where they are", () => {
+    const quotes = [{ text: "Words that are nowhere", turn: 1 }];
+    const { exchanges, reading } = talkOf(
+      refund({ diagnosis: found({ quotes }) }),
+    );
+    const row = { ...reading, named: [], partial: true };
+    const over = readingOver(exchanges, row);
+    expect(notes({ exchanges, reading: row, over })).toEqual([]);
+  });
+
+  it("tells a value that was hidden from the AI from words that are missing", () => {
+    const quotes = [{ text: "<EMAIL_ADDRESS>", turn: 1 }];
+    expect(notes(lay(refund({ diagnosis: found({ quotes }) })))[0]).toMatch(
+      /only a value that was hidden from the AI/,
+    );
+  });
+
+  it("names the turns that came after the reading", () => {
+    const read = (at) => found({ read_at: at });
+    expect(
+      notes(lay(refund({ diagnosis: read("2026-12-20T09:00:30Z") }))),
+    ).toEqual(["1 turn came after the reading: turn 2."]);
+    const data = long(6, 1);
+    data.diagnosis.read_at = "2026-12-20T09:01:30Z";
+    expect(notes(lay(data))).toEqual([
+      "4 turns came after the reading: turns 3 to 6.",
+    ]);
+  });
+
+  it("says that the run failed where the claim does not", () => {
+    const failed = (failure) => (words) => [
+      { ...words[0], failure },
+      ...words.slice(1),
+    ];
+    expect(notes(lay(refund(), failed("timed out after 10 s")))).toEqual([
+      "The run failed: timed out after 10 s. The reading does not mention it.",
+    ]);
+    // Only that it failed is known of a session's trace.
+    expect(notes(lay(refund(), failed("")))).toEqual([
+      "The run failed. The reading does not mention it.",
+    ]);
+    const sentence = "The agent timed out before it could refund";
+    const data = refund({ diagnosis: found({ sentence }) });
+    expect(notes(lay(data, failed("timed out after 10 s")))).toEqual([]);
+  });
+
+  it("puts an eval that failed where the reading finds nothing in the title", () => {
+    const evals = [{ name: "Task completion", passed: false }];
+    const data = refund({
+      outcome: "resolved",
+      diagnosis: found({ failure_present: false, evals }),
+    });
+    const laid = lay(data);
+    expect(laid.over.title).toBe(
+      "The reading finds nothing wrong, an eval does",
+    );
+    expect(notes(laid)).toEqual([
+      "Task completion failed it, the reading found no failure.",
+    ]);
+  });
+});
+
+describe("what evals say", () => {
+  const item = (extra) => ({
+    eval_name: "Tone",
+    status: "completed",
+    detail: {},
+    ...extra,
+  });
+
+  it("reads a result as the Evals tab colours it", () => {
+    expect(
+      ["Passed", "pass", "FAILED", "85%", "70%", "50%", "12.5%", "blue"].map(
+        judged,
+      ),
+    ).toEqual([true, true, false, true, true, null, false, null]);
+  });
+
+  it("reads the results of the whole session, and leaves out what still runs", () => {
+    const pages = [
+      {
+        items: [
+          item({ score: 0.9 }),
+          item({ detail: { output_bool: false } }),
+          item({ result: '{"score": 0.5}' }),
+          item({ status: "error" }),
+          item({ status: "running" }),
+        ],
+      },
+      null,
+    ];
+    expect(sessionResults(pages).map((one) => one.passed)).toEqual([
+      true,
+      false,
+      null,
+      null,
+    ]);
+    expect(sessionResults(undefined)).toEqual([]);
+  });
+
+  const withEvals = (...lists) =>
+    lay(refund(), (words) =>
+      words.map((one, k) => ({
+        ...one,
+        evals: (lists[k] ?? []).map(([name, result]) => ({ name, result })),
+      })),
+    );
+  const row = (laid, session = []) => evalsRow({ ...laid, session });
+
+  it("says that none noticed the break only where one looked at it", () => {
+    expect(row(withEvals([["Tone", "Passed"]]))).toEqual({
+      missed: true,
+      text: "1 passed, in turn 1.",
+    });
+    // Another turn is not where it broke.
+    expect(row(withEvals([], [["Tone", "Passed"]])).missed).toBe(false);
+    const whole = [{ name: "Task", passed: true, reason: true }];
+    expect(row(withEvals(), whole)).toEqual({
+      missed: true,
+      text: "1 eval of the whole session passed.",
+    });
+  });
+
+  it("names those that failed and counts the others", () => {
+    const laid = withEvals(
+      [
+        ["Tone", "Failed"],
+        ["Match", "90%"],
+      ],
+      [
+        ["Tone", "Passed"],
+        ["Style", "50%"],
+      ],
+    );
+    expect(row(laid, [{ name: "Task", passed: null, reason: true }])).toEqual({
+      missed: false,
+      text: "Tone failed. 2 passed, in 2 turns. 1 gave no clear result. 1 of the whole session gave a reason but no score.",
+    });
+  });
+
+  it("takes those stored with the reading until the others are there", () => {
+    const evals = [{ name: "Task", passed: true }];
+    expect(row(lay(refund({ diagnosis: found({ evals }) })))).toEqual({
+      missed: true,
+      text: "1 eval of the whole session passed.",
+    });
+    expect(row(lay(refund()))).toBeNull();
+  });
+});

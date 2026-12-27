@@ -1,7 +1,17 @@
-// Conversations for the reader's tests, as the transcript endpoint sends
-// them. Every word in them is made up for these tests.
+import { readingOf } from "../../useSessionReading";
+import { exchangesOf } from "../../useUnitWords";
+
+// Conversations for the tests of the session screen and its reading, as the
+// transcript endpoint sends them. Every word in them is made up for these
+// tests.
 
 const AT = Date.parse("2026-12-20T09:00:00Z");
+
+/** Such an answer in the shapes the parts of the screen share. */
+export const talkOf = (data, lens = "want") => ({
+  exchanges: exchangesOf(data),
+  reading: readingOf(data, lens),
+});
 
 /** One message. */
 export const said = (turn, role, text, extra = {}) => ({
