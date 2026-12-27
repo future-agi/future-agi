@@ -94,8 +94,10 @@ function turnsOf(messages, exchanges) {
     message.x = turn.n;
   });
   const split = turns.some((x, k) => k > 0 && x.turn === turns[k - 1].turn);
-  turns.forEach((x) => {
+  turns.forEach((x, k) => {
     x.no = split ? x.n : x.turn;
+    // How long the whole call took is not how long its first turn did.
+    if (x.turn === turns[k + 1]?.turn) x.latency = null;
   });
   return { turns, split };
 }

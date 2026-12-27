@@ -331,8 +331,11 @@ describe("where it broke", () => {
     const model = read(data);
     expect(model.turns.map((x) => x.no)).toEqual([1, 2, 3]);
     expect([model.brokeAt, model.of]).toEqual([2, 3]);
-    // One time is known of the whole call: it is the first exchange's.
+    // One time is known of the whole call: it is the first exchange's. How
+    // long all of it took is no exchange's.
     expect(model.turns.map((x) => Boolean(x.at))).toEqual([true, false, false]);
+    expect(model.turns.map((x) => x.latency)).toEqual([null, null, null]);
+    expect(read(refund()).turns.map((x) => x.latency)).toEqual([1200, 1200]);
   });
 
   it("names a turn that begins like an earlier one by where it differs", () => {
