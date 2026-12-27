@@ -905,7 +905,10 @@ describe("one score", () => {
     expect(session.mock.lastCall[0]).toMatchObject({
       open: true,
       rowData: { session_id: "session-0" },
-      steps: { onPrev: undefined },
+      // The first of two: the drawer steps in this list, not in the server's.
+      onPrev: expect.any(Function),
+      hasPrev: false,
+      hasNext: true,
     });
     fireEvent.keyDown(document.body, { key: "j" });
     expect(session.mock.lastCall[0].rowData.session_id).toBe("session-1");

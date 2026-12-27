@@ -44,6 +44,26 @@ coding agents, under a limit of tokens per minute.
 
 Proof: `TestMultiScope_TokenCountsUseNoTokens`, `TestR7RoutesAnthropicCountTokensUsesNoTokens`.
 
+### The Omega Console can answer with your organization's models
+
+- The Console lists the models of the organization: those of its own provider keys, and
+  those that its Future AGI credits pay for. Choosing one was refused. Now a Quick answer
+  runs on it, and the call is billed and logged at the gateway like any other call of the
+  organization.
+- It works for a person in the session that opens the Console, when their role lets them
+  make changes in the workspace. An API key, a connected app, a support session, a viewer
+  and an operator do not get this permission.
+- The operator sets it up once, as [INSTALLATION.md](../../INSTALLATION.md#let-the-console-use-the-models-of-future-agi)
+  says. Without that, choosing such a model is refused as before.
+
+Proof: `test_a_password_sign_in_lists_and_may_run_the_models_of_its_own_organization`,
+`test_a_person_of_another_organization_gets_nothing_of_this_one`,
+`test_only_a_role_that_may_change_the_workspace`, `test_a_session_that_does_not_open_the_console`,
+`test_an_api_key_is_not_a_person_at_the_console`.
+
+**Who notices:** people who choose one of these models in the Console. **What to do:**
+nothing.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can
@@ -327,6 +347,18 @@ Proof: `TestBatchStoreReadsLargeResultsInSteps`, `TestKeyedResultsAreReadInSteps
 `TestABatchReadWithoutAPlaceTellsWhenToAskAgain`,
 `TestACancelNeedsNoPlaceAmongTheLargeReads`,
 `TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults`.
+
+### Requests of a batch that wait take less memory
+
+- Requests of a batch that wait for their turn take less memory.
+
+**Who notices:** nobody. The results of a batch are as before.
+
+**What to do:** nothing.
+
+Proof: `TestAnItemHasNoGoroutineBeforeItHasItsPlace`,
+`TestARefusedItemGoesAfterTheItemsThatWereNotSent`,
+`TestARequestLeavesTheMemoryWhenItsItemEnds`.
 
 ### A gateway without Redis warns about prepaid keys
 
@@ -10081,6 +10113,12 @@ never loosen them. A malformed value gets 400 `invalid_retry_header`.
   (1 to 36,500) set how long request logs, outcomes and attempts are kept. A
   daily job (`agentcc-log-retention`) deletes older rows. With no value set,
   rows are kept, as today. Managed-credit ledger entries are never deleted.
+- The daily jobs delete by nothing else until the people who run the
+  installation set `RETENTION_DELETES_DATA=true`. Until then they count what
+  is past the days of a plan, a contract or a saved policy, and log it as
+  `retention_would_delete`. `python manage.py retention_report` shows the same
+  for each organization. `RETENTION_DELETES_DATA=false` also stops the
+  deletion by saved days.
 - There is no console page for these settings yet.
 
 **N5. Policy rollouts (API only).** The org config's `routing.rollout`

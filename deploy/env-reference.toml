@@ -1678,7 +1678,7 @@ matters in an image built with a PostHog key.
     keys = ["SIGNUP_MODE"]
     default = "closed once the first account exists"
     setups = ["S", "D", "H"]
-    text = "`open`: the sign-up API makes an account for anyone who can reach it (the sign-up page of an install with an account still leads to the sign-in page). `closed` or `invite_only`: after the first account, new people come in by invite only, and sign-up answers `403` with `SIGNUP_CLOSED`. Read on installs without an Enterprise license."
+    text = "`open`: anyone who can reach the install can make an account, on the sign-up page or with the sign-up API. `closed` or `invite_only`: after the first account, new people come in by invite only, and sign-up answers `403` with `SIGNUP_CLOSED`. Read on installs without an Enterprise license."
 
     [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
@@ -2621,6 +2621,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "every query type"
     setups = ["S", "D", "H"]
     text = "Query types served only from the v2 schema. Do not change."
+
+    [[part.section.row]]
+    keys = ["RETENTION_DELETES_DATA"]
+    default = "not set: the nightly jobs only count"
+    setups = ["S", "D", "H"]
+    text = "Whether the nightly retention jobs delete expired gateway logs, eval results, simulation recordings and the content of Insight reports for good: exactly `true` or `false`. Not set, they delete only gateway logs, and only by the request log days that somebody saved in the gateway settings of this server; everything else past its days is counted and logged as `retention_would_delete`. `false` deletes nothing at all. Look at `python manage.py retention_report` before you set `true`: it lists the rows, their age and the days for each organization, and changes nothing. Deleted data cannot be recovered, so back the database and the object storage up first. Set it for the backend and the workers. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_DAYS"]

@@ -55,7 +55,10 @@ const TracesDrawer = ({
   userIdForUserMode,
   navigationContext,
   topic,
-  steps = null,
+  onPrev,
+  onNext,
+  hasPrev,
+  hasNext,
   notice = null,
   ariaLabel,
 }) => {
@@ -231,7 +234,23 @@ const TracesDrawer = ({
     refetch();
   };
 
+  const callerSteps = Boolean(onPrev || onNext);
+  const hasNextTrace = callerSteps
+    ? Boolean(onNext && hasNext)
+    : Boolean(sessionMetadata?.next_session_id);
+  const hasPrevTrace = callerSteps
+    ? Boolean(onPrev && hasPrev)
+    : Boolean(sessionMetadata?.previous_session_id);
+
   const handleTraceNavigation = (direction) => {
+    if (callerSteps) {
+      const canStep = direction === "next" ? hasNextTrace : hasPrevTrace;
+      if (!canStep) return;
+      stopLoadAll();
+      (direction === "next" ? onNext : onPrev)?.();
+      return;
+    }
+
     const sessionIdKey =
       direction === "next" ? "next_session_id" : "previous_session_id";
     const targetId = sessionMetadata?.[sessionIdKey];
@@ -242,9 +261,6 @@ const TracesDrawer = ({
       setCurrentSessionId(targetId);
     }
   };
-
-  const hasNextTrace = Boolean(sessionMetadata?.next_session_id);
-  const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
 
   const handleClose = () => {
     stopLoadAll();
@@ -307,14 +323,10 @@ const TracesDrawer = ({
           }}
         >
           <Header
-            hasNextTrace={steps ? Boolean(steps.onNext) : hasNextTrace}
-            hasPrevTrace={steps ? Boolean(steps.onPrev) : hasPrevTrace}
-            handleNextTrace={() =>
-              steps ? steps.onNext() : handleTraceNavigation("next")
-            }
-            handlePrevTrace={() =>
-              steps ? steps.onPrev() : handleTraceNavigation("prev")
-            }
+            hasNextTrace={hasNextTrace}
+            hasPrevTrace={hasPrevTrace}
+            handleNextTrace={() => handleTraceNavigation("next")}
+            handlePrevTrace={() => handleTraceNavigation("prev")}
             onClose={handleClose}
             rowData={sessionMetadata}
             isNextLoading={isNextLoading}
@@ -601,9 +613,10 @@ TracesDrawer.propTypes = {
   navigationContext: PropTypes.object,
   // The conversation's topic, shown as a chip leading to it: {name, href}.
   topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
-  // Previous and next in the opener's own list, instead of the server's order
-  // of sessions: a missing one ends that way.
-  steps: PropTypes.shape({ onPrev: PropTypes.func, onNext: PropTypes.func }),
+  onPrev: PropTypes.func,
+  onNext: PropTypes.func,
+  hasPrev: PropTypes.bool,
+  hasNext: PropTypes.bool,
   // Why this session is open, under the header.
   notice: PropTypes.node,
   // What a screen reader calls the drawer.

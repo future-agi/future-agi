@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -521,95 +522,96 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 	}
 	free := newPlaces(b.MaxConc, p.creditWait)
 	free.room, free.gate, free.tenant = b.room, p.items, cmp.Or(b.OrgID, b.KeyID)
-	var wg sync.WaitGroup
-
-	for i, req := range requests {
-		wg.Add(1)
-		go func(idx int, r *models.ChatCompletionRequest) {
-			defer wg.Done()
-
-			row := &itemLog{}
-			defer row.end()
-			itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
-			var resp *models.ChatCompletionResponse
-			var metadata map[string]string
-			var err error
-			var stop <-chan struct{} // ends the wait of a refused item only
-			for {
-				placed := free.take(ctx, stop)
-				// Check after acquiring capacity, not when the item was enqueued.
-				// A dropped cancel RPC cannot let revoked or expired people keep
-				// starting items. A stale/missing sync is also fail-closed.
-				if placed {
-					if reason := p.callerRejection(ctx); reason != "" {
-						p.cancelWithReason(b.ID, string(reason))
-					}
-				}
-				if ctx.Err() != nil {
-					b.mu.Lock()
-					b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
-					b.mu.Unlock()
-					b.cancelled.Add(1)
-					if placed {
-						free.release(false)
-					}
-					return
-				}
-				if !placed {
-					break // the gateway stops: the refusal is the result
-				}
-				row.drop()
-				resp, metadata, err = p.handler(itemCtx, r)
-				if metadata[metaCreditHeld] == "" || !free.refused() {
-					// Held until the write of the result ends, so the places also limit the
-					// answers that wait for it.
-					defer free.release(metadata[metaCreditPaid] != "")
-					break
-				}
-				row.wait()
-				stop = p.stopCh
-			}
-
-			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
-			if costStr, ok := metadata["cost"]; ok {
-				if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
-					result.Cost = cost
-					result.CostKnown = metadata["cost_known"] == "true"
-				}
-			}
-			if err != nil {
-				result.Status = "error"
-				// Kept with the batch and served until it expires: no
-				// credential the upstream quoted back.
-				stopped := cancelledRunningMessage
-				if b.GetStatus() == "failed" { // this replica lost the batch
-					stopped = interruptedMessage
-				}
-				result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
-			} else {
-				result.Status = "success"
-				result.Response = resp
-				if resp != nil && resp.Usage != nil {
-					result.InputTokens = resp.Usage.PromptTokens
-					result.OutputTokens = resp.Usage.CompletionTokens
-				}
-			}
-			result.keepJSON()
-			b.keep(len(result.text) + len(result.text)/10)
-			if result.Status == "error" {
-				b.failed.Add(1)
-			} else {
-				b.completed.Add(1)
-			}
-
-			b.mu.Lock()
-			b.Results[idx] = result
-			b.mu.Unlock()
-			p.publishProgress(b, result)
-		}(i, req)
+	items := make([]int, len(requests))
+	for i := range items {
+		items[i] = i
 	}
 
-	wg.Wait()
+	requests = slices.Clone(requests)
+	free.runAll(ctx, nil, items, func(idx int) {
+		r := requests[idx]
+		requests[idx] = nil // its text goes when the item ends, not with the batch
+
+		row := &itemLog{}
+		defer row.end()
+		itemCtx := models.WithLogRowTaker(models.WithLogSecretBag(withItem(ctx, b.ID, idx)), row.take)
+		var resp *models.ChatCompletionResponse
+		var metadata map[string]string
+		var err error
+		var stop <-chan struct{} // ends the wait of a refused item only
+		take := free.first
+		for {
+			placed := take(ctx, stop)
+			// Check after acquiring capacity, not when the item was enqueued.
+			// A dropped cancel RPC cannot let revoked or expired people keep
+			// starting items. A stale/missing sync is also fail-closed.
+			if placed {
+				if reason := p.callerRejection(ctx); reason != "" {
+					p.cancelWithReason(b.ID, string(reason))
+				}
+			}
+			if ctx.Err() != nil {
+				b.mu.Lock()
+				b.Results[idx] = &Result{Index: idx, Status: "cancelled", CostKnown: true}
+				b.mu.Unlock()
+				b.cancelled.Add(1)
+				if placed {
+					free.release(false)
+				}
+				return
+			}
+			if !placed {
+				break // the gateway stops: the refusal is the result
+			}
+			row.drop()
+			resp, metadata, err = p.handler(itemCtx, r)
+			if metadata[metaCreditHeld] == "" || !free.refused() {
+				// Held until the write of the result ends, so the places also limit the
+				// answers that wait for it.
+				defer free.release(metadata[metaCreditPaid] != "")
+				break
+			}
+			row.wait()
+			stop, take = p.stopCh, free.take
+		}
+
+		result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
+		if costStr, ok := metadata["cost"]; ok {
+			if cost, err := strconv.ParseFloat(costStr, 64); err == nil && !math.IsNaN(cost) && !math.IsInf(cost, 0) && cost >= 0 {
+				result.Cost = cost
+				result.CostKnown = metadata["cost_known"] == "true"
+			}
+		}
+		if err != nil {
+			result.Status = "error"
+			// Kept with the batch and served until it expires: no
+			// credential the upstream quoted back.
+			stopped := cancelledRunningMessage
+			if b.GetStatus() == "failed" { // this replica lost the batch
+				stopped = interruptedMessage
+			}
+			result.Error = models.RedactForContext(itemCtx, itemErrorMessage(ctx, err, result.CostKnown, stopped))
+		} else {
+			result.Status = "success"
+			result.Response = resp
+			if resp != nil && resp.Usage != nil {
+				result.InputTokens = resp.Usage.PromptTokens
+				result.OutputTokens = resp.Usage.CompletionTokens
+			}
+		}
+		result.keepJSON()
+		b.keep(len(result.text) + len(result.text)/10)
+		if result.Status == "error" {
+			b.failed.Add(1)
+		} else {
+			b.completed.Add(1)
+		}
+
+		b.mu.Lock()
+		b.Results[idx] = result
+		b.mu.Unlock()
+		p.publishProgress(b, result)
+	})
 	free.logTries(b.ID)
 
 	b.mu.Lock()

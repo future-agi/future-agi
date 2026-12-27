@@ -23,6 +23,8 @@ const SessionDrawer = lazy(
   () => import("src/sections/projects/TracesDrawer/TracesDrawer"),
 );
 
+const stay = () => {};
+
 const shortTitle = (title) =>
   title.length > 48 ? `${title.slice(0, 47).trimEnd()}…` : title;
 
@@ -277,7 +279,12 @@ export default function OpenedItem({
           rowData={{ session_id: item.session_id }}
           projectId={projectId}
           onClose={onClose}
-          steps={{ onPrev, onNext }}
+          // Always both: without a step of its opener the drawer follows the
+          // server's order of sessions.
+          onPrev={onPrev ?? stay}
+          onNext={onNext ?? stay}
+          hasPrev={Boolean(onPrev)}
+          hasNext={Boolean(onNext)}
           notice={said}
           ariaLabel={name}
         />

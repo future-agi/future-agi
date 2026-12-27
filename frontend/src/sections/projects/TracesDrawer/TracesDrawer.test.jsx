@@ -298,7 +298,8 @@ describe("Session drawer navigation request", () => {
         open
         onClose={vi.fn()}
         rowData={{ session_id: "session-1" }}
-        steps={{ onNext }}
+        onNext={onNext}
+        hasNext
         notice={<p>Asha and Ben differ</p>}
       />,
     );
@@ -1093,5 +1094,85 @@ describe("Session conversation paging", () => {
     });
     expect(state.header.projectId).toBe("p1");
     expect(state.header.sessionId).toBe("session-2");
+  });
+
+  it("uses caller-supplied onPrev/onNext and hasPrev/hasNext instead of session_metadata neighbors", () => {
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+        onPrev={onPrev}
+        onNext={onNext}
+        hasPrev
+        hasNext
+      />,
+    );
+
+    expect(state.header.hasPrevTrace).toBe(true);
+    expect(state.header.hasNextTrace).toBe(true);
+
+    act(() => {
+      state.header.handleNextTrace();
+    });
+    expect(onNext).toHaveBeenCalledTimes(1);
+    expect(onPrev).not.toHaveBeenCalled();
+    expect(state.header.sessionId).toBe("session-1");
+
+    act(() => {
+      state.header.handlePrevTrace();
+    });
+    expect(onPrev).toHaveBeenCalledTimes(1);
+    expect(state.header.sessionId).toBe("session-1");
+  });
+
+  it("respects caller boundary flags even when session_metadata has neighbors", () => {
+    const onPrev = vi.fn();
+    const onNext = vi.fn();
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+        onPrev={onPrev}
+        onNext={onNext}
+        hasPrev={false}
+        hasNext={false}
+      />,
+    );
+
+    expect(state.header.hasPrevTrace).toBe(false);
+    expect(state.header.hasNextTrace).toBe(false);
+
+    act(() => {
+      state.header.handleNextTrace();
+      state.header.handlePrevTrace();
+    });
+    expect(onNext).not.toHaveBeenCalled();
+    expect(onPrev).not.toHaveBeenCalled();
+    expect(state.header.sessionId).toBe("session-1");
+  });
+
+  it("falls back to session_metadata neighbors when no caller stepping props are passed", () => {
+    render(
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: "session-1" }}
+      />,
+    );
+
+    expect(state.header.hasNextTrace).toBe(true);
+    expect(state.header.hasPrevTrace).toBe(true);
+
+    act(() => {
+      state.header.handlePrevTrace();
+    });
+    expect(state.header.sessionId).toBe("session-0");
   });
 });
