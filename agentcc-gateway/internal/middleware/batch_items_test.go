@@ -217,6 +217,19 @@ func TestAnItemThatStopsWaitingCountsForNothing(t *testing.T) {
 	})
 }
 
+// An item of a cancelled batch ends as cancelled, not for want of memory.
+func TestAnItemOfACancelledBatchDoesNotAskForMemory(t *testing.T) {
+	b, rooms := roomsForItems(40, 100, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, held := range []int64{0, 100 * mibOfResults} {
+		rooms[0].Keep(held)
+		if ok, full := rooms[0].Start(ctx, nil); ok || full || b.tracker.kept.running != 0 {
+			t.Errorf("with %d MiB of results: started %v, no memory %v, %d counted", held/mibOfResults, ok, full, b.tracker.kept.running)
+		}
+	}
+}
+
 // Without a memory limit nothing waits and nothing ends.
 func TestItemsStartWithoutAMemoryLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
