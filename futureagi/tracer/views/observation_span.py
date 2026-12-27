@@ -103,6 +103,7 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
     CURSOR_REQUIRED_MESSAGE,
@@ -265,6 +266,7 @@ from tracer.utils.create_otel_span import (
     SpanFieldValueError,
     SpanIdCollisionError,
     admitted_otel_spans,
+    hold_projects_to_seed,
     insert_changed_span,
     mirrored_otel_spans,
     prepare_otel_span,
@@ -2754,6 +2756,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if len(admitted) > 1 and any(p.get("changed_pk") for p in admitted):
                     with transaction.atomic(using="default"):
+                        hold_projects_to_seed(admitted)
                         for parsed in admitted:
                             observation_span = store_otel_span(
                                 parsed, organization_id, span_rows
@@ -3612,6 +3615,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         eval_config_ids = []
         if org_scope:
             eval_configs = CustomEvalConfig.objects.filter(
+                NOT_A_RESCORE_COPY,
                 project_id__in=org_project_ids,
                 deleted=False,
             ).select_related("eval_template")
@@ -3626,7 +3630,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # cell for configs without page data.
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
+                    NOT_A_RESCORE_COPY,
+                    project_id=project_id,
+                    deleted=False,
                 ).select_related("eval_template")
             )
             eval_config_ids = [str(c.id) for c in eval_configs]

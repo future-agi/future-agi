@@ -74,6 +74,7 @@ from tracer.models.observation_span import (
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import NOT_A_RESCORE_COPY
 from tracer.selectors.session_candidate_slice import read_candidate_slice_page
 from tracer.selectors.trace_filter_reads import (
     PAGE_DEPTH_EXCEEDED_CODE,
@@ -192,6 +193,7 @@ from tracer.services.filter_principal_context import (
     bind_request_my_annotations_principal,
 )
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.score_analytics import list_cell
 from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     SpanEvidence,
@@ -1154,17 +1156,24 @@ def _soft_delete_trace_session_tree(trace_sessions):
     """Delete sessions and their same-project descendants in one transaction."""
     from django.db.models import Q
 
-    from tracer.services.analysis_retention import retire_analysis_sources
+    from tracer.services.analysis_retention import (
+        merged_ids,
+        read_session_aliases,
+        retire_analysis_sources,
+    )
     from tracer.services.attachments.retention import (
         run_deletion_hook,
         tombstone_deleted_traces,
     )
     from tracer.services.attachments.session_deletion import sweep_deleted_sessions
+    from tracer.services.trace_delete import retire_merged_copies_later
 
     # Keep the request's project mapping before reading fresh database rows.
     authorized = {session.pk: session.project_id for session in trace_sessions}
     if not authorized:
         return
+    # A ClickHouse read, so before the projects are locked.
+    session_aliases = read_session_aliases(authorized)
 
     with transaction.atomic():
         # Match project deletion and analysis writers' project-first lock order.
@@ -1230,11 +1239,13 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     project_id=project_id, session_id__in=session_ids
                 ).values_list("id", flat=True)
             )
+            merged_session_ids, unchecked = merged_ids(session_ids, session_aliases)
             retire_analysis_sources(
                 project_id=project_id,
                 trace_ids=project_trace_ids,
-                session_ids=session_ids,
+                session_ids=merged_session_ids,
             )
+            retire_merged_copies_later(project_id, unchecked, whole=True)
 
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
@@ -1568,7 +1579,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         the task queued by its delete was lost, the session stays there, and
         deleting it again is what a person does next. Only a deletion marker
         in the caller's projects counts; ``False`` means there is none. With
-        no live span left, the task has nothing to do.
+        no live span left, the task only has the eval results swept again.
         """
         from tracer.models.trace_session import TraceSessionOverlay
         from tracer.services.clickhouse.v2 import span_writer
@@ -1606,7 +1617,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             session_fields.get("canonical_session_id") or trace_session_id
         )
 
-        from tracer.services.analysis_retention import retire_analysis_sources
+        from tracer.services.analysis_retention import (
+            merged_ids,
+            read_session_aliases,
+            retire_analysis_sources,
+        )
+        from tracer.services.trace_delete import retire_merged_copies_later
+
+        # A ClickHouse read, so before the project is locked.
+        merged_session_ids, unchecked = merged_ids(
+            [canonical_session_id], read_session_aliases([canonical_session_id])
+        )
 
         # Commit the local marker and analysis cleanup together before publishing
         # the ClickHouse marker. Keep any existing overlay in its original project.
@@ -1642,14 +1663,15 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 updated_at=now,
             )
             retire_analysis_sources(
-                project_id=project_id, session_ids=[canonical_session_id]
+                project_id=project_id, session_ids=merged_session_ids
             )
+            retire_merged_copies_later(project_id, unchecked, whole=True)
             # The session list, count and export aggregate live spans, so the
             # session only leaves them once its spans are tombstoned, as the
             # public thread delete does. Queued on commit; the task widens the
-            # survivor id to its remap group. Only the PG overlay marker and
-            # these ClickHouse tombstones are written: PG Trace rows stamped
-            # with this session id (if any) are not soft-deleted here.
+            # survivor id to its remap group, and has the eval results of the
+            # session and of its traces removed after them. PG Trace rows
+            # stamped with this session id (if any) are not soft-deleted.
             from tracer.services.clickhouse.v2 import span_writer
 
             span_writer.retire_session_spans_on_commit(
@@ -1938,6 +1960,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             candidate_config_ids = [
                 str(config_id)
                 for config_id in CustomEvalConfig.objects.filter(
+                    NOT_A_RESCORE_COPY,
                     project_id=project_id,
                     deleted=False,
                 ).values_list("id", flat=True)
@@ -1952,6 +1975,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             if pre_config_ids:
                 eval_configs = list(
                     CustomEvalConfig.objects.filter(
+                        NOT_A_RESCORE_COPY,
                         project_id=project_id,
                         id__in=pre_config_ids,
                         deleted=False,
@@ -4656,31 +4680,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             sid = str(score.trace_session_id)
             lid = str(score.label_id)
             label_type = score.label.type
-            val = score.value
 
-            # Extract the display value from the Score JSON
-            if label_type in (
-                AnnotationTypeChoices.NUMERIC.value,
-                AnnotationTypeChoices.STAR.value,
-            ):
-                display = (
-                    val.get("value") or val.get("rating")
-                    if isinstance(val, dict)
-                    else val
-                )
-                try:
-                    display = float(display)
-                except (TypeError, ValueError):
-                    display = None
-            elif label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-                raw = val.get("value") if isinstance(val, dict) else val
-                display = raw
-            elif label_type == AnnotationTypeChoices.CATEGORICAL.value:
-                display = val.get("selected") if isinstance(val, dict) else val
-            elif label_type == AnnotationTypeChoices.TEXT.value:
-                display = val.get("text") if isinstance(val, dict) else val
-            else:
-                display = val
+            # The answer as the Annotation scores page reads it; a stored value
+            # that holds none is not counted there and not shown here.
+            display = list_cell(score.value, label_type)
+            if display is None:
+                continue
+            if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+                display = "up" if display else "down"
 
             # A categorical row-level score is a per-choice count map, the
             # shape the traces and spans lists send; each annotator's own

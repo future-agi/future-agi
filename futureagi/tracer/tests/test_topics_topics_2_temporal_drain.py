@@ -345,6 +345,38 @@ def test_the_sweep_lets_projects_paused_for_credits_go_on(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("metered", [True, False], ids=["sent", "meter-down"])
+def test_the_sweep_sends_the_charges_left_behind_once_a_pass(
+    organization, user, observe_project, topics_on, monkeypatch, metered
+):
+    """With the first page of projects, not with every page; and a failure to
+    send them holds up no project."""
+    passes = []
+
+    def send_unsent():
+        passes.append(1)
+        if not metered:
+            raise ConnectionError("down")
+        return 1
+
+    billing = types.ModuleType("ee.agenthub.topics.billing")
+    billing.send_unsent = send_unsent
+    monkeypatch.setitem(sys.modules, "ee.agenthub.topics.billing", billing)
+    monkeypatch.setattr("ee.agenthub.topics.billing", billing, raising=False)
+    monkeypatch.setattr(live, "PROJECT_PAGE", 1)
+    projects = [observe_project, elsewhere(organization, user)]
+    for project in projects:
+        live_config(project)
+
+    first = live.run_sweep_projects({})
+    second = live.run_sweep_projects({"after": first["after"]})
+
+    found = {p["project_id"] for p in first["projects"] + second["projects"]}
+    assert found == {str(project.id) for project in projects}
+    assert len(passes) == 1
+
+
+@pytest.mark.django_db
 def test_candidates_come_with_the_watermark(observe_project, topics_on, monkeypatch):
     config = live_config(observe_project, readiness_s=600)
     monkeypatch.setattr(
