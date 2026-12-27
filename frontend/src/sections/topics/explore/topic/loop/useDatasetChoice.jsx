@@ -1,7 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { Box, Button, Tooltip, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
@@ -27,6 +27,7 @@ import { SplitBar } from "./LoopVisuals";
 // the same place shows it, with Undo.
 
 const datasetPath = (id) => `/dashboard/develop/${id}?tab=data`;
+const BUILT_MESSAGE = "topic-dataset-built";
 
 function Columns({ columns }) {
   const names = columns.map((column) => column.col_name).join(", ");
@@ -111,6 +112,10 @@ export function useDatasetChoice({
   const name = datasetName(topic.name, window.end, Boolean(filterText));
   const { unclear } = caseCounts(topic, lens);
   const empty = hollow(made) === "empty";
+  // The message that it was built would lie over the choice on a phone.
+  useEffect(() => {
+    closeSnackbar(BUILT_MESSAGE);
+  }, []);
 
   const undo = useUndo({
     where: "Datasets",
@@ -161,6 +166,7 @@ export function useDatasetChoice({
           ? "This topic already has a dataset."
           : `Dataset built: ${counted(count, units)} in “${built.name}”.`,
         {
+          key: BUILT_MESSAGE,
           variant: built.existing ? "info" : "success",
           autoHideDuration: VIEW_MS,
           action: () => (

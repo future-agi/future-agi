@@ -10,7 +10,7 @@ import {
 import { MemoryRouter, useLocation, useSearchParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
@@ -49,7 +49,10 @@ const h = vi.hoisted(() => ({
   liveRead: vi.fn(),
 }));
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", () => ({
+  closeSnackbar: vi.fn(),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => h.canRun,
@@ -1290,6 +1293,12 @@ describe("Build tests", () => {
       expect(lastToast()[0]).toBe(`Dataset built: 4 sessions in “${DATASET}”.`);
       expect(lastToast()[1].autoHideDuration).toBeGreaterThanOrEqual(8000);
       expect(h.refresh).toHaveBeenCalled();
+      // On a phone the message would lie over the choice: it goes once the
+      // step is opened again.
+      vi.mocked(closeSnackbar).mockClear();
+      fireEvent.click(tile("Build tests"));
+      await drawer("Build tests");
+      expect(closeSnackbar).toHaveBeenCalledWith(lastToast()[1].key);
     });
 
     it("says it holds only what the page's filter shows", async () => {
