@@ -29,6 +29,7 @@ from ee.usage.models.custom_billing import (
     OrganizationBillingContract,
 )
 from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import data_retention_enforcement as dre
 from ee.usage.services import retention_policy as rp
 from ee.usage.tests.test_data_retention_enforcement_db import (
@@ -82,6 +83,13 @@ def _company(name: str):
         OrganizationRetentionPolicy.objects.create(
             organization=org, data_type=data_type, retention_days=365
         )
+    # The days of gateway logs are bought: their row above only holds a storage mode.
+    PlanEntitlement.objects.create(
+        organization=org,
+        plan="custom",
+        feature="retention_gateway_logs_days",
+        value_int=365,
+    )
     now = timezone.now()
     for age in AGES:
         AgentccRequestLog.no_workspace_objects.create(

@@ -33,7 +33,17 @@ def test_emit_rl_environment_model_usage_emits_provider_micros():
     assert emitted[0].amount == 500_000
 
 
-def test_emit_harness_usage_provider_cost_does_not_double_bill():
+@pytest.mark.parametrize(
+    ("uses_v2_pricing", "event_type", "amount"),
+    [
+        (True, "rl_environment_model_micros", 500_000),
+        # A plan from before Pricing V2 limits and invoices the tokens.
+        (False, "text_call", 1000),
+    ],
+)
+def test_emit_harness_usage_provider_cost_does_not_double_bill(
+    uses_v2_pricing, event_type, amount
+):
     emitted = []
     job = SimpleNamespace(
         id=uuid4(),
@@ -50,8 +60,11 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
     attempt = SimpleNamespace(
         id=uuid4(),
         job=job,
+        created_at=datetime.now(tz=UTC) - timedelta(minutes=2),
         started_at=datetime.now(tz=UTC) - timedelta(minutes=1),
         finished_at=datetime.now(tz=UTC),
+        cleanup_verified_at=None,
+        expires_at=None,
         result_receipts=SimpleNamespace(
             select_related=lambda *_a: SimpleNamespace(all=lambda: [receipt])
         ),
@@ -62,7 +75,7 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
         "action": "text_call",
         "scenario_key": "s1",
         "amount": 1000,
-        "occurred_at": datetime.now(tz=UTC),
+        "occurred_at": datetime.now(tz=UTC).isoformat(),
         "funding": "platform",
         "outcome": "completed",
         "provider_cost_usd": 0.50,
@@ -75,12 +88,16 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
             "simulate.services.harness_usage._expected_harness_call_action",
             return_value="text_call",
         ),
+        patch(
+            "simulate.services.harness_usage._org_uses_v2_pricing",
+            return_value=uses_v2_pricing,
+        ),
     ):
         harness_usage.emit_harness_usage(attempt, {"records": [rec]})
 
     assert len(emitted) == 1
-    assert emitted[0].event_type == "rl_environment_model_micros"
-    assert emitted[0].amount == 500_000
+    assert emitted[0].event_type == event_type
+    assert emitted[0].amount == amount
 
 
 def test_harness_usage_record_serializer_accepts_provider_cost_and_rl_action():

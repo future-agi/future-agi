@@ -231,9 +231,9 @@ def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
     """Return the ``gateway_logs`` window this install enforces for the organization, in days.
 
     ``None`` when there is none, and when saved windows are not enforced here. The
-    stored row must not be read instead: on a self-hosted install it can hold days
-    nobody chose, and logs it deletes are gone for good. For the same reason a plan
-    that cannot be read raises.
+    stored row must not be read instead: it can hold days that nobody chose, and logs
+    it deletes are gone for good. For the same reason a plan or a contract that cannot
+    be read raises.
     """
     try:
         from ee.usage.services.retention_policy import get_effective_retention_days

@@ -129,6 +129,42 @@ Proof: `test_a_password_sign_in_lists_and_may_run_the_models_of_its_own_organiza
 **Who notices:** people who choose one of these models in the Console. **What to do:**
 nothing.
 
+### Apps whose vendor registers Future AGI by itself can be set up
+
+- An Owner or Admin can set up a catalogue app without an OAuth app of their own where
+  the vendor registers Future AGI as a client, or reads its client document. The page
+  names the address first and registers after a yes.
+- This is off on every deployment until an operator sets
+  `AGENTCC_MCP_APP_REGISTRATION_ENABLED=true` for the backend.
+- Also while it is off, a self-hosted install now offers more apps that people sign in to
+  with the organization's own OAuth app. The page did not show them before. For 22 apps
+  that also take a key or a token, such as GitHub, GitLab, Linear and Notion, the sign-in
+  is the first way offered and the key the second.
+- On a self-hosted install, an app that people sign in to counts as connected once this
+  person has signed in, or, with one account for the whole organization, once that account
+  is signed in. Before, it counted as connected right after the set-up.
+- Every workspace shows the apps that the organization has connected, on Cloud too, also
+  those with a stored key. Before, an app read as not connected in every workspace but the
+  one it was set up in. Nobody gets a new right by it.
+- A sign-in to a catalogue app asks for the rights that the catalogue lists for it, and
+  for no others that the vendor offers.
+- A sign-in that this deployment could not finish or use does not start. Before, the
+  person agreed at the vendor first and read then that it did not work.
+- A vendor that does not name itself in its answer gets an address of its own to send
+  people back to, below `/agentcc/mcp/connect/callback/`.
+
+Proof: `test_connector_registers_by_itself.py`, `test_connector_app_registration_switch.py`,
+`test_connector_rights_asked_for.py`, `test_connector_sign_in_that_cannot_work.py`,
+`test_connector_sign_in_mix_up.py`.
+
+**Who notices:** organizations that connect apps, those with several workspaces above all,
+and operators whose proxy lets only some paths through. **What to do:** let everything below
+`/agentcc/mcp/connect/callback/` and `/agentcc/mcp/connect/client/` through. Accounts
+that are connected go on working. For an app whose vendor had registered Future AGI
+before this version, an Owner or Admin sets the sign-in up again before the next person
+signs in. A server that was added by its address needs the organization's own OAuth app
+then, or a vendor that reads Future AGI's client document.
+
 ### The tool search finds the tools that a key can call
 
 - `POST /v1/tools/search` and `GET /v1/tools` knew the catalogue of apps only. A key can

@@ -99,6 +99,22 @@ export function authorizeTarget(url, apiBase = HOST_API) {
   return null;
 }
 
+// The host that a sign-in is for, from the address authorizeTarget returned: the
+// MCP server's, which the API names there (RFC 8707 "resource"), else the sign-in
+// page's own. Said before the person leaves for that page.
+export function signInHost(target) {
+  const url = new URL(target);
+  try {
+    return new URL(url.searchParams.get("resource")).hostname || url.hostname;
+  } catch {
+    return url.hostname;
+  }
+}
+
+// What to do when the vendor's page is not about the server named before it.
+export const LEAVE_WARNING =
+  "If the page that opens asks for access to something else, close it.";
+
 // The account modes an org may add a sign-in provider in, each with what it
 // means, each person's own account first.
 const ACCOUNT_MODE_TEXT = {

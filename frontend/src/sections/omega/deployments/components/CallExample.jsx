@@ -9,13 +9,15 @@ import Section from "src/components/section";
 import { callExample, callWords, liveEntries } from "../lib/callExample";
 import { servingRevision } from "../lib/deploymentStatus";
 import { hostOnlyNote, isHostOnly } from "../lib/reach";
+import AccessTokenHelp from "./AccessTokenHelp";
 import CopyField from "./CopyField";
 
 const FAILED = "Couldn't copy. Select the text and copy it by hand.";
 
 /**
  * How to call the agent that serves: a whole call to copy, in which only what
- * the reader has to put in is missing. Nothing without an address or a live revision.
+ * the reader has to put in is missing, and how to come by the token. Nothing
+ * without an address or a live revision.
  */
 export default function CallExample({ deployment }) {
   const entries = liveEntries(deployment);
@@ -35,6 +37,7 @@ export default function CallExample({ deployment }) {
         {callWords(deployment)}
         {isHostOnly(deployment) && ` ${hostOnlyNote(deployment)}`}
       </Typography>
+      <AccessTokenHelp deployment={deployment} />
       {entries.length > 1 && (
         <TextField
           select

@@ -266,6 +266,28 @@ if [ "$tls_enabled" = true ]; then
   warn_broad_key_mode "$key_file" '[entrypoint]'
 fi
 
+# The ports of this image up to v1.68: 80, and 443 for HTTPS. The Compose files
+# of those releases lead there and follow the image tag "latest", so a `docker
+# compose pull` puts this image under them. It listens there too, unless a port
+# was chosen, and only where a process without rights may: in a Docker
+# container it may, on Kubernetes or in the host's network it may not.
+old_http_port=
+old_tls_port=
+free_from=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || :)
+case "$free_from" in
+  ''|*[!0-9]*) ;;
+  *)
+    if [ "$http_enabled" = true ] && [ -z "${FRONTEND_HTTP_PORT:-}" ] && [ "$free_from" -le 80 ] &&
+       ! { [ "$tls_enabled" = true ] && [ "$tls_port" -eq 80 ]; }; then
+      old_http_port=80
+    fi
+    if [ "$tls_enabled" = true ] && [ -z "${FRONTEND_TLS_PORT:-}" ] && [ "$free_from" -le 443 ] &&
+       ! { [ "$http_enabled" = true ] && [ "$http_port" -eq 443 ]; }; then
+      old_tls_port=443
+    fi
+    ;;
+esac
+
 # /tmp is writable even in the Helm read-only-root deployment. Its ConfigMap
 # nginx.conf need not include this file, but the image's nginx.conf does.
 if ! (mkdir -p /tmp/futureagi-nginx && : > /tmp/futureagi-nginx/listen.conf) 2>/dev/null; then
@@ -274,10 +296,22 @@ if ! (mkdir -p /tmp/futureagi-nginx && : > /tmp/futureagi-nginx/listen.conf) 2>/
 fi
 {
   if [ "$http_enabled" = true ]; then
-    printf 'listen %s;\nlisten [::]:%s;\n' "$http_port" "$http_port"
+    for port in "$http_port" $old_http_port; do
+      printf 'listen %s;\nlisten [::]:%s;\n' "$port" "$port"
+    done
+  fi
+  # Compose files up to v1.68 follow `latest` and publish container port 80:
+  # answer there too where the runtime lets any uid bind it (Docker sets
+  # ip_unprivileged_port_start to 0).
+  if [ "$http_enabled" = true ] && [ "$http_port" -ne 80 ] \
+    && { [ "$tls_enabled" != true ] || [ "$tls_port" -ne 80 ]; } \
+    && [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)" -le 80 ]; then
+    printf 'listen 80;\nlisten [::]:80;\n'
   fi
   if [ "$tls_enabled" = true ]; then
-    printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$tls_port" "$tls_port"
+    for port in "$tls_port" $old_tls_port; do
+      printf 'listen %s ssl;\nlisten [::]:%s ssl;\n' "$port" "$port"
+    done
     printf 'ssl_certificate "%s";\nssl_certificate_key "%s";\n' "$cert_file" "$key_file"
     printf '%s\n' 'ssl_protocols TLSv1.2 TLSv1.3;' \
       'ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;' \
@@ -286,6 +320,10 @@ fi
       'ssl_session_tickets off;'
   fi
 } > /tmp/futureagi-nginx/listen.conf
+
+if [ -n "$old_http_port$old_tls_port" ]; then
+  echo "[entrypoint] also listening on port ${old_http_port:-$old_tls_port}${old_http_port:+${old_tls_port:+ and $old_tls_port}}, where the Compose files up to v1.68 lead"
+fi
 
 validate_omega_upstream() {
   if ! printf '%s' "$2" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then

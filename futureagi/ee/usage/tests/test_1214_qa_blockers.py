@@ -186,6 +186,10 @@ def test_major_cloud_v2_allowed_does_not_fall_through_to_legacy_zero_cap():
             "ee.usage.services.metering._check_cloud_v2_usage_admission",
             return_value=v2_ok,
         ),
+        patch(
+            "ee.usage.services.metering._kept_monthly_amounts",
+            return_value={},
+        ),
     ):
         res = metering.check_usage(str(uuid4()), "turing_flash_evaluator", amount=1)
     assert res.allowed is True

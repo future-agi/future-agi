@@ -27,6 +27,9 @@ ROOT = Path(__file__).resolve().parents[2]
 EXECUTOR = ROOT / "futureagi" / "code-executor"
 NSJAIL = shutil.which("nsjail")
 SYNTHETIC_TOKEN = "synthetic-test-token-0123456789abcdef0123456789"
+# A host that restricts user namespaces runs no jail under "unconfined": load
+# deploy/apparmor/fa-code-executor-relaxed there and name it here.
+APPARMOR = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
 PYTHON = {"code": "def evaluate():\n    return True\n", "language": "python", "timeout": 5}
 
 
@@ -88,6 +91,19 @@ while chunk := conn.recv(65536):
 sys.stdout.write(data.split(b"\r\n\r\n", 1)[1].decode())
 """
 
+# The identity and capabilities of init and of every process of its server, as JSON.
+PROCESS_RIGHTS = r"""
+import glob, json
+found = []
+for path in glob.glob("/proc/[0-9]*"):
+    argv = open(path + "/cmdline").read().split("\0")
+    if path == "/proc/1" or "server:app" in argv:
+        lines = (line.split() for line in open(path + "/status"))
+        found.append({line[0][:-1]: line[1] for line in lines
+                      if line[0].startswith(("Uid:", "Cap", "NoNewPrivs:"))})
+print(json.dumps(found))
+"""
+
 
 @unittest.skipUnless(
     os.environ.get("CODE_EXECUTOR_TEST_IMAGE") and shutil.which("docker"),
@@ -109,7 +125,7 @@ class ImageInitTests(unittest.TestCase):
         "--security-opt",
         "seccomp=unconfined",
         "--security-opt",
-        "apparmor=unconfined",
+        f"apparmor={APPARMOR}",
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,mode=1777",
         "--tmpfs",
@@ -123,14 +139,14 @@ class ImageInitTests(unittest.TestCase):
     )
     HEALTH = ("python3", "-I", "-S", "/sandbox/executor_health.py")
 
-    def start(self, *mounted):
+    def start(self, *mounted, options=OPTIONS):
         image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
         name = f"executor-init-test-{os.getpid()}-{self._testMethodName[5:]}"
         mounts = []
         for file in ("executor_init.py", "executor_health.py", *mounted):
             mounts += ["-v", f"{EXECUTOR / file}:/sandbox/{file}:ro"]
         started = subprocess.run(
-            ["docker", "run", "-d", "--name", name, *self.OPTIONS, *mounts, image],
+            ["docker", "run", "-d", "--name", name, *options, *mounts, image],
             capture_output=True,
             text=True,
             timeout=120,
@@ -219,6 +235,108 @@ class ImageInitTests(unittest.TestCase):
         self.assertTrue(self.healthy(name), self.logs(name))
         self.stop_cleanly(name)
 
+    # How the Compose files up to v1.68 start it. They follow the image tag "latest", so
+    # `docker compose pull` puts this image under them.
+    OLD_FILES = (
+        "--privileged",
+        "--security-opt",
+        "label=disable",
+        "--security-opt",
+        f"apparmor={APPARMOR}",
+        "-e",
+        "CODE_EXECUTOR_API_TOKEN=" + TOKEN,
+    )
+
+    def test_a_privileged_start_gives_every_other_right_up_and_serves(self):
+        name = self.start(options=self.OLD_FILES)
+        self.assertIn("The files are older than the images", self.logs(name))
+        # Init, its server and the workers: no rights, and none to be had again.
+        ran = subprocess.run(
+            ["docker", "exec", name, "python3", "-I", "-c", PROCESS_RIGHTS],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        processes = json.loads(ran.stdout)
+        self.assertGreater(len(processes), 2, processes)
+        for rights in processes:
+            self.assertEqual(rights.pop("CapBnd"), f"{1 << 12:016x}")
+            self.assertEqual(rights.pop("Uid"), "65534")
+            self.assertEqual(rights.pop("NoNewPrivs"), "1")
+            self.assertEqual(set(rights.values()), {"0" * 16}, rights)
+
+    def ready(self, name):
+        return (
+            subprocess.run(
+                ["docker", "exec", name, *self.HEALTH, "/readyz"], capture_output=True, timeout=30
+            ).returncode
+            == 0
+        )
+
+    def wait_until(self, name, what):
+        for _ in range(30):
+            if what(name):
+                return
+            time.sleep(1)
+        self.fail(f"not {what.__name__} again: " + self.logs(name))
+
+    def test_the_container_starts_again_in_the_same_network(self):
+        """As Kubernetes does it in a pod, where the policy of the start before is still
+        there: after a clean end, a hard one, and several times."""
+        for files, options in (("new", self.OPTIONS), ("old", self.OLD_FILES)):
+            with self.subTest(files=files):
+                network = f"executor-init-test-{os.getpid()}-network"
+                subprocess.run(["docker", "run", "-d", "--name", network, "--entrypoint", "sleep",
+                                os.environ["CODE_EXECUTOR_TEST_IMAGE"], "600"],
+                               capture_output=True, timeout=60, check=True)
+                self.addCleanup(subprocess.run, ["docker", "rm", "-f", network],
+                                capture_output=True, timeout=60)
+                name = self.start("server.py", "egress_guard.py", "egress_runtime.py",
+                                  options=(*options, "--network", f"container:{network}"))
+                for signal in ("TERM", "KILL", "KILL"):
+                    subprocess.run(["docker", "kill", "-s", signal, name],
+                                   capture_output=True, timeout=60, check=True)
+                    subprocess.run(["docker", "wait", name], capture_output=True, timeout=60)
+                    subprocess.run(["docker", "start", name],
+                                   capture_output=True, timeout=60, check=True)
+                    self.wait_until(name, self.healthy)
+                self.wait_until(name, self.ready)
+                self.doCleanups()
+
+    def test_a_start_finds_out_anew_whether_a_run_works(self):
+        """/tmp outlasts a restart under the old files, and with it the note of the start
+        before. What an administrator put in its place does not stop a start."""
+        name = self.start("server.py", options=self.OLD_FILES)
+        note = "/tmp/fa-code-executor.a-run-has-worked"
+
+        def look(*command):
+            return subprocess.run(["docker", "exec", "-u", "0", name, *command],
+                                  capture_output=True, text=True, timeout=30).stdout
+
+        self.wait_until(name, self.ready)
+        before = look("cat", note)
+        self.assertEqual(len(before), 32, before)
+        subprocess.run(["docker", "restart", name], capture_output=True, timeout=60, check=True)
+        self.wait_until(name, self.healthy)
+        self.assertEqual(look("cat", note), before)
+        self.wait_until(name, self.ready)
+        self.assertNotEqual(look("cat", note), before)
+        look("sh", "-c", f"rm {note} && mkdir {note}")
+        subprocess.run(["docker", "restart", name], capture_output=True, timeout=60, check=True)
+        self.wait_until(name, self.healthy)
+        self.wait_until(name, self.ready)
+
+    def test_a_start_without_net_admin_is_refused(self):
+        image = os.environ["CODE_EXECUTOR_TEST_IMAGE"]
+        ran = subprocess.run(
+            ["docker", "run", "--rm", "--cap-drop", "ALL", image],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(ran.returncode, 0)
+
     def test_a_stop_signal_ends_the_server_cleanly_within_the_grace_period(self):
         self.stop_cleanly(self.start())
 
@@ -226,12 +344,153 @@ class ImageInitTests(unittest.TestCase):
         """node aborted under the JavaScript jail's 512 MB address-space limit, so
         every JavaScript run answered an error. With this checkout's server, a run whose
         evaluate() returns 1 + 2 answers 3."""
+        self.assertEqual(
+            self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
+        )
+
+    def test_a_javascript_run_can_load_the_modules_of_node(self):
+        code = (
+            "const crypto = require('crypto');\n"
+            "function evaluate() {\n"
+            "  const said = require('child_process').execSync('echo hi').toString();\n"
+            "  return {score: 1, reason: crypto.createHash('md5').update('x').digest('hex') + said};\n"
+            "}\n"
+        )
+        self.assertEqual(
+            self.run_code("javascript", code)["reason"],
+            "9dd4e461268c8034f5c8564e155c67a6hi\n",
+        )
+
+    def test_javascript_can_write_to_this_at_the_top(self):
+        """As a file of node can: `this` is its exports. Libraries that are pasted in do."""
+        for code, reason in (
+            ("this.twice = (n) => n * 2;\nconst own = this;", "own.twice(2)"),
+            ("(function (root) { root.twice = (n) => n * 2; })(this);\nconst own = this;", "own.twice(2)"),
+            ("(function () { this.four = 4; }).call(this);\nconst own = module.exports;", "own.four"),
+        ):
+            with self.subTest(code=code):
+                answer = self.run_code(
+                    "javascript",
+                    code + "\nfunction evaluate() { return {score: 1, reason: String(" + reason + ")}; }",
+                )
+                self.assertEqual(answer["reason"], "4")
+                self.doCleanups()
+
+    def test_a_file_of_the_executor_put_over_the_images_own_is_used(self):
+        """A repair may be a mounted file or a COPY on top of the image. Python must not
+        go on with what the image has compiled."""
+        with tempfile.TemporaryDirectory() as folder:
+            os.chmod(folder, 0o755)
+            mine = Path(folder) / "mine.py"
+            mine.write_text("print('mine')\n")
+            mine.chmod(0o644)
+            for module in ("server", "egress_runtime"):
+                ran = subprocess.run(
+                    ["docker", "run", "--rm", "--entrypoint", "python",
+                     "-v", f"{mine}:/sandbox/{module}.py:ro",
+                     os.environ["CODE_EXECUTOR_TEST_IMAGE"], "-c",
+                     f"import sys; sys.path.insert(0, '/sandbox'); import {module}"],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertEqual(ran.stdout, "mine\n", ran.stderr)
+
+    def test_a_run_does_not_see_the_file_that_kubernetes_puts_into_dev(self):
+        with tempfile.NamedTemporaryFile() as there:
+            os.chmod(there.name, 0o666)
+            options = (*self.OPTIONS, "-v", f"{there.name}:/dev/termination-log")
+            code = (
+                "def evaluate():\n"
+                "    with open('/dev/termination-log', 'w') as f: f.write('x')\n"
+                "    return {'score': 1, 'reason': repr(open('/dev/termination-log').read())}\n"
+            )
+            self.assertEqual(self.run_code("python", code, options=options)["reason"], "''")
+            self.assertEqual(Path(there.name).read_text(), "")
+
+    def test_a_python_run_can_use_asyncio(self):
+        code = (
+            "import asyncio\n"
+            "async def two():\n"
+            "    return sum(await asyncio.gather(asyncio.sleep(0, 1), asyncio.sleep(0, 1)))\n"
+            "def evaluate():\n"
+            "    return {'score': 1, 'reason': str(asyncio.run(two()))}\n"
+        )
+        self.assertEqual(self.run_code("python", code)["reason"], "2")
+
+    def test_a_run_sees_the_machine_in_proc_and_no_process(self):
+        code = (
+            "import os\n"
+            "def evaluate():\n"
+            "    lines = [open(f).readline().split(':')[0].strip() for f in ('/proc/cpuinfo', '/proc/meminfo')]\n"
+            "    return {'score': 1, 'reason': '%s %s' % (sorted(os.listdir('/proc')), lines)}\n"
+        )
+        self.assertEqual(
+            self.run_code("python", code)["reason"],
+            "['cpuinfo', 'meminfo'] ['processor', 'MemTotal']",
+        )
+
+    def test_ready_says_whether_a_run_can_start(self):
+        """Asked over the socket, as a probe inside the container does."""
         name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
-        body = {
-            "code": "function evaluate() { return 1 + 2; }",
-            "language": "javascript",
-            "timeout": 30,
-        }
+        ask = (
+            "import socket\n"
+            "s = socket.socket(socket.AF_UNIX); s.settimeout(30)\n"
+            "s.connect('/tmp/fa-code-executor.sock')\n"
+            "s.sendall(b'GET /readyz HTTP/1.0\\r\\nHost: x\\r\\n\\r\\n')\n"
+            "d = b''\n"
+            "while c := s.recv(4096): d += c\n"
+            "print(d.split()[1].decode())\n"
+        )
+        ran = subprocess.run(
+            ["docker", "exec", name, "python3", "-I", "-c", ask],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        works = "sandbox_unavailable" not in self.logs(name)
+        self.assertEqual(ran.stdout.strip(), "200" if works else "503", ran.stderr)
+
+    def test_the_image_holds_compiled_python(self):
+        """The server and the runs cannot write any. Without it a short run takes four
+        times as long, most of it to compile the standard library."""
+        check = (
+            "import ctypes, functools, importlib.util, json, numpy, os, re, typing\n"
+            "for m in (ctypes, functools, json, numpy, re, typing):\n"
+            "    assert os.path.exists(importlib.util.cache_from_source(m.__file__)), m\n"
+        )
+        ran = subprocess.run(
+            ["docker", "run", "--rm", "--entrypoint", "python",
+             os.environ["CODE_EXECUTOR_TEST_IMAGE"], "-I", "-c", check],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+
+    def test_a_run_under_the_old_files_gets_folders_of_its_own(self):
+        code = (
+            "import ctypes, os\n"
+            "def evaluate():\n"
+            "    with open('/dev/null', 'w') as null:\n"
+            "        null.write('x')\n"
+            "    libc = ctypes.CDLL(None, use_errno=True)\n"
+            "    made = libc.syscall(248 if os.uname().machine == 'x86_64' else 217,\n"
+            "        b'user', b'a', b'b', ctypes.c_size_t(1), ctypes.c_int(-3))\n"
+            "    folders = [os.path.isdir(f) and os.listdir(f) or [] for f in ('/sys/fs/cgroup', '/sys/firmware')]\n"
+            "    return {'score': 1, 'reason': '%s %s %s' % (sorted(os.listdir('/dev')), folders, made)}\n"
+        )
+        self.assertEqual(
+            self.run_code("python", code, options=self.OLD_FILES)["reason"],
+            "['full', 'null', 'random', 'shm', 'urandom', 'zero'] [[], []] -1",
+        )
+
+    def run_code(self, language, code, options=OPTIONS):
+        """What this checkout's server answers for a run of the code."""
+        name = self.start(
+            "server.py", "egress_guard.py", "egress_runtime.py", options=options
+        )
+        body = {"code": code, "language": language, "timeout": 30}
         ran = subprocess.run(
             ["docker", "exec", "-i", name, "python3", "-I", "-c", EXECUTE_CLIENT],
             input=self.TOKEN + "\n" + json.dumps(body),
@@ -248,7 +507,7 @@ class ImageInitTests(unittest.TestCase):
                 "nsjail cannot create namespaces on this host: " + answer["data"]
             )
         self.assertEqual(answer.get("status"), "success", answer)
-        self.assertEqual(answer.get("data"), 3, answer)
+        return answer.get("data")
 
     def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
         """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py
@@ -597,14 +856,13 @@ class LiveTokenReachTests(unittest.TestCase):
 
     @classmethod
     def options(cls, seccomp="unconfined"):
-        apparmor = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
         mounts = []
         for name in MOUNTED:
             mounts += ["-v", f"{EXECUTOR / name}:/sandbox/{name}:ro"]
         return [
             "--user", "65534:65534", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
             "--read-only", "--security-opt", f"seccomp={seccomp}",
-            "--security-opt", f"apparmor={apparmor}",
+            "--security-opt", f"apparmor={APPARMOR}",
             "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
             "--tmpfs", "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
             "-e", "CODE_EXECUTOR_EGRESS_PORTS=80,443", "-e", "CODE_EXECUTOR_INTERNAL_CIDRS=",
@@ -845,7 +1103,6 @@ class LiveProcessBudgetTests(unittest.TestCase):
     @classmethod
     def start(cls, network):
         name = f"executor-budget-{os.getpid()}-{network}"
-        apparmor = os.environ.get("CODE_EXECUTOR_TEST_APPARMOR", "unconfined")
         seccomp = ROOT / "deploy" / "seccomp" / "fa-code-executor.json"
         mounts = []
         for file in MOUNTED:
@@ -856,7 +1113,7 @@ class LiveProcessBudgetTests(unittest.TestCase):
             ["docker", "run", "-d", "--name", name,
              "--user", "65534:65534", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
              "--read-only", "--security-opt", f"seccomp={seccomp}",
-             "--security-opt", f"apparmor={apparmor}",
+             "--security-opt", f"apparmor={APPARMOR}",
              "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777",
              "--tmpfs", "/sandbox/scripts:rw,nosuid,nodev,noexec,uid=65534,gid=65534,mode=0700",
              "-e", "CODE_EXECUTOR_EGRESS_PORTS=80,443", "-e", "CODE_EXECUTOR_INTERNAL_CIDRS=",

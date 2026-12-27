@@ -35,7 +35,7 @@ import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import MetricStrip from "src/components/metric-strip";
 import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
-import { mcpEndpoint } from "../virtual/virtualServers";
+import { mcpEndpoint, orgDefaultServesNone } from "../virtual/virtualServers";
 import {
   serversById,
   serverToolCount,
@@ -48,6 +48,8 @@ import { PageLink } from "../../components/frame";
 const DAY_MS = 24 * 60 * 60 * 1000;
 // A count that a failed read would have given.
 const COUNT_UNKNOWN = "Unknown";
+const NO_DEFAULT_TOOLS =
+  "This address lists no tools yet, except to a key bound to a virtual server.";
 
 function Panel({ children, sx }) {
   return (
@@ -215,7 +217,11 @@ export default function OverviewTab({ gatewayId }) {
     navigate(`${paths.dashboard.gateway.mcp}?tab=${slug}${extra}`);
   const endpoints = config
     ? [
-        { label: "Organization default", url: mcpEndpoint(baseUrl, "") },
+        {
+          label: "Organization default",
+          url: mcpEndpoint(baseUrl, ""),
+          servesNone: orgDefaultServesNone(mcp),
+        },
         ...virtualSlugs.map((slug) => ({
           label: mcp.virtual_servers[slug]?.title || slug,
           url: mcpEndpoint(baseUrl, slug),
@@ -463,6 +469,21 @@ export default function OverviewTab({ gatewayId }) {
                     value={endpoint.url}
                     label={`${endpoint.label} endpoint`}
                   />
+                  {endpoint.servesNone && (
+                    <Typography typography="s2" color="text.secondary">
+                      {NO_DEFAULT_TOOLS}{" "}
+                      {!virtualServers
+                        ? "Virtual servers are not available in this deployment."
+                        : canEdit
+                          ? "Make a virtual server the Organization default, or give clients a virtual server's own address."
+                          : "Use a virtual server's own address, or ask an Owner or Admin to make one the Organization default."}{" "}
+                      {virtualServers && (
+                        <PageLink onClick={() => goTab("virtual")}>
+                          Open virtual servers
+                        </PageLink>
+                      )}
+                    </Typography>
+                  )}
                 </Box>
               ))}
             </Panel>

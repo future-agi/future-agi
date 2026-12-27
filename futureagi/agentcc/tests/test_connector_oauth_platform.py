@@ -294,7 +294,9 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
     from agentcc.views.gateway import AgentccGatewayViewSet
 
     for var in (
+        mcp_features.UPSTREAM_OAUTH,
         mcp_features.CLIENT_OAUTH,
+        mcp_features.K2_APPS,
         "AGENTCC_DEPLOYMENT_PROFILE",
         "DEPLOYMENT_PROFILE",
         "FUTURE_AGI_HOSTED",
@@ -342,6 +344,9 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "catalog": True,
         "credential_vault": True,
         "client_oauth": True,
+        "upstream_oauth": True,
+        "k2_apps": True,
+        "connector_oauth_callback_v2": True,
         "siem_export": False,
         "tool_call_explorer": True,
         "tool_call_download": True,
@@ -355,6 +360,9 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "catalog": True,
         "credential_vault": True,
         "client_oauth": False,
+        "upstream_oauth": False,
+        "k2_apps": False,
+        "connector_oauth_callback_v2": True,
         "siem_export": False,
         "tool_call_explorer": True,
         "tool_call_download": True,

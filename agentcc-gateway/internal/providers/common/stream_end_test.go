@@ -21,6 +21,7 @@ func TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd(t *testing.T) {
 		"a text":                 {context.Background(), []string{role, text}, true},
 		"thoughts":               {context.Background(), []string{`{"choices":[{"delta":{"reasoning_content":"hm"}}]}`}, true},
 		"the name of a call":     {context.Background(), []string{`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"run","arguments":""}}]}}]}`}, true},
+		"a custom call's text":   {context.Background(), []string{`{"choices":[{"delta":{"tool_calls":[{"index":0,"custom":{"input":"print"}}]}}]}`}, true},
 		"an empty finish_reason": {context.Background(), []string{text, `{"choices":[{"delta":{},"finish_reason":""}]}`}, true},
 		"the end":                {context.Background(), []string{text, end}, false},
 		"a usage after the end":  {context.Background(), []string{text, end, `{"choices":[],"usage":{"prompt_tokens":1}}`}, false},
