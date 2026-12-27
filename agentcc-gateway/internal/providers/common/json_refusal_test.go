@@ -31,3 +31,27 @@ func TestIsRefusedRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRateLimited(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		want   bool
+	}{
+		{429, `{"object":"error","message":"Rate limit exceeded","type":"rate_limited","param":null,"code":"1300"}`, true},
+		{429, `{"detail":"Too many requests"}`, true},
+		{429, `{"message":"Rate limit for this API key exceeded"}`, true},
+		{429, `{"error":"slow down"}`, true},
+		{503, `{"message":"Rate limit exceeded"}`, false},
+		{400, `{"message":"Rate limit exceeded"}`, false},
+		{429, `{"message":""}`, false},
+		{429, `{}`, false},
+		{429, `[]`, false},
+		{429, `<html>429</html>`, false},
+		{429, ``, false},
+	} {
+		if got := IsRateLimited(tc.status, []byte(tc.body)); got != tc.want {
+			t.Errorf("%d %s: %v, want %v", tc.status, tc.body, got, tc.want)
+		}
+	}
+}
