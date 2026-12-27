@@ -86,6 +86,9 @@ class TopicSessionsQuerySerializer(serializers.Serializer):
     )
     # kind=ids and kind=all: only the units that ended badly.
     ended_badly = serializers.BooleanField(default=False)
+    # kind=ids: how many ended each way, of the whole list whatever `outcome`
+    # and `ended_badly` keep of it.
+    outcomes = serializers.BooleanField(default=False)
     # kind=all: the page that starts at this place, in the order of kind=ids.
     offset = serializers.IntegerField(required=False, min_value=0, max_value=MAX_IDS)
     # kind=all: read the text of the page's units, so each row says which of
@@ -213,6 +216,16 @@ class TopicSessionsCheckedSerializer(serializers.Serializer):
     right = serializers.IntegerField()
 
 
+class TopicSessionsOutcomesSerializer(serializers.Serializer):
+    """How many units ended each way."""
+
+    resolved = serializers.IntegerField()
+    partial = serializers.IntegerField()
+    escalated = serializers.IntegerField()
+    unresolved = serializers.IntegerField()
+    unclear = serializers.IntegerField()
+
+
 class TopicSessionsSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     rows = TopicExampleCardSerializer(many=True)
@@ -222,6 +235,8 @@ class TopicSessionsSerializer(serializers.Serializer):
     # kind=ids only.
     ids = serializers.ListField(child=serializers.CharField(), required=False)
     checked = TopicSessionsCheckedSerializer(required=False, allow_null=True)
+    # kind=ids with `outcomes` only.
+    outcomes = TopicSessionsOutcomesSerializer(required=False, allow_null=True)
 
 
 class TopicSessionsResponseSerializer(serializers.Serializer):

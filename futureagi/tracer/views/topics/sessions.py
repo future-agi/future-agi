@@ -333,6 +333,14 @@ def _daily(rows, end) -> list[dict]:
     ]
 
 
+def _outcomes(rows) -> dict[str, int]:
+    """How many of these units ended each way, by the API's buckets."""
+    counts = dict.fromkeys(transcript.BUCKETS, 0)
+    for row in rows.order_by().values("fact__outcome").annotate(n=Count("id")):
+        counts[transcript.bucket(row["fact__outcome"])] += row["n"]
+    return counts
+
+
 class TopicSessionsView(TopicsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -409,18 +417,21 @@ class TopicSessionsView(TopicsLicenseRequired, APIView):
             ordered = rows.order_by("-started_at", "-id")
             ids = list(ordered.values_list("unit_id", flat=True)[: data["limit"]])
             unfiltered = self._rows(project, topic, (start, end), None, data)
-            return self._gm.success_response(
-                {
-                    "total": rows.count(),
-                    "rows": [],
-                    "next_cursor": None,
-                    "daily": None,
-                    "ids": ids,
-                    "checked": verdicts.checked(
-                        project, topic.lens, unfiltered, matched
-                    ),
-                }
-            )
+            answer = {
+                "total": rows.count(),
+                "rows": [],
+                "next_cursor": None,
+                "daily": None,
+                "ids": ids,
+                "checked": verdicts.checked(project, topic.lens, unfiltered, matched),
+            }
+            if data["outcomes"]:
+                # Of the whole list, whichever part of it the ids are.
+                whole = {**data, "outcome": None, "ended_badly": False}
+                answer["outcomes"] = _outcomes(
+                    self._rows(project, topic, (start, end), matched, whole)
+                )
+            return self._gm.success_response(answer)
 
         if kind == "examples":
             pool = list(
