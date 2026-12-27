@@ -14,8 +14,9 @@ no test is not listed here as a feature.
   vendor only. A call to it on an own key is priced at that list price, as in v1.68. Without
   a price, budgets and spend limits did not count it.
 - An own price for such a model gives cached tokens the discount of the list price too.
-- An own price, the host's own price in the list, a second price list and a cost that the
-  host states in its answer all still come first. Calls on credits are priced as before.
+- An own price, the host's own price in the list and a second price list all still come
+  first. A cost that the host itself states in its answer, also 0, comes before the list
+  price. Calls on credits are priced as before.
 
 **Who notices:** organizations that call another vendor's model on their own key. The
 request log, budgets and spend limits show its cost. A key with a prepaid balance is debited
