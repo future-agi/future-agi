@@ -89,7 +89,7 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
                 [trace_id],
                 server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
             logger.warning(
                 "imagine_collector_trace_lookup_failed",
                 trace_id=trace_id,

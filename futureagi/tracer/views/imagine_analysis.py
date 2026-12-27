@@ -152,7 +152,7 @@ class ImagineAnalysisView(APIView):
                 [canonical_trace_id],
                 server_execution_cap_ms=collector_tombstones._READ_TIMEOUT_MS,
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - fail closed on ClickHouse read
             logger.warning(
                 "imagine_collector_trace_lookup_failed",
                 trace_id=canonical_trace_id,
