@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 from rest_framework import serializers
 
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.serializer_fields import JSON_VALUE_SCHEMA, JsonValueField
 from tracer.models.custom_eval_config import EvalOutputType
 from tracer.models.project import Project
@@ -37,12 +38,45 @@ from tracer.services.simulation_visibility import (
 from tracer.services.trace_source_navigation import is_span_id
 from tracer.services.user_attribute_contract import unsupported_user_attribute_keys
 from tracer.services.user_filter_capabilities import validate_users_filter_capabilities
+from tracer.utils.filter_operators import load_filter_contract
 from tracer.utils.request_authority import project_queryset_for_request
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_keys,
     reserved_value_key,
 )
+
+
+_ATTRIBUTE_KEY_LIMITS = load_filter_contract()["limits"]["attributeKeys"]
+MAX_ATTRIBUTE_KEYS = int(_ATTRIBUTE_KEY_LIMITS["maxKeys"])
+MAX_ATTRIBUTE_KEY_CHARS = int(_ATTRIBUTE_KEY_LIMITS["maxKeyChars"])
+MAX_ATTRIBUTE_KEY_BYTES = int(_ATTRIBUTE_KEY_LIMITS["totalMaxUtf8Bytes"])
+
+
+def _refuse_attribute_keys_over_budget(keys: tuple[str, ...]) -> None:
+    """Reject attribute_keys exceeding the shared list-query contract budget."""
+    if len(keys) > MAX_ATTRIBUTE_KEYS or any(
+        len(key) > MAX_ATTRIBUTE_KEY_CHARS for key in keys
+    ):
+        raise serializers.ValidationError(
+            {
+                "attribute_keys": (
+                    f"Request at most {MAX_ATTRIBUTE_KEYS} attribute keys "
+                    f"({MAX_ATTRIBUTE_KEY_CHARS} chars each)."
+                )
+            },
+            code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET.value,
+        )
+    if sum(len(key.encode("utf-8")) for key in keys) > MAX_ATTRIBUTE_KEY_BYTES:
+        raise serializers.ValidationError(
+            {
+                "attribute_keys": (
+                    "Combined attribute keys must be at most "
+                    f"{MAX_ATTRIBUTE_KEY_BYTES} UTF-8 bytes."
+                )
+            },
+            code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET.value,
+        )
 
 
 def _refuse_reserved_attribute_keys(keys: Iterable[str]) -> None:
@@ -255,20 +289,7 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": "Request at most 100 attribute keys (512 chars each)."
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         if attrs.get("sort_params"):
@@ -682,22 +703,7 @@ class TraceExportQuerySerializer(StrictInputSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         attribute_keys = tuple(dict.fromkeys(attrs.get("attribute_keys") or ()))
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Request at most 100 attribute keys (512 chars each)."
-                    )
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         attrs["attribute_keys"] = list(attribute_keys)
         return attrs
@@ -1296,22 +1302,7 @@ class UsersQuerySerializer(StrictInputSerializer):
                     )
                 }
             )
-        if len(attribute_keys) > 100 or any(len(key) > 512 for key in attribute_keys):
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Request at most 100 attribute keys (512 chars each)."
-                    )
-                }
-            )
-        if sum(len(key.encode("utf-8")) for key in attribute_keys) > 2_048:
-            raise serializers.ValidationError(
-                {
-                    "attribute_keys": (
-                        "Combined attribute keys must be at most 2048 UTF-8 bytes."
-                    )
-                }
-            )
+        _refuse_attribute_keys_over_budget(attribute_keys)
         _refuse_reserved_attribute_keys(attribute_keys)
         unsupported_projection_keys = unsupported_user_attribute_keys(attribute_keys)
         if unsupported_projection_keys:
