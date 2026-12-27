@@ -182,10 +182,28 @@ const beforeValue = ({ label, kind, scale }, before) =>
     ? percent(before.value)
     : average(before.value, label.type, scale);
 
+/** The one of the stars or categories that moved under a result that did not:
+ * { name, now, was, isUp }, the shares as they are shown. Null for none. */
+function movedAnswer(one, { type }) {
+  if (!one) return null;
+  const [now, was] = [percent(one.now), percent(one.before)];
+  if (now === was) return null;
+  return {
+    name:
+      type === "star" ? plural(Number(one.answer), "star") : `“${one.answer}”`,
+    now,
+    was,
+    isUp: one.now > one.before,
+  };
+}
+
+const toneOf = (better) =>
+  better == null ? "known" : better ? "good" : "bad";
+
 /** The period before, for a cell: { was, text, tone, hint }. `was` is what it
  * was, always; `text` is written out only for a change larger than chance would
- * explain, with a tone that is good or bad only where the score says which way
- * is better. */
+ * explain, of the result or else of one of its answers, with a tone that is
+ * good or bad only where the score says which way is better. */
 export function changeCell(
   row,
   { beforeWindow, beforeCounted = true, givenBy },
@@ -215,18 +233,25 @@ export function changeCell(
     row.kind === "categorical" ? "of" : "from"
   } ${plural(row.before.n, "answer")}.`;
   const moved = distance(row, row.change.delta);
-  if (!moved) return { was, hint: `${wasText} The same.` };
-  if (!row.change.clear)
+  if (row.change.clear && moved)
     return {
       was,
-      hint: `${wasText} The difference is small enough to be chance.`,
+      text: `${moved} ${row.change.delta > 0 ? "up" : "down"}`,
+      tone: toneOf(row.change.better),
+      hint: `${wasText} More than chance would explain.`,
     };
-  const better = row.change.better;
+  const hint = `${wasText} ${
+    value === beforeValue(row, row.headline)
+      ? "The same."
+      : "The difference is small enough to be chance."
+  }`;
+  const one = movedAnswer(row.moved_answer, row.label);
+  if (!one) return { was, hint };
   return {
-    was,
-    text: `${moved} ${row.change.delta > 0 ? "up" : "down"}`,
-    tone: better == null ? "known" : better ? "good" : "bad",
-    hint: `${wasText} More than chance would explain.`,
+    text: `${one.name}: ${one.now}`,
+    was: `${one.isUp ? "up" : "down"} from ${one.was}`,
+    tone: toneOf(row.moved_answer.better),
+    hint: `${hint} That the share of ${one.name} went from ${one.was} to ${one.now} is more than chance would explain.`,
   };
 }
 
@@ -236,7 +261,8 @@ const ORDERS = {
   differ: (a, b) => b.differ - a.differ || b.n - a.n,
   last: (a, b) => new Date(b.last_at) - new Date(a.last_at),
 };
-const isWorse = (row) => row.change?.better === false;
+const isWorse = (row) =>
+  row.change?.better === false || row.moved_answer?.better === false;
 
 /** The rows by one column, or as one looks through them: what is clearly worse
  * than before first, then those with the most answers. */
@@ -383,15 +409,24 @@ export function changeSentence({ distribution, scale, details }, givenBy) {
   // Of several categories the one it is about is named.
   const it =
     label.type === "categorical" ? `“${details.headline.category}”` : "it";
-  const was = `In ${period} ${it} was ${beforeValue(row, before)}${
+  const value = beforeValue(row, before);
+  const was = `In ${period} ${it} was ${value}${
     kind === "categorical" ? " of" : ", from"
   } ${plural(before.n, "answer")}`;
   const moved = distance(row, change.delta);
-  if (!moved) return `${was}: the same.`;
-  if (!change.clear) return `${was}: no clear change.`;
-  return `${was}: ${moved} ${
-    change.delta > 0 ? "up" : "down"
-  } since, more than chance explains.`;
+  if (change.clear && moved)
+    return `${was}: ${moved} ${
+      change.delta > 0 ? "up" : "down"
+    } since, more than chance explains.`;
+  const so =
+    value === beforeValue(row, details.headline)
+      ? "the same"
+      : "no clear change";
+  const one = movedAnswer(details.moved_answer, label);
+  if (!one) return `${was}: ${so}.`;
+  return `${was}: ${so}, but ${one.name} ${
+    one.isUp ? "rose" : "fell"
+  } from ${one.was} to ${one.now} of the answers.`;
 }
 
 const times = (count) =>

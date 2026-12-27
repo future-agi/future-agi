@@ -76,23 +76,27 @@ def share_change(
     *,
     now_repeats: float = 1.0,
     before_repeats: float = 1.0,
+    tried: int = 1,
 ) -> dict[str, Any] | None:
-    """The difference of two shares, and whether chance alone would explain it.
-    ``repeats`` says how many answers of each period count as one."""
+    """The difference of two shares, how often chance alone would make one as
+    large (None from too few answers to tell), and whether that is unlikely
+    when it is one of ``tried``. ``repeats`` says how many answers of each
+    period count as one."""
     if not now_n or not before_n:
         return None
     delta = now_hits / now_n - before_hits / before_n
     pooled = (now_hits + before_hits) / (now_n + before_n)
     now_own, before_own = now_n / now_repeats, before_n / before_repeats
     smaller = min(now_own, before_own)
-    clear = False
+    chance = None
     if (
         smaller >= MIN_ANSWERS_TO_COMPARE
         and smaller * min(pooled, 1 - pooled) >= MIN_EXPECTED
     ):
-        error = math.sqrt(pooled * (1 - pooled) * (1 / now_own + 1 / before_own))
-        clear = abs(delta) >= CLEAR_Z * error
-    return {"delta": delta, "clear": clear}
+        chance = _chance(
+            delta, pooled * (1 - pooled) * (1 / now_own + 1 / before_own)
+        )
+    return {"delta": delta, "chance": chance, "clear": is_unlikely(chance, tried)}
 
 
 def is_ahead(first: int, second: int, both: int) -> bool:

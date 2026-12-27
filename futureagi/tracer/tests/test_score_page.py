@@ -1032,6 +1032,61 @@ class TestOneScore:
         assert details["change"]["clear"] is True
         assert details["change"]["better"] is False
 
+    def test_more_of_the_lowest_stars_under_an_average_that_stands_still(
+        self, auth_client, project, star_label, category_label, thumbs_label
+    ):
+        def scored(label, at, given):
+            for value, times in given:
+                for _ in range(times):
+                    _score(label, value, project=project, created_at=at)
+
+        def moved(label):
+            details = _one(auth_client, project, label)["details"]
+            [row] = [
+                row
+                for row in _result(_overview(auth_client, project))["scores"]
+                if row["label"]["id"] == str(label.id)
+            ]
+            # The list and the score's own page say the same.
+            assert row["moved_answer"] == details["moved_answer"]
+            return details["change"]["clear"], details["moved_answer"]
+
+        def stars(ones, threes, fives):
+            return [
+                ({"rating": 1}, ones),
+                ({"rating": 3}, threes),
+                ({"rating": 5}, fives),
+            ]
+
+        scored(star_label, BEFORE, stars(5, 90, 5))
+        scored(star_label, DAY, stars(25, 55, 20))
+        # Fewer threes and more fives too: what is worse is said first.
+        assert moved(star_label) == (
+            False,
+            {"answer": "1", "now": 0.25, "before": 0.05, "better": False},
+        )
+        Score.all_objects.filter(label=star_label).delete()
+        scored(star_label, BEFORE, stars(5, 90, 5))
+        scored(star_label, DAY, stars(5, 90, 5))
+        assert moved(star_label) == (False, None)
+
+        def chosen(*counts):
+            return [
+                ({"selected": [value]}, times)
+                for value, times in zip(("pass", "fail", "rude"), counts, strict=True)
+            ]
+
+        scored(category_label, BEFORE, chosen(60, 38, 2))
+        scored(category_label, DAY, chosen(60, 20, 20))
+        assert moved(category_label) == (
+            False,
+            {"answer": "rude", "now": 0.2, "before": 0.02, "better": None},
+        )
+        # Of two thumbs the headline is all there is to ask.
+        scored(thumbs_label, BEFORE, [({"value": "up"}, 60), ({"value": "down"}, 40)])
+        scored(thumbs_label, DAY, [({"value": "up"}, 62), ({"value": "down"}, 38)])
+        assert moved(thumbs_label) == (False, None)
+
     def test_too_many_scores_before_leave_the_range_itself_standing(
         self, auth_client, project, thumbs_label, monkeypatch
     ):

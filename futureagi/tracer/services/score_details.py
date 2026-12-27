@@ -411,42 +411,20 @@ def compare_periods(
     if not before_n or (kind == "categorical" and category is None):
         return ({"n": before_n, "value": None} if before_n else None), None
 
-    def numbers(counts: Counter[tuple[Any, ...]]) -> list[tuple[list[float], int]]:
-        if kind == "numeric":
-            return [(list(values), n) for values, n in counts.items()]
-        return [
-            ([float(category in chosen) for chosen in values], n)
-            for values, n in counts.items()
-        ]
-
-    now_numbers, before_numbers = numbers(now), numbers(before)
-    now_repeats, before_repeats = repeats(now_numbers), repeats(before_numbers)
-    now_moments, before_moments = (
-        moments((value, n) for values, n in period for value in values)
-        for period in (now_numbers, before_numbers)
-    )
     if kind == "numeric":
+        now_moments, before_moments = (
+            moments((value, n) for values, n in period.items() for value in values)
+            for period in (now, before)
+        )
         value = before_moments["mean"]
         change = mean_change(
             now_moments,
             before_moments,
-            now_repeats=now_repeats,
-            before_repeats=before_repeats,
+            now_repeats=repeats(now.items()),
+            before_repeats=repeats(before.items()),
         )
     else:
-        now_hits, before_hits = (
-            sum(int(sum(values)) * n for values, n in period)
-            for period in (now_numbers, before_numbers)
-        )
-        value = before_hits / before_n
-        change = share_change(
-            now_hits,
-            sum(len(values) * n for values, n in now_numbers),
-            before_hits,
-            before_n,
-            now_repeats=now_repeats,
-            before_repeats=before_repeats,
-        )
+        _, value, change = _share_since(lambda chosen: category in chosen, now, before)
     if change is not None:
         change["better"] = (
             change["delta"] > 0
@@ -454,6 +432,96 @@ def compare_periods(
             else None
         )
     return {"n": before_n, "value": value}, change
+
+
+def answer_that_moved(
+    label: Any,
+    now: Counter[tuple[Any, ...]],
+    before: Counter[tuple[Any, ...]],
+    change: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The one of the stars or categories that was given clearly more or less
+    often than in the period before, where the headline (``change``) is not
+    clearly another: an average can stand still while three times as many gave
+    one star. All of them are asked, so one has to be unlikely among as many.
+
+    None for thumbs, whose headline is all there is to ask, and for ranges of
+    numbers, whose edges follow the answers."""
+    if change is None or change["clear"]:
+        return None
+    if label.type == AnnotationTypeChoices.STAR.value:
+        answers: list[Any] = list(range(1, base.number_of_stars(label) + 1))
+    elif label.type == AnnotationTypeChoices.CATEGORICAL.value:
+        answers = sorted(
+            {
+                one
+                for period in (now, before)
+                for values in period
+                for chosen in values
+                for one in chosen
+            }
+        )
+    else:
+        return None
+
+    def given(answer: Any) -> Callable[[Any], bool]:
+        if label.type == AnnotationTypeChoices.STAR.value:
+            return lambda value: base.star_of(value) == answer
+        return lambda chosen: answer in chosen
+
+    found: list[tuple[bool, float, dict[str, Any]]] = []
+    for answer in answers:
+        share, share_before, moved = _share_since(
+            given(answer), now, before, tried=len(answers)
+        )
+        if moved is None or not moved["clear"]:
+            continue
+        better = None
+        if higher_is_better(label) and answer in (1, answers[-1]):
+            # More of the lowest is worse, and more of the highest better,
+            # whatever the others did.
+            better = (share > share_before) == (answer != 1)
+        entry = {
+            "answer": str(answer),
+            "now": share,
+            "before": share_before,
+            "better": better,
+        }
+        found.append((better is not False, moved["chance"], entry))
+    if not found:
+        return None
+    # What is worse for certain comes first, then what is least likely chance.
+    return min(found, key=lambda one: one[:2])[2]
+
+
+def _share_since(
+    holds: Callable[[Any], bool],
+    now: Counter[tuple[Any, ...]],
+    before: Counter[tuple[Any, ...]],
+    tried: int = 1,
+) -> tuple[float, float, dict[str, Any] | None]:
+    """The share of the answers for which ``holds``, now and before, and the
+    change since (``share_change``), of traces counted by their answers."""
+    hits, totals, repeated = [], [], []
+    for period in (now, before):
+        numbers = [
+            ([float(holds(value)) for value in values], n)
+            for values, n in period.items()
+        ]
+        hits.append(sum(int(sum(values)) * n for values, n in numbers))
+        totals.append(sum(len(values) * n for values, n in numbers))
+        repeated.append(repeats(numbers))
+    change = share_change(
+        hits[0],
+        totals[0],
+        hits[1],
+        totals[1],
+        now_repeats=repeated[0],
+        before_repeats=repeated[1],
+        tried=tried,
+    )
+    shares = [part / (total or 1) for part, total in zip(hits, totals, strict=True)]
+    return shares[0], shares[1], change
 
 
 def period_before(start: datetime, end: datetime) -> tuple[datetime, datetime]:
@@ -1322,9 +1390,8 @@ def score_report(
         # The range itself is within the bound: it stands without a comparison.
         before_rows = None
     before_answers = answers_of(label, before_rows or ())
-    before, change = compare_periods(
-        label, top["category"], trace_counts(answers), trace_counts(before_answers)
-    )
+    traces, traces_before = trace_counts(answers), trace_counts(before_answers)
+    before, change = compare_periods(label, top["category"], traces, traces_before)
 
     queryset = scores(start, end)
     is_text = distribution["kind"] == "text"
@@ -1366,6 +1433,7 @@ def score_report(
             label, distribution, Counter(answer.value for answer in before_answers)
         ),
         "change": change,
+        "moved_answer": answer_that_moved(label, traces, traces_before, change),
         "people": _listed(people),
         "people_total": len(people),
         # The choices of whose answers to look at stay while one is chosen.

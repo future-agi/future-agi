@@ -172,6 +172,27 @@ class ScoreChangeSerializer(serializers.Serializer):
     )
 
 
+class ScoreMovedAnswerSerializer(serializers.Serializer):
+    """One of the stars or categories and its share of the answers, now and in
+    the period before."""
+
+    answer = serializers.CharField(
+        help_text="The category, or the number of stars: 1, 2 and so on."
+    )
+    now = serializers.FloatField()
+    before = serializers.FloatField()
+    better = serializers.BooleanField(
+        allow_null=True,
+        help_text="Set for the lowest and the highest star alone.",
+    )
+
+
+MOVED_ANSWER_HELP = (
+    "The one that was given more or less often than before by more than chance "
+    "explains, where ``change`` is not clear."
+)
+
+
 class ScoreSourceCountSerializer(serializers.Serializer):
     score_source = serializers.CharField()
     n = serializers.IntegerField()
@@ -455,6 +476,9 @@ class ScoreDetailsSerializer(serializers.Serializer):
         "is no such answer, and for other kinds of score.",
     )
     change = ScoreChangeSerializer(allow_null=True)
+    moved_answer = ScoreMovedAnswerSerializer(
+        allow_null=True, help_text=MOVED_ANSWER_HELP
+    )
     people = ScoreGiverSerializer(many=True)
     people_total = serializers.IntegerField()
     given_by = ScoreGivenBySerializer(
@@ -630,6 +654,9 @@ class ScoreOverviewRowSerializer(serializers.Serializer):
     spread = ScoreSpreadBarSerializer(many=True)
     before = ScoreBeforeSerializer(allow_null=True)
     change = ScoreChangeSerializer(allow_null=True)
+    moved_answer = ScoreMovedAnswerSerializer(
+        allow_null=True, help_text=MOVED_ANSWER_HELP
+    )
     people = serializers.IntegerField()
     differ = serializers.IntegerField(
         help_text="On how many traces, spans and sessions the people who "

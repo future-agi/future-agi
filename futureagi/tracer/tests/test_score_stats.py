@@ -81,6 +81,11 @@ class TestChange:
         assert change["delta"] == pytest.approx(0.08)
         assert change["clear"] is False
 
+    def test_one_of_several_that_are_asked_has_to_be_less_likely(self):
+        assert share_change(75, 500, 45, 500)["clear"] is True
+        assert share_change(75, 500, 45, 500, tried=5)["clear"] is False
+        assert share_change(90, 500, 45, 500, tried=5)["clear"] is True
+
     def test_too_few_answers_are_never_clear(self):
         # Ten of ten against none of ten: large, and still only ten answers.
         assert share_change(10, 10, 0, 10)["clear"] is False
@@ -160,7 +165,8 @@ class TestRepeats:
     def test_alike_answers_make_a_change_less_clear(self):
         assert share_change(60, 100, 40, 100)["clear"] is True
         together = share_change(60, 100, 40, 100, now_repeats=2, before_repeats=2)
-        assert together == {"delta": pytest.approx(0.2), "clear": False}
+        assert together["delta"] == pytest.approx(0.2)
+        assert together["clear"] is False
         # Thirty answers that count as fifteen are too few to compare.
         assert share_change(30, 30, 0, 30, now_repeats=2)["clear"] is False
         four, three = moments([(4.0, 50), (5.0, 50)]), moments([(4.0, 70), (5.0, 30)])

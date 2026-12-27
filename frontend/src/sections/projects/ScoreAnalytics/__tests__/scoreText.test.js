@@ -249,12 +249,61 @@ describe("the row of a score", () => {
   });
 
   it("does not call a change what the page would show as none", () => {
-    expect(
-      changeCell(thumbs({ delta: 0.002, clear: true, better: true }), against),
-    ).toEqual({
-      was: "was 68%",
-      hint: "The 30 days before: 68% of 380 answers. The same.",
+    const tiny = (value) =>
+      changeCell(
+        thumbs(
+          { delta: 0.002, clear: true, better: true },
+          { before: { n: 380, value } },
+        ),
+        against,
+      );
+    expect(tiny(0.758)).toEqual({
+      was: "was 76%",
+      hint: "The 30 days before: 76% of 380 answers. The same.",
     });
+    // 76% and 75% are not the same to read, however close they are.
+    expect(tiny(0.754).hint).toMatch(/75% of 380 answers\. The difference/);
+  });
+
+  it("names the answer that moved under a result that did not", () => {
+    const stars = (moved_answer, rest) =>
+      overviewRow("s", {
+        kind: "numeric",
+        headline: { value: 3.2, category: null },
+        scale: { min: 1, max: 5 },
+        before: { n: 231, value: 3.5 },
+        change: { delta: -0.31, clear: false, better: null },
+        moved_answer,
+        ...rest,
+      });
+    const lowest = { answer: "1", now: 0.15, before: 0.056, better: false };
+    expect(changeCell(stars(lowest), against)).toEqual({
+      text: "1 star: 15%",
+      was: "up from 6%",
+      tone: "bad",
+      hint: "The 30 days before: 3.5 from 231 answers. The difference is small enough to be chance. That the share of 1 star went from 6% to 15% is more than chance would explain.",
+    });
+    // No more than the page shows, and no side where the score takes none.
+    expect(
+      changeCell(stars({ ...lowest, now: 0.059 }), against),
+    ).not.toHaveProperty("text");
+    expect(
+      changeCell(
+        overviewRow("c", {
+          headline: { value: 0.46, category: "Correct" },
+          before: { n: 159, value: 0.48 },
+          change: { delta: -0.02, clear: false, better: null },
+          moved_answer: { answer: "Wrong", now: 0.1, before: 0.22, better: null },
+        }),
+        against,
+      ),
+    ).toMatchObject({ text: "“Wrong”: 10%", was: "down from 22%", tone: "known" });
+    // What is worse stands first in the list, in an answer too.
+    const rows = [overviewRow("t", { n: 500 }), stars(lowest, { n: 254 })];
+    expect(sortRows(rows, "").map((row) => row.label.name)).toEqual([
+      "Quality",
+      "Helpful",
+    ]);
   });
 
   it("says why there is nothing to compare", () => {
@@ -467,7 +516,29 @@ describe("the answer of one score", () => {
       `${was} 8 points down since, more than chance explains.`,
     );
     expect(change(0.05, false)).toBe(`${was} no clear change.`);
-    expect(change(0.001, false)).toBe(`${was} the same.`);
+    expect(change(0.001, false, { n: 380, value: 0.749 })).toBe(
+      "In the 30 days before it was 75% of 380 answers: the same.",
+    );
+    expect(
+      changeSentence(
+        withScale(
+          starReport([38, 36, 61, 77, 42], {
+            details: {
+              before: { n: 231, value: 3.5 },
+              change: { delta: -0.31, clear: false, better: null },
+              moved_answer: {
+                answer: "1",
+                now: 0.15,
+                before: 0.056,
+                better: false,
+              },
+            },
+          }),
+        ),
+      ),
+    ).toBe(
+      "In the 30 days before it was 3.5, from 231 answers: no clear change, but 1 star rose from 6% to 15% of the answers.",
+    );
     expect(
       changeSentence(
         withScale(

@@ -22,6 +22,7 @@ from model_hub.models.score import Score
 from tracer.services import score_analytics as base
 from tracer.services.score_details import (
     ITEM_KINDS,
+    answer_that_moved,
     categories_given,
     compare_periods,
     counts_by_giver,
@@ -260,6 +261,7 @@ def _row(
         "spread": _spread(label, now),
         "before": earlier,
         "change": change,
+        "moved_answer": answer_that_moved(label, traces, traces_before, change),
         "people": len({person for source, person, *_ in givers if person}),
         **differing,
         "sources": [
