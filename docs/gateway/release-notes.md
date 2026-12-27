@@ -6532,9 +6532,7 @@ nothing.
   the last event after it is missing. A Messages answer that goes through as Anthropic wrote it
   is not: it needs its `message_stop`, as before.
 - A stream that brought nothing of the answer is an error before it starts, as before.
-- What one such call costs does not change. When a stream breaks right at its start, before the
-  client got a word, a retry or a fallback that you have turned on can answer now. That is a
-  second call, and it costs what it uses.
+- What one such call costs does not change.
 
 Proof: `TestAStreamThatBrokeDoesNotEndAsComplete`, `TestABrokenStreamCostsWhatItDid`,
 `TestAStreamIsBrokenWhenItBroughtOutputAndNoEnd`, `TestABrokenStreamGivesEveryWordBeforeTheError`.
