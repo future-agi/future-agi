@@ -47,6 +47,7 @@ type MappingRestorer interface {
 func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
 	w = saysCharge(w, rc)
@@ -296,6 +297,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Stream = isStream
 	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
+	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
@@ -337,6 +339,8 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	// Routing reserves an estimate on a connected account; a count uses none of it.
+	defer h.releaseAccountPoolReservation(rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -608,7 +612,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	answerInTurn(ctx, respBody, func() {
 		respBody = redactAnthropicPassedThroughBody(respBody, true, rc.ProviderSecrets()...)
 	})
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // redactAnthropicPassedThroughBody is a native 2xx answer as the client gets
@@ -739,6 +743,11 @@ func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
+		var upstream *models.APIError
+		if errors.As(err, &upstream) {
+			anthropicfmt.WriteError(w, upstream.Status, "api_error", upstream.Message)
+			return
+		}
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"failed to format response: "+err.Error())
 		return
@@ -1092,6 +1101,7 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 		completion := (outputChars + 3) / 4
 		metered = models.NewUsage(prompt, &completion)
 		metered.Estimated = true
+		metered.ServiceTier = usage.ServiceTier()
 		rc.Metadata["usage_estimated"] = "true"
 	}
 	if metered == nil {
@@ -1213,11 +1223,16 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	})
 
 	if marshalErr != nil {
-		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
+		answer := &models.APIError{
 			Status:  http.StatusInternalServerError,
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
-		})
+		}
+		var upstream *models.APIError
+		if errors.As(marshalErr, &upstream) {
+			answer = upstream
+		}
+		status, errBody, ct := translator.ErrorFromCanonical(answer)
 		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
@@ -1228,7 +1243,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
 // handleAnthropicStreamViaCanonical routes a streaming Anthropic request
@@ -1872,6 +1887,7 @@ func applyCanonicalStreamUsageForAttempt(rc *models.RequestContext, usageCh <-ch
 // token counts.
 func applyCanonicalStreamUsageOf(rc *models.RequestContext, usageCh <-chan streamUsage, attemptID string, cut bool) {
 	seen := <-usageCh
+	seen.usage = seen.streamed.atTier(seen.usage)
 	bindStreamEvidence(rc, attemptID, seen.streamed.generation, seen.usage)
 	if cut && seen.usage.NeedsTokenEstimate() {
 		markDispatchedWithoutUsage(rc, attemptID)

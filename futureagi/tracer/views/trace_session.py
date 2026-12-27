@@ -115,6 +115,7 @@ from tracer.services.clickhouse.graph_action_deadline import (
     start_graph_action_deadline,
 )
 from tracer.services.clickhouse.graph_dispatch import (
+    AnnotationLabelNotAvailableError,
     degraded_graph_response,
     enforce_exact_graph_data_contract,
     graph_payload_is_publishable,
@@ -2514,6 +2515,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except AnnotationLabelNotAvailableError:
+            return self._gm.bad_request(
+                "Annotation label is not available for this project"
+            )
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
@@ -5024,8 +5029,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "skipped_reason": skipped_reason,
                             "source": "eval_task",
                             "created_at": (
-                                created.isoformat()
-                                if hasattr(created, "isoformat")
+                                format_datetime_to_iso(created)
+                                if hasattr(created, "strftime")
                                 else str(created or "")
                             ),
                             "session_id": session_id,

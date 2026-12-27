@@ -33,7 +33,11 @@ type cohereMessage struct {
 	Content    string           `json:"content,omitempty"`
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	ToolCalls  []cohereToolCall `json:"tool_calls,omitempty"`
-	// Parts takes the place of Content in a message with pictures.
+	// ToolPlan is what the assistant said beside its calls. Cohere refuses such words
+	// in the content.
+	ToolPlan string `json:"tool_plan,omitempty"`
+	// Parts takes the place of Content in a message with pictures, and in a tool
+	// result without any output.
 	Parts []cohereMessagePart `json:"-"`
 }
 
@@ -41,6 +45,18 @@ type cohereMessagePart struct {
 	Type     string          `json:"type"`
 	Text     string          `json:"text,omitempty"`
 	ImageURL *cohereImageURL `json:"image_url,omitempty"`
+	Document *cohereDocument `json:"document,omitempty"`
+}
+
+type cohereDocument struct {
+	Data map[string]string `json:"data"`
+}
+
+// emptyToolResult is the content of the result of a tool that gave nothing back.
+// Cohere needs a content in each tool message, and its own LangChain integration
+// writes an empty one like this: https://docs.cohere.com/reference/chat
+func emptyToolResult() []cohereMessagePart {
+	return []cohereMessagePart{{Type: "document", Document: &cohereDocument{Data: map[string]string{"output": ""}}}}
 }
 
 type cohereImageURL struct {
@@ -192,6 +208,9 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 		if msg.Role == "tool" && msg.ToolCallID != "" {
 			cm.ToolCallID = msg.ToolCallID
 		}
+		if msg.Role == "tool" && cm.Content == "" {
+			cm.Parts = emptyToolResult()
+		}
 		// Handle assistant messages with tool calls: serialize tool_calls into
 		// the Cohere message so the conversation context is preserved.
 		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
@@ -305,9 +324,9 @@ func translateResponse(resp *cohereResponse, model string) *models.ChatCompletio
 }
 
 func translateAssistantToolCallMessage(msg models.Message) cohereMessage {
-	cm := cohereMessage{
-		Role:    "assistant",
-		Content: extractTextContent(msg.Content),
+	cm := cohereMessage{Role: "assistant"}
+	if plan := extractTextContent(msg.Content); strings.TrimSpace(plan) != "" {
+		cm.ToolPlan = plan
 	}
 	for _, tc := range msg.ToolCalls {
 		cm.ToolCalls = append(cm.ToolCalls, cohereToolCall{

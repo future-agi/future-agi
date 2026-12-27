@@ -8487,6 +8487,8 @@ export const AgentccEmailAlertsListResponse = zod.object({
       last_error: zod.string().min(1).optional(),
       last_error_at: zod.iso.datetime({ offset: true }).optional(),
       delivery_worker_available: zod.string().optional(),
+      certificate_unverified: zod.string().optional(),
+      delivery_unconfirmed: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -8622,6 +8624,8 @@ export const AgentccEmailAlertsReadResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8752,6 +8756,8 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -8886,6 +8892,8 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
   last_error: zod.string().min(1).optional(),
   last_error_at: zod.iso.datetime({ offset: true }).optional(),
   delivery_worker_available: zod.string().optional(),
+  certificate_unverified: zod.string().optional(),
+  delivery_unconfirmed: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -41239,6 +41247,7 @@ export const ModelHubEvalPlaygroundCreateBody = zod.object({
   session_id: zod.guid().optional(),
   call_id: zod.guid().optional(),
   run_test_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   use_working_copy: zod
     .boolean()
     .default(modelHubEvalPlaygroundCreateBodyUseWorkingCopyDefault),
@@ -164612,105 +164621,18 @@ export const tracerDatasetCreateBodyNameMax = 2000;
 
 export const TracerDatasetCreateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetCreateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToExistingDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToExistingDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToExistingDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetAddToNewDatasetBodyNameMax = 2000;
 
 export const TracerDatasetAddToNewDatasetBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetAddToNewDatasetBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPreviewSourcesBodyFailuresOnlyDefault = true;
@@ -164908,35 +164830,6 @@ export const tracerDatasetUpdateBodyNameMax = 2000;
 
 export const TracerDatasetUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetUpdateResponseNameMax = 2000;
@@ -164985,35 +164878,6 @@ export const tracerDatasetPartialUpdateBodyNameMax = 2000;
 
 export const TracerDatasetPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(tracerDatasetPartialUpdateBodyNameMax),
-  model_type: zod
-    .enum([
-      "Numeric",
-      "ScoreCategorical",
-      "Ranking",
-      "BinaryClassification",
-      "Regression",
-      "ObjectDetection",
-      "Segmentation",
-      "GenerativeLLM",
-      "GenerativeImage",
-      "GenerativeVideo",
-      "TTS",
-      "STT",
-      "MultiModal",
-    ])
-    .optional(),
-  source: zod
-    .enum([
-      "demo",
-      "build",
-      "sdk",
-      "observe",
-      "knowledge_base",
-      "scenario",
-      "experiment_snapshot",
-      "graph",
-    ])
-    .optional(),
 });
 
 export const tracerDatasetPartialUpdateResponseNameMax = 2000;

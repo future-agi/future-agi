@@ -617,7 +617,7 @@ func TestAssistantsErrorBodyWithRegisteredValueIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", false)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), upstreamVersionHeader())
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			if got := w.Header().Get("openai-version"); got != "" {
@@ -723,7 +723,7 @@ func TestAssistantsErrorBodyWithOrgKeyIsWithheld(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", tc.carried)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, withheldStatus, []byte(tc.body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, withheldStatus, []byte(tc.body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), tc.withheld, rc, withheldStatus)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), withheldStatus, fmt.Sprintf("provider_%d", withheldStatus), tc.withheld)
@@ -751,7 +751,7 @@ func TestAssistantsWithheldErrorKeepsEachStatus(t *testing.T) {
 			rc := orgKeyRequest(t, "assistants", true)
 			w := httptest.NewRecorder()
 
-			h.writeAssistantsAnswer(w, rc, nil, status, []byte(body), nil)
+			h.writeAssistantsAnswer(context.Background(), w, rc, nil, status, []byte(body), nil)
 
 			assertWithheldLogged(t, logged(withheldLogMessage), true, rc, status)
 			assertOpenAIFailure(t, w.Code, w.Body.String(), status, fmt.Sprintf("provider_%d", status), true)
@@ -790,7 +790,7 @@ func TestNativeAuthRejectionCarriesNoUpstreamText(t *testing.T) {
 			nil},
 		{"assistants", "assistants",
 			func(h *Handlers, w http.ResponseWriter, rc *models.RequestContext, p upstreamErrorProvider) {
-				h.writeAssistantsAnswer(w, rc, nil, p.status, []byte(p.body), nil)
+				h.writeAssistantsAnswer(context.Background(), w, rc, nil, p.status, []byte(p.body), nil)
 			},
 			func(t *testing.T, w *httptest.ResponseRecorder) string {
 				var payload models.ErrorResponse
@@ -987,7 +987,7 @@ func TestAssistantsSuccessBodyIsForwardedAsSent(t *testing.T) {
 	rc := orgKeyRequest(t, "assistants", true)
 	w := httptest.NewRecorder()
 
-	h.writeAssistantsAnswer(w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
+	h.writeAssistantsAnswer(context.Background(), w, rc, nil, http.StatusOK, []byte(upstreamBody), upstreamVersionHeader())
 
 	assertWithheldLogged(t, logged(withheldLogMessage), false, rc, http.StatusOK)
 	assertRelayedAsSent(t, w.Code, w.Body.String(), http.StatusOK, upstreamBody)
@@ -1423,15 +1423,40 @@ func plainCall(t *testing.T, method, target, body string) (int, string) {
 	return resp.StatusCode, string(out)
 }
 
+// backgroundConnectivityLogHandler wraps an slog.Handler and drops async
+// startup connectivity-check lines emitted by background goroutines of earlier
+// test servers after their mock providers have closed.
+type backgroundConnectivityLogHandler struct {
+	slog.Handler
+}
+
+func (h backgroundConnectivityLogHandler) Handle(ctx context.Context, r slog.Record) error {
+	if strings.HasPrefix(r.Message, "connectivity check:") {
+		return nil
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h backgroundConnectivityLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return backgroundConnectivityLogHandler{Handler: h.Handler.WithAttrs(attrs)}
+}
+
+func (h backgroundConnectivityLogHandler) WithGroup(name string) slog.Handler {
+	return backgroundConnectivityLogHandler{Handler: h.Handler.WithGroup(name)}
+}
+
 // captureEveryLogLine sends slog, and the standard logger through it, to a
 // text handler that keeps every line, whatever its level, for the rest of the
 // test, and returns a function that reads what has been logged so far.
+// Background startup connectivity-check lines from earlier test servers are
+// filtered out so they cannot pollute assertions on the current test's calls.
 func captureEveryLogLine(t *testing.T) func() string {
 	t.Helper()
 	old := slog.Default()
 	oldOutput, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	buf := &syncBuffer{}
-	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	textHandler := slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	slog.SetDefault(slog.New(backgroundConnectivityLogHandler{Handler: textHandler}))
 	t.Cleanup(func() {
 		slog.SetDefault(old)
 		log.SetOutput(oldOutput)
@@ -1439,6 +1464,22 @@ func captureEveryLogLine(t *testing.T) func() string {
 		log.SetPrefix(oldPrefix)
 	})
 	return buf.String
+}
+
+func TestCaptureEveryLogLineIgnoresBackgroundConnectivityChecks(t *testing.T) {
+	logs := captureEveryLogLine(t)
+	slog.Warn("connectivity check: provider unreachable (may start later)",
+		"provider", "gemini", "error", "dial tcp 127.0.0.1:38863: connect: connection refused")
+	slog.Info("connectivity check: provider reachable", "provider", "gemini", "status", 200)
+	slog.Error("provider call failed", "provider", "openai", "error", "connection refused")
+
+	got := logs()
+	if strings.Contains(got, "connectivity check:") || strings.Contains(got, "dial tcp") {
+		t.Fatalf("captured logs should omit background connectivity checks, got: %s", got)
+	}
+	if !strings.Contains(got, "provider call failed") {
+		t.Fatalf("captured logs should retain request logs, got: %s", got)
+	}
 }
 
 // misreadRemoteAddr is the remote address a connection names when url.Parse

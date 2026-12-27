@@ -126,6 +126,9 @@ type Plugin struct {
 	unpricedWarned      sync.Map     // price hint + model → struct{}: already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
 
+	unpricedTierWarned      sync.Map     // service tier + model → struct{}
+	unpricedTierWarnedCount atomic.Int32 // size of unpricedTierWarned, for the cap
+
 	reportedZeroWarned      sync.Map     // provider + model + streamed → struct{}
 	reportedZeroWarnedCount atomic.Int32 // size of reportedZeroWarned, for the cap
 }

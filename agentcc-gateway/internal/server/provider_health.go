@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -16,7 +17,7 @@ import (
 // Cache hits, policy refusals and calls their caller ended, by leaving or by its
 // own time limit (models.CallEndedByCaller), are not upstream outcomes;
 // nor is a gateway tool refusal, or any other error that the adapter raised before
-// it sent anything (models.NotSent).
+// it sent anything, or one that the gateway let wait (models.NotTheProviders).
 // A failed call's duration feeds only the least-latency tracker, as a penalty
 // that never lowers its average, so least-latency moves off a provider that
 // starts failing. Adaptive scoring uses successful calls' latency only: a
@@ -26,7 +27,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	if h.healthMonitor == nil || h.registry == nil || models.CallEndedByCaller(ctx, err) || errors.Is(err, context.Canceled) {
 		return
 	}
-	if routing.IsGatewayToolRefusal(err) || models.NotSent(err) || routing.IsModelOrPolicyRefusal(err) {
+	if routing.IsGatewayToolRefusal(err) || models.NotTheProviders(err) || routing.IsModelOrPolicyRefusal(err) {
 		return
 	}
 	base, ok := h.registry.GetProvider(provider.ID())
@@ -45,6 +46,6 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 func (h *Handlers) callChatProvider(ctx context.Context, provider providers.Provider, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	start := time.Now()
 	resp, err := provider.ChatCompletion(ctx, req)
-	h.recordProviderOutcome(ctx, provider, time.Since(start), err)
+	h.recordProviderOutcome(ctx, provider, answer.Elapsed(ctx, start), err)
 	return resp, err
 }

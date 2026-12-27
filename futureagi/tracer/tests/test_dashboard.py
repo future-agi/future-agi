@@ -13401,6 +13401,22 @@ class TestWidgetDuplicate:
         )
         assert ordered_names == ["Widget A", "Widget A (Copy)", "Widget B"]
 
+    @pytest.mark.django_db
+    def test_duplicate_truncates_long_name_to_fit_suffix(
+        self, auth_client, dashboard, dashboard_widget
+    ):
+        dashboard_widget.name = "a" * 255
+        dashboard_widget.save(update_fields=["name"])
+
+        url = (
+            f"/tracer/dashboard/{dashboard.id}/widgets/{dashboard_widget.id}/duplicate/"
+        )
+        response = auth_client.post(url, {}, format="json")
+        assert response.status_code == 200, response.content
+        copy = response.json()["result"]
+        assert len(copy["name"]) == 255
+        assert copy["name"] == f"{'a' * (255 - len(' (Copy)'))} (Copy)"
+
 
 class TestDashboardWorkspaceIsolation:
     """A dashboard in another workspace must be invisible (404) to this workspace."""

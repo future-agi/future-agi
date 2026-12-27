@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -146,7 +147,7 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			text := filled(tenMiB, tt.before, tt.after, same(tt.entry))
-			data, err := Read(t.Context(), strings.NewReader(text), tenMiB)
+			data, err := Read(t.Context(), response(strings.NewReader(text)), tenMiB)
 			if !errors.Is(err, ErrTooManyEntries) {
 				t.Fatalf("read %d bytes, error %v", len(data), err)
 			}
@@ -164,10 +165,10 @@ func TestReadStopsAnAnswerThatNeedsTooMuchMemory(t *testing.T) {
 // read has an end too.
 func TestReadStopsAnAnswerOfTooManyLevels(t *testing.T) {
 	nested := func(levels int) string { return strings.Repeat("[", levels) + strings.Repeat("]", levels) }
-	if _, err := Read(t.Context(), strings.NewReader(nested(MaxDepth)), tenMiB); err != nil {
+	if _, err := Read(t.Context(), response(strings.NewReader(nested(MaxDepth))), tenMiB); err != nil {
 		t.Errorf("%d levels: %v", MaxDepth, err)
 	}
-	if _, err := Read(t.Context(), strings.NewReader(nested(MaxDepth+1)), tenMiB); !errors.Is(err, ErrTooManyEntries) {
+	if _, err := Read(t.Context(), response(strings.NewReader(nested(MaxDepth+1))), tenMiB); !errors.Is(err, ErrTooManyEntries) {
 		t.Errorf("%d levels: %v", MaxDepth+1, err)
 	}
 	var v any
@@ -192,13 +193,13 @@ func TestTheScanStaysStopped(t *testing.T) {
 func TestReadIsTheTextUpToItsLimit(t *testing.T) {
 	text := `{"choices":[{"message":{"content":"a \"b\" [c]"}}]}`
 	for max, want := range map[int64]string{1000: text, int64(len(text)): text, 10: text[:10]} {
-		got, err := Read(t.Context(), iotest.OneByteReader(strings.NewReader(text)), max)
+		got, err := Read(t.Context(), response(iotest.OneByteReader(strings.NewReader(text))), max)
 		if err != nil || string(got) != want {
 			t.Errorf("max %d: %q, %v", max, got, err)
 		}
 	}
 	broken := errors.New("reset")
-	if _, err := Read(t.Context(), io.MultiReader(strings.NewReader(text), iotest.ErrReader(broken)), 1000); !errors.Is(err, broken) {
+	if _, err := Read(t.Context(), response(io.MultiReader(strings.NewReader(text), iotest.ErrReader(broken))), 1000); !errors.Is(err, broken) {
 		t.Errorf("a failed read: %v", err)
 	}
 }
@@ -276,7 +277,7 @@ func BenchmarkRead(b *testing.B) {
 	b.Run("counted", func(b *testing.B) {
 		b.SetBytes(int64(len(text)))
 		for range b.N {
-			_, _ = Read(b.Context(), strings.NewReader(text), tenMiB)
+			_, _ = Read(b.Context(), response(strings.NewReader(text)), tenMiB)
 		}
 	})
 	b.Run("plain", func(b *testing.B) {
@@ -285,4 +286,9 @@ func BenchmarkRead(b *testing.B) {
 			_, _ = io.ReadAll(io.LimitReader(strings.NewReader(text), tenMiB))
 		}
 	})
+}
+
+// response is the answer whose body is text and whose length is not known.
+func response(text io.Reader) *http.Response {
+	return &http.Response{Body: io.NopCloser(text), ContentLength: -1}
 }
