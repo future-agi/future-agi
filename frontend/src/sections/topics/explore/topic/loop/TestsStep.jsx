@@ -35,7 +35,8 @@ import {
  * environment where something waits for the person, else what is there
  * already, else the environment where one takes sessions or has news (being
  * built, waiting for an answer, stopped), else the dataset, which needs
- * nothing. Where environments can't be run, only what is there leads to them.
+ * nothing. Where environments can't be run, only what the topic sent there
+ * leads to them.
  */
 function firstChoice({
   asked,
@@ -49,8 +50,9 @@ function firstChoice({
   const { inside, to_review, to_save, waiting } = testTotals(tests);
   if (to_review + to_save + waiting > 0) return CHOICES.environment;
   if (dataset) return CHOICES.dataset;
-  if (inside + sharedMost(shared).sessions > 0) return CHOICES.environment;
+  if (inside > 0) return CHOICES.environment;
   if (!runnerReady) return CHOICES.dataset;
+  if (sharedMost(shared).sessions > 0) return CHOICES.environment;
   const list = environments ?? [];
   const news = environmentNews(environmentSituation({ environments: list }));
   return news || list.some(takesCases) ? CHOICES.environment : CHOICES.dataset;

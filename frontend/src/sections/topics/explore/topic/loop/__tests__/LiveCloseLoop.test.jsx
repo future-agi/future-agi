@@ -1715,8 +1715,24 @@ describe("Build tests", () => {
 
     it("opens on the dataset where environments can't be run", async () => {
       h.runner = { data: { hostedRunnerReady: false } };
-      const panel = await openTests();
-      expect(choice(panel, "Dataset")).toBeChecked();
+      const first = mount({}, "/topic?action=tests");
+      expect(choice(await drawer("Build tests"), "Dataset")).toBeChecked();
+      first.unmount();
+
+      // Also with sessions there that were sent from elsewhere: nothing of
+      // them can be done from here.
+      h.made = {
+        shared: [
+          {
+            environment_id: "env-1",
+            environment_name: "Support env",
+            session_ids: [uuid(1)],
+            tests: 1,
+            covers: false,
+          },
+        ],
+      };
+      expect(choice(await openTests(), "Dataset")).toBeChecked();
     });
 
     it("offers a retry when the environments can't be read", async () => {
