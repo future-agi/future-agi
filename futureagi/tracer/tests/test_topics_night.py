@@ -799,6 +799,41 @@ def test_a_removed_session_is_shown_for_no_longer_than_on_any_other_day(
     assert listed["totals"]["sessions"] == before["totals"]["sessions"] - 1
 
 
+@pytest.mark.parametrize("run", [False, True], ids=["any day", "after a run"])
+def test_a_map_from_before_a_removal_is_shown_for_no_longer_than_a_page(
+    live_project, no_map_lobes, monkeypatch, clock, run
+):
+    """A map past its time is served while the next is built, for an hour: the
+    first who asked got the removed session, whenever that was."""
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    monkeypatch.setattr(map_read, "_start_rebuild", lambda work: True)
+
+    def seen():
+        found = maps.model_for(live_project)
+        sizes = {one["id"]: one["size"] for one in found["clusters"]}
+        return sizes[str(refunds.pk)], found["meta"]["refreshing"]
+
+    if run:
+        night.begin(live_project)
+    assert seen() == (6, False)
+    clock(60)
+    assert store.tombstone_units(str(live_project.pk), ["r-000"]) == 1
+    if run:
+        topic(
+            live_project,
+            "Shipping",
+            status=TopicStatus.HIDDEN,
+            origin_ref=dict(night.OUT_OF_SIGHT),
+        )
+        night.end(live_project)
+    clock(freshness.MAX_AGE_S - 1)
+    assert seen() == (6, True)
+    clock(2)
+    assert seen() == (5, False)
+
+
 def test_no_copy_from_before_a_removal_is_kept_on(world, clock):
     project = world["project"]
     end = WINDOW[1]

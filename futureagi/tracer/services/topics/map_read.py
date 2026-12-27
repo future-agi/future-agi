@@ -1782,11 +1782,16 @@ def _hour_build(
         # key: a build from before its end has lapsed by that.
         if fresh and _built_at(result) >= stands.since:
             return result
-        if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
+        if (
+            result.get(BUILT_TO) == end.isoformat()
+            and not stands.shows_removed(_built_at(result))
+            and (storing or _may_rebuild())
+        ):
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
             # it: served as it is while one rebuild runs, or while the build
-            # that replaces it is being stored.
+            # that replaces it is being stored. Not with a unit removed for
+            # longer than any page shows it.
             if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
@@ -1796,6 +1801,8 @@ def _hour_build(
         result = None
     elif not (warm or rebuild):
         older = _from_before_the_night(project, lens, layout, end)
+        if older is not None and stands.shows_removed(_built_at(older)):
+            older = None
         if older is not None and _may_rebuild():
             _revalidate(project, config, lens, unit, layout, end, key)
             return {**older, "meta": {**older["meta"], "refreshing": True}}

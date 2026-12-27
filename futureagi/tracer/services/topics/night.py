@@ -345,13 +345,18 @@ class Standing:
         one does and just after, however that came to stop: nobody waits for
         the next then either. But no longer than MAX_AGE_S after a session was
         removed that may be in it."""
-        now = time.time()
-        if now - read_at <= freshness.MAX_AGE_S:
+        old = time.time() - read_at
+        if old <= freshness.MAX_AGE_S:
             return True
-        removal = self.removal_after(read_at)
-        if removal is not None and now - removal > freshness.MAX_AGE_S:
+        if self.shows_removed(read_at):
             return False
-        return self.lately and now - read_at <= LASTS_S + freshness.MAX_AGE_S
+        return self.lately and old <= LASTS_S + freshness.MAX_AGE_S
+
+    def shows_removed(self, read_at: float) -> bool:
+        """Whether a session removed more than MAX_AGE_S ago may be in what was
+        read at ``read_at``: nothing kept is shown then."""
+        removal = self.removal_after(read_at)
+        return removal is not None and time.time() - removal > freshness.MAX_AGE_S
 
 
 def standing(project) -> Standing:
