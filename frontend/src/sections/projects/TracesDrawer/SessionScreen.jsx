@@ -328,12 +328,17 @@ const SessionScreen = React.forwardRef(function SessionScreen(
       else if (near.failed) neighbours.again?.();
     }
   };
-  // The opener's list may end near this one. It reads on once the words are
-  // there, never before them.
+  // The opener's list may end near this one. It reads on beside the words of a
+  // session that was just opened there, for a page of a list takes longer than
+  // they do; for one that is gone to, once its words are there.
   const readOn = walk?.readOn;
+  const press = open ? rowData?.opened ?? 0 : null;
+  const pressed = useRef(null);
   useEffect(() => {
-    if (open && drawn) readOn?.();
-  }, [open, drawn, sessionId, readOn]);
+    const isOpening = pressed.current !== press;
+    pressed.current = press;
+    if (open && (drawn || isOpening)) readOn?.();
+  }, [open, press, drawn, sessionId, readOn]);
   useEffect(() => {
     const want = wanted.current;
     if (!want || near?.waiting) return;

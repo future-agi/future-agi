@@ -329,9 +329,40 @@ describe("Prev and Next", () => {
     expect(server.asked.filter(beside)).toEqual([]);
   });
 
-  it("have the opener's list read on once the words are there, and take the step then", async () => {
+  it("have the opener's list read on beside the words of the row that is pressed, and after those of the next one", async () => {
     const server = serve(three());
-    const letGo = server.hold(page(0));
+    const lists = { [A]: vi.fn(), [B]: vi.fn() };
+    const walk = { index: 0, total: 2, prevId: null, nextId: B };
+    const shown = (id, opened) =>
+      drawer({
+        rowData: { session_id: id, opened },
+        navigationContext: LIST,
+        walk: { ...walk, nextId: C, readOn: lists[id], onOpen: vi.fn() },
+      });
+    let letGo = server.hold(page(0));
+    const view = render(shown(A, 1));
+    await waitFor(() => expect(server.words()).toEqual(["page 0 of 0"]));
+    expect(lists[A]).toHaveBeenCalledTimes(1);
+    await letGo();
+    await showsTurns([1, 2, 3]);
+
+    // Gone to with Next: the same press.
+    letGo = server.hold(page(0, B));
+    view.rerender(shown(B, 1));
+    await waitFor(() => expect(server.words()).toContain("page 0 of 1"));
+    expect(lists[B]).not.toHaveBeenCalled();
+    await letGo();
+    await showsTurns([1, 2]);
+    await waitFor(() => expect(lists[B]).toHaveBeenCalled());
+
+    // Another press in the list behind.
+    const before = lists[A].mock.calls.length;
+    view.rerender(shown(A, 2));
+    expect(lists[A].mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("take the step once the opener's list is read on", async () => {
+    serve(three());
     const readOn = vi.fn();
     const onOpen = vi.fn();
     const last = {
@@ -345,16 +376,14 @@ describe("Prev and Next", () => {
     };
     const shown = (walk) => drawer({ navigationContext: LIST, walk });
     const view = render(shown(last));
-    await waitFor(() => expect(server.asked).toHaveLength(1));
-    expect(readOn).not.toHaveBeenCalled();
-    await letGo();
     await showsTurns([1, 2, 3]);
-    await waitFor(() => expect(readOn).toHaveBeenCalledTimes(1));
+    // Beside the words and after them: the opener reads each page once.
+    await waitFor(() => expect(readOn).toHaveBeenCalledTimes(2));
     expect(button("Next")).toHaveAttribute("aria-busy");
 
     // A press waits for it, and says so where it can't be read.
     pressNext();
-    expect(readOn).toHaveBeenCalledTimes(2);
+    expect(readOn).toHaveBeenCalledTimes(3);
     view.rerender(shown({ ...last, waiting: false, failed: true }));
     expect(
       await screen.findAllByText("Couldn't load the next session. Try again."),
@@ -363,7 +392,7 @@ describe("Prev and Next", () => {
     expect(onOpen).not.toHaveBeenCalled();
 
     pressNext();
-    expect(readOn).toHaveBeenCalledTimes(3);
+    expect(readOn).toHaveBeenCalledTimes(4);
     view.rerender(shown({ ...last, waiting: false, nextId: B }));
     await waitFor(() => expect(onOpen.mock.calls).toEqual([[B]]));
   });
