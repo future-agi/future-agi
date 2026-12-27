@@ -20,6 +20,7 @@ import {
   said,
   talkOf,
 } from "../../reading/__tests__/conversations";
+import { pointedAt } from "../ReaderParts";
 import { Talk, Themed } from "./Talk";
 
 // One turn of the conversation, with and without something said of it.
@@ -291,27 +292,24 @@ describe("what a message may do", () => {
     expect(words().querySelector(".what [dir]")).toHaveAttribute("dir", "ltr");
   });
 
-  it("sets pasted code as code, which wraps only where no arrow is turned away", () => {
-    const code = (line) => {
-      const trace = `Traceback (most recent call last):\n  File "a.py", line 3\n    ${line}\n          ^\nSyntaxError: no`;
-      const { unmount } = mount(
-        answer([
-          said(1, "user", `It fails:\n\n${trace}\n\nwhy?`),
-          said(1, "agent", "Your refund is done."),
-        ]),
-      );
-      const bubble = words().querySelector(".bub");
-      const box = within(bubble).getByRole("group", { name: "Code" });
-      expect(box.textContent).toBe(`${trace}\n`);
-      expect(box).toHaveAttribute("dir", "ltr");
-      // Sign for sign what was typed.
-      expect(bubble.textContent).toBe(`It fails:\n\n${trace}\n\nwhy?`);
-      const wraps = box.classList.contains("wraps");
-      unmount();
-      return wraps;
-    };
-    expect(code("x = 1 +")).toBe(true);
-    expect(code(`x = ${"1 + ".repeat(20)}`)).toBe(false);
+  it("sets pasted code as code, and wraps no line an arrow points into", () => {
+    const trace =
+      'Traceback (most recent call last):\n  File "a.py", line 3\n    x = 1 +\n          ^\nSyntaxError: no';
+    mount(
+      answer([
+        said(1, "user", `It fails:\n\n${trace}\n\nwhy?`),
+        said(1, "agent", "Your refund is done."),
+      ]),
+    );
+    const bubble = words().querySelector(".bub");
+    const box = within(bubble).getByRole("group", { name: "Code" });
+    expect(box.textContent).toBe(`${trace}\n`);
+    expect(box).toHaveAttribute("dir", "ltr");
+    // Sign for sign what was typed.
+    expect(bubble.textContent).toBe(`It fails:\n\n${trace}\n\nwhy?`);
+    expect(box.firstChild).toHaveStyle({ minWidth: "11ch" });
+    expect(pointedAt("a = 1;\nb = 2;")).toBe(0);
+    expect(pointedAt("long line here\n  ^^^\nx\n^")).toBe(14);
   });
 
   it("gives a third person on a call their own words", () => {

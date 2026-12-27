@@ -57,6 +57,9 @@ export interface ScreenAction {
 /** Remove from topic, where the opener does it itself so that its page
  * follows. Without it the claim does it by the reading's own topic. */
 export interface Removal {
+  /** The topic it removes from. A session a link opened there may be in
+   * another one: then nothing is offered. */
+  topicId?: string;
   run(id: string): Promise<unknown>;
   /** The topic it was moved out of while it is open here. */
   movedFrom: string | null;
@@ -261,6 +264,9 @@ export interface Reading {
   verdicts: TopicVerdictApi[];
   /** Whether the text of the conversation is not stored any more. */
   textMissing: boolean;
+  /** Of how many messages the AI was given none and only a part: known of a run
+   * or a call, whose words come with the reading. */
+  given?: { of: number; left: number; part: number } | null;
   /** It is from the row it was opened by: which traces it names is not known
    * yet, and nothing is said to be missing. */
   partial?: boolean;

@@ -27,6 +27,48 @@ export const namedOf = (exchanges) =>
       traceUrl: one.trace_url ?? null,
     }));
 
+/** Whether what a reading laid over the words (`over`, a ReadingOver) is of
+ * these turns: one that came before the words was laid over none of them. */
+export const isLaid = (over, exchanges) =>
+  Boolean(over) && over.lookedIn === exchanges.length;
+
+/** Whether it is known by now where it broke, or that nobody knows. The row of
+ * a topic's list may not tell: then its answer, while that is `waiting`, may. */
+export const knowsBreak = ({ exchanges, over, waiting }) =>
+  isLaid(over, exchanges) && (!over.failed || over.broke !== null || !waiting);
+
+/** The trace of the turn that broke, by the reading's answer: also where that
+ * turn is not loaded yet. Null where it broke nowhere, or nobody knows. */
+export function brokeTraceOf(reading) {
+  const { failure_present: failed, broke_turn: broke } =
+    reading?.diagnosis ?? {};
+  if (!failed) return null;
+  return reading.named.find((one) => one.turn === broke)?.traceId ?? null;
+}
+
+/**
+ * The place of the turn that broke, where a session begins that was opened
+ * from its topic; null for its beginning. While what draws the reading is on
+ * its way its answer alone says which trace broke; of a recorded call, which
+ * is one trace of many turns, that is not enough.
+ */
+export function breakOf({ exchanges, reading, over = null }) {
+  if (isLaid(over, exchanges) && over.broke) return over.broke.index;
+  const trace = brokeTraceOf(reading);
+  const turns = exchanges.filter((one) => one.traceId === trace);
+  return turns.length === 1 ? turns[0].index : null;
+}
+
+// How much of the messages the AI was given; null in an answer without words.
+const givenOf = (turns) =>
+  turns.length
+    ? {
+        of: turns.length,
+        left: turns.filter((one) => one.read === "none").length,
+        part: turns.filter((one) => one.read === "part").length,
+      }
+    : null;
+
 /** An answer of the transcript endpoint, with or without words, as a Reading
  * (screenTypes); null where no model read the conversation. */
 export function readingOf(answer, lens = DEFAULT_LENS) {
@@ -41,6 +83,7 @@ export function readingOf(answer, lens = DEFAULT_LENS) {
     named: namedOf(answer.exchanges),
     verdicts: answer.verdicts ?? [],
     textMissing: Boolean(answer.text_missing),
+    given: givenOf(answer.turns ?? []),
   };
 }
 

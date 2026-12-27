@@ -77,7 +77,7 @@ function FigureHead({ figures, figure, onFigure }) {
   if (figures.length < 2) return <span className="fh">{name}</span>;
   return (
     <>
-      <Tooltip title="What the lines show" arrow>
+      <Tooltip title="What the lines show" arrow describeChild>
         <Press
           className="text fh"
           aria-haspopup="menu"
@@ -244,7 +244,7 @@ Line.propTypes = {
 
 const NotLoaded = ({ from, to, onLoad }) => (
   <li>
-    <Tooltip title="A click loads them" arrow>
+    <Tooltip title="A click loads them" arrow describeChild>
       <Press className="tl skip" tabIndex={-1} onClick={() => onLoad(from - 1)}>
         <span className="n" aria-hidden="true">
           …
@@ -341,7 +341,12 @@ function useUnder(over) {
   }, [over]);
 }
 
-const isLong = (quote) => quote.red && sizeOf(tidy(quote.text)) > TWO_LINES;
+// The words of the reply that broke have two lines, also once somebody found
+// the reading wrong: no line of the list moves then.
+const isLong = (quote, broke) =>
+  quote.at.index === broke?.index &&
+  quote.at.message === broke.message &&
+  sizeOf(tidy(quote.text)) > TWO_LINES;
 
 /** The turns, one line each (TurnListProps in screenTypes). */
 export default function TurnList({
@@ -406,10 +411,7 @@ export default function TurnList({
   const shown = model.turns.some((turn) => turn.index === reading);
   const last = model.turns.at(-1);
   const silent =
-    !rest &&
-    over?.failed &&
-    over.brokeAt !== null &&
-    over.brokeAt === last?.index;
+    !rest && Boolean(over?.broke) && over.broke.index === last?.index;
   return (
     <nav
       className="turns"
@@ -482,7 +484,7 @@ export default function TurnList({
                 <li key={quote.n}>
                   <CutTip>
                     <Press
-                      className={`tl qt${isLong(quote) ? " two" : ""}`}
+                      className={`tl qt${isLong(quote, over.broke) ? " two" : ""}`}
                       data-v={quote.n}
                       data-to="words"
                       tabIndex={-1}

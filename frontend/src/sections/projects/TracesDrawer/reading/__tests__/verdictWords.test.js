@@ -82,9 +82,12 @@ describe("the red of a reading", () => {
 describe("the words", () => {
   it.each([
     [null, "AI reading, not reviewed."],
-    [mine(RIGHT), "You: right."],
+    [mine(RIGHT), "AI reading, found right by you."],
+    [mine(nothing), "Found wrong by you: nothing broke."],
+    [mine(inTurn(6)), "Found wrong by you: broke in turn 9."],
+    [mine(inTurn(2)), "Found wrong by you: another reason."],
     [by("Asha", RIGHT), "Asha: right."],
-    [mine(WRONG), "You: wrong."],
+    [mine(WRONG), "Found wrong by you."],
     [by("Asha", nothing), "Asha: wrong, nothing broke."],
     // Turn 6 of the reading is turn 9 on the screen, and 7 is not loaded.
     [by("Asha", inTurn(6)), "Asha: wrong, broke in turn 9."],

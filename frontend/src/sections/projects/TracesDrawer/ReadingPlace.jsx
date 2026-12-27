@@ -118,30 +118,50 @@ export function useWelcome({ id, reading, column, late }) {
   return reading;
 }
 
+// What of a turn takes room once it is laid over it: the line above the reply,
+// what is marked, and by that what folds and which calls are open.
+const shapeOf = (turn) =>
+  JSON.stringify([
+    turn?.here && [turn.here.message, turn.here.notes.length],
+    [...(turn?.marks ?? [])].map(([at, marks]) => [at, marks.length]),
+    [...(turn?.callMarks ?? [])].map(([at, marks]) => [at, marks.length]),
+    Boolean(turn?.answers),
+    turn?.above ?? null,
+  ]);
+
 /**
  * What came over the words while they were in sight: `{over, soft, meet, lay}`.
- * `lay(over)` takes what the reading gives. The first one that comes after the
- * words were drawn moves none of them: `soft` holds the turns that were in
- * sight then (`inSight()`), whose words are only tinted, until somebody goes to
- * one of them (`meet(index)`). `keep(change)` makes the change without moving
- * the turn one reads.
+ * `lay(over, partial)` takes what the reading gives, `partial` where it is that
+ * of the session's row alone, and more will be known. What becomes known after
+ * the words were drawn moves none of them: `soft` holds the turns it is of that
+ * were in sight then (`inSight()`), whose words are only tinted, until somebody
+ * goes to one of them (`meet(index)`). `keep(change)` makes the change without
+ * moving the turn one reads.
  */
 export function useLaid({ id, drawn, inSight, keep }) {
   const [laid, setLaid] = useState({ id, over: null, soft: null });
   const latest = useRef(null);
   latest.current = { id, drawn, inSight, keep, laid };
-  const lay = useCallback((over) => {
+  const lay = useCallback((over, partial = false) => {
     const now = latest.current;
-    const first = now.laid.id !== now.id || now.laid.over === null;
-    const next = (soft) => setLaid({ id: now.id, over, soft });
-    if (!over || !first || !now.drawn) {
-      next(first ? null : now.laid.soft);
+    const was = now.laid.id === now.id ? now.laid : null;
+    const comesIn = !was?.over || was.partial;
+    const next = (soft) => setLaid({ id: now.id, over, soft, partial });
+    if (!over || !comesIn || !now.drawn) {
+      next(was?.over ? was.soft : null);
       return;
     }
     // After what is being drawn now, and before it is painted.
     queueMicrotask(() => {
       if (latest.current.id !== now.id) return;
-      const soft = new Set(now.inSight());
+      const changed = now
+        .inSight()
+        .filter(
+          (index) =>
+            shapeOf(was?.over?.turns.get(index)) !==
+            shapeOf(over.turns.get(index)),
+        );
+      const soft = new Set([...(was?.soft ?? []), ...changed]);
       now.keep(() => next(soft));
     });
   }, []);

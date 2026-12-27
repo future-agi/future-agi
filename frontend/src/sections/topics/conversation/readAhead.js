@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
+import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace";
 import { readingQuery, transcriptQuery } from "../explore/api/topicSessionsApi";
 
 // Reading a conversation before it is opened, so that its words are there when
@@ -14,8 +15,10 @@ const queriesOf = ({ projectId, lens }, id) => [
   readingQuery(projectId, id, lens),
 ];
 
-/** Asks for the words and the reading of a conversation ahead. */
+/** Asks for the words and the reading of a conversation ahead, and for what
+ * draws them. */
 export function readAhead(client, scope, id) {
+  preloadReading();
   queriesOf(scope, id).forEach((query) => client.prefetchQuery(query));
 }
 

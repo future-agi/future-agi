@@ -2948,6 +2948,10 @@ describe("live topic conversations", () => {
   });
 
   it("offers no Remove to someone who can't change topics", () => {
+    mount({ example: "u1" });
+    // Of this topic alone: a link may have opened one that is in another.
+    expect(handed().removal).toMatchObject({ topicId: "t1" });
+    cleanup();
     h.canRun = false;
     mount({ example: "u1" });
     expect(handed().removal).toBeNull();

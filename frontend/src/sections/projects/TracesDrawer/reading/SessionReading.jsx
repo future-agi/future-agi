@@ -252,12 +252,10 @@ function Review({ id, list, broke, numberOf, mine, can, onAnswer }) {
           id={id}
           tabIndex={newest ? 0 : undefined}
         >
-          {who && (
-            <>
-              <span className="sr">AI reading. </span>
-              <bdi>{who}</bdi>
-            </>
+          {(who || isWrong(newest)) && (
+            <span className="sr">AI reading. </span>
           )}
+          {who && <bdi>{who}</bdi>}
           <span>{rest}</span>
           {others > 0 && (
             <span>
@@ -564,9 +562,10 @@ export default function SessionReading({
   );
   const send = useRef(onOver);
   send.current = onOver;
+  const partial = Boolean(reading.partial);
   useLayoutEffect(() => {
-    send.current(over);
-  }, [over]);
+    send.current(over, partial);
+  }, [over, partial]);
   useLayoutEffect(() => () => send.current(null), []);
 
   // The same results as the tab shows, once it or the screen has read them:
@@ -692,6 +691,7 @@ export default function SessionReading({
   });
   const evals = evalsRow({ over, reading, exchanges, session, one });
   const { topic } = reading;
+  const elsewhere = Boolean(ways?.topicId) && ways.topicId !== topic?.id;
   const review = (id) => (
     <>
       <Review
@@ -749,7 +749,7 @@ export default function SessionReading({
           topic={topic}
           href={topic && liveTopicHref(projectId, topic.lens, topic.id)}
           one={one}
-          can={can}
+          can={can && !elsewhere}
           wrong={wrong}
           removal={removal}
           onRemove={remove}
@@ -823,7 +823,8 @@ SessionReading.propTypes = {
   // The project's words for the outcomes.
   labels: PropTypes.object,
   can: PropTypes.bool,
-  // {run, movedFrom, onUndo}: the opener removes it from its topic itself.
+  // {topicId, run, movedFrom, onUndo}: the opener removes it from its topic
+  // itself.
   removal: PropTypes.object,
   choosing: PropTypes.bool,
   onChoosing: PropTypes.func,

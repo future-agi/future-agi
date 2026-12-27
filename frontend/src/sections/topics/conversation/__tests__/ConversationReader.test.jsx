@@ -61,8 +61,10 @@ const mount = async (props = {}) => {
     />
   );
   const page = render(ui(), { wrapper: Wrap });
-  await waitFor(() =>
-    expect(document.querySelector(".turn, .gone")).not.toBeNull(),
+  // The part that draws a reading is loaded with the first one there is.
+  await waitFor(
+    () => expect(document.querySelector(".turn, .gone")).not.toBeNull(),
+    { timeout: 10000 },
   );
   return { ...page, again: (now) => page.rerender(ui(now)) };
 };
@@ -100,6 +102,39 @@ describe("a conversation in Insights", () => {
     );
     expect(document.querySelectorAll(".reply.open")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Show replies" })).toBeVisible();
+  });
+
+  it("opens there also where only the reading's answer is in time", async () => {
+    data = long(12, 5);
+    let send;
+    http.get.mockImplementation((url, { params }) =>
+      params.words === false
+        ? new Promise((resolve) => {
+            send = () => resolve({ data: { result: { ...data, turns: [] } } });
+          })
+        : Promise.resolve({ data: { result: data } }),
+    );
+    // From a link: its row is not known yet.
+    render(
+      <ConversationReader
+        onClose={vi.fn()}
+        projectId="p1"
+        rowData={{ session_id: data.unit_id }}
+        topic={TOPIC}
+        awaitsReading
+      />,
+      { wrapper: Wrap },
+    );
+    await waitFor(() => expect(send).toBeDefined());
+    // The words wait for it, and nothing says that they are there.
+    expect(document.querySelector(".turn")).toBeNull();
+    await act(async () => send());
+    await waitFor(
+      () => expect(document.querySelector("#turn-5 .here")).not.toBeNull(),
+      { timeout: 10000 },
+    );
+    // Laid over in full: nobody has seen the words without it.
+    expect(document.querySelector(".turn.soft")).toBeNull();
   });
 
   it("opens from the map at its beginning, every reply open", async () => {
@@ -154,7 +189,9 @@ describe("a conversation in Insights", () => {
     data = refund({ turns: [], text_missing: true });
     await mount({ topic: TOPIC, known: known() });
     expect(
-      await screen.findByText("The words of this session are no longer stored."),
+      await screen.findByText(
+        "The words of this session are no longer stored.",
+      ),
     ).toBeVisible();
     expect(screen.getByText("“Your refund is done.”")).toBeVisible();
     expect(

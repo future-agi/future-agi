@@ -209,11 +209,29 @@ describe("what does not fit", () => {
     expect(notes(lay(data, failed("timed out after 10 s")))).toEqual([]);
   });
 
+  it("says what of a run or a call the AI was not given", () => {
+    const given = (...reads) => {
+      const data = refund();
+      data.turns.forEach((one, k) => {
+        one.read = reads[k] ?? "whole";
+      });
+      return notes(lay(data));
+    };
+    expect(given()).toEqual([]);
+    expect(given("whole", "none", "none")).toEqual([
+      "The AI read 3 of these 5 messages.",
+    ]);
+    expect(given("whole", "part")).toEqual([
+      "The AI read 1 long message only in part.",
+    ]);
+  });
+
   it("puts an eval that failed where the reading finds nothing in the title", () => {
     const evals = [{ name: "Task completion", passed: false }];
+    const metrics = { ...found().metrics, error_count: 3 };
     const data = refund({
       outcome: "resolved",
-      diagnosis: found({ failure_present: false, evals }),
+      diagnosis: found({ failure_present: false, evals, metrics }),
     });
     const laid = lay(data);
     expect(laid.over.title).toBe(
@@ -221,6 +239,7 @@ describe("what does not fit", () => {
     );
     expect(notes(laid)).toEqual([
       "Task completion failed it, the reading found no failure.",
+      "3 steps failed, the reading does not mention them.",
     ]);
   });
 });
