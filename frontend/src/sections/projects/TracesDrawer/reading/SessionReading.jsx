@@ -673,8 +673,8 @@ export default function SessionReading({
   };
 
   const items = useMemo(
-    () => (over ? misfits({ over, reading, exchanges, total }) : []),
-    [over, reading, exchanges, total],
+    () => (over ? misfits({ over, reading, exchanges, total, one }) : []),
+    [over, reading, exchanges, total, one],
   );
   if (!over || hidden) return null;
   const words = exchanges.length > 0;

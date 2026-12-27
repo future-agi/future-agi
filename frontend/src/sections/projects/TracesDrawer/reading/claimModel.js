@@ -55,6 +55,20 @@ function runMisfit(over, exchanges, claim) {
   };
 }
 
+// What the record knows to have failed. The number stored with a reading is that
+// of the traces that hold something failed: the turns of a session, and 1 of a
+// run or a call, whose failed calls are counted where all of them are here.
+function failedIn({ errors, exchanges, one }) {
+  if (one === "session") return `Something failed in ${count(errors, "turn")}`;
+  const failed = exchanges
+    .flatMap((exchange) => exchange.messages)
+    .filter((message) => message.tool?.failed);
+  const all = exchanges.every((exchange) => exchange.toolCount !== null);
+  return all && failed.length
+    ? `${count(failed.length, "step")} failed`
+    : `Something failed in this ${one}`;
+}
+
 /**
  * What does not fit between the reading and the words, as `[{text, to, rest,
  * quote, load, trace}]`: nothing where everything fits. `to` is the place of a
@@ -62,7 +76,14 @@ function runMisfit(over, exchanges, claim) {
  * loaded, `trace` the trace a quote was noted in. It never says that words are
  * not in the conversation, only that they were not found where it looked.
  */
-export function misfits({ over, reading, exchanges, total, asksAll = false }) {
+export function misfits({
+  over,
+  reading,
+  exchanges,
+  total,
+  asksAll = false,
+  one = "session",
+}) {
   const { diagnosis, partial, named } = reading;
   const out = [];
   const loaded = exchanges.length;
@@ -81,12 +102,14 @@ export function misfits({ over, reading, exchanges, total, asksAll = false }) {
   const { evals: missed, errors } = missedOf(diagnosis);
   if (missed.length) {
     out.push({
-      text: `${inWords(missed)} failed it, the reading found no failure.`,
+      text: `${inWords(missed)} failed ${one === "session" ? "in at least one turn" : "it"}, the reading found no failure.`,
     });
   }
   if (errors) {
+    // What the agent did may tell of it, though it is no failure of its own.
+    const told = FAILED.test(over.why);
     out.push({
-      text: `${count(errors, "step")} failed, the reading does not mention ${errors === 1 ? "it" : "them"}.`,
+      text: `${failedIn({ errors, exchanges, one })}${told ? "." : ", the reading found no failure."}`,
     });
   }
   // Known of a run or a call alone, whose words come with their reading.

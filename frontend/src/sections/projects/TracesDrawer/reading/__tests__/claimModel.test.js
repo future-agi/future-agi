@@ -10,7 +10,15 @@ import {
 } from "../claimModel";
 import { readingOver } from "../readingModel";
 import { reactionOf } from "../readingWords";
-import { answer, found, long, refund, said, talkOf } from "./conversations";
+import {
+  answer,
+  called,
+  found,
+  long,
+  refund,
+  said,
+  talkOf,
+} from "./conversations";
 
 const lay = (data, change = (words) => words) => {
   const { exchanges: all, reading } = talkOf(data);
@@ -257,9 +265,47 @@ describe("what does not fit", () => {
       "The reading finds nothing wrong, an eval does",
     );
     expect(notes(laid)).toEqual([
-      "Task completion failed it, the reading found no failure.",
-      "3 steps failed, the reading does not mention them.",
+      "Task completion failed in at least one turn, the reading found no failure.",
+      "Something failed in 3 turns, the reading found no failure.",
     ]);
+    expect(notes(laid, { one: "run" })[0]).toBe(
+      "Task completion failed it, the reading found no failure.",
+    );
+  });
+
+  it("says what failed in the measure that is stored, and only what was compared", () => {
+    const failing = (did, { unlisted = false } = {}) => {
+      const metrics = { ...found().metrics, error_count: 1 };
+      const laid = lay(
+        answer(
+          [
+            said(1, "user", "Fix it"),
+            called(1, "search", "{}", "", { error: "timed out" }),
+            called(1, "search", "{}", "", { error: "timed out" }),
+            said(1, "agent", "Which file do you mean?", {
+              steps_unlisted: unlisted,
+            }),
+          ],
+          {
+            outcome: "resolved",
+            diagnosis: found({ failure_present: false, did, metrics }),
+          },
+        ),
+      );
+      return ["run", "session"].map((one) => notes(laid, { one })[0]);
+    };
+    expect(failing("Asked which file is meant")).toEqual([
+      "2 steps failed, the reading found no failure.",
+      "Something failed in 1 turn, the reading found no failure.",
+    ]);
+    expect(failing("The search failed twice, so it asked the user")).toEqual([
+      "2 steps failed.",
+      "Something failed in 1 turn.",
+    ]);
+    // Not all of its calls are listed.
+    expect(failing("Asked which file is meant", { unlisted: true })[0]).toBe(
+      "Something failed in this run, the reading found no failure.",
+    );
   });
 });
 
