@@ -415,6 +415,9 @@ Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 - A budget under which no call was let through is kept for one hour.
 - As in every run with a budget in Redis, a call to `/v1/messages` in such a run gets
   `402 run_budget_unenforceable`.
+- A gateway without Redis keeps the budget of a run too, in its memory and for its own calls
+  only. There, a call that sends only the ID of the run is held to that budget as well, and
+  can get `402 agent_budget_exhausted`. `/v1/messages` does not count in such a run.
 
 **Who notices:** agents that send the budget only with the first call of a run.
 
@@ -424,7 +427,9 @@ it again with a higher budget. When a later one gets it, start a new run.
 Proof: `TestTheBudgetOfARefusedFirstCallHoldsForTheRun`,
 `TestARefusedFirstCallCanBeSentAgainWithAHigherBudget`,
 `TestABudgetHoldsWhateverRefusesTheFirstCall`, `TestTwoFirstCallsWithDifferentBudgets`,
-`TestARefusedFirstCallSetsTheBudgetOfItsRun`.
+`TestARefusedFirstCallSetsTheBudgetOfItsRun`,
+`TestNoRedisRunIDAloneIsHeldToTheBudgetOfTheRun`,
+`TestNoRedisRunIDAloneIsHeldToABudgetSetAfterItsHook`.
 
 ### Batch results have a memory limit on a gateway without Redis
 
@@ -9318,8 +9323,10 @@ ignored. Now, on chat completions:
   never sent. A model with no price cannot be held under a cap or a budget:
   402 `call_cap_unenforceable`, unless the org sets
   `routing.agents.unpriced_under_cap` to `allow`. A cap needs no Redis.
-- **No Redis.** A run budget needs the gateway's Redis. Without it, a call
-  that sends a run budget gets 503 `budget_state_unavailable`; with Redis
+- **No Redis.** Without Redis, each gateway keeps a run's budget in its own
+  memory: it counts only its own calls, and forgets them at a restart. An
+  org with `budgets.admission_caps_enabled` needs Redis for a run budget: a
+  call that sends one gets 503 `budget_state_unavailable`. With Redis
   configured but unreachable, every call that names a run gets it. An org
   that sets `budgets.fail_mode` to `open` is served instead, with nothing
   held.
