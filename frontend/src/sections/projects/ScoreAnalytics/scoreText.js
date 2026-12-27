@@ -764,10 +764,22 @@ export function crossedAnswers({ labels, matrix }) {
 // too: where there is none, chance gives one of about 1 / sqrt(n - 1).
 const CLEAR_Z = 2.576;
 
+/** How many things have both of two compared scores: "56 traces"; "12 items"
+ * where some are spans, or not all are listed to tell. */
+function sharedByBoth({ n, points = [], pairs = [], points_truncated: isCut }) {
+  const listed = [...points, ...pairs];
+  const spans = listed.filter((entry) => entry.span_id).length;
+  return countOf(
+    n,
+    isCut ? {} : { traces: listed.length - spans, spans, sessions: 0 },
+  );
+}
+
 /** What two scores of the same things have to do with each other. */
 export function compareText(agreement, name) {
   const other = agreement.label.name;
   const { n } = agreement;
+  const counted = sharedByBoth(agreement);
   if (agreement.kind === "numeric") {
     const link = agreement.spearman ?? agreement.pearson;
     const hint =
@@ -776,7 +788,7 @@ export function compareText(agreement, name) {
         : `Spearman ${agreement.spearman?.toFixed(2) ?? "—"}, Pearson ${
             agreement.pearson?.toFixed(2) ?? "—"
           }: 1 is always together, 0 is unrelated, -1 is always opposite.`;
-    const both = `${n.toLocaleString()} have both scores.`;
+    const both = `${counted} have both scores.`;
     if (link == null)
       return {
         text: `${both} One of the two never changes, so they cannot be set against each other.`,
@@ -812,13 +824,13 @@ export function compareText(agreement, name) {
   const { rows, columns } = crossedAnswers(agreement);
   if (!rows.some((value) => columns.includes(value)))
     return {
-      text: `${n.toLocaleString()} have both scores. The two use different answers: the table shows which go together.`,
+      text: `${counted} have both scores. The two use different answers: the table shows which go together.`,
       hint: "",
     };
   const same = agreement.matrix.reduce((sum, row, i) => sum + row[i], 0);
   const chance = Math.round(matchesByChance(agreement.matrix));
   return {
-    text: `${n.toLocaleString()} have both scores, and the two say the same on ${same.toLocaleString()}. By chance it would be about ${chance.toLocaleString()}.`,
+    text: `${counted} have both scores, and the two say the same on ${same.toLocaleString()}. By chance it would be about ${chance.toLocaleString()}.`,
     hint:
       agreement.kappa == null
         ? ""

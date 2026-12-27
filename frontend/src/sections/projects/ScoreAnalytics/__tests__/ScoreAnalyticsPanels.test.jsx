@@ -1654,8 +1654,11 @@ describe("two scores", () => {
       points_truncated: true,
     });
     // On the scales of the two scores, not only as far as the answers go.
-    expect(screen.getByText("accuracy, 0 to 1")).toBeInTheDocument();
-    expect(screen.getByText("helpfulness, 0 to 10")).toBeInTheDocument();
+    expect(screen.getByText("accuracy")).toBeInTheDocument();
+    expect(screen.getByText("helpfulness")).toBeInTheDocument();
+    expect(
+      screen.getAllByTestId("score-tick").map((tick) => tick.textContent),
+    ).toEqual(["0", "0.5", "1", "0", "5", "10"]);
     // Two traces in the same place are one dot that says so.
     expect(screen.getAllByTestId("score-dot")).toHaveLength(2);
     expect(
@@ -1671,6 +1674,25 @@ describe("two scores", () => {
       screen.getByRole("link", { name: "helpfulness 1, accuracy 0.2. Open" }),
     ).toHaveAttribute("href", "/dashboard/observe/p1/trace/t1");
     expect(screen.getByText(/The chart shows 3 of 600/)).toBeInTheDocument();
+  });
+
+  it("names every star along its axis", () => {
+    compare("a", {
+      ...base,
+      label: label("s"),
+      scale: { min: 1, max: 5 },
+      kind: "numeric",
+      status: "ok",
+      n: 6,
+      spearman: 0.9,
+      points: [
+        { x: 1, y: 2, trace_id: "t1", span_id: null },
+        { x: 8, y: 4, trace_id: "t2", span_id: null },
+      ],
+    });
+    expect(
+      screen.getAllByTestId("score-tick").map((tick) => tick.textContent),
+    ).toEqual(["1", "2", "3", "4", "5", "0", "5", "10"]);
   });
 
   it("shows one table for two sets of answers, and lists a cell", () => {

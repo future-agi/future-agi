@@ -57,6 +57,13 @@ const dotsOf = (points) => {
 };
 
 const DOT = { hit: 14, one: 7, most: 13 };
+const AXIS = 36;
+
+/** The numbers along an axis: every star, else its ends and the middle. */
+const ticksOf = (min, max, type) =>
+  type === "star" && Number.isInteger(min) && max - min <= 10
+    ? [...Array(Math.floor(max - min) + 1).keys()].map((step) => min + step)
+    : [min, (min + max) / 2, max];
 
 function Points({ projectId, points, x, y, itemsFrom }) {
   const stops = useOneTabStop();
@@ -71,12 +78,24 @@ function Points({ projectId, points, x, y, itemsFrom }) {
   const [x0, x1] = range("x", x.scale);
   const [y0, y1] = range("y", y.scale);
   const scaleOf = (min, max) => ({ min, max });
+  // Inside the frame, with room for a dot at either end.
+  const placeOf = (value, min, max) =>
+    `${4 + ((value - min) / (max - min)) * 92}%`;
   const dots = dotsOf(points);
+  const tick = {
+    variant: "caption",
+    "aria-hidden": true,
+    "data-testid": "score-tick",
+  };
+  const tickSx = {
+    position: "absolute",
+    color: "text.tertiary",
+    fontVariantNumeric: "tabular-nums",
+  };
   return (
     <Box sx={{ maxWidth: 640 }}>
       <Typography variant="caption" sx={{ color: "text.tertiary" }}>
-        {y.name}, {number(y0, null, scaleOf(y0, y1))} to{" "}
-        {number(y1, null, scaleOf(y0, y1))}
+        {y.name}
       </Typography>
       <Box
         role="group"
@@ -85,12 +104,43 @@ function Points({ projectId, points, x, y, itemsFrom }) {
         sx={{
           position: "relative",
           height: PLOT,
-          my: 0.5,
+          mt: 0.5,
+          ml: `${AXIS}px`,
           borderLeft: "1px solid",
           borderBottom: "1px solid",
           borderColor: "divider",
         }}
       >
+        {ticksOf(y0, y1, y.type).map((value) => (
+          <Typography
+            key={`y${value}`}
+            {...tick}
+            sx={{
+              ...tickSx,
+              right: "100%",
+              bottom: placeOf(value, y0, y1),
+              transform: "translateY(50%)",
+              pr: 0.75,
+            }}
+          >
+            {number(value, null, scaleOf(y0, y1))}
+          </Typography>
+        ))}
+        {ticksOf(x0, x1, x.type).map((value) => (
+          <Typography
+            key={`x${value}`}
+            {...tick}
+            sx={{
+              ...tickSx,
+              top: "100%",
+              left: placeOf(value, x0, x1),
+              transform: "translateX(-50%)",
+              pt: 0.25,
+            }}
+          >
+            {number(value, null, scaleOf(x0, x1))}
+          </Typography>
+        ))}
         {dots.map((dot, index) => {
           const count = dot.points.length;
           const said = `${x.name} ${number(
@@ -122,8 +172,8 @@ function Points({ projectId, points, x, y, itemsFrom }) {
                   height: DOT.hit,
                   ml: `${-DOT.hit / 2}px`,
                   mb: `${-DOT.hit / 2}px`,
-                  left: `${4 + ((dot.x - x0) / (x1 - x0)) * 92}%`,
-                  bottom: `${4 + ((dot.y - y0) / (y1 - y0)) * 92}%`,
+                  left: placeOf(dot.x, x0, x1),
+                  bottom: placeOf(dot.y, y0, y1),
                   borderRadius: "50%",
                   "&::after": {
                     content: '""',
@@ -144,16 +194,17 @@ function Points({ projectId, points, x, y, itemsFrom }) {
       <Typography
         variant="caption"
         component="p"
-        sx={{ color: "text.tertiary", textAlign: "right" }}
+        // Below the numbers of the axis.
+        sx={{ color: "text.tertiary", textAlign: "right", pt: 2.25 }}
       >
-        {x.name}, {number(x0, null, scaleOf(x0, x1))} to{" "}
-        {number(x1, null, scaleOf(x0, x1))}
+        {x.name}
       </Typography>
     </Box>
   );
 }
 const axisShape = PropTypes.shape({
   name: PropTypes.string.isRequired,
+  type: PropTypes.string,
   scale: PropTypes.object,
 });
 Points.propTypes = {
@@ -381,8 +432,8 @@ export default function CompareScores({
         <Points
           projectId={projectId}
           points={agreement.points}
-          x={{ name: label.name, scale }}
-          y={{ name: other.name, scale: agreement.scale }}
+          x={{ name: label.name, type: label.type, scale }}
+          y={{ name: other.name, type: other.type, scale: agreement.scale }}
           itemsFrom={itemsFrom}
         />
       ) : (

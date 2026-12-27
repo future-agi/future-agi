@@ -916,11 +916,12 @@ describe("two scores set against each other", () => {
           [4, 1],
           [1, 4],
         ],
+        pairs: Array(10).fill({ trace_id: "t1", span_id: null }),
       },
       "Judge",
     );
     expect(text).toBe(
-      "10 have both scores, and the two say the same on 8. By chance it would be about 5.",
+      "10 traces have both scores, and the two say the same on 8. By chance it would be about 5.",
     );
     expect(hint).toMatch(/^Cohen's kappa 0\.60/);
   });
@@ -937,13 +938,14 @@ describe("two scores set against each other", () => {
         [5, 0, 8],
         [0, 0, 0],
       ],
+      pairs: [{ span_id: null }, { span_id: "s1" }],
     };
     expect(crossedAnswers(agreement)).toEqual({
       rows: ["Too long"],
       columns: ["Correct", "Wrong"],
     });
     expect(compareText(agreement, "Problems")).toEqual({
-      text: "13 have both scores. The two use different answers: the table shows which go together.",
+      text: "13 items have both scores. The two use different answers: the table shows which go together.",
       hint: "",
     });
   });
@@ -967,9 +969,16 @@ describe("two scores set against each other", () => {
     [0.8, 15, "Where Quality is high, accuracy is nearly always high too."],
   ])("reads a link of %s between %s of two numbers", (link, n, sentence) => {
     const { text } = compareText(
-      { label: label("b"), kind: "numeric", n, spearman: link, pearson: link },
+      {
+        label: label("b"),
+        kind: "numeric",
+        n,
+        spearman: link,
+        pearson: link,
+        points: [{ x: 1, y: 2, trace_id: "t1", span_id: "s1" }],
+      },
       "Quality",
     );
-    expect(text).toBe(`${n} have both scores. ${sentence}`);
+    expect(text).toBe(`${n} spans have both scores. ${sentence}`);
   });
 });
