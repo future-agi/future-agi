@@ -7708,10 +7708,29 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         )
                     )
                 else:
-                    # Score.save() writes value_history and bulk_update bypasses
+                    needs_trace_backfill = bool(span_trace_id and not score.trace_id)
+                    needs_project_update = bool(
+                        tracer_project_id
+                        and str(score.tracer_project_id or "") != str(tracer_project_id)
+                    )
+                    value_changed = score.value != value or type(
+                        score.value
+                    ) is not type(value)
+                    unchanged = (
+                        not value_changed
+                        and (score.notes or "") == (per_label_notes or "")
+                        and score.source_type == item.source_type
+                        and score.score_source == "human"
+                        and score.organization_id == request.organization.pk
+                        and not needs_trace_backfill
+                        and not needs_project_update
+                    )
+                    if unchanged:
+                        continue
+                    # Score.save() writes value_history and bulk_update skips
                     # it. The row just read IS the previous version, so the entry
                     # is built here rather than re-reading it as save() must.
-                    if score.value != value:
+                    if value_changed:
                         score.value_history = Score.appended_value_history(
                             score.value,
                             score.value_history,
