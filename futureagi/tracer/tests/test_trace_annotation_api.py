@@ -991,15 +991,20 @@ class TestTraceAnnotationAPI:
         assert resp_a.data["result"]["notes_created"] == 1
         assert resp_b.data["result"]["notes_created"] == 1
 
+        import json
+
         read_a = auth_client.get(
             f"{TRACE_ANNOTATION_URL}get_annotation_values/",
-            {"observation_span_id": shared_span_id, "annotators": [str(user.id)]},
+            {
+                "observation_span_id": shared_span_id,
+                "annotators": json.dumps([str(user.id)]),
+            },
         )
         read_b = other_client.get(
             f"{TRACE_ANNOTATION_URL}get_annotation_values/",
             {
                 "observation_span_id": shared_span_id,
-                "annotators": [str(other_user.id)],
+                "annotators": json.dumps([str(other_user.id)]),
             },
         )
         assert read_a.status_code == status.HTTP_200_OK, read_a.data
