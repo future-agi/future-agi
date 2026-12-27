@@ -459,10 +459,14 @@ def _env_switch(name: str, default: bool) -> bool:
 # Whether the nightly retention jobs delete expired data for good. None, not set: they
 # count and log it, and delete only by days that the people of a self-hosted server
 # entered themselves (tfc/retention_switch.py).
+_retention_deletes_data = os.getenv("RETENTION_DELETES_DATA", "").strip().lower()
+if _retention_deletes_data not in {"", "true", "false"}:
+    # Only the one word deletes. A typo stops the start, as for the switches above.
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("RETENTION_DELETES_DATA must be true or false")
 RETENTION_DELETES_DATA = (
-    _env_switch("RETENTION_DELETES_DATA", False)
-    if os.getenv("RETENTION_DELETES_DATA", "").strip()
-    else None
+    _retention_deletes_data == "true" if _retention_deletes_data else None
 )
 
 

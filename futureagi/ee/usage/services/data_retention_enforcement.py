@@ -634,17 +634,37 @@ def enforce_org_data_retention(
     return result
 
 
-def _cloud_recording_days(failed: set[str]) -> dict[str, int]:
-    """The days of Cloud's own nightly job, which goes by the plan of every company."""
+def count_expired_insight_reports(
+    org_id: str, days: int, *, now: datetime | None = None
+) -> Expired:
+    """The Insight reports on traces older than ``days``: their content is emptied."""
+    from tracer.models.insights import InsightRun
+
+    cutoff = (now or timezone.now()) - timedelta(days=days)
+    return Expired(
+        org_id,
+        "insight_reports",
+        days,
+        **count_expired(
+            InsightRun,
+            Q(organization_id=org_id, source_created_at__lt=cutoff),
+            "source_created_at",
+        ),
+    )
+
+
+def _days_of_the_cloud_job(data_type: str, failed: set[str]) -> dict[str, int]:
+    """Cloud's own nightly job goes by the plan of every company."""
     from ee.usage.tasks import retention as cloud_job
 
-    days_by_org = getattr(cloud_job, "recording_days_by_org", None)
-    return days_by_org(failed) if callable(days_by_org) else {}
+    days_by_org = getattr(cloud_job, "days_by_org", None)
+    return days_by_org(data_type, failed) if callable(days_by_org) else {}
 
 
 def expired_org_data(failed: set[str]) -> Iterator[Expired]:
-    """What the nightly jobs find past the days of each organization, for eval results
-    and recordings. Deletes nothing. ``failed`` gets those whose days cannot be read."""
+    """What the nightly jobs find past the days of each organization, for eval results,
+    recordings and Insight reports. Deletes nothing. ``failed`` gets those whose days
+    cannot be read."""
     now = timezone.now()
     unread: set[str] = set()
     evals = active_retention_days_by_org(
@@ -658,8 +678,13 @@ def expired_org_data(failed: set[str]) -> Iterator[Expired]:
         RetentionDataTypeChoices.SIMULATION_RECORDINGS, failed=unread
     )
     # Both jobs run, so the shorter days decide.
-    for org_id, days in _cloud_recording_days(unread).items():
+    for org_id, days in _days_of_the_cloud_job("sim_recordings", unread).items():
         recordings[org_id] = min(days, recordings.get(org_id, days))
     failed |= unread
     for org_id, days in sorted(recordings.items()):
         yield count_expired_recordings(org_id, days, now=now)
+    unread = set()
+    reports = _days_of_the_cloud_job("traces", unread)
+    failed |= unread
+    for org_id, days in sorted(reports.items()):
+        yield count_expired_insight_reports(org_id, days, now=now)

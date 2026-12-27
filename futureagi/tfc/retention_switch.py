@@ -31,7 +31,7 @@ def retention_deletes(*, entered: bool = False) -> bool:
     server of one's own that is the word of the people who run it, so such days delete
     there while the switch is not set. On Cloud a customer types them.
     """
-    switch = settings.RETENTION_DELETES_DATA
+    switch: bool | None = settings.RETENTION_DELETES_DATA
     if switch is not None:
         return switch
     return entered and not apps.is_installed("ee.cloud.control_plane")

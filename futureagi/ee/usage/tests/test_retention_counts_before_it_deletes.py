@@ -311,7 +311,10 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
     rp.OrganizationRetentionPolicy.objects.filter(organization=plain[0]).delete()
     days = {str(saved[0].pk): 90, str(plain[0].pk): 14}
     with patch.object(
-        cloud_job, "recording_days_by_org", lambda _failed: days, create=True
+        cloud_job,
+        "days_by_org",
+        lambda kind, _failed: days if kind == "sim_recordings" else {},
+        create=True,
     ):
         lines = [json.loads(line) for line in _report("--json").splitlines()]
 

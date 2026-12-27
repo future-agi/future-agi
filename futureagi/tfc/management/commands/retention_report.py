@@ -4,8 +4,9 @@ Usage:
     python manage.py retention_report
     python manage.py retention_report --json
 
-Reads only, whether ``RETENTION_DELETES_DATA`` is on or off. ``hidden`` rows are out of
-the customers' sight already, and no job deletes them.
+Changes nothing, whether ``RETENTION_DELETES_DATA`` is on or off: what a look-up stores on
+its way, such as a first free subscription, is rolled back. ``hidden`` rows are out of the
+customers' sight already, and no job deletes them.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from dataclasses import asdict
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from tfc.retention_switch import Expired
 
@@ -49,6 +51,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        with transaction.atomic():
+            self._report(options)
+            transaction.set_rollback(True)
+
+    def _report(self, options) -> None:
         failed: set[str] = set()
         windows = 0
         total = 0
