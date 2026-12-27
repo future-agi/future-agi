@@ -118508,6 +118508,8 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCa
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersDefault = ``;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicFiltersMax = 300;
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax = 2000;
+
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault =
   false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault =
@@ -118693,6 +118695,13 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
         )
         .describe(
           "What the topic page was narrowed to, in words; blank for the whole topic.",
+        ),
+      source_ids: zod
+        .array(zod.guid())
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTopicSourceIdsMax)
+        .optional()
+        .describe(
+          "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
         ),
     })
     .optional()
@@ -198278,7 +198287,8 @@ export const TracerTopicsAlertsListResponse = zod.object({
           days: zod.number(),
           judged_from: zod.string().min(1),
           line: zod.number(),
-          margin: zod.number(),
+          margin_over: zod.number(),
+          margin_under: zod.number(),
         }),
         made_by: zod.object({
           id: zod.guid(),
@@ -198376,7 +198386,8 @@ export const TracerTopicsAlertsCreateResponse = zod.object({
         days: zod.number(),
         judged_from: zod.string().min(1),
         line: zod.number(),
-        margin: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
       }),
       made_by: zod.object({
         id: zod.guid(),
@@ -198427,7 +198438,8 @@ export const TracerTopicsAlertsLevelListResponse = zod.object({
       days: zod.number(),
       judged_from: zod.string().min(1),
       line: zod.number(),
-      margin: zod.number(),
+      margin_over: zod.number(),
+      margin_under: zod.number(),
     }),
     goal: zod.number(),
     behind: zod.boolean(),
@@ -198502,7 +198514,8 @@ export const TracerTopicsAlertsPartialUpdateResponse = zod.object({
         days: zod.number(),
         judged_from: zod.string().min(1),
         line: zod.number(),
-        margin: zod.number(),
+        margin_over: zod.number(),
+        margin_under: zod.number(),
       }),
       made_by: zod.object({
         id: zod.guid(),
@@ -201582,6 +201595,9 @@ export const TracerTopicsSimulationsListResponse = zod.object({
           .min(tracerTopicsSimulationsListResponseResultResultsItemWasMin)
           .max(tracerTopicsSimulationsListResponseResultResultsItemWasMax),
         cases: zod.number(),
+        tried: zod.number(),
+        held: zod.number(),
+        through: zod.string().min(1),
         finished_at: zod.iso.datetime({ offset: true }),
         fix_run_id: zod.guid(),
         environment_id: zod.guid(),
@@ -202615,6 +202631,7 @@ export const TracerTopicsLoopListResponse = zod.object({
         environment_name: zod.string().min(1),
         session_ids: zod.array(zod.string().min(1)),
         tests: zod.number(),
+        covers: zod.boolean(),
       }),
     ),
   }),

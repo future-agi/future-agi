@@ -56237,6 +56237,11 @@ export interface TopicSourceApi {
    * @maxLength 300
    */
   filters?: string;
+  /**
+   * Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.
+   * @maxItems 2000
+   */
+  source_ids?: string[];
 }
 
 /**
@@ -84990,7 +84995,8 @@ export interface TopicAlertLevelApi {
   /** @minLength 1 */
   judged_from: string;
   line: number;
-  margin: number;
+  margin_over: number;
+  margin_under: number;
 }
 
 export interface TopicMakerApi {
@@ -87745,6 +87751,10 @@ export interface TopicSimulationApi {
    */
   was: number;
   cases: number;
+  tried: number;
+  held: number;
+  /** @minLength 1 */
+  through: string;
   finished_at: string;
   fix_run_id: string;
   environment_id: string;
@@ -88863,6 +88873,7 @@ export interface TopicLoopSharedApi {
   environment_name: string;
   session_ids: string[];
   tests: number;
+  covers: boolean;
 }
 
 export interface TopicLoopApi {

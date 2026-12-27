@@ -325794,6 +325794,15 @@
                     "type": "string",
                     "default": "",
                     "maxLength": 300
+                },
+                "source_ids": {
+                    "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 2000
                 }
             }
         },
@@ -392885,7 +392894,8 @@
                 "days",
                 "judged_from",
                 "line",
-                "margin"
+                "margin_over",
+                "margin_under"
             ],
             "type": "object",
             "properties": {
@@ -392916,8 +392926,13 @@
                     "type": "number",
                     "x-nullable": true
                 },
-                "margin": {
-                    "title": "Margin",
+                "margin_over": {
+                    "title": "Margin over",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "margin_under": {
+                    "title": "Margin under",
                     "type": "number",
                     "x-nullable": true
                 }
@@ -400531,6 +400546,9 @@
                 "with_fix",
                 "was",
                 "cases",
+                "tried",
+                "held",
+                "through",
                 "finished_at",
                 "fix_run_id",
                 "environment_id"
@@ -400557,6 +400575,20 @@
                 "cases": {
                     "title": "Cases",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "tried": {
+                    "title": "Tried",
+                    "type": "integer"
+                },
+                "held": {
+                    "title": "Held",
+                    "type": "integer"
+                },
+                "through": {
+                    "title": "Through",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "finished_at": {
@@ -403626,7 +403658,8 @@
                 "environment_id",
                 "environment_name",
                 "session_ids",
-                "tests"
+                "tests",
+                "covers"
             ],
             "type": "object",
             "properties": {
@@ -403650,6 +403683,10 @@
                 "tests": {
                     "title": "Tests",
                     "type": "integer"
+                },
+                "covers": {
+                    "title": "Covers",
+                    "type": "boolean"
                 }
             }
         },

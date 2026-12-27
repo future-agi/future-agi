@@ -21034,6 +21034,15 @@
                 "type": "string",
                 "default": "",
                 "maxLength": 300
+              },
+              "source_ids": {
+                "description": "Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 2000
               }
             }
           }
