@@ -407,6 +407,25 @@ append-only file to keep the balances.
 
 Proof: `TestStartWarnsOfPrepaidKeysWithoutRedis`.
 
+### The budget of a run counts from the first call that names it
+
+- The budget of a run counts from the first chat completion that names it, also when that
+  call is refused. Until a call of the run is let through, a new budget replaces it. After
+  that, a lower budget still counts and a higher one is ignored.
+- A budget under which no call was let through is kept for one hour.
+- As in every run with a budget in Redis, a call to `/v1/messages` in such a run gets
+  `402 run_budget_unenforceable`.
+
+**Who notices:** agents that send the budget only with the first call of a run.
+
+**What to do:** nothing. When the first call of a run gets `402 agent_budget_exhausted`, send
+it again with a higher budget. When a later one gets it, start a new run.
+
+Proof: `TestTheBudgetOfARefusedFirstCallHoldsForTheRun`,
+`TestARefusedFirstCallCanBeSentAgainWithAHigherBudget`,
+`TestABudgetHoldsWhateverRefusesTheFirstCall`, `TestTwoFirstCallsWithDifferentBudgets`,
+`TestARefusedFirstCallSetsTheBudgetOfItsRun`.
+
 ### Batch results have a memory limit on a gateway without Redis
 
 - A gateway without Redis keeps the results of batches in memory. When that memory is
@@ -9271,8 +9290,10 @@ ignored. Now, on chat completions:
 - **Run budget.** A call names its run with `x-agentcc-budget-scope` (or
   `x-agentcc-ledger-id`), else `x-agentcc-run-id`. `x-agentcc-budget-usd`
   sets that run's budget, shared by every call of the run in the same
-  organization; a lower value sent later lowers it, a higher one is
-  ignored. Before routing, each call holds its worst-case cost at the
+  organization, from the first chat completion that names it, also when that
+  call is refused. Until a call of the run is let through, a new budget replaces
+  it, and it is kept for one hour. After that, a lower value lowers it, and a
+  higher one is ignored. Before routing, each call holds its worst-case cost at the
   model's price (its prompt plus its `max_tokens`; with none, 4096 output
   tokens, or the model's maximum output when that is lower) and settles at
   what it cost. A call whose worst case is over what the budget has left

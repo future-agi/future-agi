@@ -99,7 +99,9 @@ func unscopedCap(rc *models.RequestContext) int64 {
 	return usdMicros(rc.Agent.BudgetUSD)
 }
 
-// peek reads the call's scope. Without a store there is nothing to read: a
+// peek reads the call's scope, after it kept the budget that the call sends: a call
+// that is refused later on has set its run's budget all the same. A dry run and a
+// strict run only read. Without a store there is nothing to read: a
 // call that sends no budget has nothing a store could enforce.
 func (p *Plugin) peek(rc *models.RequestContext, st *runState) (redisstate.AgentBudgetState, *models.APIError) {
 	none := redisstate.AgentBudgetState{LimitMicros: redisstate.AgentBudgetNoLimit}
@@ -122,8 +124,13 @@ func (p *Plugin) peek(rc *models.RequestContext, st *runState) (redisstate.Agent
 		if err == nil && stored.Status == "uncertain" {
 			err = redisstate.ErrAgentBudgetUnavailable
 		}
+	} else if st.limitMicros >= 0 && rc.Flags.AdmissionDryRun == nil {
+		stored, err = p.runScopes().SetLimit(context.Background(), st.org, st.scope, st.limitMicros, st.pol.scopeTTL)
 	} else {
 		stored, err = p.runScopes().Peek(context.Background(), st.org, st.scope)
+		if stored.Open && st.limitMicros >= 0 {
+			stored.LimitMicros = st.limitMicros // what the call itself would set
+		}
 	}
 	if err != nil {
 		return none, p.unavailable(rc, st, err)
