@@ -339,10 +339,11 @@ describe("Sessions saved-view compare persistence", () => {
     try {
       renderView();
       await waitFor(() => expect(harness.chips.length).toBeGreaterThan(0));
-      expect(harness.chips.at(-1).filters).toEqual([]);
+      expect(harness.chips.at(-1).extraFilters).toEqual([]);
 
       act(() => lastToolbar().onApplyExtraFilters([COST]));
-      await waitFor(() => expect(harness.chips.at(-1).onSave).toBeDefined());
+      await waitFor(() => expect(harness.chips.at(-1).extraFilters).toHaveLength(1));
+      expect(harness.chips.at(-1).onSave).toBeDefined();
       act(() => harness.chips.at(-1).onSave());
 
       expect(
