@@ -35,16 +35,17 @@ import {
 // spread, what changed, who gave it and on how many they differ. A row opens
 // its score, so to a screen reader this is a list of links and each says its
 // row. The columns follow the width of the table, not of the window: beside an
-// open menu a small laptop leaves too little for all of them, and the last
-// answer and the differences then stand under who gave it; narrower still,
-// each row stacks.
+// open menu a small laptop leaves too little for all of them, and when the last
+// answer was given then stands under who gave it; narrower still, each row
+// stacks. A table is no narrower than its columns, gaps and edges at their
+// least.
 
-const COMPACT = "@container scores (min-width: 660px)";
-const FULL = "@container scores (min-width: 980px)";
+const COMPACT = "@container scores (min-width: 760px)";
+const FULL = "@container scores (min-width: 1000px)";
 const COLUMNS = {
   compact:
-    "minmax(126px, 1.1fr) minmax(130px, 1.2fr) 96px 112px 64px minmax(112px, 0.9fr)",
-  full: "minmax(150px, 1.1fr) minmax(170px, 1.3fr) 110px 120px 72px minmax(110px, 1fr) 60px 92px",
+    "minmax(110px, 1.1fr) minmax(120px, 1.3fr) 80px 96px 56px minmax(100px, 0.9fr) 112px",
+  full: "minmax(140px, 1.1fr) minmax(150px, 1.3fr) 100px 112px 68px minmax(104px, 1fr) 98px 84px",
 };
 const TONES = {
   good: { color: "status.success.fg", fontWeight: 500 },
@@ -93,13 +94,16 @@ const ONLY_STACKED = { [COMPACT]: { display: "none" } };
 
 /** A column's name, and with `sort` a button that puts the rows in its order;
  * pressed again, they are as they were. */
-function HeadCell({ children, sort, sorting, title, sx }) {
+function HeadCell({ children, sort, sorting, title, isNumber, sx }) {
   const isOn = Boolean(sort) && sorting.by === sort;
   const text = (
     <Typography
       variant="caption"
       component="span"
-      sx={{ color: isOn ? "text.primary" : "text.tertiary" }}
+      sx={{
+        color: isOn ? "text.primary" : "text.tertiary",
+        whiteSpace: "nowrap",
+      }}
     >
       {children}
     </Typography>
@@ -110,6 +114,8 @@ function HeadCell({ children, sort, sorting, title, sx }) {
       onClick={() => sorting.set(isOn ? "" : sort)}
       sx={{
         gap: 0.25,
+        // The words end where the numbers below them do.
+        ...(isNumber && { flexDirection: "row-reverse" }),
         mx: -0.5,
         px: 0.5,
         height: 24,
@@ -129,7 +135,7 @@ function HeadCell({ children, sort, sorting, title, sx }) {
     text
   );
   return (
-    <Box sx={{ minWidth: 0, ...sx }}>
+    <Box sx={{ minWidth: 0, ...(isNumber && { textAlign: "right" }), ...sx }}>
       {title ? (
         <CustomTooltip show describeChild title={title}>
           <span>{head}</span>
@@ -145,6 +151,7 @@ HeadCell.propTypes = {
   sort: PropTypes.string,
   sorting: PropTypes.object,
   title: PropTypes.string,
+  isNumber: PropTypes.bool,
   sx: PropTypes.object,
 };
 
@@ -291,7 +298,6 @@ function ScoreRow({ row, href, comparison, now }) {
             ...NOT_FULL,
           }}
         >
-          {row.differ > 0 && `${row.differ.toLocaleString()} differ, `}
           {last}
         </Typography>
       </Box>
@@ -346,14 +352,17 @@ function DifferLink({ row, href }) {
           ...text12,
           display: "none",
           fontVariantNumeric: "tabular-nums",
-          [FULL]: {
+          [COMPACT]: {
             display: "block",
             gridColumn: DIFFER_COLUMN,
             gridRow: 1,
             alignSelf: "center",
             justifySelf: "end",
             zIndex: 1,
+            // The last column here: as far from the edge as the row is.
+            mr: 1.5,
           },
+          [FULL]: { mr: 0 },
         }}
       >
         {row.differ.toLocaleString()}
@@ -455,7 +464,7 @@ function Frame({ against, sorting, children }) {
           >
             Change
           </HeadCell>
-          <HeadCell {...by("answers")} sx={{ textAlign: "right", pr: 1 }}>
+          <HeadCell {...by("answers")} isNumber sx={{ pr: 1 }}>
             Answers
           </HeadCell>
           <HeadCell>
@@ -467,13 +476,9 @@ function Frame({ against, sorting, children }) {
           <HeadCell
             {...by("differ")}
             title="On how many traces, spans or sessions the reviewers gave different answers"
-            sx={{
-              textAlign: "right",
-              display: "none",
-              [FULL]: { display: "block" },
-            }}
+            isNumber
           >
-            Differ
+            Reviewers differ
           </HeadCell>
           <HeadCell
             {...by("last")}

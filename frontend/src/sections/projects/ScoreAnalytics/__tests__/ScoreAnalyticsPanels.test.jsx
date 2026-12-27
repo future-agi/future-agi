@@ -217,7 +217,10 @@ describe("all scores", () => {
     // What got clearly worse is what one looks for.
     expect(names()).toEqual(["Verdict", "Helpful", "Quality"]);
     // The header stands only over a wide table, and jsdom has no width.
-    const differ = screen.getByRole("button", { name: "Differ", hidden: true });
+    const differ = screen.getByRole("button", {
+      name: "Reviewers differ",
+      hidden: true,
+    });
     fireEvent.click(differ);
     expect(differ).toHaveAttribute("aria-pressed", "true");
     expect(names()).toEqual(["Quality", "Helpful", "Verdict"]);
