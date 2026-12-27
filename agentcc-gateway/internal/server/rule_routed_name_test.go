@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -180,6 +181,42 @@ func TestARuleOfTheOrganizationReadsTheRoutedModelToo(t *testing.T) {
 					}
 					if noted && (!results[0].LogOnly || results[0].Name != "models-1" || results[0].Mode != "monitor" || results[0].Outcome != "logged") {
 						t.Errorf("the note is %+v", results[0])
+					}
+				})
+			}
+		}
+	}
+}
+
+// An access group can have an alias that is spelled like the provider's own name of the
+// model: first for one/first. The provider gets first again, so a policy of the key reads
+// the asked name and the sent one as the same. On embeddings, speech and Responses it is
+// asked about one/first too, and one that denies that name refuses the call there.
+func TestAnAliasSpelledLikeTheProvidersOwnNameOfTheModel(t *testing.T) {
+	own := []string{"embeddings", "speech", "images", "rerank"}
+	refused := map[string][]string{
+		"the key":           {"embeddings", "speech", "responses", "responses, streamed"},
+		"the organization":  own,
+		"the configuration": own,
+	}
+	spelledLikeIt := func(c *config.Config) {
+		c.Routing.AccessGroups = config.AccessGroupsConfig{"g": {Models: []string{"one/first"}, Aliases: map[string]string{"first": "one/first"}}}
+		c.Auth.Keys[0].Metadata["access_groups"] = "g"
+	}
+	for of, routes := range refused {
+		for _, rt := range ruleRoutes {
+			if of == "the key" && (rt.name == "images" || rt.name == "rerank" || rt.name == "countTokens") {
+				continue // a policy that blocks is refused there
+			}
+			for rule, code := range map[string]int{`request.model == "one/first"`: 200, `request.model == "other"`: 200, `request.model == "first"`: 403} {
+				if rule == `request.model == "one/first"` && slices.Contains(routes, rt.name) {
+					code = 403
+				}
+				t.Run(strings.Join([]string{rule, of, rt.name}, "/"), func(t *testing.T) {
+					srv, _, calls := ruleRouteServerWith(t, spelledLikeIt, of, rt.format, rule)
+					w := ruleRouteSend(srv, rt.path, rt.body, "first")
+					if w.Code != code || calls() != map[int]int{200: 1}[code] {
+						t.Errorf("HTTP %d after %d calls, want %d: %.300s", w.Code, calls(), code, w.Body)
 					}
 				})
 			}
