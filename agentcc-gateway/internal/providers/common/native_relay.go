@@ -5,13 +5,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"os"
 	"syscall"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -44,6 +44,10 @@ func NewNativeRelayClient(transport http.RoundTripper, timeout time.Duration) *h
 	}
 }
 
+// MaxModelListBytes bounds a provider's list of models. A large catalog has
+// some MB.
+const MaxModelListBytes = 10 << 20
+
 // The fixed set of texts NativeRelayFailure and RelayReadFailure report: one
 // for each kind of failure they tell apart; RelayRequestNotSent for any other
 // failure of a call that got no response; and RelayResponseIncomplete for any
@@ -61,6 +65,7 @@ const (
 	RelayInvalidAddress     = "invalid address"
 	RelayRequestNotSent     = "the request could not be sent"
 	RelayResponseIncomplete = "the response ended early"
+	RelayTooManyEntries     = "the response has more entries than the gateway reads"
 )
 
 // NativeRelayFailure is the text a relay reports for err, the error of a call
@@ -77,6 +82,8 @@ func NativeRelayFailure(err error) string {
 	switch {
 	case err == nil:
 		return RelayRequestNotSent
+	case errors.Is(err, answer.ErrTooManyEntries):
+		return RelayTooManyEntries
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
 		(errors.As(err, &netErr) && netErr.Timeout()):
 		return RelayTimedOut
@@ -132,21 +139,23 @@ func RelayReadFailure(err error) string {
 // own text names the connection's two addresses, and the remote one can be
 // pieces of a base URL's userinfo that url.Parse read as a host and a port.
 func RelayReadError(err error, status int, what string) *models.APIError {
+	apiErr := models.ErrUpstreamProvider(status, what+" could not be read: "+RelayReadFailure(err))
 	if timedOut(err) {
-		return models.ErrGatewayTimeout("reading " + what + " timed out")
+		apiErr = models.ErrGatewayTimeout("reading " + what + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, what+" could not be read: "+RelayReadFailure(err))
+	apiErr.WaitedForMemory = answer.HasWaited(err)
+	return apiErr
 }
 
 // ReadNativeRelayResponse returns only the status for a provider rejection.
 // The relay does not need the body to map it to a protocol-specific error.
 // what names the answer for a failed read (see RelayReadError).
-func ReadNativeRelayResponse(resp *http.Response, what string) ([]byte, int, error) {
+func ReadNativeRelayResponse(ctx context.Context, resp *http.Response, what string) ([]byte, int, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, resp.StatusCode, nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	body, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, resp.StatusCode, RelayReadError(err, resp.StatusCode, what)
 	}

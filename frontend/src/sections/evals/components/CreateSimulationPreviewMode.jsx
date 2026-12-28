@@ -347,7 +347,7 @@ const CreateSimulationPreviewMode = React.forwardRef(
         const next = { ...prev };
         let changed = false;
         variables.forEach((v) => {
-          if (next[v]) return;
+          if (next[v] != null) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&

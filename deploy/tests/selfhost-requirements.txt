@@ -1,0 +1,9 @@
+# For deploy/tests/run_selfhost_tests.py. The backend's versions
+# (futureagi/uv.lock); the last three are for the SQL Workbench test.
+pytest==9.0.2
+PyYAML==6.0.3
+python-dotenv==1.2.4
+cryptography==51.0.1
+clickhouse-driver==0.2.10
+Django==5.2.20
+sqlglot==28.10.1

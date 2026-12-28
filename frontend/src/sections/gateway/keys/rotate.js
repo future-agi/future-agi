@@ -17,6 +17,12 @@ export const ROTATE_REVOCATION_COPY = {
     "Revocation was requested but not confirmed; use the new key and revoke the old one if needed.",
 };
 
+// The server's codes for a replacement that it refused before any change; the
+// message says why. The first key can only get a new secret, the second one can
+// be tried again.
+export const KEY_CANNOT_BE_REPLACED = "key_cannot_be_replaced";
+export const KEY_CHANGED_MEANWHILE = "key_changed_meanwhile";
+
 // Canonical user IDs establish ownership; the contact label never does.
 export function canRotate(key, actingUserId) {
   return Boolean(
@@ -26,15 +32,6 @@ export function canRotate(key, actingUserId) {
       key?.status === "active",
   );
 }
-
-// Key settings the gateway reads from key metadata. The create serializer
-// takes them as their own fields and refuses them inside raw metadata.
-const SETTINGS = [
-  "log_content",
-  "rate_limit_rpm",
-  "rate_limit_tpm",
-  "allowed_ips",
-];
 
 // Names that set a key's authority or identity (agentcc/validators.py
 // RESERVED_KEY_METADATA, the gateway's keystore list), org_id aside: the
@@ -65,39 +62,12 @@ const joinNames = (names) =>
     ? names.join("")
     : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
-/** The create-key body for a replacement of `key`. */
-export function replacementPayload(key) {
-  const metadata = { ...(key.metadata || {}) };
-  // Bound by the server to the org the key is created in.
-  delete metadata.org_id;
-  const payload = {
-    name: key.name,
-    owner: key.owner || "",
-  };
-  if (key.project) payload.project_id = key.project;
-  payload.allowed_models = key.allowedModels ?? key.allowed_models ?? [];
-  payload.allowed_providers =
-    key.allowedProviders ?? key.allowed_providers ?? [];
-  SETTINGS.forEach((field) => {
-    if (!(field in metadata)) return;
-    const value = metadata[field];
-    delete metadata[field];
-    if (value === null || value === undefined || value === "") return;
-    if (field === "allowed_ips") {
-      // Stored comma-joined, as synced metadata holds it; sent as a list.
-      payload.allowed_ips = String(value)
-        .split(",")
-        .map((entry) => entry.trim())
-        .filter(Boolean);
-    } else if (field.startsWith("rate_limit_")) {
-      payload[field] = Number(value);
-    } else {
-      payload[field] = value;
-    }
-  });
-  payload.metadata = metadata;
-  return payload;
-}
+/**
+ * The create-key body for a replacement of `key`. The server takes every
+ * setting that is left out from the old key, as it is then: this page may
+ * have been open for a while.
+ */
+export const replacementPayload = (key) => ({ name: key.name });
 
 /** One explicit create/rotate command; never fall back to separate requests. */
 export async function rotateApiKey(key, { replaceAtomically }) {

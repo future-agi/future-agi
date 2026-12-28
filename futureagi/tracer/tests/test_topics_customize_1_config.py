@@ -321,6 +321,53 @@ def test_reading_settings_are_saved(auth_client, observe_project, counts):
     assert saved.json()["result"]["credits"]["cap"] == 250.0
 
 
+def test_what_the_agent_does_is_saved_and_outlives_every_sort(
+    auth_client, observe_project, counts, monkeypatch
+):
+    """The project's word on its agent stays through a start that fails, one
+    that can't be asked for and one that ends, and reads back as it was."""
+    from tfc.temporal.topics import enable
+    from tracer.views.topics import enable as enable_views
+
+    said = "Answers questions about parcels."
+    assert get(auth_client, observe_project).json()["result"]["agent_description"] == ""
+    saved = put(auth_client, observe_project, agent_description=f"  {said} ")
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    assert saved.json()["result"]["agent_description"] == said
+
+    def kept() -> str:
+        return TopicConfig.objects.get(project=observe_project).agent_description
+
+    def turn_on():
+        body = {"project_id": str(observe_project.id), "confirm": True}
+        return auth_client.post("/tracer/topics/setup/enable/", body, format="json")
+
+    def refused(*args):
+        raise RuntimeError("no worker")
+
+    monkeypatch.setattr(enable_views, "_start_enable", refused)
+    assert turn_on().status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert kept() == said
+    monkeypatch.setattr(enable_views, "_start_enable", lambda *args: "started")
+    assert turn_on().status_code == status.HTTP_200_OK
+    assert kept() == said
+    step = {"project_id": str(observe_project.id), "lens": None}
+    enable.run_progress({**step, "done": 5, "total": 10, "whole": True})
+    enable.run_fail({**step, "reason": ""})
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.agent_description == said
+    assert "done" not in config.backfill_progress
+
+    # Another setting leaves it; an empty one takes it back.
+    put(auth_client, observe_project, readiness_s=300)
+    assert kept() == said
+    cleared = put(auth_client, observe_project, agent_description="")
+    assert cleared.json()["result"]["agent_description"] == ""
+    assert put(
+        auth_client, observe_project, agent_description="x" * 501
+    ).status_code == (status.HTTP_400_BAD_REQUEST)
+
+
 def test_a_turned_off_builtin_lens_is_stored_as_a_dict(
     auth_client, observe_project, counts
 ):

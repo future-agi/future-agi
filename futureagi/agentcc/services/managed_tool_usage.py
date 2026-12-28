@@ -122,6 +122,10 @@ class UsageQueryError(ValueError):
         self.message = message
 
 
+class GatewayPushError(RuntimeError):
+    """Raised when a saved settings change could not be pushed to the gateway."""
+
+
 def is_booked(idempotency_keys: Iterable[str]) -> set[str]:
     """Return the subset of ``idempotency_keys`` already booked in the ledger."""
     del idempotency_keys
@@ -541,7 +545,14 @@ def apply_settings_change(
             new_config = candidate
 
         org_id_str = str(org.pk)
-        transaction.on_commit(lambda: push_org_config(org_id_str, new_config))
+        push_failed = False
+
+        def _push_after_commit() -> None:
+            nonlocal push_failed
+            if not push_org_config(org_id_str, new_config):
+                push_failed = True
+
+        transaction.on_commit(_push_after_commit)
 
     log_audit(
         organization=org,
@@ -554,4 +565,9 @@ def apply_settings_change(
             **change,
         },
     )
+    if push_failed:
+        raise GatewayPushError(
+            "Saved managed tools settings, but pushing the update to the "
+            "gateway failed."
+        )
     return new_config

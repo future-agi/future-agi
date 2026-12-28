@@ -223,7 +223,7 @@ func TestRequestFallbackKindFollowsThePlanSource(t *testing.T) {
 			if c.auto {
 				rc.Metadata["auto_model"] = "primary"
 			}
-			fixFallbackRoute(rc)
+			(&Handlers{}).fixFallbackRoute(rc)
 			if got := fallbackKind(rc); got != c.want {
 				t.Fatalf("kind %q; want %q", got, c.want)
 			}

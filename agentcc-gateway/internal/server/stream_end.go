@@ -8,21 +8,23 @@ import (
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // keepsAlive reports whether an upstream sent ev only to keep the connection
-// open: comments, or a ping event. A relayed stream has not begun with it.
+// open: such an event (common.KeepsAlive), or comments. A relayed stream has not
+// begun with it, and does not end with it.
 func keepsAlive(ev streaming.Event) bool {
-	if ev.Name == "ping" || ev.Name == "keepalive" {
-		return true
-	}
 	for line := range bytes.Lines(ev.Raw) {
-		if line = bytes.TrimRight(line, "\r\n"); len(line) > 0 && line[0] != ':' {
-			return false
+		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+		switch string(field) {
+		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
+		default:
+			return common.KeepsAlive(ev.Name, line) // bytes that are no events
 		}
 	}
-	return true
+	return common.KeepsAlive(ev.Name, ev.Data())
 }
 
 // errServerShutdown is the cancellation cause applied to active request

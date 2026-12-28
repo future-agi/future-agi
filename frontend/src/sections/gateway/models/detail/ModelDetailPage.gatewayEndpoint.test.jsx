@@ -298,9 +298,7 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
 
     const { quickstart, codeByTab } = await readApiQuickstartSnippets();
     for (const [key, code] of Object.entries(codeByTab)) {
-      if (key !== "cli") {
-        expect(code, key).toContain(LOOPBACK_URL);
-      }
+      expect(code, key).toContain(LOOPBACK_URL);
       expect(code, key).toContain("sk-agentcc-");
       expect(code, key).not.toContain("YOUR_GATEWAY_URL");
       expect(code, key).not.toContain("gateway.futureagi.com");
@@ -333,9 +331,7 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
 
     const { codeByTab } = await readApiQuickstartSnippets();
     for (const [key, code] of Object.entries(codeByTab)) {
-      if (key !== "cli") {
-        expect(code, key).toContain(PUBLIC_URL);
-      }
+      expect(code, key).toContain(PUBLIC_URL);
       expect(code, key).toContain("sk-agentcc-");
       expect(code, key).not.toContain("gateway.futureagi.com");
     }
@@ -388,9 +384,7 @@ describe("Gateway model detail pages: routes, gatewayEndpoint(), and sk-agentcc-
 
       const { codeByTab } = await readApiQuickstartSnippets();
       for (const [key, code] of Object.entries(codeByTab)) {
-        if (key !== "cli") {
-          expect(code, key).toContain(PLACEHOLDER_URL);
-        }
+        expect(code, key).toContain(PLACEHOLDER_URL);
         expect(code, key).toContain("sk-agentcc-");
         expect(code, key).not.toContain("gateway.futureagi.com");
       }

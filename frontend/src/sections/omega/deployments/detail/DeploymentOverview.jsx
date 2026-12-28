@@ -7,7 +7,8 @@ import { Link as RouterLink } from "react-router-dom";
 
 import Section from "src/components/section";
 
-import { useDeploymentMetrics } from "../api/queries";
+import { useDeploymentMetrics, useRecentRuns } from "../api/queries";
+import CallExample from "../components/CallExample";
 import ObserveCard from "../components/ObserveCard";
 import {
   deriveDeploymentStatus,
@@ -30,7 +31,10 @@ function callTiles(requests) {
     {
       label: "Calls (last hour)",
       value: formatRuns(requests.calls),
-      sub: requests.calls === 0 ? "No calls yet" : "At its public address",
+      sub:
+        requests.calls === 0
+          ? "None in the last hour"
+          : "At its public address",
     },
     {
       label: "Response time (p50 / p95)",
@@ -42,10 +46,33 @@ function callTiles(requests) {
     {
       label: "Failed calls (last hour)",
       value: requests.calls ? formatErrors(failed, requests.errorRate) : "—",
-      sub: "Refused, failed or cut off",
+      sub: "Error code or cut off",
     },
   ];
 }
+
+/**
+ * The runs of the last hour that failed; no tile when this server does not
+ * count runs. The answer to such a call has no error code, so it is not one of
+ * the failed calls.
+ */
+function failedRunsTile(usage) {
+  const { total, failed, coveredFrom } = usage?.runs ?? {};
+  if (!Number.isFinite(total) || !Number.isFinite(failed)) return [];
+  const newestOnly = Date.parse(coveredFrom) > Date.parse(usage.from);
+  return [
+    {
+      label: "Failed runs (last hour)",
+      value: total ? formatErrors(failed, failed / total) : "—",
+      sub: total
+        ? `Of ${newestOnly ? "the newest " : ""}${formatRuns(total)} ${total === 1 ? "run" : "runs"}`
+        : "No runs in the last hour",
+    },
+  ];
+}
+
+/** One row of tiles, or two of three. */
+const tileColumns = (count) => (count > 5 ? 3 : count);
 
 function Tiles({ tiles }) {
   return (
@@ -55,7 +82,7 @@ function Tiles({ tiles }) {
         display: "grid",
         gridTemplateColumns: {
           xs: "repeat(2, minmax(0, 1fr))",
-          md: `repeat(${Math.min(tiles.length, 5)}, minmax(0, 1fr))`,
+          md: `repeat(${tileColumns(tiles.length)}, minmax(0, 1fr))`,
         },
         gap: 1.5,
       }}
@@ -107,6 +134,13 @@ function restartText(metrics) {
   return count === 1 ? "Restarted once" : `Restarted ${count} times`;
 }
 
+function replicaNote(replicas, metrics) {
+  if (replicas.asleep) return "Starts on the next call";
+  return replicas.silent
+    ? "No answer to the health check"
+    : restartText(metrics);
+}
+
 /** The replica limits the server holds for this deployment, and nothing it does not. */
 function scaleText({ min, max }) {
   const noun = max === 1 ? "replica" : "replicas";
@@ -153,8 +187,10 @@ export default function DeploymentOverview({
   children,
 }) {
   const status = deriveDeploymentStatus(deployment, healthProbe);
-  const { servingRevision: live, replicas, isLive } = status;
-  const metrics = useDeploymentMetrics(deployment.id, isLive);
+  const { servingRevision: live, replicas, isLive, isWaiting } = status;
+  // One that is down has counted calls too, and the failed ones matter then.
+  const metrics = useDeploymentMetrics(deployment.id, isLive || isWaiting);
+  const recentRuns = useRecentRuns(deployment.id, isLive || isWaiting);
   const requests = metrics.data?.requests;
   const liveRecord = (deployment.revisions || []).find(
     (item) => item.revision === live,
@@ -175,13 +211,12 @@ export default function DeploymentOverview({
           {
             label: "Replicas",
             value: formatReplicaSummary(replicas),
-            sub: replicas.asleep
-              ? "Starts on the next call"
-              : restartText(metrics.data),
+            sub: replicaNote(replicas, metrics.data),
           },
         ]
       : []),
     ...callTiles(requests),
+    ...failedRunsTile(recentRuns.data),
   ];
 
   return (
@@ -199,6 +234,7 @@ export default function DeploymentOverview({
             This server has none set up for deployments.
           </Typography>
         )}
+      <CallExample deployment={deployment} />
       <ScalingCard deployment={deployment} />
       <ObserveCard deployment={deployment} />
       {children}

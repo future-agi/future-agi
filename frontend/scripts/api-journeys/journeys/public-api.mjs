@@ -3591,6 +3591,11 @@ export const publicApiJourneys = [
           path: apiPath("/usage/get-last-four-digits/"),
         },
         {
+          label: "GET /usage/get_latest_prices/",
+          method: "GET",
+          path: apiPath("/usage/get_latest_prices/"),
+        },
+        {
           label: "GET /usage/get-wallet-balance/",
           method: "GET",
           path: apiPath("/usage/get-wallet-balance/"),
@@ -3642,29 +3647,6 @@ export const publicApiJourneys = [
           auth_boundary: "user_session",
         });
       }
-
-
-      const pricing = await request(
-        apiBase,
-        "GET",
-        apiPath("/usage/get_latest_prices/"),
-      );
-      assertUsageLatestPricesBoundary(pricing, "GET /usage/get_latest_prices/");
-      evidence.push({
-        label: "GET /usage/get_latest_prices/",
-        method: "GET",
-        path: apiPath("/usage/get_latest_prices/"),
-        status: pricing.status,
-        code: pricing.body?.code || null,
-        auth_boundary: "public_pricing_read",
-        result_status: pricing.body?.status ?? null,
-        result_key_count:
-          pricing.status === 200 && pricing.body?.result
-            ? Object.keys(pricing.body.result).length
-            : 0,
-        error_detail:
-          pricing.status === 400 ? pricing.body?.detail || null : null,
-      });
 
       const webhook = await request(
         apiBase,
@@ -6086,73 +6068,6 @@ function assertApiKeyOrPermissionGuard(result, label) {
   );
   assertNoHtml500(result, label);
   assertNoSensitiveTokens(result.body, label);
-}
-
-function assertJsonPublicBoundary(result, label) {
-  assert(
-    [200, 400].includes(result.status),
-    `${label} expected public JSON boundary 200/400, saw ${result.status}: ${formatBody(
-      result.body,
-    )}`,
-  );
-  assert(
-    result.body && typeof result.body === "object",
-    `${label} returned non-JSON body: ${formatBody(result.body)}`,
-  );
-  assertNoHtml500(result, label);
-  assertNoSensitiveTokens(result.body, label);
-}
-
-function assertUsageLatestPricesBoundary(result, label) {
-  assertJsonPublicBoundary(result, label);
-  assert(
-    typeof result.body.status === "boolean",
-    `${label} missing boolean status: ${formatBody(result.body)}`,
-  );
-
-  if (result.status === 200) {
-    assert(
-      result.body.status === true,
-      `${label} 200 response must set status=true: ${formatBody(result.body)}`,
-    );
-    assert(
-      result.body.result &&
-        typeof result.body.result === "object" &&
-        !Array.isArray(result.body.result),
-      `${label} 200 response must include a result pricing map: ${formatBody(
-        result.body,
-      )}`,
-    );
-    const entries = Object.entries(result.body.result);
-    assert(entries.length > 0, `${label} returned an empty pricing map.`);
-    for (const [key, value] of entries) {
-      assert(
-        typeof key === "string" && key.length > 0,
-        `${label} returned an invalid pricing key: ${formatBody(result.body)}`,
-      );
-      assert(
-        typeof value === "number" && Number.isFinite(value) && value >= 0,
-        `${label} returned non-numeric pricing for ${key}: ${formatBody(
-          result.body,
-        )}`,
-      );
-    }
-    return;
-  }
-
-  assert(
-    result.status === 400,
-    `${label} expected only 200 success or 400 pricing-source error, saw ${result.status}`,
-  );
-  assert(
-    result.body.status === false &&
-      result.body.code === "invalid" &&
-      typeof result.body.detail === "string" &&
-      result.body.detail.includes("Unable to fetch pricing data"),
-    `${label} 400 response must be the bounded pricing-source error envelope: ${formatBody(
-      result.body,
-    )}`,
-  );
 }
 
 function assertSharedMissingTokenBoundary(result, label) {

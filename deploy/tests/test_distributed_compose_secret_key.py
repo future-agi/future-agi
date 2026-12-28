@@ -35,8 +35,23 @@ RUNTIME_DJANGO_SERVICES = (
 )
 
 
+class _ComposeLoader(yaml.SafeLoader):
+    """Reads an overlay's `!reset` and `!override` values as the plain values."""
+
+
+def _tagged(loader, _suffix, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return None  # `!reset null`
+
+
+_ComposeLoader.add_multi_constructor("!", _tagged)
+
+
 def _load_yaml(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_ComposeLoader)
 
 
 def test_distributed_compose_defines_shared_secrets_volume():
@@ -71,12 +86,9 @@ def test_distributed_django_services_mount_secrets_volume():
 
 
 def test_production_overlay_still_requires_explicit_secret_key():
-    prod = _load_yaml(PRODUCTION_COMPOSE)
-    assert (
-        prod["x-prod-backend-env"]["SECRET_KEY"]
-        == "${SECRET_KEY:?must be set for production}"
-    )
-    assert (
-        prod["services"]["worker-simulation-runner"]["environment"]["SECRET_KEY"]
-        == "${SECRET_KEY:?must be set for production}"
-    )
+    services = _load_yaml(PRODUCTION_COMPOSE)["services"]
+    for name in (*BOOTSTRAP_DJANGO_SERVICES, *RUNTIME_DJANGO_SERVICES):
+        assert (
+            services[name]["environment"]["SECRET_KEY"]
+            == "${SECRET_KEY:?must be set for production}"
+        ), name

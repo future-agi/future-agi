@@ -10,12 +10,14 @@ logger = structlog.get_logger(__name__)
 
 @temporal_activity(time_limit=7200, queue="default")
 def purge_expired_agentcc_request_logs_activity():
-    """Delete gateway request records past each org's retention TTLs."""
+    """Delete gateway request records past each org's retention TTLs, or count them."""
     from agentcc.services.retention import purge_expired_request_logs
+    from tfc.retention_switch import retention_deletes
 
     result = purge_expired_request_logs()
     logger.info(
         "agentcc_retention_activity_completed",
+        only_counted=not retention_deletes(),
         orgs_with_retention=len(result),
         rows_deleted=sum(sum(counts.values()) for counts in result.values()),
     )

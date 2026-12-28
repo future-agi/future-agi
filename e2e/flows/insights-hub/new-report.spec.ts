@@ -8,7 +8,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 
 // The licensed customer signs in through the page (lib/licensed-page-sign-in.ts): the browser starts
 // signed out, and the actor's org may use Insights (e2e/stack/backend/settings_e2e.py), so the hub's
-// Reports tab mounts the report pages instead of the upgrade page INSIGHTSHUB-E2E-001 pins.
+// Insights tab mounts the report pages instead of the upgrade page INSIGHTSHUB-E2E-001 pins.
 // This install can't run a report at all: Insights reads with Future AGI's managed models by default
 // (ee/agenthub/insights/llm.py model_for, no INSIGHTS_FAST_MODEL or INSIGHTS_THINKING_MODEL here),
 // and the stack sets no EE_LICENSE_KEY (docker-compose.yml defaults it empty, e2e/stack adds none),
@@ -31,7 +31,7 @@ const PICKER = 'Project';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
 // components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
-const REPORTS_TAB = 'Reports';
+const REPORTS_TAB = 'Insights';
 // insightsApi.js fetchScopeCount (axios.js insightsEstimate) and startRun
 // (axios.js insightsRuns). Only estimate bodies with a unit are population counts;
 // the page also posts {project_id, action} there for its action credits.
@@ -88,13 +88,13 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-020', area: 'insights-hub',
-    userGoal: 'Open a project\'s Reports tab in the Insights hub, start a New report on Traces and pick a sample size other than the default, and, on an install whose Insights models need a license it does not have, see Run report kept off with the reason, so no report is started that would fail',
+    userGoal: 'Open a project\'s Insights tab in the Insights hub, start a New report on Traces and pick a sample size other than the default, and, on an install whose Insights models need a license it does not have, see Run report kept off with the reason, so no report is started that would fail',
     steps: [
       'seed two traces in a minted project through the collector',
       'sign in through the sign-in page',
       'open Insights from the sidebar',
       'pick the project on the hub\'s pick page',
-      'choose Reports in the hub\'s tab row',
+      'choose Insights in the hub\'s tab row',
       'choose New report in the reports rail',
       'choose Traces under "Analyse each"',
       'open the sample picker and choose 50',
@@ -107,16 +107,16 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
       'PG holds no insights config and no run for the project under the actor org',
     ],
     browserChecks: [
-      'the hub\'s Reports tab opens the report pages, not the upgrade page',
+      'the hub\'s Insights tab opens the report pages, not the upgrade page',
       'New report opens /dashboard/insights/:id/reports?new=1 with the New report form',
       'once the count at the picked size is in, Run report is disabled and the footer reads the license refusal, with the run\'s time on the line under it',
       'the sidebar\'s Insights links to /dashboard/insights and, with no remembered project, opens the hub\'s "Pick a project" page',
-      'picking the project opens the hub at /dashboard/insights/:id/, and after Reports in the tab row the page is /dashboard/insights/:id/reports',
+      'picking the project opens the hub at /dashboard/insights/:id/, and after Insights in the tab row the page is /dashboard/insights/:id/reports',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
   // SPAN_VISIBLE 15 s + nine UI_READY browser waits 540 s (sign-in counted twice: the helper's own
-  // wait and the dashboard URL; sidebar to the pick page; the pick; Reports in the tab row and the
+  // wait and the dashboard URL; sidebar to the pick page; the pick; Insights in the tab row and the
   // rail; form; re-count; the footer's reason; Run off) + seeding, API and PG headroom 45 s = 600 s.
   test.setTimeout(600_000);
   page.setDefaultTimeout(UI_READY);
@@ -186,9 +186,9 @@ test('INSIGHTSHUB-E2E-020: a new report from the Insights hub is counted at the 
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
   }, { timeout: UI_READY });
 
-  await test.step('UI: Reports in the tab row shows the reports rail, and the rail\'s New report opens the form', async () => {
-    // Where the pick already opened Reports, this click changes nothing (insights-hub/HubFrame.jsx
-    // handleTab returns on the open tab); where it opened another tab, it opens Reports.
+  await test.step('UI: Insights in the tab row shows the reports rail, and the rail\'s New report opens the form', async () => {
+    // Where the pick already opened that tab, this click changes nothing (insights-hub/HubFrame.jsx
+    // handleTab returns on the open tab); where it opened another one, it opens Insights.
     await page.getByRole('navigation', { name: TAB_ROW, exact: true })
       .getByRole('button', { name: REPORTS_TAB, exact: true }).click();
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/reports(\\?|$)`));

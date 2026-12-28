@@ -55,6 +55,10 @@ vi.mock("./hooks/useMetadataValues", () => ({
 vi.mock("./RequestVolumeStrip", () => ({ default: () => null }));
 vi.mock("./RequestDetailDrawer", () => ({ default: () => null }));
 vi.mock("./FilterPanel", () => ({ default: () => null }));
+const role = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
@@ -192,7 +196,7 @@ afterEach(() => {
 });
 
 describe("Logs page scope line", () => {
-  it("states what the list holds and links to MCP tool calls when the explorer is on", async () => {
+  it("states what the list holds and links to the Call log when the explorer is on", async () => {
     const user = userEvent.setup();
     setupApi({ enabled: true, features: { tool_call_explorer: true } });
     renderLogs();
@@ -202,26 +206,47 @@ describe("Logs page scope line", () => {
     expect(grid.getByText("gpt-4o")).toBeInTheDocument();
     expect(grid.getByText(/Denied/)).toBeInTheDocument();
 
-    const link = await screen.findByRole("link", { name: "MCP tool calls" });
+    const link = await screen.findByRole("link", { name: "Call log" });
     const description = screen
       .getByText(/^Model requests, and tool calls the gateway refused\./)
       .closest("p");
     expect(description.textContent).toBe(
-      `Model requests, and tool calls the gateway refused. Every tool call is in MCP tool calls. Times are in ${localZoneName()}.`,
+      `Model requests, and tool calls the gateway refused. Every tool call is in the Call log. Times are in ${localZoneName()}.`,
     );
 
-    const links = screen.getAllByRole("link", { name: "MCP tool calls" });
+    const links = screen.getAllByRole("link", { name: "Call log" });
     expect(links).toHaveLength(1);
-    expect(link).toHaveAttribute("href", "/dashboard/gateway/mcp?tab=calls");
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
+    );
 
     await user.click(link);
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      "/dashboard/gateway/mcp?tab=calls",
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
     );
     expect(screen.getByText("MCP tool calls destination")).toBeInTheDocument();
   });
 
-  it("omits the MCP tool calls link when the explorer is off", async () => {
+  it("promises a Member only their own tool calls", async () => {
+    role.canEdit = false;
+    try {
+      setupApi({ enabled: true, features: { tool_call_explorer: true } });
+      renderLogs();
+      await screen.findByRole("link", { name: "Call log" });
+      const description = screen
+        .getByText(/^Model requests, and tool calls the gateway refused\./)
+        .closest("p");
+      expect(description).toHaveTextContent(
+        "Your own tool calls are in the Call log.",
+      );
+      expect(description).not.toHaveTextContent("Every tool call");
+    } finally {
+      role.canEdit = true;
+    }
+  });
+
+  it("omits the Call log link when the explorer is off", async () => {
     setupApi({ enabled: true, features: { tool_call_explorer: false } });
     renderLogs();
 
@@ -236,7 +261,7 @@ describe("Logs page scope line", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(screen.queryByRole("link", { name: "MCP tool calls" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Call log" })).toBeNull();
     const description = screen
       .getByText(/^Model requests, and tool calls the gateway refused\./)
       .closest("p");
@@ -245,7 +270,7 @@ describe("Logs page scope line", () => {
     );
   });
 
-  it("omits the MCP tool calls link when MCP runtime is off", async () => {
+  it("omits the Call log link when MCP runtime is off", async () => {
     setupApi({
       enabled: false,
       reason: "gateway_mcp_disabled",
@@ -264,7 +289,7 @@ describe("Logs page scope line", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(screen.queryByRole("link", { name: "MCP tool calls" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Call log" })).toBeNull();
     const description = screen
       .getByText(/^Model requests, and tool calls the gateway refused\./)
       .closest("p");

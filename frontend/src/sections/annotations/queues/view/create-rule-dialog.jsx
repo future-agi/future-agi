@@ -92,6 +92,25 @@ import RuleDestinationFields, {
 
 const activeFilterButtonBg = (theme) => alpha(theme.palette.primary.main, 0.12);
 
+const AGENT_DEFINITIONS_PAGE_SIZE = 100;
+const AGENT_SEARCH_DEBOUNCE_MS = 250;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractAgentDefinitionsPage(response) {
+  const payload = response?.data?.result || response?.data || {};
+  const results = Array.isArray(payload.results) ? payload.results : [];
+  const currentPage = Number(payload.current_page) || 1;
+  const totalPages = Number(payload.total_pages) || 1;
+  const hasNext =
+    Boolean(payload.next) ||
+    (Number.isFinite(totalPages) && currentPage < totalPages);
+  return {
+    results,
+    nextPage: hasNext ? currentPage + 1 : undefined,
+  };
+}
+
 export function RuleScopePicker({
   sourceType,
   scope,
@@ -131,17 +150,82 @@ export function RuleScopePicker({
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: agentDefinitions = [], isLoading: agentDefinitionsLoading } =
-    useQuery({
-      queryKey: ["agent-definitions-list-for-automation-rules"],
-      queryFn: () =>
-        axios.get(endpoints.agentDefinitions.list, {
-          params: { limit: 100 },
-        }),
-      select: (d) => d.data?.results || d.data?.result?.results || [],
-      enabled: needsAgentDefinition,
-      staleTime: 1000 * 60 * 5,
-    });
+  const effectiveAgentDefinitionId =
+    resolveRuleScopeId(queue, queueAgentId, scope.project_id) || "";
+  const pinnedAgentId = UUID_PATTERN.test(effectiveAgentDefinitionId)
+    ? effectiveAgentDefinitionId
+    : "";
+  const [agentSearchInput, setAgentSearchInput] = useState("");
+  const [debouncedAgentSearch, setDebouncedAgentSearch] = useState("");
+  const [selectedAgentOption, setSelectedAgentOption] = useState(null);
+
+  useEffect(() => {
+    const trimmed = agentSearchInput.trim();
+    if (!trimmed) {
+      setDebouncedAgentSearch("");
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedAgentSearch(trimmed);
+    }, AGENT_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [agentSearchInput]);
+
+  const {
+    data: agentDefinitionsPages,
+    isLoading: agentDefinitionsLoading,
+    isFetchingNextPage: agentDefinitionsFetchingNextPage,
+    hasNextPage: hasMoreAgentDefinitions,
+    fetchNextPage: fetchNextAgentDefinitionsPage,
+  } = useInfiniteQuery({
+    queryKey: [
+      "agent-definitions-list-for-automation-rules",
+      debouncedAgentSearch,
+      pinnedAgentId,
+    ],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam = 1, signal }) => {
+      const params = {
+        page: pageParam,
+        limit: AGENT_DEFINITIONS_PAGE_SIZE,
+        view: "options",
+      };
+      if (debouncedAgentSearch) {
+        params.search = debouncedAgentSearch;
+      }
+      if (pinnedAgentId) {
+        params.agent_definition_id = pinnedAgentId;
+      }
+      const response = await axios.get(endpoints.agentDefinitions.list, {
+        params,
+        signal,
+      });
+      return extractAgentDefinitionsPage(response);
+    },
+    getNextPageParam: (lastPage) => lastPage?.nextPage,
+    enabled: needsAgentDefinition,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const agentDefinitions = useMemo(() => {
+    const seen = new Set();
+    const merged = [];
+    for (const page of agentDefinitionsPages?.pages || []) {
+      for (const agent of page?.results || []) {
+        if (!agent?.id || seen.has(agent.id)) continue;
+        seen.add(agent.id);
+        merged.push(agent);
+      }
+    }
+    if (
+      selectedAgentOption?.id &&
+      selectedAgentOption.id === effectiveAgentDefinitionId &&
+      !seen.has(selectedAgentOption.id)
+    ) {
+      merged.unshift(selectedAgentOption);
+    }
+    return merged;
+  }, [agentDefinitionsPages, selectedAgentOption, effectiveAgentDefinitionId]);
 
   if (needsDataset) {
     const effectiveDatasetId =
@@ -232,15 +316,17 @@ export function RuleScopePicker({
   }
 
   if (needsAgentDefinition) {
-    const effectiveAgentDefinitionId =
-      resolveRuleScopeId(queue, queueAgentId, scope.project_id) || "";
     const isQueueScoped = isQueueScopeLocked(queue, queueAgentId);
+    const serverFiltered =
+      Boolean(debouncedAgentSearch) &&
+      agentSearchInput.trim() === debouncedAgentSearch;
     return (
       <Autocomplete
         size="small"
         options={agentDefinitions}
-        loading={agentDefinitionsLoading}
+        loading={agentDefinitionsLoading || agentDefinitionsFetchingNextPage}
         disabled={isQueueScoped}
+        filterOptions={serverFiltered ? (options) => options : undefined}
         noOptionsText={
           agentDefinitionsLoading
             ? "Loading agent definitions..."
@@ -253,12 +339,33 @@ export function RuleScopePicker({
           ) || null
         }
         isOptionEqualToValue={(option, value) => option?.id === value?.id}
+        onInputChange={(_, newInputValue, reason) => {
+          if (reason === "input") {
+            setAgentSearchInput(newInputValue);
+          } else if (reason === "clear") {
+            setAgentSearchInput("");
+          }
+        }}
         onChange={(_, agent) => {
           onInteraction?.();
+          setSelectedAgentOption(agent || null);
           setScope((prev) => ({
             ...prev,
             project_id: agent?.id || "",
           }));
+        }}
+        ListboxProps={{
+          onScroll: (event) => {
+            const listbox = event.currentTarget;
+            if (
+              hasMoreAgentDefinitions &&
+              !agentDefinitionsFetchingNextPage &&
+              listbox.scrollTop + listbox.clientHeight >=
+                listbox.scrollHeight - 48
+            ) {
+              fetchNextAgentDefinitionsPage();
+            }
+          },
         }}
         sx={{ minWidth: 0 }}
         renderInput={(params) => (

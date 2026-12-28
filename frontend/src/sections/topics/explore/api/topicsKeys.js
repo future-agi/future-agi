@@ -19,6 +19,7 @@ export const topicsKeys = Object.freeze({
   topic: keyed("topic"),
   sessions: keyed("sessions"),
   transcript: keyed("transcript"),
+  verdicts: keyed("verdicts"),
   split: keyed("split"),
   explore: keyed("explore"),
   cross: keyed("cross"),

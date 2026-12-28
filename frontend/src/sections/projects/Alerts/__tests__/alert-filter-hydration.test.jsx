@@ -198,7 +198,8 @@ describe("saved alert survives a visit to the filter panel", () => {
 
 const savedAlert = {
   ...baseSavedAlert,
-  critical_threshold_value: 0,
+  critical_threshold_value: 25,
+  warning_threshold_value: 0,
   filters: {},
 };
 

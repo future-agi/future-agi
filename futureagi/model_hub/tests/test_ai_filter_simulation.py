@@ -69,7 +69,7 @@ def test_simulation_eval_config_is_authorized_in_native_scope():
         )
 
     assert authorized[0]["choices"] == ["Resolved", "Escalated"]
-    assert authorized[0]["_simulation_eval_key"] == "resolution-v2"
+    assert authorized[0]["_simulation_eval_key"] == EVAL_CONFIG_ID
     initial_scope = queryset.filter.call_args_list[0].kwargs
     assert initial_scope["run_test__organization"].id == ORG_ID
     assert initial_scope["run_test__workspace"].id == WORKSPACE_ID
