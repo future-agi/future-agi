@@ -26,6 +26,7 @@ import {
   inspectImageWorld,
   reviewImageWorld,
 } from "src/api/simulate-environments/containerImageWorlds";
+import { takeReturnToTopic } from "../../workspace/returnToTopic";
 import { BTN_SX, OUTLINED_BTN_SX, T12 } from "../drawerStyles";
 import { Field, MONO } from "../forms/formBits";
 import { QuietTag, StartCard, StartFooter } from "./startBits";
@@ -335,6 +336,7 @@ export default function ContainerImageForm({
         trimmedName ? { name: trimmedName } : {},
       );
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      takeReturnToTopic(created.job.job_id);
       navigate(
         paths.dashboard.simulate.environments.detail(created.job.job_id),
       );
@@ -427,7 +429,8 @@ export default function ContainerImageForm({
           <Alert
             severity="info"
             action={
-              <Button variant="outlined"
+              <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={handleOpenEnvironment}
@@ -927,7 +930,9 @@ export default function ContainerImageForm({
                     checked={Boolean(world.reviews.tools)}
                     disabled={busy || isLocked}
                     loading={reviewingSection === "tools"}
-                    onChange={(approved) => handleReviewToggle("tools", approved)}
+                    onChange={(approved) =>
+                      handleReviewToggle("tools", approved)
+                    }
                   />
                 </Stack>
               }

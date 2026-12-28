@@ -690,7 +690,7 @@ def test_native_voice_v2_admission_hard_stops_zero_wallet_developer_org(monkeypa
         ),
     )
     pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
-    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.load_catalog = lambda _path=None: retired_cat
     pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
 
     admission_calls: list[tuple[str, float]] = []

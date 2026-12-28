@@ -279,8 +279,232 @@ describe("the results of a Python cell", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers an interactive chart or map as a file, and runs nothing of it", async () => {
+    // As plotly, altair and folium write them.
+    const plotly =
+      '<div style="height:100%"><script charset="utf-8" src="https://cdn.plot.ly/plotly-4.4.0.min.js"></script><div class="theirs">Größe</div></div>';
+    // It asks a notebook for its library, and else loads it itself.
+    const altair =
+      '<div id="altair-viz-1"></div>\n<script type="text/javascript">window.hit = 1; if (window.define) require(["vega-embed"], draw); else { var s = document.createElement("script"); s.src = "https://cdn.jsdelivr.net/npm/vega@6"; }</script>';
+    const map =
+      '<div style="width:100%"><span>Make this Notebook Trusted</span><iframe srcdoc="&lt;!DOCTYPE html&gt;&lt;p&gt;map"></iframe></div>';
+    const { container } = await runCell(
+      { text: "Figure({ 'data': [] })", html: plotly },
+      { text: "alt.Chart(...)", html: altair },
+      { text: "<folium.folium.Map at 0x7>", html: map },
+    );
+    expect(screen.getAllByText(/can't show the interactive form/)).toHaveLength(
+      3,
+    );
+    const files = screen.getAllByTestId("code-cell-download");
+    expect(files.map((file) => file.getAttribute("download"))).toEqual([
+      "chart-4-1.html",
+      "chart-4-2.html",
+      "chart-4-3.html",
+    ]);
+    const [type, content] = files[0].getAttribute("href").split(",");
+    // A type that a browser saves and never opens as a page.
+    expect(type).toBe("data:application/octet-stream");
+    expect(decodeURIComponent(content)).toBe(`\uFEFF${plotly}`);
+    expect(container.querySelector(".theirs, script, iframe")).toBeNull();
+    expect(window.hit).toBeUndefined();
+  });
+
+  it("says once how to save a chart that the sandbox does not pass on", async () => {
+    // What is left of one bokeh chart, and of a plotly chart after it.
+    await runCell(
+      {
+        html: '<style>.bk-notebook-logo{}</style><div><a class="bk-notebook-logo"></a><span id="e8">Loading BokehJS ...</span></div>',
+      },
+      { isMainResult: false },
+      { html: '\n<div id="ff" data-root-id="p1008"></div>\n' },
+      { isMainResult: false },
+      { isMainResult: false },
+    );
+    // Nothing loads here.
+    expect(screen.queryByTestId("code-cell-result")).toBeNull();
+    expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+      'This page can\'t show this interactive chart. Save it to a file in the code (bokeh: import bokeh.io; bokeh.io.save(chart, "chart.html"), holoviews: hv.save(chart, "chart.html")) and download it from Files.',
+    );
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+    expect(screen.queryByText("(no output)")).toBeNull();
+  });
+
+  // As plotly 5 and holoviews send them, shortened.
+  const PLOTLY_5 =
+    '<div>  <div id="9650" class="plotly-graph-div"></div>  <script type="text/javascript">  require(["plotly"], function(Plotly) {  if (document.getElementById("9650")) { Plotly.newPlot("9650", [{"x":["a"],"y":[1]}], {}) }; });  </script>  </div>';
+  const HOLOVIEWS = [
+    {
+      html: '<script type="esms-options">{"shimMode": true}</script><style>*[data-root-id] { color: red; }</style><div id="ebb8" role="alert" hidden></div>',
+    },
+    {
+      html: '<div id=\'bc8a\'>\n  <div id="dc08" data-root-id="bc8a"></div>\n</div>\n<script type="application/javascript">(function(root) { Bokeh.embed.embed_items_notebook({}, []); })(window);</script>',
+    },
+    {
+      html: '<div class="logo-block"><a href="https://holoviews.org"><img src="data:image/png;base64,iVBORw0K"></a><span>ⓘ</span></div>',
+    },
+    {
+      text: ":Curve   [x]   (y)",
+      html: '<div id=\'66f6\'>\n  <div id="f162" data-root-id="66f6"></div>\n</div>\n<script type="application/javascript">(function(root) { Bokeh.embed.embed_items_notebook({}, []); })(window);</script>',
+    },
+  ];
+
+  it("says how to save a chart whose library is not in it, and offers no empty file", async () => {
+    // The library itself goes ahead, and is too large to be sent.
+    await runCell({ omitted: ["html"] }, { html: PLOTLY_5 });
+    expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+      'This page can\'t show this interactive chart. Save it to a file in the code (plotly: fig.write_html("chart.html")) and download it from Files.',
+    );
+    expect(screen.queryByText(/does not fit/)).toBeNull();
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+    expect(screen.queryByTestId("code-cell-result")).toBeNull();
+  });
+
+  it("names both ways to save a chart of which nothing is known", async () => {
+    // As plotly 6 sends one.
+    await runCell({ isMainResult: true });
+    expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+      'for example because it is an interactive chart. Save it to a file in the code (plotly: fig.write_html("chart.html"), bokeh: import bokeh.io; bokeh.io.save(chart, "chart.html"),',
+    );
+  });
+
+  it("gives a chart that comes in several pieces one note", async () => {
+    await runCell(...HOLOVIEWS);
+    expect(screen.getByTestId("code-cell-result").textContent).toBe(
+      ":Curve   [x]   (y)",
+    );
+    expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+      'holoviews: hv.save(chart, "chart.html")',
+    );
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+  });
+
+  it("does not hide a picture that was too large behind the note of the next chart", async () => {
+    await runCell({ omitted: ["png"] }, { html: PLOTLY_5 });
+    expect(screen.getByText(/^This picture does not fit/)).toBeVisible();
+    expect(screen.getByText(/^This page can't show/)).toBeVisible();
+  });
+
+  it("offers nothing for a script that only prepares the notebook", async () => {
+    await runCell({
+      html: '<script type="text/javascript">window.PlotlyConfig = {}; require.undef("plotly");</script>',
+    });
+    expect(screen.getByText("(no output)")).toBeInTheDocument();
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+  });
+
+  const FRAME = "<IPython.lib.display.IFrame at 0x7a7661d3e840>";
+  const HTML = "<IPython.core.display.HTML object>";
+  it.each([
+    [
+      "a frame",
+      FRAME,
+      '<iframe\n  width="100%"\n  src="net.html"\n></iframe>',
+      "net.html",
+    ],
+    [
+      "a frame without a text",
+      undefined,
+      '<iframe src="iframe_figures/figure_6.html"></iframe>',
+      "iframe_figures/figure_6.html",
+    ],
+    ["a picture", HTML, '<img src="chart.png">', "chart.png"],
+  ])(
+    "names the file of the sandbox that %s shows",
+    async (_what, text, html, file) => {
+      await runCell({ ...(text && { text }), html });
+      expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+        `This page can't show ${file}, which this result is made of. It is a file in the sandbox: download it from Files.`,
+      );
+      expect(screen.queryByTestId("code-cell-result")).toBeNull();
+    },
+  );
+
+  it("shows the words of HTML instead of the name of its object", async () => {
+    await runCell(
+      { text: HTML, html: "<h1>Report</h1><p>All 3 checks passed.</p>" },
+      { text: "<__main__.Thing object at 0x7a7661d3e840>" },
+    );
+    expect(
+      screen
+        .getAllByTestId("code-cell-result")
+        .map((result) => result.textContent),
+    ).toEqual([
+      "Report All 3 checks passed.",
+      "<__main__.Thing object at 0x7a7661d3e840>",
+    ]);
+    expect(screen.queryByText(/can't show/)).toBeNull();
+  });
+
+  it("shows a picture that is in the HTML itself", async () => {
+    await runCell({
+      html: `<img src="data:image/png;base64,${pngOf(20, 10)}">`,
+    });
+    expect(screen.getByTestId("code-cell-image")).toHaveAttribute(
+      "src",
+      `data:image/png;base64,${pngOf(20, 10)}`,
+    );
+    expect(screen.queryByText(/can't show/)).toBeNull();
+  });
+
+  it.each([
+    ["a drawing", '<svg width="20"><circle r="9"/></svg>'],
+    ["a form", '<form><input value="x"></form>'],
+    [
+      "a sound",
+      '<audio controls><source src="data:audio/wav;base64,UklG"> Your browser does not support the audio element.</audio>',
+    ],
+  ])("never says that there is no output for %s", async (_what, html) => {
+    await runCell({ text: HTML, html });
+    expect(screen.getByText(/^This page can't show/)).toHaveTextContent(
+      "This page can't show this result. Save it to a file in the code and download it from Files.",
+    );
+    expect(screen.queryByText("(no output)")).toBeNull();
+    expect(screen.queryByTestId("code-cell-result")).toBeNull();
+  });
+
+  it("does not take words about a library for a chart", async () => {
+    await runCell({
+      html: "<p>How to use Bokeh.embed and Plotly.newPlot</p>",
+    });
+    expect(screen.getByTestId("code-cell-result").textContent).toBe(
+      "How to use Bokeh.embed and Plotly.newPlot",
+    );
+    expect(screen.queryByText(/can't show/)).toBeNull();
+  });
+
+  it("adds nothing to a model, a table, or words", async () => {
+    const table = "<table><tr><th>C</th></tr><tr><td>3</td></tr></table>";
+    await runCell(
+      {
+        text: "LinearRegression()",
+        html: `<style></style><div id="sk" class="sk-top-container sk-global">Model${table}</div><script>fold()</script>`,
+      },
+      { text: "   C\n0  3", html: `<div>${table}</div>` },
+      {
+        text: "7 rows",
+        html: '<p>7 rows, see <a href="more.html">more</a></p>',
+      },
+    );
+    expect(screen.getByTestId("code-cell-table")).toBeVisible();
+    expect(
+      screen
+        .getAllByTestId("code-cell-result")
+        .map((result) => result.textContent),
+    ).toEqual(["LinearRegression()", "7 rows"]);
+    expect(screen.queryByText(/can't show/)).toBeNull();
+    expect(screen.queryByTestId("code-cell-download")).toBeNull();
+  });
+
+  it("says that only the text of a result fitted into the output limit", async () => {
+    await runCell({ text: "Figure({ 'data': [] })", omitted: ["html"] });
+    expect(
+      screen.getByText(/^Only the text of this result fits/),
+    ).toBeVisible();
+  });
+
   it("says that there is no output when a result has nothing to show", async () => {
-    await runCell(null, "", { text: "" }, { isMainResult: true });
+    await runCell(null, "", { text: "" });
     expect(screen.getByText("(no output)")).toBeInTheDocument();
   });
 

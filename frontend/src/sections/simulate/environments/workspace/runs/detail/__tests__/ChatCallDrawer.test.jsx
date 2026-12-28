@@ -118,6 +118,48 @@ describe("ChatCallDrawer outcome reason", () => {
     expect(screen.getByText(reason)).toBeInTheDocument();
     expect(screen.queryByText(/simulator/i)).not.toBeInTheDocument();
   });
+
+  it("renders evidence_missing artifact copy without blaming the simulated caller", () => {
+    const reason =
+      "This trial couldn't be scored because required tool evidence wasn't captured.";
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-evidence-missing",
+          status: "error",
+          failureDomain: "artifact",
+          failureCode: "evidence_missing",
+          outcomeReason: reason,
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Evidence missing · not scored"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/simulated caller/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/simulator policy/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps simulated caller copy for real simulator-policy failures", () => {
+    render(
+      <ChatCallDrawer
+        task={{
+          id: "call-caller-off-script",
+          status: "error",
+          failureDomain: "simulator",
+          failureCode: "caller_off_script",
+          outcomeReason: "Caller went off script",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Simulated caller · not scored"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/simulator policy/i)).toBeInTheDocument();
+  });
 });
 
 describe("ChatCallDrawer tabs", () => {

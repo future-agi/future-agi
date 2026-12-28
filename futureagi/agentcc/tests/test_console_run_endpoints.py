@@ -242,7 +242,7 @@ def _post_authorizations(
     user=None,
     org=None,
     workspace=None,
-    provenance="interactive_session",
+    signed_in=True,
     raw_content_length=None,
 ):
     factory = APIRequestFactory()
@@ -260,11 +260,14 @@ def _post_authorizations(
     for attr, value in (
         ("organization", org),
         ("workspace", workspace),
-        ("credential_provenance", provenance),
     ):
         if value is not None:
             setattr(request, attr, value)
-    return ConsoleRunAuthorizationsView.as_view()(request)
+    # Real sign-ins are in test_console_session.py.
+    with patch.object(
+        console_run_auth, "signed_in_for_console", return_value=signed_in
+    ):
+        return ConsoleRunAuthorizationsView.as_view()(request)
 
 
 def test_authorizations_happy_path_and_no_store(org_user_workspace):
@@ -313,7 +316,7 @@ def test_authorizations_refuses_non_interactive_missing_org_disabled_and_unliste
         user=user,
         org=org,
         workspace=workspace,
-        provenance="api_key",
+        signed_in=False,
     )
     assert resp.status_code == 403
     assert resp.data["code"] == "console_run_session_required"

@@ -158,6 +158,13 @@ class GatewayConfigProviderSerializer(serializers.Serializer):
     default_timeout = serializers.IntegerField(allow_null=True)
     max_concurrent = serializers.IntegerField(allow_null=True)
     conn_pool_size = serializers.IntegerField(allow_null=True)
+    pass_unknown_options = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Every field of a picture, speech or transcription request goes to this "
+            "provider as it came. Left out when this is off."
+        ),
+    )
     has_api_key = serializers.BooleanField(required=False)
     key_hint = GatewayConfigProviderKeyHintSerializer(required=False, allow_null=True)
 
@@ -184,6 +191,23 @@ class GatewayGuardrailPipelineSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     fail_open = serializers.BooleanField(required=False)
     mode = serializers.CharField(required=False)
+
+
+class GatewayLogRetentionSerializer(serializers.Serializer):
+    days = serializers.IntegerField(
+        allow_null=True,
+        help_text="privacy.retention.request_log_days of the settings, or null.",
+    )
+    deletes = serializers.BooleanField(
+        help_text=(
+            "Whether gateway logs older than these days are deleted every night. False "
+            "for a number that was entered before logs were deleted by it, until "
+            "somebody saves it again."
+        )
+    )
+    oldest_log_at = serializers.DateTimeField(
+        allow_null=True, help_text="When the oldest gateway log is from."
+    )
 
 
 class GatewayConfigResultSerializer(serializers.Serializer):
@@ -215,6 +239,15 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
     logging = GatewayConfigLoggingSerializer(required=False)
     guardrail_pipeline = GatewayGuardrailPipelineSerializer(required=False)
+    log_retention = GatewayLogRetentionSerializer(required=False)
+    waiting_tag_budgets = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "The tag budgets of budgets.tags that count every request with their tag, "
+            "but block or throttle by that only after somebody has saved them again."
+        ),
+    )
     gateway = GatewayStatusSerializer()
 
 
@@ -240,8 +273,17 @@ class GatewayBatchSummarySerializer(serializers.Serializer):
     cancelled = serializers.IntegerField()
 
 
+class GatewayBatchCountsSerializer(serializers.Serializer):
+    completed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    cancelled = serializers.IntegerField()
+
+
 class GatewayBatchDetailResultSerializer(GatewayBatchSubmitResultSerializer):
+    counts = GatewayBatchCountsSerializer(required=False)
     completed_at = serializers.DateTimeField(required=False)
+    expires_at = serializers.DateTimeField(required=False)
+    error_code = serializers.CharField(required=False)
     results = serializers.ListField(child=serializers.JSONField(), required=False)
     summary = GatewayBatchSummarySerializer(required=False)
 
@@ -281,8 +323,19 @@ class GatewayProviderStatusSerializer(serializers.Serializer):
     )
     models = serializers.ListField(child=serializers.JSONField(), required=False)
     request_count = serializers.IntegerField(required=False)
-    avg_latency = serializers.FloatField(required=False)
+    avg_latency = serializers.FloatField(
+        required=False,
+        allow_null=True,
+        help_text="In milliseconds; null when none of the requests reached the provider.",
+    )
     error_rate = serializers.FloatField(required=False)
+    recent_calls = serializers.IntegerField(
+        required=False,
+        help_text="Your organization's own requests to the provider in the last 5 minutes.",
+    )
+    recent_failures = serializers.IntegerField(
+        required=False, help_text="How many of recent_calls failed at the provider."
+    )
     pushed = serializers.BooleanField(
         required=False,
         help_text=(
@@ -310,6 +363,14 @@ class GatewayProvidersResponseSerializer(serializers.Serializer):
 
 class GatewayMCPFeaturesSerializer(serializers.Serializer):
     approvals = serializers.BooleanField(required=False)
+    approval_store = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the gateway has a store for tool approvals. False: every "
+            "call that needs approval is refused, and an approval rule cannot "
+            "be switched on. Left out when the gateway does not say."
+        ),
+    )
     virtual_servers = serializers.BooleanField(
         help_text=(
             "Whether this deployment saves and serves Virtual MCP servers "
@@ -319,6 +380,32 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    upstream_oauth = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether people can sign in to connector apps and MCP servers with "
+            "an account at the vendor."
+        ),
+    )
+    k2_apps = serializers.BooleanField(
+        required=False,
+        help_text="Whether the Google and Microsoft sign-in apps are offered.",
+    )
+    connector_oauth_callback_v2 = serializers.BooleanField(
+        required=False,
+        help_text="Whether a finished sign-in leads back to the app it was for.",
+    )
+    tool_call_explorer = serializers.BooleanField(
+        required=False,
+        help_text="Whether this deployment lists MCP tool calls in the Call log.",
+    )
+    tool_call_download = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether the Call log can be exported as a file. Off when the Call "
+            "log is off."
+        ),
+    )
     siem_export = serializers.BooleanField(required=False)
 
 
@@ -334,7 +421,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
         child=serializers.JSONField(),
         help_text=(
             "Organization server configurations, each with an id and status. "
-            "A configured server has not been connected by saving it."
+            "A server the gateway has called also has healthy, tool_count, "
+            "last_error and last_refreshed_at; without healthy it is only saved."
         ),
     )
     reason = serializers.CharField(required=False)
@@ -439,7 +527,23 @@ class GatewayMutationResultSerializer(serializers.Serializer):
     action = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
     guardrail = serializers.CharField(required=False, allow_blank=True)
+    guardrail_notes = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="Saved checks with a mistake, and what each does all the same.",
+    )
     budget = serializers.CharField(required=False, allow_blank=True)
+    budget_warning = serializers.CharField(
+        required=False,
+        help_text="The key budgets that no gateway API key matches: not in force.",
+    )
+    period = serializers.CharField(
+        required=False,
+        help_text=(
+            "Period that the saved Organization or Hard limit counts over. One that "
+            "is sent without a period keeps the one that counted before."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
     enabled = serializers.BooleanField(required=False)
 
@@ -677,6 +781,13 @@ class GatewayBatchRequestSerializer(serializers.Serializer):
 class GatewayMCPServerUpdateRequestSerializer(serializers.Serializer):
     server_id = serializers.CharField()
     config = serializers.DictField(child=JsonValueField())
+    add_only = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "True for a new server: the save is refused with 409 when a server "
+            "with this ID exists. Otherwise the server is added, or replaced."
+        ),
+    )
 
 
 class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):
@@ -932,6 +1043,14 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
         required=False,
         help_text="Answer for this organization only. orgs is empty when it has no spend.",
     )
+    since = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started at this time or later.",
+    )
+    until = serializers.DateTimeField(
+        required=False,
+        help_text="Count only the requests of the period that started before this time.",
+    )
     page_size = serializers.IntegerField(
         required=False,
         min_value=1,
@@ -946,6 +1065,8 @@ class SpendSummaryQuerySerializer(serializers.Serializer):
     def validate(self, attrs):
         if "cursor" in attrs and "page_size" not in attrs:
             raise serializers.ValidationError({"cursor": "Needs page_size."})
+        if "since" in attrs and "until" in attrs and attrs["since"] >= attrs["until"]:
+            raise serializers.ValidationError({"until": "Has to be after since."})
         return attrs
 
 
@@ -959,7 +1080,37 @@ class SpendSummaryOrgSerializer(serializers.Serializer):
 class SpendSummaryResultSerializer(serializers.Serializer):
     period = serializers.ChoiceField(choices=("daily", "weekly", "monthly", "total"))
     period_start = serializers.DateTimeField()
+    since = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
+    until = serializers.DateTimeField(
+        required=False, help_text="As in the query, when it was sent."
+    )
     orgs = serializers.DictField(child=SpendSummaryOrgSerializer())
+    organization_spend = serializers.FloatField(
+        required=False,
+        help_text=(
+            "What the whole organization spent. Sent to a member who reads the "
+            "organization's requests in Analytics; orgs has the member's own only."
+        ),
+    )
+    tag_spend = serializers.DictField(
+        child=serializers.FloatField(),
+        required=False,
+        help_text=(
+            "What the gateway counted for each tag budget of the organization over "
+            "this period, by its tag. Sent to an Owner or Admin whose organization "
+            "has one. A budget whose spend is not known is left out."
+        ),
+    )
+    tag_spend_since = serializers.DictField(
+        child=serializers.DateTimeField(),
+        required=False,
+        help_text=(
+            "For a tag budget whose spend is not known: since when the gateway counts "
+            "it. A gateway without a shared store counts from its own start on."
+        ),
+    )
     next_cursor = serializers.CharField(
         required=False,
         allow_blank=True,

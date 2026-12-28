@@ -236,6 +236,88 @@ func TestARuleGivesAnInternalKeyNoOtherProvider(t *testing.T) {
 	}
 }
 
+// The org's own model_map names one of its providers, and the org has a
+// routing setting, so chat runs over its own providers with it. When the rules
+// or the key's provider list leave the mapped provider out, the provider that
+// lists the model serves every call. When they allow it, it keeps every call.
+func TestAMappedModelKeepsItsProviderWithARoutingSetting(t *testing.T) {
+	const listKey = "fixture-choice-list-key"
+	settings := map[string]tenant.RoutingConfig{
+		"strategy":        {Strategy: "round_robin"},
+		"failover":        {Failover: &tenant.FailoverConfig{Enabled: true, MaxAttempts: 2}},
+		"retry":           {Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 1}},
+		"circuit_breaker": {CircuitBreaker: &tenant.CircuitBreakerConfig{Enabled: true, FailureThreshold: 1, Cooldown: "1h"}},
+	}
+	for name, setting := range settings {
+		for _, mapped := range choiceRefused {
+			for _, model := range []string{orgPolicyModel, "vendor/" + orgPolicyModel} {
+				for _, leftOutBy := range []string{"rule", "key", "nothing"} {
+					for _, stream := range []bool{false, true} {
+						t.Run(fmt.Sprintf("%s/%s/%s/left_out_by_%s/stream=%t", name, mapped, model, leftOutBy, stream), func(t *testing.T) {
+							srv, calls := newChoiceGateway(t, "", []string{mapped, choiceAllowed}, []string{model}, func(cfg *config.Config, org *tenant.OrgConfig) {
+								routing := setting
+								if leftOutBy == "rule" {
+									routing.ProviderLock = denyProviders(mapped).ProviderLock
+								}
+								org.Routing, org.ModelMap = &routing, map[string]string{model: mapped}
+								cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{Name: "list", Key: listKey, Owner: "fixture", KeyType: "byok", Providers: []string{choiceAllowed}, Metadata: map[string]string{"org_id": orgPolicyOrg}})
+							})
+							key, serves, other := orgPolicyKey, choiceAllowed, mapped
+							switch leftOutBy {
+							case "key":
+								key = listKey
+							case "nothing":
+								serves, other = mapped, choiceAllowed
+							}
+							for i := int32(1); i <= 3; i++ {
+								w := orgPolicyPost(srv, key, "/v1/chat/completions", fmt.Sprintf(failoverRoutes[0].body, model, stream))
+								if a, b := calls[serves].Load(), calls[other].Load(); w.Code != http.StatusOK || a != i || b != 0 {
+									t.Fatalf("call %d: answer %s after %d calls to %s and %d to %s, want 200 after %d and 0", i, failoverAnswer(w), a, serves, b, other, i)
+								}
+							}
+						})
+					}
+				}
+			}
+		}
+	}
+}
+
+// Only the refused provider lists the model, and the allowed one is a routing
+// target. The router does not pick a target that sends a listed model under
+// another name, so the rule is the answer. A target that is down for now makes
+// it a 503.
+func TestAnAllowedTargetThatCannotTakeTheCall(t *testing.T) {
+	for path, input := range map[string]string{"/v1/chat/completions": `"messages":[{"role":"user","content":"hi"}]`, "/v1/embeddings": `"input":"hi"`} {
+		for _, down := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/down=%t", path, down), func(t *testing.T) {
+				srv, calls := newChoiceGateway(t, "", []string{"native", choiceAllowed}, []string{orgPolicyModel}, func(cfg *config.Config, org *tenant.OrgConfig) {
+					org.Routing, org.Providers = denyProviders("native"), nil
+					other, target := cfg.Providers[choiceAllowed], config.RoutingTargetConfig{Provider: choiceAllowed}
+					other.Models = []string{"other-model"}
+					cfg.Providers[choiceAllowed] = other
+					if !down {
+						target.ModelOverride = choiceAllowed + "/" + orgPolicyModel
+					}
+					cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{orgPolicyModel: {{Provider: "native"}, target}}
+				})
+				if down {
+					srv.handlers.registry.Router().SetHealthy(choiceAllowed, false)
+				}
+				w := orgPolicyPost(srv, choiceInternalKey, path, `{"model":"`+orgPolicyModel+`",`+input+`}`)
+				if !down {
+					expectOrgRefusal(t, w, "org_provider_denied")
+				} else if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "all_providers_unavailable") {
+					t.Errorf("status %d, body %s; want a 503 all_providers_unavailable", w.Code, w.Body)
+				}
+				if a, b := calls["native"].Load(), calls[choiceAllowed].Load(); a+b != 0 {
+					t.Errorf("%d calls to the refused provider and %d to the allowed one, want none", a, b)
+				}
+			})
+		}
+	}
+}
+
 // Round robin and weights run among the allowed providers only: each of them
 // keeps its turn, and none of the refused one's requests fail.
 func TestTheRoutingStrategyRunsAmongTheAllowedProviders(t *testing.T) {

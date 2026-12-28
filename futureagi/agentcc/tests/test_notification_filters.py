@@ -299,8 +299,7 @@ def test_email_alert_fires_only_for_a_matching_request(organization, keys):
         provider="sendgrid",
         filters={"api_keys": ["checkout-prod"], "status_classes": ["5xx"]},
     )
-    start = "agentcc.services.email_sender.send_alert_email_activity.apply_async"
-    with patch(start) as send:
+    with patch("agentcc.services.alert_dispatcher.start_dispatch"):
         _send_email_alerts(
             organization,
             [
@@ -308,9 +307,8 @@ def test_email_alert_fires_only_for_a_matching_request(organization, keys):
                 _entry(organization, "checkout-403", "checkout-prod", 403),
             ],
         )
-        assert send.call_count == 0
         alert.refresh_from_db()
-        assert alert.last_triggered_at is None
+        assert not alert.dispatch_state
 
         _send_email_alerts(
             organization,
@@ -324,13 +322,13 @@ def test_email_alert_fires_only_for_a_matching_request(organization, keys):
                 )
             ],
         )
-        assert send.call_count == 1
-        alert_id, event_type, context = send.call_args.kwargs["args"]
-        assert (alert_id, event_type) == (str(alert.id), "error.occurred")
-        assert context["request_id"] == "checkout-500"
-        assert context["api_key_name"] == "checkout-prod"
-        assert context["application"] == "checkout"
-        assert context["status_class"] == "5xx"
+    alert.refresh_from_db()
+    assert list(alert.dispatch_state["pending"]) == ["error.occurred"]
+    context = alert.dispatch_state["pending"]["error.occurred"]["context"]
+    assert context["request_id"] == "checkout-500"
+    assert context["api_key_name"] == "checkout-prod"
+    assert context["application"] == "checkout"
+    assert context["status_class"] == "5xx"
 
 
 @pytest.mark.django_db

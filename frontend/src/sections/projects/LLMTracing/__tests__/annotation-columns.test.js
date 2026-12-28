@@ -82,6 +82,16 @@ describe("generateAnnotationColumnsForTracing with span-list values", () => {
     expect(cell(column, "final note")).toBe("final note");
   });
 
+  it("shows a trace's written answer that names nobody", () => {
+    const [text] = generateAnnotationColumnsForTracing([
+      label("label-text", "text"),
+    ]);
+    const nobody = { user_id: "None", user_name: "Unknown", value: "Too long" };
+
+    expect(cell(text, { annotators: { None: nobody } })).toBe("Too long");
+    expect(cell(text, { annotators: {} })).toBeNull();
+  });
+
   it("keeps a text label as one column reading the span value", () => {
     const columns = generateAnnotationColumnsForTracing(
       [label("label-text", "text", ANNOTATORS)],

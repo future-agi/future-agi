@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -149,6 +150,7 @@ func prepareAccept(req AcceptRequest, opts StoreOptions) (*VideoJob, error) {
 	j.OrgMaxActive = req.OrgMaxActive
 	j.AccountMaxActive = req.AccountMaxActive
 	j.Reservations = append([]BudgetReservation(nil), req.Reservations...)
+	j.BudgetModel = budget.NodeModel(j.Model)
 	now := opts.Now().UTC()
 	if j.CreatedAt.IsZero() {
 		j.CreatedAt = now
@@ -191,14 +193,14 @@ func reserve(opts StoreOptions, j *VideoJob) (func() error, error) {
 		var result error
 		for i := len(recorded) - 1; i >= 0; i-- {
 			s := recorded[i]
-			if _, ok := opts.Budget.RecordSpend(s.BudgetOrg(j.OrgID), s.Level, s.Key, s.Period, j.Model, -cost); !ok {
+			if _, ok := opts.Budget.RecordSpend(s.BudgetOrg(j.OrgID), s.Level, s.Key, s.Period, s.BookedModel(j.Model, j.BudgetModel), -cost); !ok {
 				result = errors.Join(result, ErrCompensationFailed)
 			}
 		}
 		return result
 	}
 	for _, s := range j.Reservations {
-		_, allowed, ok := opts.Budget.CheckAndRecordSpend(s.BudgetOrg(j.OrgID), s.Level, s.Key, s.Period, j.Model, cost, s.Limit, s.ModelLimit)
+		_, allowed, ok := opts.Budget.CheckAndRecordSpend(s.BudgetOrg(j.OrgID), s.Level, s.Key, s.Period, s.BookedModel(j.Model, j.BudgetModel), cost, s.Limit, s.ModelLimit)
 		if !ok {
 			return nil, errors.Join(ErrStoreUnavailable, rollback())
 		}
@@ -288,7 +290,7 @@ func filterJobs(all []*VideoJob, org string, f VideoListFilters) ([]*VideoJob, i
 	return out[f.Offset:end], n, nil
 }
 func validateImmutable(old, next *VideoJob) error {
-	if !maps.Equal(old.BudgetIdentity, next.BudgetIdentity) || !slices.Equal(old.Reservations, next.Reservations) || old.KeyID != next.KeyID || old.Creator != next.Creator || old.TariffRevision != next.TariffRevision || old.ReservedMicros != next.ReservedMicros || !old.CreatedAt.Equal(next.CreatedAt) || !old.SubmitBy.Equal(next.SubmitBy) || !old.RunBy.IsZero() && !old.RunBy.Equal(next.RunBy) || old.ProviderJobID != "" && old.ProviderJobID != next.ProviderJobID || old.ID != next.ID || old.OrgID != next.OrgID || old.Service != next.Service || old.ModelID != next.ModelID || old.Region != next.Region || old.AccountRef != next.AccountRef || old.Model != next.Model || old.CapabilityRevision != next.CapabilityRevision || old.Fingerprint != next.Fingerprint || old.IdemDigest != next.IdemDigest || old.IdemOp != next.IdemOp {
+	if !maps.Equal(old.BudgetIdentity, next.BudgetIdentity) || !slices.Equal(old.Reservations, next.Reservations) || old.KeyID != next.KeyID || old.Creator != next.Creator || old.TariffRevision != next.TariffRevision || old.ReservedMicros != next.ReservedMicros || !old.CreatedAt.Equal(next.CreatedAt) || !old.SubmitBy.Equal(next.SubmitBy) || !old.RunBy.IsZero() && !old.RunBy.Equal(next.RunBy) || old.ProviderJobID != "" && old.ProviderJobID != next.ProviderJobID || old.ID != next.ID || old.OrgID != next.OrgID || old.Service != next.Service || old.ModelID != next.ModelID || old.Region != next.Region || old.AccountRef != next.AccountRef || old.Model != next.Model || old.BudgetModel != next.BudgetModel || old.CapabilityRevision != next.CapabilityRevision || old.Fingerprint != next.Fingerprint || old.IdemDigest != next.IdemDigest || old.IdemOp != next.IdemOp {
 		return fmt.Errorf("video pinned identity is immutable")
 	}
 	return nil
@@ -312,4 +314,16 @@ func (s BudgetReservation) BudgetOrg(org string) string {
 		return ""
 	}
 	return org
+}
+
+// BookedModel is the model name the scope books a job's money under: a budget of
+// the config file keeps budgetModel, every other one the job's full model. A job
+// keeps the name it was reserved under. It is a field of the job, not of the
+// reservation, because an older gateway saves a job only if it writes the
+// reservations back unchanged. "" is a job from such a gateway: the full model.
+func (s BudgetReservation) BookedModel(model, budgetModel string) string {
+	if s.Global && budgetModel != "" {
+		return budgetModel
+	}
+	return model
 }

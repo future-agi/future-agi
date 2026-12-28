@@ -78,6 +78,7 @@ export default function ImagineTab({
   onSaved,
   entityType = "trace",
   suggestedPrompts,
+  canSave = true,
 }) {
   // Each tab keeps its own widgets, so two drawers open at once never show
   // each other's. A saved view is known by its id; an unsaved draft by the
@@ -375,30 +376,32 @@ export default function ImagineTab({
         }}
       >
         {/* Save View */}
-        <ButtonBase
-          onClick={handleSaveClick}
-          disabled={isSaving || !shownWidgets.length}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 1,
-            py: 0.25,
-            borderRadius: "4px",
-            border: "1px solid",
-            borderColor: "border.hover",
-            fontSize: 11,
-            fontWeight: 500,
-            color: shownWidgets.length ? "text.primary" : "text.disabled",
-            "&:hover": {
-              bgcolor: "action.hover",
-              borderColor: "border.active",
-            },
-          }}
-        >
-          <Iconify icon="solar:diskette-linear" width={13} />
-          {isSaving ? "Saving..." : "Save View"}
-        </ButtonBase>
+        {canSave && (
+          <ButtonBase
+            onClick={handleSaveClick}
+            disabled={isSaving || !shownWidgets.length}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              border: "1px solid",
+              borderColor: "border.hover",
+              fontSize: 11,
+              fontWeight: 500,
+              color: shownWidgets.length ? "text.primary" : "text.disabled",
+              "&:hover": {
+                bgcolor: "action.hover",
+                borderColor: "border.active",
+              },
+            }}
+          >
+            <Iconify icon="solar:diskette-linear" width={13} />
+            {isSaving ? "Saving..." : "Save View"}
+          </ButtonBase>
+        )}
 
         {/* Falcon toggle */}
         <ButtonBase
@@ -635,4 +638,5 @@ ImagineTab.propTypes = {
   onSaved: PropTypes.func,
   entityType: PropTypes.oneOf(["trace", "voice"]),
   suggestedPrompts: PropTypes.array,
+  canSave: PropTypes.bool,
 };

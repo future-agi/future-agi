@@ -809,13 +809,17 @@ def test_observe_dataset_project_lookup_follows_the_mark(rows):
     for level, role in SEATLESS_LEVELS:
         _signed_in_request(_org_user(rows.org, level, role), rows.org)
         assert (
-            tracer_dataset_views._first_allowed_project_id(project_ids, rows.org, None)
+            tracer_dataset_views._single_allowed_project_id(project_ids, rows.org, None)
             is None
         )
 
     clear_workspace_context()
-    found = tracer_dataset_views._first_allowed_project_id(project_ids, rows.org, None)
-    assert str(found) in {str(pid) for pid in project_ids}
+    found = tracer_dataset_views._single_allowed_project_id(
+        [rows.a.project.id], rows.org, None
+    )
+    assert str(found) == str(rows.a.project.id)
+    with pytest.raises(ValueError, match="more than one project"):
+        tracer_dataset_views._single_allowed_project_id(project_ids, rows.org, None)
 
 
 # --- annotation labels and archived annotation queues ----------------------

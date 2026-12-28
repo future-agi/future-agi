@@ -12,6 +12,11 @@ from typing import List
 import structlog
 
 from agentic_eval.core.embeddings.serving_client import serving_available
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 
 # Activity-aware stub: used inside Temporal trace-scanner activities.
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
@@ -23,17 +28,19 @@ except ImportError:
     TraceScanner = _ee_stub("TraceScanner")
 from tracer.ee_boundary import distill_scan_briefs
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.queries.scan_baseline import (
+    find_nearest_success_trace,
+    get_cluster_trace_embeddings,
+)
 from tracer.queries.scan_clustering import (
-    merge_duplicate_clusters,
     assign_to_cluster,
     create_cluster,
     delete_centroid,
     embed_texts,
     find_nearest_centroid,
-    find_nearest_success_trace,
-    get_cluster_trace_embeddings,
     get_trace_input_data,
     get_unclustered_issues,
+    merge_duplicate_clusters,
     store_trace_input_embeddings,
 )
 from tracer.queries.trace_scanner import (
@@ -202,6 +209,14 @@ def _emit_scanner_billing(
             return
 
         credits = BillingConfig.get().calculate_ai_credits(cost_usd)
+        # The traces belong to the id: a scan that is tried again leaves out what
+        # is already stored, so it can be a scan of other traces.
+        event_id = activity_event_id(
+            scheduled_activity(),
+            "trace_scanner",
+            project_id,
+            *sorted(str(result.trace_id) for result in results),
+        )
         emit(
             UsageEvent(
                 org_id=str(project.organization.id),
@@ -216,6 +231,7 @@ def _emit_scanner_billing(
                     "model": scanner.model_config.model_name,
                     **token_usage_properties(getattr(scanner, "token_usage", {})),
                 },
+                **usage_event_id_kwargs(event_id),
             )
         )
     except Exception:

@@ -6,6 +6,7 @@ All permission checks should go through these functions.
 """
 
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -17,14 +18,32 @@ from tfc.utils.error_codes import get_error_message
 VIEWER_READ_ONLY_CODE = ApiErrorCode.VIEWER_READ_ONLY.value
 
 
-def viewer_denied_message(action=None, advice=None):
-    """``advice`` replaces the Member-role advice for an action a Member can't take."""
-    if not action:
+def viewer_denied_message(action=None, advice=None, *, operator=False):
+    """``advice`` replaces the Member-role advice for an action a Member can't take.
+    ``operator`` names an Operator, who is as read-only as a Viewer and is not one."""
+    if not action and not operator:
         return get_error_message("VIEWER_READ_ONLY")
     return (
-        f"Viewers can't {action}. "
+        f"{'Operators' if operator else 'Viewers'} "
+        f"can't {action or 'make changes in this workspace'}. "
         f"{advice or 'Ask a workspace admin for the Member role.'}"
     )
+
+
+def is_operator(user=None, workspace=None):
+    """Whether the role that decides about writes here is Operator. Only for what a
+    refusal says: ``is_read_only_user`` decides."""
+    user = user or get_current_user()
+    if not user or not user.is_authenticated:
+        return False
+    workspace = workspace or get_current_workspace()
+    if workspace is not None:
+        return user.get_workspace_role(workspace) in (
+            OrganizationRoles.OPERATOR,
+            OrganizationRoles.WORKSPACE_OPERATOR,
+        )
+    membership = get_org_membership(user)
+    return membership is not None and membership.level_or_legacy == Level.OPERATOR
 
 
 def is_read_only_user(user=None, workspace=None):

@@ -8,11 +8,14 @@ concurrent sessions, and login edge cases like password reset and reinvite.
 from unittest.mock import patch
 
 import pytest
-from django.core.cache import cache
+from django.core.cache import cache, caches
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from accounts.authentication import decrypt_message
+from accounts.authentication import access_token_cache_digest, decrypt_message
 from accounts.models import User
 from accounts.models.auth_token import PASSWORD_RESET_PURPOSE, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
@@ -90,6 +93,33 @@ class TestLogoutInvalidatesTokens:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+    @pytest.mark.parametrize("cause", [RedisTimeoutError, RedisConnectionError])
+    def test_logout_works_while_the_cache_is_away(self, api_client, user, cause):
+        """The person is signed out and is told so. The sign-in that stays in the
+        cache is refused, also when the cache is back."""
+        tokens = _login(api_client, user.email).json()
+        headers = _auth_header(tokens["access"])
+        key = f"access_token_{_token_id(tokens['access'])}"
+        kept = {
+            "token_digest": access_token_cache_digest(tokens["access"]),
+            "user": user,
+            "non_saml_v1": True,
+        }
+        cache.set(key, kept, timeout=600)
+        assert api_client.get("/accounts/user-info/", **headers).status_code == 200
+
+        away = ConnectionInterrupted(connection=None)
+        away.__cause__ = cause("no answer")
+        with patch.object(type(caches["default"]), "delete", side_effect=away) as asked:
+            response = api_client.post("/accounts/logout/", **headers)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        # One try, not one for each token.
+        assert asked.call_count == 1
+
+        cache.set(key, kept, timeout=600)
+        assert api_client.get("/accounts/user-info/", **headers).status_code == 401
+        assert _refresh(api_client, tokens["refresh"]).status_code == 400
 
     def test_workspace_viewer_can_logout_with_workspace_header(
         self, api_client, organization, workspace

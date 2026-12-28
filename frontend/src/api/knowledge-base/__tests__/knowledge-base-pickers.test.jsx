@@ -5,7 +5,8 @@
 // page_size, refuses any other query field with a 400, and returns 10 rows
 // when no page_size is sent. The picker route (/model-hub/knowledge-base/list/)
 // returns every knowledge base as {id, name}, with no pages; with status it
-// keeps only the knowledge bases that finished indexing.
+// keeps only the knowledge bases that finished indexing, and with status
+// "indexed" those with at least one indexed file.
 //
 // Each picker below calls the shared list hook with its own arguments, so a
 // picker that sends a field the backend refuses, or reads only the first page,
@@ -104,7 +105,11 @@ function fakeGet(url, config) {
   if (url === PICKER_ROUTE) {
     let rows = matching(params.search);
     if (params.status) {
-      rows = rows.filter((knowledgeBase) => knowledgeBase.status === COMPLETED);
+      rows = rows.filter(
+        (knowledgeBase) =>
+          knowledgeBase.status === COMPLETED ||
+          (params.status === "indexed" && knowledgeBase.indexedFiles > 0),
+      );
     }
     return answer(url, params, {
       table_data: rows.map(({ id, name }) => ({ id, name })),
@@ -169,10 +174,10 @@ const PICKERS = [
   ["the eval playground input section", ["", null, { status: true }]],
   ["the agent details form", ["", null]],
   ["the new agent behaviour step", ["", null]],
-  ["the generate rows dialog", ["", { enabled: true }]],
-  ["the synthetic data drawer", ["", { enabled: true }]],
-  ["the synthetic data detail form", ["", null]],
-  ["the synthetic data view", ["", null]],
+  ["the generate rows dialog", ["", { enabled: true }, { status: true }]],
+  ["the synthetic data drawer", ["", { enabled: true }, { status: "indexed" }]],
+  ["the synthetic data detail form", ["", null, { status: "indexed" }]],
+  ["the synthetic data view", ["", null, { status: "indexed" }]],
   ["the synthetic summary drawer", ["", null]],
   ["the replay sessions variable mapping", ["", null]],
   ["the knowledge base page switcher", []],
@@ -245,6 +250,32 @@ function DetailFormInForm() {
 }
 
 describe("the synthetic data form's knowledge base picker", () => {
+  it("offers a knowledge base with a failed file, also after an evaluation picker read its own list", async () => {
+    server.knowledgeBases = [
+      {
+        id: "kb-partial",
+        name: "Policies with one failed file",
+        status: "PartialCompleted",
+        indexedFiles: 199,
+      },
+      ...KNOWLEDGE_BASES,
+    ];
+    renderWithClient(
+      <>
+        <KnowledgeBasePicker args={["", null, { status: true }]} />
+        <DetailFormInForm />
+      </>,
+    );
+    await waitFor(() => expect(optionNames()).toEqual(ALL_NAMES));
+
+    fireEvent.click(
+      await screen.findByPlaceholderText("Select knowledge base here"),
+    );
+    expect(
+      await screen.findByText("Policies with one failed file"),
+    ).toBeInTheDocument();
+  });
+
   it("offers all twelve, the two made first included", async () => {
     renderWithClient(<DetailFormInForm />);
     const picker = await screen.findByPlaceholderText(
