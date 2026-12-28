@@ -31,7 +31,7 @@ type Env = Record<string, string | undefined>;
 
 const list = (value: string | undefined) => (value ?? '').split(',').map((part) => part.trim()).filter(Boolean);
 const COMMON_USERS = new Set(['root', 'user', 'admin', 'node', 'ubuntu', 'debian', 'runner', 'sandbox', 'postgres']);
-const SECRET_NAME = /^(?:DEMO|FI|FAGI|E2E|OPENAI|ANTHROPIC)_(?:.*_)?(?:PASSWORD|KEY|SECRET|TOKEN)$/;
+const SECRET_NAME = /^(?:DEMO|FI|FAGI|E2E|OPENAI|ANTHROPIC)_(?:.*_)?(?:PASSWORD|KEY|SECRET|TOKEN)(?:_PHONE)?$/;
 
 export function rulesFromEnv(env: Env = process.env, machine: { user?: string; host?: string } = thisMachine()): AuditRules {
   const own = [machine.user, machine.host].filter((word): word is string =>

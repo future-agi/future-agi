@@ -14,6 +14,7 @@ demoFlow({
   subtitle: 'Connect an app once, choose who may use it, and let an agent work with it.',
   viewports: ['desktop', 'phone'],
   account: 'signed-in',
+  once: ['DEMO_EMAIL', 'DEMO_PASSWORD'], // the second person has not connected the app yet
   steps: [
     {
       name: 'Find the app',

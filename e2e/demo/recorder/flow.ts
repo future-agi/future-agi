@@ -87,6 +87,11 @@ export interface Flow {
   shows?: { kind: HitKind; why: string }[];
   /** The flow installs the stack it shows. The manifest then names the clone, never the checkout of the recorder. */
   ownStack?: true;
+  /** Names that a second take cannot use again, such as an address to sign up with. The phone take, which comes after
+   *  the desktop one, reads each as `<NAME>_PHONE`. */
+  once?: string[];
+  /** What the recorded stack must be or have; the dry run prints it. */
+  stack?: string[];
   steps: Step[];
   /** Set by DEMO_STEPS, never in a flow. */
   rehearsal?: boolean;
@@ -150,6 +155,9 @@ export function requiredEnv(name: string, what: string, env: Record<string, stri
   if (!value) throw new Error(`${name} is not set (${what}): addresses and accounts come from the environment only`);
   return value;
 }
+
+/** The name under which a take finds a value: its own for the phone, when the value works only once. */
+export const nameFor = (flow: Pick<Flow, 'once'>, viewport: ViewportName, name: string) => (viewport === 'phone' && flow.once?.includes(name) ? `${name}_PHONE` : name);
 
 /** Real models unless DEMO_MODE=fixture, and a fixture take always says so on screen. */
 export function modeFromEnv(value: string | undefined): Mode {

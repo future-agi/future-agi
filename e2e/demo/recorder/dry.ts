@@ -1,6 +1,6 @@
 // The dry run: every step of a flow without a browser, a stack or an account.
 import type { Driver, Flow, ViewportName } from './flow';
-import { CAPTION_LIMIT, expectedLine, flowProblems, knownIssueLine, stepsFor } from './flow';
+import { CAPTION_LIMIT, expectedLine, flowProblems, knownIssueLine, nameFor, stepsFor } from './flow';
 import { SIGN_IN } from './sign-in';
 import type { Finding, SourceCheck } from './sources';
 import type { Target } from './target';
@@ -27,8 +27,8 @@ export async function dryRun(flow: Flow, viewport: ViewportName, check: SourceCh
     inTerminal = false;
   };
   const env = (name: string, what: string) => {
-    const line = `${name} (${what})`;
-    if (!kept.has(name) && !report.env.some((one) => one.startsWith(`${name} (`))) report.env.push(line);
+    const asked = nameFor(flow, viewport, name);
+    if (!kept.has(name) && !report.env.some((one) => one.startsWith(`${asked} (`))) report.env.push(`${asked} (${what})`);
     return `<${name}>`;
   };
   const driver: Driver = {
@@ -90,6 +90,7 @@ export function printDry(flow: Flow, report: DryReport): string {
     const mark = !line.finding ? '' : line.finding.state === 'found' ? `   [${line.finding.at}]` : `   [${line.finding.state}: ${line.finding.at}]`;
     out.push(`      ${line.action}${mark}`);
   }
+  if (flow.stack) out.push('  needs of the stack for a real take:', ...flow.stack.map((one) => `      ${one}`));
   if (report.env.length) out.push('  needs from the environment for a real take:', ...report.env.map((name) => `      ${name}`));
   const count = (state: Finding['state']) => report.lines.filter((line) => line.finding?.state === state).length;
   out.push(`  ${count('found')} found in the source, ${count('missing')} missing, ${count('unchecked')} not checkable here, ${count('made')} made by the flow`);

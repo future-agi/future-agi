@@ -21,8 +21,12 @@ their own source; give its folder as `DEMO_CONSOLE_SRC` to check those as well, 
 checkable. Pages of other companies (payment, sign-in) can only be proven by a take. "Found" means that the words
 are written in that file, not that the page shows them: rehearse a flow with `DEMO_FAST=1` before its take.
 
-The gateway flow needs a cloud deployment: signup credits and the Billing page exist only there. A new account gets
+The gateway flow needs a cloud deployment: AI Gateway credits and the Billing page exist only there. A new account gets
 its password through a link in an e-mail, so give a command that waits for that e-mail as `DEMO_SIGNUP_LINK_COMMAND`.
+The dry run says what else the stack needs.
+
+The phone take of a flow follows its desktop take on the same stack. What works only once, such as an address to sign
+up with or a person who has not connected an app yet, is read for the phone as `<NAME>_PHONE`; the dry run lists it.
 
 A take needs Chromium, ffmpeg, ffprobe and tesseract, and gets its addresses and accounts from the environment
 only. The dry run lists what a flow needs.
@@ -43,7 +47,7 @@ only. The dry run lists what a flow needs.
 | `DEMO_VIEWPORTS`, `DEMO_STEPS`, `DEMO_FAST=1` | A rehearsal: one viewport, some steps (`3,4`), short pauses. A take of some steps is never clean. |
 | `DEMO_TERMINAL_DIR` | Folder for the commands of a flow; put the scripts it runs there (`app.py`, `experiment.py`, ...). |
 | `DEMO_LOCAL_CA=1` | The app is served with a certificate of a local CA (`public-origin.mjs`). |
-| `DEMO_FRAME_AUDIT=off` | Leaves out reading the finished frames, for a rehearsal without tesseract. The manifest says so. |
+| `DEMO_FRAME_AUDIT=off` | Leaves out reading the finished frames, for a rehearsal without tesseract. The manifest says so, and the take is never clean. |
 | `DEMO_OUT_ROOT` | Where takes go; `~/demo-out` by default. |
 
 A take ends in `<take>/<flow>-<viewport>/`:

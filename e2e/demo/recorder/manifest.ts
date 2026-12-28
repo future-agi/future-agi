@@ -89,9 +89,9 @@ export function buildManifest(dir: string, take: string, head: { sha: string; fr
     shownOnPurpose: doc.flow?.shows ?? [],
     internalOnly: internal ? { reason: internal } : false,
     audit: audit ? { ok: audit.ok, frames: audit.frames, checked: audit.checked, hits: audit.hits.length, problems: audit.problems } : { ok: false, problems: ['the take was not audited'] },
-    // Only a complete take without a hit may be shown; a rehearsal of some steps is not one.
+    // Only a complete take without a hit, its finished frames read as well, may be shown; a rehearsal is not one.
     complete: doc.ended !== false && !doc.rehearsal,
-    clean: Boolean(audit?.ok) && doc.ended !== false && !doc.rehearsal && steps.every((step) => step.result !== 'failed'),
+    clean: Boolean(audit?.ok) && audit?.frames === 'read' && doc.ended !== false && !doc.rehearsal && steps.every((step) => step.result !== 'failed'),
     files: hashFiles(dir),
   };
 }

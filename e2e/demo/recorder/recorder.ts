@@ -6,7 +6,7 @@ import { expect } from '@playwright/test';
 import type { Browser, FrameLocator, Locator, Page } from '@playwright/test';
 import { cardHtml, overlayInit, terminalHtml } from '../overlay';
 import type { Driver, Flow, Mode, Step, ViewportName } from './flow';
-import { CAPTION_LIMIT, expectedLine, knownIssueLine, requiredEnv, stepsFor, VIEWPORTS } from './flow';
+import { CAPTION_LIMIT, expectedLine, knownIssueLine, nameFor, requiredEnv, stepsFor, VIEWPORTS } from './flow';
 import type { StepResult } from './manifest';
 import { visibleText } from './screen';
 import { SIGN_IN } from './sign-in';
@@ -73,8 +73,8 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
   page.setDefaultTimeout(UI_READY);
   // Keys and links that this take made itself.
   const kept: Record<string, string> = {};
-  const env = (name: string, what: string) => requiredEnv(name, what, { ...process.env, ...kept });
-  const terminal = new Terminal(process.env, kept);
+  const env = (name: string, what: string) => kept[name] ?? requiredEnv(nameFor(flow, viewport, name), what);
+  const terminal = new Terminal({ ...process.env, ...Object.fromEntries((flow.once ?? []).map((name) => [name, process.env[nameFor(flow, viewport, name)]])) }, kept);
   let builtHead: string | undefined;
 
   // ---- The text on screen, every half second, from every frame of the page.
@@ -254,8 +254,8 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
   try {
     if (flow.account === 'signed-in') { // before the title card, which is where the edited video starts
       await page.goto(SIGN_IN.route, { waitUntil: 'domcontentloaded' });
-      await at(SIGN_IN.email).fill(requiredEnv('DEMO_EMAIL', 'the synthetic account'));
-      await at(SIGN_IN.password).fill(requiredEnv('DEMO_PASSWORD', 'its password'));
+      await at(SIGN_IN.email).fill(env('DEMO_EMAIL', 'the synthetic account'));
+      await at(SIGN_IN.password).fill(env('DEMO_PASSWORD', 'its password'));
       await at(SIGN_IN.submit).click();
       await page.waitForURL((url) => !url.pathname.startsWith('/auth/'), { timeout: UI_READY, waitUntil: 'commit' })
         .catch(() => { throw new Error('DEMO_EMAIL did not get past the sign-in page'); });

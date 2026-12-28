@@ -21,6 +21,14 @@ demoFlow({
   subtitle: 'From sign-up to the first model call, its cost in the logs, and your own provider key.',
   viewports: ['desktop', 'phone'],
   account: 'none',
+  once: ['DEMO_SIGNUP_EMAIL'],
+  stack: [
+    'a cloud deployment: self-hosted ones have neither signup credits nor a Billing page',
+    'no launch waitlist (LAUNCH_WAITLIST_ENABLED): it holds new accounts before the workspace is set up',
+    'reCAPTCHA off (RECAPTCHA_ENABLED), or set so that it accepts the browser of the recorder',
+    'AI Gateway credits for the new organization: nothing in this repository grants them at sign-up. Where they come',
+    '  from a grant by hand, say so with DEMO_KNOWN_ISSUES in the step "Signup credits"',
+  ],
   steps: [
     {
       name: 'Sign up',

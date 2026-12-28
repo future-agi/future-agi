@@ -38,7 +38,7 @@ test('a planted key is found and never repeated in the report', () => {
 });
 
 test('a key that the recorder holds is found whatever it looks like', () => {
-  assert.deepEqual(kinds('the word correct-horse is shown', { DEMO_PASSWORD: 'correct-horse' }), ['credential']);
+  for (const name of ['DEMO_PASSWORD', 'DEMO_PASSWORD_PHONE']) assert.deepEqual(kinds('the word correct-horse is shown', { [name]: 'correct-horse' }), ['credential'], name);
   assert.deepEqual(kinds('the word correct-horse is shown', { DEMO_TITLE: 'correct-horse' }), []);
 });
 
@@ -130,6 +130,8 @@ test('the manifest names the head, the steps and the sha256 of every file, but n
   assert.equal(buildManifest(dir, 'take-1', { sha, from: 'checkout' }, {}).clean, false);
   write(dir, { 'events.json': events() });
   assert.equal(buildManifest(dir, 'take-1', { sha, from: 'checkout' }, {}).clean, true);
+  write(dir, { 'audit.json': JSON.stringify({ ok: true, hits: [], problems: [], frames: 'left out (DEMO_FRAME_AUDIT=off)', checked: {} }) });
+  assert.equal(buildManifest(dir, 'take-1', { sha, from: 'checkout' }, {}).clean, false, 'nobody read the finished frames');
   rmSync(join(dir, 'audit.json'));
   assert.equal(buildManifest(dir, 'take-1', { sha, from: 'checkout' }, {}).clean, false);
 });
@@ -195,7 +197,7 @@ test('the source check wants the whole words of a control, outside comments and 
     'frontend/src/Keys.jsx': '// "Rotate key" is planned\n<Button>\n  Create key\n</Button>\n<p>Create key pairs</p>\n<Tab data-testid={`tab-${key}`} />\n',
     'frontend/src/routes/sections/dashboard.jsx': '{ path: "gateway",\n children: [{ path: "keys" }] }',
     'frontend/src/routes/paths.js': 'const ROOTS = { DASHBOARD: "/dashboard" };',
-    'console/Inbox.tsx': '<main className="fx-list">\n<button data-testid="fx-approve">', 'api/page.py': 'return (\n  "Account saved",', 'console/routes.ts': 'template: "/inbox"', 'console/Old.test.tsx': '"fx-gone"',
+    'console/Inbox.tsx': '<main className="fx-list" data-testid="fx-main">\n<button data-testid="fx-approve">\n<Send testId={busy ? undefined : "fx-send"} />', 'api/page.py': 'return (\n  "Account saved",', 'console/routes.ts': 'template: "/inbox"', 'console/Old.test.tsx': '"fx-gone"',
   });
   const check = new SourceCheck({ repo, console: join(repo, 'console') });
   assert.deepEqual(check.target(app.button('Keys.jsx', 'Create key')), { state: 'found', at: 'frontend/src/Keys.jsx:3' });
@@ -205,7 +207,7 @@ test('the source check wants the whole words of a control, outside comments and 
   assert.equal(check.target(made('support-app')).state, 'made');
   assert.equal(check.target(consolePage.testId('fx-approve')).state, 'found');
   assert.equal(check.target(consolePage.testId('fx-gone')).state, 'missing');
-  assert.equal(check.target(consolePage.testId('fx-list')).state, 'missing', 'a class name is no test id');
+  assert.equal(check.target(consolePage.testId('fx-list')).state, 'missing', 'a class name is no test id, also beside one');
   assert.equal(check.target(inRepo.heading('api/page.py', 'Account saved')).state, 'found');
   assert.equal(new SourceCheck({ repo }).target(consolePage.testId('fx-approve')).state, 'unchecked');
   assert.equal(check.route('/dashboard/gateway/keys?create=1').state, 'found');
@@ -278,6 +280,12 @@ test('one flow runs dry by its name, and nothing is recorded without an address'
   const steps = dry.stdout.split(/^  \d /m);
   assert.doesNotMatch(steps.find((step) => step.startsWith('Sign up')), /password" ?(?:in|into)|<DEMO_SIGNUP_PASSWORD>/);
   assert.match(steps.find((step) => step.startsWith('Set the password')), /open \/auth\/jwt\/verify\/<DEMO_SIGNUP_LINK>/);
+  // The first sign-up uses the address up, so the phone take asks for one of its own.
+  const [desktop, phone] = dry.stdout.split(/^(?=AI Gateway \(gateway, phone\))/m);
+  assert.match(desktop, /DEMO_SIGNUP_EMAIL \(/);
+  assert.doesNotMatch(phone, /DEMO_SIGNUP_EMAIL \(/);
+  assert.match(phone, /DEMO_SIGNUP_EMAIL_PHONE \(/);
+  assert.match(desktop, /needs of the stack for a real take:\n\s+a cloud deployment/);
   assert.match(dry.stdout, /DEMO_HEAD_SHA \(/);
   assert.doesNotMatch(runSh(['self-host']).stdout, /DEMO_HEAD_SHA \(/);
   assert.equal(runSh(['no-such-flow']).status, 2);

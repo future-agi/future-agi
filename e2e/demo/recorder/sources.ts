@@ -37,12 +37,12 @@ export class SourceCheck {
   }
 
   // The whole string or the whole text of an element, never a longer sentence that contains it. A comment that
-  // mentions a button is no button, and a class name is no test id.
+  // mentions a button is no button, and a class name is no test id, also beside one.
   private line(path: string, target: Target): number {
     const escaped = target.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const whole = new RegExp(target.starts ? `(?:["'\`>]|^\\s*)${escaped}` : `["'\`>]${escaped}["'\`<]|^\\s*${escaped}\\s*$`);
+    const whole = new RegExp(target.by === 'testId' ? `test-?id[\\w-]*["']?\\s*(?:[=:]|\\?\\?)[^"'\`<>]*["'\`]${escaped}["'\`]`
+      : target.starts ? `(?:["'\`>]|^\\s*)${escaped}` : `["'\`>]${escaped}["'\`<]|^\\s*${escaped}\\s*$`, target.by === 'testId' ? 'i' : '');
     return this.read(path).findIndex((line) => (target.source !== undefined ? line.includes(target.source) : whole.test(line))
-      && (target.by !== 'testId' || target.source !== undefined || /test-?id/i.test(line))
       && (!CODE.test(path) || !/^\s*(?:\/\/|\*|\/\*|\{\/\*)/.test(line))) + 1;
   }
 
