@@ -199523,6 +199523,18 @@ export const TracerSharedTracesReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(
@@ -208581,6 +208593,18 @@ export const TracerTraceReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(

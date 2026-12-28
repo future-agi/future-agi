@@ -85796,6 +85796,10 @@ export interface TraceDetailResultApi {
   summary: TraceDetailResultApiSummary;
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
+  /** True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here. */
+  spans_truncated?: boolean;
+  /** How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them. */
+  trace_span_count?: number;
   graph: TraceDetailResultApiGraph;
   issues?: TraceErrorFeedIssueApi[];
   /** @minLength 1 */

@@ -445,6 +445,74 @@ describe("TraceCompareDrawer", () => {
     });
   });
 
+  describe("with a trace that came with only its first spans", () => {
+    const partial = (options) => {
+      const envelope = buildTraceDetailEnvelope(options);
+      Object.assign(envelope.data.result, {
+        spans_truncated: true,
+        trace_span_count: 1205,
+      });
+      envelope.data.result.summary.total_spans = 1000;
+      return envelope;
+    };
+    const compare = async (left, right) => {
+      axios.get.mockImplementation((url) =>
+        Promise.resolve(url.includes("trace-a") ? left : right),
+      );
+      renderWithQuery(
+        <TraceCompareDrawer
+          open
+          traceIds={["trace-a", "trace-b"]}
+          projectId="proj-1"
+          onClose={vi.fn()}
+        />,
+      );
+      await screen.findByText("Trace one");
+      await screen.findByText("Trace two");
+      return ["trace-a", "trace-b"].map((side) =>
+        within(screen.getByTestId(`trace-compare-column-${side}`)),
+      );
+    };
+    const whole = buildTraceDetailEnvelope({
+      id: "trace-a",
+      name: "Trace one",
+    });
+
+    it("says so on its side and shows no differences of partial totals", async () => {
+      const [a, b] = await compare(
+        whole,
+        partial({ id: "trace-b", name: "Trace two", totalTokens: 9990 }),
+      );
+      const note = b.getByRole("note", { name: "Spans not shown" });
+      expect(note).toHaveTextContent(
+        "Showing the first 1,000 of 1,205 spans205 more are not shown, and the totals here leave them out. To see them, filter the span list by trace ID trace-b.",
+      );
+      expect(a.queryByRole("note")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("trace-compare-summary"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByTestId("trace-compare-no-differences"),
+      ).toHaveTextContent("No differences are shown");
+    });
+
+    it("does not call it OK, but still shows an error among its first spans", async () => {
+      const [a, b] = await compare(
+        partial({ id: "trace-a", name: "Trace one" }),
+        partial({
+          id: "trace-b",
+          name: "Trace two",
+          errorCount: 1,
+          errorMessage: "Tool failed",
+        }),
+      );
+      expect(a.queryByText("OK")).not.toBeInTheDocument();
+      expect(b.getByText("ERROR")).toBeInTheDocument();
+      expect(b.getByText("Tool failed")).toBeInTheDocument();
+      expect(screen.getAllByRole("note")).toHaveLength(2);
+    });
+  });
+
   it("opens from a deep-link URL parameter and closes cleanly when cleared", async () => {
     axios.get.mockResolvedValue(
       buildTraceDetailEnvelope({
