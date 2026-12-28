@@ -48,7 +48,9 @@ import {
   BILLING_UNAVAILABLE_NOTE,
   chosenChargeText,
   creditSettingsBody,
+  EARLIER_RELOAD_CHECKING_TEXT,
   EARLIER_RELOAD_TEXT,
+  EARLIER_RELOAD_UNREAD_TEXT,
   movedCardText,
   settingsErrorText,
 } from "./autoReloadConsent";
@@ -95,6 +97,7 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const [threshold, setThreshold] = useState("");
   const [amount, setAmount] = useState("");
   const [error, setError] = useState("");
+  const [savedTooEarly, setSavedTooEarly] = useState(false);
   // The [threshold, amount, card] the person agreed to, or null before.
   const [ackKey, setAckKey] = useState(null);
 
@@ -120,9 +123,11 @@ export default function AutoReloadForm({ summary, canBuy }) {
 
   const unavailable = autoReloadUnavailable(summary);
   const canTurnOn = canBuy && !unavailable;
-  const { data: reload, isError: reloadUnread } = useReloadSettings({
-    enabled: canTurnOn,
-  });
+  const {
+    data: reload,
+    isError: reloadUnread,
+    isLoading: reloadReading,
+  } = useReloadSettings({ enabled: canTurnOn });
   useSummaryInStep(summary, reload);
 
   // The summary says whether reload is on and does not ask for the card, the
@@ -161,6 +166,10 @@ export default function AutoReloadForm({ summary, canBuy }) {
         canTurnOn: canBuy,
         hasCard: !reload || !!card || cardsUnread(reload),
       });
+  // A save with the switch off ends an earlier reload too, so it is not sent
+  // before the answer that names one. Turning this reload off never waits.
+  const mayEndEarlier = canTurnOn && !savedOn && !enabled && !reload;
+  const checkingEarlier = mayEndEarlier && !!reloadReading;
   // Turning off an existing preference is independent of buying credits.
   // Keep the switch visible after an unsaved revocation, but never offer
   // re-enabling while purchases or automatic reloads are unavailable.
@@ -175,6 +184,11 @@ export default function AutoReloadForm({ summary, canBuy }) {
   const submit = (event) => {
     event.preventDefault();
     if (save.isPending) return;
+    if (checkingEarlier) {
+      setError("");
+      setSavedTooEarly(true);
+      return;
+    }
     if (enabled && unavailable) {
       setError(AUTO_RELOAD_TURN_OFF_TO_SAVE);
       return;
@@ -254,6 +268,9 @@ export default function AutoReloadForm({ summary, canBuy }) {
       {reasonText && <Alert severity="info">{reasonText}</Alert>}
       {earlierReloadOn(reload, savedOn) && (
         <Alert severity="info">{EARLIER_RELOAD_TEXT}</Alert>
+      )}
+      {mayEndEarlier && reloadUnread && (
+        <Alert severity="info">{EARLIER_RELOAD_UNREAD_TEXT}</Alert>
       )}
       <Box component="form" noValidate onSubmit={submit}>
         <Stack spacing={1.5} sx={{ maxWidth: 520 }}>
@@ -426,6 +443,11 @@ export default function AutoReloadForm({ summary, canBuy }) {
                 />
               </Stack>
             </Section>
+          )}
+          {savedTooEarly && checkingEarlier && (
+            <Typography typography="s2" role="alert">
+              {EARLIER_RELOAD_CHECKING_TEXT}
+            </Typography>
           )}
           {error && (
             <Typography typography="s2" color="error.main" role="alert">

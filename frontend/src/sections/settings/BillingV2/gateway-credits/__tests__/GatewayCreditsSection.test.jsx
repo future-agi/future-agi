@@ -127,8 +127,27 @@ describe("GatewayCreditsSection auto-reload line", () => {
     expect(line).not.toMatch(/Auto-reload on/);
   });
 
-  it("does not ask about the card of a reload that is off", () => {
+  it("says off for a reload that is off, whatever became of its card", () => {
     expect(shown({ enabled: false }, gone)).toMatch(/^Auto-reload off/);
+  });
+
+  const EARLIER = { enabled: true, reload_payment_method: null };
+
+  it("does not say off while a reload that was set up earlier is on", () => {
+    const line = shown({ enabled: false }, EARLIER);
+    expect(line).toMatch(/^Auto-reload on, set up earlier/);
+    expect(line).not.toMatch(/Auto-reload off/);
+  });
+
+  it("says why a reload that was set up earlier adds nothing", () => {
+    expect(
+      shown({ enabled: false }, { ...EARLIER, idle_reason: "card_declined" }),
+    ).toMatch(/^Automatic reload is on but adds nothing because your card/);
+  });
+
+  it("reads nothing where no automatic reload runs", () => {
+    const off = { enabled: false, disabled_reason: "auto_reload_unavailable" };
+    expect(shown(off, EARLIER)).toMatch(/^Automatic reloads are not available/);
   });
 });
 

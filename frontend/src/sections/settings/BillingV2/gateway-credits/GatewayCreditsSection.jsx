@@ -14,7 +14,11 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
 import { reloadReasonText } from "../reloadReason";
-import { chargedCardGone, useReloadSettings } from "../reloadSettings";
+import {
+  chargedCardGone,
+  earlierReloadOn,
+  useReloadSettings,
+} from "../reloadSettings";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
@@ -22,6 +26,7 @@ import {
   AUTO_RELOAD_NOT_RUNNING_TEXT,
   AUTO_RELOAD_UNAVAILABLE_TEXT,
   autoReloadUnavailable,
+  EARLIER_RELOAD_STATUS,
 } from "./autoReloadConsent";
 import CreditLedger from "./CreditLedger";
 import CreditStatement from "./CreditStatement";
@@ -90,14 +95,25 @@ Figure.propTypes = {
 };
 
 // One line saying what the saved low-balance and auto-reload settings do,
-// read from the summary. Only `cardGone` is not in it: it does not ask for the
-// card a reload charges. Nothing here is a default.
-function autoReloadStatus(summary, cardGone) {
+// read from the summary. Two things are not in it and come from `answer`, cloud
+// billing's own: that the card a reload charges is gone, and a reload from
+// before these settings. Nothing here is a default.
+function autoReloadStatus(summary, answer) {
   const reload = summary.auto_reload || {};
+  const cardGone = reload.enabled === true && chargedCardGone(answer);
   if (autoReloadUnavailable(summary)) {
     return reload.enabled === true
       ? AUTO_RELOAD_NOT_RUNNING_TEXT
       : AUTO_RELOAD_UNAVAILABLE_TEXT;
+  }
+  if (earlierReloadOn(answer, reload.enabled === true)) {
+    // Its amount fills the balance up to a level, so no figure is named here.
+    return (
+      reloadReasonText(answer.idle_reason, {
+        enabled: true,
+        canTurnOn: false,
+      }) || EARLIER_RELOAD_STATUS
+    );
   }
   const reason = reloadReasonText(
     cardGone ? "payment_method_removed" : reload.disabled_reason,
@@ -131,9 +147,12 @@ export default function GatewayCreditsSection({ variant = "full" }) {
   const { isCloud } = useDeploymentMode();
   const { data: summary, isError } = useGatewayCreditSummary();
   const { confirming } = useCheckoutReturn();
-  const reloadRuns =
-    summary?.auto_reload?.enabled === true && !autoReloadUnavailable(summary);
-  const { data: reload } = useReloadSettings({ enabled: reloadRuns });
+  // Also asked while the summary says off: an earlier reload may be on.
+  const reloadCanRun =
+    !autoReloadUnavailable(summary) &&
+    (summary?.auto_reload?.enabled === true ||
+      summary?.billing_available === true);
+  const { data: reload } = useReloadSettings({ enabled: reloadCanRun });
 
   if (isError || !hasVisibleWallet(summary, isCloud)) return null;
 
@@ -316,8 +335,7 @@ export default function GatewayCreditsSection({ variant = "full" }) {
           data-testid="auto-reload-status"
         >
           <Typography typography="s2" color="text.secondary">
-            {autoReloadStatus(summary, reloadRuns && chargedCardGone(reload))} ·{" "}
-            {lowBalanceStatus(summary)}
+            {autoReloadStatus(summary, reload)} · {lowBalanceStatus(summary)}
           </Typography>
           <Button
             size="small"
