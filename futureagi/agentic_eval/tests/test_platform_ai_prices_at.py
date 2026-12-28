@@ -111,3 +111,26 @@ def test_a_step_moves_every_rate_of_a_model_alike():
                 for _, field in model_pricing._PER_1M_FROM_ROW
             ]
             assert steps == pytest.approx([steps[0]] * len(steps)), key
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+    ],
+)
+def test_a_model_that_leaves_per_character_pricing_keeps_its_charge(
+    settings, monkeypatch, model
+):
+    settings.PLATFORM_AI_PRICES_AT = HELD
+    charged = []
+    for month in (1, 2):
+        monkeypatch.setattr(
+            model_pricing, "_utcnow", lambda m=month: datetime(2027, m, 2, tzinfo=UTC)
+        )
+        charged.append(model_pricing.platform_model_cost(model, 0.25))
+    assert charged == [0.25, 0.25]
