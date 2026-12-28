@@ -744,6 +744,13 @@ describe("Track", () => {
     expect(tellsWhen("measure_below", 1)).toMatch(/then every day while/);
     expect(tellsWhen("measure_above", 7)).toMatch(/each time this happens/);
     expect(tellsWhen("volume_below", null)).toMatch(/each time this happens/);
+    // Back below on a measure where higher is worse is told on the crossing.
+    expect(tellsWhen("measure_below", 1, "error_share")).toMatch(
+      /each time this happens/,
+    );
+    expect(tellsWhen("measure_below", 1, "resolution_rate")).toMatch(
+      /then every day while/,
+    );
   });
 
   it("says when there are too few to judge, for a rate and for a count", () => {
