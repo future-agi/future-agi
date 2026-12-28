@@ -1,6 +1,7 @@
 package bedrock
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -63,6 +64,42 @@ func TestStreamedCallsWithoutArguments(t *testing.T) {
 			if strings.Join(got, "|") != want {
 				t.Errorf("%s, %s: arguments %q, want %s", name, reason, got, want)
 			}
+		}
+	}
+}
+
+// Arguments that come whole with the start of a call are not lost, also when the answer
+// was cut after them. Pieces that follow count instead of them.
+func TestStreamedCallsWithArgumentsInTheirStart(t *testing.T) {
+	start := func(index int, input string) string {
+		return fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t%d","name":"look","input":%s}}`, index, index, input)
+	}
+	for _, reason := range []string{"tool_use", "max_tokens"} {
+		events := []string{
+			`{"type":"message_start","message":{"id":"m","model":"c","usage":{"input_tokens":1}}}`,
+			start(0, `{"a":1}`),
+			start(1, `{"a":2}`),
+			`{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"a\":3}"}}`,
+			start(2, `null`),
+			start(3, `{"a":4}`),
+			`{"type":"message_delta","delta":{"stop_reason":"` + reason + `"},"usage":{"output_tokens":1}}`,
+		}
+		got := make([]string, 4)
+		state := newBedrockStreamState("c")
+		for _, event := range events {
+			chunk, _, err := state.parseStreamPayload(&eventStreamMessage{Headers: map[string]string{":message-type": "event"}, Payload: []byte(event)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if chunk == nil {
+				continue
+			}
+			for _, call := range chunk.Choices[0].Delta.ToolCalls {
+				got[call.Index] += call.Function.Arguments
+			}
+		}
+		if want := `{"a":1}|{"a":3}|{}|{"a":4}`; strings.Join(got, "|") != want {
+			t.Errorf("%s: arguments %q, want %s", reason, got, want)
 		}
 	}
 }

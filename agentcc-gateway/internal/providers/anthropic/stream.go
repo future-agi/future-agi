@@ -77,9 +77,10 @@ type messageDeltaData struct {
 }
 
 type contentBlockStartData struct {
-	Type string `json:"type"`
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name,omitempty"`
+	Type  string          `json:"type"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 // parseSSELine parses a single SSE data line and returns a StreamChunk if one should be emitted.
@@ -207,7 +208,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 			},
 		}
 		s.toolCallIndex++
-		s.inputs.Begins()
+		s.inputs.BeginsWith(block.Input)
 		return chunk, false, nil
 	}
 

@@ -353,24 +353,20 @@ func (s *bedrockStreamState) parseStreamPayload(msg *eventStreamMessage) (*model
 		if event.Message != nil {
 			return nil, false, nil
 		}
-		var block struct {
-			Type string `json:"type"`
-			ID   string `json:"id,omitempty"`
-			Name string `json:"name,omitempty"`
-		}
 		var payload struct {
 			ContentBlock struct {
-				Type string `json:"type"`
-				ID   string `json:"id,omitempty"`
-				Name string `json:"name,omitempty"`
+				Type  string          `json:"type"`
+				ID    string          `json:"id,omitempty"`
+				Name  string          `json:"name,omitempty"`
+				Input json.RawMessage `json:"input,omitempty"`
 			} `json:"content_block"`
 		}
 		json.Unmarshal(data, &payload)
-		block = payload.ContentBlock
+		block := payload.ContentBlock
 		if block.Type == "tool_use" {
 			idx := s.toolCallIndex
 			s.toolCallIndex++
-			s.inputs.Begins()
+			s.inputs.BeginsWith(block.Input)
 			s.blockIndexToToolCallIndex[event.Index] = idx
 			return &models.StreamChunk{
 				ID:      s.messageID,
