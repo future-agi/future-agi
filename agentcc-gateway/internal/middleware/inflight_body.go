@@ -26,7 +26,7 @@ var ErrInFlightBodyBudgetExceeded = errors.New("in-flight request body byte budg
 var bodyBudgetWait = 30 * time.Second
 
 // bodyBudgetPriorityAfter is how long a body waits before newly freed room is held
-// for it so smaller bodies cannot starve it; see heldBack. A variable for the tests.
+// for it so smaller bodies cannot starve it; see olderBodies. A variable for the tests.
 var bodyBudgetPriorityAfter = 10 * time.Second
 
 // maxWaitingBodies is the most bodies that wait at once.
@@ -413,7 +413,8 @@ func (b *bodyBudgetTracker) add(ctx context.Context, org bodyTenant, n, own int6
 	w := &waitingBody{org: org, n: n, own: own, patient: patient, loans: waits, since: now, fits: make(chan struct{})}
 	defer b.tellBorrowers() // the budget can be over its limit now
 	b.mu.Lock()
-	if !b.heldBack(w, now) && b.tryAdd(w) {
+	older := b.olderThan(len(b.waiting), now)
+	if !older.holdBack(w) && b.tryAdd(w) {
 		b.mu.Unlock()
 		return false, true
 	}
@@ -480,45 +481,57 @@ func (b *bodyBudgetTracker) countNoLoans(w *waitingBody) {
 	b.wakeWaiters(time.Now())
 }
 
-// heldBack reports whether w has to leave the room to an older body that has waited
-// at least bodyBudgetPriorityAfter: one of the same org, or one that waits for the
-// total. One that waits for the limit of its own org cannot use the room that another
-// org leaves, and nor can the later ones of that org, which are held back by it. A body
-// that holds a part of the budget already is not held back: it gives that part back
-// when it is done. b.mu is held.
-func (b *bodyBudgetTracker) heldBack(w *waitingBody, now time.Time) bool {
-	if w.own > 0 || bodyBudgetPriorityAfter <= 0 {
-		return false
-	}
-	for i, o := range b.waiting {
-		if o == w || now.Sub(o.since) < bodyBudgetPriorityAfter {
-			return false // the rest is not older, or has not waited long enough
-		}
-		if o.org.key == w.org.key {
-			return true
-		}
-		if !b.orgHasRoom(o) {
-			continue
-		}
-		behindItsOrg := o.own <= 0 && slices.ContainsFunc(b.waiting[:i], func(e *waitingBody) bool { return e.org.key == o.org.key })
-		if !behindItsOrg {
-			return true
-		}
-	}
-	return false
+// olderBodies are bodies that have waited at least bodyBudgetPriorityAfter. They hold
+// back those that came later: the ones of their own org, and all when one of them waits
+// for the total. One that waits for the limit of its own org cannot use the room that
+// another org leaves, and nor can the later ones of that org, which are held back by it.
+type olderBodies struct {
+	orgs     map[string]bool
+	forTotal bool
 }
 
-// wakeWaiters admits waiting bodies in arrival order, except those that are heldBack;
-// b.mu is held.
+// holdBack reports whether w has to leave the room to them. A body that holds a part of
+// the budget already does not: it gives that part back when it is done.
+func (o *olderBodies) holdBack(w *waitingBody) bool {
+	return w.own <= 0 && (o.forTotal || o.orgs[w.org.key])
+}
+
+// note adds w, the next one of the line, if it has waited long enough. b.mu is held.
+func (b *bodyBudgetTracker) note(o *olderBodies, w *waitingBody, now time.Time) {
+	if bodyBudgetPriorityAfter <= 0 || now.Sub(w.since) < bodyBudgetPriorityAfter {
+		return
+	}
+	if o.orgs == nil {
+		o.orgs = make(map[string]bool)
+	}
+	o.forTotal = o.forTotal || !(w.own <= 0 && o.orgs[w.org.key]) && b.orgHasRoom(w)
+	o.orgs[w.org.key] = true
+}
+
+// olderThan returns the older bodies among the first n of the line. b.mu is held.
+func (b *bodyBudgetTracker) olderThan(n int, now time.Time) (o olderBodies) {
+	for _, w := range b.waiting[:n] {
+		b.note(&o, w, now)
+	}
+	return o
+}
+
+// wakeWaiters admits waiting bodies in arrival order, except those that older ones hold
+// back; b.mu is held.
 func (b *bodyBudgetTracker) wakeWaiters(now time.Time) {
+	var older olderBodies
 	for i := 0; i < len(b.waiting); {
 		w := b.waiting[i]
-		if b.heldBack(w, now) || !b.tryAdd(w) {
+		if older.holdBack(w) || !b.tryAdd(w) {
+			b.note(&older, w, now)
 			i++
 			continue
 		}
 		b.waiting = slices.Delete(b.waiting, i, i+1) // tryAdd reads the list
 		close(w.fits)
+		if w.own > 0 { // an older one of its org can have no room there any more
+			older = b.olderThan(i, now)
+		}
 	}
 }
 
@@ -613,7 +626,7 @@ func (b *bodyBudgetTracker) fits(w *waitingBody) bool {
 
 // release gives n bytes of org back, and lets each waiting body in that now fits,
 // the oldest first. A smaller body can pass an older one that does not fit yet; see
-// heldBack.
+// olderBodies.
 func (b *bodyBudgetTracker) release(org bodyTenant, n int64) {
 	if n <= 0 {
 		return
