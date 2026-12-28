@@ -184,6 +184,7 @@ export default function TestConditionsEditor({
                         it never reaches the list, so the tool stays unpicked. */}
                     <Box
                       component="span"
+                      role="presentation"
                       sx={{ pointerEvents: "auto" }}
                       onClick={(event) => event.stopPropagation()}
                     >
