@@ -78,6 +78,18 @@ describe("each project's headline measure on its pick card", () => {
     expect(byProject.get("p3").total).toBeNull();
   });
 
+  it("says the share read where Topics reads a share by its setting", () => {
+    const live = { topics_live: true, sessions: 807 };
+    const byProject = headlinesFrom({
+      projects: [
+        { ...row("p1", 0.49), ...live, coverage_rate: 0.7 },
+        { ...row("p2", 0.49), ...live, coverage_rate: 1 },
+      ],
+    });
+    expect(byProject.get("p1").total.read).toBe("70% of sessions read");
+    expect(byProject.get("p2").total.read).toBeUndefined();
+  });
+
   it("leaves out a project Topics measured nothing for", () => {
     const byProject = headlinesFrom({
       projects: [row("p1", null), row("p2", undefined), row("p3", 0)],

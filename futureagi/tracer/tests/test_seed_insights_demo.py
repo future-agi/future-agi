@@ -30,6 +30,7 @@ from tracer.models.topics import (
     TopicConfig,
     TopicMapLayout,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicSessionFact,
 )
 from tracer.models.why import ChangeMarker, WhyExplanation
@@ -608,8 +609,8 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     # The report comparing the release's topic by version reads that topic
     # only, so its findings are the release's story: each about the topic
     # or one of its subtopics, number first in a finding's few words, and
-    # the topic's unresolved rate among the differences, higher on the
-    # release.
+    # the unresolved rate of the topic, or of the subtopic that carries it,
+    # among the differences, higher on the release.
     from tracer.management.commands import _insights_demo_compare as compare
 
     release = seed.SUPPORT.release
@@ -628,7 +629,7 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     unresolved = [
         d
         for d in compared.result["contrast"]["differences"]
-        if d["id"] == f"unresolved:{topic}"
+        if d.get("rate") == "unresolved" and d["category_id"] in topic_ids
     ]
     assert unresolved, compared.result["contrast"]["differences"]
     assert unresolved[0]["a"]["value"] > unresolved[0]["b"]["value"]
@@ -848,9 +849,9 @@ def _statements(captured, table: str) -> list[str]:
 
 
 def test_a_reset_deletes_the_topics_rows_through_the_orm(organization, workspace):
-    """A reset deletes a seeded project's map points and assignments through
-    the ORM in one statement each, reading none of their rows, and its
-    facts, which the cascade reads, a batch at a time by id. Another
+    """A reset deletes a seeded project's map points, assignments and what
+    people said of its readings through the ORM in one statement each, reading
+    none of their rows, and its facts, which the cascade reads, a batch at a time by id. Another
     project's rows stay."""
     seeded, other = (
         Project.no_workspace_objects.create(
@@ -871,7 +872,15 @@ def test_a_reset_deletes_the_topics_rows_through_the_orm(organization, workspace
                 model._base_manager.create(
                     project=project, lens="want", fact=fact, unit_id=fact.unit_id
                 )
+            TopicReadingVerdict.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                verdict="right",
+                read_at=fact.read_at,
+            )
     for model, table in (
+        (TopicReadingVerdict, "tracer_topic_reading_verdict"),
         (TopicMapPoint, "tracer_topic_map_point"),
         (TopicAssignment, "tracer_topic_assignment"),
     ):
@@ -889,7 +898,12 @@ def test_a_reset_deletes_the_topics_rows_through_the_orm(organization, workspace
     ]
     # Five facts two at a time: three batches.
     assert len(removals) == 3
-    for model in (TopicMapPoint, TopicAssignment, TopicSessionFact):
+    for model in (
+        TopicReadingVerdict,
+        TopicMapPoint,
+        TopicAssignment,
+        TopicSessionFact,
+    ):
         assert not _n(model, project_id=seeded.pk)
         assert _n(model, project_id=other.pk) == 5
 

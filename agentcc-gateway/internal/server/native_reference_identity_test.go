@@ -15,9 +15,9 @@ func TestNativePolicyNonToolContentOutgoing(t *testing.T) {
 		{"reasoning", "/v1/responses", `"model":"gpt-4o","input":[{"type":"reasoning","id":"r1","summary":[{"type":"summary_text","text":"drop"}]},{"role":"user","content":"hello"}]`,
 			`[{"type":"function","name":"keep"},{"type":"function","name":"drop"}]`, `[{"type":"function","name":"keep"}]`},
 		{"search-result", "/v1/messages", `"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":[{"type":"search_result","source":"https://example.invalid","title":"drop","content":[{"type":"text","text":"drop"}]}]}]`,
-			`[{"name":"keep","input_schema":{}},{"name":"drop","input_schema":{}}]`, `[{"name":"keep","input_schema":{}}]`},
+			`[{"name":"keep","input_schema":{"type":"object"}},{"name":"drop","input_schema":{"type":"object"}}]`, `[{"name":"keep","input_schema":{"type":"object"}}]`},
 		{"container-upload", "/v1/messages", `"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":[{"type":"container_upload","file_id":"f1"},{"type":"text","text":"hello"}]}]`,
-			`[{"name":"keep","input_schema":{}},{"name":"drop","input_schema":{}}]`, `[{"name":"keep","input_schema":{}}]`},
+			`[{"name":"keep","input_schema":{"type":"object"}},{"name":"drop","input_schema":{"type":"object"}}]`, `[{"name":"keep","input_schema":{"type":"object"}}]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := `{` + tc.prefix + `,"tools":` + tc.tools + `,"opaque":{"name":"drop","tool_choice":"drop","n":1e+03}}`
@@ -42,8 +42,8 @@ func TestNativePolicyExactFunctionSelectorsOutgoing(t *testing.T) {
 			assertNativeCompatOutgoing(t, g, calls, spy, "/v1/responses", body, want, tc.refuse)
 		})
 		t.Run("messages/"+tc.label, func(t *testing.T) {
-			body := `{"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"tools":[{"name":"keep","input_schema":{}},{"name":"drop","input_schema":{}}],"tool_choice":{"type":"tool","name":` + tc.name + `}}`
-			want := strings.Replace(body, `,{"name":"drop","input_schema":{}}`, "", 1)
+			body := `{"model":"` + postBlockClaude + `","max_tokens":64,"messages":[{"role":"user","content":"hello"}],"tools":[{"name":"keep","input_schema":{"type":"object"}},{"name":"drop","input_schema":{"type":"object"}}],"tool_choice":{"type":"tool","name":` + tc.name + `}}`
+			want := strings.Replace(body, `,{"name":"drop","input_schema":{"type":"object"}}`, "", 1)
 			assertNativeCompatOutgoing(t, g, calls, spy, "/v1/messages", body, want, tc.refuse)
 		})
 		for _, config := range []string{"toolConfig", "tool_config"} {

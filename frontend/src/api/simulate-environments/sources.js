@@ -11,7 +11,7 @@ import {
   ROLES,
   VISIBILITY,
   isSaved,
-} from "src/sections/simulate/environments/workspace/sources/sources.constants";
+} from "src/api/simulate-environments/sourceRoles";
 import axios, { endpoints } from "src/utils/axios";
 import { addSampleEdits, draftReviewKey, sampleFileEdits } from "./draftReview";
 import { ALL_SCENARIOS, sampleDraftReview } from "./_fixtures/draftReview";
@@ -204,7 +204,7 @@ export const isKbFileReady = (file) => file.status === "Completed";
 // Neither endpoint orders its rows, so one can repeat across pages.
 const pagedQuery = (queryKey, fetchPage) => ({
   queryKey,
-  queryFn: ({ pageParam }) => fetchPage(pageParam),
+  queryFn: ({ pageParam, signal }) => fetchPage(pageParam, { signal }),
   initialPageParam: 0,
   getNextPageParam: (last, pages, lastPage) =>
     last.raw > 0 && (lastPage + 1) * KB_PAGE_SIZE < last.total
@@ -224,8 +224,9 @@ const pagedQuery = (queryKey, fetchPage) => ({
 });
 
 const knowledgeBasesQuery = (search) =>
-  pagedQuery([...kbListKey, "list", search], async (pageNumber) => {
+  pagedQuery([...kbListKey, "list", search], async (pageNumber, { signal }) => {
     const { data } = await axios.get(endpoints.knowledge.list, {
+      signal,
       params: {
         ...(search && { search }),
         page_number: pageNumber,
@@ -249,14 +250,22 @@ const knowledgeBasesQuery = (search) =>
     };
   });
 
-const fetchKbFiles = async (kbId, search, pageNumber, pageSize) => {
+const fetchKbFiles = async (
+  kbId,
+  search,
+  pageNumber,
+  pageSize,
+  { signal } = {},
+) => {
   const body = checked(ModelHubKnowledgeBaseFilesCreateBody, {
     kb_id: kbId,
     ...(search && { search }),
     page_number: pageNumber,
     page_size: pageSize,
   });
-  const { data } = await axios.post(endpoints.knowledge.files, body);
+  const { data } = await axios.post(endpoints.knowledge.files, body, {
+    signal,
+  });
   const rows = data?.result?.table_data || [];
   return {
     raw: rows.length,
@@ -293,8 +302,10 @@ export const useKnowledgeBases = ({ enabled = true, search = "" } = {}) =>
 
 export const useKnowledgeBaseFiles = (kbId, { search = "" } = {}) =>
   useInfiniteQuery({
-    ...pagedQuery([...kbListKey, "files", kbId, search], (pageNumber) =>
-      fetchKbFiles(kbId, search, pageNumber, KB_PAGE_SIZE),
+    ...pagedQuery(
+      [...kbListKey, "files", kbId, search],
+      (pageNumber, options) =>
+        fetchKbFiles(kbId, search, pageNumber, KB_PAGE_SIZE, options),
     ),
     enabled: Boolean(kbId),
   });

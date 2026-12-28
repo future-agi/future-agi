@@ -343,7 +343,8 @@ def test_every_caller_flag_path_carries_the_member_pass(options):
         assert "argMin(rs.input, rs.start_time) AS first_message" in sql
         assert "root_sessions.first_message AS first_message" in compact
         assert (
-            "first_message ILIKE %(session_having_1)s"
+            "positionUTF8(lowerUTF8(toString(first_message)), "
+            "lowerUTF8(toString(%(session_having_1)s))) > 0"
             in compact.rsplit("session_member_usage_rows_filtered WHERE", 1)[1]
         )
 
@@ -612,8 +613,10 @@ def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
     assert points[day.isoformat()]["value"] is None
     assert points[day.isoformat()]["primary_traffic"] == 2
     assert points[(day + timedelta(days=1)).isoformat()]["value"] == 0.75
-    # A bucket with no session is still zero, not unknown.
-    assert points[(day + timedelta(days=2)).isoformat()]["value"] == 0.0
+    # A bucket with no session has a sum, 0, and no average.
+    empty = points[(day + timedelta(days=2)).isoformat()]
+    assert empty["value"] == (None if aggregate == "avg" else 0.0)
+    assert empty["primary_traffic"] == 0
 
 
 def test_a_null_token_value_is_never_published_as_unknown():

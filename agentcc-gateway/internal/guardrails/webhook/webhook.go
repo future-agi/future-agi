@@ -178,6 +178,9 @@ func (g *WebhookGuardrail) KindUnknown() bool { return g.judges == "" }
 // (guardrails.ShapeCheck): its config's "judges" is "shape".
 func (g *WebhookGuardrail) JudgesShape() bool { return g.judges == guardrails.JudgesShape }
 
+// ReadsRawAnswer: the webhook gets the answer's JSON (guardrails.RawAnswerCheck).
+func (g *WebhookGuardrail) ReadsRawAnswer() bool { return true }
+
 // KindSource says how the check's kind was decided (guardrails.KindSourcer).
 func (g *WebhookGuardrail) KindSource() string { return g.judgesSource }
 

@@ -12,6 +12,10 @@ export const holdsConversations = (error) =>
 export const cannotBeAsked = (error) =>
   error?.status === 400 && error.code === "validation";
 
+/** Of these, one that says so: it lists what a change may hold. */
+export const doesNotKnowQuestion = (error) =>
+  cannotBeAsked(error) && /requires only/i.test(error.message ?? "");
+
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const counted = (n, one) =>

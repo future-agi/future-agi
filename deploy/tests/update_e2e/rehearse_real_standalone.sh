@@ -821,8 +821,11 @@ receipt_leaks "$CHECKOUT/.env" "${receipt:-/nonexistent}" >"$RUN_DIR/55-receipt-
 leak_rc=$?
 check 5 "the receipt holds no .env secret" "$(cat "$RUN_DIR/55-receipt-secrets.txt")" test "$leak_rc" = 0
 env_changes "$RUN_DIR/env.before-apply" "$CHECKOUT/.env" >"$RUN_DIR/55-env-changes.txt"
-check 5 "apply changed only FUTURE_AGI_VERSION in .env" "$(tr '\n' ' ' <"$RUN_DIR/55-env-changes.txt")" \
-  test "$(cat "$RUN_DIR/55-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
+# An update also fills in the secrets that the older installer did not know. It
+# may add those lines, and change or remove none: a changed one shows a "-" too.
+filled_in='^\+(AGENTCC_MCP_STATE_KEYS|CODE_EXECUTOR_API_TOKEN|FI_API_SECRET_PEPPER|FI_API_SECRET_PEPPERS_RETIRED|GATEWAY_POOL_MASTER_KEY)=<redacted>$'
+check 5 "apply changed FUTURE_AGI_VERSION in .env and added only missing secrets" "$(tr '\n' ' ' <"$RUN_DIR/55-env-changes.txt")" \
+  test "$(grep -vE "$filled_in" "$RUN_DIR/55-env-changes.txt")" = "$(printf -- '-FUTURE_AGI_VERSION=%s\n+FUTURE_AGI_VERSION=%s' "$FROM_VERSION" "$TO_VERSION")"
 check 5 ".env keeps mode 0600" "$(env_mode "$CHECKOUT/.env")" test "$(env_mode "$CHECKOUT/.env")" = 600
 expect_running 5 "after apply" "$TO_VERSION" "$SIGNED_DIGEST"
 kept_containers 5 55-containers-before-apply.txt 55-containers-after-apply.txt

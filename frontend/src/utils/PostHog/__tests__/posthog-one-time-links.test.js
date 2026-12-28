@@ -756,6 +756,7 @@ describe("PostHog URLs inside element text and the element chain", () => {
 // One page of each PAGE_PARAMS entry, under a path prefix where it allows one.
 const PAGE_SAMPLES = {
   "support-sign-in": "/sos",
+  "signin-unlock": "/auth/jwt/unlock-account",
   "mcp-authorization": "/api/mcp/oauth/consent/",
   "sso-callback": "/backend/saml2_auth/complete/",
   "connector-callback": "/integrations/slack/callback/",

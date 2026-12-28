@@ -2,10 +2,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { isEqual } from "lodash";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
-import {
-  getSafeActionErrorMessage,
-  getUpgradeRequiredMessage,
-} from "src/utils/errorUtils";
 
 import { STORED_ONLY_CHECKS } from "../constants/storedOnlyChecks";
 import {
@@ -19,7 +15,9 @@ import {
 import {
   asRequestError,
   refreshGatewayConfig,
+  saveErrorMessage,
 } from "../providers/hooks/useGatewayConfig";
+import { writableOrgConfig } from "../utils/orgConfig";
 
 // Every caller reports a missing plan or license itself (saveErrorMessage).
 const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
@@ -409,20 +407,8 @@ export function guardrailsForSave(edited, saved) {
   return next;
 }
 
-// A timed-out save carries its own actionable message (see asRequestError);
-// anything else goes through the app's safe-message filter.
-export function saveErrorMessage(err, fallback) {
-  // The axios interceptor rejects with this typed API envelope directly.
-  // Preserve the server's actionable refusal through the same length,
-  // status and infrastructure-detail filters as every other validation error.
-  if (err?.code === "guardrail_name_ambiguous") {
-    return getSafeActionErrorMessage({ ...err, result: err.message }, fallback);
-  }
-  if (err?.cause) return err.message;
-  return (
-    getUpgradeRequiredMessage(err) || getSafeActionErrorMessage(err, fallback)
-  );
-}
+// What a failed save says; one definition, beside the shared save hook.
+export { saveErrorMessage };
 
 export function postConfigPatch(gatewayId, config, action) {
   return axios
@@ -431,6 +417,46 @@ export function postConfigPatch(gatewayId, config, action) {
     .catch((err) => {
       throw asRequestError(err, action);
     });
+}
+
+// The server's words for the same refusal (views/gateway.py).
+const CONFIG_CHANGED =
+  "These settings changed after you opened them, so your change was not saved. Check the latest values, then make your change again.";
+
+// Saves guardrails that hold a new credential. Only POST org-configs/ encrypts
+// one, and it takes a whole version, so every other section is read anew right
+// before: what somebody changed since the page was read, such as the days that
+// logs are kept, is not put back. `saved` is the org config the edit was made
+// from; when its guardrails are not the active ones any more, nothing is saved.
+export async function postGuardrailsWithCredential(
+  { guardrails, saved, changeDescription },
+  action,
+) {
+  try {
+    const read = await axios.get(
+      endpoints.gateway.orgConfig.active,
+      REQUEST_CONFIG,
+    );
+    const active = read.data?.result;
+    if (!isEqual(active?.guardrails || {}, saved?.guardrails || {})) {
+      throw Object.assign(
+        new Error(CONFIG_CHANGED, { cause: "config_changed" }),
+        { statusCode: 409 },
+      );
+    }
+    const { data } = await axios.post(
+      endpoints.gateway.orgConfig.create,
+      {
+        ...writableOrgConfig(active),
+        guardrails,
+        ...(changeDescription ? { change_description: changeDescription } : {}),
+      },
+      REQUEST_CONFIG,
+    );
+    return data?.result;
+  } catch (err) {
+    throw err?.cause === "config_changed" ? err : asRequestError(err, action);
+  }
 }
 
 // Re-reads everything a config write stales. Returned from onSuccess so the
@@ -477,6 +503,8 @@ function reportSaved(result, successMessage) {
     });
   } else {
     enqueueSnackbar(successMessage, { variant: "success" });
+    // Synced, with something that the gateway cannot do yet.
+    if (result?.gateway_warning) reportConfigWarnings([result.gateway_warning]);
   }
   reportConfigWarnings(result?.warnings);
 }
@@ -486,8 +514,9 @@ function reportSaved(result, successMessage) {
 // a section someone else changed since is refused (409). An empty patch is not sent:
 // update-config rejects it. A new guardrail credential in clear text is
 // refused here, failing closed, until update-config encrypts it the way
-// POST org-configs/ did. The hook reports the outcome itself, so the app-wide
-// error toast stays off.
+// POST org-configs/ did; a page that saves nothing but guardrails passes the
+// section as `guardrails`, and it is saved there instead. The hook reports the
+// outcome itself, so the app-wide error toast stays off.
 export function useConfigPatch({
   action = "Saving config",
   successMessage = "Config saved",
@@ -495,7 +524,13 @@ export function useConfigPatch({
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ gatewayId, patch, saved, changeDescription }) => {
+    mutationFn: async ({
+      gatewayId,
+      patch,
+      saved,
+      changeDescription,
+      guardrails = undefined,
+    }) => {
       if (!Object.keys(patch || {}).length) return null;
       if (!gatewayId) {
         // `cause` marks a message written here, which saveErrorMessage shows.
@@ -507,14 +542,20 @@ export function useConfigPatch({
         patch.guardrails,
         saved?.guardrails,
       );
+      const note =
+        typeof changeDescription === "string" ? changeDescription.trim() : "";
+      if (exposed.length && guardrails) {
+        return postGuardrailsWithCredential(
+          { guardrails, saved, changeDescription: note },
+          action,
+        );
+      }
       if (exposed.length) {
         throw new Error(
           `New credentials for ${exposed.join(", ")} can't be saved from this page: they would be stored unencrypted. Nothing was saved.`,
           { cause: "guardrail_secret_unencrypted" },
         );
       }
-      const note =
-        typeof changeDescription === "string" ? changeDescription.trim() : "";
       const body = {
         ...patch,
         ...(note ? { change_description: note } : {}),

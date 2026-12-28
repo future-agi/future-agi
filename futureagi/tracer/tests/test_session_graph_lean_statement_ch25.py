@@ -787,6 +787,10 @@ def _check_every_bucket_equals_devs_statement(store, case, metric):
     assert [p["timestamp"] for p in lean_points] == [p["timestamp"] for p in dev_points]
     for mine, theirs in zip(lean_points, dev_points, strict=True):
         assert mine["primary_traffic"] == theirs["primary_traffic"]
+        # A step without a session has no average.
+        if theirs["value"] is None:
+            assert mine["value"] is None
+            continue
         # The payload rounds to 9 decimals; allow one unit of that rounding.
         assert abs(mine["value"] - theirs["value"]) <= TOLERANCE + 1e-12
 

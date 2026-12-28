@@ -19,6 +19,8 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
+import { dotWords, groupName } from "./mapLayers";
+import { sizeChange } from "./mapPanelModel";
 import { attrName, colorOptions } from "./mapScale";
 import { compactCount } from "./liveModel";
 
@@ -26,6 +28,9 @@ import { compactCount } from "./liveModel";
 // the dot scale, "How this map is made", the ⋯ menu (Show Other, Slow spin,
 // List groups), "Show me" links, the legend with its "Near = similar" note
 // and the list of groups.
+
+// A button has the browser's own font, not the page's.
+const TEXT = { typography: "s1", fontFamily: "inherit" };
 
 const choice = {
   border: "1px solid",
@@ -35,7 +40,7 @@ const choice = {
   gap: 0.75,
   px: 1,
   maxWidth: "100%",
-  typography: "s1",
+  ...TEXT,
   "&:hover": { bgcolor: "action.hover" },
   "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "border.focus" },
 };
@@ -303,7 +308,7 @@ function mapOfOptions(one = "session") {
     {
       id: "feel",
       label: "How users feel",
-      detail: `Every ${one}, grouped by how the user felt at the end`,
+      detail: `Only ${one}s where the user showed a feeling`,
     },
     {
       id: "did",
@@ -419,23 +424,27 @@ CompareWith.propTypes = {
 };
 
 /** "1 dot ≈ 90", or "12,480 sessions · 1 dot ≈ 90" off the hub, with what a
- * dot stands for in its tooltip. */
+ * dot stands for in its tooltip. Nothing of the dots where one is a session,
+ * as anybody takes it to be. */
 export function DotScale({ meta, shown, total, hosted }) {
   const unit = meta.unit_label?.many ?? "sessions";
   const spp = meta.sessions_per_point ?? 1;
-  const scale = `1 dot ≈ ${formatCount(spp)}`;
+  const scale = spp > 1 ? `1 dot ≈ ${formatCount(spp)}` : "";
   let text = scale;
   if (!hosted && shown < total)
     text = `${compactCount(shown)} of ${compactCount(total)} ${unit}`;
-  else if (!hosted) text = `${formatCount(total)} ${unit} · ${scale}`;
-  else if (shown < total) return null;
+  else if (!hosted)
+    text = [`${formatCount(total)} ${unit}`, scale].filter(Boolean).join(" · ");
+  else if (shown < total || !scale) return null;
   const refreshed = meta.refreshed_at
     ? WHEN.format(new Date(meta.refreshed_at))
     : "nightly";
   const tip = [
     meta.lens === "short" ? `Only ${unit} where something went wrong.` : null,
-    `Each dot ≈ ${formatCount(spp)} ${unit}`,
-    `small groups drawn with at least ${meta.min_dots ?? 10} dots`,
+    dotWords(spp, meta.unit_label),
+    spp > 1
+      ? `small groups drawn with at least ${meta.min_dots ?? 10} dots`
+      : null,
     `refreshed ${refreshed}`,
   ]
     .filter(Boolean)
@@ -466,15 +475,16 @@ DotScale.propTypes = {
 export function HowMapIsMade({ meta, popover, onSettings }) {
   const one = meta.unit_label?.one ?? "session";
   const unit = meta.unit_label?.many ?? "sessions";
-  const spp = formatCount(meta.sessions_per_point ?? 1);
+  const spp = meta.sessions_per_point ?? 1;
+  const least = `Small groups get at least ${meta.min_dots ?? 10} dots.`;
   const steps = [
     `Each ${one} gets a one-line summary: what the user wanted, what the AI did.`,
     "Each summary becomes a list of numbers that captures its meaning (an embedding).",
     "Similar summaries sit close. Near means alike; the axes have no units.",
     "The groups are the same as on Topics. The map only draws them.",
     "Refreshed nightly from the last 30 days, starting from yesterday’s layout, so groups stay put.",
-    `New ${unit} are placed next to their group within about 10 minutes and drawn hollow until the nightly refresh.`,
-    `Each dot ≈ ${spp} ${unit}. Small groups get at least ${meta.min_dots ?? 10} dots.`,
+    `New ${unit} are placed next to their group within about 15 minutes and drawn hollow until the nightly refresh.`,
+    `${dotWords(spp, meta.unit_label)}.${spp > 1 ? ` ${least}` : ""}`,
   ];
   return (
     <CustomPopover
@@ -551,11 +561,13 @@ export function HowButton({ popover }) {
 
 HowButton.propTypes = { popover: PropTypes.object.isRequired };
 
-/** The map's ⋯: Show Other, Slow spin (3D only, never with reduced
- * motion) and List groups. */
+/** The map's ⋯: Show Other, Show suggested (`suggested`, on a map that has
+ * suggested groups), Slow spin (3D only, never with reduced motion) and List
+ * groups. */
 export function MapMore({
   showOther,
   onShowOther,
+  suggested = null,
   spin,
   onSpin,
   list,
@@ -600,6 +612,19 @@ export function MapMore({
           {tick(showOther)}
           Show Other
         </MenuItem>
+        {suggested && (
+          <MenuItem
+            role="menuitemcheckbox"
+            aria-checked={suggested.on}
+            onClick={() => {
+              setAnchor(null);
+              suggested.set(!suggested.on);
+            }}
+          >
+            {tick(suggested.on)}
+            Show suggested
+          </MenuItem>
+        )}
         {spin && (
           <MenuItem
             role="menuitemcheckbox"
@@ -633,6 +658,8 @@ export function MapMore({
 MapMore.propTypes = {
   showOther: PropTypes.bool.isRequired,
   onShowOther: PropTypes.func.isRequired,
+  // Whether they show, and what changes it: {on, set}.
+  suggested: PropTypes.object,
   spin: PropTypes.object,
   onSpin: PropTypes.func.isRequired,
   list: PropTypes.bool.isRequired,
@@ -660,7 +687,7 @@ export function ShowMe({ highlights, max = 3, onPick }) {
           <ButtonBase
             onClick={() => onPick(link)}
             sx={{
-              typography: "s1",
+              ...TEXT,
               color: "text.secondary",
               "&:hover": {
                 color: "text.primary",
@@ -745,6 +772,7 @@ export function MapLegend({ scale, marks, isolated, onIsolate, unit, onHow }) {
         const off = Boolean(isolated) && !isolated.has(item.value);
         const tip = [
           item.label,
+          item.tip,
           item.story ? "the value the map's story is about" : null,
           item.sessions ? `${formatCount(item.sessions)} ${unit}` : null,
           "click to show only this, shift-click to add",
@@ -759,7 +787,7 @@ export function MapLegend({ scale, marks, isolated, onIsolate, unit, onHow }) {
               onClick={(event) => onIsolate(item.value, event.shiftKey)}
               sx={{
                 gap: 0.75,
-                typography: "s1",
+                ...TEXT,
                 // The story's value is marked: its label reads strongest.
                 color: item.story ? "text.primary" : "text.secondary",
                 fontWeight: item.story ? 600 : undefined,
@@ -888,21 +916,18 @@ export function GroupList({ groups, onPick, onClose }) {
       }}
     >
       {rows.map((group) => {
-        const { size, prevSize, outcomeMix } = group.topic;
+        const { size, outcomeMix } = group.topic;
         // A group with no outcomes read yet says so, never "0%".
         const mixed = Object.values(outcomeMix ?? {}).some((n) => n > 0);
         const bad = mixed && size ? outcomeMix.unresolved / size : null;
         const unresolved = bad == null ? "–" : formatPercent(bad);
-        const change =
-          prevSize > 0
-            ? `${size >= prevSize ? "+" : "−"}${formatPercent(Math.abs(size - prevSize) / prevSize)}`
-            : "new";
+        const change = sizeChange(group.topic)?.label ?? "–";
         return (
           <ButtonBase
             key={group.topic.id}
             role="option"
             aria-selected={false}
-            title={`${group.topic.name} · ${formatCount(size)} · ${unresolved} unresolved · ${change}`}
+            title={`${groupName(group.topic)} · ${formatCount(size)} · ${unresolved} unresolved · ${change}`}
             onClick={() => onPick(group.topic.id)}
             sx={{
               display: "grid",
@@ -913,12 +938,12 @@ export function GroupList({ groups, onPick, onClose }) {
               py: 0.75,
               borderRadius: 0.5,
               textAlign: "left",
-              typography: "s1",
+              ...TEXT,
               "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
             }}
           >
             <Box component="span" sx={NAME_CELL}>
-              {group.topic.name}
+              {groupName(group.topic)}
             </Box>
             <Box component="span" sx={NUMBER_CELL}>
               {compactCount(size)}

@@ -20,7 +20,9 @@ func TestBundledModels_NonTokenPricesLoad(t *testing.T) {
 		{"rerank per query", func() (float64, bool) { return db.QueryCost("azure_ai/cohere-rerank-v3.5", 1) }},
 		{"image per pixel, by size and quality", func() (float64, bool) { return db.ImageCost("dall-e-3", "1024x1024", "hd", 1) }},
 		{"image per image", func() (float64, bool) { return db.ImageCost("dall-e-3", "", "", 2) }},
-		{"image in tokens", func() (float64, bool) { return db.ImageTokenCost("gpt-image-1", 10, 0, 100) }},
+		{"image in tokens", func() (float64, bool) {
+			return db.ImageTokenCost("gpt-image-1", ImageTokens{TextIn: 10, ImageOut: 100})
+		}},
 	}
 	for _, c := range checks {
 		if cost, ok := c.cost(); !ok || cost <= 0 {

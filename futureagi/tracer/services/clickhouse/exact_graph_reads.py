@@ -32,6 +32,8 @@ from uuid import UUID
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, connection, transaction
 
 from model_hub.models.choices import AnnotationTypeChoices
@@ -50,6 +52,7 @@ from tracer.services.clickhouse.query_builders.base import (
     _utc_isoformat,
     exact_datetime_bound_sql,
     exact_datetime_bounds_in_sql,
+    long_window_interval,
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
@@ -65,6 +68,7 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 )
 from tracer.services.clickhouse.query_builders.session_filters import (
     SESSION_ID_FILTER_COLS,
+    TOPIC_FILTER_COL,
     build_session_id_filter_clause,
 )
 from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
@@ -347,6 +351,10 @@ EXACT_GRAPH_TRACE_CONTRIBUTION_READ_SETTINGS = {
 }
 
 
+class AnnotationLabelNotAvailableError(ValueError):
+    """Raised when an annotation label is invalid, deleted, or out of scope."""
+
+
 class ExactGraphReadError(RuntimeError):
     """A complete exact graph refresh could not be produced."""
 
@@ -397,11 +405,7 @@ def _effective_graph_interval(
 ) -> str:
     """Use bounded weekly output for windows longer than three months."""
 
-    if end_date - start_date > timedelta(
-        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
-    ):
-        return "week"
-    return interval
+    return long_window_interval(interval, start_date, end_date)
 
 
 def _annotation_label_ids_for_filters(
@@ -486,6 +490,38 @@ def _remaining_exact_graph_timeout_ms(
     if statement_ceiling_ms <= 0:
         raise ValueError("exact graph statement timeout must be positive")
     return min(int(statement_ceiling_ms), remaining_ms)
+
+
+def _with_topic_units(
+    project_id: str,
+    filters: list[dict[str, Any]],
+    started: float,
+    wall_ms: int | None = None,
+) -> list[dict[str, Any]]:
+    """The filters to compile: a topic's (``TOPIC_FILTER_COL``) as its units.
+
+    A snapshot is kept, and its worker is asked for it, by the topic; the
+    units are read from PostgreSQL here, on this reader's own wall. Filters
+    without a topic come back as they are, with no read. A topic with more
+    units than a chart reads fails it: some of them would draw false zeros.
+    """
+
+    if not any(item.get("column_id") == TOPIC_FILTER_COL for item in filters):
+        return filters
+    from tracer.services.topics.observe_filter import TopicTooLarge, with_topic_units
+
+    try:
+        with application_postgres_reads(
+            connection=connection,
+            atomic=transaction.atomic,
+            check_request=lambda: _remaining_exact_graph_timeout_ms(
+                started, wall_ms=wall_ms
+            ),
+            read_only=True,
+        ):
+            return with_topic_units(project_id, filters)
+    except TopicTooLarge:
+        raise ExactGraphReadError("the topic has too many units to chart") from None
 
 
 def _execute_direct_exact_graph_query(
@@ -2102,14 +2138,23 @@ def read_exact_agent_graph(
     The builder emits one direct-write statement.  Keeping execution here,
     behind the shared exact-snapshot worker, prevents HTTP retries from
     multiplying a long full-window read and guarantees that only a completely
-    formatted graph can replace the previous snapshot.
+    formatted graph can replace the previous snapshot. A topic's units go to
+    the builder apart: it reads no more for them than for the whole project.
     """
 
     started = monotonic()
+    named = list(filters or [])
+    read = _with_topic_units(project_id, named, started)
+    topic_units: list[dict[str, Any]] = []
+    filters = []
+    for item, found in zip(named, read, strict=True):
+        of_topic = item.get("column_id") == TOPIC_FILTER_COL
+        (topic_units if of_topic else filters).append(found)
     builder = AgentGraphQueryBuilderV2(
         project_id=str(project_id),
-        filters=list(filters or []),
+        filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
+        topic_units=topic_units,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(
@@ -2372,6 +2417,9 @@ def read_exact_eval_graph(
         raise ValueError("unsupported eval graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate eval graphs require trace observation mode")
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
+        filters = _with_topic_units(project_id, filters, started)
     config_id = str(req_data_config.get("id") or "")
     with application_postgres_reads(
         connection=connection,
@@ -2700,7 +2748,16 @@ def read_exact_annotation_graph(
         raise ValueError("unsupported annotation graph aggregation context")
     if aggregation_context in {"session", "user"} and observe_type != "trace":
         raise ValueError("aggregate annotation graphs require trace observation mode")
+    # The Sessions, Trace and voice call lists open on a topic; a span's do not.
+    if observe_type == "trace":
+        filters = _with_topic_units(project_id, filters, started)
     label_id = str(req_data_config.get("id") or "")
+    try:
+        UUID(label_id)
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise AnnotationLabelNotAvailableError(
+            "Annotation label is not available for this project"
+        ) from exc
     with application_postgres_reads(
         connection=connection,
         atomic=transaction.atomic,
@@ -2708,7 +2765,12 @@ def read_exact_annotation_graph(
         read_only=True,
         repeatable_read=True,
     ):
-        label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        try:
+            label = get_annotation_labels_for_project(project_id).get(id=label_id)
+        except (ObjectDoesNotExist, DjangoValidationError, ValueError) as exc:
+            raise AnnotationLabelNotAvailableError(
+                "Annotation label is not available for this project"
+            ) from exc
     # A slow successful metadata read must not start Score partition work after
     # the refresh wall has already expired.
     remaining_statement_timeout_ms()
@@ -3091,6 +3153,9 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
     }
 )
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
+_SESSION_AVERAGE_METRICS = frozenset(
+    {"latency", "cost", "error_rate", "avg_duration", "avg_traces_per_session"}
+)
 # Post-aggregate filters whose HAVING column is a member usage sum in the
 # background Sessions system chart (root-span sums everywhere else).
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
@@ -3286,27 +3351,32 @@ def _session_having_clause(
                 raise TrajectoryHydrationUnavailable(
                     "logical_session_message_unsupported"
                 )
-            text_operator = {
-                "equals": "=",
-                "not_equals": "!=",
-                "contains": "ILIKE",
-                "not_contains": "NOT ILIKE",
-                "starts_with": "ILIKE",
-                "ends_with": "ILIKE",
-            }.get(str(filter_op or ""))
-            if text_operator is None:
-                clauses.append("0 = 1")
+            op_str = str(filter_op or "")
+            if op_str in ("equals", "not_equals"):
+                counter += 1
+                param_name = f"session_having_{counter}"
+                op = "=" if op_str == "equals" else "!="
+                params[param_name] = filter_value
+                clauses.append(f"{message_column} {op} %({param_name})s")
                 continue
-            counter += 1
-            param_name = f"session_having_{counter}"
-            if filter_op in ("contains", "not_contains"):
-                filter_value = f"%{filter_value}%"
-            elif filter_op == "starts_with":
-                filter_value = f"{filter_value}%"
-            elif filter_op == "ends_with":
-                filter_value = f"%{filter_value}"
-            params[param_name] = filter_value
-            clauses.append(f"{message_column} {text_operator} %({param_name})s")
+            if op_str in ("contains", "not_contains", "starts_with", "ends_with"):
+                from tracer.services.clickhouse.query_builders.filters import (
+                    build_literal_text_predicate,
+                )
+
+                counter += 1
+                param_name = f"session_having_{counter}"
+                params[param_name] = filter_value
+                clauses.append(
+                    build_literal_text_predicate(
+                        message_column,
+                        param_name,
+                        op_str,
+                        case_insensitive=True,
+                    )
+                )
+                continue
+            clauses.append("0 = 1")
             continue
 
         counter += 1
@@ -3437,7 +3507,8 @@ def _session_span_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]
     """The filters a Sessions statement compiles as span-level membership leaves.
 
     Window, session-id, message and post-aggregate filters are applied by the
-    statement itself, not by membership.
+    statement itself, not by membership; a topic is its sessions' ids
+    (``_with_topic_units``).
     """
 
     return [
@@ -3449,6 +3520,7 @@ def _session_span_filters(filters: list[dict[str, Any]]) -> list[dict[str, Any]]
             *_SESSION_POST_AGGREGATE_FILTERS,
             *_SESSION_MESSAGE_FILTER_COLUMNS,
             *SESSION_ID_FILTER_COLS,
+            TOPIC_FILTER_COL,
         }
     ]
 
@@ -4830,8 +4902,8 @@ def _user_aggregate_source_sql(
     eval_cte = ""
     eval_join = ""
     eval_columns = (
-        "coalesce(ue.bool_eval_pass_rate, 0) AS bool_eval_pass_rate,\n"
-        "            coalesce(ue.avg_output_float, 0) AS avg_output_float"
+        "ue.bool_eval_pass_rate AS bool_eval_pass_rate,\n"
+        "            ue.avg_output_float AS avg_output_float"
     )
     if needs_eval:
         # The logger has no project_id. Match UsersListManager._read_evals /
@@ -5631,6 +5703,7 @@ def read_exact_session_system_graph(
     """
 
     started = monotonic()
+    filters = _with_topic_units(project_id, filters, started, wall_ms)
     start_date, end_date, empty = _snapshot_window(filters)
     interval = _effective_graph_interval(interval, start_date, end_date)
     if empty:
@@ -5843,15 +5916,18 @@ def read_exact_session_system_graph(
             None if raw_value is None and unknown_allowed else float(raw_value or 0),
             int(_row_value(row, columns, "primary_traffic", 0) or 0),
         )
+    # The average of no session is no value; a count or sum of none is 0.
+    of_nothing = None if metric_id in _SESSION_AVERAGE_METRICS else 0.0
     points = []
     for timestamp in BaseQueryBuilder._generate_timestamp_range(
         start_date, end_date, interval
     ):
-        value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
+        value, traffic = values.get(_bucket_key(timestamp), (of_nothing, 0))
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                # ``None``: an unknown cost in the bucket (see ``session_value``).
+                # ``None``: no session in the bucket of an average, or an
+                # unknown cost in it (see ``session_value``).
                 "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,
             }
@@ -5873,6 +5949,7 @@ def read_exact_session_system_graph(
 
 
 __all__ = [
+    "AnnotationLabelNotAvailableError",
     "EXACT_GRAPH_MAX_BUCKETS_PER_PARTITION",
     "ExactGraphReadError",
     "output_bucket_partitions",

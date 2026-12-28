@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,31 +19,39 @@ import ErrorState from "src/components/error-state";
 import SideDrawer from "src/components/side-drawer";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Link as RouterLink } from "react-router-dom";
+import { markSx } from "src/sections/projects/TracesDrawer/reader/readerStyles";
+import {
+  plain,
+  tidy,
+} from "src/sections/projects/TracesDrawer/reader/readerText";
+import {
+  OUTCOMES,
+  isRead,
+  nameOf,
+  outcomeWords,
+  quoteOf,
+  usualOutcome,
+  wantedOf,
+} from "src/sections/projects/TracesDrawer/reading/readingWords";
+import { rowWords } from "src/sections/projects/TracesDrawer/reading/verdictWords";
+import { rowSx } from "../../conversation/listStyles";
+import { useRestAhead, useSightAhead } from "../../conversation/readAhead";
+import { ConversationRow } from "../../conversation/ReaderList";
+import { useOpened } from "../../conversation/useConversationWalk";
 import { useTopicSessions } from "../api/topicSessionsApi";
 import { compactCount } from "../live/liveModel";
-import { brokeReason } from "./topicPageModel";
 import { shortDay } from "../exploreModel";
 import { panel, titleStyle } from "../TopicAttention";
+import { ALL_CONVERSATIONS, conversationMark } from "./conversationMark";
 
 // The topic's conversations: three examples the server picks to cover how
-// its sessions end, each a card with the ask and the reply that broke (or
-// the last reply). The whole card opens the transcript; an × on hover moves
-// the session out of the topic. "All N" opens every conversation, paged, in
-// a drawer. The examples don't refresh on their own, so cards don't swap
-// while someone reads them.
+// its sessions end, each a card that says what broke in the words of the
+// conversation reader: its name, what the user wanted, and the quoted words
+// with the reader's mark. The whole card opens the reader; an × on hover
+// moves the session out of the topic. "All N" opens every conversation,
+// paged, in a drawer. The examples don't refresh on their own, so cards
+// don't swap while someone reads them.
 
-// One conversation's outcome: its label and badge colour. The server's
-// outcome_labels rename them in the project's words.
-const OUTCOMES = {
-  resolved: ["Resolved", "success"],
-  partial: ["Partly resolved", "warning"],
-  escalated: ["Escalated", "warning"],
-  unresolved: ["Unresolved", "error"],
-  unclear: ["Unclear", "default"],
-};
-// The outcomes a conversation broke on: only these tint the reply where it
-// broke.
-const BROKE = new Set(["unresolved", "escalated"]);
 const PAGE_SIZE = 20;
 const REMOVE_CLASS = "topic-card-remove";
 
@@ -132,45 +140,41 @@ Turn.propTypes = {
   reason: PropTypes.string,
 };
 
-// The outcome chip and one attribute chip; the attribute's tooltip names
-// every attribute the conversation carries.
-function Chips({ item, labels }) {
-  const outcome = OUTCOMES[item.outcome];
-  const attributes = (item.chips ?? []).filter((chip) => chip?.value);
-  const first = attributes[0];
-  return (
-    <>
-      {outcome && (
-        <Chip
-          component="span"
-          size="small"
-          label={labels?.[item.outcome] || outcome[0]}
-          color={outcome[1]}
-        />
-      )}
-      {first && (
-        <Chip
-          component="span"
-          size="small"
-          variant="outlined"
-          label={first.value}
-          title={attributes
-            .map((chip) => `${chip.label || chip.key}: ${chip.value}`)
-            .join(" · ")}
-          sx={{ maxWidth: 180 }}
-        />
-      )}
-    </>
-  );
-}
-Chips.propTypes = {
-  item: PropTypes.object.isRequired,
-  labels: PropTypes.object,
+// The rows of the reader's own list, here in a drawer of their own.
+const plainRows = {
+  mx: "-8px",
+  "& .press": {
+    font: "inherit",
+    color: "inherit",
+    background: "none",
+    border: 0,
+    cursor: "pointer",
+  },
+  "& .row:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "border.focus",
+  },
+  "& .sr": visuallyHidden,
+};
+const twoLines = {
+  display: "-webkit-box",
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+  overflowWrap: "anywhere",
+  typography: "s1",
+  lineHeight: "17px",
 };
 
 // A conversation moved out of the topic: it stays as a card that says so,
 // with Undo, while the counts refresh.
 function MovedCard({ onUndo }) {
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    await onUndo();
+    setBusy(false);
+  };
   return (
     <Stack
       direction="row"
@@ -192,25 +196,91 @@ function MovedCard({ onUndo }) {
         sx={{ color: "success.main", flexShrink: 0 }}
       />
       <Typography variant="s1" sx={{ flex: 1 }}>
-        Moved out
+        Removed
       </Typography>
-      <Button size="small" variant="text" onClick={onUndo}>
-        Undo
+      <Button size="small" variant="text" disabled={busy} onClick={undo}>
+        {busy ? "Undoing…" : "Undo"}
       </Button>
     </Stack>
   );
 }
 MovedCard.propTypes = { onUndo: PropTypes.func.isRequired };
 
-function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
-  const reply = item.broke_reply || "";
-  const broke = BROKE.has(item.outcome) && item.broke_turn != null;
-  // A tool reply that said the step did not happen gives the transcript's
-  // reason ("the tool reply says otherwise").
-  const tools = item.tool_failed
-    ? [{ role: "tool", tool: { status: "error" } }]
-    : [];
-  const reason = broke ? brokeReason({ role: "agent" }, tools, brokeTip) : null;
+// What a card says of a conversation: what broke, what the user wanted, and
+// the words that show it, red only when they are from the reply that broke.
+// One that was not read says the user's words and the agent's last ones.
+function CardWords({ item, one }) {
+  const { diagnosis } = item;
+  const read = isRead(diagnosis);
+  const quote = quoteOf(diagnosis);
+  const name = nameOf(diagnosis, {
+    ask: item.ask || item.summary,
+    id: item.unit_id,
+    one,
+  });
+  const wanted = read ? wantedOf(diagnosis) : "";
+  const reply = read ? "" : plain(item.broke_reply);
+  return (
+    <>
+      <Box
+        component="span"
+        dir="auto"
+        sx={{ typography: "reading_side", fontWeight: 600 }}
+      >
+        {name}
+      </Box>
+      {wanted && wanted !== name && (
+        <Box
+          component="span"
+          dir="auto"
+          sx={{ ...twoLines, color: "text.secondary" }}
+        >
+          <Box component="span" sx={visuallyHidden}>
+            {"Wanted: "}
+          </Box>
+          {wanted}
+        </Box>
+      )}
+      {quote && (
+        <Box component="span" dir="auto" sx={{ ...twoLines, ...markSx }}>
+          <Box component="span" sx={visuallyHidden}>
+            {quote.broke ? "Where it broke: " : "Quoted: "}
+          </Box>
+          <span className={`q${quote.broke ? " red" : ""}`}>
+            {tidy(quote.text)}
+          </span>
+        </Box>
+      )}
+      {reply && (
+        <Box
+          component="span"
+          dir="auto"
+          sx={{ ...twoLines, color: "text.secondary" }}
+        >
+          <Box component="span" sx={visuallyHidden}>
+            {"Last reply: "}
+          </Box>
+          {reply}
+        </Box>
+      )}
+    </>
+  );
+}
+CardWords.propTypes = {
+  item: PropTypes.object.isRequired,
+  one: PropTypes.string,
+};
+
+function ConversationCard({
+  item,
+  one,
+  labels,
+  open,
+  ahead,
+  canEdit,
+  onRemove,
+}) {
+  const outcome = OUTCOMES[item.outcome];
   return (
     <Box
       sx={{
@@ -219,18 +289,22 @@ function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
-        [`&:hover .${REMOVE_CLASS}, &:focus-within .${REMOVE_CLASS}`]: {
-          opacity: 1,
-        },
+        // Not while the card itself has the focus, as it has once its
+        // conversation is closed: the button shows on its own focus.
+        [`&:hover .${REMOVE_CLASS}`]: { opacity: 1 },
       }}
     >
       <ButtonBase
-        onClick={() => open(item.unit_id)}
+        {...conversationMark(item.unit_id)}
+        {...ahead(item.unit_id)}
+        onClick={() => open(item.unit_id, item)}
         sx={{
+          // A button has letters of its own.
+          font: "inherit",
           width: "100%",
           height: "100%",
           p: 1.5,
-          gap: 1,
+          gap: 0.75,
           display: "flex",
           flexDirection: "column",
           alignItems: "stretch",
@@ -241,12 +315,27 @@ function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
         }}
       >
         <Box component="span" sx={{ ...chipRow, pr: canEdit ? 3 : 0 }}>
-          <Chips item={item} labels={labels} />
+          {outcome && (
+            <Chip
+              component="span"
+              size="small"
+              label={outcomeWords(item.outcome, labels)}
+              color={outcome[1]}
+            />
+          )}
+          <Box
+            component="span"
+            sx={{ typography: "s1", color: "text.tertiary", ml: "auto" }}
+          >
+            {[
+              rowWords(item.diagnosis?.verdict, item.diagnosis?.broke_turn),
+              shortDay(item.started_at),
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </Box>
         </Box>
-        <Turn who="user" text={item.ask || item.summary || item.unit_id} />
-        {reply && (
-          <Turn who="agent" text={reply} broke={broke} reason={reason} />
-        )}
+        <CardWords item={item} one={one} />
       </ButtonBase>
       {canEdit && (
         <Tooltip title="Remove from topic" arrow>
@@ -264,7 +353,8 @@ function ConversationCard({ item, labels, open, canEdit, onRemove, brokeTip }) {
               "@media (hover: none)": { opacity: 1 },
             }}
           >
-            <Iconify icon="solar:close-linear" width={13} />
+            {/* Not an ×, which reads as closing the card. */}
+            <Iconify icon="solar:minus-circle-linear" width={14} />
           </IconButton>
         </Tooltip>
       )}
@@ -275,10 +365,11 @@ ConversationCard.propTypes = {
   item: PropTypes.object.isRequired,
   labels: PropTypes.object,
   open: PropTypes.func.isRequired,
+  // What asks for it once the mouse rests on it (useRestAhead).
+  ahead: PropTypes.func.isRequired,
   canEdit: PropTypes.bool,
   onRemove: PropTypes.func,
-  // A falls-short topic's name: why its conversations broke.
-  brokeTip: PropTypes.string,
+  one: PropTypes.string,
 };
 
 /**
@@ -293,6 +384,7 @@ export function AllConversations({
   isOpen,
   onClose,
   open,
+  ahead = () => ({}),
   total,
   units,
   unitOne,
@@ -305,9 +397,15 @@ export function AllConversations({
     kind: failed ? "ended_badly" : "all",
     cursor: cursors.at(-1),
     page_size: PAGE_SIZE,
+    // Each row says which words are from the reply that broke: the server
+    // reads twenty conversations for it, so not again with every refresh.
+    words: true,
+    refetch: false,
     enabled: isOpen,
   });
+  const [opened] = useOpened(topicId);
   const result = query.data;
+  const usual = usualOutcome(result?.rows ?? []);
   const count = Number.isFinite(result?.total) ? result.total : total;
   return (
     <SideDrawer
@@ -356,40 +454,25 @@ export function AllConversations({
           <Skeleton height={120} />
         ) : (
           <>
-            {result?.rows?.map((item) => (
-              <ButtonBase
-                key={item.unit_id}
-                onClick={() => open(item.unit_id)}
-                sx={{
-                  py: 1,
-                  gap: 0.5,
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "stretch",
-                  textAlign: "left",
-                  borderTop: "1px solid",
-                  borderColor: "divider",
-                  "&:hover,&.Mui-focusVisible": { bgcolor: "action.hover" },
-                }}
-              >
-                <Box component="span" sx={{ ...chipRow, px: 0.75 }}>
-                  <Chips item={item} labels={labels} />
-                  <Box
-                    component="span"
-                    sx={{ ...subtitle, ml: "auto", whiteSpace: "nowrap" }}
-                  >
-                    {shortDay(item.started_at)}
-                  </Box>
-                </Box>
-                <Turn
-                  who="user"
-                  text={item.ask || item.summary || item.unit_id}
+            <Box sx={{ ...plainRows, ...markSx, ...rowSx }}>
+              {result?.rows?.map((item) => (
+                <ConversationRow
+                  key={item.unit_id}
+                  {...conversationMark(item.unit_id)}
+                  {...ahead(item.unit_id)}
+                  row={item}
+                  id={item.unit_id}
+                  one={unitOne}
+                  labels={labels}
+                  usual={usual}
+                  opened={opened.has(item.unit_id)}
+                  day={shortDay(item.started_at)}
+                  onClick={() =>
+                    open(item.unit_id, item, { endedBadly: failed })
+                  }
                 />
-                {item.broke_reply && BROKE.has(item.outcome) && (
-                  <Turn who="agent" text={item.broke_reply} broke />
-                )}
-              </ButtonBase>
-            ))}
+              ))}
+            </Box>
             {!result?.rows?.length && (
               <Typography variant="s1" color="text.secondary">
                 No matching conversations
@@ -424,6 +507,7 @@ AllConversations.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   open: PropTypes.func.isRequired,
+  ahead: PropTypes.func,
   total: PropTypes.number,
   units: PropTypes.string,
   unitOne: PropTypes.string,
@@ -432,6 +516,7 @@ AllConversations.propTypes = {
 
 export default function TopicConversations({
   projectId,
+  lens,
   topicId,
   range,
   units = "sessions",
@@ -443,7 +528,7 @@ export default function TopicConversations({
   onUndo,
   canEdit = false,
   openAll = null,
-  brokeTip = null,
+  opened = null,
 }) {
   const [all, setAll] = useState(false);
   const query = useTopicSessions(projectId, topicId, {
@@ -453,6 +538,16 @@ export default function TopicConversations({
   });
   const rows = query.data?.rows ?? [];
   const total = query.data?.total;
+  // The words of a conversation take a moment: those of the cards in sight are
+  // read once the page is quiet, and of any one the mouse rests on.
+  const conversations = { projectId, lens, one: unitOne };
+  const cards = useRef(null);
+  const read = useSightAhead(conversations, {
+    box: cards,
+    ids: rows.map((item) => item.unit_id).filter((id) => !moved[id]),
+    opened,
+  });
+  const ahead = useRestAhead(conversations, read);
   return (
     <Stack
       spacing={1.5}
@@ -482,6 +577,7 @@ export default function TopicConversations({
             <Button
               variant="text"
               size="small"
+              {...ALL_CONVERSATIONS}
               endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
               {...(openAll
                 ? { component: RouterLink, to: openAll.to }
@@ -504,7 +600,7 @@ export default function TopicConversations({
           ))}
         </Box>
       ) : rows.length ? (
-        <Box sx={grid}>
+        <Box sx={grid} ref={cards}>
           {rows.map((item) =>
             moved[item.unit_id] ? (
               <MovedCard
@@ -517,9 +613,10 @@ export default function TopicConversations({
                 item={item}
                 labels={labels}
                 open={open}
+                ahead={ahead}
                 canEdit={canEdit && Boolean(onRemove)}
                 onRemove={onRemove}
-                brokeTip={brokeTip}
+                one={unitOne}
               />
             ),
           )}
@@ -536,6 +633,7 @@ export default function TopicConversations({
         isOpen={all}
         onClose={() => setAll(false)}
         open={open}
+        ahead={ahead}
         total={total}
         units={units}
         unitOne={unitOne}
@@ -546,6 +644,8 @@ export default function TopicConversations({
 }
 TopicConversations.propTypes = {
   projectId: PropTypes.string.isRequired,
+  // The grouping the topic is of: a conversation is read ahead in it.
+  lens: PropTypes.string,
   topicId: PropTypes.string.isRequired,
   range: PropTypes.object.isRequired,
   // The project's unit words ("sessions" / "session", "runs" / "run").
@@ -562,6 +662,7 @@ TopicConversations.propTypes = {
   canEdit: PropTypes.bool,
   // {to, tip}: every conversation of the topic in Sessions (or Trace).
   openAll: PropTypes.object,
-  // A falls-short topic's name: why its conversations broke.
-  brokeTip: PropTypes.string,
+  // The one that is open over the page, by its unit id: no other is read ahead
+  // of here meanwhile.
+  opened: PropTypes.string,
 };

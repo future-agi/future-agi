@@ -1666,6 +1666,8 @@
     "started_at": "2026-10-15T18:58:16.223490Z",
     "finished_at": "2026-10-15T19:00:35.444187Z",
     "previous_run_id": null,
-    "next_run_id": null
+    "next_run_id": null,
+    "run_number": 1,
+    "run_count": 1
   }
 }

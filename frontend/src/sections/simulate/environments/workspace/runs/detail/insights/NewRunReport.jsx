@@ -26,14 +26,14 @@ import {
   runInsightsKeys,
   startRunReport,
   useRunReportCost,
-} from "./runInsightsApi";
+} from "src/api/simulate-environments/runInsights";
 import {
   RUN_TEMPLATES,
   reportBlockReason,
   reportDraft,
   templateOf,
 } from "./runInsightsModel";
-import { MAX_REPORT_CALLS } from "./runInsightsSource";
+import { MAX_REPORT_CALLS } from "src/api/simulate-environments/runReportLimits";
 
 /*
   New report: Observe's report builder for a run. Pick a template (or ask a

@@ -27,10 +27,9 @@ import { formatMs, statusOf } from "../logs/logStatus";
 import { deniedToolOf } from "../logs/enforcement";
 import {
   EMPTY,
-  NO_PRICE,
   formatCost,
   formatDuration,
-  isUnpriced,
+  unknownCostText,
 } from "../utils/formatters";
 import { cleanCost } from "../utils/costNoise";
 import { providerLabel } from "../utils/providerLabel";
@@ -88,9 +87,7 @@ function RequestItem({ request, first }) {
             {` · ${[
               formatDuration(request.latency_ms),
               `${Number(request.total_tokens ?? 0).toLocaleString()} tokens`,
-              isUnpriced(request)
-                ? NO_PRICE
-                : formatCost(cleanCost(request.cost)),
+              unknownCostText(request) ?? formatCost(cleanCost(request.cost)),
             ].join(" · ")}`}
           </Typography>
         </Box>

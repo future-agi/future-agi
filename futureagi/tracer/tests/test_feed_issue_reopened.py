@@ -388,10 +388,12 @@ def test_human_triage_out_of_reopened_and_api_filter_stats_contract(
     )
 
     with (
+        patch.object(feed_queries, "_page_members", return_value=({}, {})),
         patch.object(feed_queries, "_fetch_trends_batch", return_value={}),
         patch.object(feed_queries, "_fetch_users_affected_batch", return_value={}),
         patch.object(feed_queries, "_fetch_sessions_batch", return_value={}),
         patch.object(feed_queries, "_fetch_latest_trace_id_batch", return_value={}),
+        patch.object(feed_queries, "_voice_projects", return_value=(set(), {})),
     ):
         stats_res = auth_client.get(STATS_URL, {"project_id": str(observe_project.id)})
         assert stats_res.status_code == 200, stats_res.data

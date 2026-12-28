@@ -15,7 +15,9 @@ import (
 	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -285,5 +287,46 @@ func TestSpendAnomalyAlertRecoversChannelPanic(t *testing.T) {
 	defer cancel()
 	if unsent := sender.Close(drainCtx); unsent != 0 {
 		t.Fatalf("sender.Close left %d unsent alerts after panic", unsent)
+	}
+}
+
+// The spend guard finds a reached credit budget or spend limit where the
+// platform writes it: in database 0, while the gateway keeps its own state in 4.
+func TestSpendGuardSeesAPauseInThePlatformsDatabase(t *testing.T) {
+	for _, scope := range []string{"managed_spend", "total_spend"} {
+		t.Run(scope, func(t *testing.T) {
+			address := startTestRedis(t, map[int]map[string]string{0: {"pause:org-1:" + scope: "2026-12"}})
+			shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = shared.Close() })
+			admit := func(quotaURL, org string) *models.APIError {
+				cfg := config.DefaultConfig()
+				cfg.Redis.QuotaURL = quotaURL
+				quota, err := newQuotaPlugin(cfg, shared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := &wiringDeps{cfg: cfg, redis: shared, quota: quota}
+				if err := initSpendGuard(d); err != nil {
+					t.Fatal(err)
+				}
+				return d.spendGuard.Admit(context.Background(), org, "key-1", 100, "hold-1")
+			}
+
+			if refusal := admit("", "org-1"); refusal != nil {
+				t.Fatalf("without a quota URL the guard reads its own database, got %+v", refusal)
+			}
+			if refusal := admit(quotaURL(address, 0), "org-1"); refusal == nil || refusal.Code != "managed_spend_paused" {
+				t.Fatalf("refusal = %+v, want managed_spend_paused", refusal)
+			}
+			if refusal := admit(quotaURL(address, 0), "org-2"); refusal != nil {
+				t.Fatalf("an organization without a pause is refused: %+v", refusal)
+			}
+			if refusal := admit("redis://:other@"+address+"/0", "org-1"); refusal == nil || refusal.Status != http.StatusServiceUnavailable {
+				t.Fatalf("refusal = %+v, want 503 while the pause cannot be read", refusal)
+			}
+		})
 	}
 }

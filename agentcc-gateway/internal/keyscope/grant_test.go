@@ -51,7 +51,7 @@ type recordingShared struct {
 	usd            float64
 }
 
-func (r *recordingShared) RecordSpend(_, _, _, period, _ string, cost float64) (float64, bool) {
+func (r *recordingShared) RecordSpendOnce(_, _, _, _, period, _ string, cost float64) (float64, bool) {
 	r.periods = append(r.periods, period)
 	if !r.up || r.recordDown {
 		return -1, false
@@ -135,4 +135,9 @@ func TestGrantRefusalOnAnUnreadableStoreSaysSo(t *testing.T) {
 	if msg := ErrBudgetExhausted("key_1", grant, spent, time.Now()).Message; strings.Contains(msg, "spent") || !strings.Contains(msg, "cannot be read") {
 		t.Fatalf("refusal on an unreadable store: %q", msg)
 	}
+}
+
+func (r *recordingShared) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := r.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
 }

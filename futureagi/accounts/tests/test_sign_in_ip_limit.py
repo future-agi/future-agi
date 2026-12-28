@@ -5,6 +5,7 @@ import math
 import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -20,7 +21,12 @@ from accounts.authentication import (
     AuthMonitoringMiddleware,
 )
 from accounts.services import auth_security_rate as admission
+from accounts.services.signin_unlock import (
+    consume_signin_unlock_token,
+    issue_signin_unlock_token,
+)
 
+SIGNIN_UNLOCK = "/accounts/signin-unlock/redeem/"
 ADDRESS = "203.0.113.40"
 # Without listed proxies a private connection address is an unlisted proxy in
 # front of many clients; a routable one is a client of its own.
@@ -382,7 +388,12 @@ def any_store(request, settings, monkeypatch):
         (
             "/accounts/token/refresh/",
             ["/accounts/token/", "/accounts/login/"],
-            ["/accounts/password-reset-initiate/", "/accounts/signup/"],
+            ["/accounts/password-reset-initiate/", "/accounts/signup/", SIGNIN_UNLOCK],
+        ),
+        (
+            SIGNIN_UNLOCK,
+            [],
+            ["/accounts/token/", "/accounts/password-reset-initiate/"],
         ),
         (
             "/accounts/signup/",
@@ -395,7 +406,7 @@ def any_store(request, settings, monkeypatch):
             ["/accounts/token/", "/accounts/password-reset-initiate/"],
         ),
     ],
-    ids=["reset", "refresh", "signup", "marketplace-verify"],
+    ids=["reset", "refresh", "signin-unlock", "signup", "marketplace-verify"],
 )
 def test_each_route_group_spends_its_own_peer_budget(
     any_store, settings, spent, shared, separate
@@ -415,6 +426,7 @@ def test_each_route_group_spends_its_own_peer_budget(
     [
         ("/accounts/token/", 200),
         ("/accounts/token/refresh/", 200),
+        (SIGNIN_UNLOCK, 200),
         ("/accounts/aws-marketplace/verify-token/", 302),
         ("/accounts/gcp-marketplace/verify-token/", 302),
     ],
@@ -445,6 +457,47 @@ def test_a_cleared_sign_in_pair_frees_only_that_peer_and_email(any_store, settin
     # The peer budget (three) still counts the reservation from before.
     assert failed(_post(email="two@example.test")).status_code == 400
     assert failed(_post(email="three@example.test")).status_code == 429
+
+
+def test_a_redeemed_unlock_lets_its_peer_reach_sign_in_again(any_store):
+    """The redeeming peer's own refused sign-ins no longer hold it back; the
+    pair of every other peer keeps its count."""
+    owner = SimpleNamespace(pk=uuid4(), email="example@example.test")
+    other = "203.0.113.41"
+    failed = _middleware(400)
+    for peer in (ADDRESS, other):
+        for expected in (400, 400, 429):
+            assert failed(_post(peer=peer)).status_code == expected
+
+    token = issue_signin_unlock_token(owner)
+    redeemed, _ = consume_signin_unlock_token(
+        token, client_ip=ADDRESS, keep_account_block=True
+    )
+
+    assert redeemed is True
+    assert failed(_post(peer=ADDRESS)).status_code == 400
+    assert failed(_post(peer=other)).status_code == 429
+
+
+def test_sign_in_unlock_pairs_are_keyed_on_the_link_token(redis_store, settings):
+    settings.AUTH_SECURITY_PAIR_LIMIT = 1
+    failed = _middleware(400)
+
+    def redeem(token):
+        return failed(
+            RequestFactory().post(
+                SIGNIN_UNLOCK,
+                data={"token": token},
+                content_type="application/json",
+                REMOTE_ADDR=ADDRESS,
+            )
+        )
+
+    assert redeem("synthetic-unlock-one").status_code == 400
+    assert redeem("synthetic-unlock-one").status_code == 429
+    assert redeem("synthetic-unlock-two").status_code == 400
+    reserved = " ".join(key for _, _, keys in redis_store.calls for key in keys)
+    assert "synthetic-unlock" not in reserved
 
 
 @pytest.mark.parametrize(

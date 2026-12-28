@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
@@ -95,7 +96,7 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
+			return s.httpsServer.ServeTLS(endStoppedHTTP2Clients(s.httpsServer, ln, http2ClientPause), "", "")
 		}, s.httpsServer.Close})
 	}
 	if s.internalServer != nil {
@@ -240,6 +241,12 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
 		s.inFlightMu.Lock()
 		s.inFlight++
 		s.inFlightMu.Unlock()
@@ -266,20 +273,10 @@ func (s *Server) trackInFlight(next http.Handler) http.Handler {
 					cancel(nil)
 				}()
 			}
-			r = r.WithContext(context.WithValue(ctx, serverStopKey{}, s.reqBaseCtx))
+			r = r.WithContext(models.WithServerStop(ctx, s.reqBaseCtx))
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// serverStopKey holds the context that ends when the gateway cancels its
-// requests, for a handler that goes on after the time limit of its request: the
-// request's own context has ended by then and cannot tell it of a stop.
-type serverStopKey struct{}
-
-func serverStop(ctx context.Context) context.Context {
-	stop, _ := ctx.Value(serverStopKey{}).(context.Context)
-	return stop
 }
 
 func (s *Server) waitInFlight(grace time.Duration) bool {
