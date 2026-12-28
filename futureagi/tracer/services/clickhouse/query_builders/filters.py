@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import islice
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 from tfc.settings.skill_load_via import (
     ALL_WORKSPACES,
@@ -1645,7 +1645,7 @@ class ClickHouseFilterBuilder:
     # These are string fields on the curated EndUser dimension (v2 `end_users`),
     # not columns on spans. Route them centrally here so trace/span/session/voice
     # views do not each rewrite user filters differently.
-    _ENDUSER_STRING_COLUMNS: dict[str, str] = {
+    _ENDUSER_STRING_COLUMNS: dict[str, Literal["user_id", "user_id_type"]] = {
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
@@ -3682,12 +3682,6 @@ class ClickHouseFilterBuilder:
             return self.SYSTEM_METRIC
 
         return col_type
-
-    _ENDUSER_STRING_COLUMNS = {
-        "user_id": "user_id",
-        "user": "user_id",
-        "user_id_type": "user_id_type",
-    }
 
     # End-user dimension source for the user/user_id filter subquery. v1 reads
     # the legacy peerdb CDC `tracer_enduser` (id + _peerdb_is_deleted/deleted);
