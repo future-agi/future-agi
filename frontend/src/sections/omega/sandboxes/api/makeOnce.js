@@ -159,8 +159,7 @@ export function makeErrorText(error, { what, where }) {
   return `${why} ${what} may have been made all the same: look in ${where} in a few minutes, before you try again.`;
 }
 
-function markSignInExpired(prev, fallback) {
-  if (!prev || typeof prev !== "object") return fallback;
+function cloneWithSignInExpired(prev, expired) {
   if (prev instanceof OmegaError) {
     return Object.assign(
       new OmegaError({
@@ -172,21 +171,25 @@ function markSignInExpired(prev, fallback) {
         message: prev.message,
         retryAfter: prev.retryAfter,
         detail: prev.detail,
-        signInExpired: true,
+        signInExpired: expired,
       }),
       prev,
-      { signInExpired: true },
+      { signInExpired: expired },
     );
   }
-  return Object.create(Object.getPrototypeOf(prev), {
-    ...Object.getOwnPropertyDescriptors(prev),
-    signInExpired: {
-      value: true,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    },
-  });
+  const copy = new Error(prev.message || "");
+  if (expired) copy.signInExpired = true;
+  return copy;
+}
+
+function markSignInExpired(prev, fallback) {
+  if (!prev || typeof prev !== "object") return fallback;
+  return cloneWithSignInExpired(prev, true);
+}
+
+function clearSignInExpired(prev) {
+  if (!prev || typeof prev !== "object" || !prev.signInExpired) return prev;
+  return cloneWithSignInExpired(prev, false);
 }
 
 /**
@@ -361,7 +364,7 @@ export function useMakeOnce(
       subject,
       place: requestPlace(),
       // Still true when this press is turned back on the way.
-      failure: again ? before.failure : null,
+      failure: again ? clearSignInExpired(before.failure) : null,
       // An older server counts from the first send of the key.
       sentAt: again ? before.sentAt : null,
     };
