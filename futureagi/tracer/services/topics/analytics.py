@@ -1609,18 +1609,6 @@ ADDITIVE = (
 )
 
 
-def _merge_targets(project, lens: str, topic_ids) -> dict[str, str]:
-    """{merged topic id: the live topic it went into} for the ids given."""
-    ids = {str(t) for t in topic_ids if t}
-    if not ids:
-        return {}
-    return {
-        str(raw): str(target)
-        for raw, target in _store().merge_map(project, lens).items()
-        if str(raw) in ids
-    }
-
-
 def catch_all(project, lens: str) -> str | None:
     """The id of the lens's own "Other" topic (shown, top level, named
     Other in any case), under which a hidden topic's units and the unsorted
@@ -1639,34 +1627,37 @@ def catch_all(project, lens: str) -> str | None:
     return None
 
 
-def _hidden(project, topic_ids) -> set[str]:
-    from tracer.models.topics import Topic
-
-    ids = [str(t) for t in topic_ids if t]
-    if not ids:
-        return set()
-    return {
-        str(t)
-        for t in Topic.objects.filter(
-            project=project, id__in=ids, status="hidden"
-        ).values_list("id", flat=True)
-    }
+def _read_scope(project, lens: str, topic_ids) -> tuple[str | None, list | None]:
+    """(the Other topic the read folds into, the topic ids it reads) for a
+    read of ``topic_ids`` (None: every topic): the lens's Other topic when it
+    is among them, and then every topic, since it also takes the hidden and
+    unsorted units; else no Other topic and the ids as given."""
+    other = catch_all(project, lens)
+    if topic_ids is not None and other not in {str(t) for t in topic_ids}:
+        other = None
+    return other, (None if other else topic_ids)
 
 
-def _fold_keys(project, lens: str, other: str | None) -> dict[str | None, str | None]:
+def _fold_keys(
+    project, lens: str, other: str | None, *, fold_hidden: bool = True
+) -> dict[str | None, str | None]:
     """{raw topic id | None: the key its units count under}, for those that
     fold: a merged topic under the live topic it went into (``merge_map``),
     and a hidden topic, one merged into a hidden topic and the unsorted units
     (None) under ``other``. Read off the lens's topics alone, so a row's
-    units and its users fold by one map."""
+    units and its users fold by one map. ``fold_hidden`` False keeps a hidden
+    topic (and one merged into it) under its own id, as a hidden topic's own
+    daily bars read it."""
     from tracer.models.topics import Topic
 
-    hidden = {
-        str(t)
-        for t in Topic.objects.filter(
-            project=project, lens=lens, status="hidden"
-        ).values_list("id", flat=True)
-    }
+    hidden: set[str] = set()
+    if fold_hidden:
+        hidden = {
+            str(t)
+            for t in Topic.objects.filter(
+                project=project, lens=lens, status="hidden"
+            ).values_list("id", flat=True)
+        }
     fold: dict[str | None, str | None] = {None: other}
     for raw, target in _store().merge_map(project, lens).items():
         fold[str(raw)] = other if str(target) in hidden else str(target)
@@ -1769,26 +1760,23 @@ def shared_users(
     stamp: str | None,
     topic_ids=None,
     under: str | None = None,
-    fold: dict | None = None,
 ) -> dict:
     """{key: distinct users} of the lens's assignments in the window, each
-    person once under the key their topic folds to (``fold``, else
-    ``_fold_keys`` with the lens's Other topic for the whole lens and none
-    for a narrowed read); ``under``, a sub-topic read alone, takes them all.
-    Kept as ``topic_aggregates`` reads them, so the overview's prefetch warms
-    the list's copy."""
+    person once under the key their topic folds to (``_fold_keys``, into the
+    Other topic ``_read_scope`` gives, as ``topic_aggregates`` folds its
+    rows); ``under``, a sub-topic read alone, takes them all. Kept as
+    ``topic_aggregates`` reads them, so the overview's prefetch warms the
+    list's copy."""
 
     def users() -> dict:
+        other, read_ids = _read_scope(project, lens, topic_ids)
         qs = _store().assignments(
-            project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+            project, lens, window=window, unit_ids=unit_ids, topic_ids=read_ids
         )
         if under:
             key: Any = Value(str(under), output_field=CharField())
         else:
-            keys = fold
-            if keys is None:
-                other = catch_all(project, lens) if topic_ids is None else None
-                keys = _fold_keys(project, lens, other)
+            keys = _fold_keys(project, lens, other)
             # One branch per key: the raw ids that fold into it, at once.
             into: dict[str | None, list[str]] = {}
             for raw, to in keys.items():
@@ -1838,13 +1826,10 @@ def topic_aggregates(
     users are each kept (``shared_read``): the users do not depend on the
     measure, so a new measure reads only its own rows."""
     store = _store()
-    other = catch_all(project, lens)
     wanted = None if topic_ids is None else {str(t) for t in topic_ids}
-    if wanted is not None and other not in wanted:
-        other = None
     # The Other topic also takes the hidden and unsorted units: read them.
-    read_ids = None if other else topic_ids
-    # What each raw topic counts under, for its units and its users alike.
+    other, read_ids = _read_scope(project, lens, topic_ids)
+    # What each raw topic counts under; the users read folds by the same.
     fold = _fold_keys(project, lens, other)
     qs = store.assignments(
         project,
@@ -1879,7 +1864,6 @@ def topic_aggregates(
             stamp=_stamp,
             topic_ids=read_ids,
             under=under,
-            fold=fold,
         )
 
     if _stamp is None:
@@ -3676,10 +3660,8 @@ def daily(
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, span) if with_measure else None
     wanted = {str(t) for t in topic_ids}
-    other = catch_all(project, lens)
-    other = other if other in wanted else None
     # The Other topic also takes the hidden and unsorted units: read them.
-    read_ids = None if other else topic_ids
+    other, read_ids = _read_scope(project, lens, topic_ids)
     derived = derived_parts(agg_measure)
 
     def grouped() -> list[dict]:
@@ -3730,20 +3712,14 @@ def daily(
             stamp=_stamp,
         )
     _derive(rows, agg_measure)
-    raw_ids = {r["topic_id"] for r in rows if r["topic_id"]}
-    alias = _merge_targets(project, lens, raw_ids)
-    hidden = (
-        _hidden(project, {alias.get(str(t), str(t)) for t in raw_ids})
-        if other
-        else set()
-    )
+    # As the topic's row folds; a hidden topic read by itself (no Other
+    # topic read) keeps its own days.
+    fold = _fold_keys(project, lens, other, fold_hidden=other is not None)
     kind = measures.kind_of(agg_measure) if agg_measure else None
     cells: dict = {}
     for row in rows:
-        tid = row["topic_id"] and alias.get(str(row["topic_id"]), str(row["topic_id"]))
-        if not tid or tid in hidden:
-            tid = other
-        tid = under or tid
+        raw = str(row["topic_id"]) if row["topic_id"] else None
+        tid = under or fold.get(raw, raw)
         if tid not in wanted:
             continue
         day = row["day"]

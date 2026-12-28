@@ -421,6 +421,67 @@ def test_a_topic_merged_into_a_hidden_one_counts_under_other_once(world):
     assert (row["n"], row["users"]) == (5, 2)
 
 
+def days_sessions(world, topic_id) -> int:
+    series = analytics.daily(
+        world["project"],
+        "want",
+        [topic_id],
+        window=WINDOW,
+        measure_id="resolution_rate",
+        unit_ids=None,
+        with_measure=False,
+    )
+    return sum(point["sessions"] for point in series[topic_id])
+
+
+def test_the_other_topics_daily_bars_fold_as_its_row(world):
+    project = world["project"]
+    other = topic(project, "Other", first_seen_at=at(days=30))
+    fact(project, other, at(hours=4), user="u9")
+    other_id = str(other.id)
+
+    row = aggregates(world, topic_ids=[other_id])[other_id]
+
+    # Hidden's 2, the unsorted 2 and Other's own 1, on the row and its bars.
+    assert days_sessions(world, other_id) == row["n"] == 5
+
+
+def test_a_hidden_topics_own_daily_bars_keep_its_units(world):
+    project = world["project"]
+    hidden = Topic.objects.get(project=project, name="Hidden")
+    into_hidden = topic(
+        project,
+        "Into hidden",
+        status=TopicStatus.MERGED,
+        merged_into=hidden,
+        first_seen_at=at(days=30),
+    )
+    fact(project, into_hidden, at(hours=4), user="u6")
+
+    # Its page reads its days by itself: Hidden's 2 and Into hidden's 1.
+    assert days_sessions(world, str(hidden.id)) == 3
+
+
+def test_a_narrowed_users_read_folds_into_other_as_the_row_does(world):
+    project = world["project"]
+    other = topic(project, "Other", first_seen_at=at(days=30))
+    fact(project, other, at(hours=6), user="u9")
+    other_id = str(other.id)
+
+    users = analytics.shared_users(
+        project,
+        "want",
+        window=WINDOW,
+        unit_ids=None,
+        stamp=None,
+        topic_ids=[other_id],
+    )
+    row = aggregates(world, topic_ids=[other_id])[other_id]
+
+    # u9 in Other, u6 hidden, u7 unsorted.
+    assert users[other_id] == row["users"] == 3
+
+
 def test_the_trend_counts_each_day_to_the_window_end(world):
     rows = by_name(overview(world))
 
@@ -818,6 +879,55 @@ def test_the_lists_prefetch_warms_the_copy_the_list_reads(world, monkeypatch):
     assert counted == [1]
     # u9 in Other, u6 hidden, u7 unsorted.
     assert groups[str(other.id)]["users"] == every[str(other.id)] == 3
+
+
+def test_a_narrowed_prefetch_warms_the_narrowed_lists_copy(world, monkeypatch):
+    project, billing = world["project"], world["billing"]
+    ids = [str(billing.id)]
+    counted = []
+    real = analytics._users_by_topic
+
+    def users(*args, **kwargs):
+        counted.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(analytics, "_users_by_topic", users)
+    every = analytics.shared_users(
+        project, "want", window=WINDOW, unit_ids=None, stamp="stamp", topic_ids=ids
+    )
+    groups = aggregates(world, topic_ids=ids)
+
+    assert counted == [1]
+    # u1, u4 and u5.
+    assert groups[ids[0]]["users"] == every[ids[0]] == 3
+
+
+def topic_reads(queries) -> int:
+    """Reads of the topics table itself (not its assignments or facts)."""
+    table = 'FROM "tracer_topic"'
+    return sum(1 for query in queries.captured_queries if table in query["sql"])
+
+
+def test_the_lists_topic_reads_do_not_grow_with_merged_topics(world):
+    project, billing = world["project"], world["billing"]
+    with CaptureQueriesContext(connection) as one:
+        aggregates(world)
+    cache.clear()
+    for n in range(3):
+        older = topic(
+            project,
+            f"Older billing {n}",
+            status=TopicStatus.MERGED,
+            merged_into=billing,
+            first_seen_at=at(days=30),
+        )
+        # Each in the rows read, so a lookup per merged topic would show.
+        fact(project, older, at(hours=4), user=f"m{n}")
+    with CaptureQueriesContext(connection) as four:
+        aggregates(world)
+
+    assert topic_reads(one) > 0
+    assert topic_reads(four) == topic_reads(one)
 
 
 def test_which_rates_are_read_off_the_shared_counts():
