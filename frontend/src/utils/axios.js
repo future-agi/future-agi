@@ -777,6 +777,7 @@ export const endpoints = {
         environment_id: environmentId,
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
+    deleteWorkspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/delete/"),
   },
   rlTrainingReady: {
     support: (suite_release_id) =>

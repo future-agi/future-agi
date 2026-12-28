@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -1196,6 +1196,8 @@ def _ready_workspace_rows(
     return rows
 
 
+_WorkspaceRow = tuple[dict[str, Any], dict[str, Any] | None]
+
 _RUN_FILTERS = (
     "search",
     "environment_id",
@@ -1205,6 +1207,7 @@ _RUN_FILTERS = (
     "started_after",
     "started_before",
 )
+_ENVIRONMENT_FILTERS = {"search", "environment_id", "suite_release_id"}
 
 
 def _run_filters(query: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -1218,16 +1221,17 @@ def _run_filters(query: Mapping[str, Any] | None) -> dict[str, Any]:
 def _row_matches(
     shown: dict[str, Any], entry: dict[str, Any] | None, filters: dict[str, Any]
 ) -> bool:
-    """Whether a row passes every filter. An environment with no run passes none."""
-    if entry is None:
-        return False
+    """Whether a row passes every filter. An environment with no run passes only
+    _ENVIRONMENT_FILTERS."""
     search = filters.get("search")
-    names = (entry["name"], shown["environment_name"])
+    names = [shown["environment_name"], *([entry["name"]] if entry else [])]
     if search and not any(search in name.casefold() for name in names):
         return False
     for field in ("environment_id", "suite_release_id"):
         if field in filters and shown[field] != str(filters[field]):
             return False
+    if entry is None:
+        return filters.keys() <= _ENVIRONMENT_FILTERS
     if "status" in filters and entry["state"] != filters["status"]:
         return False
     if "trains" in filters and entry["trains"] != filters["trains"]:
@@ -1262,6 +1266,59 @@ def _listed_environments(
     )
 
 
+def _environment_key(shown: dict[str, Any]) -> tuple[str | None, str | None]:
+    return shown["environment_id"], shown["suite_release_id"]
+
+
+def _named_rows(rows: list[_WorkspaceRow]) -> list[_WorkspaceRow]:
+    return [row for row in rows if row[1] and row[1]["kind"] != "untagged"]
+
+
+def _runs_per_environment(rows: list[_WorkspaceRow]) -> Counter:
+    return Counter(_environment_key(shown) for shown, _ in _named_rows(rows))
+
+
+def _deletable_runs(rows: list[_WorkspaceRow]) -> list[RlTrainingRun]:
+    return [
+        entry["training_run"]
+        for _, entry in rows
+        if entry
+        and entry["kind"] == "labelled"
+        and entry["state"] != "running"
+        and not any(
+            ev.state in rl_evaluations.UNFINISHED_STATES for ev in entry["evals"]
+        )
+    ]
+
+
+def _latest_held_out_rate(entry: dict[str, Any]) -> float | None:
+    evals = entry["evals"]
+    return rl_evaluations.held_out_pass_rate(evals[0]) if evals else None
+
+
+_RUN_SORT_VALUES: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "name": lambda entry: entry["name"].casefold(),
+    "started_at": lambda entry: entry["started_at"],
+    "attempts": lambda entry: entry["attempts"],
+    "training_pass_rate": lambda entry: entry["training_pass_rate"],
+    "held_out": _latest_held_out_rate,
+    "status": lambda entry: entry["state"],
+}
+RUN_ORDERINGS = [f"{sign}{field}" for field in _RUN_SORT_VALUES for sign in ("", "-")]
+
+
+def _ordered(rows: list[_WorkspaceRow], ordering: str) -> list[_WorkspaceRow]:
+    sort_value = _RUN_SORT_VALUES[ordering.removeprefix("-")]
+    valued: list[tuple[Any, _WorkspaceRow]] = [
+        (sort_value(row[1]) if row[1] else None, row) for row in rows
+    ]
+    present = [pair for pair in valued if pair[0] is not None]
+    present.sort(key=lambda pair: pair[0], reverse=ordering.startswith("-"))
+    unscored = [row for value, row in valued if value is None and row[1]]
+    without_run = [row for row in rows if not row[1]]
+    return [row for _, row in present] + unscored + without_run
+
+
 def list_workspace_runs(
     request,
     *,
@@ -1283,13 +1340,77 @@ def list_workspace_runs(
     a rated one is found: that one's trials name the versions. The runs of every ever-locked
     environment are read together, one query per kind, then grouped, sorted and paged in
     memory; a never-locked one has no run, since a run needs a lock. Only the page's runs
-    become rows, so only they summarise a held-out result."""
+    become rows, so only they summarise a held-out result, unless sorted by held_out."""
+    rows, matching = _workspace_rows(request, query)
+    ordering = (query or {}).get("ordering")
+    paged = paginate_items(
+        _ordered(matching, ordering) if ordering else matching, page, page_size
+    )
+    run_counts = _runs_per_environment(rows)
+    states = Counter(entry["state"] for _, entry in _named_rows(rows) if entry)
+    matching_counts = _runs_per_environment(matching)
+    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
+    return {
+        **paged,
+        "status_counts": {state: states[state] for state in RlTrainingRun.State.values},
+        "named_count": matching_counts.total(),
+        "deletable_count": len(_deletable_runs(matching)),
+        "environments": [
+            {**one, "run_count": run_counts[_environment_key(one)]}
+            for one in _listed_environments(rows)
+        ],
+        "results": [
+            {
+                **shown,
+                "environment_run_count": matching_counts[_environment_key(shown)],
+                "run": runs.pop(0) if entry is not None else None,
+            }
+            for shown, entry in paged["results"]
+        ],
+    }
+
+
+def delete_workspace_runs(
+    request,
+    *,
+    run_refs: list[str],
+    select_all: bool,
+    expected_count: int | None,
+    filters: Mapping[str, Any],
+) -> dict[str, int]:
+    _, matching = _workspace_rows(request, filters)
+    named = set(run_refs)
+    chosen = [
+        row
+        for row in matching
+        if row[1] and (row[1]["run_ref"] in named) is not select_all
+    ]
+    deletable = _deletable_runs(chosen)
+    if select_all and len(deletable) != expected_count:
+        raise HostedHarnessError(
+            "runs_changed",
+            "The runs on this list changed, so none were deleted. Check the list and try again.",
+            status_code=409,
+        )
+    now = timezone.now()
+    deleted = (
+        RlTrainingRun.no_workspace_objects.filter(id__in=[run.id for run in deletable])
+        .exclude(state=RlTrainingRun.State.RUNNING)
+        .update(deleted=True, deleted_at=now, updated_at=now)
+    )
+    asked = len(chosen) if select_all else len(named)
+    return {"deleted": deleted, "skipped": asked - deleted}
+
+
+def _workspace_rows(
+    request, query: Mapping[str, Any] | None
+) -> tuple[list[_WorkspaceRow], list[_WorkspaceRow]]:
     org, workspace = (
         rl_sessions.request_organization(request),
         _request_workspace(request),
     )
     if org is None:
-        return {**paginate_items([], page, page_size), "environments": []}
+        return [], []
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
@@ -1350,19 +1471,10 @@ def list_workspace_runs(
     dated_rows.extend(_ready_workspace_rows(request, org, workspace))
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
     rows = [(shown, entry) for _, shown, entry in dated_rows]
-    environments = _listed_environments(rows)
     # Filters are applied to the rows already read, so they cost no query.
     filters = _run_filters(query)
-    if filters:
-        rows = [row for row in rows if _row_matches(*row, filters)]
-    paged = paginate_items(rows, page, page_size)
-    paged["environments"] = environments
-    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
-    results = []
-    for shown, entry in paged["results"]:
-        results.append({**shown, "run": runs.pop(0) if entry is not None else None})
-    paged["results"] = results
-    return paged
+    matching = [row for row in rows if _row_matches(*row, filters)] if filters else rows
+    return rows, matching
 
 
 def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:

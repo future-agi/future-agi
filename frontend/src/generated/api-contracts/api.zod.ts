@@ -141845,18 +141845,11 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
 /**
  * Runs of every environment of the workspace, for the RL training page.
  */
+export const simulateApiRlUiWorkspaceRunsListQuerySearchMax = 255;
 
 export const simulateApiRlUiWorkspaceRunsListQueryPageSizeMax = 200;
 
-export const simulateApiRlUiWorkspaceRunsListQuerySearchMax = 255;
-
 export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
-  page: zod.number().min(1).optional(),
-  page_size: zod
-    .number()
-    .min(1)
-    .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
-    .optional(),
   search: zod
     .string()
     .max(simulateApiRlUiWorkspaceRunsListQuerySearchMax)
@@ -141880,6 +141873,31 @@ export const SimulateApiRlUiWorkspaceRunsListQueryParams = zod.object({
     .datetime({ offset: true })
     .optional()
     .describe("Runs started before this time."),
+  page: zod.number().min(1).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(simulateApiRlUiWorkspaceRunsListQueryPageSizeMax)
+    .optional(),
+  ordering: zod
+    .enum([
+      "name",
+      "-name",
+      "started_at",
+      "-started_at",
+      "attempts",
+      "-attempts",
+      "training_pass_rate",
+      "-training_pass_rate",
+      "held_out",
+      "-held_out",
+      "status",
+      "-status",
+    ])
+    .optional()
+    .describe(
+      "Runs with no value come last either way, then environments with no run. held_out is the score the row shows. Without it, newest first.",
+    ),
 });
 
 export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
@@ -141893,6 +141911,9 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
           environment_id: zod.union([zod.guid(), zod.null()]),
           suite_release_id: zod.union([zod.guid(), zod.null()]),
           name: zod.string().min(1),
+          run_count: zod
+            .number()
+            .describe("All its named runs, whatever the filters."),
         })
         .describe(
           "Every environment of the unfiltered list, whatever the page or filters.",
@@ -141901,6 +141922,21 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
     .describe(
       "Every environment of the unfiltered list, whatever the page or filters.",
     ),
+  status_counts: zod
+    .object({
+      running: zod.number(),
+      finished: zod.number(),
+      cancelled: zod.number(),
+    })
+    .describe(
+      "Every named run of the workspace by state, whatever the filters.",
+    ),
+  named_count: zod
+    .number()
+    .describe("Named runs that match the filters, on every page."),
+  deletable_count: zod
+    .number()
+    .describe("Runs that match the filters and can be deleted, on every page."),
   results: zod.array(
     zod.object({
       environment_id: zod.union([zod.guid(), zod.null()]),
@@ -142012,8 +142048,80 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
         }),
         zod.null(),
       ]),
+      environment_run_count: zod
+        .number()
+        .describe(
+          "Named runs of this environment that match the filters, on every page.",
+        ),
     }),
   ),
+});
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodySearchMax = 255;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsItemMax = 64;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsDefault = [];
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsMax = 1000;
+
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodySelectAllDefault =
+  false;
+export const simulateApiRlUiWorkspaceRunsDeleteCreateBodyExpectedCountMin = 0;
+
+export const SimulateApiRlUiWorkspaceRunsDeleteCreateBody = zod.object({
+  search: zod
+    .string()
+    .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodySearchMax)
+    .optional()
+    .describe("Part of the run's name or the environment's name, any case."),
+  environment_id: zod.guid().optional().describe("One built environment."),
+  suite_release_id: zod
+    .guid()
+    .optional()
+    .describe("One ready-made environment; not together with environment_id."),
+  status: zod
+    .enum(["running", "finished", "cancelled"])
+    .optional()
+    .describe("The run's state."),
+  trains: zod.enum(["model", "agent"]).optional(),
+  started_after: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started at or after this time."),
+  started_before: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Runs started before this time."),
+  run_refs: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsItemMax),
+    )
+    .max(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsMax)
+    .default(simulateApiRlUiWorkspaceRunsDeleteCreateBodyRunRefsDefault)
+    .describe("The runs to delete; with select_all, the runs to keep."),
+  select_all: zod
+    .boolean()
+    .default(simulateApiRlUiWorkspaceRunsDeleteCreateBodySelectAllDefault)
+    .describe("Delete every run that matches the filters, except run_refs."),
+  expected_count: zod
+    .number()
+    .min(simulateApiRlUiWorkspaceRunsDeleteCreateBodyExpectedCountMin)
+    .optional()
+    .describe(
+      "Required with select_all: how many runs the caller agreed to delete. Any other number now matching is refused with runs_changed, deleting none.",
+    ),
+});
+
+export const SimulateApiRlUiWorkspaceRunsDeleteCreateResponse = zod.object({
+  deleted: zod.number(),
+  skipped: zod
+    .number()
+    .describe(
+      "Asked for and kept: running, hosted, untagged or no longer listed.",
+    ),
 });
 
 /**
