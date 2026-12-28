@@ -504,14 +504,46 @@ describe("a payment that went through", () => {
     );
   });
 
-  it("names the add-on, not the plan under it", async () => {
+  it("names the add-on, not the plan under it, and the amount", async () => {
     answerAdd({
       data: { result: { action: "added", plan: "business" } },
     });
     await renderPlans("business");
     await addSecurityPack();
     await waitFor(() =>
-      expect(messages()).toEqual(["Security Pack add-on activated!"]),
+      expect(messages()).toEqual([
+        "Security Pack added. Charged today: $1.00.",
+      ]),
     );
+  });
+
+  it("names no amount when the plan had the add-on already", async () => {
+    answerAdd({
+      data: { result: { action: "unchanged", plan: "business" } },
+    });
+    await renderPlans("business");
+    await addSecurityPack();
+    await waitFor(() =>
+      expect(messages()).toEqual(["Your plan already has the Security Pack."]),
+    );
+  });
+
+  it("passes on that nothing was changed when the card page could not be opened", async () => {
+    const reason =
+      "The page for your card could not be opened, so nothing was changed or charged. Please try again in a moment.";
+    mockPost.mockImplementation((url) =>
+      String(url).includes("preview")
+        ? Promise.resolve({ data: { result: {} } })
+        : Promise.reject({ statusCode: 503, result: reason }),
+    );
+    await renderPlans("developer");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
+    const confirm = await screen.findByRole("button", {
+      name: "Confirm upgrade",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(messages()).toEqual([reason]));
   });
 });

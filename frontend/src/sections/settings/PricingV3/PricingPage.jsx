@@ -234,6 +234,22 @@ function handlePaymentConfirmation(result, what) {
   return true;
 }
 
+// What a person reads after a yes to the Security Pack. The amount is the one that
+// they agreed to: the server charges exactly that, or nothing. When the plan had
+// the pack already, an earlier yes can have been charged, so no amount is named.
+function sayPackIsThere(action, name, agreed) {
+  if (action === "unchanged" || action === "included") {
+    enqueueSnackbar(`Your plan already has the ${name}.`, { variant: "info" });
+    return;
+  }
+  const cents = action === "added" ? agreed?.agreed_amount_cents : undefined;
+  const charged =
+    cents === undefined
+      ? ""
+      : ` Charged today: ${formatUsdCents(Math.max(cents, 0) / 100)}.`;
+  enqueueSnackbar(`${name} added.${charged}`, { variant: "success" });
+}
+
 function isV2AddonKey(key, pricingV2) {
   if (!key) return false;
   if (V2_ADDON_KEYS.includes(key) || isWarmPoolAddonKey(key)) return true;
@@ -1880,9 +1896,13 @@ export default function PricingPage() {
       endBankPayment(result);
       // The reply's own `plan` is the plan the add-on sits on.
       const addonName = data?.addons?.find((a) => a.key === plan)?.display_name;
-      enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
-        variant: "success",
-      });
+      if (plan === "security_pack") {
+        sayPackIsThere(result?.action, addonName || "Security Pack", agreed);
+      } else {
+        enqueueSnackbar(`${addonName || "Add-on"} add-on activated!`, {
+          variant: "success",
+        });
+      }
       if (result?.hard_cap_warning?.message) {
         enqueueSnackbar(result.hard_cap_warning.message, {
           variant: "warning",
