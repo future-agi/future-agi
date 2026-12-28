@@ -175,14 +175,18 @@ export function attributePills(attributes = {}) {
   });
 }
 
-export const ATTRIBUTE_KEY = /^[a-z][a-z0-9_]{0,59}$/;
+export const MAX_ATTRIBUTE_KEY_LENGTH = 40;
+export const ATTRIBUTE_KEY = /^[a-z](?:[a-z0-9_]{0,38}[a-z0-9])?$/;
 export const MAX_ATTRIBUTES = 8;
 
 export function attributeError(attribute, all = []) {
   const key = attribute?.key?.trim() || "";
   if (!key) return "";
-  if (!ATTRIBUTE_KEY.test(key))
+  if (!/^[a-z][a-z0-9_]*$/.test(key))
     return "Lowercase letters, digits and underscores; start with a letter";
+  if (key.length > MAX_ATTRIBUTE_KEY_LENGTH)
+    return `At most ${MAX_ATTRIBUTE_KEY_LENGTH} characters`;
+  if (key.endsWith("_")) return "Cannot end with an underscore";
   if (all.filter((a) => a.key?.trim() === key).length > 1)
     return "Each attribute needs its own key";
   return "";

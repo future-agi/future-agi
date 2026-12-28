@@ -222,7 +222,9 @@ function ScoreTrends({ scoreTrends }) {
           icon: "solar:graph-up-linear",
           invertDelta: false,
         };
-        const delta = s.current - s.prev;
+        const hasCurrent = typeof s.current === "number";
+        const hasDelta = hasCurrent && typeof s.prev === "number";
+        const delta = hasDelta ? s.current - s.prev : 0;
         const isPos = delta > 0;
         const isBad = meta.invertDelta ? isPos : !isPos;
         const deltaColor =
@@ -293,27 +295,29 @@ function ScoreTrends({ scoreTrends }) {
                 fontFeatureSettings: "'tnum'",
               }}
             >
-              {s.current.toFixed(2)}
+              {hasCurrent ? s.current.toFixed(2) : NO_DATA}
             </Typography>
 
-            <Stack direction="row" alignItems="center" gap={0.4}>
-              <Iconify icon={trendIcon} width={11} sx={{ color: deltaColor }} />
-              <Typography
-                fontSize="11px"
-                fontWeight={600}
-                sx={{ color: deltaColor }}
-              >
-                {isPos ? "+" : ""}
-                {Math.abs(delta).toFixed(2)}
-              </Typography>
-              <Typography
-                fontSize="11px"
-                color="text.disabled"
-                sx={{ ml: 0.25 }}
-              >
-                vs prev
-              </Typography>
-            </Stack>
+            {hasDelta && (
+              <Stack direction="row" alignItems="center" gap={0.4}>
+                <Iconify icon={trendIcon} width={11} sx={{ color: deltaColor }} />
+                <Typography
+                  fontSize="11px"
+                  fontWeight={600}
+                  sx={{ color: deltaColor }}
+                >
+                  {isPos ? "+" : ""}
+                  {Math.abs(delta).toFixed(2)}
+                </Typography>
+                <Typography
+                  fontSize="11px"
+                  color="text.disabled"
+                  sx={{ ml: 0.25 }}
+                >
+                  vs prev
+                </Typography>
+              </Stack>
+            )}
           </Box>
         );
       })}

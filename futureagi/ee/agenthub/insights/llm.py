@@ -32,6 +32,10 @@ _DEFAULTS = {
 }
 _SETTINGS = {FAST: "INSIGHTS_FAST_MODEL", THINKING: "INSIGHTS_THINKING_MODEL"}
 _TIMEOUT = 180
+# Room on top of what an answer takes, for a model that thinks before it
+# writes one: its thinking counts against the cap, and a reply cut short is
+# paid for and lost. Room that is not used costs nothing.
+THINKING_TOKENS = 2000
 
 
 # The model gateway or provider refused the call itself (unknown model, refused
@@ -251,10 +255,14 @@ def call_cost(
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
         )
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_price_instant,
+        )
 
         priced = calculate_total_cost(
             model,
             {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens},
+            at=platform_price_instant(),
         )
         raw_total = priced.get("total_cost")
         if raw_total is None:
@@ -330,7 +338,10 @@ def usage_cost(
 
 
 def parse_json(raw: str):
-    """The first JSON object or array in a model reply, tolerating fences."""
+    """The first JSON object or array in a model reply, tolerating fences and
+    stray closing brackets after it. Anything else after it is refused: the
+    model may have closed the object early and gone on, and what it wrote
+    first would be only part of the answer."""
     text = (raw or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
@@ -343,7 +354,11 @@ def parse_json(raw: str):
     end = text.rfind(closer)
     if end <= start:
         raise ValueError("unterminated JSON in reply")
-    return json.loads(text[start : end + 1])
+    body = text[start : end + 1]
+    value, stop = json.JSONDecoder().raw_decode(body)
+    if body[stop:].strip(" \t\r\n]}"):
+        raise ValueError("more than one JSON value in reply")
+    return value
 
 
 def _managed(model: str) -> bool:

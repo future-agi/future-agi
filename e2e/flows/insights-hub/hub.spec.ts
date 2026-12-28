@@ -37,7 +37,7 @@ const TAB_ROW = 'Insights tabs';
 const PICKER = 'Project';
 const TOPICS_TAB = 'Topics, Enterprise feature';
 const ASK_TAB = 'Ask, Enterprise feature';
-const REPORTS_TAB = 'Reports, Enterprise feature';
+const REPORTS_TAB = 'Insights, Enterprise feature';
 // layouts/dashboard/config-navigation.jsx: the OBSERVE nav item, marked with
 // capability-gate/EnterpriseMark.jsx ("Enterprise") when both hub features are denied.
 const NAV_ITEM = /^Insights/;
@@ -45,7 +45,7 @@ const ENTERPRISE = 'Enterprise';
 // components/observe-tabs/ObserveTabBar.jsx: the project tab bar's link-out. With the
 // hub on, the bar has no Insights tab of its own (FixedTab would name a denied one
 // "<label>, Enterprise feature"). The link-out opens Topics with the same entitlement
-// as Reports.
+// as the hub's own Insights tab.
 const LINK_OUT = 'Open in Insights hub, Enterprise feature';
 const OBSERVE_INSIGHTS_TAB = 'Insights, Enterprise feature';
 // PickProject.jsx and ResourceUnavailable.jsx (resourceLabel "project").
@@ -115,7 +115,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'INSIGHTSHUB-E2E-001', area: 'insights-hub',
-    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar, pick a project, move between its Topics, Ask and Reports tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
+    userGoal: 'Open the Insights hub from the left nav or from a project\'s tab bar, pick a project, move between its Topics, Ask and Insights tabs and to another project, and come back to the last project; a link to a missing project shows a not-found page instead of a tab',
     steps: ['create two Observe projects through the API', 'open the Insights hub from the left nav',
       'pick the first project', 'switch to the Ask tab', 'pick the second project in the picker',
       'open the Insights hub from the left nav again',
@@ -129,7 +129,7 @@ test('INSIGHTSHUB-E2E-001: open the Insights hub from the nav and from a project
     browserChecks: [
       'the OBSERVE nav item Insights links to /dashboard/insights and carries the Enterprise mark, since both hub features are denied',
       'with no remembered project the hub opens the Topics "pick a project" page',
-      'picking a project opens /dashboard/insights/:id/topics with the Topics upgrade page, Reports shows the Insights one, and all three tabs carry the Enterprise mark',
+      'picking a project opens /dashboard/insights/:id/topics with the Topics upgrade page, the Insights tab shows the Insights one, and all three tabs carry the Enterprise mark',
       'the Ask tab opens /dashboard/insights/:id/ask with the Instant eval upgrade page',
       'the picker keeps the Ask tab when it opens the second project',
       'opening the hub from the nav again lands on the second project',

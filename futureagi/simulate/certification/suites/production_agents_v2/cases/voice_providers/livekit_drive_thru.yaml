@@ -1,0 +1,22 @@
+case_key: livekit_drive_thru
+name: LiveKit Drive Thru voice agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: livekit-drive-thru-agentcc
+  source_fingerprint: c036347e6b898c512e56ab666e00ff8a30038afdb2e45e40aed39f1640e30f31
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: voice_providers/livekit-drive-thru-agentcc
+agent:
+  connector: auto
+  credentials:
+  - livekit-voice
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14907
+  reason: compose_interpolation_unsupported_path

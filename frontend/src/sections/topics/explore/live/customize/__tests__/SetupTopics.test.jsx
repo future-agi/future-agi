@@ -119,6 +119,41 @@ describe("Setting Topics up", () => {
     expect(screen.getByText("Shows how each ends")).toBeVisible();
   });
 
+  it("says a preview read without a model judges nothing", async () => {
+    const unclear = (name, sessions) => ({
+      ...want(name, sessions, 0),
+      outcomes: { unresolved: 3 },
+    });
+    h.preview = {
+      data: {
+        ...PREVIEW,
+        judged: false,
+        topics: [unclear("refund · order", 260), unclear("billing", 200)],
+      },
+    };
+    setup();
+    expect(await screen.findByText("Preview: What users want")).toBeVisible();
+    // No share resolved, no colours and no warning: only how many.
+    expect(screen.queryByText(PREVIEW.first_finding.text)).toBeNull();
+    expect(screen.queryByText(/%/)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "What the colours mean" }),
+    ).toBeNull();
+    expect(screen.getByText("260")).toBeVisible();
+    expect(
+      screen.getByText(/How each one ended is not judged here/),
+    ).toBeVisible();
+    // How endings look is shown on an example, marked as one.
+    expect(screen.getAllByText("Example")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    expect(
+      await screen.findByText(/How each one ended is not judged here/),
+    ).toBeVisible();
+  });
+
   it("walks what is read, the preview and Turn on, sorting the sample first", async () => {
     setup();
     await waitFor(() => expect(h.start).toHaveBeenCalled());
@@ -208,6 +243,32 @@ describe("Setting Topics up", () => {
     expect(h.save).toHaveBeenCalledWith({
       project_id: "p1",
       reading_mode: "model",
+    });
+  });
+
+  it("tells the model what the agent does when Topics is turned on", async () => {
+    setup();
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    // Basic reads with no model: nothing to tell.
+    expect(screen.queryByLabelText(/What your agent does/)).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "AI-assisted" }));
+    fireEvent.click(
+      screen.getByLabelText("I understand that model calls use AI credits."),
+    );
+    fireEvent.change(screen.getByLabelText(/What your agent does/), {
+      target: { value: " Helps people write code. " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(h.enable).toHaveBeenCalled());
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "model",
+      agent_description: "Helps people write code.",
     });
   });
 
@@ -351,7 +412,7 @@ describe("Setting Topics up", () => {
     };
     setup();
     expect(
-      await screen.findByText("No credits on this deployment"),
+      await screen.findByText("Not billed on this deployment"),
     ).toBeVisible();
     expect(screen.queryByText(/credits a week/)).toBeNull();
   });
@@ -360,7 +421,7 @@ describe("Setting Topics up", () => {
     h.preview = { data: { status: "failed" } };
     setup(true, { ...CONFIG, credits: { billed: false } });
     expect(
-      await screen.findByText("No credits on this deployment"),
+      await screen.findByText("Not billed on this deployment"),
     ).toBeVisible();
   });
 

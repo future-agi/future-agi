@@ -2,8 +2,13 @@
 
 Every minute, ask the gateway about each console batch not yet reported:
 the first terminal status sends batch.completed once and revokes the batch's
-minted key, and a minted key past its 24 h lifetime is revoked. Registered by
-the ``*AGENTCC_BATCH_SCHEDULES,`` line in ``ALL_SCHEDULES``.
+minted key, and a minted key past its 24 h lifetime is revoked.
+
+Off on purpose, so not in ``ALL_SCHEDULES``: the console accepts no batch
+submission (``delegated_availability.console_batch_submission_available``), so
+nothing creates the job rows this polls. Turn it on together with submission.
+Old rows need a decision first: the gateway forgets a finished batch, and the
+first run would report each forgotten one as failed.
 """
 
 import structlog

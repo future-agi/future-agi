@@ -14,9 +14,14 @@ import CodePanel from "./CodePanel";
  * can run against this same stack with a personal API key. Shown only when
  * the page has at least one call to offer. `note` says why a call the page
  * shows elsewhere is not listed for this person (a sandbox's creator-only
- * calls).
+ * calls). `lead` is a shorter way to the same end, shown before the calls.
  */
-export default function CodeButton({ requests, subject, note = null }) {
+export default function CodeButton({
+  requests,
+  subject,
+  note = null,
+  lead = null,
+}) {
   const [open, setOpen] = useState(false);
   if (!requests || requests.length === 0) return null;
   return (
@@ -88,7 +93,12 @@ export default function CodeButton({ requests, subject, note = null }) {
                 {note}
               </Typography>
             )}
-            {open && <CodePanel requests={requests} />}
+            {open && (
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                {lead}
+                <CodePanel requests={requests} />
+              </Box>
+            )}
           </Box>
         </Box>
       </Drawer>
@@ -100,4 +110,5 @@ CodeButton.propTypes = {
   requests: PropTypes.array,
   subject: PropTypes.string.isRequired,
   note: PropTypes.string,
+  lead: PropTypes.node,
 };

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   canEdit: true,
 }));
 vi.mock("../hooks/useMCPConfig", () => ({
+  useMCPStatus: () => ({ data: { features: {} } }),
   useMCPTools: () => ({ data: state.tools, isLoading: false }),
   useTestMCPTool: () => ({ mutate: state.mutate, isPending: false }),
 }));

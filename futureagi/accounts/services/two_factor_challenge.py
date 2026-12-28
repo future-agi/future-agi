@@ -30,6 +30,25 @@ def hashed_user_id(user_id) -> str:
     ]
 
 
+def _password_digest(user) -> str:
+    """A keyed digest of the stored password hash; the hash itself stays out of the
+    cache."""
+    secret = cast("str | bytes", settings.SECRET_KEY)
+    key = secret if isinstance(secret, bytes) else secret.encode()
+    stored = f"2fa-challenge-password:{getattr(user, 'password', '')}"
+    return hmac.digest(key, stored.encode(), hashlib.sha256).hex()
+
+
+def begun_with_current_password(challenge: "TwoFactorChallenge", user) -> bool:
+    """Whether the account still has the password it had when the challenge was made.
+
+    ``invalidate_challenges`` lives in the cache alone, so it is lost with it. This
+    asks the account: ``user`` is read from the database after the challenge. A
+    challenge of the version before this one has no digest and passes."""
+    known = challenge.get("password_digest")
+    return known is None or hmac.compare_digest(known, _password_digest(user))
+
+
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
 
@@ -118,6 +137,7 @@ class TwoFactorChallenge(TypedDict):
     created_at: float
     saml: NotRequired[SamlChallengeAttempt]
     binder_digest: NotRequired[str]
+    password_digest: NotRequired[str]
 
 
 def create_challenge(
@@ -142,6 +162,7 @@ def create_challenge(
         # can verify a challenge this version created.
         "attempts": 0,
         "created_at": time.time(),
+        "password_digest": _password_digest(user),
     }
     if saml_attempt is not None:
         deadline = saml_attempt["not_on_or_after"]

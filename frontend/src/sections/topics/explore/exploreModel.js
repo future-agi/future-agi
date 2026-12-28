@@ -6,7 +6,13 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { compareOverview, factsFromStats } from "./compare";
-import { measureFor, measureHeader, measuresFor } from "./measures";
+import {
+  UNTESTED_CHANGE,
+  isTested,
+  measureFor,
+  measureHeader,
+  measuresFor,
+} from "./measures";
 import { topicsFromUnits, unitFacts } from "./topicsFromUnits";
 
 export const VIEWS = [
@@ -62,6 +68,42 @@ export function deltaText(value, unit) {
   return `${value < 0 ? "↓" : "↑"} ${formatted}`;
 }
 
+/**
+ * A change's text with a sign for its arrow ("+2 pp", "−$0.0062"): how one
+ * the server can't tell from the usual ups and downs is written. Arrows and
+ * colours are kept for the ones it can.
+ */
+export const signedChange = (text) =>
+  text.replace(/^↓ /, "−").replace(/^↑ /, "+");
+/** Why such a change carries no arrow, for its tooltip. */
+export const UNPROVEN_CHANGE = "Within the usual ups and downs";
+/** Of one that its test told from chance: too small to call out, or, of a
+ * large one, read from too few. */
+export const SMALL_CHANGE = "A small change";
+export const FEW_TO_JUDGE = "Too few to judge";
+/** Of a large one whose test's answer is not at hand: chance or too few. */
+export const UNCLEAR_CHANGE = "Not clearly a change";
+// The server calls a rate's change one under this `q` (stats.SIGNIFICANCE),
+// where it is also as many points as it asks for: 5 of a topic's measure.
+const PASSES = 0.1;
+const CALLED_FROM = 0.05;
+
+/**
+ * What the tooltip of a grey change says: that nothing tested it, that it is
+ * small, that it is within the usual ups and downs, or that there are too few
+ * to judge. Undefined for one that is none of them. `least` is the change from
+ * which the server calls one; under it, one with no `q` to say reads as small,
+ * which it is either way, and from it on as no clear change.
+ */
+export function greyTip(reading, unit, least = CALLED_FROM) {
+  if (!isTested(reading, unit)) return UNTESTED_CHANGE;
+  const small = Math.abs(reading.delta) < least - 1e-9;
+  if (small && !(reading.q >= PASSES)) return SMALL_CHANGE;
+  if (reading.significant !== false) return undefined;
+  if (reading.q === undefined) return UNCLEAR_CHANGE;
+  return reading.q < PASSES ? FEW_TO_JUDGE : UNPROVEN_CHANGE;
+}
+
 const COMPACT_USD = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumSignificantDigits: 3,
@@ -80,6 +122,10 @@ const signed = (value, text) => `${value < 0 ? MINUS : "+"}${text}`;
 // The unit a "What moved" step is printed in (the server's step_unit): points
 // for a rate, else the measure's own unit, or units hit for a count.
 const anchorScale = (unit) => (unit === "points" ? 100 : 1);
+
+/** Whether a step in this unit can be better or worse: nothing tests one of
+ * money, time or a score, so each of those is grey. */
+export const stepsTakeSides = (unit) => unit === "points" || unit === "count";
 
 /** One step of "What moved": "−2.1" points, "+$0.0031", "−120 ms", "+48". */
 export function stepText(value, unit) {
@@ -103,10 +149,10 @@ export function anchorText(value, unit) {
 }
 
 // Worse or better when a topic is served worse or better; volume when more
-// or fewer people asked (a new topic is a new kind of request).
+// or fewer people asked (one with none before, new or not, is all of it more).
 function stepTone(item, step, { hib, mode }) {
   if (item.kind !== "others" && mode === "compare") {
-    if (item.is_new) return "volume";
+    if (item.is_new || item.before === null) return "volume";
     const rate = Math.abs(item.parts?.rate ?? step);
     const volume = Math.abs(item.parts?.volume ?? 0);
     if (volume > rate) return "volume";
@@ -138,7 +184,8 @@ export function waterfall(items, extra = {}, { expand = false } = {}) {
   const mode = extra?.mode ?? "compare";
   const pull = mode === "pull";
   const direction = extra?.higher_is_better;
-  const hib = typeof direction === "boolean" ? direction : null;
+  const hib =
+    stepsTakeSides(unit) && typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
   const endItem = list.find((item) => item.kind === "end");
   const startValue = extra?.start?.value ?? startItem?.value;
@@ -253,6 +300,25 @@ export const shortDay = (day) =>
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+/**
+ * One of a run of 24-hour days, for its bar's tooltip: its date, or the hours
+ * it covers where they don't start at midnight ("Dec 22, 12:00 – Dec 23,
+ * 12:00 UTC"). `startsAt` is when the first of `days` begins.
+ */
+export function daySpan(days, startsAt, i) {
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first) || first % DAY === 0) return shortDay(days[i]);
+  const at = (day) => {
+    const time = new Date(first + day * DAY);
+    return `${labelDay.format(time)}, ${clock.format(time)}`;
+  };
+  return `${at(i)} – ${at(i + 1)} UTC`;
+}
 
 // Always anchor relative dates at the end of the saved report, not today.
 export function withinWindow(units, days, end, matches) {
@@ -534,9 +600,15 @@ export function exploreData({
   };
 }
 
+// The sessions a topic needs before its share leads the page, as the server's
+// cards ask for (changes.py MIN_N).
+const ENOUGH_SESSIONS = 30;
+
 // Deterioration weighted by exposure first. With no comparable readings,
-// focus on the largest number of sessions still needing help.
+// focus on the largest number of sessions still needing help. A topic of a
+// handful of sessions never comes before one with enough to tell.
 export function highlights(topics, measure) {
+  const few = (t) => Number(t.sessions < ENOUGH_SESSIONS);
   const direction =
     measure.higher_is_better == null ? 0 : measure.higher_is_better ? -1 : 1;
   const loss = (t) =>
@@ -545,6 +617,7 @@ export function highlights(topics, measure) {
     (t.outcomes?.unresolved ?? 0) + (t.outcomes?.escalated ?? 0);
   const ranked = [...topics].sort(
     (a, b) =>
+      few(a) - few(b) ||
       loss(b) - loss(a) ||
       unresolved(b) - unresolved(a) ||
       b.sessions - a.sessions,

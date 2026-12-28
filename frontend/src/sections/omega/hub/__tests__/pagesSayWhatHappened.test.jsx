@@ -362,6 +362,37 @@ describe("Withdraw this submission", () => {
       expect(screen.queryByTestId("hub-withdraw")).toBeNull(),
     );
   });
+
+  it("is refused when an answer came since then, and the page shows that answer", async () => {
+    let status = "in_review";
+    const unread = "This upload has an answer that you have not seen yet.";
+    respond([
+      capabilities,
+      ["get", `${API}/me`, meUser],
+      ["get", `${API}/submissions`, []],
+      ["get", PATH, () => ({ ...row, status })],
+      [
+        "post",
+        `${PATH}/withdraw`,
+        () => {
+          status = "changes_requested";
+          throw { error: { message: unread }, statusCode: 409 };
+        },
+      ],
+    ]);
+    renderAt(<HubSubmissionPage />, {
+      path: "/dashboard/hub/submissions/:id",
+      at: "/dashboard/hub/submissions/s1",
+    });
+    fireEvent.click(await screen.findByTestId("hub-withdraw"));
+    const box = await screen.findByRole("dialog");
+    fireEvent.click(within(box).getByTestId("hub-withdraw-confirm"));
+    expect(await within(box).findByText(unread)).toBeInTheDocument();
+    expect(sent("post")[0].data).toEqual({ seenStatus: "in_review" });
+    await waitFor(() =>
+      expect(box).toHaveTextContent("It leaves “Needs you”"),
+    );
+  });
 });
 
 describe("A publisher's picture", () => {

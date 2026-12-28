@@ -9,6 +9,11 @@ import (
 // Circuit breaker unit tests (no Redis needed)
 // ---------------------------------------------------------------------------
 
+func (cb *circuitBreaker) allow() bool {
+	_, ok := cb.take()
+	return ok
+}
+
 func TestCircuitBreaker_StartsClosedAllowsRequests(t *testing.T) {
 	cb := newCircuitBreaker(3, 10*time.Second)
 	if !cb.allow() {

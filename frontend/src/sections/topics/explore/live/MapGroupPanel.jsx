@@ -18,8 +18,9 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import OutcomeBar from "../OutcomeBars";
-import { Delta } from "../TopicAttention";
+import { Delta, QuietChange } from "../TopicAttention";
 import { errorMessage } from "../api/configApi";
+import { shownChange } from "./liveModel";
 import { formatDay } from "./mapLayers";
 import { mapColors } from "./mapScale";
 import { explainTarget, useMapExplain } from "./mapExplainApi";
@@ -33,9 +34,11 @@ import {
   overallShare,
   partFact,
   pct,
+  shareOfAll,
   sizeChange,
   standingRows,
   summarizeDots,
+  worseGrowth,
 } from "./mapPanelModel";
 
 // The map's panel for one group, one failing part or a selection: what it
@@ -446,6 +449,28 @@ const keywordTip = (kind, k) => {
   return `“${k.term}” in ${pct(k.here)} of summaries here vs ${pct(k.rest)} ${where ?? "in the nearest groups"}`;
 };
 
+/** The measure's change, called out only where the Topics table calls it out;
+ * any other is grey, as it is there. */
+function MeasureChange({ reading, measure, comparison }) {
+  const { delta } = reading;
+  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
+  if (!shownChange(reading, measure.unit))
+    return <QuietChange reading={reading} unit={measure.unit} variant="s3" />;
+  return (
+    <Delta
+      compact
+      reading={reading}
+      measure={measure}
+      comparison={comparison}
+    />
+  );
+}
+MeasureChange.propTypes = {
+  reading: PropTypes.object.isRequired,
+  measure: PropTypes.object.isRequired,
+  comparison: PropTypes.string,
+};
+
 export default function MapGroupPanel({
   kind,
   group = null,
@@ -577,10 +602,8 @@ export default function MapGroupPanel({
     Boolean(item.unit_id) && visibleIds.has(item.unit_id);
   const failedTip = `${pct(bad)} failed (${(words.unresolved ?? "").toLowerCase()} or ${(words.escalated ?? "").toLowerCase()})`;
   const own = kind !== "selection" && topic ? colorOf(group) : null;
-  // The share of all units this week: the server's, else from the total.
-  let share = null;
-  if (kind === "cluster" && Number.isFinite(topic?.share)) share = topic.share;
-  else if (kind === "cluster" && meta.total > 0) share = sessions / meta.total;
+  const share =
+    kind === "cluster" ? shareOfAll(topic, { lens, meta, sessions }) : null;
   const sizeTip =
     share == null ? "" : `${formatPercent(share)} of all ${unit} this week`;
   const loading = read.isLoading && Boolean(target) && Boolean(week);
@@ -589,6 +612,8 @@ export default function MapGroupPanel({
     <Stack
       component="aside"
       aria-label="Cluster details"
+      // Enter on the map leads here.
+      tabIndex={-1}
       sx={{
         width: { xs: "100%", md: 300 },
         flexShrink: 0,
@@ -640,8 +665,7 @@ export default function MapGroupPanel({
               <Typography variant="s3" color="text.secondary">
                 · {reading.text}
               </Typography>
-              <Delta
-                compact
+              <MeasureChange
                 reading={reading.reading}
                 measure={reading.measure}
                 comparison={reading.comparison}
@@ -654,13 +678,10 @@ export default function MapGroupPanel({
           {!reading && change && change.dir !== "new" && (
             <Typography
               variant="s3"
-              color={
-                change.dir === "up" && bad >= 0.5
-                  ? "error.main"
-                  : "text.secondary"
-              }
+              color={worseGrowth(topic, bad) ? "error.main" : "text.secondary"}
             >
               · {change.label} vs last week
+              {meta.all_change ? `, ${meta.all_change}` : ""}
             </Typography>
           )}
           {since && (

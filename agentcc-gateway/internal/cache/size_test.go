@@ -252,7 +252,7 @@ func TestResolveMaxBytes(t *testing.T) {
 		{"set", 1000, 2 << 30, 1000},
 		{"off", -1, 2 << 30, 0},
 	} {
-		if got := resolveMaxBytes(tc.configured, tc.goMemLimit); got != tc.want {
+		if got := config.CacheMaxBytes(tc.configured, tc.goMemLimit); got != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
 		}
 	}

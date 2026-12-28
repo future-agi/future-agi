@@ -17,7 +17,7 @@ import (
 // (auth_platform_byok -> key_auth_platform_byok), that authorizes an org-bound
 // platform gateway key to supply a per-request provider key over the internal
 // URL. The control plane reserves the auth_ prefix so tenants can never set it.
-const platformByokMetadata = "key_auth_platform_byok"
+const platformByokMetadata = models.MetadataKeyPlatformBYOK
 
 // platformProviderHintHeader optionally names the provider (e.g. "openai",
 // "anthropic") that a per-request provider key belongs to when the requested

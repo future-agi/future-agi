@@ -5,10 +5,31 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/redis/go-redis/v9"
 )
 
 const keyRevocationChannel = "agentcc:key:revoke"
+
+type revocationVersionContextKey struct{}
+
+func withRevocationVersion(ctx context.Context, version int64) context.Context {
+	if ctx == nil || version <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, revocationVersionContextKey{}, version)
+}
+
+func revocationVersionFromContext(ctx context.Context) int64 {
+	if ctx == nil {
+		return 0
+	}
+	version, _ := ctx.Value(revocationVersionContextKey{}).(int64)
+	if version <= 0 {
+		return 0
+	}
+	return version
+}
 
 // KeyRevocationBroadcaster uses Redis pub/sub to broadcast key revocations
 // across all gateway replicas. When one replica revokes a key via the admin
@@ -35,13 +56,20 @@ func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) {
 	_ = b.PublishWithError(ctx, keyID)
 }
 
+// PublishVersionedWithError broadcasts a legacy ID-only revocation with an
+// optional positive sync version suffix.
+func (b *KeyRevocationBroadcaster) PublishVersionedWithError(ctx context.Context, keyID string, version int64) error {
+	return b.PublishWithError(withRevocationVersion(ctx, version), keyID)
+}
+
 // PublishWithError preserves legacy ID-only notification and sanitized errors.
 // It never persists an ID: configuration slots can be reused. Production admin
 // revocation uses PublishCredentialWithError for durable credential delivery.
 func (b *KeyRevocationBroadcaster) PublishWithError(ctx context.Context, keyID string) error {
+	payload := auth.FormatRevocationMessage(keyID, false, revocationVersionFromContext(ctx))
 	if b != nil && b.client != nil {
 		if err := b.client.Do(func(rdb redis.UniversalClient) error {
-			return rdb.Publish(ctx, keyRevocationChannel, keyID).Err()
+			return rdb.Publish(ctx, keyRevocationChannel, payload).Err()
 		}); err == nil {
 			return nil
 		}
