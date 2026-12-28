@@ -226,6 +226,17 @@ mcp:
   the console shows "MCP is turned off on this gateway" on MCP tools and
   "Connectors aren't turned on" on Connectors.
 
+### Local stdio servers
+
+A server configured with `transport: stdio` runs as a separate local program
+inside the gateway container. The gateway's answer-memory accounting does not
+count the local program's memory, and its limit for large answers does not
+cover replies read from the stdio program. The gateway reads one message of up to
+`mcp.stdio.max_message_bytes` (16 MiB by default) into memory, but accepts it
+only if it is at most 8 MiB; a larger one is refused and closes the connection.
+Set `GOMEMLIMIT` (or `AGENTCC_GOMEMLIMIT` in standalone deployments) low enough
+to leave room for the local process alongside the gateway.
+
 ## Independent deployment sub-features
 
 MCP core is independent of three deployment gates. All three default to `false`.
