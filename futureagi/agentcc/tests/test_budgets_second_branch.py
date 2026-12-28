@@ -10,12 +10,13 @@ import pytest
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
-from agentcc.services import config_push, org_config_writer
+from agentcc.services import auth_bridge, config_push, org_config_writer
 from agentcc.services.budget_validation import (
     budget_hard_limit_error,
     budget_keys_validation_error,
     match_budget_keys,
 )
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.key_budget_follow import follow_key_budget_on_rotation
 from agentcc.services.org_budget import IN_FORCE, marked_org_budget, settle_org_budget
 from agentcc.tests.mcp_upstream_oauth_helpers import member as make_member
@@ -28,6 +29,7 @@ SPEND_SUMMARY = "/agentcc/spend-summary/"
 
 ORG_WARN = {"limit": 5000, "on_exceed": "warn"}
 HARD_BLOCK = {"limit": 50, "on_exceed": "block"}
+SYNC_FAILED = {"code": org_config_writer.GATEWAY_SYNC_FAILED, "message": "not taken"}
 
 
 def _active_budgets(org):
@@ -1072,8 +1074,29 @@ class TestKeyBudgetFollowsTheKey:
         assert events == ["follow", "revoke"]
 
     @pytest.mark.parametrize("revoke_rotated_key", [True, False])
+    @pytest.mark.parametrize(
+        "push_answer",
+        [
+            pytest.param(RuntimeError("budget sync failed"), id="push-raises"),
+            pytest.param([[SYNC_FAILED]], id="gateway-refuses-the-push"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "revoke_error",
+        [
+            pytest.param(None, id="revoke-works"),
+            pytest.param(GatewayClientError("down", status_code=503), id="revoke-503"),
+            pytest.param(RuntimeError("no route"), id="revoke-raises"),
+        ],
+    )
     def test_rotation_whose_budget_does_not_follow_leaves_no_usable_new_key(
-        self, auth_client, user, workspace, push, revoke_rotated_key
+        self,
+        auth_client,
+        user,
+        workspace,
+        revoke_rotated_key,
+        push_answer,
+        revoke_error,
     ):
         org = user.organization
         old_key = _make_key(
@@ -1092,13 +1115,15 @@ class TestKeyBudgetFollowsTheKey:
             "key": "sk-never-shown",
             "key_prefix": "pk-g",
         }
+        gw.return_value.revoke_key.side_effect = revoke_error
 
         with (
             patch("agentcc.services.auth_bridge.get_gateway_client", gw),
             patch(
                 "agentcc.services.org_config_writer._push_to_gateway",
-                side_effect=RuntimeError("budget sync failed"),
+                side_effect=push_answer,
             ),
+            patch("agentcc.views.api_key.logger") as log,
         ):
             reply = auth_client.post(
                 API_KEYS,
@@ -1113,12 +1138,91 @@ class TestKeyBudgetFollowsTheKey:
         assert reply.status_code == 409, reply.json()
         assert reply.json()["code"] == "key_budget_not_moved"
         assert "sk-never-shown" not in reply.content.decode()
-        new_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gk-fail-2")
-        assert new_key.status == AgentccAPIKey.REVOKED
-        gw.return_value.revoke_key.assert_called_once_with("gk-fail-2")
         old_key.refresh_from_db()
         assert old_key.status == AgentccAPIKey.ACTIVE
         assert _active_budgets(org) == budgets
+
+        # The new key is ended here, and in no list that a gateway loads keys from.
+        new_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gk-fail-2")
+        assert new_key.status == AgentccAPIKey.REVOKED
+        with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN):
+            listed = _admin_client().get(f"{API_KEYS}bulk/")
+        assert listed.status_code == 200, listed.content
+        assert old_key.key_hash in listed.content.decode()
+        assert new_key.key_hash not in listed.content.decode()
+
+        # An end that the gateway did not confirm is said, logged and tried again.
+        unconfirmed = revoke_error is not None
+        assert ("did not confirm that it ended" in reply.content.decode()) == (
+            unconfirmed
+        )
+        assert log.error.called == unconfirmed
+        assert ("gk-fail-2" in auth_bridge.pending_orphan_gateway_key_ids()) == (
+            unconfirmed
+        )
+        assert gw.return_value.revoke_key.call_count == (3 if unconfirmed else 1)
+        if unconfirmed:
+            back = MagicMock()
+            back.return_value.list_keys.return_value = {
+                "data": [
+                    {
+                        "id": "gk-fail-2",
+                        "status": "active",
+                        "source": "sync",
+                        "key_prefix": new_key.key_prefix,
+                        "metadata": {"org_id": str(org.id)},
+                    }
+                ]
+            }
+            with patch("agentcc.services.auth_bridge.get_gateway_client", back):
+                auth_bridge.sync_keys(org=org)
+            back.return_value.revoke_key.assert_called_once_with("gk-fail-2")
+            new_key.refresh_from_db()
+            assert new_key.status == AgentccAPIKey.REVOKED
+
+    def test_rotation_gives_the_new_key_its_budget_before_the_old_one_loses_it(
+        self, auth_client, user, workspace
+    ):
+        """Undone after the first push, a gateway still has both budgets. The
+        second only tidies up, so the gateway may miss it."""
+        org = user.organization
+        old_key = _make_key(org, user, name="rot-two", gw_id="gk-two-1", prefix="pk-1")
+        entry = {"limit": 40, "on_exceed": "block"}
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "keys": {"rot-two": entry}},
+        )
+        gw = MagicMock()
+        gw.return_value.create_key.return_value = {
+            "id": "gk-two-2",
+            "key": "sk-shown-once",
+            "key_prefix": "pk-2",
+        }
+        pushed = []
+
+        def gateway(config, _push=None):
+            pushed.append(config.budgets["keys"])
+            return [] if len(pushed) == 1 else [SYNC_FAILED]
+
+        with (
+            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
+            patch("agentcc.services.org_config_writer._push_to_gateway", gateway),
+        ):
+            reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-two-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+
+        assert reply.status_code == 201, reply.json()
+        assert pushed == [{"rot-two": entry, "gk-two-2": entry}, {"gk-two-2": entry}]
+        assert _active_budgets(org)["keys"] == {"gk-two-2": entry}
 
 
 class TestKeyBudgetMergeDirectionalInvariants:

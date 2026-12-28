@@ -338,20 +338,13 @@ class AgentccAPIKeyViewSet(
                         key_id=str(api_key.id),
                         error_class=type(exc).__name__,
                     )
-                    refusal = self._not_replaced(
-                        "This key was not replaced, because its budget could not "
-                        "be moved to the new key. The current key still works. "
-                        "Try again.",
+                    refusal = (
+                        status.HTTP_409_CONFLICT,
+                        key_replacement.BUDGET_NOT_MOVED,
                         key_replacement.BUDGET_NOT_MOVED_CODE,
                     )
                 if refusal is not None:
-                    try:
-                        auth_bridge.revoke_key(api_key)
-                    except Exception as cleanup_exc:  # noqa: BLE001 - best-effort cleanup on refused rotation
-                        logger.exception(
-                            "api_key_rotate_cleanup_error", error=str(cleanup_exc)
-                        )
-                    return refusal
+                    return self._refuse_replacement(api_key, *refusal)
                 source_key = replaced_key
 
             if source_key is not None and revoke_rotated_key:
@@ -440,6 +433,35 @@ class AgentccAPIKeyViewSet(
             status.HTTP_409_CONFLICT, reason, code=code
         )
 
+    def _refuse_replacement(
+        self, new_key: AgentccAPIKey, status_code: int, reason: str, code: str | None
+    ) -> Response:
+        """The refusal of a replacement whose new key exists already: ends that
+        key, and says so when the gateway did not confirm it."""
+        try:
+            ended = auth_bridge.discard_new_key(new_key)
+        except Exception as exc:  # noqa: BLE001 - the refusal is answered in any case, without the secret
+            logger.exception(
+                "replacement_key_not_ended",
+                key_id=str(new_key.id),
+                gateway_key_id=new_key.gateway_key_id,
+                error_class=type(exc).__name__,
+            )
+            ended = False
+        else:
+            if not ended:
+                logger.error(
+                    "replacement_key_end_unconfirmed",
+                    key_id=str(new_key.id),
+                    gateway_key_id=new_key.gateway_key_id,
+                )
+        if not ended:
+            reason = f"{reason} {key_replacement.NEW_KEY_NOT_CONFIRMED_ENDED}"
+        response: Response = self._gm.custom_error_response(
+            status_code, reason, code=code
+        )
+        return response
+
     def _gateway_failed(self, event, error):
         """The answer when the gateway did not make a change.
 
@@ -457,10 +479,10 @@ class AgentccAPIKeyViewSet(
 
     def _end_replaced_key(
         self, org: Organization, source_key: AgentccAPIKey
-    ) -> tuple[AgentccAPIKey, Response | None]:
+    ) -> tuple[AgentccAPIKey, tuple[int, str, str | None] | None]:
         """Mark the key that a new one replaces as revoked, inside the caller's
-        transaction. Returns the locked key, and the refusal if it cannot be
-        replaced any more."""
+        transaction. Returns the locked key, and the status, reason and code of
+        the refusal if it cannot be replaced any more."""
         # The lock of every settings change, before the key's own.
         org_config_writer.lock_org(org.pk)
         deployment_grants.lock_grant_of(source_key)
@@ -468,13 +490,22 @@ class AgentccAPIKeyViewSet(
             pk=source_key.pk
         )
         if locked.deleted or locked.status != AgentccAPIKey.ACTIVE:
-            return locked, self._gm.bad_request("Cannot rotate a revoked API key.")
+            return locked, (
+                status.HTTP_400_BAD_REQUEST,
+                "Cannot rotate a revoked API key.",
+                None,
+            )
         if reason := key_replacement.refusal(locked):
-            return locked, self._not_replaced(reason)
+            return locked, (
+                status.HTTP_409_CONFLICT,
+                reason,
+                key_replacement.REFUSED_CODE,
+            )
         if key_replacement.settings_of(locked) != key_replacement.settings_of(
             source_key
         ):
-            return locked, self._not_replaced(
+            return locked, (
+                status.HTTP_409_CONFLICT,
                 "This key was changed while it was being replaced, so "
                 "it was not replaced. Try again.",
                 key_replacement.CHANGED_CODE,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from django.db import transaction
+
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig
 from agentcc.services import org_config_writer
 from agentcc.services.budget_periods import PERIOD_RANK, canonical_period
@@ -314,6 +316,10 @@ def _rekey_buckets(
     return updated, changed
 
 
+class KeyBudgetNotOnGateway(Exception):
+    """The gateway did not take the config that gives a new key its budget."""
+
+
 def _apply_rekey(
     org: Any,
     *,
@@ -323,7 +329,13 @@ def _apply_rekey(
     description: str,
     user: Any = None,
     merge_on_collision: bool = True,
+    require_gateway: bool = False,
 ) -> bool:
+    """Write ``_rekey_buckets`` as a new config version; False when nothing changed.
+
+    With ``require_gateway``, a version that the gateway does not take raises
+    KeyBudgetNotOnGateway and is not kept.
+    """
     if not source_ident or not target_ident or source_ident == target_ident:
         return False
     if source_ident not in budget_key_identifiers(active_org_budgets(org)):
@@ -342,17 +354,81 @@ def _apply_rekey(
         config.budgets = next_budgets
 
     try:
+        with transaction.atomic():
+            _config, warnings = org_config_writer.write_config_version_with(
+                org,
+                updater,
+                description=description,
+                user=user,
+                ledger_status="unknown",
+                allow_budget_period_tightening=merge_on_collision,
+            )
+            if require_gateway and any(
+                warning["code"] == org_config_writer.GATEWAY_SYNC_FAILED
+                for warning in warnings
+            ):
+                raise KeyBudgetNotOnGateway(
+                    "The gateway did not take the budget of the new key."
+                )
+    except _NoBudgetChange:
+        return False
+    return True
+
+
+def _drop_key_budget(org: Any, ident: str, *, description: str, user: Any) -> bool:
+    """Remove the budget entries kept under ``ident``, that of a key that ended."""
+
+    def updater(config: AgentccOrgConfig) -> None:
+        budgets = config.budgets if isinstance(config.budgets, dict) else {}
+        kept = {
+            name: {
+                raw_key: entry
+                for raw_key, entry in bucket.items()
+                if str(raw_key).strip() != ident or entry is None
+            }
+            for name, bucket in budgets.items()
+            if name in _KEY_BUCKETS and isinstance(bucket, dict)
+        }
+        if all(kept[name] == budgets[name] for name in kept):
+            raise _NoBudgetChange
+        config.budgets = {**budgets, **kept}
+
+    try:
         org_config_writer.write_config_version_with(
-            org,
-            updater,
-            description=description,
-            user=user,
-            ledger_status="unknown",
-            allow_budget_period_tightening=merge_on_collision,
+            org, updater, description=description, user=user, ledger_status="unknown"
         )
     except _NoBudgetChange:
         return False
     return True
+
+
+def _give_budget_to_new_key(
+    org: Any, *, source_ident: str, target_ident: str, keep_source: bool, user: Any
+) -> bool:
+    """Give a new key the budget kept under ``source_ident``.
+
+    The entry is copied first, and the gateway must take that version. Undone
+    here, it may still stand on a gateway: both keys then have their budget
+    there, which a move would have taken from the old one. Only then is the old
+    entry removed. If the gateway misses that, it keeps a budget that no key
+    matches until its next sync.
+    """
+    description = "Follow key budget across key rotation"
+    changed = _apply_rekey(
+        org,
+        source_ident=source_ident,
+        target_ident=target_ident,
+        keep_source=True,
+        description=description,
+        user=user,
+        require_gateway=True,
+    )
+    if keep_source:
+        return changed
+    return (
+        _drop_key_budget(org, source_ident, description=description, user=user)
+        or changed
+    )
 
 
 def prepare_key_budget_before_rename(
@@ -428,21 +504,20 @@ def follow_key_budget_on_rotation(
     revoke_rotated_key: bool,
     user: Any = None,
 ) -> bool:
-    """Keep a key's budget following the replacement key on rotation."""
+    """Keep a key's budget following the replacement key on rotation.
+
+    Raises KeyBudgetNotOnGateway when the gateway does not take it.
+    """
     changed = False
     old_gw_id = (source_key.gateway_key_id or "").strip()
     new_gw_id = (new_key.gateway_key_id or "").strip()
     if old_gw_id and new_gw_id and old_gw_id != new_gw_id:
-        changed = (
-            _apply_rekey(
-                org,
-                source_ident=old_gw_id,
-                target_ident=new_gw_id,
-                keep_source=not revoke_rotated_key,
-                description="Follow key budget across key rotation",
-                user=user,
-            )
-            or changed
+        changed = _give_budget_to_new_key(
+            org,
+            source_ident=old_gw_id,
+            target_ident=new_gw_id,
+            keep_source=not revoke_rotated_key,
+            user=user,
         )
     old_name = (source_key.name or "").strip()
     new_name = (new_key.name or "").strip()
@@ -457,12 +532,11 @@ def follow_key_budget_on_rotation(
             org, old_name, exclude_pk=source_key.pk
         )
         changed = (
-            _apply_rekey(
+            _give_budget_to_new_key(
                 org,
                 source_ident=old_name,
                 target_ident=new_gw_id,
                 keep_source=keep_source,
-                description="Follow key budget across key rotation",
                 user=user,
             )
             or changed
