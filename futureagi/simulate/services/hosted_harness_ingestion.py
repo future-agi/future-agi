@@ -3774,6 +3774,7 @@ def _apply_receipt_to_call(
                 "media_url",
                 "media_artifact_id",
                 "media_mime",
+                "media_pages",
                 "played_media_url",
                 "played_media_artifact_id",
                 "played_media_mime",
@@ -3782,6 +3783,17 @@ def _apply_receipt_to_call(
             for ep_key, ep_val in sanitized_ep.items():
                 if ep_val is not None or ep_key not in media_preserve_keys:
                     existing_ep[ep_key] = ep_val
+            raw_receipt_pages = raw_receipt_artifacts["corpus_episode"].get(
+                "media_pages"
+            )
+            if isinstance(raw_receipt_pages, list) and raw_receipt_pages:
+                from simulate.services.harness_scenarios import (
+                    _sanitize_scenario_media_pages,
+                )
+
+                clean_pages = _sanitize_scenario_media_pages(raw_receipt_pages)
+                if clean_pages:
+                    existing_ep["media_pages"] = clean_pages
             visual_meta["corpus_episode"] = existing_ep
             metadata["alk_visual_artifacts"] = visual_meta
     call.call_metadata = metadata

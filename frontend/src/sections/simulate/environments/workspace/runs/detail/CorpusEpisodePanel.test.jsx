@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import CorpusEpisodeMedia from "./CorpusEpisodeMedia";
 import CorpusEpisodePanel from "./CorpusEpisodePanel";
 import VisualReplayPane from "./VisualReplayPane";
 
@@ -241,5 +242,188 @@ describe("CorpusEpisodePanel", () => {
     expect(screen.getByTestId("corpus-episode-panel")).toBeInTheDocument();
     expect(screen.getByTestId("corpus-episode-audio")).toBeInTheDocument();
     expect(screen.getByTestId("corpus-heldout-notice")).toBeInTheDocument();
+  });
+
+  it("renders multi-page switcher with Prev/Next, page pills, synchronized Zoom modal keyboard nav, compact mode, unsafe URL filtering, and row-change reset", () => {
+    const pages = [
+      {
+        page_number: 1,
+        url: "https://cdn.futureagi.com/doc/page-1.png",
+        mime: "image/png",
+        kind: "image",
+      },
+      {
+        page_number: 2,
+        url: "https://cdn.futureagi.com/doc/page-2.png",
+        mime: "image/png",
+        kind: "image",
+      },
+      {
+        page_number: 3,
+        url: "https://cdn.futureagi.com/doc/page-3.png",
+        mime: "image/png",
+        kind: "image",
+      },
+    ];
+
+    const { rerender } = render(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: pages[0].url,
+          caption: "Multi-page invoice",
+          media_pages: pages,
+        }}
+      />,
+    );
+
+    // Initial state: Page 1 of 3, Prev disabled, Next enabled.
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 1 of 3",
+    );
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      pages[0].url,
+    );
+    expect(screen.getByTestId("corpus-page-prev")).toBeDisabled();
+    expect(screen.getByTestId("corpus-page-next")).not.toBeDisabled();
+
+    // Next button advances to page 2.
+    fireEvent.click(screen.getByTestId("corpus-page-next"));
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 2 of 3",
+    );
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      pages[1].url,
+    );
+
+    // Page pill 3 jumps directly to page 3 and disables Next.
+    fireEvent.click(screen.getByTestId("corpus-page-pill-3"));
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 3 of 3",
+    );
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      pages[2].url,
+    );
+    expect(screen.getByTestId("corpus-page-next")).toBeDisabled();
+
+    // Open Zoom modal — starts synchronized on page 3, supports ArrowLeft/ArrowRight.
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByTestId("corpus-zoom-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
+      "Page 3 of 3",
+    );
+    expect(screen.getByTestId("corpus-zoom-image")).toHaveAttribute(
+      "src",
+      pages[2].url,
+    );
+
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
+      "Page 2 of 3",
+    );
+    expect(screen.getByTestId("corpus-zoom-image")).toHaveAttribute(
+      "src",
+      pages[1].url,
+    );
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
+      "Page 3 of 3",
+    );
+
+    // Navigate back to page 2 via zoom button and close modal — inline viewer stays on page 2.
+    fireEvent.click(screen.getByTestId("corpus-zoom-prev"));
+    fireEvent.click(screen.getByRole("button", { name: "Close zoom viewer" }));
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 2 of 3",
+    );
+
+    // Switching to a different 2-page Replay row resets index back to Page 1 of 2.
+    const nextRowPages = [
+      {
+        page_number: 1,
+        url: "https://cdn.futureagi.com/other/p1.png",
+        mime: "image/png",
+        kind: "image",
+      },
+      {
+        page_number: 2,
+        url: "https://cdn.futureagi.com/other/p2.png",
+        mime: "image/png",
+        kind: "image",
+      },
+    ];
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: nextRowPages[0].url,
+          caption: "Second document",
+          media_pages: nextRowPages,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 1 of 2",
+    );
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      nextRowPages[0].url,
+    );
+
+    // Compact mode renders "2 pages" badge + "1/2" switcher and flips pages inline.
+    rerender(
+      <CorpusEpisodeMedia
+        compact
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: nextRowPages[0].url,
+          caption: "Second document",
+          media_pages: nextRowPages,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("corpus-page-count-badge")).toHaveTextContent(
+      "2 pages",
+    );
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent("1/2");
+    fireEvent.click(screen.getByTestId("corpus-page-next"));
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent("2/2");
+
+    // Unsafe URLs are filtered out; if only 1 safe page remains, renders standard single-page view.
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: "https://cdn.futureagi.com/safe/only.png",
+          media_pages: [
+            {
+              page_number: 1,
+              url: "https://cdn.futureagi.com/safe/only.png",
+              kind: "image",
+            },
+            {
+              page_number: 2,
+              url: `${"javascript"}:alert(1)`,
+              kind: "image",
+            },
+            {
+              page_number: 3,
+              url: "/\t/evil.com/p3.png",
+              kind: "image",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.queryByTestId("corpus-page-pills")).toBeNull();
+    expect(screen.queryByTestId("corpus-page-prev")).toBeNull();
+    expect(screen.getByTestId("corpus-episode-image")).toHaveAttribute(
+      "src",
+      "https://cdn.futureagi.com/safe/only.png",
+    );
   });
 });

@@ -3533,8 +3533,22 @@ def _normalize_scenario_key_segment(raw_key: Any) -> str | None:
     return cleaned
 
 
-def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
-    """Resolve and validate ``doc['media_path']`` strictly inside ``scenarios/<scenario_key>/...``.
+_MAX_SCENARIO_MEDIA_PAGES = 20
+_ALLOWED_PAGE_MEDIA_MIMES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/webp"}
+)
+_ALLOWED_PAGE_MEDIA_EXTS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp"}
+)
+
+
+def _canonical_scenario_media_path_for(
+    doc: Mapping[str, Any],
+    raw_media_path: Any,
+    *,
+    image_only: bool = False,
+) -> str:
+    """Resolve and validate ``raw_media_path`` strictly inside ``scenarios/<scenario_key>/...``.
 
     Fail-closed security invariant (INV-2):
     - Rejects ``..``, leading ``/``, backslashes, NUL bytes, and any path under or
@@ -3542,11 +3556,10 @@ def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
     - Rejects cross-scenario paths (``scenarios/<other_key>/...``) and arbitrary
       archive-root paths (e.g., ``contract.json``, ``world.sqlite``).
     - Relative paths without a ``scenarios/<key>/`` prefix are only accepted as
-      ``<filename>`` or ``media/<filename>`` and are resolved strictly under
-      ``scenarios/<scenario_key>/``.
-    - Requires a supported image/audio file extension.
+      ``<filename>``, ``media/<filename>``, or ``pages/<filename>`` and are resolved
+      strictly under ``scenarios/<scenario_key>/``.
+    - Requires a supported image/audio file extension (or image-only when ``image_only=True``).
     """
-    raw_media_path = doc.get("media_path")
     clean_media_path = _normalize_archive_relative_path(raw_media_path)
     if not clean_media_path:
         raise _error("release_invalid", f"invalid scenario media_path: {raw_media_path!r}")
@@ -3575,11 +3588,11 @@ def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
             )
         subparts = parts[2:]
     else:
-        # Only allow scenario-local relative paths (<file> or media/<file>),
+        # Only allow scenario-local relative paths (<file>, media/<file>, pages/<file>),
         # strictly anchored under scenarios/<clean_key>/.
         if len(parts) == 1:
             subparts = parts
-        elif len(parts) == 2 and parts[0] == "media":
+        elif len(parts) == 2 and parts[0] in {"media", "pages"}:
             subparts = parts
         else:
             raise _error(
@@ -3588,13 +3601,38 @@ def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
             )
 
     ext = PurePosixPath(subparts[-1]).suffix.lower()
-    if ext not in _EXT_TO_SCENARIO_MEDIA_MIME:
+    allowed_exts = (
+        _ALLOWED_PAGE_MEDIA_EXTS if image_only else _EXT_TO_SCENARIO_MEDIA_MIME
+    )
+    if ext not in allowed_exts:
         raise _error(
             "release_invalid",
             f"unsupported scenario media file extension for {raw_media_path!r}",
         )
 
     return f"scenarios/{clean_key}/{'/'.join(subparts)}"
+
+
+def _canonical_scenario_media_path(doc: Mapping[str, Any]) -> str:
+    """Resolve and validate ``doc['media_path']`` strictly inside ``scenarios/<scenario_key>/...``."""
+    return _canonical_scenario_media_path_for(doc, doc.get("media_path"))
+
+
+def _doc_has_media_paths(doc: Any) -> bool:
+    if not isinstance(doc, Mapping):
+        return False
+    if isinstance(doc.get("media_path"), str) and doc["media_path"].strip():
+        return True
+    raw_pages = doc.get("media_pages")
+    if isinstance(raw_pages, list):
+        for page in raw_pages[:_MAX_SCENARIO_MEDIA_PAGES]:
+            if (
+                isinstance(page, Mapping)
+                and isinstance(page.get("media_path"), str)
+                and page["media_path"].strip()
+            ):
+                return True
+    return False
 
 
 def _matches_media_magic_bytes(media_bytes: bytes, media_mime: str) -> bool:
@@ -3664,10 +3702,7 @@ def _index_scenario_media_artifacts_from_files(
     Single source of truth shared by Mode 1 (sealed suite releases) and Mode 2/3
     (authoring archives, bundle directories, and live sandbox polls).
     """
-    needs_files = any(
-        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
-        for doc in docs
-    )
+    needs_files = any(_doc_has_media_paths(doc) for doc in docs)
     if not needs_files:
         return docs
 
@@ -3677,79 +3712,203 @@ def _index_scenario_media_artifacts_from_files(
         if clean_name:
             normalized_archive[clean_name] = body
 
+    uploaded_shas: set[str] = set()
+
+    def _upload_and_register(
+        *,
+        media_bytes: bytes,
+        media_mime: str,
+        media_kind: str,
+        ext: str,
+        scenario_key_val: str | None,
+    ) -> str:
+        sha256_hex = hashlib.sha256(media_bytes).hexdigest()
+        if sha256_hex not in uploaded_shas:
+            artifact_kind = (
+                "scenario_audio" if media_kind == "audio" else "scenario_image"
+            )
+            object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
+            put_private(object_key, media_bytes, media_mime)
+            HostedHarnessArtifact.no_workspace_objects.update_or_create(
+                job=job,
+                sha256=sha256_hex,
+                defaults={
+                    "kind": artifact_kind,
+                    "size": len(media_bytes),
+                    "content_type": media_mime,
+                    "object_key": object_key,
+                    "scenario_key": scenario_key_val,
+                },
+            )
+            uploaded_shas.add(sha256_hex)
+        return sha256_hex
+
     enriched_docs: list[dict[str, Any]] = []
     for doc in docs:
         if not isinstance(doc, Mapping):
             enriched_docs.append(doc)
             continue
-        raw_media_path = doc.get("media_path")
-        if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
-            enriched_docs.append(dict(doc))
-            continue
 
-        # Fail closed on any out-of-scope, private/, cross-scenario, or non-media path.
-        canonical_media_path = _canonical_scenario_media_path(doc)
-        media_bytes = normalized_archive.get(canonical_media_path)
-        if media_bytes is None:
-            enriched_docs.append(dict(doc))
-            continue
-
-        resolved_mime = _resolve_scenario_media_mime(
-            doc.get("media_mime"), canonical_media_path
-        )
-        if resolved_mime is None:
-            raise _error(
-                "release_invalid",
-                f"unsupported scenario media_mime {doc.get('media_mime')!r} for {canonical_media_path!r}",
-            )
-        media_mime, inferred_kind, ext = resolved_mime
-
-        if not _matches_media_magic_bytes(media_bytes, media_mime):
-            raise _error(
-                "release_invalid",
-                f"scenario media bytes do not match declared MIME {media_mime!r} for {canonical_media_path!r}",
-            )
-
-        sha256_hex = hashlib.sha256(media_bytes).hexdigest()
-        canonical_artifact_id = f"sha256:{sha256_hex}"
-        declared_id = str(doc.get("media_artifact_id") or "").strip()
-        if declared_id:
-            match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id)
-            if not match or match.group(1).lower() != sha256_hex:
-                raise _error(
-                    "release_invalid",
-                    f"scenario media_artifact_id mismatch for {canonical_media_path!r}",
-                )
-
-        raw_kind = str(doc.get("media_kind") or "").strip().lower()
-        if raw_kind in {"image", "audio"} and raw_kind != inferred_kind:
-            raise _error(
-                "release_invalid",
-                f"scenario media_kind {raw_kind!r} conflicts with MIME {media_mime!r} for {canonical_media_path!r}",
-            )
-        media_kind = inferred_kind
-        artifact_kind = "scenario_audio" if media_kind == "audio" else "scenario_image"
-        object_key = f"{TRIAL_MEDIA_PREFIX}{job.organization_id}/scenarios/{job.id}/{sha256_hex}{ext}"
-
-        put_private(object_key, media_bytes, media_mime)
-        HostedHarnessArtifact.no_workspace_objects.update_or_create(
-            job=job,
-            sha256=sha256_hex,
-            defaults={
-                "kind": artifact_kind,
-                "size": len(media_bytes),
-                "content_type": media_mime,
-                "object_key": object_key,
-                "scenario_key": str(
-                    doc.get("scenario_key") or doc.get("key") or ""
-                )[:255]
-                or None,
-            },
-        )
         updated_doc = dict(doc)
-        updated_doc["media_artifact_id"] = canonical_artifact_id
-        updated_doc["media_kind"] = media_kind
-        updated_doc["media_mime"] = media_mime
+        scenario_key_val = (
+            str(doc.get("scenario_key") or doc.get("key") or "")[:255] or None
+        )
+
+        raw_media_path = doc.get("media_path")
+        if isinstance(raw_media_path, str) and raw_media_path.strip():
+            # Fail closed on any out-of-scope, private/, cross-scenario, or non-media path.
+            canonical_media_path = _canonical_scenario_media_path(doc)
+            media_bytes = normalized_archive.get(canonical_media_path)
+            if media_bytes is not None:
+                resolved_mime = _resolve_scenario_media_mime(
+                    doc.get("media_mime"), canonical_media_path
+                )
+                if resolved_mime is None:
+                    raise _error(
+                        "release_invalid",
+                        f"unsupported scenario media_mime {doc.get('media_mime')!r} for {canonical_media_path!r}",
+                    )
+                media_mime, inferred_kind, ext = resolved_mime
+
+                if not _matches_media_magic_bytes(media_bytes, media_mime):
+                    raise _error(
+                        "release_invalid",
+                        f"scenario media bytes do not match declared MIME {media_mime!r} for {canonical_media_path!r}",
+                    )
+
+                sha256_hex = hashlib.sha256(media_bytes).hexdigest()
+                canonical_artifact_id = f"sha256:{sha256_hex}"
+                declared_id = str(doc.get("media_artifact_id") or "").strip()
+                if declared_id:
+                    match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id)
+                    if not match or match.group(1).lower() != sha256_hex:
+                        raise _error(
+                            "release_invalid",
+                            f"scenario media_artifact_id mismatch for {canonical_media_path!r}",
+                        )
+
+                raw_kind = str(doc.get("media_kind") or "").strip().lower()
+                if raw_kind in {"image", "audio"} and raw_kind != inferred_kind:
+                    raise _error(
+                        "release_invalid",
+                        f"scenario media_kind {raw_kind!r} conflicts with MIME {media_mime!r} for {canonical_media_path!r}",
+                    )
+                media_kind = inferred_kind
+                _upload_and_register(
+                    media_bytes=media_bytes,
+                    media_mime=media_mime,
+                    media_kind=media_kind,
+                    ext=ext,
+                    scenario_key_val=scenario_key_val,
+                )
+                updated_doc["media_artifact_id"] = canonical_artifact_id
+                updated_doc["media_kind"] = media_kind
+                updated_doc["media_mime"] = media_mime
+
+        raw_pages = doc.get("media_pages")
+        if isinstance(raw_pages, list) and raw_pages:
+            sanitized_pages_by_num: dict[int, dict[str, Any]] = {}
+            for page_idx, raw_page in enumerate(
+                raw_pages[:_MAX_SCENARIO_MEDIA_PAGES], start=1
+            ):
+                if not isinstance(raw_page, Mapping):
+                    continue
+                raw_pnum = raw_page.get("page_number")
+                if isinstance(raw_pnum, int) and not isinstance(raw_pnum, bool):
+                    page_number = raw_pnum
+                else:
+                    page_number = page_idx
+                if page_number < 1 or page_number > _MAX_SCENARIO_MEDIA_PAGES:
+                    raise _error(
+                        "release_invalid",
+                        f"invalid scenario media page_number {raw_pnum!r}",
+                    )
+
+                raw_page_path = raw_page.get("media_path")
+                if isinstance(raw_page_path, str) and raw_page_path.strip():
+                    canonical_page_path = _canonical_scenario_media_path_for(
+                        doc, raw_page_path, image_only=True
+                    )
+                    page_bytes = normalized_archive.get(canonical_page_path)
+                    if page_bytes is not None:
+                        resolved_page_mime = _resolve_scenario_media_mime(
+                            raw_page.get("media_mime"), canonical_page_path
+                        )
+                        if (
+                            resolved_page_mime is None
+                            or resolved_page_mime[0] not in _ALLOWED_PAGE_MEDIA_MIMES
+                            or resolved_page_mime[1] != "image"
+                        ):
+                            raise _error(
+                                "release_invalid",
+                                f"unsupported scenario page media_mime {raw_page.get('media_mime')!r} for {canonical_page_path!r}",
+                            )
+                        page_mime, _page_kind, page_ext = resolved_page_mime
+                        if not _matches_media_magic_bytes(page_bytes, page_mime):
+                            raise _error(
+                                "release_invalid",
+                                f"scenario page media bytes do not match declared MIME {page_mime!r} for {canonical_page_path!r}",
+                            )
+                        page_sha = hashlib.sha256(page_bytes).hexdigest()
+                        declared_page_id = str(
+                            raw_page.get("media_artifact_id") or ""
+                        ).strip()
+                        if declared_page_id:
+                            match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(
+                                declared_page_id
+                            )
+                            if not match or match.group(1).lower() != page_sha:
+                                raise _error(
+                                    "release_invalid",
+                                    f"scenario page media_artifact_id mismatch for {canonical_page_path!r}",
+                                )
+                        _upload_and_register(
+                            media_bytes=page_bytes,
+                            media_mime=page_mime,
+                            media_kind="image",
+                            ext=page_ext,
+                            scenario_key_val=scenario_key_val,
+                        )
+                        sanitized_pages_by_num.setdefault(
+                            page_number,
+                            {
+                                "page_number": page_number,
+                                "media_artifact_id": f"sha256:{page_sha}",
+                                "media_mime": page_mime,
+                                "media_kind": "image",
+                            },
+                        )
+                        continue
+
+                # Fallback when bytes were already uploaded in an earlier pass and page carries valid metadata.
+                declared_page_id = str(raw_page.get("media_artifact_id") or "").strip()
+                match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_page_id)
+                raw_pmime = str(raw_page.get("media_mime") or "").strip().lower()
+                if match and raw_pmime in _ALLOWED_PAGE_MEDIA_MIMES:
+                    sanitized_pages_by_num.setdefault(
+                        page_number,
+                        {
+                            "page_number": page_number,
+                            "media_artifact_id": f"sha256:{match.group(1).lower()}",
+                            "media_mime": raw_pmime,
+                            "media_kind": "image",
+                        },
+                    )
+
+            sanitized_pages = [
+                sanitized_pages_by_num[n] for n in sorted(sanitized_pages_by_num)
+            ]
+            if sanitized_pages:
+                updated_doc["media_pages"] = sanitized_pages
+                if not str(updated_doc.get("media_artifact_id") or "").strip():
+                    updated_doc["media_artifact_id"] = sanitized_pages[0][
+                        "media_artifact_id"
+                    ]
+                    updated_doc["media_kind"] = "image"
+                    updated_doc["media_mime"] = sanitized_pages[0]["media_mime"]
+            else:
+                updated_doc.pop("media_pages", None)
+
         enriched_docs.append(updated_doc)
     return enriched_docs
 
@@ -3762,10 +3921,7 @@ def _index_scenario_media_artifacts(
 ) -> list[dict[str, Any]]:
     """Upload materialized scenario media files from ``suite`` to private storage and
     register/link ``HostedHarnessArtifact`` rows for immediate presigned previews."""
-    needs_files = any(
-        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
-        for doc in docs
-    )
+    needs_files = any(_doc_has_media_paths(doc) for doc in docs)
     if not needs_files:
         return docs
 

@@ -1,7 +1,19 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Box,
+  Button,
+  Chip,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  Stack,
+  Typography,
+} from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
+
+const MAX_MEDIA_PAGES = 20;
 
 export function isPlainRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -45,26 +57,115 @@ export function isSafeMediaUrl(url, mediaKind) {
   );
 }
 
+function extractSafeMediaPages(rawPages) {
+  if (!Array.isArray(rawPages) || rawPages.length === 0) return [];
+  const byNumber = new Map();
+  const limit = Math.min(rawPages.length, MAX_MEDIA_PAGES);
+  for (let i = 0; i < limit; i += 1) {
+    const entry = rawPages[i];
+    if (!isPlainRecord(entry)) continue;
+    const rawKind =
+      typeof entry.kind === "string"
+        ? entry.kind.trim().toLowerCase()
+        : typeof entry.media_kind === "string"
+          ? entry.media_kind.trim().toLowerCase()
+          : "image";
+    if (rawKind && rawKind !== "image") continue;
+    const rawUrl = entry.url ?? entry.media_url;
+    if (!isSafeMediaUrl(rawUrl, "image")) continue;
+    const rawNum = entry.page_number;
+    const pageNumber =
+      typeof rawNum === "number" &&
+      Number.isInteger(rawNum) &&
+      rawNum >= 1 &&
+      rawNum <= MAX_MEDIA_PAGES
+        ? rawNum
+        : i + 1;
+    if (!byNumber.has(pageNumber)) {
+      byNumber.set(pageNumber, {
+        page_number: pageNumber,
+        url: rawUrl.trim(),
+        mime:
+          typeof entry.mime === "string"
+            ? entry.mime.trim()
+            : typeof entry.media_mime === "string"
+              ? entry.media_mime.trim()
+              : "",
+        kind: "image",
+      });
+    }
+  }
+  return Array.from(byNumber.values()).sort(
+    (a, b) => a.page_number - b.page_number,
+  );
+}
+
 /**
- * Reusable image / audio media preview for a synthetic corpus episode.
+ * Reusable image / audio / multi-page document media preview for a synthetic corpus episode.
  * Used both in the full CorpusEpisodePanel (Replay & Actions) and inline
  * above the Transcript tab (`compact`).
  */
 export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
   const [zoomed, setZoomed] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
 
-  if (!isPlainRecord(corpusEpisode)) {
+  const isValidRecord = isPlainRecord(corpusEpisode);
+  const mediaKind =
+    isValidRecord && typeof corpusEpisode.media_kind === "string"
+      ? corpusEpisode.media_kind.trim().toLowerCase()
+      : null;
+
+  const safePages = useMemo(
+    () =>
+      isValidRecord && mediaKind !== "audio"
+        ? extractSafeMediaPages(corpusEpisode.media_pages)
+        : [],
+    [isValidRecord, mediaKind, corpusEpisode],
+  );
+
+  const pagesSignature = useMemo(
+    () => safePages.map((p) => `${p.page_number}:${p.url}`).join("|"),
+    [safePages],
+  );
+  const primaryMediaUrl =
+    isValidRecord && isSafeMediaUrl(corpusEpisode.media_url, mediaKind)
+      ? corpusEpisode.media_url.trim()
+      : null;
+
+  useEffect(() => {
+    setPageIndex(0);
+    setZoomed(false);
+  }, [primaryMediaUrl, pagesSignature]);
+
+  const isMultiPage = safePages.length > 1;
+  const pageCount = safePages.length;
+  const safeIndex = isMultiPage
+    ? Math.min(pageIndex, Math.max(0, pageCount - 1))
+    : 0;
+
+  useEffect(() => {
+    if (!zoomed || !isMultiPage) return undefined;
+    const handleKeyDown = (event) => {
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        setPageIndex((prev) => Math.max(0, prev - 1));
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        setPageIndex((prev) => Math.min(pageCount - 1, prev + 1));
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [zoomed, isMultiPage, pageCount]);
+
+  if (!isValidRecord) {
     return null;
   }
 
-  const mediaKind =
-    typeof corpusEpisode.media_kind === "string"
-      ? corpusEpisode.media_kind.trim().toLowerCase()
-      : null;
-  const mediaUrl = isSafeMediaUrl(corpusEpisode.media_url, mediaKind)
-    ? corpusEpisode.media_url.trim()
-    : null;
-  if (!mediaUrl) {
+  const resolvedMediaUrl = isMultiPage
+    ? safePages[safeIndex].url
+    : primaryMediaUrl || (safePages.length === 1 ? safePages[0].url : null);
+  if (!resolvedMediaUrl) {
     return null;
   }
 
@@ -95,7 +196,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
           <Box
             component="audio"
             controls
-            src={mediaUrl}
+            src={resolvedMediaUrl}
             data-testid="corpus-episode-audio"
             sx={{ width: "100%" }}
           />
@@ -108,6 +209,79 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
       </Box>
     );
   }
+
+  const canGoPrev = safeIndex > 0;
+  const canGoNext = safeIndex < pageCount - 1;
+  const goPrev = () => setPageIndex((prev) => Math.max(0, prev - 1));
+  const goNext = () =>
+    setPageIndex((prev) => Math.min(pageCount - 1, prev + 1));
+
+  if (!isMultiPage) {
+    return (
+      <Box
+        data-testid="corpus-image-container"
+        sx={{
+          p: 1,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+          bgcolor: "background.paper",
+        }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ mb: 0.75 }}
+        >
+          <Typography variant="caption" color="text.secondary" fontWeight={600}>
+            {caption || "Document input"}
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setZoomed((prev) => !prev)}
+            startIcon={
+              <Iconify
+                icon={
+                  zoomed
+                    ? "solar:magnifier-zoom-out-linear"
+                    : "solar:magnifier-zoom-in-linear"
+                }
+                width={14}
+              />
+            }
+          >
+            {zoomed ? "Reset zoom" : "Zoom in"}
+          </Button>
+        </Stack>
+        <Box
+          sx={{
+            maxHeight: zoomed ? 720 : compact ? 220 : 320,
+            overflow: "auto",
+            borderRadius: 0.5,
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Box
+            component="img"
+            src={resolvedMediaUrl}
+            alt={caption || "Corpus episode document"}
+            data-testid="corpus-episode-image"
+            sx={{
+              display: "block",
+              width: zoomed ? "160%" : "100%",
+              maxWidth: zoomed ? "none" : "100%",
+              height: "auto",
+              objectFit: "contain",
+            }}
+          />
+        </Box>
+      </Box>
+    );
+  }
+
+  const imageAlt = `${caption || "Corpus episode document"} — Page ${safeIndex + 1} of ${pageCount}`;
 
   return (
     <Box
@@ -124,32 +298,108 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
         direction="row"
         alignItems="center"
         justifyContent="space-between"
+        flexWrap="wrap"
+        gap={0.75}
         sx={{ mb: 0.75 }}
       >
-        <Typography variant="caption" color="text.secondary" fontWeight={600}>
-          {caption || "Document input"}
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => setZoomed((prev) => !prev)}
-          startIcon={
-            <Iconify
-              icon={
-                zoomed
-                  ? "solar:magnifier-zoom-out-linear"
-                  : "solar:magnifier-zoom-in-linear"
-              }
-              width={14}
+        <Stack direction="row" alignItems="center" spacing={0.75}>
+          <Typography variant="caption" color="text.secondary" fontWeight={600}>
+            {caption || "Document input"}
+          </Typography>
+          {compact ? (
+            <Chip
+              size="small"
+              variant="soft"
+              label={`${pageCount} pages`}
+              data-testid="corpus-page-count-badge"
             />
-          }
-        >
-          {zoomed ? "Reset zoom" : "Zoom in"}
-        </Button>
+          ) : (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="corpus-page-indicator"
+            >
+              {`Page ${safeIndex + 1} of ${pageCount}`}
+            </Typography>
+          )}
+        </Stack>
+
+        <Stack direction="row" alignItems="center" spacing={0.5}>
+          <IconButton
+            size="small"
+            aria-label="Previous page"
+            data-testid="corpus-page-prev"
+            disabled={!canGoPrev}
+            onClick={goPrev}
+          >
+            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+          </IconButton>
+          {compact && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              data-testid="corpus-page-indicator"
+            >
+              {`${safeIndex + 1}/${pageCount}`}
+            </Typography>
+          )}
+          <IconButton
+            size="small"
+            aria-label="Next page"
+            data-testid="corpus-page-next"
+            disabled={!canGoNext}
+            onClick={goNext}
+          >
+            <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+          </IconButton>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => setZoomed(true)}
+            startIcon={<Iconify icon="solar:magnifier-zoom-in-linear" width={14} />}
+          >
+            Zoom in
+          </Button>
+        </Stack>
       </Stack>
+
+      {!compact && (
+        <Stack
+          direction="row"
+          spacing={0.5}
+          flexWrap="wrap"
+          useFlexGap
+          data-testid="corpus-page-pills"
+          sx={{ mb: 0.75 }}
+        >
+          {safePages.map((page, idx) => {
+            const isActive = idx === safeIndex;
+            return (
+              <Button
+                key={page.page_number}
+                size="small"
+                variant="outlined"
+                aria-label={`Page ${idx + 1}`}
+                aria-current={isActive ? "page" : undefined}
+                data-testid={`corpus-page-pill-${idx + 1}`}
+                onClick={() => setPageIndex(idx)}
+                sx={{
+                  minWidth: 28,
+                  bgcolor: isActive ? "action.selected" : "transparent",
+                  borderColor: isActive ? "text.primary" : "divider",
+                  color: "text.primary",
+                }}
+              >
+                {idx + 1}
+              </Button>
+            );
+          })}
+        </Stack>
+      )}
+
       <Box
         sx={{
-          maxHeight: zoomed ? 720 : compact ? 220 : 320,
+          maxHeight: compact ? 220 : 360,
           overflow: "auto",
           borderRadius: 0.5,
           bgcolor: "background.neutral",
@@ -157,18 +407,125 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
       >
         <Box
           component="img"
-          src={mediaUrl}
-          alt={caption || "Corpus episode document"}
+          src={resolvedMediaUrl}
+          alt={imageAlt}
           data-testid="corpus-episode-image"
           sx={{
             display: "block",
-            width: zoomed ? "160%" : "100%",
-            maxWidth: zoomed ? "none" : "100%",
+            width: "100%",
+            maxWidth: "100%",
             height: "auto",
             objectFit: "contain",
           }}
         />
       </Box>
+
+      <ClosableDialog
+        open={zoomed}
+        onClose={() => setZoomed(false)}
+        closeLabel="Close zoom viewer"
+        maxWidth="lg"
+        fullWidth
+        data-testid="corpus-zoom-modal"
+      >
+        <DialogTitle sx={{ py: 1.5, px: 2 }}>
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1}
+          >
+            <Stack direction="row" alignItems="center" spacing={1}>
+              <Typography variant="subtitle2">
+                {caption || "Document input"}
+              </Typography>
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                data-testid="corpus-zoom-page-indicator"
+              >
+                {`Page ${safeIndex + 1} of ${pageCount}`}
+              </Typography>
+            </Stack>
+            <Stack direction="row" alignItems="center" spacing={0.5}>
+              <IconButton
+                size="small"
+                aria-label="Previous page in zoom"
+                data-testid="corpus-zoom-prev"
+                disabled={!canGoPrev}
+                onClick={goPrev}
+              >
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+              </IconButton>
+              <IconButton
+                size="small"
+                aria-label="Next page in zoom"
+                data-testid="corpus-zoom-next"
+                disabled={!canGoNext}
+                onClick={goNext}
+              >
+                <Iconify icon="solar:alt-arrow-right-linear" width={18} />
+              </IconButton>
+            </Stack>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers sx={{ p: 2, bgcolor: "background.neutral" }}>
+          <Stack spacing={1.5}>
+            <Stack
+              direction="row"
+              spacing={0.5}
+              flexWrap="wrap"
+              useFlexGap
+              data-testid="corpus-zoom-page-pills"
+            >
+              {safePages.map((page, idx) => {
+                const isActive = idx === safeIndex;
+                return (
+                  <Button
+                    key={page.page_number}
+                    size="small"
+                    variant="outlined"
+                    aria-label={`Zoom page ${idx + 1}`}
+                    aria-current={isActive ? "page" : undefined}
+                    data-testid={`corpus-zoom-pill-${idx + 1}`}
+                    onClick={() => setPageIndex(idx)}
+                    sx={{
+                      minWidth: 28,
+                      bgcolor: isActive ? "action.selected" : "transparent",
+                      borderColor: isActive ? "text.primary" : "divider",
+                      color: "text.primary",
+                    }}
+                  >
+                    {idx + 1}
+                  </Button>
+                );
+              })}
+            </Stack>
+            <Box
+              sx={{
+                overflow: "auto",
+                borderRadius: 0.5,
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Box
+                component="img"
+                src={resolvedMediaUrl}
+                alt={imageAlt}
+                data-testid="corpus-zoom-image"
+                sx={{
+                  display: "block",
+                  width: "100%",
+                  height: "auto",
+                  objectFit: "contain",
+                }}
+              />
+            </Box>
+          </Stack>
+        </DialogContent>
+      </ClosableDialog>
     </Box>
   );
 }
@@ -178,6 +535,18 @@ CorpusEpisodeMedia.propTypes = {
     media_kind: PropTypes.string,
     media_url: PropTypes.string,
     caption: PropTypes.string,
+    media_pages: PropTypes.arrayOf(
+      PropTypes.shape({
+        page_number: PropTypes.number,
+        url: PropTypes.string,
+        media_url: PropTypes.string,
+        mime: PropTypes.string,
+        media_mime: PropTypes.string,
+        kind: PropTypes.string,
+        media_kind: PropTypes.string,
+        artifact_id: PropTypes.string,
+      }),
+    ),
   }),
   compact: PropTypes.bool,
 };

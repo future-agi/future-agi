@@ -2490,7 +2490,12 @@ def _resolve_materialized_scenario_corpus_episode(
     if scenario_key:
         rows = list(
             qs.filter(scenario_key=scenario_key).only(
-                "job_id", "name", "media_kind", "media_artifact_id", "split"
+                "job_id",
+                "name",
+                "media_kind",
+                "media_artifact_id",
+                "split",
+                "materialization_spec",
             )
         )
         reg = next((r for r in rows if r.job_id == job_id), None) or (
@@ -2499,7 +2504,12 @@ def _resolve_materialized_scenario_corpus_episode(
     if reg is None and scenario_obj_id is not None:
         rows = list(
             qs.filter(scenario_id=scenario_obj_id).only(
-                "job_id", "name", "media_kind", "media_artifact_id", "split"
+                "job_id",
+                "name",
+                "media_kind",
+                "media_artifact_id",
+                "split",
+                "materialization_spec",
             )
         )
         reg = next((r for r in rows if r.job_id == job_id), None) or (
@@ -2518,6 +2528,17 @@ def _resolve_materialized_scenario_corpus_episode(
     caption = _non_empty_text(getattr(reg, "name", None))
     if caption:
         episode["caption"] = caption
+    reg_mat_spec = getattr(reg, "materialization_spec", None)
+    if isinstance(reg_mat_spec, Mapping) and isinstance(
+        reg_mat_spec.get("media_pages"), list
+    ):
+        from simulate.services.harness_scenarios import _sanitize_scenario_media_pages
+
+        sanitized_reg_pages = _sanitize_scenario_media_pages(
+            reg_mat_spec.get("media_pages")
+        )
+        if sanitized_reg_pages:
+            episode["media_pages"] = sanitized_reg_pages
 
     # Project verifier score & pass status from harness_evaluations (never ground truth).
     # Ingestion emits sub-goal checkpoints before verifier metrics, so resolve in two passes:
@@ -2588,6 +2609,12 @@ def _resolve_materialized_scenario_corpus_episode(
     return episode
 
 
+_MAX_CORPUS_MEDIA_PAGES = 20
+_ALLOWED_CORPUS_PAGE_MIMES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/webp"}
+)
+
+
 def _strip_untrusted_corpus_object_keys(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Remove raw object-key fields from untrusted corpus_episode payloads before sanitization."""
     cleaned = {
@@ -2602,6 +2629,12 @@ def _strip_untrusted_corpus_object_keys(payload: Mapping[str, Any]) -> dict[str,
             for k, v in raw_media.items()
             if k not in {"object_key", "played_object_key"}
         }
+    raw_pages = cleaned.get("media_pages")
+    if isinstance(raw_pages, list):
+        cleaned["media_pages"] = [
+            _strip_untrusted_object_keys(page) if isinstance(page, Mapping) else page
+            for page in raw_pages[:_MAX_CORPUS_MEDIA_PAGES]
+        ]
     return cleaned
 
 
@@ -2663,7 +2696,25 @@ def _enrich_corpus_episode_media(
 
     need_initial = initial_hex is not None and not has_existing_url
     need_played = played_hex is not None and not has_existing_played
-    if not need_initial and not need_played:
+
+    raw_pages = base_payload.get("media_pages")
+    page_entries: list[tuple[dict[str, Any], str | None, bool]] = []
+    if isinstance(raw_pages, list):
+        for raw_page in raw_pages[:_MAX_CORPUS_MEDIA_PAGES]:
+            if not isinstance(raw_page, Mapping):
+                continue
+            page_copy = dict(raw_page)
+            has_page_url = _is_safe_media_url(
+                str(page_copy.get("url") or page_copy.get("media_url") or "")
+            )
+            _page_canonical, page_hex = _parse_corpus_media_artifact_id(
+                page_copy.get("media_artifact_id") or page_copy.get("artifact_id")
+            )
+            need_page = page_hex is not None and not has_page_url
+            page_entries.append((page_copy, page_hex, need_page))
+
+    need_pages = any(need_page for _, _, need_page in page_entries)
+    if not need_initial and not need_played and not need_pages:
         return base_payload
 
     job_id = _resolve_hosted_job_id_for_call(call_execution)
@@ -2688,6 +2739,11 @@ def _enrich_corpus_episode_media(
             for d in (
                 played_hex if need_played else None,
                 initial_hex if need_initial else None,
+                *(
+                    page_hex
+                    for _, page_hex, need_page in page_entries
+                    if need_page and page_hex is not None
+                ),
             )
             if d is not None
         )
@@ -2751,7 +2807,11 @@ def _enrich_corpus_episode_media(
             return "image"
         return None
 
+    minted_url_cache: dict[str, str | None] = {}
+
     def _mint_safe_url(object_key: str) -> str | None:
+        if object_key in minted_url_cache:
+            return minted_url_cache[object_key]
         from tfc.utils.storage_client import PRIVATE_PREFIXES
 
         try:
@@ -2760,8 +2820,11 @@ def _enrich_corpus_episode_media(
             else:
                 url = artifact_read_url(object_key)
         except Exception:
+            minted_url_cache[object_key] = None
             return None
-        return url if _is_safe_media_url(url) else None
+        safe_url = url if _is_safe_media_url(url) else None
+        minted_url_cache[object_key] = safe_url
+        return safe_url
 
     if played_artifact is not None and isinstance(played_artifact.object_key, str):
         played_key = played_artifact.object_key.strip()
@@ -2795,6 +2858,44 @@ def _enrich_corpus_episode_media(
                 enriched["media_mime"] = (
                     str(initial_artifact.content_type).strip().lower()
                 )
+
+    if page_entries:
+        resolved_pages: list[dict[str, Any]] = []
+        for page_copy, page_hex, need_page in page_entries:
+            if need_page and page_hex:
+                page_artifact = _pick_artifact(page_hex)
+                if (
+                    page_artifact is not None
+                    and isinstance(page_artifact.object_key, str)
+                    and _infer_media_kind(page_artifact) == "image"
+                ):
+                    page_key = page_artifact.object_key.strip()
+                    if page_key:
+                        minted_page_url = _mint_safe_url(page_key)
+                        if minted_page_url:
+                            page_copy["url"] = minted_page_url
+                            page_copy["media_kind"] = "image"
+                            if not _non_empty_text(
+                                page_copy.get("media_mime") or page_copy.get("mime")
+                            ) and _non_empty_text(page_artifact.content_type):
+                                page_copy["media_mime"] = (
+                                    str(page_artifact.content_type).strip().lower()
+                                )
+            resolved_pages.append(page_copy)
+        enriched["media_pages"] = resolved_pages
+        if not _is_safe_media_url(str(enriched.get("media_url") or "")):
+            first_page_url = next(
+                (
+                    str(p.get("url") or "").strip()
+                    for p in resolved_pages
+                    if _is_safe_media_url(str(p.get("url") or ""))
+                ),
+                "",
+            )
+            if first_page_url:
+                enriched["media_url"] = first_page_url
+                if not _non_empty_text(enriched.get("media_kind")):
+                    enriched["media_kind"] = "image"
 
     return enriched
 
@@ -3002,8 +3103,58 @@ def sanitize_corpus_episode_evidence(
     )
     prompt = _non_empty_text(episode_payload.get("prompt"))
 
+    raw_media_pages = episode_payload.get("media_pages")
+    sanitized_pages_by_num: dict[int, dict[str, Any]] = {}
+    if isinstance(raw_media_pages, list):
+        for raw_page in raw_media_pages[:_MAX_CORPUS_MEDIA_PAGES]:
+            if not isinstance(raw_page, Mapping):
+                continue
+            raw_pnum = raw_page.get("page_number")
+            if (
+                not isinstance(raw_pnum, int)
+                or isinstance(raw_pnum, bool)
+                or raw_pnum < 1
+                or raw_pnum > _MAX_CORPUS_MEDIA_PAGES
+            ):
+                continue
+            raw_page_kind = _non_empty_text(
+                raw_page.get("kind") or raw_page.get("media_kind")
+            )
+            if raw_page_kind is not None and raw_page_kind.lower() != "image":
+                continue
+            raw_page_url = str(
+                raw_page.get("url") or raw_page.get("media_url") or ""
+            ).strip()
+            if not _is_safe_media_url(raw_page_url):
+                continue
+            page_mime = _clean_mime(
+                raw_page.get("mime") or raw_page.get("media_mime")
+            )
+            if page_mime not in _ALLOWED_CORPUS_PAGE_MIMES:
+                page_mime = ""
+            page_art_id, _ = _parse_corpus_media_artifact_id(
+                raw_page.get("artifact_id") or raw_page.get("media_artifact_id")
+            )
+            sanitized_pages_by_num.setdefault(
+                raw_pnum,
+                {
+                    "page_number": raw_pnum,
+                    "url": raw_page_url,
+                    "mime": page_mime,
+                    "kind": "image",
+                    "artifact_id": page_art_id or "",
+                },
+            )
+    sanitized_media_pages = [
+        sanitized_pages_by_num[n] for n in sorted(sanitized_pages_by_num)
+    ]
+
     serving_played = bool(played_media_url)
-    effective_media_url = played_media_url or media_url or None
+    effective_media_url = (
+        played_media_url
+        or media_url
+        or (sanitized_media_pages[0]["url"] if sanitized_media_pages else None)
+    )
     effective_media_kind = (
         (
             played_media_kind
@@ -3011,33 +3162,44 @@ def sanitize_corpus_episode_evidence(
             else (media_kind if played_media_mime is None else None)
         )
         if serving_played
-        else media_kind
+        else (media_kind or ("image" if sanitized_media_pages else None))
     )
     # P2-7: Never inherit a mismatched initial media_mime when serving played media.
     effective_media_mime = played_media_mime if serving_played else media_mime
     effective_media_artifact_id = (
         played_media_artifact_id or media_artifact_id
         if serving_played
-        else media_artifact_id
-    )
-    has_signal = any(
-        value is not None
-        for value in (
-            effective_media_kind,
-            effective_media_url,
-            media_artifact_id,
-            played_media_artifact_id,
-            prediction,
-            split,
-            verifier_id,
-            score,
-            passed,
-            error_rate,
-            tts_backend,
-            license_spdx,
-            evaluation_only,
+        else (
+            media_artifact_id
+            or (
+                sanitized_media_pages[0]["artifact_id"] or None
+                if sanitized_media_pages
+                else None
+            )
         )
-    ) or bool(field_matches)
+    )
+    has_signal = (
+        any(
+            value is not None
+            for value in (
+                effective_media_kind,
+                effective_media_url,
+                media_artifact_id,
+                played_media_artifact_id,
+                prediction,
+                split,
+                verifier_id,
+                score,
+                passed,
+                error_rate,
+                tts_backend,
+                license_spdx,
+                evaluation_only,
+            )
+        )
+        or bool(field_matches)
+        or bool(sanitized_media_pages)
+    )
     if not has_signal:
         return None
 
@@ -3057,6 +3219,8 @@ def sanitize_corpus_episode_evidence(
         "license_spdx": license_spdx,
         "evaluation_only": evaluation_only,
     }
+    if sanitized_media_pages:
+        out["media_pages"] = sanitized_media_pages
     if effective_media_artifact_id is not None:
         out["media_artifact_id"] = effective_media_artifact_id
     if effective_media_mime is not None:

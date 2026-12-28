@@ -2630,4 +2630,218 @@ def test_sanitize_materialization_spec_strips_oracle_keys_on_all_splits(
     assert cleaned["spec"]["family"] == "wordle"
 
 
+@pytest.mark.django_db
+def test_multipage_document_media_indexing_security_and_receipt_serializer(
+    monkeypatch,
+) -> None:
+    """Option 2: multi-page MinIO indexing, traversal/spoof rejection, and strict receipt schema."""
+    from simulate.serializers.harness_benchmark import (
+        HarnessBenchmarkTrialArtifactsSerializer,
+    )
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    page1_bytes = _PNG_BYTES + b"PAGE1"
+    page2_bytes = _PNG_BYTES + b"PAGE2"
+    page3_bytes = _PNG_BYTES + b"PAGE3"
+    sha1 = hashlib.sha256(page1_bytes).hexdigest()
+    sha2 = hashlib.sha256(page2_bytes).hexdigest()
+    sha3 = hashlib.sha256(page3_bytes).hexdigest()
+
+    uploaded: list[tuple[str, bytes, str]] = []
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploaded.append((key, body, content_type)),
+    )
+
+    doc = {
+        "scenario_key": "multipage_invoice",
+        "name": "3-page GST Invoice",
+        "brief": "Extract invoice totals across 3 pages.",
+        "split": "test",
+        "media_path": "scenarios/multipage_invoice/page_1.png",
+        "media_mime": "image/png",
+        "media_kind": "image",
+        "materialization_spec": {"type": "document", "spec": {"family": "invoice"}},
+        "media_pages": [
+            {
+                "page_number": 2,
+                "media_path": "scenarios/multipage_invoice/page_2.png",
+                "media_artifact_id": f"sha256:{sha2}",
+                "media_mime": "image/png",
+                "media_kind": "image",
+            },
+            {
+                "page_number": 1,
+                "media_path": "scenarios/multipage_invoice/page_1.png",
+                "media_artifact_id": f"sha256:{sha1}",
+                "media_mime": "image/png",
+                "media_kind": "image",
+            },
+            {
+                "page_number": 3,
+                "media_path": "scenarios/multipage_invoice/page_3.png",
+                "media_artifact_id": f"sha256:{sha3}",
+                "media_mime": "image/png",
+                "media_kind": "image",
+            },
+        ],
+    }
+    files = {
+        "scenarios/multipage_invoice/page_1.png": page1_bytes,
+        "scenarios/multipage_invoice/page_2.png": page2_bytes,
+        "scenarios/multipage_invoice/page_3.png": page3_bytes,
+    }
+    enriched = harness_releases._index_scenario_media_artifacts_from_files(
+        job, [doc], files
+    )
+    assert len(enriched) == 1
+    # page_1 is deduped across primary media_path and page 1 -> exactly 3 MinIO uploads!
+    assert len(uploaded) == 3
+    assert HostedHarnessArtifact.no_workspace_objects.filter(
+        job=job, kind="scenario_image"
+    ).count() == 3
+
+    pages_out = enriched[0]["media_pages"]
+    assert [p["page_number"] for p in pages_out] == [1, 2, 3]
+    for p in pages_out:
+        assert set(p.keys()) == {
+            "page_number",
+            "media_artifact_id",
+            "media_mime",
+            "media_kind",
+        }
+        assert "media_path" not in p
+
+    # scenario_fields stores sanitized media_pages in materialization_spec without media_path.
+    fields = harness_scenarios.scenario_fields(enriched[0], "multipage_invoice")
+    assert fields["media_artifact_id"] == f"sha256:{sha1}"
+    assert [p["page_number"] for p in fields["materialization_spec"]["media_pages"]] == [
+        1,
+        2,
+        3,
+    ]
+
+    # Security: path traversal, private/, cross-scenario path, and spoofed magic bytes on media_pages fail closed.
+    for bad_path in (
+        "../../etc/passwd.png",
+        "private/secret.png",
+        "scenarios/other_scenario/page_1.png",
+    ):
+        bad_doc = {
+            "scenario_key": "multipage_invoice",
+            "media_pages": [
+                {
+                    "page_number": 1,
+                    "media_path": bad_path,
+                    "media_mime": "image/png",
+                    "media_kind": "image",
+                }
+            ],
+        }
+        with pytest.raises(HostedHarnessError):
+            harness_releases._index_scenario_media_artifacts_from_files(
+                job, [bad_doc], {bad_path: page1_bytes}
+            )
+
+    spoofed_doc = {
+        "scenario_key": "multipage_invoice",
+        "media_pages": [
+            {
+                "page_number": 1,
+                "media_path": "scenarios/multipage_invoice/page_1.png",
+                "media_mime": "image/png",
+                "media_kind": "image",
+            }
+        ],
+    }
+    with pytest.raises(HostedHarnessError):
+        harness_releases._index_scenario_media_artifacts_from_files(
+            job,
+            [spoofed_doc],
+            {"scenarios/multipage_invoice/page_1.png": b"NOT_A_PNG_HEADER"},
+        )
+
+    # Strict receipt serializer accepts valid 4-key media_pages and rejects >20 pages or unknown/GT keys.
+    valid_ser = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "media_kind": "image",
+                "media_artifact_id": f"sha256:{sha1}",
+                "media_pages": [
+                    {
+                        "page_number": 1,
+                        "media_artifact_id": f"SHA256:{sha1.upper()}",
+                        "media_mime": "image/png",
+                        "media_kind": "image",
+                    },
+                    {
+                        "page_number": 2,
+                        "media_artifact_id": f"sha256:{sha2}",
+                        "media_mime": "image/webp",
+                        "media_kind": "image",
+                    },
+                ],
+            }
+        }
+    )
+    assert valid_ser.is_valid(), valid_ser.errors
+
+    too_many_ser = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "media_pages": [
+                    {
+                        "page_number": min(i, 20),
+                        "media_artifact_id": f"sha256:{sha1}",
+                        "media_mime": "image/png",
+                        "media_kind": "image",
+                    }
+                    for i in range(1, 22)
+                ],
+            }
+        }
+    )
+    assert not too_many_ser.is_valid()
+    assert "media_pages" in too_many_ser.errors.get("corpus_episode", {})
+
+    for bad_page in (
+        {
+            "page_number": 1,
+            "media_artifact_id": f"sha256:{sha1}",
+            "media_mime": "image/png",
+            "media_kind": "image",
+            "ground_truth": "SECRET",
+        },
+        {
+            "page_number": 1,
+            "media_artifact_id": f"sha256:{sha1}",
+            "media_mime": "image/png",
+            "media_kind": "image",
+            "media_path": "scenarios/a/page_1.png",
+        },
+        {
+            "page_number": 1,
+            "media_artifact_id": f"sha256:{sha1}",
+            "media_mime": "image/svg+xml",
+            "media_kind": "image",
+        },
+        {
+            "page_number": 21,
+            "media_artifact_id": f"sha256:{sha1}",
+            "media_mime": "image/png",
+            "media_kind": "image",
+        },
+    ):
+        bad_ser = HarnessBenchmarkTrialArtifactsSerializer(
+            data={"corpus_episode": {"split": "test", "media_pages": [bad_page]}}
+        )
+        assert not bad_ser.is_valid()
+
+
 

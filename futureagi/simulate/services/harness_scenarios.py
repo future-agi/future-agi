@@ -848,6 +848,47 @@ def _normalize_media_kind(raw_kind: Any, raw_mime: Any = None) -> str:
     return ""
 
 
+_ALLOWED_SCENARIO_PAGE_MIMES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/webp"}
+)
+_MAX_SCENARIO_MEDIA_PAGES = 20
+
+
+def _sanitize_scenario_media_pages(raw_pages: Any) -> list[dict[str, Any]]:
+    """Return strictly typed content-addressed media_pages descriptors (NO local paths)."""
+    if not isinstance(raw_pages, list) or not raw_pages:
+        return []
+    by_num: dict[int, dict[str, Any]] = {}
+    for idx, page in enumerate(raw_pages[:_MAX_SCENARIO_MEDIA_PAGES], start=1):
+        if not isinstance(page, Mapping):
+            continue
+        raw_pnum = page.get("page_number")
+        page_number = (
+            raw_pnum
+            if isinstance(raw_pnum, int) and not isinstance(raw_pnum, bool)
+            else idx
+        )
+        if page_number < 1 or page_number > _MAX_SCENARIO_MEDIA_PAGES:
+            continue
+        raw_id = str(page.get("media_artifact_id") or "").strip()
+        hex_digest = _parse_media_artifact_hex(raw_id)
+        if not hex_digest:
+            continue
+        raw_mime = str(page.get("media_mime") or "").strip().lower()
+        if raw_mime not in _ALLOWED_SCENARIO_PAGE_MIMES:
+            raw_mime = "image/png"
+        by_num.setdefault(
+            page_number,
+            {
+                "page_number": page_number,
+                "media_artifact_id": f"sha256:{hex_digest}",
+                "media_mime": raw_mime,
+                "media_kind": "image",
+            },
+        )
+    return [by_num[n] for n in sorted(by_num)]
+
+
 def _parse_media_artifact_hex(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -1116,8 +1157,18 @@ def scenario_fields(
         if isinstance(raw_mat_spec, Mapping) and raw_mat_spec
         else None
     )
+    sanitized_media_pages = _sanitize_scenario_media_pages(doc.get("media_pages"))
+    if sanitized_media_pages:
+        materialization_spec = {
+            **(materialization_spec or {}),
+            "media_pages": sanitized_media_pages,
+        }
     media_artifact_id = str(doc.get("media_artifact_id") or "").strip()[:255]
+    if not media_artifact_id and sanitized_media_pages:
+        media_artifact_id = sanitized_media_pages[0]["media_artifact_id"]
     media_kind = _normalize_media_kind(doc.get("media_kind"), doc.get("media_mime"))
+    if not media_kind and sanitized_media_pages:
+        media_kind = "image"
     ground_truth_digest = str(doc.get("ground_truth_digest") or "").strip()[:128]
     raw_splits = _collect_raw_splits(
         doc=doc, materialization_spec=materialization_spec

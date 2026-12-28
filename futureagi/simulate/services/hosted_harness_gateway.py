@@ -19037,15 +19037,35 @@ def _scenario_media_candidate_paths(doc: Mapping[str, Any]) -> list[str]:
     doc declares no ``media_path`` or declares an invalid path (which the shared
     validator rejects fail-closed).
     """
-    from simulate.services.harness_releases import _canonical_scenario_media_path
+    from simulate.services.harness_releases import (
+        _MAX_SCENARIO_MEDIA_PAGES,
+        _canonical_scenario_media_path,
+        _canonical_scenario_media_path_for,
+    )
 
+    paths: list[str] = []
     raw_media_path = doc.get("media_path")
-    if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
-        return []
-    try:
-        return [_canonical_scenario_media_path(doc)]
-    except HostedHarnessError:
-        return []
+    if isinstance(raw_media_path, str) and raw_media_path.strip():
+        try:
+            paths.append(_canonical_scenario_media_path(doc))
+        except HostedHarnessError:
+            pass
+    raw_pages = doc.get("media_pages")
+    if isinstance(raw_pages, list):
+        for page in raw_pages[:_MAX_SCENARIO_MEDIA_PAGES]:
+            if not isinstance(page, Mapping):
+                continue
+            raw_page_path = page.get("media_path")
+            if isinstance(raw_page_path, str) and raw_page_path.strip():
+                try:
+                    canonical_page = _canonical_scenario_media_path_for(
+                        doc, raw_page_path, image_only=True
+                    )
+                    if canonical_page not in paths:
+                        paths.append(canonical_page)
+                except HostedHarnessError:
+                    pass
+    return paths
 
 
 def _extract_archive_files_for_paths(
@@ -19131,8 +19151,11 @@ def _index_authoring_scenario_media(
     """
     from simulate.models import HostedHarnessArtifact
     from simulate.services.harness_releases import (
+        _MAX_SCENARIO_MEDIA_PAGES,
         _SCENARIO_MEDIA_ARTIFACT_ID_RE,
         _canonical_scenario_media_path,
+        _canonical_scenario_media_path_for,
+        _doc_has_media_paths,
         _index_scenario_media_artifacts_from_files,
     )
     from simulate.services.harness_versioning.archives import (
@@ -19140,10 +19163,7 @@ def _index_authoring_scenario_media(
         own_key,
     )
 
-    if not any(
-        isinstance(doc, Mapping) and str(doc.get("media_path") or "").strip()
-        for doc in docs
-    ):
+    if not any(_doc_has_media_paths(doc) for doc in docs):
         return docs
 
     if archive_body is not None:
@@ -19186,41 +19206,69 @@ def _index_authoring_scenario_media(
         if not isinstance(doc, Mapping):
             docs_with_existing.append(doc)
             continue
+        doc_copy = dict(doc)
         raw_media_path = doc.get("media_path")
-        if not (isinstance(raw_media_path, str) and raw_media_path.strip()):
-            docs_with_existing.append(dict(doc))
-            continue
-        try:
-            canonical_path = _canonical_scenario_media_path(doc)
-        except HostedHarnessError:
-            # Let the shared validator enforce invalid-path rejection even in mixed batches.
-            has_invalid_media_path = True
-            missing_docs_candidates.append([])
-            docs_with_existing.append(dict(doc))
-            continue
-        declared_id = str(doc.get("media_artifact_id") or "").strip()
-        match = (
-            _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id) if declared_id else None
-        )
-        declared_hex = match.group(1).lower() if match else ""
-        scenario_key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
-        if declared_hex and declared_hex in existing_by_sha:
-            docs_with_existing.append(dict(doc))
-            continue
-        if not declared_id and scenario_key and scenario_key in existing_by_key:
-            art = existing_by_key[scenario_key]
-            enriched = dict(doc)
-            enriched["media_artifact_id"] = f"sha256:{str(art['sha256']).lower()}"
-            if not enriched.get("media_kind"):
-                enriched["media_kind"] = (
-                    "audio" if art.get("kind") == "scenario_audio" else "image"
+        if isinstance(raw_media_path, str) and raw_media_path.strip():
+            try:
+                canonical_path = _canonical_scenario_media_path(doc)
+            except HostedHarnessError:
+                # Let the shared validator enforce invalid-path rejection even in mixed batches.
+                has_invalid_media_path = True
+                missing_docs_candidates.append([])
+            else:
+                declared_id = str(doc.get("media_artifact_id") or "").strip()
+                match = (
+                    _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_id)
+                    if declared_id
+                    else None
                 )
-            if not enriched.get("media_mime") and art.get("content_type"):
-                enriched["media_mime"] = art["content_type"]
-            docs_with_existing.append(enriched)
-            continue
-        missing_docs_candidates.append([canonical_path])
-        docs_with_existing.append(dict(doc))
+                declared_hex = match.group(1).lower() if match else ""
+                scenario_key = str(
+                    doc.get("scenario_key") or doc.get("key") or ""
+                ).strip()
+                if declared_hex and declared_hex in existing_by_sha:
+                    pass
+                elif not declared_id and scenario_key and scenario_key in existing_by_key:
+                    art = existing_by_key[scenario_key]
+                    doc_copy["media_artifact_id"] = (
+                        f"sha256:{str(art['sha256']).lower()}"
+                    )
+                    if not doc_copy.get("media_kind"):
+                        doc_copy["media_kind"] = (
+                            "audio" if art.get("kind") == "scenario_audio" else "image"
+                        )
+                    if not doc_copy.get("media_mime") and art.get("content_type"):
+                        doc_copy["media_mime"] = art["content_type"]
+                else:
+                    missing_docs_candidates.append([canonical_path])
+
+        raw_pages = doc.get("media_pages")
+        if isinstance(raw_pages, list):
+            for page in raw_pages[:_MAX_SCENARIO_MEDIA_PAGES]:
+                if not isinstance(page, Mapping):
+                    continue
+                raw_page_path = page.get("media_path")
+                if not (isinstance(raw_page_path, str) and raw_page_path.strip()):
+                    continue
+                try:
+                    canonical_page_path = _canonical_scenario_media_path_for(
+                        doc, raw_page_path, image_only=True
+                    )
+                except HostedHarnessError:
+                    has_invalid_media_path = True
+                    missing_docs_candidates.append([])
+                    continue
+                declared_page_id = str(page.get("media_artifact_id") or "").strip()
+                page_match = (
+                    _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_page_id)
+                    if declared_page_id
+                    else None
+                )
+                page_hex = page_match.group(1).lower() if page_match else ""
+                if not (page_hex and page_hex in existing_by_sha):
+                    missing_docs_candidates.append([canonical_page_path])
+
+        docs_with_existing.append(doc_copy)
 
     if not missing_docs_candidates and not has_invalid_media_path:
         return docs_with_existing

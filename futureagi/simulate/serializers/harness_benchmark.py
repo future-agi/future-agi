@@ -19,6 +19,38 @@ class HarnessBenchmarkImportForbiddenSerializer(ViewerReadOnlyErrorSerializer):
     retryable = serializers.BooleanField(required=False)
 
 
+class HarnessCorpusEpisodeMediaPageSerializer(serializers.Serializer):
+    """Strictly typed single rendered document page descriptor on corpus receipts."""
+
+    page_number = serializers.IntegerField(min_value=1, max_value=20)
+    media_artifact_id = serializers.RegexField(
+        regex=r"^(?:[sS][hH][aA]256:[0-9a-fA-F]{64})$",
+        max_length=255,
+        error_messages={"invalid": "Must be a valid sha256:<64-hex> artifact ID."},
+    )
+    media_mime = serializers.RegexField(
+        regex=r"^image/(?:png|jpeg|webp)$",
+        max_length=64,
+        error_messages={
+            "invalid": "Must be an allowed image MIME type (image/png, image/jpeg, or image/webp)."
+        },
+    )
+    media_kind = serializers.ChoiceField(choices=("image",))
+
+    def to_internal_value(self, data):
+        if not isinstance(data, Mapping):
+            raise serializers.ValidationError("Expected a media page object.")
+        unknown = sorted(set(data.keys()) - set(self.fields.keys()))
+        if unknown:
+            raise serializers.ValidationError(
+                {
+                    key: ["Unexpected or forbidden corpus media page field."]
+                    for key in unknown
+                }
+            )
+        return super().to_internal_value(data)
+
+
 class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
     """Strictly typed INV-2-safe corpus/materialized episode metadata on trial receipts.
 
@@ -46,6 +78,11 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
     )
     media_mime = serializers.CharField(
         max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    media_pages = serializers.ListField(
+        child=HarnessCorpusEpisodeMediaPageSerializer(),
+        max_length=20,
+        required=False,
     )
     played_media_artifact_id = serializers.RegexField(
         regex=_CORPUS_ARTIFACT_ID_REGEX,

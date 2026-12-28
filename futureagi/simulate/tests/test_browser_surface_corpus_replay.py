@@ -1164,3 +1164,173 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
     assert "media_mime" not in mismatched_played
 
 
+@pytest.mark.django_db
+def test_build_visual_evidence_resolves_multipage_media_in_single_batch_query_and_enforces_security(
+    organization, monkeypatch
+) -> None:
+    """Option 2: multi-page media_pages resolve in one scoped DB query and reject unsafe/foreign entries."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessArtifact,
+        HostedHarnessJob,
+    )
+    from simulate.services import browser_surface
+
+    def _make_job(label: str, *, environment: HostedHarnessJob | None = None):
+        return HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            environment=environment,
+            run_id=uuid4(),
+            idempotency_key=f"{label}-{uuid4().hex}",
+            request_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            schema_version="futureagi.harness-job.v1",
+            payload={"metadata": {}},
+            seed=42,
+            scenario_count=1,
+            artifact_level="traces-and-recordings",
+            max_artifact_bytes=10 * 1024 * 1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+        )
+
+    env_job = _make_job("mp-env")
+    run_job = _make_job("mp-run", environment=env_job)
+    other_job = _make_job("mp-other")
+
+    p1_sha, p2_sha, p3_sha, foreign_sha = "a" * 64, "b" * 64, "c" * 64, "d" * 64
+    p1_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p1_sha}.png"
+    p2_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p2_sha}.png"
+    p3_key = f"harness-trial-media/{organization.id}/scenarios/{env_job.id}/{p3_sha}.png"
+    foreign_key = f"harness-trial-media/{organization.id}/scenarios/{other_job.id}/{foreign_sha}.png"
+
+    for sha, key in ((p1_sha, p1_key), (p2_sha, p2_key), (p3_sha, p3_key)):
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=env_job,
+            sha256=sha,
+            kind="scenario_image",
+            size=1024,
+            content_type="image/png",
+            object_key=key,
+            scenario_key="gst_multipage_1",
+        )
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=other_job,
+        sha256=foreign_sha,
+        kind="scenario_image",
+        size=1024,
+        content_type="image/png",
+        object_key=foreign_key,
+        scenario_key="gst_multipage_1",
+    )
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_ingestion.artifact_read_url",
+        lambda key: f"https://signed.example.com/{key}",
+    )
+
+    call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "gst_multipage_1",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{p1_sha}",
+                    "media_pages": [
+                        {
+                            "page_number": 3,
+                            "media_artifact_id": f"sha256:{p3_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                        {
+                            "page_number": 1,
+                            "media_artifact_id": f"sha256:{p1_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                        {
+                            "page_number": 2,
+                            "media_artifact_id": f"sha256:{p2_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                        },
+                        # Foreign job artifact must NOT resolve!
+                        {
+                            "page_number": 4,
+                            "media_artifact_id": f"sha256:{foreign_sha}",
+                            "media_mime": "image/png",
+                            "media_kind": "image",
+                            "object_key": foreign_key,
+                        },
+                    ],
+                    "reference": "SECRET_HELD_OUT_TOTAL",
+                    "score": 0.92,
+                    "passed": True,
+                }
+            },
+        },
+    )
+
+    with CaptureQueriesContext(connection) as queries:
+        ev = browser_surface.build_visual_evidence(call)
+
+    # Exactly ONE HostedHarnessArtifact batch query resolves primary + all pages (zero N+1).
+    artifact_queries = [
+        q["sql"]
+        for q in queries
+        if "simulate_hosted_harness_artifact" in q["sql"].lower()
+    ]
+    assert len(artifact_queries) == 1
+
+    assert ev is not None
+    ep = ev["corpus_episode"]
+    assert ep["reference_redacted"] is True
+    assert "reference" not in ep
+    assert ep["media_url"] == f"https://signed.example.com/{p1_key}"
+    assert ep["media_pages"] == [
+        {
+            "page_number": 1,
+            "url": f"https://signed.example.com/{p1_key}",
+            "mime": "image/png",
+            "kind": "image",
+            "artifact_id": f"sha256:{p1_sha}",
+        },
+        {
+            "page_number": 2,
+            "url": f"https://signed.example.com/{p2_key}",
+            "mime": "image/png",
+            "kind": "image",
+            "artifact_id": f"sha256:{p2_sha}",
+        },
+        {
+            "page_number": 3,
+            "url": f"https://signed.example.com/{p3_key}",
+            "mime": "image/png",
+            "kind": "image",
+            "artifact_id": f"sha256:{p3_sha}",
+        },
+    ]
+
+    # Direct sanitizer drops unsafe page URLs and omits media_pages when none remain safe.
+    unsafe_pages_ep = sanitize_corpus_episode_evidence(
+        {
+            "split": "train",
+            "score": 0.5,
+            "media_pages": [
+                {"page_number": 1, "url": "/\t/evil.com/p1.png", "kind": "image"},
+                {"page_number": 2, "url": "/\\evil.com/p2.png", "kind": "image"},
+                {"page_number": 3, "url": "javascript:alert(1)", "kind": "image"},
+            ],
+        }
+    )
+    assert unsafe_pages_ep is not None
+    assert "media_pages" not in unsafe_pages_ep
+
+
