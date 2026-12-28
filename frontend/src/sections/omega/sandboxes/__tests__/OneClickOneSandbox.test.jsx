@@ -961,6 +961,52 @@ describe("a create that was pressed in one workspace", () => {
     expect(error).not.toHaveTextContent("nothing was changed");
   });
 
+  it.each([
+    [
+      "leftBefore without sign-in key",
+      () =>
+        leftBefore(
+          new OmegaError({
+            state: OMEGA_STATE.UNAVAILABLE,
+            status: null,
+            code: "session_exchange_unavailable",
+          }),
+        ),
+    ],
+    ["a bare broken-off error", () => new TypeError("Failed to fetch")],
+  ])(
+    "preserves both expired sign-in and may-have-been-made when %s is followed by expired sign-in",
+    async (_label, firstFailure) => {
+      const create = vi.fn(async () => {
+        if (create.mock.calls.length === 1) throw firstFailure();
+        throw new OmegaError({
+          state: OMEGA_STATE.ERROR,
+          status: 200,
+          code: "malformed_response",
+          signInExpired: true,
+        });
+      });
+      renderSandboxes(
+        <CreateSandboxDrawer
+          open
+          caps={CAPS_V2}
+          onClose={() => {}}
+          onCreated={() => {}}
+        />,
+        { api: fakeApi({ create }) },
+      );
+      fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+      await giveUp();
+      expect(create).toHaveBeenCalledTimes(2);
+      const error = await screen.findByTestId("create-error");
+      expect(error).toHaveTextContent(
+        "Your sign-in to this site has expired. Reload the page.",
+      );
+      expect(error).toHaveTextContent("may have been made all the same");
+      expect(error).not.toHaveTextContent("nothing was changed");
+    },
+  );
+
   it("is not sent there with a new sign-in key either", async () => {
     const fetchImpl = vi.fn(async () => {
       common["X-Workspace-Id"] = "two";

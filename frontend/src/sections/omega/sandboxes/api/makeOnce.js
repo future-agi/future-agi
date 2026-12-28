@@ -152,10 +152,41 @@ export function makeErrorText(error, { what, where }) {
     return `${what} was made, but the answer did not arrive here. Look in ${where}.`;
   if (isStillWorking(error) || tookTooLong(error))
     return `${what} is taking longer than usual and may still come. Look in ${where} in a few minutes, and try again only if it is not there.`;
-  const why = brokeOff(error)
-    ? "The answer did not arrive complete."
-    : sandboxErrorText(error);
+  const why =
+    !error?.signInExpired && brokeOff(error)
+      ? "The answer did not arrive complete."
+      : sandboxErrorText(error);
   return `${why} ${what} may have been made all the same: look in ${where} in a few minutes, before you try again.`;
+}
+
+function markSignInExpired(prev, fallback) {
+  if (!prev || typeof prev !== "object") return fallback;
+  if (prev instanceof OmegaError) {
+    return Object.assign(
+      new OmegaError({
+        state: prev.state,
+        status: prev.status,
+        code: prev.code,
+        reason: prev.reason,
+        title: prev.title,
+        message: prev.message,
+        retryAfter: prev.retryAfter,
+        detail: prev.detail,
+        signInExpired: true,
+      }),
+      prev,
+      { signInExpired: true },
+    );
+  }
+  return Object.create(Object.getPrototypeOf(prev), {
+    ...Object.getOwnPropertyDescriptors(prev),
+    signInExpired: {
+      value: true,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    },
+  });
 }
 
 /**
@@ -264,25 +295,7 @@ export function useMakeOnce(
         if (!turnedBack(error) || !isUnanswered(request.failure)) {
           request.failure = error;
         } else if (error?.signInExpired && !request.failure?.signInExpired) {
-          const prev = request.failure;
-          request.failure =
-            prev instanceof OmegaError
-              ? new OmegaError({
-                  state: prev.state,
-                  status: prev.status,
-                  code: prev.code,
-                  reason: prev.reason,
-                  title: prev.title,
-                  message: prev.message,
-                  retryAfter: prev.retryAfter,
-                  detail: prev.detail,
-                  signInExpired: true,
-                })
-              : Object.assign(
-                  Object.create(Object.getPrototypeOf(prev)),
-                  prev,
-                  { signInExpired: true },
-                );
+          request.failure = markSignInExpired(request.failure, error);
         }
         throw request.failure;
       }
