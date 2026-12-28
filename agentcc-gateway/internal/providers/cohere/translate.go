@@ -291,7 +291,10 @@ func translateResponse(resp *cohereResponse, model string) *models.ChatCompletio
 	}
 
 	// Map tool calls.
-	for _, tc := range resp.Message.ToolCalls {
+	var inputs common.CallInputs
+	for i, tc := range resp.Message.ToolCalls {
+		inputs.Begins()
+		inputs.Reads(i, tc.Function.Arguments)
 		msg.ToolCalls = append(msg.ToolCalls, models.ToolCall{
 			ID:   tc.ID,
 			Type: "function",
@@ -300,6 +303,9 @@ func translateResponse(resp *cohereResponse, model string) *models.ChatCompletio
 				Arguments: tc.Function.Arguments,
 			},
 		})
+	}
+	for _, empty := range inputs.Empty(mapCohereFinishReason(resp.FinishReason)) {
+		msg.ToolCalls[empty.Index].Function.Arguments = empty.Function.Arguments
 	}
 
 	result := &models.ChatCompletionResponse{

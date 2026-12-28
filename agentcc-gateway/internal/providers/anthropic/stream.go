@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // streamState tracks accumulated state across stream events.
@@ -30,6 +31,7 @@ type streamState struct {
 	// blockIsToolUse records whether the current content block is a tool_use block,
 	// so that input_json_delta events can use the correct index.
 	blockIsToolUse bool
+	inputs         common.CallInputs
 	// currentBlockIndex records the Anthropic content block index for the active block.
 	currentBlockIndex int
 	// begun is set when the model has begun, if only to think, which gives no chunk.
@@ -205,6 +207,7 @@ func (s *streamState) handleContentBlockStart(event streamEvent) (*models.Stream
 			},
 		}
 		s.toolCallIndex++
+		s.inputs.Begins()
 		return chunk, false, nil
 	}
 
@@ -256,6 +259,7 @@ func (s *streamState) handleContentBlockDelta(event streamEvent) (*models.Stream
 		if tcIdx < 0 {
 			tcIdx = 0
 		}
+		s.inputs.Reads(tcIdx, ijd.PartialJSON)
 		chunk := &models.StreamChunk{
 			ID:      s.messageID,
 			Object:  "chat.completion.chunk",
@@ -303,6 +307,7 @@ func (s *streamState) handleMessageDelta(event streamEvent) (*models.StreamChunk
 		Choices: []models.StreamChoice{
 			{
 				Index:        0,
+				Delta:        models.Delta{ToolCalls: s.inputs.Empty(finishReason)},
 				FinishReason: &finishReason,
 			},
 		},
