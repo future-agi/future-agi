@@ -662,6 +662,7 @@ def _fetch_run_inputs(
     else:
         eval_keys = [target.target_key]
     eval_qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         target_key__in=eval_keys,
     )
@@ -702,6 +703,7 @@ def _fetch_workspace_run_inputs(
     sessions_by_env: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     for s in (
         RlSession.no_workspace_objects.filter(
+            OF_SHOWN_RUN,
             organization__in=organizations,
             test_evaluation__isnull=True,
             split=TaskSplit.TRAIN,
@@ -750,7 +752,9 @@ def _fetch_workspace_run_inputs(
     }
     evals_by_env: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        organization__in=organizations, target_key__in=env_of_eval_key.keys()
+        OF_SHOWN_RUN,
+        organization__in=organizations,
+        target_key__in=env_of_eval_key.keys(),
     ).order_by("-created_at"):
         environment_id = env_of_eval_key[ev.target_key]
         if ev.organization_id == org_of[environment_id]:
@@ -944,6 +948,7 @@ def _entries_from(
                 "run_ref": previous["run_ref"],
                 "name": previous["name"],
                 "basis": "previous",
+                "lock_id": lock_id,
             }
         latest[(entry["trains"], lock_id)] = entry
 
@@ -1104,6 +1109,7 @@ def _ready_workspace_rows(
         runs_by_suite[sid].append(tr)
     sessions_by_suite: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     s_qs = RlSession.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         **scope,
         locked_version__isnull=True,
         suite_release__isnull=False,
@@ -1148,7 +1154,7 @@ def _ready_workspace_rows(
     eval_keys = {f"release:{sid}": sid for sid in visible}
     evals_by_suite: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        **scope, target_key__in=eval_keys
+        OF_SHOWN_RUN, **scope, target_key__in=eval_keys
     ).order_by("-created_at"):
         evals_by_suite[eval_keys[ev.target_key]].append(ev)
     names = ready_names(visible)

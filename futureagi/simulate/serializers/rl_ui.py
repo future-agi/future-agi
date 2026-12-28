@@ -116,6 +116,10 @@ class RlUiCompareWithSerializer(serializers.Serializer):
     run_ref = serializers.CharField()
     name = serializers.CharField()
     basis = serializers.ChoiceField(choices=("previous",))
+    lock_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+    )
 
 
 class RlUiRunRowSerializer(serializers.Serializer):

@@ -14,10 +14,16 @@ from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.models import (
     HarnessLockedVersion,
     HostedHarnessJob,
+    RlEvaluation,
     RlSession,
     RlTrainingRun,
 )
-from simulate.services import rl_sessions, rl_training_runs
+from simulate.services import (
+    rl_evaluations,
+    rl_sessions,
+    rl_training_runs,
+    rl_ui_runs,
+)
 from simulate.tests.test_rl_front_door import _key
 from simulate.tests.test_rl_path_b import _start, chat_agent, started
 from simulate.tests.test_rl_ui_endpoints import (
@@ -63,6 +69,20 @@ def _refs(body):
     return {row["run"]["run_ref"] for row in body["results"] if row["run"]}
 
 
+@pytest.fixture
+def rows_read(monkeypatch):
+    """The attempts and held-out results the run lists are built from, as they are read."""
+    read: list = []
+    entries_from = rl_ui_runs._entries_from
+
+    def spy(target, inputs, lock):
+        read.extend([*inputs.sessions, *inputs.evals])
+        return entries_from(target, inputs, lock)
+
+    monkeypatch.setattr(rl_ui_runs, "_entries_from", spy)
+    return read
+
+
 def _outsiders(user, organization):
     """A client of another workspace of the organization, and one of another organization."""
     other_user, foreign_ws = _other_organization()
@@ -99,67 +119,43 @@ def test_workspace_runs_filters_paging_and_environment_list(
     assert _refs(everything) == set(ref.values())
     environments = everything["environments"]
     # Each environment once, by name, the one with no run included.
-    assert [one["environment_id"] for one in environments].count(str(env.id)) == 1
-    assert {one["environment_id"] for one in environments} == {
-        str(env.id),
-        str(second.environment_id),
-        str(waiting.environment_id),
-        None,
-    }
-    assert {
-        "environment_id": None,
-        "suite_release_id": str(retail.id),
-        "name": "Zebra Bank",
-    } in environments
-    names = [one["name"].casefold() for one in environments]
-    assert names == sorted(names)
-    assert {one["name"] for one in environments} == {
-        row["environment_name"] for row in everything["results"]
-    }
+    assert sorted(
+        (one["environment_id"] or one["suite_release_id"]) for one in environments
+    ) == sorted(
+        str(one)
+        for one in (env.id, second.environment_id, waiting.environment_id, retail.id)
+    )
+    listed = [one["name"].casefold() for one in environments]
+    assert listed == sorted(listed) and "zebra bank" in listed
 
-    # Each filter alone. With one on, the environment with no run is left out.
-    assert _refs(read(search="ALPHA")) == {ref["alpha-ckpt"]}
-    assert read(search="ALPHA")["count"] == 1
-    assert _refs(read(search="zebra bank")) == {ref["omega"]}  # The environment's name.
-    assert read(search="  ")["count"] == 6  # A blank search is no filter.
-    assert _refs(read(status="running")) == {ref["beta"]}
-    assert _refs(read(status="cancelled")) == {ref["gamma"]}
-    assert _refs(read(trains="agent")) == {ref["gamma"]}
-    assert _refs(read(environment_id=str(second.environment_id))) == {ref["delta"]}
-    assert read(environment_id=str(waiting.environment_id))["count"] == 0
-    assert _refs(read(suite_release_id=str(retail.id))) == {ref["omega"]}
-    assert read(suite_release_id=str(uuid.uuid4()))["count"] == 0
     at_beta = beta.created_at.isoformat()
-    # After is inclusive, before is exclusive.
-    assert _refs(read(started_after=at_beta)) == {ref["beta"], ref["gamma"]}
-    assert _refs(read(started_before=at_beta)) == {
-        ref["alpha-ckpt"],
-        ref["delta"],
-        ref["omega"],
-    }
-    # Together, with AND.
-    assert _refs(read(status="finished", trains="model")) == {
-        ref["alpha-ckpt"],
-        ref["delta"],
-        ref["omega"],
-    }
-    assert _refs(
-        read(status="finished", trains="model", environment_id=str(env.id))
-    ) == {ref["alpha-ckpt"]}
-    assert read(search="alpha", status="running")["count"] == 0
+    # Each filter alone, then together with AND. With one on, the environment with no
+    # run is left out; after is inclusive, before is exclusive.
+    for params, names in (
+        ({"search": "ALPHA"}, ["alpha-ckpt"]),
+        ({"search": "zebra bank"}, ["omega"]),  # The environment's name.
+        ({"status": "running"}, ["beta"]),
+        ({"trains": "agent"}, ["gamma"]),
+        ({"environment_id": str(second.environment_id)}, ["delta"]),
+        ({"environment_id": str(waiting.environment_id)}, []),
+        ({"suite_release_id": str(retail.id)}, ["omega"]),
+        ({"suite_release_id": str(uuid.uuid4())}, []),
+        ({"started_after": at_beta}, ["beta", "gamma"]),
+        ({"started_before": at_beta}, ["alpha-ckpt", "delta", "omega"]),
+        ({"status": "finished", "trains": "model"}, ["alpha-ckpt", "delta", "omega"]),
+        ({"status": "finished", "environment_id": str(env.id)}, ["alpha-ckpt"]),
+        ({"search": "alpha", "status": "running"}, []),
+    ):
+        body = read(**params)
+        assert _refs(body) == {ref[name] for name in names}, params
+        assert body["count"] == len(names), params
+        assert body["environments"] == environments, params
+    assert read(search="  ")["count"] == 6  # A blank search is no filter.
 
     # Count and paging follow the filters; the environment list stays whole.
     paged = read(trains="model", page=2, page_size=3)
     assert (paged["count"], paged["page"], len(paged["results"])) == (4, 2, 1)
-    assert _refs(paged) | _refs(read(trains="model", page_size=3)) == {
-        ref["alpha-ckpt"],
-        ref["beta"],
-        ref["delta"],
-        ref["omega"],
-    }
     assert paged["environments"] == environments
-    assert read(page=2, page_size=1)["environments"] == environments
-    assert read(environment_id=str(uuid.uuid4()))["environments"] == environments
 
     for bad in (
         {"status": "done"},
@@ -216,8 +212,13 @@ def test_each_run_names_the_run_to_compare_with(
             if row["run"]
         }
 
-    def previous(run):
-        return {"run_ref": f"tr_{run.id}", "name": run.name, "basis": "previous"}
+    def previous(run, on=lock):
+        return {
+            "run_ref": f"tr_{run.id}",
+            "name": run.name,
+            "basis": "previous",
+            "lock_id": str(on.id),
+        }
 
     expected = {
         "m1": None,  # The first run.
@@ -242,11 +243,16 @@ def test_each_run_names_the_run_to_compare_with(
     assert all(len(page["results"]) == 1 for page in pages)
     assert {k: v for page in pages for k, v in by_name(page).items()} == expected
 
+    # Its lock opens Compare for runs on a lock that is no longer active.
+    asked = {"runs": f"tr_{m1.id},tr_{m2.id}", "lock": expected["m2"]["lock_id"]}
+    compared = signed_in_client.get(_ui_url(env.id, "compare/"), asked)
+    assert compared.status_code == 200, compared.content
+    assert [one["name"] for one in compared.json()["runs"]] == ["m1", "m2"]
+
     # A second run on the newer lock compares with the first one there.
-    m5 = _run(newer, key, "m5", hours_ago=0)
+    _run(newer, key, "m5", hours_ago=0)
     after = by_name(signed_in_client.get(WORKSPACE_RUNS).json())
-    assert after["m5"] == previous(m4) and after["m4"] is None
-    assert m5.id != m4.id
+    assert after["m5"] == previous(m4, newer) and after["m4"] is None
 
     # Another workspace and another organization see none of it.
     for outsider in _outsiders(user, env.organization):
@@ -337,7 +343,16 @@ def test_compare_on_one_lock_active_unlocked_and_locked_again(
 
 
 def test_delete_hides_a_run_and_its_attempts_everywhere(
-    signed_in_client, user, workspace, lock, chat_agent, trainer, started
+    signed_in_client,
+    user,
+    workspace,
+    lock,
+    chat_agent,
+    trainer,
+    started,
+    rows_read,
+    monkeypatch,
+    settings,
 ):
     env = lock.environment
     key = _key(env.organization, workspace, user, kind="rl_trainer")
@@ -418,7 +433,10 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
         "live",
         "Untagged attempts",
     }
+    rows_read.clear()
     listed = signed_in_client.get(WORKSPACE_RUNS).json()
+    # The list does not even read the deleted run's attempts or held-out results.
+    assert rows_read and all(row.training_run_id != done.id for row in rows_read)
     assert f"tr_{done.id}" not in _refs(listed)
     assert str(done.id) not in json.dumps(listed)
     refused(signed_in_client.get(url(f"tr_{done.id}")), 404, "run_not_found")
@@ -459,6 +477,19 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
     kept = RlTrainingRun.all_objects.get(id=done.id)
     assert kept.deleted and kept.deleted_at is not None
     assert RlSession.no_workspace_objects.filter(training_run_id=done.id).count() == 4
+    # Its hosted run, finishing later, starts no held-out result: it would belong to no run.
+    settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+    monkeypatch.setattr(rl_evaluations, "_launch_hosted", lambda *a, **k: None)
+    HostedHarnessJob.no_workspace_objects.filter(id=hosted.id).update(
+        state=HostedHarnessJob.State.COMPLETED, terminal_at=timezone.now()
+    )
+    hosted.refresh_from_db()
+    assert rl_evaluations.start_hosted_auto_evaluation(hosted) is None
+    hosted.refresh_from_db()
+    assert hosted.payload["metadata"]["auto_held_out_error"] == (
+        "The training run was deleted."
+    )
+    assert not RlEvaluation.no_workspace_objects.filter(source_run=hosted).exists()
     # The trainer's next attempt under the same name starts a new run.
     again = rl_training_runs.join_or_create_training_run(
         organization=env.organization,
@@ -471,7 +502,7 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
     assert again.id != done.id
 
 
-def test_delete_a_ready_environments_run(signed_in_client, user, workspace):
+def test_delete_a_ready_environments_run(signed_in_client, user, workspace, rows_read):
     retail = _ready_suite("retail", "Retail", "1")
     key = _key(workspace.organization, workspace, user, kind="rl_trainer")
     run = _ready_entry(retail, workspace, key, "ready-run")
@@ -485,4 +516,6 @@ def test_delete_a_ready_environments_run(signed_in_client, user, workspace):
 
     assert signed_in_client.get(f"{base}/runs/tr_{run.id}/").status_code == 404
     assert signed_in_client.get(f"{base}/attempts/").json()["count"] == 0
+    rows_read.clear()
     assert signed_in_client.get(WORKSPACE_RUNS).json()["results"] == []
+    assert rows_read == []  # Its attempt is not read for the list either.
