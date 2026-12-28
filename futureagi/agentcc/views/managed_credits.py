@@ -676,6 +676,8 @@ def credit_statement(
 
 
 def statement_csv_rows(statement: dict) -> list[list]:
+    """Spend has a minus, so opening balance, credits and spend add up to the
+    closing balance."""
     rows = [["opening_balance", "", "", statement["opening_balance"], ""]]
     for kind, amount in statement["credits_by_kind"].items():
         rows.append(["credit", kind, "", amount, ""])
@@ -685,7 +687,7 @@ def statement_csv_rows(statement: dict) -> list[list]:
                 "spend",
                 line["model"],
                 line["count"],
-                line["spend_usd"],
+                -line["spend_usd"],
                 "true" if line["estimated"] else "false",
             ]
         )
