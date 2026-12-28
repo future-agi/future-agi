@@ -80994,6 +80994,8 @@ export interface SpanObserveListQueryApi {
   cursor_mode?: boolean;
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
   allow_sampled?: boolean;
+  /** JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute. */
+  attribute_keys?: string;
 }
 
 export type RootSpansResponseApiResult = { [key: string]: string };
@@ -108261,6 +108263,10 @@ export type TracerObservationSpanListSpansObserveParams = {
    * Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.
    */
   allow_sampled?: boolean;
+  /**
+   * JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.
+   */
+  attribute_keys?: string;
 };
 
 export type TracerObservationSpanRetrieveLoadingParams = {

@@ -142029,6 +142029,13 @@
                         "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                         "required": false,
                         "type": "boolean"
+                    },
+                    {
+                        "name": "attribute_keys",
+                        "in": "query",
+                        "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                        "required": false,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -384634,6 +384641,11 @@
                     "title": "Allow sampled",
                     "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
                     "type": "boolean"
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+                    "type": "string"
                 }
             }
         },
