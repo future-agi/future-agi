@@ -12,6 +12,7 @@ from uuid import UUID
 import pytest
 
 from tracer.selectors.trace_filter_reads import BoundedFilterPage
+from tracer.serializers.bulk_export import validate_export_query
 from tracer.serializers.trace import MAX_ATTRIBUTE_KEYS
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
 from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
@@ -487,6 +488,14 @@ def test_session_export_ignores_attribute_keys(bounded_export, expected_keys):
 
     assert response is sentinel
     assert internal_list.call_args.args[4]["attribute_keys"] == expected_keys
+
+
+def test_session_bulk_export_query_ignores_attribute_keys():
+    # Background jobs and schedules both validate through this helper.
+    options = validate_export_query(
+        "sessions", {"attribute_keys": json.dumps(["child_tag"])}, PROJECT
+    )
+    assert options["attribute_keys"] == []
 
 
 # --- Request validation ---------------------------------------------------------
