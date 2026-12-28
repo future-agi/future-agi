@@ -234,6 +234,57 @@ class TestHttpRoute:
         assert [r.get("reason") for r in results[1:]] == ["org_not_permitted"] * 3
         assert UsageEventRefusal.objects.filter(credential=credential).count() == 3
 
+    def test_a_credential_of_the_whole_org_counts_for_each_workspace(
+        self, organization, workspace, user
+    ):
+        from accounts.models.workspace import Workspace
+
+        credential, _ = self._credential(organization)
+        other = Organization.objects.create(name="Another company")
+        later, theirs = (
+            Workspace.no_workspace_objects.create(
+                name="Later", organization=org, created_by=user
+            )
+            for org in (organization, other)
+        )
+        events = [
+            _ee(organization, workspace.pk, "t_1"),
+            _ee(organization, later.pk, "t_2"),
+            _ee(organization, theirs.pk, "t_3"),
+            _ee(organization, uuid.uuid4(), "t_4"),
+            _ee(other, theirs.pk, "t_5"),
+        ]
+        results = _ingest(events, credential=credential, in_process_system=None)
+
+        assert [r.reason or r.status for r in results] == [
+            "accepted",
+            "accepted",
+            "workspace_not_in_org",
+            "workspace_not_in_org",
+            "org_not_permitted",
+        ]
+
+    def test_a_credential_of_one_workspace_does_not_widen(
+        self, organization, workspace, user
+    ):
+        from accounts.models.workspace import Workspace
+
+        credential, _ = self._credential(organization, workspace.pk)
+        later = Workspace.no_workspace_objects.create(
+            name="Later", organization=organization, created_by=user
+        )
+        event = _ee(organization, later.pk)
+        send = {"credential": credential, "in_process_system": None}
+
+        (refused,) = _ingest([event], **send)
+        usage_ingest.bind_service_credential_to_org(credential, organization)
+        (taken,) = _ingest([event], **send)
+        (again,) = _ingest([event], **send)
+
+        assert refused.reason == "org_not_permitted"
+        assert (taken.status, again.status) == ("accepted", "duplicate")
+        assert UsageEventLog.objects.filter(organization=organization).count() == 1
+
     def test_whole_request_errors(self, organization, workspace):
         credential, token = self._credential(organization, workspace.pk)
         client = APIClient()
