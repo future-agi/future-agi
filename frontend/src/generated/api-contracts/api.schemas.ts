@@ -5737,6 +5737,16 @@ export interface GatewayMutationResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
 }
@@ -6110,6 +6120,16 @@ export interface GatewayMCPServerUpdateResultApi {
   /** Saved checks with a mistake, and what each does all the same. */
   guardrail_notes?: string[];
   budget?: string;
+  /**
+   * The key budgets that no gateway API key matches: not in force.
+   * @minLength 1
+   */
+  budget_warning?: string;
+  /**
+   * Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.
+   * @minLength 1
+   */
+  period?: string;
   server?: string;
   enabled?: boolean;
   config_saved: boolean;
@@ -56354,6 +56374,24 @@ export interface EvidenceSelectionApi {
 }
 
 /**
+ * Session, call and trace imports: the Insights topic the sources were picked from, so its page finds the tests they become.
+ */
+export interface TopicSourceApi {
+  /** The topic, of the same project. */
+  topic_id: string;
+  /**
+   * What the topic page was narrowed to, in words; blank for the whole topic.
+   * @maxLength 300
+   */
+  filters?: string;
+  /**
+   * Which of the import's sources are the topic's, where others were picked beside them. Leave out when all are.
+   * @maxItems 2000
+   */
+  source_ids?: string[];
+}
+
+/**
  * Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.
  */
 export type EvidenceDatasetColumnsApiRoles = {
@@ -56444,6 +56482,7 @@ export interface EvidenceImportCreateApi {
    */
   ids?: string[];
   selection?: EvidenceSelectionApi;
+  topic?: TopicSourceApi;
   /** Dataset imports: the dataset. */
   dataset_id?: string;
   /** Dataset imports: every row of the dataset, except ids. */
@@ -77101,6 +77140,7 @@ export interface RcaTrailStepApi {
   fix?: string;
   /** @minLength 1 */
   confidence?: string;
+  suggested_questions?: string[];
 }
 
 export interface RcaSummaryApi {
@@ -77578,6 +77618,7 @@ export interface TriggerAnalysisApi {
   trace_id: string;
   project_id: string;
   widgets: WidgetAnalysisApi[];
+  rerun?: boolean;
 }
 
 export type InsightConfigPatchApiLens =
@@ -78729,11 +78770,14 @@ export interface InstantEvalStartRequestApi {
   /** @minimum 0 */
   confirmed_rows?: number;
   origin?: InstantEvalOriginApi;
+  reuse_existing?: boolean;
 }
 
 export interface InstantEvalStartApi {
   /** @minLength 1 */
   task_id: string;
+  reused: boolean;
+  config_ids: string[];
   /** @minLength 1 */
   unit: string;
   population: number;
@@ -81914,6 +81958,7 @@ export interface ProjectIdListItemApi {
 
 export interface ProjectIdListResultApi {
   projects: ProjectIdListItemApi[];
+  has_more?: boolean;
 }
 
 export interface ProjectIdListResponseApi {
@@ -85527,6 +85572,24 @@ export const TopicAlertRowApiStatus = {
 export interface TopicAlertSendToApi {
   slack: boolean;
   emails: string[];
+  other: boolean;
+}
+
+export interface TopicAlertLevelApi {
+  judged: boolean;
+  units: number;
+  needed: number;
+  days: number;
+  /** @minLength 1 */
+  judged_from: string;
+  line: number;
+  margin_over: number;
+  margin_under: number;
+}
+
+export interface TopicMakerApi {
+  id: string;
+  name: string;
 }
 
 export interface TopicAlertRowApi {
@@ -85549,6 +85612,8 @@ export interface TopicAlertRowApi {
   send_to: TopicAlertSendToApi;
   last_value: number;
   fires_now: boolean;
+  level: TopicAlertLevelApi;
+  made_by: TopicMakerApi;
   /** @minLength 1 */
   created_at: string;
 }
@@ -85603,6 +85668,18 @@ export interface TopicAlertApi {
 export interface TopicAlertResponseApi {
   status?: boolean;
   result: TopicAlertApi;
+}
+
+export interface TopicAlertNowApi {
+  value: number;
+  level: TopicAlertLevelApi;
+  goal: number;
+  behind: boolean;
+}
+
+export interface TopicAlertNowResponseApi {
+  status?: boolean;
+  result: TopicAlertNowApi;
 }
 
 export type TopicAlertUpdateRequestApiKind =
@@ -85764,6 +85841,8 @@ export interface OverviewTopicWhyRefApi {
   confidence: string;
   clickable: boolean;
   create?: OverviewTopicWhyRefApiCreate;
+  unchecked?: string[];
+  unread?: string[];
 }
 
 export interface TopicChangeCardApi {
@@ -85791,6 +85870,7 @@ export interface TopicChangesApi {
   /** @minLength 1 */
   hero_id: string;
   cards: TopicChangeCardApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicChangesResponseApi {
@@ -85900,6 +85980,7 @@ export const TopicConfigV2ApiReadingMode = {
 export interface TopicBackfillApi {
   done: number;
   total: number;
+  capped: boolean;
   started_at: string;
 }
 
@@ -85966,6 +86047,7 @@ export interface TopicConfigV2Api {
   environment: string;
   reading_model: TopicConfigV2ApiReadingModel;
   reading_mode: TopicConfigV2ApiReadingMode;
+  agent_description: string;
   backfill: TopicBackfillApi;
   topics_per_lens: TopicConfigV2ApiTopicsPerLens;
   pipeline: TopicPipelineApi;
@@ -86104,6 +86186,8 @@ export interface TopicConfigUpdateV2Api {
   environment?: string;
   reading_model?: TopicConfigUpdateV2ApiReadingModel;
   reading_mode?: TopicConfigUpdateV2ApiReadingMode;
+  /** @maxLength 500 */
+  agent_description?: string;
   /** @minimum 0 */
   credit_cap?: number;
 }
@@ -86686,6 +86770,7 @@ export interface TopicGridCellApi {
   /** @minLength 1 */
   y: string;
   sessions: number;
+  measured?: number;
   value: number;
   worse: boolean;
   too_few: boolean;
@@ -86973,7 +87058,11 @@ export interface TopicMapMetaApi {
   min_dots: number;
   total: number;
   total_all: number;
+  /** @minLength 1 */
+  all_change?: string;
   days: string[];
+  /** @minLength 1 */
+  starts_at?: string;
   window: TopicMapWindowApi;
   releases: TopicMapReleaseApi[];
   highlights: TopicMapHighlightApi[];
@@ -86991,6 +87080,7 @@ export interface TopicMapMetaApi {
   state: TopicMapMetaApiState;
   sorting_pct: number;
   layout_queued: boolean;
+  refreshing?: boolean;
 }
 
 export type TopicMapPointApiAttrs = { [key: string]: unknown };
@@ -87563,6 +87653,7 @@ export const TopicsOrgFilterFieldApiType = {
 export interface TopicsOrgFilterValueApi {
   v: string;
   count: number;
+  approximate?: boolean;
 }
 
 export interface TopicsOrgFilterFieldApi {
@@ -87577,6 +87668,8 @@ export interface TopicsOrgFilterFieldApi {
 
 export interface TopicsOrgFilterFieldsResultApi {
   fields: TopicsOrgFilterFieldApi[];
+  stale?: boolean;
+  as_of?: string;
 }
 
 export interface TopicsOrgFilterFieldsResponseApi {
@@ -87645,6 +87738,7 @@ export interface OrgProjectRowApi {
   sessions: number;
   sessions_all: number;
   previous_sessions: number;
+  coverage_rate: number;
   daily: number[];
   outcomes: OrgOutcomesApi;
   measure: OrgMeasureApi;
@@ -87699,6 +87793,7 @@ export interface OrgMoverApi {
   to: number;
   delta: number;
   improved: boolean;
+  significant?: boolean;
   sparkline: number[];
   from: number;
 }
@@ -87708,6 +87803,7 @@ export interface TopicsOrgOverviewResultApi {
   total: OrgTotalApi;
   shared_topics: OrgSharedTopicApi[];
   movers: OrgMoverApi[];
+  refreshing?: boolean;
 }
 
 export interface TopicsOrgOverviewResponseApi {
@@ -87817,6 +87913,13 @@ export interface OverviewTopicSortingApi {
   pct: number;
 }
 
+export interface TopicMeasurePointApi {
+  /** @minLength 1 */
+  date: string;
+  value: number;
+  readings?: number;
+}
+
 export interface TopicRowApi {
   /** @minLength 1 */
   id: string;
@@ -87848,7 +87951,7 @@ export interface TopicRowApi {
   description?: string;
   /** @minLength 1 */
   first_seen_at?: string;
-  measure_daily?: TopicSparkPointApi[];
+  measure_daily?: TopicMeasurePointApi[];
   release?: OverviewTopicMarkerApi;
 }
 
@@ -87856,9 +87959,20 @@ export interface TopicOtherApi {
   sessions: number;
   /** @minLength 1 */
   label: string;
+  share: number;
+  users: number;
+  outcomes: OverviewTopicOutcomesApi;
+  feelings: TopicFeelingsApi;
+  measure: TopicRowMeasureApi;
+  cost: OverviewTopicCostApi;
 }
 
 export interface TopicNoProblemApi {
+  sessions: number;
+  share: number;
+}
+
+export interface TopicNoFeelingApi {
   sessions: number;
   share: number;
 }
@@ -87889,11 +88003,13 @@ export interface TopicOverviewApi {
   topics: TopicRowApi[];
   other: TopicOtherApi;
   no_problem: TopicNoProblemApi;
+  no_feeling?: TopicNoFeelingApi;
   feelings: TopicFeelingsApi;
   totals: TopicTotalsApi;
   filters_note: string;
   sorting: OverviewTopicSortingApi;
   updated_at: string;
+  refreshing?: boolean;
 }
 
 export interface TopicOverviewResponseApi {
@@ -88200,6 +88316,7 @@ export interface TopicSetupPreviewV2Api {
   error: string;
   kind: TopicSetupPreviewV2ApiKind;
   daily: TopicDailyCountApi[];
+  judged: boolean;
   first_finding: TopicFirstFindingApi;
   error_code?: string;
 }
@@ -88222,6 +88339,10 @@ export interface TopicSimulationApi {
    */
   was: number;
   cases: number;
+  tried: number;
+  held: number;
+  /** @minLength 1 */
+  through: string;
   finished_at: string;
   fix_run_id: string;
   environment_id: string;
@@ -88365,7 +88486,7 @@ export interface TopicSplitRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -88439,6 +88560,7 @@ export interface SplitCellApi {
   /** @minLength 1 */
   v: string;
   sessions: number;
+  measured: number;
   value: number;
   worse: boolean;
   better: boolean;
@@ -88487,6 +88609,7 @@ export interface TopicSplitResultApi {
   note: string;
   values: SplitValueApi[];
   rows: SplitRowApi[];
+  other: SplitRowApi;
   quiet_count: number;
   sessions_total: number;
   floor: number;
@@ -88553,7 +88676,7 @@ export interface SplitTopicSplitSuggestRequestApi {
   project_id: string;
   /**
    * @minLength 1
-   * @maxLength 64
+   * @pattern ^[a-z0-9][a-z0-9_-]{0,63}$
    */
   lens?: string;
   /** @maxLength 128 */
@@ -88830,6 +88953,7 @@ export const TopicTranscriptTimelineApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptTimelineApiStatus =
@@ -88854,6 +88978,7 @@ export const TopicTranscriptTurnApiRole = {
   user: "user",
   agent: "agent",
   tool: "tool",
+  other: "other",
 } as const;
 
 export type TopicTranscriptToolApiStatus =
@@ -88864,27 +88989,50 @@ export const TopicTranscriptToolApiStatus = {
   error: "error",
 } as const;
 
+export type TopicTranscriptToolApiKind =
+  (typeof TopicTranscriptToolApiKind)[keyof typeof TopicTranscriptToolApiKind];
+
+export const TopicTranscriptToolApiKind = {
+  tool: "tool",
+  step: "step",
+} as const;
+
 export interface TopicTranscriptToolApi {
   /** @minLength 1 */
   name: string;
   status: TopicTranscriptToolApiStatus;
+  kind?: TopicTranscriptToolApiKind;
+  step_kind?: string;
+  input?: string;
+  result?: string;
+  error?: string;
 }
+
+export type TopicTranscriptTurnApiRead =
+  (typeof TopicTranscriptTurnApiRead)[keyof typeof TopicTranscriptTurnApiRead];
+
+export const TopicTranscriptTurnApiRead = {
+  whole: "whole",
+  part: "part",
+  none: "none",
+} as const;
 
 export interface TopicTranscriptTurnApi {
   index: number;
   role: TopicTranscriptTurnApiRole;
   text: string;
-  tool: TopicTranscriptToolApi;
+  tool: TopicTranscriptToolApi | null;
   broke: boolean;
   turn?: number;
   omitted_before?: number;
+  steps_unlisted?: boolean;
+  read?: TopicTranscriptTurnApiRead;
+  cut?: number | null;
 }
 
 export interface TopicTranscriptLinksApi {
-  /** @minLength 1 */
-  session_url: string;
-  /** @minLength 1 */
-  trace_url: string;
+  session_url: string | null;
+  trace_url: string | null;
 }
 
 export interface TopicTranscriptReadingApi {
@@ -88893,15 +89041,99 @@ export interface TopicTranscriptReadingApi {
   quotes: string[];
 }
 
+export type TopicDiagnosisApiSignalsItem =
+  (typeof TopicDiagnosisApiSignalsItem)[keyof typeof TopicDiagnosisApiSignalsItem];
+
+export const TopicDiagnosisApiSignalsItem = {
+  reasked: "reasked",
+  corrected: "corrected",
+  asked_human: "asked_human",
+  left_mid: "left_mid",
+} as const;
+
+export interface TopicDiagnosisQuoteApi {
+  /** @minLength 1 */
+  text: string;
+  turn: number | null;
+  broke?: boolean | null;
+}
+
+export interface TopicDiagnosisMetricsApi {
+  turns: number | null;
+  duration_ms: number | null;
+  tokens: number | null;
+  cost_usd: number | null;
+  error_count: number | null;
+}
+
+export interface TopicDiagnosisEvalApi {
+  /** @minLength 1 */
+  name: string;
+  passed: boolean | null;
+  score: number | null;
+  label: string;
+}
+
+export type TopicVerdictApiVerdict =
+  (typeof TopicVerdictApiVerdict)[keyof typeof TopicVerdictApiVerdict];
+
+export const TopicVerdictApiVerdict = {
+  right: "right",
+  wrong: "wrong",
+} as const;
+
+export interface TopicVerdictPersonApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
+}
+
+export interface TopicVerdictApi {
+  verdict: TopicVerdictApiVerdict;
+  nothing_broke: boolean;
+  turn: number | null;
+  by: TopicVerdictPersonApi | null;
+  mine: boolean;
+  /** @minLength 1 */
+  at: string;
+}
+
+export interface TopicDiagnosisApi {
+  by_model: boolean;
+  failure_present: boolean;
+  title: string;
+  sentence: string;
+  mode: string;
+  wanted: string;
+  wanted_label: string;
+  did: string;
+  feeling: string;
+  feeling_words: string;
+  signals: TopicDiagnosisApiSignalsItem[];
+  quotes: TopicDiagnosisQuoteApi[];
+  broke_turn: number | null;
+  read_at: string | null;
+  metrics: TopicDiagnosisMetricsApi;
+  evals: TopicDiagnosisEvalApi[];
+  verdict?: TopicVerdictApi | null;
+}
+
+export interface TopicTranscriptExchangeApi {
+  turn: number;
+  started_at: string | null;
+  latency_ms: number | null;
+  trace_id: string;
+  trace_url: string | null;
+}
+
 export interface TopicTranscriptApi {
   /** @minLength 1 */
   unit_id: string;
   unit: TopicTranscriptApiUnit;
   unit_label: SessionsTopicUnitLabelApi;
-  /** @minLength 1 */
-  started_at: string;
+  started_at: string | null;
   outcome: TopicTranscriptApiOutcome;
-  topic: TopicTranscriptTopicApi;
+  topic: TopicTranscriptTopicApi | null;
   summary: string;
   chips: TopicExampleChipApi[];
   timeline: TopicTranscriptTimelineApi[];
@@ -88909,12 +89141,48 @@ export interface TopicTranscriptApi {
   links: TopicTranscriptLinksApi;
   text_missing?: boolean;
   content_unavailable?: boolean;
-  reading?: TopicTranscriptReadingApi;
+  reading?: TopicTranscriptReadingApi | null;
+  diagnosis?: TopicDiagnosisApi | null;
+  verdicts?: TopicVerdictApi[];
+  exchanges?: TopicTranscriptExchangeApi[];
 }
 
 export interface TopicTranscriptResponseApi {
   status?: boolean;
   result: TopicTranscriptApi;
+}
+
+export interface TopicVerdictsApi {
+  /** @minLength 1 */
+  unit_id: string;
+  /** @minLength 1 */
+  lens: string;
+  /** @minLength 1 */
+  read_at: string;
+  verdicts: TopicVerdictApi[];
+}
+
+export interface TopicVerdictsResponseApi {
+  status?: boolean;
+  result: TopicVerdictsApi;
+}
+
+export interface TopicVerdictRequestApi {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
+  read_at: string;
+  verdict: "right" | "wrong" | null;
+  nothing_broke?: boolean;
+  turn?: number | null;
 }
 
 export interface TopicTopicOutcomesApi {
@@ -89057,6 +89325,7 @@ export interface TopicSeriesPointApi {
   date: string;
   sessions: number;
   measure: number;
+  readings?: number;
   ended_badly?: number;
 }
 
@@ -89233,10 +89502,12 @@ export interface TopicDetailResultApi {
   goal?: number;
   /** @minLength 1 */
   goal_why?: string;
+  goal_behind?: boolean;
   count_goal?: TopicCountGoalApi;
   errors?: number;
   route?: TopicRouteApi;
   partial?: boolean;
+  refreshing?: boolean;
 }
 
 export interface TopicDetailResponseApi {
@@ -89264,6 +89535,91 @@ export interface TopicErrorsApi {
 export interface TopicErrorsResponseApi {
   status?: boolean;
   result: TopicErrorsApi;
+}
+
+export interface TopicLoopEvalApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  question: string;
+  sampling_rate: number;
+  run_id: string;
+  answers_id: string;
+  shared: boolean;
+  answers: number;
+  issues: string[];
+  issue_count: number;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export interface TopicLoopDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  rows: number;
+  expected_rows: number;
+  filling: boolean;
+  filters: string;
+  made_by: TopicMakerApi;
+  created_at: string;
+}
+
+export type TopicLoopEpochApiState =
+  (typeof TopicLoopEpochApiState)[keyof typeof TopicLoopEpochApiState];
+
+export const TopicLoopEpochApiState = {
+  running: "running",
+  won: "won",
+  no_fix: "no_fix",
+  ended: "ended",
+} as const;
+
+export interface TopicLoopEpochApi {
+  state: TopicLoopEpochApiState;
+  fix_run_id: string;
+  import_id: string;
+}
+
+export interface TopicLoopTestsApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  import_id: string;
+  sent: number;
+  waiting: number;
+  drafting: number;
+  to_review: number;
+  to_save: number;
+  added: number;
+  archived: number;
+  held_ids: string[];
+  left_ids: string[];
+  epoch: TopicLoopEpochApi;
+  created_at: string;
+}
+
+export interface TopicLoopSharedApi {
+  environment_id: string;
+  /** @minLength 1 */
+  environment_name: string;
+  session_ids: string[];
+  archived_ids: string[];
+  tests: number;
+  covers: boolean;
+}
+
+export interface TopicLoopApi {
+  eval: TopicLoopEvalApi;
+  dataset: TopicLoopDatasetApi;
+  tests: TopicLoopTestsApi[];
+  shared: TopicLoopSharedApi[];
+}
+
+export interface TopicLoopResponseApi {
+  status?: boolean;
+  result: TopicLoopApi;
 }
 
 export interface TopicRootCauseRequestApi {
@@ -89320,17 +89676,17 @@ export const TopicExampleCardApiOutcome = {
 export interface TopicExampleCardApi {
   /** @minLength 1 */
   unit_id: string;
-  /** @minLength 1 */
-  started_at: string;
+  started_at: string | null;
   outcome: TopicExampleCardApiOutcome;
   user_id: string;
   chips: TopicExampleChipApi[];
   ask: string;
   broke_reply: string;
-  broke_turn: number;
+  broke_turn: number | null;
   summary: string;
   moved_out: boolean;
   tool_failed?: boolean;
+  diagnosis?: TopicDiagnosisApi | null;
 }
 
 export interface TopicSessionsDayApi {
@@ -89339,13 +89695,27 @@ export interface TopicSessionsDayApi {
   this_week: boolean;
 }
 
+export interface TopicSessionsCheckedApi {
+  total: number;
+  right: number;
+}
+
+export interface TopicSessionsOutcomesApi {
+  resolved: number;
+  partial: number;
+  escalated: number;
+  unresolved: number;
+  unclear: number;
+}
+
 export interface TopicSessionsApi {
   total: number;
   rows: TopicExampleCardApi[];
-  /** @minLength 1 */
-  next_cursor: string;
-  daily: TopicSessionsDayApi[];
+  next_cursor: string | null;
+  daily: TopicSessionsDayApi[] | null;
   ids?: string[];
+  checked?: TopicSessionsCheckedApi | null;
+  outcomes?: TopicSessionsOutcomesApi;
 }
 
 export interface TopicSessionsResponseApi {
@@ -89628,6 +89998,11 @@ export interface TraceSessionGraphDataRequestApi {
   /** Accepted for older clients and ignored for SYSTEM_METRIC graphs: each system metric has one statistic, named by the response's metric_statistic. Latency is always the mean (avg) span latency. */
   property?: string;
   req_data_config: TraceSessionGraphDataRequestApiReqDataConfig;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type ObserveGraphDataErrorResponseApiType =
@@ -89998,6 +90373,9 @@ export interface TraceSessionListTopicQueryApi {
   topic?: string;
 }
 
+/**
+ * The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted.
+ */
 export type TraceSessionDetailResultApiSessionMetadata = {
   [key: string]: unknown;
 };
@@ -90007,6 +90385,7 @@ export type TraceSessionDetailResultApiResponseItem = {
 };
 
 export interface TraceSessionDetailResultApi {
+  /** The facts of the session as a whole. With 'navigation=none' the first page also has 'total_evals': how many eval results the whole session has, those of its single traces not counted, or null when they could not be counted. */
   session_metadata: TraceSessionDetailResultApiSessionMetadata;
   cost_coverage?: CostCoverageApi;
   capture_coverage?: CaptureCoverageApi;
@@ -90019,9 +90398,23 @@ export interface TraceSessionDetailResponseApi {
   result: TraceSessionDetailResultApi;
 }
 
+/**
+ * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+ */
+export type TraceSessionRetrieveQueryApiNavigation =
+  (typeof TraceSessionRetrieveQueryApiNavigation)[keyof typeof TraceSessionRetrieveQueryApiNavigation];
+
+export const TraceSessionRetrieveQueryApiNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
+
 export interface TraceSessionRetrieveQueryApi {
   /** JSON-encoded object. */
   navigation_context?: string;
+  /** What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces. */
+  navigation?: TraceSessionRetrieveQueryApiNavigation;
   user_id?: string;
   /**
    * JSON-encoded canonical filter list.
@@ -90197,6 +90590,11 @@ export interface TraceAgentGraphQueryApi {
   filters?: string;
   /** Recompute and atomically replace the last exact graph snapshot. */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export type TraceEvalOptionApiOutputType =
@@ -90354,6 +90752,11 @@ export interface TraceGraphDataRequestApi {
   remove_simulation_calls?: boolean;
   /** Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set. */
   simulation_filter?: TraceGraphDataRequestApiSimulationFilter;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.
+   * @maxLength 128
+   */
+  topic?: string;
 }
 
 export interface TracePropertiesResponseApi {
@@ -90519,6 +90922,7 @@ export interface TraceListTableRowApi {
   model?: string | null;
   provider?: string | null;
   user_id?: string | null;
+  trace_session_id?: string | null;
   cost?: number | null;
   total_tokens?: number | null;
   prompt_tokens?: number | null;
@@ -93477,6 +93881,13 @@ export interface WhyChangePointsResponseApi {
   result: WhyChangePointsResultApi;
 }
 
+export type WhyChangesSummaryApiUncheckedItem =
+  (typeof WhyChangesSummaryApiUncheckedItem)[keyof typeof WhyChangesSummaryApiUncheckedItem];
+
+export const WhyChangesSummaryApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export type WhyChangeEventApiKind =
   (typeof WhyChangeEventApiKind)[keyof typeof WhyChangeEventApiKind];
 
@@ -93498,8 +93909,9 @@ export interface WhyChangeEventApi {
   label: string;
   at: string;
   origin: string;
-  moved: boolean;
-  explanation_id: string;
+  replaces?: string;
+  moved?: boolean;
+  explanation_id?: string;
 }
 
 export interface WhyChangesSummaryApi {
@@ -93513,6 +93925,7 @@ export interface WhyChangesSummaryApi {
   text: string;
   /** @minLength 1 */
   tooltip: string;
+  unchecked: WhyChangesSummaryApiUncheckedItem[];
   events?: WhyChangeEventApi[];
 }
 
@@ -93695,6 +94108,7 @@ export interface WhyCompareResultApi {
   effect: number | null;
   p: number | null;
   share: number | null;
+  later_share: number | null;
   balance: WhyBalanceApi;
   reweighted_effect: number | null;
   also_moved: WhyAlsoMovedApi[];
@@ -93930,9 +94344,17 @@ export interface WhyEventApi {
   diff: WhyEventApiDiff;
 }
 
+export type WhyEventsResultApiUncheckedItem =
+  (typeof WhyEventsResultApiUncheckedItem)[keyof typeof WhyEventsResultApiUncheckedItem];
+
+export const WhyEventsResultApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
 export interface WhyEventsResultApi {
   sources: WhySourceApi[];
   events: WhyEventApi[];
+  unchecked: WhyEventsResultApiUncheckedItem[];
 }
 
 export interface WhyEventsResponseApi {
@@ -93983,6 +94405,7 @@ export interface WhyExplanationSummaryApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
 }
 
 export interface WhyExplanationListResultApi {
@@ -94141,6 +94564,7 @@ export interface WhyExplanationRequestApi {
   topic_filters?: WhyExplanationRequestApiTopicFiltersItem[];
   filters_from?: string;
   split_at?: string;
+  before_end?: string;
 }
 
 export type WhyExplanationCreatedApiStatus =
@@ -94281,6 +94705,7 @@ export interface WhyExplanationDetailApi {
   snapshot_at: string;
   saved_at: string;
   created_at: string;
+  topic_gone: boolean;
   progress: WhyExplanationDetailApiProgress;
   request: WhyExplanationDetailApiRequest;
   result: WhyExplanationDetailApiResult;
@@ -94399,6 +94824,27 @@ export const WhyRefApiDirection = {
   down: "down",
 } as const;
 
+export type WhyRefApiUncheckedItem =
+  (typeof WhyRefApiUncheckedItem)[keyof typeof WhyRefApiUncheckedItem];
+
+export const WhyRefApiUncheckedItem = {
+  speech: "speech",
+} as const;
+
+export type WhyRefApiUnreadItem =
+  (typeof WhyRefApiUnreadItem)[keyof typeof WhyRefApiUnreadItem];
+
+export const WhyRefApiUnreadItem = {
+  prompt: "prompt",
+  model: "model",
+  agent: "agent",
+  tool: "tool",
+  kb: "kb",
+  gateway: "gateway",
+  eval: "eval",
+  traffic: "traffic",
+} as const;
+
 export type WhyRefApiCreate = { [key: string]: unknown };
 
 export interface WhyRefApi {
@@ -94411,6 +94857,8 @@ export interface WhyRefApi {
   create: WhyRefApiCreate;
   /** @minimum 0 */
   fits: number;
+  unchecked: WhyRefApiUncheckedItem[];
+  unread: WhyRefApiUnreadItem[];
 }
 
 export type WhyLookupResultApiResults = { [key: string]: WhyRefApi };
@@ -107024,6 +107472,10 @@ export type TracerEvalTaskSamplingAuditParams = {
 
 export type TracerEvalTaskUnpauseEvalTaskParams = {
   eval_task_id: string;
+  /**
+   * For a continuous task: go on with what arrives from now on. What came while it was stopped, and what it had not answered before, stays unanswered and costs nothing. Without it a resumed task answers those too.
+   */
+  from_now?: boolean;
 };
 
 export type TracerExportSchedulesListParams = {
@@ -108089,12 +108541,13 @@ export type TracerProjectGetUsersAggregateGraphDataParams = {
 };
 
 export type TracerProjectListProjectIdsParams = {
+  name?: string;
+  project_type?: string;
+  sort_by?: string;
+  sort_direction?: string;
   /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
+   * @minimum 1
+   * @maximum 100
    */
   limit?: number;
 };
@@ -109056,6 +109509,27 @@ export type TracerTopicsAlertsListParams = {
   topic_id?: string;
 };
 
+export type TracerTopicsAlertsLevelListParams = {
+  project_id: string;
+  topic_id: string;
+  kind: TracerTopicsAlertsLevelListKind;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  measure?: string;
+  threshold?: number;
+};
+
+export type TracerTopicsAlertsLevelListKind =
+  (typeof TracerTopicsAlertsLevelListKind)[keyof typeof TracerTopicsAlertsLevelListKind];
+
+export const TracerTopicsAlertsLevelListKind = {
+  measure_below: "measure_below",
+  measure_above: "measure_above",
+  volume_below: "volume_below",
+} as const;
+
 export type TracerTopicsChangesListParams = {
   project_id: string;
   /**
@@ -109189,6 +109663,7 @@ export type TracerTopicsMeasuresListParams = {
 export type TracerTopicsOrgFilterFieldsListParams = {
   start?: string;
   end?: string;
+  retry?: boolean;
 };
 
 export type TracerTopicsOrgOverviewListParams = {
@@ -109329,6 +109804,22 @@ export type TracerTopicsTranscriptListParams = {
    * @maxLength 64
    */
   lens?: string;
+  words?: boolean;
+  all_traces?: boolean;
+};
+
+export type TracerTopicsVerdictsListParams = {
+  project_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  unit_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  lens: string;
 };
 
 export type TracerTopicsReadParams = {
@@ -109411,6 +109902,10 @@ export type TracerTopicsErrorsListParams = {
   end?: string;
 };
 
+export type TracerTopicsLoopListParams = {
+  project_id: string;
+};
+
 export type TracerTopicsSessionsListParams = {
   project_id: string;
   start?: string;
@@ -109433,6 +109928,14 @@ export type TracerTopicsSessionsListParams = {
    * @maximum 5000
    */
   limit?: number;
+  ended_badly?: boolean;
+  outcomes?: boolean;
+  /**
+   * @minimum 0
+   * @maximum 5000
+   */
+  offset?: number;
+  words?: boolean;
 };
 
 export type TracerTopicsSessionsListKind =
@@ -109634,6 +110137,10 @@ export type TracerTraceSessionListSessionsParams = {
 
 export type TracerTraceSessionQueryParams = {
   navigation_context?: string;
+  /**
+   * What to say of the sessions before and after this one. 'list' adds them to the first page, 'none' leaves them out and does not look for them, 'only' returns the two and no traces.
+   */
+  navigation?: TracerTraceSessionQueryNavigation;
   user_id?: string;
   /**
    * @minLength 1
@@ -109653,6 +110160,15 @@ export type TracerTraceSessionQueryParams = {
    */
   page_size?: number;
 };
+
+export type TracerTraceSessionQueryNavigation =
+  (typeof TracerTraceSessionQueryNavigation)[keyof typeof TracerTraceSessionQueryNavigation];
+
+export const TracerTraceSessionQueryNavigation = {
+  list: "list",
+  none: "none",
+  only: "only",
+} as const;
 
 export type TracerTraceListParams = {
   /**
@@ -109690,6 +110206,11 @@ export type TracerTraceAgentGraphParams = {
    * Recompute and atomically replace the last exact graph snapshot.
    */
   refresh?: boolean;
+  /**
+   * A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.
+   * @maxLength 128
+   */
+  topic?: string;
 };
 
 export type TracerTraceGetEvalNamesParams = {

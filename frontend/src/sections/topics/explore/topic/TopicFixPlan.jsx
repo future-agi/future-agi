@@ -28,6 +28,8 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import { CLOSE_LOOP_ID, CreateEvalStep, StepTile } from "./CloseLoop";
 import { useEvalStep, evalQuestion } from "./closeLoopApi";
+import { ChoiceList } from "./loop/LoopParts";
+import { useLeadBack } from "./loop/useLeadBack";
 
 const ObserveHandoff = lazy(
   () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
@@ -221,6 +223,10 @@ export default function TopicFixPlan({
   });
   const saveAlert = useSaveTopicAlert();
   const deleteAlert = useDeleteTopicAlert();
+  // The days a report read.
+  const [from, to] = Array.isArray(run?.scope?.window) ? run.scope.window : [];
+  // The environment a report's cases are taken to leads back to this page.
+  const leadBack = useLeadBack({ topic, units: { many: unit } });
   const picking = canRun && (active === "dataset" || active === "simulate");
   const saved = useRunUnits(run?.id, { enabled: picking && !live });
   const fresh = useTopicSessions(projectId, topic.id, {
@@ -293,10 +299,11 @@ export default function TopicFixPlan({
     leaveAction();
   };
   const title = {
-    dataset: "Build dataset",
-    simulate: "Simulate fix",
+    dataset: live ? "Build dataset" : "Build tests",
+    simulate: live ? "Simulate fix" : "Build tests",
     watch: "Watch after release",
   }[active];
+  const openDataset = () => navigate(`/dashboard/develop/${created}?tab=data`);
   const value = Number(threshold);
   const kind = watchKind({ basic, now, threshold: value });
   const watchNote =
@@ -488,38 +495,41 @@ export default function TopicFixPlan({
               onClick={onEval}
             />
           ))}
-        <StepTile
-          n={2}
-          title={created ? "Open dataset" : "Build dataset"}
-          meta={
-            created
-              ? live
-                ? "Done · in Datasets"
-                : "Check processing"
-              : live
-                ? "Lands in Datasets"
-                : "Review failed cases"
-          }
-          done={live && Boolean(created)}
-          tip={
-            created
-              ? "Open the dataset to check row processing."
-              : "Review failed cases before creating a dataset."
-          }
-          onClick={() =>
-            created
-              ? navigate(`/dashboard/develop/${created}?tab=data`)
-              : setActive("dataset")
-          }
-        />
-        <StepTile
-          ref={simulator}
-          n={3}
-          title="Simulate fix"
-          meta={live ? "Lands in Simulate" : "Use an environment"}
-          tip="Review failed cases before choosing an environment."
-          onClick={() => setActive("simulate")}
-        />
+        {live ? (
+          <>
+            <StepTile
+              n={2}
+              title={created ? "Open dataset" : "Build dataset"}
+              meta={created ? "Done · in Datasets" : "Lands in Datasets"}
+              done={Boolean(created)}
+              tip={
+                created
+                  ? "Open the dataset to check row processing."
+                  : "Review failed cases before creating a dataset."
+              }
+              onClick={() => (created ? openDataset() : setActive("dataset"))}
+            />
+            <StepTile
+              ref={simulator}
+              n={3}
+              title="Simulate fix"
+              meta="Lands in Simulate"
+              tip="Review failed cases before choosing an environment."
+              onClick={() => setActive("simulate")}
+            />
+          </>
+        ) : (
+          // One step with two ways, as on a live topic's page.
+          <StepTile
+            ref={simulator}
+            n={2}
+            title="Build tests"
+            meta={created ? "Dataset built" : "Dataset or environment"}
+            done={Boolean(created)}
+            tip="Up to 50 failed cases as a dataset, or as tests in an environment."
+            onClick={() => setActive("dataset")}
+          />
+        )}
         {live ? (
           <StepTile
             n={4}
@@ -549,7 +559,7 @@ export default function TopicFixPlan({
         ) : (
           !askDenied && (
             <CreateEvalStep
-              n={4}
+              n={3}
               title="Watch after release"
               projectId={projectId}
               topic={topic}
@@ -567,6 +577,9 @@ export default function TopicFixPlan({
             projectId={projectId}
             kind={unit === "sessions" ? "session" : "trace"}
             ids={handoff}
+            topic={live ? undefined : { name: topic.name }}
+            window={from && to ? { start: from, end: to } : undefined}
+            onLeave={live ? undefined : leadBack}
             onClose={() => setHandoff(null)}
           />
         </Suspense>
@@ -584,6 +597,29 @@ export default function TopicFixPlan({
             <Typography variant="m3" sx={{ overflowWrap: "anywhere" }}>
               {topic.name}
             </Typography>
+            {picking && !live && (
+              <ChoiceList
+                label="Build tests as"
+                value={active}
+                onChange={setActive}
+                disabled={pending}
+                options={[
+                  {
+                    value: "dataset",
+                    title: "Dataset",
+                    text: "The cases as rows, for experiments and prompts.",
+                    made: Boolean(created),
+                    state: created ? "Built" : "Free",
+                  },
+                  {
+                    value: "simulate",
+                    title: "Environment",
+                    text: "The cases as tests your agent is run against.",
+                    state: "Uses credits",
+                  },
+                ]}
+              />
+            )}
             {picking &&
               (read.isError ? (
                 <Alert
@@ -602,7 +638,12 @@ export default function TopicFixPlan({
               ) : (
                 <Alert severity="info">No eligible cases in this window.</Alert>
               ))}
-            {active === "dataset" && (
+            {active === "dataset" && created && !live && (
+              <Typography variant="s1" color="text.secondary">
+                The dataset is in Datasets, where its rows are filled in.
+              </Typography>
+            )}
+            {active === "dataset" && !(created && !live) && (
               <>
                 <TextField
                   label="Dataset name"
@@ -628,6 +669,12 @@ export default function TopicFixPlan({
                 No environment can take this project yet. The next step shows
                 what to set up.
               </Alert>
+            )}
+            {picking && !live && (
+              <Typography variant="s1" color="text.secondary">
+                A saved report keeps no list of what is made from it: look for
+                it in Datasets or in Simulate.
+              </Typography>
             )}
             {active === "watch" && (
               <>
@@ -691,15 +738,21 @@ export default function TopicFixPlan({
           <Button disabled={pending} onClick={close} color="inherit">
             Cancel
           </Button>
-          <Button variant="contained" disabled={disabled} onClick={submit}>
-            {pending
-              ? "Saving…"
-              : active === "dataset"
-                ? "Create dataset"
-                : active === "simulate"
-                  ? "Choose environment"
-                  : "Save alert"}
-          </Button>
+          {active === "dataset" && created && !live ? (
+            <Button variant="contained" onClick={openDataset}>
+              Open dataset
+            </Button>
+          ) : (
+            <Button variant="contained" disabled={disabled} onClick={submit}>
+              {pending
+                ? "Saving…"
+                : active === "dataset"
+                  ? "Create dataset"
+                  : active === "simulate"
+                    ? "Choose environment"
+                    : "Save alert"}
+            </Button>
+          )}
         </DialogActions>
       </ClosableDialog>
     </Stack>

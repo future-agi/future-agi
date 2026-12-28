@@ -154,7 +154,7 @@ export default function Written({ projectId, report, given }) {
               entries={entries}
               index={index}
               more={more}
-              href={itemHref(projectId, entry.item, details.items_from)}
+              href={itemHref(projectId, entry.item)}
               data-testid="score-written"
               sx={{
                 ...OPENS_SX,

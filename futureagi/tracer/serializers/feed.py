@@ -244,6 +244,9 @@ class RcaTrailStepSerializer(serializers.Serializer):
     synthesis = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     fix = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     confidence = serializers.CharField(required=False, allow_null=True)
+    suggested_questions = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class RcaSummarySerializer(serializers.Serializer):

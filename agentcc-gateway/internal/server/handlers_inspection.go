@@ -69,16 +69,7 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 		if err := call(ctx, rc); err != nil {
 			return err
 		}
-		response := rc.Response
-		if rc.GuardrailResponse != nil {
-			response = rc.GuardrailResponse
-		}
-		if rc.SelectedGuardrailResponse != nil {
-			response = rc.SelectedGuardrailResponse
-		}
-		if rc.GuardrailOutputUnsupported == "" && completeTextResponse(response) {
-			rc.Inspection.Complete(models.InspectionOutput, response)
-		}
+		completeOutputInspection(rc)
 		return nil
 	}
 	if commit != nil {

@@ -814,7 +814,8 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:      resp.Usage.toUsage(),
+		CallsWhole: len(toolCalls) > 0 && resp.Content[len(resp.Content)-1].Type != "tool_use",
 	}
 }
 

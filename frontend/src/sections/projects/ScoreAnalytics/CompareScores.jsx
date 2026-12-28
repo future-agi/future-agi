@@ -65,7 +65,7 @@ const ticksOf = (min, max, type) =>
     ? [...Array(Math.floor(max - min) + 1).keys()].map((step) => min + step)
     : [min, (min + max) / 2, max];
 
-function Points({ projectId, points, x, y, itemsFrom }) {
+function Points({ projectId, points, x, y }) {
   const stops = useOneTabStop();
   // The scale of the score, where it has one, so that answers between 0 and
   // 0.6 of 1 look like that; wider where an answer lies outside it.
@@ -154,7 +154,7 @@ function Points({ projectId, points, x, y, itemsFrom }) {
             item: refOf(point),
             said,
           }));
-          const href = itemHref(projectId, entries[0].item, itemsFrom);
+          const href = itemHref(projectId, entries[0].item);
           // The area grows with how many there are, up to what still fits.
           const size = Math.min(DOT.most, DOT.one * Math.sqrt(count));
           return (
@@ -212,10 +212,9 @@ Points.propTypes = {
   points: PropTypes.array.isRequired,
   x: axisShape.isRequired,
   y: axisShape.isRequired,
-  itemsFrom: PropTypes.string,
 };
 
-function Cells({ projectId, label, agreement, itemsFrom }) {
+function Cells({ projectId, label, agreement }) {
   const theme = useTheme();
   const { labels, matrix, pairs } = agreement;
   const { rows, columns } = crossedAnswers(agreement);
@@ -317,7 +316,7 @@ function Cells({ projectId, label, agreement, itemsFrom }) {
           <>
             {said}:{" "}
             {entries.map(({ item }, index) => {
-              const href = itemHref(projectId, item, itemsFrom);
+              const href = itemHref(projectId, item);
               // Several spans can be of one trace.
               const id = item.span_id || item.trace_id;
               return (
@@ -350,7 +349,6 @@ Cells.propTypes = {
   projectId: PropTypes.string,
   label: PropTypes.object.isRequired,
   agreement: PropTypes.object.isRequired,
-  itemsFrom: PropTypes.string,
 };
 
 /** Which other score this one is set against, if any. */
@@ -391,13 +389,7 @@ CompareWith.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-export default function CompareScores({
-  projectId,
-  label,
-  scale,
-  agreement,
-  itemsFrom,
-}) {
+export default function CompareScores({ projectId, label, scale, agreement }) {
   const say = (text) => (
     <Typography
       sx={{
@@ -434,15 +426,9 @@ export default function CompareScores({
           points={agreement.points}
           x={{ name: label.name, type: label.type, scale }}
           y={{ name: other.name, type: other.type, scale: agreement.scale }}
-          itemsFrom={itemsFrom}
         />
       ) : (
-        <Cells
-          projectId={projectId}
-          label={label}
-          agreement={agreement}
-          itemsFrom={itemsFrom}
-        />
+        <Cells projectId={projectId} label={label} agreement={agreement} />
       )}
       {numeric && agreement.points_truncated && (
         <Typography variant="caption" sx={{ color: "text.tertiary" }}>
@@ -458,5 +444,4 @@ CompareScores.propTypes = {
   label: PropTypes.object.isRequired,
   scale: PropTypes.object,
   agreement: PropTypes.object,
-  itemsFrom: PropTypes.string,
 };

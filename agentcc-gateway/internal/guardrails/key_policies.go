@@ -57,6 +57,12 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 		// The policy's checks that rewrite the request, as configured, for
 		// writeKeyPolicyRewrites.
 		var rewriters []wireRewriter
+		// The policy's checks are collected before one of them runs, so they share this
+		// answer. The next policy asks again: a check of this one may rewrite the payload.
+		unsupportedRoute := sync.OnceValues(func() (code, reason string) {
+			_, code, reason = inspectionCapability(rc, stage, true)
+			return code, reason
+		})
 		for _, c := range entry.checks {
 			if selectedCheckStage(rc, c.g) != stage {
 				continue
@@ -81,7 +87,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				}
 			}
 			if !masks || rc.Request == nil {
-				c = keyPolicyRouteCheck(rc, c)
+				if code, reason := unsupportedRoute(); reason != "" {
+					c.g = unsupportedRouteCheck{name: c.name, code: code, reason: reason, stage: stage}
+				}
 			} // else it rewrites what it reads of a chat request, as an organization's check does
 			refuses := parseAction(c.check.Action) == ActionBlock || redacts && rc.PassThrough == nil
 			if unsupported, ok := c.g.(unsupportedRouteCheck); ok && !monitor && refuses {

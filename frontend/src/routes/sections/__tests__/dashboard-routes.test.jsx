@@ -114,6 +114,27 @@ describe("dashboard route registry", () => {
     expect(observeRoute?.element?.type).toBe(ObserveToHub);
   });
 
+  // A link somebody was sent opens the session, not the project's tabs.
+  it("gives a session a page of its own beside the project page", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const address = paths.dashboard.observeSession("p-1", "s-1");
+    expect(address).toBe("/dashboard/observe/p-1/session/s-1");
+    expect(
+      paths.dashboard.observeSession("p-1", "s-1", {
+        traceId: "t-1",
+        turn: 12,
+      }),
+    ).toBe(`${address}?trace=t-1&turn=12`);
+    const matched = matchRoutes([dashboardRoute], address);
+    expect(matched?.at(-1)?.route.path).toBe(
+      "observe/:observeId/session/:sessionId",
+    );
+    expect(matched?.at(-1)?.params).toMatchObject({
+      observeId: "p-1",
+      sessionId: "s-1",
+    });
+  });
+
   // The Insights hub mounts the same pages in the same gates as Observe.
   it("puts every Insights hub route behind the hub flag gate", () => {
     const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });

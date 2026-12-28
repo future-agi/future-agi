@@ -2263,7 +2263,7 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", "AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES"]
-    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 54 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
+    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 46 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) and a tenth of it for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
     setups = ["S", "D", "H"]
     text = "Bytes that the request bodies in progress on the gateway may take together, so that many large ones do not use up its memory, and the most that those of one organization take. A large body that does not fit waits up to 30 seconds, then gets `503` `server_overloaded` with `Retry-After: 1`. Small bodies are not counted. The default is lower when the gateway config turns on a response cache in memory. `0` for the first turns both off, unless you set the second. `0` for the second lets one organization use the whole limit. If you raise the first, give the gateway more memory too. The names in the gateway config are `server.max_in_flight_body_bytes` and `server.max_org_in_flight_body_bytes`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 
@@ -2632,7 +2632,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["RETENTION_DELETES_DATA"]
     default = "not set: the nightly jobs only count"
     setups = ["S", "D", "H"]
-    text = "Whether the nightly retention jobs delete expired gateway logs, eval results, simulation recordings the live-view turns of finished runs and what was written about expired traces (Insight reports, explanations, Topics) for good: `true` or `false`, in upper or lower case. Not set, they delete only gateway logs, and only by the request log days that somebody saved in the gateway settings of this server; everything else past its days is counted and logged as `retention_would_delete`. `false` deletes none of these at all; live-view heartbeats, which say nothing once a run has ended, are not covered. Set `true` only on a release whose notes name both of these changes: a contract keeps the days of its own plan, and days that were saved before the update wait until somebody saves them again. Before them, data is deleted by days that nobody agreed on. Look at `python manage.py retention_report` first: it lists the rows, their age and the days for each organization, and changes nothing. As long as it says DO NOT TURN THE DELETION ON, because a contract promises more days than the jobs go by, do not set `true`. An Insight report goes by the age of the text it read itself; a younger one keeps the names and descriptions of its categories, also those that an older report found. Texts that were copied into an expired report or Instant eval stay in the database: they are hidden, not removed. To stop, set `false` for the workers and restart them; a night that was cut short does no harm. Deleted data cannot be recovered, so back the database and the object storage up first. Set it for the backend and the workers. Helm: `config.extraEnv`."
+    text = "Whether the nightly retention jobs delete expired gateway logs, eval results, simulation recordings, the live-view turns of finished runs and what was written about expired traces (Insight reports, explanations, Topics) for good: `true` or `false`, in upper or lower case. Not set, they delete only gateway logs, and only by the request log days that somebody saved in the gateway settings of this server; everything else past its days is counted and logged as `retention_would_delete`. `false` deletes none of these at all; live-view heartbeats, which say nothing once a run has ended, are not covered. Set `true` only on a release whose notes name both of these changes: a contract keeps the days of its own plan, and days that were saved before the update wait until somebody saves them again. Before them, data is deleted by days that nobody agreed on. Look at `python manage.py retention_report` first: it lists the rows, their age and the days for each organization, and changes nothing. As long as it says DO NOT TURN THE DELETION ON, because a contract promises more days than the jobs go by, do not set `true`. An Insight report goes by the age of the text it read itself; a younger one keeps the names and descriptions of its categories, also those that an older report found. Texts that were copied into an expired report or Instant eval stay in the database: they are hidden, not removed. To stop, set `false` for the workers and restart them; a night that was cut short does no harm. Deleted data cannot be recovered, so back the database and the object storage up first. Set it for the backend and the workers. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_DAYS"]
@@ -3407,6 +3407,18 @@ container start (or when its image is built).
     text = "Daily live processing limit per project. Set from 0 to 1000000 on API and workers. The initial backfill has its own limit."
 
     [[part.section.row]]
+    keys = ["TOPICS_READER_CONNECTIONS"]
+    default = "by `GRANIAN_WORKERS`: `32` for one web process, `16` each for two, `12` each for three to eight, then a share of 96"
+    setups = ["S", "D", "H"]
+    text = "Extra PostgreSQL connections one API or worker process may open to read the parts of a Topics page at the same time. They are opened for a read and closed after it. One page takes at most 16, and the next build of a page or map, read behind the one shown, takes one of its own. A page that finds none free reads its parts one after another: with `4`, a filtered topic page over a large project takes about a third longer. `0` never opens any. Count them in `max_connections`: replicas x web processes x this value, on top of the connections of requests and activities. A Temporal worker, which reads Topics pages ahead, counts as one more process with `32`. The default keeps one container's web processes within 96, a third of the 300 connections that Distributed's and the chart's bundled PostgreSQL allow (Standalone's allows 200). Lower it, or put a pooler in front, when replicas times that is more than PostgreSQL can spare. From 0 to 256. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["TOPICS_READ_WORK_MEM"]
+    default = "`0`: Postgres's own `work_mem`"
+    setups = ["S", "D", "H"]
+    text = "The memory each sort and hash of a Topics read over a period's sessions may use, for example `64MB`, set for that read's transaction only. More lets a project with millions of sessions a week count its distinct users without temporary files. A parallel read takes it from the database's shared memory: raise it only where Postgres has room there (a container's `/dev/shm` is 64 MB unless its `shm_size` says otherwise). A read that finds too little runs again without parallel workers, which is slower than leaving this at `0`. Any value that is not a Postgres memory size counts as `0`."
+
+    [[part.section.row]]
     keys = ["TOPICS_LOCAL_MODEL_DIR", "TOPICS_EMBED_MODEL"]
     default = "unset"
     setups = ["S", "D", "H"]
@@ -3453,6 +3465,12 @@ container start (or when its image is built).
     default = "`off`"
     setups = ["S", "D", "H"]
     text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["ASK_VERSION_SPLIT"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) lets an Instant eval question split its answers by prompt version: each run stores the prompt version of every row it reads. Runs made while it is off have no version to split by. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["WHY_EXPLAINER"]

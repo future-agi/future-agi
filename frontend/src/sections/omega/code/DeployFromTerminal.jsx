@@ -135,10 +135,11 @@ export default function DeployFromTerminal({ project }) {
               color="text.primary"
               data-testid="terminal-not-kept"
             >
-              The command does not keep{" "}
+              The command does not name{" "}
               {notKept.length === 1 ? "this variable" : "these variables"} of
-              the version that runs now: {notKept.join(", ")}. Add --env
-              NAME=value for each one that the project still needs.
+              the version that runs now: {notKept.join(", ")}. The new version
+              may start without {notKept.length === 1 ? "it" : "them"}. Add
+              --env NAME=value for each one that the project still needs.
             </Typography>
           )}
         </>

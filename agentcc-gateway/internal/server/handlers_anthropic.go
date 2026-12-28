@@ -876,7 +876,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		answer.holdAll()
 	}
 	var errs *passedOnErrors       // the client's writer, once the stream has started
@@ -1499,7 +1499,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		capture.holdAll()
 	}
 	chunkCh, usageCh := teeStreamUsage(streamCtx, startedChunks, capture)

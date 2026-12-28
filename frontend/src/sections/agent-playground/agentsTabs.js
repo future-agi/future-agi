@@ -15,6 +15,18 @@ export const BUILD_ENVIRONMENT_PATH = `${paths.dashboard.simulate.environments.r
 export const connectAgentPath = (readingEnabled) =>
   readingEnabled ? CONNECT_AGENT_PATH : BUILD_ENVIRONMENT_PATH;
 
+/**
+ * Where an agent is connected (`connectPath`, useConnectAgentPath) with the
+ * tracing project it is for, which the connect page fills in and names.
+ */
+export const connectAgentFor = (connectPath, { projectId, projectName }) =>
+  connectPath === CONNECT_AGENT_PATH
+    ? `${CONNECT_AGENT_PATH}?${new URLSearchParams({
+        projectId,
+        ...(projectName ? { projectName } : {}),
+      }).toString()}`
+    : connectPath;
+
 export const resolveAgentsTab = (raw) =>
   AGENTS_TABS.includes(raw) ? raw : "connected";
 

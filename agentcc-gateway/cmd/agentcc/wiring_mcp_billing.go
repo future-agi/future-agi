@@ -22,6 +22,7 @@ import (
 	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/redis/go-redis/v9"
 )
 
 const (
@@ -116,7 +117,11 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 		deps.SpendGuard = &mcpSpendGuardHolder{guard: d.spendGuard}
 	}
 	if d.quota != nil && d.cfg != nil && d.cfg.Redis.QuotaURL != "" {
-		deps.SpendPause = mcpSpendPause(d.quota, time.Now)
+		client, err := newSpendPauseClient(d.cfg.Redis.QuotaURL)
+		if err != nil {
+			return err
+		}
+		deps.SpendPause = mcpSpendPause(client, time.Now)
 	}
 
 	return nil
@@ -1203,52 +1208,25 @@ type mcpNoHold struct{}
 func (mcpNoHold) Settle(int64) {}
 func (mcpNoHold) Void()        {}
 
-// lastPaused holds the organizations whose total spend was paused when that was
-// last read, each with the month of that reading: a monthly limit ends with it.
-type lastPaused struct {
-	mu     sync.Mutex
-	months map[string]string
-}
-
-func (l *lastPaused) set(orgID string, paused bool, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !paused {
-		delete(l.months, orgID)
-		return
-	}
-	if l.months == nil {
-		l.months = map[string]string{}
-	}
-	l.months[orgID] = now.UTC().Format("2006-01")
-}
-
-func (l *lastPaused) has(orgID string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.months[orgID] == now.UTC().Format("2006-01")
-}
-
 // mcpSpendPause refuses a tool call on a server that is not managed while the
 // platform has paused everything its organization spends. The refusal has the
 // code of a managed call's, and the text of a model call's, which names the
 // limit that was reached. While the pause cannot be read, only an organization
 // that was paused before is refused: the others may have no limit at all, and
 // these calls are to their own servers.
-func mcpSpendPause(quota *quotaplugin.Plugin, now func() time.Time) func(*mcp.CallContext) *mcp.Denial {
-	last := &lastPaused{}
+func mcpSpendPause(client *redis.Client, now func() time.Time) func(*mcp.CallContext) *mcp.Denial {
+	pauses := newSpendPauses(func(ctx context.Context, orgIDs []string) []quotaplugin.TotalSpendPause {
+		return quotaplugin.TotalSpendPauses(ctx, client, orgIDs)
+	}, now)
 	return func(cc *mcp.CallContext) *mcp.Denial {
 		orgID := strings.TrimSpace(cc.Principal.OrgID)
 		if orgID == "" {
 			return nil
 		}
-		paused, err := quota.TotalSpendPaused(context.WithoutCancel(cc.Context()), orgID)
-		if err != nil {
-			refused := last.has(orgID, now())
-			slog.Warn("mcp: spend pause not read", "org_id", orgID, "tool_call_refused", refused, "error", err)
-			if !refused {
-				return nil
-			}
+		switch paused, err := pauses.of(cc.Context(), orgID); {
+		case !paused:
+			return nil
+		case err != nil:
 			return &mcp.Denial{
 				Type:          models.ErrTypeServer,
 				Code:          "managed_billing_unavailable",
@@ -1257,10 +1235,6 @@ func mcpSpendPause(quota *quotaplugin.Plugin, now func() time.Time) func(*mcp.Ca
 				RetryAfterSec: 1,
 				HTTPStatus:    http.StatusServiceUnavailable,
 			}
-		}
-		last.set(orgID, paused, now())
-		if !paused {
-			return nil
 		}
 		d := apiErrorToMCPDenial(spendguard.ErrBudgetPaused())
 		d.Message = quotaplugin.TotalSpendPausedMessage

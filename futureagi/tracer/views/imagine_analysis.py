@@ -47,6 +47,7 @@ class TriggerAnalysisSerializer(serializers.Serializer):
     trace_id = serializers.CharField(max_length=255)
     project_id = serializers.UUIDField()
     widgets = WidgetAnalysisSerializer(many=True)
+    rerun = serializers.BooleanField(required=False, default=False)
 
 
 class ImagineAnalysisQuerySerializer(serializers.Serializer):
@@ -236,6 +237,7 @@ class ImagineAnalysisView(APIView):
                 effective_prompt = requested_prompt
             resolved_widgets.append((widget_id, effective_prompt, stored_prompt))
 
+        rerun = data["rerun"]
         results = []
         for widget_id, effective_prompt, stored_prompt in resolved_widgets:
             # Check if analysis already exists for this trace+widget
@@ -258,6 +260,7 @@ class ImagineAnalysisView(APIView):
                 if (
                     analysis.status == "completed"
                     and analysis.content
+                    and not rerun
                     and prompt_matches
                 ):
                     results.append(
@@ -289,7 +292,7 @@ class ImagineAnalysisView(APIView):
                     )
                     continue
 
-                # Failed, stale, pending, or prompt changed — reset and re-run
+                # Failed, stale, pending, prompt changed, or rerun — reset and re-run
                 analysis.prompt = effective_prompt
                 analysis.status = "pending"
                 analysis.content = None
