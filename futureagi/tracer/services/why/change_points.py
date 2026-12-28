@@ -458,7 +458,53 @@ def detect(
     def found(read) -> dict:
         return _detected(read, min_effect, max_breaks, same_weekday, largest, fewest)
 
-    return _by_rows(points, found, same_weekday, fewest, by_order)
+    kept = _by_rows(points, found, same_weekday, fewest, by_order)
+    return _over_rows(kept, points) if fewest else kept
+
+
+def _over_rows(found: dict, points, at=None) -> dict:
+    """``found``, for a rate, with each level read over all of its rows. The
+    test that finds a change counts each day alike, but in the level a page
+    states a day of five hundred sessions does not weigh as much as one of ten
+    thousand: the split of the same days by topic, on the same page, counts
+    every session. The onset's ``delta`` is then the gap between its two
+    levels. ``found`` as it is when the rows would turn the change around, or
+    a level's points do not say how many they were read from.
+
+    ``at`` is the time ``split_at`` was given: the second level is read from
+    there on, also when the first days after it hold too few rows to count as
+    one and its segment starts later."""
+    if found.get("pooled") or not found["segments"]:
+        return found
+    earlier = found.get("earlier") or []
+    segments = [dict(segment) for segment in [*earlier, *found["segments"]]]
+    starts = [segment["start"] for segment in segments]
+    if at is not None and len(starts) == 2:
+        starts[1] = at
+    for segment, start, until in zip(
+        segments, starts, [*starts[1:], None], strict=True
+    ):
+        side = [p for p in points if p["t"] >= start and (not until or p["t"] < until)]
+        rows = _rows(side)
+        if not rows or any(p.get("n") is None for p in side):
+            return found
+        mean = sum(float(p["value"]) * int(p["n"]) for p in side) / rows
+        moved = mean - segment["mean"]
+        for key in ("mean", "ci_lo", "ci_hi"):
+            segment[key] += moved
+    now = segments[len(earlier) :]
+    onset = found["onset"]
+    if onset is not None:
+        delta = now[1]["mean"] - now[0]["mean"]
+        if delta * onset["delta"] <= 0:
+            return found
+        onset = {**onset, "delta": delta}
+    return {
+        **found,
+        "onset": onset,
+        "segments": now,
+        **({"earlier": segments[: len(earlier)]} if earlier else {}),
+    }
 
 
 def _by_rows(points, find, same_weekday, fewest, by_order=False, searched=True) -> dict:
@@ -557,7 +603,7 @@ def split_at(
         read = settled(points, fewest)
         if _shorter_side(read, at) < MIN_SEGMENT <= _shorter_side(points, at):
             found["thin"] = True
-    return found
+    return _over_rows(found, points, at) if fewest else found
 
 
 def _shorter_side(points, at) -> int:

@@ -575,11 +575,23 @@ describe("The search in the words", () => {
     expect(screen.queryByTestId("session-search-scope-notice")).toBeNull();
   });
 
-  it("says that tool calls are not searched when nothing else was found", async () => {
+  it("says that tool calls are not searched, also when something else was found", async () => {
     await begin([traceRow(0, { tool_count: 1 }), traceRow(1)]);
+    const note = () => screen.queryByText("Tool calls are not searched.");
+    expect(note()).toBeNull();
+    search("question");
+    expect(said()).toBe("2 matches");
+    expect(note()).toBeVisible();
+    search("find_order");
+    expect(note()).toBeVisible();
+    // A trace's ID is no word of the conversation.
+    search(TRACE(2));
+    expect(note()).toBeNull();
+  });
+
+  it("says nothing of tool calls where there are none", async () => {
+    await begin([traceRow(0), traceRow(1)]);
     search("question");
     expect(screen.queryByText("Tool calls are not searched.")).toBeNull();
-    search("find_order");
-    expect(screen.getByText("Tool calls are not searched.")).toBeVisible();
   });
 });

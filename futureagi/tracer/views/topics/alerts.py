@@ -171,7 +171,8 @@ class TopicAlertLevelView(TopicsLicenseRequired, APIView):
         """What an alert on the topic would judge if it was saved now: the
         measure as the hourly check reads it, on how many days and how far from
         its line it must be, or that the topic holds too few sessions to judge.
-        Without a line, also the goal to start one from."""
+        For a count, and for a rate without a line, also the goal to start one
+        from."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
@@ -192,11 +193,12 @@ class TopicAlertLevelView(TopicsLicenseRequired, APIView):
             threshold=data["threshold"],
             now=now,
         )
-        goal, behind = (
-            (None, None)
-            if data["threshold"]
-            else alerts.level_goal(*asked, data["measure"], level, now)
-        )
+        goal: float | None = None
+        behind: bool | None = None
+        if data["kind"] == "volume_below":
+            goal = alerts.count_level_goal(*asked, level, now)
+        elif not data["threshold"]:
+            goal, behind = alerts.level_goal(*asked, data["measure"], level, now)
         return self._gm.success_response(
             {
                 "value": level.value,

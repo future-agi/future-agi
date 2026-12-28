@@ -162,6 +162,29 @@ describe("runTopicEdit", () => {
     expect(onUndone).toHaveBeenCalled();
   });
 
+  it("says that the undo is on its way until the server answers, and is pressed once", async () => {
+    let answer;
+    h.undo.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "move_session", unit_ids: ["u1"] },
+      message: "Removed",
+    });
+    clickUndo();
+    const undoing = screen.getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
+    expect(h.undo).toHaveBeenCalledTimes(1);
+    expect(h.close).not.toHaveBeenCalled();
+    answer({ edit_id: "e2", undo: null });
+    await waitFor(() => expect(h.close).toHaveBeenCalledWith("snack-1"));
+  });
+
   it("reads the topics of the sessions it moved again, and once more after Undo", async () => {
     await runTopicEdit({
       projectId: "p1",
