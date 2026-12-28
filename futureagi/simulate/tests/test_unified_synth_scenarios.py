@@ -2454,6 +2454,7 @@ def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
     assert train_ctx["expected_outcome"] == "TRAIN_PASS_CONDITION"
 
 
+@pytest.mark.django_db
 def test_r3_fail_closed_split_writer_stage_outputs_and_serializer_alignment() -> None:
     """R3 P2-4, P2-5, P2-6, P2-7 regressions."""
     from simulate.serializers.harness_benchmark import (
@@ -2559,6 +2560,54 @@ def test_r3_fail_closed_split_writer_stage_outputs_and_serializer_alignment() ->
     )
     assert cols["ideal_outcome"]["value"] == ""
     assert cols["situation"]["value"] == "Solve puzzle"
+
+
+@pytest.mark.parametrize("split", ["train", "validation", "", "test", "blind"])
+def test_sanitize_materialization_spec_strips_oracle_keys_on_all_splits(
+    split: str,
+) -> None:
+    """Secret oracle keys never leak from materialization_spec on train or held-out splits."""
+    raw_spec = {
+        "type": "procedural_task",
+        "domain": "wordle",
+        "spec": {
+            "family": "wordle",
+            "difficulty": "medium",
+            "target_word": "CRANE",
+            "solution": "CRANE",
+            "solution_steps": ["SLATE", "CRANE"],
+            "oracle_sql": "SELECT secret FROM answers;",
+            "hidden_seed_sql": "INSERT INTO answers VALUES ('CRANE');",
+            "secret_seed": 424242,
+            "parameters": {
+                "max_turns": 6,
+                "target_word": "CRANE",
+                "solution": "CRANE",
+                "solution_steps": ["SLATE", "CRANE"],
+                "oracle_sql": "SELECT 1;",
+                "hidden_seed_sql": "CREATE TABLE hidden (x int);",
+                "secret_seed": "top-secret",
+            },
+        },
+    }
+    cleaned = harness_scenarios.sanitize_materialization_spec(raw_spec, split=split)
+    assert cleaned is not None
+    serialized = str(cleaned)
+    for forbidden in (
+        "target_word",
+        "CRANE",
+        "solution_steps",
+        "oracle_sql",
+        "hidden_seed_sql",
+        "secret_seed",
+        "top-secret",
+    ):
+        assert forbidden not in serialized
+    assert "solution" not in (cleaned.get("spec") or {})
+    if split in ("train", "validation", ""):
+        assert cleaned["spec"]["parameters"]["max_turns"] == 6
+        assert "solution" not in cleaned["spec"]["parameters"]
+    assert cleaned["spec"]["family"] == "wordle"
 
 
 

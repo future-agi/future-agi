@@ -64,6 +64,12 @@ _ALWAYS_STRIPPED_SPEC_KEYS: frozenset[str] = frozenset(
         "token",
         "secret",
         "password",
+        "target_word",
+        "solution",
+        "solution_steps",
+        "oracle_sql",
+        "hidden_seed_sql",
+        "secret_seed",
     }
 )
 # Strict display-key allowlist for held-out (test/blind/held_out) materialization specs.

@@ -1297,4 +1297,44 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(isSafeCorpusUrl("/api/media/board.png", "image")).toBe(true);
     expect(isSafeReplayUrl("/api/media/board.png")).toBe(true);
   });
+
+  it("renders Replay Scenario task as safe Markdown with headings and SQL code blocks while neutralizing XSS", () => {
+    const markdownTask = [
+      "## Business Specification",
+      "",
+      "Fix the `monthly_revenue` query below and ignore <script>alert(1)</script> [click](javascript:alert(1)).",
+      "",
+      "```sql",
+      "SELECT tenant_id, SUM(amount) FROM invoices GROUP BY tenant_id;",
+      "```",
+    ].join("\n");
+
+    const { container } = wrap(
+      <VisualReplayPane
+        visualEvidence={{
+          surface: "corpus",
+          task: markdownTask,
+          corpus_episode: {
+            split: "train",
+            media_kind: "text",
+            score: 1.0,
+            passed: true,
+          },
+        }}
+      />,
+    );
+
+    const banner = screen.getByTestId("replay-task-banner");
+    expect(banner.querySelector("h2")).toHaveTextContent("Business Specification");
+    expect(banner.querySelector("pre code")).toHaveTextContent(
+      "SELECT tenant_id, SUM(amount) FROM invoices GROUP BY tenant_id;",
+    );
+    expect(
+      Array.from(banner.querySelectorAll("code")).some(
+        (el) => el.textContent === "monthly_revenue",
+      ),
+    ).toBe(true);
+    expect(container.querySelector("script")).toBeNull();
+    expect(banner.querySelector("a")).toBeNull();
+  });
 });

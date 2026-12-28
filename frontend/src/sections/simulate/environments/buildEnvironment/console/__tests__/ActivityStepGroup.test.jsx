@@ -988,27 +988,30 @@ describe("stepGroups pure helpers", () => {
       expect(res.failedCount).toBe(1);
     }
 
-    // MCP-prefixed singleton tool (mcp__fi__check_design) still recovers cleanly.
-    const mcpSingleton = summarizeStepGroup([
-      {
-        id: "s1",
-        kind: "tool",
-        tool: "mcp__fi__check_design",
-        label: "check design",
-        state: "failed",
-        result: "design_suite_incomplete",
-      },
-      {
-        id: "s2",
-        kind: "tool",
-        tool: "mcp__fi__check_design",
-        label: "check design",
-        state: "completed",
-        result: "ok",
-      },
-    ]);
-    expect(mcpSingleton.status).toBe("completed");
-    expect(mcpSingleton.retriedCount).toBe(1);
+    // MCP-prefixed singleton tool (mcp__fi__check_design) and build-stage singletons
+    // (submit_contract, seed) still recover cleanly.
+    for (const toolName of ["mcp__fi__check_design", "submit_contract", "seed"]) {
+      const singletonRes = summarizeStepGroup([
+        {
+          id: "s1",
+          kind: "tool",
+          tool: toolName,
+          label: toolName,
+          state: "failed",
+          result: "validation rejected",
+        },
+        {
+          id: "s2",
+          kind: "tool",
+          tool: toolName,
+          label: toolName,
+          state: "completed",
+          result: "ok",
+        },
+      ]);
+      expect(singletonRes.status).toBe("completed");
+      expect(singletonRes.retriedCount).toBe(1);
+    }
 
     // Explicit matching target allows recovery for write tools; mismatched targets stay failed.
     const editSameTarget = summarizeStepGroup([

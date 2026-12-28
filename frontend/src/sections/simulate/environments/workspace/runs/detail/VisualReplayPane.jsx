@@ -17,6 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import ChatMarkdown from "../../../buildEnvironment/console/ChatMarkdown";
 import { TruncTooltip } from "../../scenarios/ScenarioTableCells";
 import DocumentGradePanel from "./DocumentGradePanel";
 import DocumentLayersPanel from "./DocumentLayersPanel";
@@ -811,9 +812,18 @@ export default function VisualReplayPane({
             ) : null}
           </Stack>
           {visualEvidence.task ? (
-            <Typography variant="body2" sx={{ color: "text.primary", lineHeight: 1.5 }}>
-              {visualEvidence.task}
-            </Typography>
+            <ChatMarkdown
+              text={visualEvidence.task}
+              sx={{
+                color: "text.primary",
+                lineHeight: 1.5,
+                "& pre": {
+                  bgcolor: "background.paper",
+                  border: "1px solid",
+                  borderColor: "divider",
+                },
+              }}
+            />
           ) : null}
           {expectedChecks.length > 0 ? (
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
