@@ -1,8 +1,8 @@
 """What Simulate found when it tried each topic's fix: GET
 /tracer/topics/simulations/ and the read behind it.
 
-An import of a topic's failing sessions belongs to the topic holding at least
-half of its sources; each topic shows its newest run with a winning change,
+An import made from a topic belongs to it, any other to the topic holding at
+least half of its sources; each topic shows its newest run with a winning change,
 as the winner's target pass rate with the fix and before it. The route needs
 the Topics entitlement, answers 409 while Topics is not live and 404 for a
 project that is not the caller's, and Viewers can read it."""
@@ -74,6 +74,34 @@ class TestPickResults:
 
         assert [(r["topic_id"], r["with_fix"]) for r in results] == [("refunds", 0.88)]
 
+    def test_a_run_on_another_topics_sessions_says_so(self):
+        """Tried on what two topics share, in two lenses: it is the one's whose
+        page sent them, and the other's only until it has one of its own."""
+        prompts = simulations.Owner("prompts", "want", "Prompt generation")
+        shared, own = _run("i1"), _run("i2", with_fix=0.5, hours=5)
+        sources = {"i1": ["s1", "s2", "s3"], "i2": ["s9"]}
+        owners = {"i1": prompts}
+        ignored = {"s1": "ignored", "s2": "ignored", "s9": "ignored"}
+
+        def picked(*runs, topic_of, lens):
+            results = simulations.pick_results(
+                list(runs), sources, topic_of, owners, lens
+            )
+            return [
+                (r["topic_id"], r["through"], r["held"], r["tried"]) for r in results
+            ]
+
+        assert picked(shared, topic_of=ignored, lens="short") == [
+            ("ignored", "Prompt generation", 2, 3)
+        ]
+        assert picked(shared, own, topic_of=ignored, lens="short") == [
+            ("ignored", None, 1, 1)
+        ]
+        # The topic that sent them keeps it, wherever they are sorted now.
+        assert picked(shared, topic_of={"s1": "other"}, lens="want") == [
+            ("prompts", None, 0, 3)
+        ]
+
     def test_a_run_spread_over_topics_belongs_to_none(self):
         sources = {"i1": ["s1", "s2", "s3", "s4", "s5"]}
         # Two of five in one topic, the rest in Other or elsewhere.
@@ -114,9 +142,10 @@ class TestRead:
                 assigned_by="centroid",
                 taxonomy_version=1,
             )
-        run = _run("i1")
+        run = _run(str(uuid.uuid4()))
         # Simulate keeps the id as Observe handed it: any spelling of the uuid.
-        sources = {"i1": [store.canonical_unit_id(session.hex.upper())]}
+        ids = [store.canonical_unit_id(session.hex.upper())]
+        sources = {run["import_id"]: ids}
         with (
             patch.object(simulations, "_finished_runs", return_value=[run]),
             patch.object(simulations, "_import_sources", return_value=sources),
@@ -149,6 +178,9 @@ class TestRoute:
                 "with_fix": 0.88,
                 "was": 0.61,
                 "cases": 40,
+                "tried": 50,
+                "held": 45,
+                "through": None,
                 "finished_at": T0,
                 "fix_run_id": str(uuid.uuid4()),
                 "environment_id": str(uuid.uuid4()),
@@ -166,6 +198,7 @@ class TestRoute:
         [only] = result["results"]
         assert only["topic_id"] == topic_id
         assert (only["with_fix"], only["was"], only["cases"]) == (0.88, 0.61, 40)
+        assert (only["tried"], only["held"], only["through"]) == (50, 45, None)
         assert read.call_args.args[1] == "short"
 
     def test_reads_what_users_want_by_default(self, auth_client, observe_project):

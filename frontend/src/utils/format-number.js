@@ -17,10 +17,12 @@ export function fCurrency(number) {
 
 const USAGE_UNIT_LABELS = {
   "vcpu-hour": ["vCPU-hr", "vCPU-hr"],
+  vcpu_hour: ["vCPU-hr", "vCPU-hr"],
   "vcpu-hours": ["vCPU-hr", "vCPU-hr"],
   "vcpu_hours": ["vCPU-hr", "vCPU-hr"],
   "vcpu-hr": ["vCPU-hr", "vCPU-hr"],
   "gib-hour": ["GiB-hr", "GiB-hr"],
+  gib_hour: ["GiB-hr", "GiB-hr"],
   "gib-hours": ["GiB-hr", "GiB-hr"],
   "gib_hours": ["GiB-hr", "GiB-hr"],
   "gib-hr": ["GiB-hr", "GiB-hr"],

@@ -294,6 +294,9 @@ func TestClusterBatchGetAndListAnswerTheSameOnEveryReplica(t *testing.T) {
 	if onB["status"] != "processing" || onB["batch_id"] != id || onB["total"] != float64(2) {
 		t.Fatalf("the other replica's get: %v", onB)
 	}
+	if want := map[string]any{"completed": 1.0, "failed": 0.0, "cancelled": 0.0}; !reflect.DeepEqual(onB["counts"], want) {
+		t.Fatalf("a running batch reads with counts %v, want %v", onB["counts"], want)
+	}
 
 	listedA := list733Rows(t, clusterList(rig.a, delegated733Org, delegated733User))
 	listedB := list733Rows(t, clusterList(rig.b, delegated733Org, delegated733User))
@@ -350,8 +353,8 @@ func TestClusterBatchCancelOnTheOtherReplicaAnswersCancelledOnceTheOwnerStopped(
 	if len(out) != 3 || out["batch_id"] != id || out["org_id"] != delegated733Org || out["status"] != "cancelled" {
 		t.Fatalf("the other replica's cancel answer: %v", out)
 	}
-	owned, ok := rig.a.batchProcessor.Get(id)
-	if !ok || owned.GetStatus() != "cancelled" {
+	// Once Redis has the end, the owner no longer holds the batch.
+	if owned, ok := rig.a.batchProcessor.Get(id); ok && owned.GetStatus() != "cancelled" {
 		t.Fatal("the other replica answered cancelled before the owner stopped the batch")
 	}
 	for _, replica := range []struct {

@@ -44,12 +44,14 @@ export type BuiltinCase = {
   valid: Record<string, unknown>;
   error: string;
   help: string;
+  /** The configuration that a new check starts with, {} when it is left out. */
+  starts?: Record<string, unknown>;
 };
 
 // guardrailChecks.js SELECTORS/selectedConfigErrors/BUILTIN_CONFIG_HELP and
 // AgentccGuardrailPolicySerializer: independent invalid/valid authored examples.
 export const BUILTIN_CASES: BuiltinCase[] = [
-  { name: 'pii-detection', label: 'PII Detection', invalid: { entities: [42] }, valid: { entities: ['email'] }, error: 'entities must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
+  { name: 'pii-detection', label: 'PII Detection', invalid: { entities: [42] }, valid: { entities: ['email'] }, error: 'entities must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.', starts: { international_formats: true } },
   { name: 'content-moderation', label: 'Content Moderation', invalid: { categories: [42] }, valid: { categories: ['toxicity'] }, error: 'categories must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
   { name: 'secret-detection', label: 'Secret Detection', invalid: { types: [42] }, valid: { types: ['github_token'] }, error: 'types must be an array of supported detector names.', help: 'Omitted or empty selectors use the default detectors.' },
   { name: 'language-detection', label: 'Language Detection', invalid: { allowed_scripts: 'latin' }, valid: { allowed_scripts: ['latin'] }, error: 'allowed_scripts must be an array of strings.', help: 'Empty settings impose no restriction.' },

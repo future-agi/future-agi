@@ -219,12 +219,14 @@ def _builder(project_id: str, row_type: str, ui_filters: list[dict]):
     )
 
 
-def _ch(sql: str, params: dict) -> list[dict]:
+def _ch(sql: str, params: dict, *, cap_ms: int | None = None) -> list[dict]:
+    """The statement's rows; with ``cap_ms``, raising once it ran that long."""
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
+    cap: dict[str, Any] = {} if cap_ms is None else {"server_execution_cap_ms": cap_ms}
     return (
         V2AnalyticsQueryService()
-        .execute_ch_query(sql, params, timeout_ms=None, settings={})
+        .execute_ch_query(sql, params, timeout_ms=None, settings={}, **cap)
         .data
     )
 
@@ -851,11 +853,34 @@ def _aware(value) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
+# The rows of a batch, for a statement that names them more than once: written
+# in it once, since they take most of the 256 KiB ClickHouse parses.
+_ASKED_SQL = "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
+
+
+# Keeps, of the spans ``found_by`` finds, each one's newest version, and only
+# when that version is not deleted. ``spans`` is a ReplacingMergeTree: until its
+# parts merge, a deleted span still has the rows it had before, words and all,
+# and ``is_deleted = 0`` alone brings them back. ``found_by`` and the hours may
+# only filter what every version of a span shares, as in the span reader's
+# ``_dedup_sql``. The versions to read are named, rather than the rows reduced,
+# so no input is held while versions are compared. The whole sort key names one:
+# a span id can be written under two (another type, service or hour), and the two
+# can share a version.
+_SPAN_KEY = "observation_type, service_name, toStartOfHour(start_time), trace_id, id"
+_NEWEST_SPANS_SQL = (
+    f"AND ({_SPAN_KEY}, _version) IN ("
+    f"SELECT {_SPAN_KEY}, max(_version) FROM spans "
+    "WHERE project_id = %(pid)s AND {found_by} {{hours}} "
+    f"GROUP BY {_SPAN_KEY} HAVING argMax(is_deleted, _version) = 0) "
+)
+
 # One ClickHouse read per batch of rows. Errors count on any span of the row:
-# a failed tool call is a child span.
+# a failed tool call is a child span. A span can move to another session, so a
+# session's are looked for in every trace it ever had one in.
 _FACET_SQL = {
     "sessions": (
-        "SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
+        f"{_ASKED_SQL}SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, "
         "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
         "dateDiff('millisecond', min(start_time), max(coalesce(end_time, start_time))) AS dur, "
@@ -869,10 +894,16 @@ _FACET_SQL = {
         "minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw_at "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND toString(trace_session_id) IN %(ids)s {window} GROUP BY trace_session_id"
+        + _NEWEST_SPANS_SQL.format(
+            found_by="trace_id IN (SELECT trace_id FROM spans "
+            "WHERE project_id = %(pid)s AND toString(trace_session_id) IN "
+            "(SELECT rid FROM asked) {hours})"
+        )
+        + "AND toString(trace_session_id) IN (SELECT rid FROM asked) {window} "
+        "GROUP BY trace_session_id"
     ),
     "traces": (
-        "SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
+        f"{_ASKED_SQL}SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
         "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
         "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
         "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
@@ -880,16 +911,18 @@ _FACET_SQL = {
         "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND trace_id IN %(ids)s {window} GROUP BY trace_id"
+        + _NEWEST_SPANS_SQL.format(found_by="trace_id IN (SELECT rid FROM asked)")
+        + "AND trace_id IN (SELECT rid FROM asked) {window} GROUP BY trace_id"
     ),
     "spans": (
-        "SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
+        f"{_ASKED_SQL}SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
         "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
         "any(substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
         "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
         ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
         "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND id IN %(ids)s {window} GROUP BY id"
+        + _NEWEST_SPANS_SQL.format(found_by="id IN (SELECT rid FROM asked)")
+        + "AND id IN (SELECT rid FROM asked) {window} GROUP BY id"
     ),
 }
 
@@ -1027,15 +1060,23 @@ def _version_sql(row_type: str, edges: tuple[tuple[str, str], ...] = ()) -> str:
     """The version read of ``row_type``'s rows inside ``edges``, each
     ``(op, param)`` on a span's start: as whole hours (``_whole_hours``)
     before a span's revisions are collapsed, as given after."""
-    hours = after = ""
-    for op, name in edges:
-        hours += f"AND start_time {'>=' if op[0] == '>' else '<'} %(h_{name})s "
-        after += f"AND tupleElement(cur, 1) {op} %({name})s "
-    return _VERSION_SQL.format(key=_FACET_KEY[row_type], hours=hours, after=after)
+    after = "".join(f"AND tupleElement(cur, 1) {op} %({name})s " for op, name in edges)
+    return _VERSION_SQL.format(
+        key=_FACET_KEY[row_type], hours=_hours_sql(edges), after=after
+    )
+
+
+def _hours_sql(edges: tuple[tuple[str, str], ...]) -> str:
+    """``edges`` as whole hours (``_whole_hours``), which every revision of a
+    span shares: what may narrow the spans before they are collapsed."""
+    return "".join(
+        f"AND start_time {'>=' if op[0] == '>' else '<'} %(h_{name})s "
+        for op, name in edges
+    )
 
 
 def _whole_hours(edges: tuple[tuple[str, str], ...], values: dict[str, Any]) -> dict:
-    """The ``h_`` parameters of ``_version_sql``: a lower edge moved back to
+    """The ``h_`` parameters of ``_hours_sql``: a lower edge moved back to
     the start of its hour, an upper one on to the start of the next."""
     out: dict[str, datetime] = {}
     for op, name in edges:
@@ -1076,7 +1117,10 @@ def _facet_window(
 
 
 def _extent_sql(row_type: str, ids: str, window: str, *, pid: str = "pid") -> str:
-    """Each row's first and last span start, over the spans its facets read."""
+    """Each row's first and last span start, over the spans its facets read.
+    A span not merged yet counts at every start it was written with, so the
+    bounds hold its newest one: they can be wider than needed, never too
+    narrow."""
     key = _FACET_KEY[row_type]
     return (
         f"SELECT {key} AS rid, min(start_time) AS t0, max(start_time) AS t1 "
@@ -1226,7 +1270,10 @@ def read_facets(
     window, params_window = _facet_window(start, end)
     read_state = trajectory_read_state()
     template = _facet_sql(row_type, read_state)
-    sql = template.format(window=window)
+    # The bounds the read puts on a span's start.
+    edges: tuple[tuple[str, str], ...] = (
+        ((">=", "w_start"), ("<", "w_end")) if window else ()
+    )
     batches: list[tuple[list[str], dict[str, Any]]] = [(raw_ids, {})] if raw_ids else []
     if len(raw_ids) > _FACET_BATCH:
         # Spans are read by the ids they carry, so batches are of those ids.
@@ -1241,9 +1288,8 @@ def read_facets(
             (i for i in raw_ids if known.get(i) is not None),
             key=lambda i: (known[i].first, i),
         )
-        sql = template.format(
-            window=f"{window} AND start_time >= %(b_start)s AND start_time <= %(b_end)s"
-        )
+        window += " AND start_time >= %(b_start)s AND start_time <= %(b_end)s"
+        edges += ((">=", "b_start"), ("<=", "b_end"))
         batches = [
             (
                 chunk,
@@ -1254,16 +1300,18 @@ def read_facets(
             )
             for chunk in _chunks(spanned, _FACET_BATCH)
         ]
+    sql = template.format(window=window, hours=_hours_sql(edges))
     parts: dict[str, list[dict]] = defaultdict(list)
     for chunk, bounds in batches:
+        given = {**params_window, **bounds}
         rows = _ch(
             sql,
             {
                 "pid": str(project_id),
-                "ids": tuple(chunk),
+                "ids": list(chunk),
                 "raw": _RAW_INPUT_CHARS,
-                **params_window,
-                **bounds,
+                **given,
+                **_whole_hours(edges, given),
             },
         )
         _hydrate_excerpt_sources(rows, read_state, project_id=str(project_id))
@@ -1272,12 +1320,6 @@ def read_facets(
     # A session read under several ids takes its earliest versioned span.
     first: dict[str, tuple[tuple, str]] = {}
     if versions:
-        # The bounds the facet read puts on a span's start.
-        edges: tuple[tuple[str, str], ...] = (
-            ((">=", "w_start"), ("<", "w_end")) if window else ()
-        )
-        if len(raw_ids) > _FACET_BATCH:
-            edges += ((">=", "b_start"), ("<=", "b_end"))
         version_sql = _version_sql(row_type, edges)
         for chunk, bounds in batches:
             given = {**params_window, **bounds}

@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import { Box, Skeleton, Stack, Tab } from "@mui/material";
 import { CustomTabs } from "src/components/tabs/tabs";
+import { rlTrainingKeys } from "src/api/rl-training/keys";
 import { useTrainingRun } from "src/api/rl-training/trainingRuns";
 import {
   useRunAttempts,
@@ -17,6 +18,7 @@ import RlLogsTab from "./runView/RlLogsTab";
 import RlAttemptDrawer from "./RlAttemptDrawer";
 import { RlTabError } from "./runView/RlTabStates";
 import { RL_RUN_VIEW_COPY, runTitle } from "./rl.constants";
+import useOpenRunsRefresh from "./useOpenRunsRefresh";
 
 const COPY = RL_RUN_VIEW_COPY;
 
@@ -25,8 +27,18 @@ const COPY = RL_RUN_VIEW_COPY;
   Scenarios, Pass rules, Attempts and Logs. Each tab reads on its own, so a tab shows
   while the header still loads. A failed run read is the one error, with Back above it.
 */
-export default function RlRunView({ env, runId, onBack }) {
+export default function RlRunView({
+  env,
+  runId,
+  runsCanStart = false,
+  onBack,
+}) {
   const run = useTrainingRun(env.id, runId);
+  useOpenRunsRefresh(
+    [rlTrainingKeys.run(env.id, runId)],
+    run.data ? [run.data] : [],
+    { runsCanStart },
+  );
   const [tab, setTab] = useState("scenarios");
   // The Attempts tab's result filter.
   const [result, setResult] = useState("all");
@@ -124,5 +136,6 @@ RlRunView.propTypes = {
     benchmarkRelease: PropTypes.object,
   }).isRequired,
   runId: PropTypes.string.isRequired,
+  runsCanStart: PropTypes.bool,
   onBack: PropTypes.func.isRequired,
 };

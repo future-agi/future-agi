@@ -6,6 +6,7 @@
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
 import { replayBlockProps } from "src/utils/replay-block";
+import { normalizeFieldType } from "./normalizeFieldType";
 import {
   Checkbox,
   Radio,
@@ -66,6 +67,7 @@ import {
 } from "src/api/contracts/filter-contract";
 import {
   getPickerOptionCount,
+  isPickerOptionCountApprox,
   getPickerOptionExactMatches,
   getPickerOptionLabel,
   getPickerOptionSearchText,
@@ -86,6 +88,7 @@ import {
 import { useExactTraceAttributeProperties } from "./useExactTraceAttributeProperties";
 import {
   OBSERVE_SKILL_COPY,
+  SKILL_COLUMNS,
   SKILL_COL_TYPE,
   isSkillFileValue,
   isUuid,
@@ -238,7 +241,21 @@ const BASE_TRACE_FILTER_FIELDS = [
 // Users discover custom attributes through the trace catalog, but these row
 // fields belong to the Users registry. Keep their identity and input type
 // authoritative even when that shared catalog publishes a trace-system alias.
-const USER_FILTER_FIELDS = [
+// DateTime64(6) timestamps (activated_at / last_active) are never matched by
+// exact-microsecond "on"/"not on", so narrow them to range and null operators
+// (matching TIMESTAMP_FILTER_FIELD on Traces/Spans).
+export const USER_DATETIME_OPERATORS = [
+  "greater_than",
+  "less_than",
+  "greater_than_or_equal",
+  "less_than_or_equal",
+  "between",
+  "not_between",
+  "is_null",
+  "is_not_null",
+];
+
+export const USER_FILTER_FIELDS = [
   {
     value: "user_id",
     label: "User ID",
@@ -247,8 +264,18 @@ const USER_FILTER_FIELDS = [
   },
   { value: "user_id_type", label: "User ID Type", type: "string" },
   { value: "user_id_hash", label: "User ID Hash", type: "string" },
-  { value: "activated_at", label: "First Active", type: "datetime" },
-  { value: "last_active", label: "Last Active", type: "datetime" },
+  {
+    value: "activated_at",
+    label: "First Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
+  {
+    value: "last_active",
+    label: "Last Active",
+    type: "datetime",
+    operators: USER_DATETIME_OPERATORS,
+  },
   { value: "num_active_days", label: "Active Days", type: "number" },
   { value: "total_cost", label: "Total Cost ($)", type: "number" },
   { value: "total_tokens", label: "Total Tokens", type: "number" },
@@ -324,6 +351,7 @@ export const getSkillFilterFields = (tab) => {
     type: "string",
     category: "skills",
     apiColType: SKILL_COL_TYPE,
+    ...(SKILL_COLUMNS[value]?.ops?.includes("in") ? {} : { singleValue: true }),
     ...extra,
   });
   return [
@@ -566,6 +594,7 @@ export const toStaticFilterProperty = (
       : {}),
     ...(field.operators ? { operators: field.operators } : {}),
     ...(field.runtimeValues ? { runtimeValues: field.runtimeValues } : {}),
+    ...(field.singleValue ? { singleValue: true } : {}),
   };
   // Skill fields are not in the dashboard property registry.
   if (property.apiColType === SKILL_COL_TYPE) return property;
@@ -971,44 +1000,6 @@ const BASIC_TO_QUERY_OP = {
   starts_with: "starts_with",
 };
 
-const NUMERIC_TYPES = new Set([
-  "number",
-  "float",
-  "integer",
-  "int",
-  "decimal",
-  "double",
-  "numeric",
-  "long",
-]);
-
-const DATE_TYPES = new Set(["date", "datetime", "timestamp"]);
-const BOOLEAN_TYPES = new Set(["boolean", "bool"]);
-const ARRAY_TYPES = new Set(["array", "list", "json"]);
-const MAP_TYPES = new Set(["map", "object"]);
-
-const normalizeFieldType = (rawType, attributeTypes) => {
-  if (!rawType) return "string";
-  const t = String(rawType).toLowerCase();
-  // The catalog uses json for a union of storage types, not just arrays.
-  // Mixed scalars use the typed value picker so equality preserves each type.
-  if (
-    t === "json" &&
-    Array.isArray(attributeTypes) &&
-    attributeTypes.length > 1 &&
-    attributeTypes.every((type) =>
-      ["string", "number", "boolean"].includes(type),
-    )
-  )
-    return "string";
-  if (NUMERIC_TYPES.has(t)) return "number";
-  if (DATE_TYPES.has(t)) return "date";
-  if (BOOLEAN_TYPES.has(t)) return "boolean";
-  if (ARRAY_TYPES.has(t)) return "array";
-  if (MAP_TYPES.has(t)) return "map";
-  return "string";
-};
-
 const isPlainObject = (value) =>
   value !== null &&
   typeof value === "object" &&
@@ -1118,7 +1109,7 @@ const getOperators = (fieldType) => {
 const isNativeIdField = (id, colType) =>
   ID_ONLY_FIELDS.has(id) && isNativeColumnType(colType);
 
-const getOperatorsForFilter = (filter, property) => {
+export const getOperatorsForFilter = (filter, property) => {
   if (
     isNativeIdField(
       filter?.field,
@@ -1517,7 +1508,8 @@ export function findTraceFilterProperty(properties, filter) {
 // The server takes at most 256 choices and 256 choice labels for a field,
 // each label at most 512 characters (AIFilterSchemaFieldSerializer), and
 // matches an answer to a choice by its string form, so choices go as plain
-// values with their labels beside them.
+// values with their labels beside them. The same 256-choice request limit
+// applies to both smart-mode and schema-grounded AI filter schemas.
 const AI_SCHEMA_CHOICE_LIMIT = 256;
 const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
 
@@ -4687,9 +4679,10 @@ function ValuePicker({
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
-  const preserveValueWhitespace =
-    propertyCategory === "annotation" &&
-    ["categorical", "string"].includes(property?.type);
+  // Server-listed picker values are matched verbatim by the backend (no
+  // trimming), so preserve leading/trailing and whitespace-only values across
+  // all picker fields instead of trimming them to a non-matching string.
+  const preserveValueWhitespace = true;
 
   // A property that answers its own value search (the screen reads the
   // options from its own API): the settled search text goes to
@@ -5472,6 +5465,7 @@ function ValuePicker({
             });
             const isSelected = selectedIndexFor(optionValue, optionType) >= 0;
             const count = getPickerOptionCount(opt);
+            const countApprox = count != null && isPickerOptionCountApprox(opt);
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
@@ -5538,12 +5532,16 @@ function ValuePicker({
                     variant="s1"
                     component="span"
                     data-filter-value-count
+                    {...(countApprox && {
+                      title: `About ${count.toLocaleString("en-US")}`,
+                    })}
                     sx={{
                       flexShrink: 0,
                       color: "text.tertiary",
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
+                    {countApprox ? "~" : ""}
                     {count.toLocaleString("en-US")}
                   </Typography>
                 )}
@@ -5958,7 +5956,11 @@ function FilterRow({
           variant="outlined"
           onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
-            flex: 1,
+            // As wide as its words at least, so on a narrow panel it takes
+            // the next line instead of printing over its neighbours.
+            flex: "1 0 auto",
+            maxWidth: "100%",
+            whiteSpace: "nowrap",
             borderColor: "divider",
             color: "text.disabled",
           }}
@@ -6675,9 +6677,12 @@ const TraceFilterPanel = ({
         // refuses the whole request.
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
-          const type = ["number", "integer", "float"].includes(p.type)
-            ? "number"
-            : "string";
+          let type = "string";
+          if (["number", "integer", "float"].includes(p.type)) {
+            type = "number";
+          } else if (["date", "datetime", "timestamp"].includes(p.type)) {
+            type = "datetime";
+          }
           return {
             field: p.id,
             property_id: p.registryId,
@@ -6685,7 +6690,9 @@ const TraceFilterPanel = ({
             category: p.category,
             type,
             operators: getOperators(p.type).map((o) => o.value),
-            ...(Array.isArray(p.choices) && p.choices.length
+            ...(Array.isArray(p.choices) &&
+            p.choices.length > 0 &&
+            p.choices.length <= AI_SCHEMA_CHOICE_LIMIT
               ? { choices: p.choices }
               : {}),
           };

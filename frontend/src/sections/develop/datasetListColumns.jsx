@@ -5,6 +5,7 @@ import { fmtCount, NUM_SX } from "src/sections/common/format/fmt";
 import {
   BaselineCell,
   BestRunCell,
+  DerivedDatasetsCell,
   ExperimentsCell,
   LastExperimentCell,
   NameCell,
@@ -240,6 +241,18 @@ export function datasetListColumns({
       headerAlign: "right",
       align: "right",
       cell: ({ getValue }) => <NumCell value={getValue()} />,
+    },
+    {
+      id: "derivedDatasets",
+      accessorKey: "derivedDatasets",
+      header: "Derived",
+      description:
+        "Results of this dataset's experiments, one per variant. Click a count to open them.",
+      size: 100,
+      enableSorting: false,
+      headerAlign: "right",
+      align: "right",
+      cell: ({ row }) => <DerivedDatasetsCell row={row.original} />,
     },
     {
       id: "source",

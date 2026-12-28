@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -85,7 +85,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	model := resolveModelName(req.Model)
 	if p.vertexAI && isImagenModel(model) {
@@ -167,7 +167,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 50*1024*1024)) // 50MB — images can be large.
+	respBody, err := answer.Read(ctx, resp, 50*1024*1024) // 50MB — images can be large.
 	if err != nil {
 		return common.ReadError(err, resp.StatusCode, "gemini: reading image response")
 	}
@@ -177,7 +177,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		}
 		return p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
-	if err := json.Unmarshal(respBody, out); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, out); err != nil {
 		return models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing image response: %v", err))
 	}
 	return nil

@@ -116,7 +116,7 @@ func TestNextConnectedAccountFollowsTheRules(t *testing.T) {
 					if got := up.callsOf("oa-" + p); (got == 1) != called || got > 1 {
 						t.Errorf("%s got %d calls", p, got)
 					}
-					if got := quota.IsCooling(ids[p]); got != (p == "xai") {
+					if got := quota.IsResting(ids[p], restingModel); got != (p == "xai") {
 						t.Errorf("%s: cooling = %v", p, got)
 					}
 					if called {

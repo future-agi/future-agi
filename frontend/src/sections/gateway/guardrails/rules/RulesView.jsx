@@ -16,7 +16,10 @@ import {
   GatewayGrid,
   InfoHint,
 } from "../../components/frame";
-import { migrateColumnState } from "../../components/frame/column-state";
+import {
+  migrateColumnState,
+  withoutWidthsAndPins,
+} from "../../components/frame/column-state";
 import useCardLayout from "../../components/useCardLayout";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import SegmentedFilter from "../../components/SegmentedFilter";
@@ -25,6 +28,7 @@ import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isStoredChecksMap } from "../../hooks/useConfigPatch";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useOrgConfig } from "../../providers/hooks/useOrgConfig";
+import GuardrailNotes from "../GuardrailNotes";
 import { STAGE_LABELS, catalogEntry, isShownCheck } from "../catalog";
 import { actionName } from "../catalog/actions";
 import {
@@ -73,15 +77,6 @@ const STATUS_FILTERS = [
 // the switch stays on screen.
 const LAYOUT_KEY = "gateway-guardrail-rules-v2";
 const OLD_LAYOUT_KEY = "gateway-guardrail-rules";
-const DROPPED_KEYS = new Set(["width", "flex", "pinned"]);
-const carriedLayout = (state) =>
-  state
-    .filter((col) => col && typeof col === "object")
-    .map((col) =>
-      Object.fromEntries(
-        Object.entries(col).filter(([key]) => !DROPPED_KEYS.has(key)),
-      ),
-    );
 
 // A check the catalog does not know is stored under an id such as
 // "secrets-detection". Its row, card, drawer and messages read it as words
@@ -118,7 +113,9 @@ const AFTER_LLM_DETAIL =
  */
 export default function RulesView({ gatewayId }) {
   // Before the grid reads its saved layout (on grid ready).
-  useState(() => migrateColumnState(OLD_LAYOUT_KEY, LAYOUT_KEY, carriedLayout));
+  useState(() =>
+    migrateColumnState(OLD_LAYOUT_KEY, LAYOUT_KEY, withoutWidthsAndPins),
+  );
   const navigate = useNavigate();
   const stacked = useCardLayout();
   const orgConfig = useOrgConfig();
@@ -388,6 +385,7 @@ export default function RulesView({ gatewayId }) {
               Rule activity could not be loaded.
             </Alert>
           )}
+          <GuardrailNotes notes={orgConfig.data?.guardrail_notes} />
           {stacked && orgConfig.isLoading ? (
             <StackedCardsSkeleton />
           ) : stacked && !orgConfig.isLoading && shown.length > 0 ? (

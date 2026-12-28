@@ -46,7 +46,8 @@ func TestUnpricedAnswerIsBookedAtTheEstimateOfItsAttempt(t *testing.T) {
 	}{
 		{"a cheaper fallback", []string{"dear", "cheap"}, 1},
 		{"a dearer fallback", []string{"cheap", "dear"}, 3},
-		{"a fallback with no price", []string{"dear", "in-house"}, 0},
+		{"a fallback with no price", []string{"dear", "in-house"}, 3}, // what the call was held at before
+		{"a fallback with no price after a cheap one", []string{"dear", "cheap", "in-house"}, 3},
 		{"a fallback from a model with no price", []string{"in-house", "cheap"}, 1},
 		{"a third target", []string{"dear", "in-house", "cheap"}, 1},
 		{"a retry", []string{"dear", "cheap", "cheap"}, 1},
@@ -82,7 +83,8 @@ func TestUnpricedAnswerAfterASkippedFallback(t *testing.T) {
 	})
 }
 
-// What is not an estimate of a call that was served is never booked.
+// The default hold is a guess and is never booked, and nothing is booked for a
+// call that cost nothing or was not served.
 func TestWhatAnUnpricedCallIsNotBookedAt(t *testing.T) {
 	answered := func(p *Plugin, rc *models.RequestContext) { settle(p, rc, "") }
 	for _, tc := range []struct {
@@ -91,8 +93,8 @@ func TestWhatAnUnpricedCallIsNotBookedAt(t *testing.T) {
 		end      func(p *Plugin, rc *models.RequestContext)
 		want     float64
 	}{
-		{"the default hold", stateEstimate(Unestimated), answered, 0},
-		{"no price at all", stateEstimate(Unpriced), answered, 0},
+		{"the default hold", stateEstimate(Unestimated), answered, 5}, // as with no price at all
+		{"no price at all", stateEstimate(Unpriced), answered, 5},
 		{"a free model", fixedEstimate(0), answered, 0},
 		{"a cost that the answer states", fixedEstimate(1), func(p *Plugin, rc *models.RequestContext) { settle(p, rc, "0.25") }, 0.25},
 		{"a cache hit", fixedEstimate(1), func(p *Plugin, rc *models.RequestContext) {

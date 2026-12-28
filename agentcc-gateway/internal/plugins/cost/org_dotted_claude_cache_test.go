@@ -155,7 +155,7 @@ func TestCostPlugin_OrgCustomPricingDottedClaudeCacheRatioByProvider(t *testing.
 		})
 	}
 
-	t.Run("bedrock without own entry never borrows bare anthropic ratio", func(t *testing.T) {
+	t.Run("bedrock without own entry takes the ratio of the list price", func(t *testing.T) {
 		t.Parallel()
 		anthropicOnly := modeldb.New(map[string]*modeldb.ModelInfo{
 			"claude-sonnet-4-5": {
@@ -187,10 +187,10 @@ func TestCostPlugin_OrgCustomPricingDottedClaudeCacheRatioByProvider(t *testing.
 
 		isolated.ProcessResponse(context.Background(), rc)
 
-		// Without a Bedrock catalog entry, org pricing falls back to unscaled org rates:
-		// 1000 * $10/MTok + 500 * $20/MTok = $0.020000 (NOT Anthropic's $0.012800).
-		if rc.Metadata["cost"] != "0.020000" || rc.Metadata["cost_source"] != CostSourceOrgCustom {
-			t.Fatalf("bedrock isolated: cost=%q source=%q, want 0.020000 %q",
+		// Without a Bedrock catalog entry the cached tokens keep a discount, that of
+		// the list price: 200 * $10/MTok + 800 * $1/MTok + 500 * $20/MTok = $0.012800.
+		if rc.Metadata["cost"] != "0.012800" || rc.Metadata["cost_source"] != CostSourceOrgCustom {
+			t.Fatalf("bedrock isolated: cost=%q source=%q, want 0.012800 %q",
 				rc.Metadata["cost"], rc.Metadata["cost_source"], CostSourceOrgCustom)
 		}
 	})

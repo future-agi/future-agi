@@ -528,8 +528,8 @@ func TestAnthropicMessages_Gemini3ModelFallbacks(t *testing.T) {
 				t.Fatalf("calls=%d, want 2", len(reqs))
 			}
 			lvl0, has0, inc0, _, _ := geminiThinkingDetails(reqs[0].Body)
-			if !has0 || lvl0 != "minimal" || !inc0 {
-				t.Fatalf("hop 0 (gemini-4): level=(%q,%v) includeThoughts=%v, want minimal with summaries", lvl0, has0, inc0)
+			if !has0 || lvl0 != "low" || !inc0 {
+				t.Fatalf("hop 0 (gemini-4): level=(%q,%v) includeThoughts=%v, want low with summaries", lvl0, has0, inc0)
 			}
 			if _, has1, _, _, hasCfg1 := geminiThinkingDetails(reqs[1].Body); hasCfg1 || has1 {
 				t.Fatalf("hop 1 (gemini-3): must not receive minimal/level from gemini-4, got %v", reqs[1].Body)
@@ -616,8 +616,8 @@ func TestAnthropicMessages_Gemini3ModelFallbacks(t *testing.T) {
 				t.Fatalf("hop 1 (gemini-3): expected no level, got %v", reqs[1].Body)
 			}
 			lvl2, has2, inc2, _, _ := geminiThinkingDetails(reqs[2].Body)
-			if !has2 || lvl2 != "minimal" || !inc2 {
-				t.Fatalf("hop 2 (gemini-4-argon): level=(%q,%v) inc=%v, want minimal with summaries", lvl2, has2, inc2)
+			if !has2 || lvl2 != "low" || !inc2 {
+				t.Fatalf("hop 2 (gemini-4-argon): level=(%q,%v) inc=%v, want low with summaries", lvl2, has2, inc2)
 			}
 			drops := rec.Header().Get("x-agentcc-translation-drops")
 			if strings.Contains(drops, "thinking_unsupported") {

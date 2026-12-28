@@ -19,7 +19,7 @@ func TestRunResumeRecoveryNamesEncodedResumePath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := runResumeRecovery(tc.scope)
-		want := "An Owner or Admin can resume this run, with a fresh tool-call allowance, in Gateway > MCP > Tool calls, or with POST " + tc.want + "."
+		want := "An Owner or Admin can resume this run, with a fresh tool-call allowance, in Connectors & MCP > Analytics & tool calls > Call log, or with POST " + tc.want + "."
 		if got != want {
 			t.Errorf("runResumeRecovery(%q) = %q; want %q", tc.scope, got, want)
 		}

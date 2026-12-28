@@ -117,4 +117,38 @@ describe("Error Feed table and store semantics", () => {
       "/dashboard/error-feed/S-VOICE01?project_id=proj-voice-1",
     );
   });
+
+  it("renders root_cause_preview on line 2 when present and falls back to tags when null", () => {
+    const baseRow = {
+      cluster_id: "S-RCA01",
+      project_id: "proj-1",
+      project: "Support Bot",
+      modality: "text",
+      error: { name: "Upstream request failed", type: "ToolFailureError" },
+      source: "scanner",
+      severity: "high",
+      status: "for_review",
+      trace_count: 5,
+      users_affected: 2,
+      trends: [],
+      last_seen: new Date().toISOString(),
+    };
+
+    const { unmount } = renderTable({
+      rows: [{ ...baseRow, root_cause_preview: "Upstream times out." }],
+      total: 1,
+    });
+    expect(screen.getByText("Upstream times out.")).toBeTruthy();
+    expect(screen.queryByText("Tool Failure")).toBeNull();
+    expect(screen.queryByText("Scanner")).toBeNull();
+    unmount();
+
+    renderTable({
+      rows: [{ ...baseRow, root_cause_preview: null }],
+      total: 1,
+    });
+    expect(screen.queryByText("Upstream times out.")).toBeNull();
+    expect(screen.getByText("Tool Failure")).toBeTruthy();
+    expect(screen.getByText("Scanner")).toBeTruthy();
+  });
 });

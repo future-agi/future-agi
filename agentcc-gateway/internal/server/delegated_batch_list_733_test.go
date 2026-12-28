@@ -414,16 +414,8 @@ func TestDelegated733BatchListMetadataOnlyBothModes(t *testing.T) {
 		if !ok {
 			t.Fatal("submitted batch missing")
 		}
-		held := b.Snapshot().Results
-		if len(held) != 1 || held[0] == nil || held[0].Response == nil {
-			t.Fatalf("batch %s holds no result to withhold: %+v", id, held)
-		}
-		raw, err := json.Marshal(held)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(raw), "choices") {
-			t.Fatalf("batch %s result carries no provider output: %s", id, raw)
+		if held := resultsOf(t, b); len(held) != 1 || !strings.Contains(held[0], "choices") {
+			t.Fatalf("batch %s holds no provider output to withhold: %s", id, held)
 		}
 	}
 	assertMetadataOnly733(t, "delegated org A", rig.orgList(delegated733Org, delegated733User, "", ""), list733DelegatedKeys, len(rig.a))

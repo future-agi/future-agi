@@ -174,7 +174,9 @@ export async function runBuiltinFamily(
       await parent.getByRole('radio', { name: 'Enforce', exact: true }).check();
       await parent.getByRole('checkbox', { name: item.label, exact: true }).check();
       await parent.getByRole('button', { name: `Configure ${item.label}`, exact: true }).click();
-      await expect(json).toHaveValue('{}', { timeout: UI_READY });
+      await expect(async () => {
+        expect(JSON.parse(await json.inputValue())).toEqual(item.starts ?? {});
+      }).toPass({ timeout: UI_READY });
       await expect(editor.getByText(item.help, { exact: false })).toBeVisible({ timeout: UI_READY });
       const syntaxDraft = '{\n  "synthetic_note": \n}';
       await json.fill(syntaxDraft);

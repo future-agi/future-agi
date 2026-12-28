@@ -293,6 +293,40 @@ describe("A call its client cancelled", () => {
     ).toBeInTheDocument();
     expect(sectionTitled("Billing")).not.toHaveTextContent(CHARGED);
   });
+
+  it("does not display Billed in the timeline when a stopped call has unknown or zero cost", () => {
+    openDrawer({
+      ...CLIENT_CANCELLED,
+      id: "log-client-cancel-unknown",
+      cost: null,
+      cost_source: "unpriced",
+      usage_estimated: false,
+      metadata: {
+        ...CLIENT_CANCELLED.metadata,
+        call_end: "client_cancelled",
+        cost_source: "unpriced",
+        usage_estimated: "false",
+      },
+      attempts: [
+        {
+          ...CLIENT_CANCELLED.attempts[0],
+          billable: true,
+          billed_cost_micros: 0,
+          upstream_cost_micros: 0,
+          cost_source: "unpriced",
+        },
+      ],
+      billing: {
+        ...CLIENT_CANCELLED.billing,
+        billed: null,
+        cost_source: "unpriced",
+        usage_estimated: false,
+      },
+    });
+    const attempt = timelineRow("attempt");
+    expect(attempt).toHaveTextContent(CANCELLED);
+    expect(attempt).not.toHaveTextContent("Billed");
+  });
 });
 
 describe("The Logs row of a call that ended before the provider reported usage", () => {

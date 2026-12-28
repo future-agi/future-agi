@@ -61,7 +61,7 @@ export function landingReads({ projectId, config, lens, withWhy, now }) {
   });
   const reads = [
     ["measures", { project_id: projectId, lens: chosen.id }],
-    ["overview", { ...scope, with_why: withWhy ? 1 : 0 }],
+    ["overview", { ...scope, with_why: Boolean(withWhy) }],
     ["changes", scope],
   ];
   if (chosen.id === "feel")
