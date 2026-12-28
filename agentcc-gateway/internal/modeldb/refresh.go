@@ -29,6 +29,7 @@ type RefreshMetadata struct {
 type refreshedTable struct {
 	models map[string]*ModelInfo
 	zero   priceDeclarations
+	priced map[string]bool // the ids that the document itself prices
 }
 
 var (
@@ -72,25 +73,27 @@ func ResetRuntimeModels() {
 // model table, applying decision and frontier fallbacks without overwriting
 // pricing or limits already provided in the document.
 func ParseLiteLLMBytes(data []byte) (map[string]*ModelInfo, error) {
-	return parseRefresh(data, nil)
+	parsed, _, err := parseRefresh(data, nil)
+	return parsed, err
 }
 
 // parseRefresh is ParseLiteLLMBytes, adding what each row declares to zero
-// when zero is not nil.
-func parseRefresh(data []byte, zero priceDeclarations) (map[string]*ModelInfo, error) {
+// when zero is not nil. It also answers the ids that the document prices.
+func parseRefresh(data []byte, zero priceDeclarations) (map[string]*ModelInfo, map[string]bool, error) {
 	if len(strings.TrimSpace(string(data))) == 0 {
-		return nil, errors.New("modeldb refresh: empty payload")
+		return nil, nil, errors.New("modeldb refresh: empty payload")
 	}
 	parsed, err := loadLiteLLM(data, false, zero)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(parsed) == 0 {
-		return nil, errors.New("modeldb refresh: payload contained zero priced models")
+		return nil, nil, errors.New("modeldb refresh: payload contained zero priced models")
 	}
+	priced := pricedIDs(parsed)
 	addDecisionModels(parsed)
 	addFrontierModels(parsed)
-	return parsed, nil
+	return parsed, priced, nil
 }
 
 // ApplyRuntimeLiteLLM validates and atomically installs a new LiteLLM pricing
@@ -98,12 +101,12 @@ func parseRefresh(data []byte, zero priceDeclarations) (map[string]*ModelInfo, e
 // fails, the currently active table is left untouched.
 func ApplyRuntimeLiteLLM(data []byte, source string) (RefreshMetadata, error) {
 	zero := make(priceDeclarations)
-	parsed, err := parseRefresh(data, zero)
+	parsed, priced, err := parseRefresh(data, zero)
 	if err != nil {
 		return RefreshMetadata{}, err
 	}
 	prev := len(BaseModels())
-	runtimeBase.Store(&refreshedTable{models: parsed, zero: zero})
+	runtimeBase.Store(&refreshedTable{models: parsed, zero: zero, priced: priced})
 	meta := RefreshMetadata{
 		Source:      source,
 		Loaded:      len(parsed),

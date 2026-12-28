@@ -71,15 +71,25 @@ func checkCatalogState(c *checker) (string, string) {
 // list of globs replaces the default.
 const ThoughtSignatureFromGeneration = 3
 
-// checkToolHistory is rule 10: Gemini refuses a transcript whose earlier
-// assistant tool calls lack a thought signature, as calls another model made
-// do, so a candidate in the thought-signature family is refused when any
-// assistant tool call in the request is unsigned.
+// checkToolHistory is rule 10: Gemini 3+ models require a thought signature in
+// every earlier assistant message that calls tools. Explicit native
+// Gemini/Vertex routes whose adapter supports Google's
+// skip_thought_signature_validator fallback sentinel are allowed even when
+// client frameworks replay unsigned OpenAI-compatible tool_call ids; Auto
+// candidates (so auto-routing prefers natively compatible models without
+// synthetic fallback) and Aggregator (OpenRouter) routes still require signed
+// tool history.
 func checkToolHistory(c *checker) (string, string) {
-	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) || !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
+	if !needsThoughtSignature(c.in.Model, c.in.ThoughtSignatureModels) {
 		return "", ""
 	}
-	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature on every earlier tool call, and this transcript's tool calls have none"
+	if !c.in.Auto && !c.in.Aggregator && c.in.SupportsThoughtSignatureFallback {
+		return "", ""
+	}
+	if !hasUnsignedToolCall(c.in.Request, c.in.Aggregator) {
+		return "", ""
+	}
+	return CodeToolHistoryIncompatible, "model " + c.in.Model + " needs a thought signature in every earlier assistant message that calls tools, and this transcript has a message without one"
 }
 
 // needsThoughtSignature reports whether model is in the thought-signature
@@ -134,28 +144,24 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 	}
 	for i := range req.Messages {
 		m := &req.Messages[i]
-		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+		if m.Role != "assistant" || !m.HasCalls() {
 			continue
 		}
-		if aggregator {
-			// Gemini signs a parallel-call group, not every sibling. Never
-			// carry that signature across separate assistant messages.
-			signed := hasOpenRouterGeminiReasoning(m.ReasoningDetails)
-			for _, tc := range m.ToolCalls {
-				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
-			}
-			if !signed {
-				return true
-			}
-			continue
-		}
-		// The native Gemini adapter restores the thought signature from the
-		// tool call id it signed, in either of its id forms. OpenRouter instead
-		// restores opaque extra_content or reasoning_details, never these ids.
+		// Gemini signs a parallel-call group, not every sibling. Never carry
+		// that signature across separate assistant messages. The native Gemini
+		// adapter restores it from the tool call id it signed, in either of its
+		// id forms. OpenRouter instead restores opaque extra_content or
+		// reasoning_details, never these ids.
+		signed := aggregator && hasOpenRouterGeminiReasoning(m.ReasoningDetails)
 		for _, tc := range m.ToolCalls {
-			if !gemini.IsSignedToolCallID(tc.ID) {
-				return true
+			if aggregator {
+				signed = signed || hasOpenRouterGeminiSignature(tc.ExtraContent)
+			} else {
+				signed = signed || gemini.IsSignedToolCallID(tc.ID)
 			}
+		}
+		if !signed {
+			return true
 		}
 	}
 	return false
@@ -164,12 +170,7 @@ func hasUnsignedToolCall(req *models.ChatCompletionRequest, aggregator bool) boo
 // These checks establish representation compatibility, not authenticity:
 // validation of the opaque signature remains the upstream provider's job.
 func hasOpenRouterGeminiSignature(raw json.RawMessage) bool {
-	var extra struct {
-		Google struct {
-			ThoughtSignature string `json:"thought_signature"`
-		} `json:"google"`
-	}
-	return json.Unmarshal(raw, &extra) == nil && strings.TrimSpace(extra.Google.ThoughtSignature) != ""
+	return gemini.ExtraContentThoughtSignature(raw) != ""
 }
 
 func hasOpenRouterGeminiReasoning(raw json.RawMessage) bool {

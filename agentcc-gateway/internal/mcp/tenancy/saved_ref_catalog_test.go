@@ -2,8 +2,10 @@ package tenancy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -65,5 +67,42 @@ func TestSavedCatalogRefIsAdmittedAsBeforeWithTheFlagOn(t *testing.T) {
 		if _, admitted := specs[id]; !admitted {
 			t.Errorf("%s was not admitted with the flag on", id)
 		}
+	}
+}
+
+// A server whose app has left the list, or is in it at another major version
+// than its stored key was made for, is not built and says why in its status. The
+// company's other servers are served, from the first config on.
+func TestAServerWhoseAppChangedTakesNoOtherAway(t *testing.T) {
+	r := newRig(t, Options{Catalog: refCatalog{}, MCP: config.MCPConfig{CatalogEnabled: true}})
+	key := `"credential":{"mode":"shared","credential_id":"c","state":"active","secret":{"type":"bearer","in":"header","name":"Authorization","value":"made-up"}}`
+	for id := range map[string]bool{"plain": true, "stays": true, "gone": true, "changed": true} {
+		r.factory.upstream("https://"+id+".example.com/mcp", id+"_tool")
+	}
+	server := func(id, ref string) string {
+		return `"` + id + `":{"url":"https://` + id + `.example.com/mcp","catalog_ref":"` + ref + `",` + key + `}`
+	}
+	r.push("org-a", 1, `{"enabled":true,"servers":{"plain":{"url":"https://plain.example.com/mcp"},`+
+		server("stays", "fixture/provider@1.4.0")+`,`+server("gone", "old/app@1.0.0")+`,`+server("changed", "fixture/provider@2.0.0")+`}}`)
+	_, pool := r.resolve("org-a")
+	for _, id := range []string{"plain", "stays"} {
+		eventually(t, id+" connected", func() bool { s, _ := pool.Server(id); return s.Healthy })
+	}
+	why := map[string]string{}
+	for _, s := range pool.Servers() {
+		why[s.ID] = s.LastError
+	}
+	for id, want := range map[string]string{"gone": "is not in the connector list", "changed": "has changed since it was added"} {
+		if n := r.factory.buildsOf(id); n != 0 {
+			t.Errorf("%s was built %d times", id, n)
+		}
+		if !strings.Contains(why[id], want) {
+			t.Errorf("%s: status %q, want the reason", id, why[id])
+		}
+	}
+	r.push("org-a", 2, `{"enabled":true,"servers":{"plain":{"url":"https://plain.example.com/mcp"}}}`)
+	_, pool = r.resolve("org-a")
+	if rows := pool.Servers(); len(rows) != 1 {
+		t.Errorf("after the servers were removed the status has %d rows, want 1", len(rows))
 	}
 }

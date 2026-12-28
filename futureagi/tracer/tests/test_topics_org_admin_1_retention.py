@@ -70,8 +70,19 @@ def _fact(project, unit_id, started_at, *, unit="sessions", attrs=None):
 
 
 def _assign_and_place(project, fact):
-    from tracer.models.topics import TopicAssignment, TopicMapPoint
+    from tracer.models.topics import (
+        TopicAssignment,
+        TopicMapPoint,
+        TopicReadingVerdict,
+    )
 
+    TopicReadingVerdict.objects.create(
+        project=project,
+        lens="want",
+        fact=fact,
+        verdict="right",
+        read_at=fact.read_at,
+    )
     TopicAssignment.objects.create(
         project=project,
         lens="want",
@@ -107,7 +118,12 @@ def _live_config(project):
 
 # ─── Retention ───────────────────────────────────────────────────────────────
 def test_retention_tombstones_old_readings_and_keeps_new_ones(observe_project, cutoff):
-    from tracer.models.topics import TopicAssignment, TopicMapPoint, TopicSessionFact
+    from tracer.models.topics import (
+        TopicAssignment,
+        TopicMapPoint,
+        TopicReadingVerdict,
+        TopicSessionFact,
+    )
 
     _live_config(observe_project)
     old = _fact(observe_project, str(uuid.uuid4()), cutoff - timedelta(days=2))
@@ -126,6 +142,9 @@ def test_retention_tombstones_old_readings_and_keeps_new_ones(observe_project, c
     assert _deleted(TopicAssignment, fact_id=new.pk) == [False]
     assert _deleted(TopicMapPoint, fact_id=old.pk) == [True]
     assert _deleted(TopicMapPoint, fact_id=new.pk) == [False]
+    # What people said of an old reading is not kept in any form.
+    said = TopicReadingVerdict.objects.values_list("fact_id", flat=True)
+    assert list(said) == [new.pk]
 
 
 def test_retention_drops_quotes_and_evidence_of_expired_units(observe_project, cutoff):

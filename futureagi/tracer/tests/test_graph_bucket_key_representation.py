@@ -397,9 +397,9 @@ def test_date_only_average_traces_per_session_uses_the_exact_bucket_format(
     )
 
     expected = [
-        {"timestamp": "2026-09-23T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
+        # An average of no session is no value, not 0.
+        {"timestamp": "2026-09-23T00:00:00+00:00", "value": None, "primary_traffic": 0},
         {"timestamp": "2026-09-24T00:00:00+00:00", "value": 1.0, "primary_traffic": 1},
-        {"timestamp": "2026-09-25T00:00:00+00:00", "value": 0.0, "primary_traffic": 0},
     ]
     assert bounded["query_provenance"] == "bounded_candidates"
     assert bounded["data"] == expected

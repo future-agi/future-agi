@@ -29,6 +29,50 @@ func TestIsInferenceProfile(t *testing.T) {
 	}
 }
 
+// The body InvokeModel gets is Claude's, so only a Claude goes there, and every
+// other family goes to Converse, with or without a region in front of its id. A
+// name that an entry gives its model itself stays where it was, also with a dot.
+// The profiles that went to Converse before still do.
+func TestEveryFamilyButClaudeUsesConverse(t *testing.T) {
+	for id, want := range map[string]bool{
+		"anthropic.claude-3-5-sonnet-20241022-v2:0":        false,
+		"apac.anthropic.claude-sonnet-4-20250514-v1:0":     false,
+		"jp.anthropic.claude-sonnet-4-5-20250929-v1:0":     false,
+		"us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0": false,
+		"claude-3-sonnet":               false,
+		"test-model":                    false,
+		"my-model-v1.5":                 false,
+		"my.model":                      false,
+		"claude.sonnet":                 false,
+		"prod.claude-sonnet-4-5":        false,
+		"team.eu.claude":                false,
+		"prod.openai.gpt":               false,
+		"llama3.1":                      false,
+		"moonshotai.kimi-k2-thinking":   true,
+		"us.writer.palmyra-x4-v1:0":     true,
+		"google.gemma-3-12b-it":         true,
+		"zai.glm-4.7":                   true,
+		"qwen.qwen3-coder-30b-a3b-v1:0": true,
+		"us.anthropic.claude-3-5-sonnet-20240620-v1:0":                    true,
+		"global.anthropic.claude-sonnet-4-5-20250929-v1:0":                true,
+		"arn:aws:bedrock:us-east-1:123:application-inference-profile/abc": true,
+		"amazon.nova-pro-v1:0":                                            true,
+		"us.amazon.nova-pro-v1:0":                                         true,
+		"apac.amazon.nova-pro-v1:0":                                       true,
+		"jp.amazon.nova-2-lite-v1:0":                                      true,
+		"ca.amazon.nova-lite-v1:0":                                        true,
+		"meta.llama3-3-70b-instruct-v1:0":                                 true,
+		"mistral.mistral-large-3-675b-instruct":                           true,
+		"openai.gpt-oss-120b-1:0":                                         true,
+		"us-gov.openai.gpt-oss-120b-1:0":                                  true,
+		"in.openai.gpt-5.6-luna":                                          true,
+	} {
+		if got := usesConverse(id); got != want {
+			t.Errorf("usesConverse(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
+
 func TestBuildConverseRequest_Basic(t *testing.T) {
 	maxTok := 512
 	req := &models.ChatCompletionRequest{

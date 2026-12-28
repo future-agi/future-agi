@@ -27,7 +27,7 @@ import {
 import { MONO } from "./format";
 import ObserveProjectPicker, {
   ObserveProjectOption,
-} from "./ObserveProjectPicker";
+} from "src/sections/common/agents/ObserveProjectPicker";
 import SendTracesSetup from "./SendTracesSetup";
 
 export interface TracingAgentSummary {
@@ -54,6 +54,8 @@ export interface LinkTracingProjectPanelProps {
   agent: TracingAgentSummary;
   mode: "link" | "setup";
   canEdit: boolean;
+  // The project the page was opened to link: picked to begin with.
+  askedProject?: ObserveProjectOption | null;
   onModeChange: (mode: "link" | "setup") => void;
   onClose: () => void;
 }
@@ -125,21 +127,23 @@ export default function LinkTracingProjectPanel({
   agent,
   mode,
   canEdit,
+  askedProject = null,
   onModeChange,
   onClose,
 }: LinkTracingProjectPanelProps) {
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
   const linked = agent.observeProject ?? null;
+  const first = askedProject ?? linked;
   const isHosted = isHostedPollingSource(agent.source, agent.provider);
   const defaultSlug = observeSlugOf(agent.name);
 
   const [choiceMode, setChoiceMode] = useState<"create" | "existing" | "none">(
-    linked ? "existing" : "create",
+    first ? "existing" : "create",
   );
   const [projectName, setProjectName] = useState(defaultSlug);
   const [picked, setPicked] = useState<ObserveProjectOption | null>(
-    linked ? { id: linked.id, name: linked.name } : null,
+    first ? { id: first.id, name: first.name } : null,
   );
   const [conflict, setConflict] = useState<ProjectLinkConflict | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);

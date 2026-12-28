@@ -195,21 +195,37 @@ def _present_spans(project, span_ids: list[str]) -> set[str]:
     return {str(span.id) for span in spans}
 
 
-def _import_chunk(project, chunk, vanished: set[str], **import_kwargs) -> list[str]:
+def _import_chunk(
+    project,
+    chunk,
+    vanished: set[str],
+    rejected: set[str] | None = None,
+    **import_kwargs,
+) -> list[str]:
     """Import one chunk in its own transaction; returns the span ids it added.
 
     The transaction takes the dataset lock and waits for it at most as long as
     ``SET_LOCK_TIMEOUT`` allows. A span that left ClickHouse after it was found
     goes into ``vanished`` and the rest of the chunk is imported once more.
+    When ``rejected`` is given, spans whose content cannot be read are added
+    to ``rejected`` while the rest of the chunk still commits.
     """
     for attempt in range(2):
+        attempt_rejected: set[str] = set()
         try:
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute(SET_LOCK_TIMEOUT)
-                return list(
-                    import_spans_bulk_added_ids(span_ids=chunk, **import_kwargs)
+                added = list(
+                    import_spans_bulk_added_ids(
+                        span_ids=chunk,
+                        rejected=attempt_rejected if rejected is not None else None,
+                        **import_kwargs,
+                    )
                 )
+            if rejected is not None:
+                rejected.update(attempt_rejected)
+            return added
         except ValueError as exc:
             if attempt or exc.args != (SPANS_UNAVAILABLE,):
                 raise
@@ -307,7 +323,13 @@ def add_dataset_items(
                 continue
             try:
                 added_spans.update(
-                    _import_chunk(project, chunk, vanished, **import_kwargs)
+                    _import_chunk(
+                        project,
+                        chunk,
+                        vanished,
+                        rejected=failed_spans,
+                        **import_kwargs,
+                    )
                 )
             except Exception as exc:  # noqa: BLE001 - reported as failed ids
                 error = exc

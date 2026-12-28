@@ -125,14 +125,18 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             instance.created_by_id is not None
             and instance.created_by_id == self.request.user.id
         )
+        role = self._workspace_roles[instance.workspace_id]
+        can_write = role in RolePermissions.WRITE_ACCESS_ROLES
         return {
             "is_owner": owner,
-            "can_edit": owner,
-            "can_delete": owner
-            or (
-                instance.visibility == "project"
-                and self._workspace_roles[instance.workspace_id]
-                in RolePermissions.ADMIN_ROLES
+            "can_edit": owner and can_write,
+            "can_delete": can_write
+            and (
+                owner
+                or (
+                    instance.visibility == "project"
+                    and role in RolePermissions.ADMIN_ROLES
+                )
             ),
         }
 
@@ -164,6 +168,20 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             },
             code="revision_conflict",
         )
+
+    @staticmethod
+    def _effective_order(stored, views):
+        ids = [str(view.id) for view in views]
+        present = set(ids)
+        effective = list(dict.fromkeys(pk for pk in stored if pk in present))
+        seen = set(effective)
+        effective.extend(pk for pk in ids if pk not in seen)
+        return effective
+
+    @staticmethod
+    def _merge_order(current, requested):
+        moved, slots = set(requested), iter(requested)
+        return [next(slots) if pk in moved else pk for pk in current]
 
     def _order_bucket(self, project_id, tab_type):
         return {
@@ -222,9 +240,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
             views = list(queryset.order_by("position", "created_at"))
             by_id = {str(view.id): view for view in views}
             stored = order.order if order else []
-            effective = list(dict.fromkeys(pk for pk in stored if pk in by_id))
-            seen = set(effective)
-            effective.extend(str(view.id) for view in views if str(view.id) not in seen)
+            effective = self._effective_order(stored, views)
             serializer = SavedViewListSerializer(
                 [by_id[pk] for pk in effective],
                 many=True,
@@ -671,8 +687,15 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                     and (record.revision if record else 0) != expected_revision
                 ):
                     return self._conflict(self._order_data(record))
+                ordered_views = list(accessible.order_by("position", "created_at"))
+                merged = self._merge_order(
+                    self._effective_order(
+                        record.order if record else [], ordered_views
+                    ),
+                    requested,
+                )
                 if record:
-                    record.order = requested
+                    record.order = merged
                     record.revision += 1
                     record.save()
                 else:
@@ -681,7 +704,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                         # concurrent first write wins the unique constraint.
                         with transaction.atomic():
                             record = SavedViewTabOrder.objects.create(
-                                **bucket, order=requested
+                                **bucket, order=merged
                             )
                     except IntegrityError:
                         current = SavedViewTabOrder.objects.select_for_update().get(
@@ -689,7 +712,10 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                         )
                         if expected_revision is not None:
                             return self._conflict(self._order_data(current))
-                        current.order = requested
+                        current.order = self._merge_order(
+                            self._effective_order(current.order, ordered_views),
+                            requested,
+                        )
                         current.revision += 1
                         current.save()
                         record = current

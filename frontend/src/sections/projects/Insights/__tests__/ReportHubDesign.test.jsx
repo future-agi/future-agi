@@ -2,7 +2,13 @@ import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -41,6 +47,7 @@ import Highlights from "../Highlights";
 import ReportRail from "../ReportRail";
 import { ReportBody, ReportHeader } from "../ReportPage";
 import { buildPreviewIndex, buildRefIndex } from "../insightsCitations";
+import { formatWhen } from "../insightsFormat";
 import { ReportProvider } from "../reportContext";
 import runFixture from "./fixtures/run_sessions_failures.json";
 
@@ -196,6 +203,23 @@ describe("Findings in the hub", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what could not be checked, and is quiet when all was", () => {
+    const checks = (findings, highlights) => ({
+      ...SUMMARY,
+      checks: { status: "incomplete", unchecked: { findings, highlights } },
+    });
+    const open = checks(2, 1);
+    renderWithReport(<Findings summary={open} />, { hub: true, summary: open });
+    expect(
+      screen.getByText(
+        "2 findings and 1 highlight could not be checked in full against the cited examples. What was not checked is left out.",
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+    renderWithReport(<Findings summary={checks(0, 0)} />, { hub: true });
+    expect(screen.queryByText(/could not be checked/)).toBeNull();
+  });
+
   it("keeps the Observe layout outside the hub", () => {
     renderWithReport(<Findings summary={SUMMARY} />);
     expect(
@@ -340,7 +364,9 @@ describe("Report body in the hub", () => {
       }),
     ).toBeNull();
     const meta = screen.getByTestId("report-run-meta");
-    expect(meta.textContent).toMatch(/^108 sessions · 39 users · /);
+    expect(meta.textContent).toMatch(
+      /^108 sessions · 72 with a failure, from 39 users · /,
+    );
     expect(meta.textContent).not.toMatch(/sampled of|analysed/);
     const info = screen.getByRole("button", {
       name: "How this report was made",
@@ -488,6 +514,22 @@ describe("Reports rail in the hub", () => {
     );
     const foot = screen.getByText("100 of 100 sessions");
     expect(foot).toHaveAttribute("title", "100 of 100 sessions analysed");
+    // The day and time it ran tell it from another report of the same name.
+    const ran = formatWhen(config.latest_run.finished_at);
+    expect(ran).toMatch(/^Nov \d+, \d+:\d+ [AP]M$/);
+    expect(screen.getByText(ran)).toHaveAttribute("title", "Last run Nov 20");
+  });
+
+  // A Failures report's card said it had analysed its failing sessions only.
+  it("counts those its lens left out among the analysed", () => {
+    const { analysed_count, excluded_count } = config.latest_run;
+    Object.assign(config.latest_run, {
+      analysed_count: 60,
+      excluded_count: 38,
+    });
+    renderRail({ hub: true });
+    expect(screen.getByText("98 of 100 sessions")).toBeVisible();
+    Object.assign(config.latest_run, { analysed_count, excluded_count });
   });
 
   // As the design: a renamed report's card still says what it asks.

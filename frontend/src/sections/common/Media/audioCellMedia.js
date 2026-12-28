@@ -53,9 +53,10 @@ function scheduleProbe(start) {
   };
 }
 
-// Strict CSP restricts media-src to 'self' data: blob: https: while
-// connect-src allows http: for self-hosted storage (e.g. MinIO). Only http://
-// sources hit that boundary and need a fetch -> Blob URL fallback on load error.
+// The hosted UI's CSP (vercel.json) restricts media-src to 'self' data: blob:
+// https: while connect-src allows http:. Only http:// sources hit that boundary
+// and need a fetch -> Blob URL fallback on load error. Self-hosted installs
+// (security-headers.conf) allow http: media directly.
 export const isHttpUrl = (value) => /^http:\/\//i.test(String(value ?? ""));
 
 export const finiteDurationMs = (value) =>

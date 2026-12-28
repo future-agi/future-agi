@@ -21,6 +21,9 @@ const { get, patch, post, enqueueSnackbar } = vi.hoisted(() => ({
   post: vi.fn(),
   enqueueSnackbar: vi.fn(),
 }));
+vi.mock("../../custom-properties/hooks/useCustomProperties", () => ({
+  useCustomProperties: () => ({ data: [] }),
+}));
 
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),

@@ -80,7 +80,7 @@ func (s *Server) primePerUserMembers(cc *CallContext, members []string, only map
 				p.denial = upstreamRateLimitDenial(limited.RetryAfterSec)
 				cc.personal[server] = p
 			}
-			slog.Warn("mcp per_user server not listed through the caller's account", "org", pool.OrgID(), "server", server, "error", scrubbed(err))
+			slog.Warn("mcp per_user server not listed through the caller's account", "org", pool.OrgID(), "server", server, "error", loggedFailure(err))
 			continue
 		}
 		source.personal[server] = ps

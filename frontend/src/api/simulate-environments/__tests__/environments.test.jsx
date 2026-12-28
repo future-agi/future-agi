@@ -128,10 +128,13 @@ describe("useMyEnvironments", () => {
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     // The endpoint is 1-indexed; the table pager is 0-indexed.
-    expect(listHarnessEnvironments).toHaveBeenCalledWith({
-      page: 1,
-      limit: 25,
-    });
+    expect(listHarnessEnvironments).toHaveBeenCalledWith(
+      {
+        page: 1,
+        limit: 25,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(result.current.data.total).toBe(2);
     expect(result.current.data.rows).toHaveLength(2);
     expect(result.current.data.rows[0]).toMatchObject({
@@ -220,10 +223,13 @@ describe("useMyEnvironments", () => {
       wrapper: Wrapper,
     });
     await waitFor(() =>
-      expect(listHarnessEnvironments).toHaveBeenCalledWith({
-        page: 3,
-        limit: 10,
-      }),
+      expect(listHarnessEnvironments).toHaveBeenCalledWith(
+        {
+          page: 3,
+          limit: 10,
+        },
+        { signal: expect.any(AbortSignal) },
+      ),
     );
   });
 
@@ -941,7 +947,9 @@ describe("useEnvironmentRunTest", () => {
       { wrapper: Wrapper },
     );
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(axios.get).toHaveBeenCalledWith("/simulate/run-tests/rt-1/");
+    expect(axios.get).toHaveBeenCalledWith("/simulate/run-tests/rt-1/", {
+      signal: expect.any(AbortSignal),
+    });
     expect(result.current.data).toEqual([
       { id: "c1", name: "a", template_id: "t1", mapping: {} },
     ]);

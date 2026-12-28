@@ -4,7 +4,6 @@ import { Link as RouterLink } from "react-router-dom";
 import {
   Alert,
   Box,
-  Button,
   Chip,
   Link,
   Stack,
@@ -16,18 +15,13 @@ import {
 import CodeBlock from "src/components/code-block";
 import { useSimulationRunPolicy } from "src/api/simulate-environments/runPolicy";
 import { parseCredits } from "src/api/simulate-environments/runCost";
-import {
-  mintRlTrainerKey,
-  rlTrainerKeyName,
-  type MintedRlTrainerKey,
-} from "src/api/simulate-environments/rlAccess";
 import { useRlAccess, type RlAccess } from "src/api/rl-training/rlAccess";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
-import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 
 import SideDrawer from "../../components/SideDrawer";
+import TrainerKeyMint from "./TrainerKeyMint";
 import {
   openRewardExample,
   rlAccessLookupCommand,
@@ -150,20 +144,6 @@ function AgentPrompt({ prompt }: { prompt: string }) {
   );
 }
 
-// The API client rejects with the response's error body ({ message, result, ... }).
-function mintErrorMessage(error: unknown): string {
-  const body = (error ?? {}) as { message?: unknown; result?: unknown };
-  const server =
-    typeof body.message === "string" && body.message
-      ? body.message
-      : typeof body.result === "string" && body.result
-        ? body.result
-        : "";
-  return server
-    ? `Could not mint an RL trainer key: ${server}`
-    : "Could not mint an RL trainer key.";
-}
-
 interface TabBodyProps {
   tab: RunFromCodeTab;
   input: RunFromCodeInput;
@@ -180,10 +160,6 @@ function RlTrainPanelContent({
   rlAccess?: RlAccess;
   loading: boolean;
 }) {
-  const [minting, setMinting] = useState(false);
-  const [mintError, setMintError] = useState<string | null>(null);
-  const [mintedKey, setMintedKey] = useState<MintedRlTrainerKey | null>(null);
-
   const apiOrigin = sdkUrls?.apiUrl || "https://api.futureagi.com";
   const baseUrl =
     rlAccess?.lock?.baseUrl ||
@@ -196,22 +172,6 @@ function RlTrainPanelContent({
   const exampleEnvName = envName ?? "<env-name>";
   const trainTasks = rlAccess?.lock?.trainTasks ?? 0;
   const testTasks = rlAccess?.lock?.testTasks ?? 0;
-
-  const handleMintKey = async () => {
-    setMinting(true);
-    setMintError(null);
-    try {
-      const key = await mintRlTrainerKey({
-        keyName: rlTrainerKeyName(input.envId),
-        environmentId: input.envId,
-      });
-      setMintedKey(key);
-    } catch (error) {
-      setMintError(mintErrorMessage(error));
-    } finally {
-      setMinting(false);
-    }
-  };
 
   const lockChipLabel = loading
     ? "Checking lock..."
@@ -276,36 +236,7 @@ function RlTrainPanelContent({
       </Section>
 
       <Section title="RL trainer API key">
-        <Stack spacing={1}>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Mint an <code>rl_trainer</code> key scoped to this environment so
-            your external trainer can access the train split only.
-          </Typography>
-          <Box>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleMintKey}
-              disabled={minting}
-            >
-              {minting ? "Minting key..." : "Mint RL trainer key"}
-            </Button>
-          </Box>
-          {mintError && <Alert severity="error">{mintError}</Alert>}
-          {mintedKey && (
-            <Stack spacing={1} className={REPLAY_BLOCK_CLASS} data-sentry-block>
-              <Alert severity="success">
-                Save these credentials now — the secret key is shown once.
-              </Alert>
-              <CodeBlock
-                code={`export FI_RL_API_KEY="${mintedKey.api_key ?? ""}"
-export FI_RL_SECRET_KEY="${mintedKey.secret_key ?? ""}"`}
-                ariaLabel="Copy: RL trainer credentials"
-                quietScrollbar
-              />
-            </Stack>
-          )}
-        </Stack>
+        <TrainerKeyMint envId={input.envId} />
       </Section>
 
       <Section title="Open Reward client example (Python)">

@@ -30,13 +30,14 @@ import { setupReadiness } from "../onboarding/setupReadiness";
 import {
   API_KEY_ENV,
   configuredRouteCandidates,
+  hasUnhealthyProvider,
   quickstartSnippets,
 } from "../overview/quickstart";
 import FaIcon from "../providers/ui/FaIcon";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { GATEWAY_MONO } from "../utils/fonts";
 
-import { permits } from "./keyRouteAccess";
+import { routesForKey } from "./keyRouteAccess";
 
 // Keep desktop button sizes and give rotation controls a larger hit area on phones.
 const ROTATION_TOUCH_TARGET_SX = {
@@ -240,13 +241,7 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
   const failed = query.isError || Boolean(query.error);
   const routes =
     failed || query.isLoading ? [] : configuredRouteCandidates(providers);
-  const candidates = routes.filter(
-    (route) =>
-      permits(reveal.allowedModels, route.id) &&
-      permits(reveal.allowedProviders, route.provider) &&
-      permits(reveal.requestedModels ?? [], route.id) &&
-      permits(reveal.requestedProviders ?? [], route.provider),
-  );
+  const candidates = routesForKey(routes, reveal);
   // With no own-provider route at all, the next step depends on whether
   // Future AGI credits are ready; read that only when it is shown.
   const noOwnRoutes = !failed && !query.isLoading && !routes.length;
@@ -320,9 +315,11 @@ function FirstRequest({ reveal, gatewayId, baseUrl, onNavigate, keyVisible }) {
         <Typography typography="s2" color="text.secondary">
           {routes.length
             ? "No configured route matches this key's access lists. Discover an allowed model before sending a request."
-            : creditsReady
-              ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
-              : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
+            : hasUnhealthyProvider(providers)
+              ? "Most recent requests to your own providers failed, so no model is suggested here. Check them on Providers."
+              : creditsReady
+                ? "Your organization has no own-provider models ready yet. Pick a credit-eligible model on Models, or add a provider."
+                : "Your organization has no own-provider models ready yet. Add and apply a provider, or discover models before sending a request."}
         </Typography>
         <Link
           color="text.link"

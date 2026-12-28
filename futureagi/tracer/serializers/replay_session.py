@@ -3,6 +3,7 @@ from rest_framework import serializers
 from simulate.models import AgentDefinition
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
+from simulate.serializers.requests.scenarios import SCENARIO_ROWS_MAX
 from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession, ReplayType
 from tracer.utils.workspace_scope import project_queryset_for_request
@@ -192,7 +193,9 @@ class GenerateScenarioSerializer(serializers.Serializer):
         choices=["text", "voice"],
         default="text",
     )
-    no_of_rows = serializers.IntegerField(default=20, min_value=1, max_value=1000)
+    no_of_rows = serializers.IntegerField(
+        default=20, min_value=1, max_value=SCENARIO_ROWS_MAX
+    )
     personas = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

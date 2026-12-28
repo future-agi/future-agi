@@ -72,6 +72,7 @@ func otherAPIsUpstream(calls *upstreamCalls) http.HandlerFunc {
 		}
 		calls.record(w, r)
 		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body)) // for the upstream that answers what this one does not
 		path := r.URL.Path
 		w.Header().Set("Content-Type", "application/json")
 		switch {

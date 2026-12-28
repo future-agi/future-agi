@@ -12,7 +12,11 @@ from agentcc.services.gateway_client import (
 )
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
-from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.permissions.utils import (
+    VIEWER_READ_ONLY_CODE,
+    is_operator,
+    viewer_denied_message,
+)
 from tfc.utils.api_errors import build_error_envelope, error_details
 from tfc.utils.refusals import RefusalError
 
@@ -146,21 +150,55 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]
 
 
+def _manage_keys_denied(*, operator=False):
+    return viewer_denied_message(
+        "manage gateway API keys",
+        advice="Ask an organization admin for the Member role.",
+        operator=operator,
+    )
+
+
+# The dashboard's Create API key dialog knows this code.
+GATEWAY_KEY_WORKSPACE_REQUIRED = "personal_key_workspace_required"
+
+GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE = (
+    "Choose or join a workspace to create API keys."
+)
+
+GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE = (
+    "This gateway API key belongs to a workspace. Switch to that workspace to "
+    "change or revoke it."
+)
+
+
+def active_workspace(request):
+    """The request's workspace, or None unless it is active and belongs to the
+    request's organization. A new gateway API key is made in this workspace, and
+    a key of a workspace is changed only from it."""
+    organization = getattr(request, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if organization is None or workspace is None:
+        return None
+    if workspace.organization_id != organization.id:
+        return None
+    if workspace.deleted or not workspace.is_active:
+        return None
+    return workspace
+
+
 class CanManageGatewayAPIKeys(BasePermission):
     """Require an active organization writer role on gateway API key writes.
 
-    Gateway API keys provisioned through the viewset and organization-wide key
-    syncs apply at organization scope, so write methods require an active
-    organization Member (or above) role in the resolved request organization
-    in addition to workspace write permission when a workspace is selected.
-    Read-only methods remain open to authenticated callers.
+    Organization-wide keys and key syncs apply at organization scope, so write
+    methods require an active organization Member (or above) role in the
+    resolved request organization in addition to workspace write permission
+    when a workspace is selected. A sync needs no workspace; the viewset asks
+    for one where a key belongs to it: to create a key and to change a key of
+    a workspace. Read-only methods remain open to authenticated callers.
     """
 
     code = VIEWER_READ_ONLY_CODE
-    message = viewer_denied_message(
-        "manage gateway API keys",
-        advice="Ask an organization admin for the Member role.",
-    )
+    message = _manage_keys_denied()
 
     def has_permission(self, request, view):
         if getattr(request, "method", None) in SAFE_METHODS:
@@ -186,6 +224,7 @@ class CanManageGatewayAPIKeys(BasePermission):
                 return False
             org_level = get_membership_level(organization)
         if org_level is None or org_level < Level.MEMBER:
+            self.message = _manage_keys_denied(operator=org_level == Level.OPERATOR)
             return False
 
         workspace = getattr(request, "workspace", None)
@@ -194,6 +233,9 @@ class CanManageGatewayAPIKeys(BasePermission):
                 return False
             can_write = getattr(user, "can_write_to_workspace", None)
             if can_write is None or not can_write(workspace):
+                self.message = _manage_keys_denied(
+                    operator=is_operator(user, workspace)
+                )
                 return False
 
         return True
