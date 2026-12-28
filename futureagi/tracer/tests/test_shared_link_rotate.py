@@ -15,6 +15,7 @@ from accounts.models.workspace import WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.shared_link import AccessType, ResourceType, SharedLink
+from tracer.tests.test_shared_link_resolve import _client_for
 from tracer.tests.test_shared_link_workspace_scope import (  # noqa: F401
     LINKS_URL,
     _jwt_client,
@@ -87,6 +88,7 @@ def test_rotate_trace_link_issues_new_token_once(org_setup):
     new_token = result["token"]
     assert new_token and new_token != old_token
     assert result["share_url"].endswith(f"/shared/{new_token}")
+    assert result["token_revision"] == 2
     link.refresh_from_db()
     assert link.token is None
     assert link.token_hash == _digest(new_token)
@@ -99,6 +101,13 @@ def test_rotate_trace_link_issues_new_token_once(org_setup):
     assert detail.status_code == status.HTTP_200_OK, detail.content
     assert detail.json()["result"]["token"] is None
     assert detail.json()["result"]["share_url"] is None
+    assert detail.json()["result"]["token_revision"] == 2
+
+    listed = client.get(LINKS_URL)
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    rows = [row for row in listed.json()["result"] if row["id"] == str(link.id)]
+    assert len(rows) == 1
+    assert rows[0]["token_revision"] == 2
 
 
 @pytest.mark.django_db
@@ -204,20 +213,40 @@ def test_rotate_public_link_needs_write_access(org_setup):
     s = org_setup
     writer = _make_user(s.org, workspaces=[s.ws_a], prefix="sl-writer")
     viewer = _make_viewer(s.org, s.ws_a)
+    assert not viewer.can_write_to_workspace(s.ws_a)
     writer_link = _make_trace_link(s.org, s.ws_a, writer, access_type=AccessType.PUBLIC)
-    viewer_link = _make_trace_link(s.org, s.ws_a, viewer, access_type=AccessType.PUBLIC)
-    viewer_hash = viewer_link.token_hash
+    viewer_public = _make_trace_link(
+        s.org, s.ws_a, viewer, access_type=AccessType.PUBLIC
+    )
+    viewer_restricted = _make_trace_link(
+        s.org, s.ws_a, viewer, access_type=AccessType.RESTRICTED
+    )
+    public_hash = viewer_public.token_hash
+    restricted_hash = viewer_restricted.token_hash
 
     allowed = _jwt_client(writer, s.org, s.ws_a).post(
         _rotate_url(writer_link), {}, format="json"
     )
-    refused = _jwt_client(viewer, s.org, s.ws_a).post(
-        _rotate_url(viewer_link), {}, format="json"
-    )
+    # This client reaches the view for a viewer's POST, so each status below
+    # comes from the rotate rule, not the workspace write gate.
+    viewer_client = _client_for(s.ws_a, viewer)
+    try:
+        refused = viewer_client.post(_rotate_url(viewer_public), {}, format="json")
+        # Positive control: the creator of a restricted link may rotate it
+        # without write access.
+        control = viewer_client.post(_rotate_url(viewer_restricted), {}, format="json")
+    finally:
+        viewer_client.stop_workspace_injection()
 
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
     assert allowed.json()["result"]["token"]
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
-    viewer_link.refresh_from_db()
-    assert viewer_link.token_hash == viewer_hash
-    assert viewer_link.token_revision == 1
+    viewer_public.refresh_from_db()
+    assert viewer_public.token_hash == public_hash
+    assert viewer_public.token_revision == 1
+    assert control.status_code == status.HTTP_200_OK, control.content
+    new_token = control.json()["result"]["token"]
+    viewer_restricted.refresh_from_db()
+    assert viewer_restricted.token_hash != restricted_hash
+    assert viewer_restricted.token_hash == _digest(new_token)
+    assert viewer_restricted.token_revision == 2
