@@ -30,6 +30,7 @@ vi.mock("src/sections/topics/explore/topic/topicEdits", () => ({
   runTopicEdit: h.edit,
 }));
 
+import { closeSnackbar } from "notistack";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
 import {
   resetTopicLookups,
@@ -262,11 +263,25 @@ describe("whether it is so", () => {
     fireEvent.keyDown(inside, { key: "w" });
     expect(h.say).toHaveBeenCalledWith(WRONG);
     // A letter is quickly pressed by mistake.
-    const [said1, { action }] = h.snack.mock.calls[0];
+    const [said1, { action, autoHideDuration }] = h.snack.mock.calls[0];
     expect(said1).toBe("Reading marked wrong");
+    expect(autoHideDuration).toBeGreaterThanOrEqual(10000);
+    // The focus stands on the answer that was given, not on what had it.
+    expect(button("Wrong")).toHaveFocus();
     render(action("s1"));
     fireEvent.click(button("Undo"));
     expect(h.say).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps the way back of the newest letter alone", () => {
+    h.snack.mockReturnValueOnce("s1");
+    mount(refund());
+    const inside = button("Broke in turn 1");
+    fireEvent.keyDown(inside, { key: "w" });
+    expect(closeSnackbar).not.toHaveBeenCalled();
+    fireEvent.keyDown(inside, { key: "r" });
+    expect(closeSnackbar).toHaveBeenCalledWith("s1");
+    expect(button("Right")).toHaveFocus();
   });
 
   it("is not asked of somebody who may only read, who sees the answers", () => {
@@ -380,9 +395,31 @@ describe("the topic, and the way out of it", () => {
     expect(run).toHaveBeenCalledWith(refund().unit_id);
     const onUndo = vi.fn();
     again({ removal: { run, movedFrom: "Refund status", onUndo } });
-    expect(claim()).toHaveTextContent("Moved out of Refund status.");
-    fireEvent.click(button("Undo"));
+    expect(claim()).toHaveTextContent("Removed from Refund status.");
+    await act(async () => fireEvent.click(button("Undo")));
     expect(onUndo).toHaveBeenCalled();
+  });
+
+  it("says that the removal, or its undo, is on its way, and takes one press", async () => {
+    const answers = [];
+    const slow = () => vi.fn(() => new Promise((done) => answers.push(done)));
+    const run = slow();
+    const { again } = mount(refund(), {
+      removal: { run, movedFrom: null, onUndo: null },
+    });
+    fireEvent.click(button(REMOVE));
+    const removing = button("Removing from Refund status");
+    expect(removing).toHaveTextContent("Removing…");
+    fireEvent.click(removing);
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => answers.pop()());
+    const onUndo = slow();
+    again({ removal: { run, movedFrom: "Refund status", onUndo } });
+    fireEvent.click(button("Undo"));
+    fireEvent.click(button("Undoing…"));
+    expect(onUndo).toHaveBeenCalledTimes(1);
+    await act(async () => answers.pop()());
+    expect(button("Undo")).toBeVisible();
   });
 
   it("is not left where the page is of another topic than the reading's", () => {
@@ -397,17 +434,23 @@ describe("the topic, and the way out of it", () => {
   });
 
   it("is left from Observe by the reading's own topic", async () => {
-    mount(refund());
+    const { reading } = talkOf(refund());
+    const { again } = mount(refund(), { reading });
     await act(async () => fireEvent.click(button(REMOVE)));
-    const [{ projectId, lens, body, message, onDone, onUndone }] =
+    const [{ projectId, lens, body, message, lasting, onDone, onUndone }] =
       h.edit.mock.calls[0];
     expect([projectId, lens]).toEqual(["p1", "want"]);
     expect(body).toEqual({ op: "move_session", unit_ids: [refund().unit_id] });
-    expect(message).toMatch(/^Moved out of Refund status\./);
+    expect(message).toMatch(/^Removed from Refund status\./);
+    expect(lasting).toBe(true);
     act(() => onDone());
-    expect(claim()).toHaveTextContent("Moved out of Refund status.");
+    expect(claim()).toHaveTextContent("Removed from Refund status.");
+    // Read again after the removal, it has no topic in this grouping; put
+    // back, it stands there before the next reading says so.
+    again({ reading: { ...reading, topic: null } });
     act(() => onUndone());
     expect(button(REMOVE)).toBeVisible();
+    expect(claim()).toHaveTextContent("Topic Refund status");
   });
 
   it("is the one of the grouping one came from, beside those of the others, which Remove leaves", () => {

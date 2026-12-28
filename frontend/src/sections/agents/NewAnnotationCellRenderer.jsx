@@ -25,14 +25,50 @@ const asText = (value) =>
     ? JSON.stringify(value)
     : String(value);
 
+/** An average as it is read: at most two decimals ("1.67"). */
+const numberText = (value) =>
+  typeof value === "number" ? String(Number(value.toFixed(2))) : asText(value);
+
+/** `text`, and of how many answers it is the average: "1.67 (3)". */
+const AverageText = ({ text, count, sx }) => (
+  <CustomTooltip
+    arrow
+    size="small"
+    show={count > 1}
+    title={`Average of ${count} answers`}
+  >
+    <Typography
+      typography="s2_1"
+      fontWeight={"fontWeightRegular"}
+      sx={{
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+        ...sx,
+      }}
+    >
+      {count > 1 ? `${text} (${count})` : text}
+    </Typography>
+  </CustomTooltip>
+);
+AverageText.propTypes = {
+  text: PropTypes.string,
+  count: PropTypes.number,
+  sx: PropTypes.object,
+};
+
 const NewAnnotationCellRenderer = ({
   annotationType,
   isAverage = false,
   settings = {},
   value,
+  data,
+  answerCount,
   justifyContent = "flex-start",
   originType = "voiceObservability",
 }) => {
+  // How many answers `value` is the average of, where the row says it.
+  const count = (isAverage && answerCount?.(data)) || 1;
   if (value === null || value === undefined) {
     return (
       <Box
@@ -72,17 +108,7 @@ const NewAnnotationCellRenderer = ({
           justifyContent: "center",
         }}
       >
-        <Typography
-          typography="s2_1"
-          fontWeight={"fontWeightRegular"}
-          sx={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {asText(value)}
-        </Typography>
+        <AverageText text={numberText(value)} count={count} />
       </Box>
     );
   }
@@ -327,7 +353,11 @@ const NewAnnotationCellRenderer = ({
 
   if (annotationType === ANNOTATION_TYPES.STAR) {
     const noOfStars = settings?.noOfStars ?? 5;
-    const filled = parseInt(value) || 0;
+    const stars = Number(value) || 0;
+    const filled = Math.max(0, Math.round(stars));
+    // Whole stars alone would hide a fraction, and that it is an average.
+    const isWritten = count > 1 || filled !== stars;
+    const width = isWritten ? 16 : 23;
     return (
       <Box
         sx={{
@@ -343,7 +373,7 @@ const NewAnnotationCellRenderer = ({
             key={index}
             icon="solar:star-bold"
             sx={{ fontSize: "inherit", flexShrink: 0 }}
-            width={23}
+            width={width}
             color="status.warning.solid"
           />
         ))}
@@ -352,7 +382,7 @@ const NewAnnotationCellRenderer = ({
             <Iconify
               key={index}
               icon="solar:star-linear"
-              width={23}
+              width={width}
               sx={{
                 fontSize: "inherit",
                 color: "status.warning.solid",
@@ -360,6 +390,13 @@ const NewAnnotationCellRenderer = ({
               }}
             />
           ))}
+        </ShowComponent>
+        <ShowComponent condition={isWritten}>
+          <AverageText
+            text={numberText(stars)}
+            count={count}
+            sx={{ minWidth: 0 }}
+          />
         </ShowComponent>
       </Box>
     );
@@ -408,6 +445,8 @@ NewAnnotationCellRenderer.propTypes = {
   annotationType: PropTypes.string,
   isAverage: PropTypes.bool,
   value: PropTypes.any,
+  data: PropTypes.object,
+  answerCount: PropTypes.func,
   settings: PropTypes.object,
   justifyContent: PropTypes.string,
   originType: PropTypes.string,

@@ -108,7 +108,7 @@ function spansOf(columns) {
 
 const valueText = (column, model) =>
   column.kind === "anchor"
-    ? formatLevel(column.shown, model.unit, model.digits)
+    ? formatLevel(column.shown, model.unit, model.digits, model.fixedLevels)
     : formatPart(column.shown, model.unit, model.partDecimals, true);
 
 /**

@@ -195,7 +195,14 @@ export default function ConfirmStepDrawer({
             {cancelLabel}
           </Button>
           {confirm && confirmTip ? (
-            <Tooltip title={confirmTip} arrow describeChild>
+            // As an element: a plain string would be the browser's own tooltip
+            // too, which comes up once this one closes. None while it saves.
+            <Tooltip
+              title={busy ? null : <span>{confirmTip}</span>}
+              arrow
+              describeChild
+              placement="top-end"
+            >
               <span>{confirm}</span>
             </Tooltip>
           ) : (

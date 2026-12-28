@@ -626,6 +626,26 @@ export function sampledCount(sample, inScope) {
 }
 
 /**
+ * What an experiment runs on, before it does: `1,506 examples (all rows)`,
+ * `40 examples (smoke ∪ core)` or, of a sample, `10 of 1,506 examples (random
+ * sample)`. `expected` is how many rows there will be while more come in: a run
+ * copies only those that are there.
+ */
+export function scopeText({ count, inScope, splits = [], expected = null }) {
+  const n = (value) => Number(value).toLocaleString("en-US");
+  const examples = (value) =>
+    `${n(value)} ${Number(value) === 1 ? "example" : "examples"}`;
+  const from = splits.join(" ∪ ");
+  const text =
+    count < inScope
+      ? `${n(count)} of ${examples(inScope)} (random sample${from && ` of ${from}`})`
+      : `${examples(count)} (${from || "all rows"})`;
+  return expected > inScope
+    ? `${text}. Still filling, ${n(expected)} rows expected: a run started now leaves the rest out.`
+    : text;
+}
+
+/**
  * Review's planned form of the ledger, per run: `smoke 20 rows × 3 tries =
  * 60 tries`; one try per row reads `20 rows × 1 try = 20 tries`.
  */

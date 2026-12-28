@@ -63,6 +63,7 @@ import {
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { trackEvent } from "src/utils/Mixpanel";
+import { isServiceUnavailableError } from "./listAutoRefreshBackoff";
 import { getListReadMessage, getListTotalState } from "./listTotalMetadata";
 import {
   ATTRIBUTE_KEY_BUDGET_MESSAGE,
@@ -410,17 +411,28 @@ const EMPTY_EXTRA_FILTERS = [];
 const DATA_SOURCE_SEQUENCE = new WeakMap();
 let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
+const readTracePage = (params, signal) =>
+  readQuery(endpoints.project.getTracesForObserveProject(), { params, signal });
+const TRACE_PAGE_REPEAT_AFTER_MS = 500;
 const loadTraceObservePage = (params, signal) =>
-  readQuery(endpoints.project.getTracesForObserveProject(), {
-    params,
-    signal,
-  }).then((response) => {
-    // A list narrowed to a topic: the server names the topic back beside
-    // the typed page, for the bar above the list.
-    if (params.topic)
-      setTopicFilterMeta("traces", response?.data?.result?.metadata);
-    return parseAxiosResult(response, parseTraceObserveListResponse);
-  });
+  readTracePage(params, signal)
+    .catch(async (error) => {
+      // A busy server refuses a page (503) that it gives a moment later: ask
+      // once more before the list says that it could not be read.
+      if (!isServiceUnavailableError(error)) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, TRACE_PAGE_REPEAT_AFTER_MS);
+      });
+      if (signal?.aborted) throw error;
+      return readTracePage(params, signal);
+    })
+    .then((response) => {
+      // A list narrowed to a topic: the server names the topic back beside
+      // the typed page, for the bar above the list.
+      if (params.topic)
+        setTopicFilterMeta("traces", response?.data?.result?.metadata);
+      return parseAxiosResult(response, parseTraceObserveListResponse);
+    });
 
 const TraceGrid = React.forwardRef(
   (
@@ -1403,6 +1415,9 @@ const TraceGrid = React.forwardRef(
     }, [dataSource]);
 
     const scoredId = scoredLabelId(extraFilters);
+    const scoredType = extraFilters?.find?.(
+      (filter) => filter?.column_id === scoredId,
+    )?.output_type;
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
         // If none of the priority fields are enabled, keep the first saved
@@ -1451,8 +1466,29 @@ const TraceGrid = React.forwardRef(
 
       // If columns are empty → return initial/default columnDefs
       if (!columns || columns.length === 0) {
+        // The score the list is narrowed to stands among them, so that its
+        // column does not come in later.
+        const scored = scoredId
+          ? generateAnnotationColumnsForTracing([
+              {
+                id: scoredId,
+                groupBy: "Annotation Metrics",
+                annotationLabelType: scoredType,
+              },
+            ]).map((definition) => ({
+              ...definition,
+              headerComponent: TRACE_DEFAULT_COLUMNS[0]?.headerComponent,
+            }))
+          : [];
         return {
-          columnDefs: withLeadingColumns(displayColumns(TRACE_DEFAULT_COLUMNS)),
+          columnDefs: withLeadingColumns(
+            displayColumns(
+              withScoredColumnsInView(
+                [...TRACE_DEFAULT_COLUMNS, ...scored],
+                scoredId,
+              ),
+            ),
+          ),
           bottomRow: [],
         };
       }
@@ -1528,6 +1564,7 @@ const TraceGrid = React.forwardRef(
       displayTemplate,
       topicDef,
       scoredId,
+      scoredType,
     ]);
 
     useEffect(() => {

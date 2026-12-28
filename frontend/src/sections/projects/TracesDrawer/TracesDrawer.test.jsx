@@ -1046,6 +1046,29 @@ describe("Where it is open", () => {
     }
   });
 
+  it("covers a page of which too little would be left, from that page's edge", async () => {
+    serve(three());
+    const width = window.innerWidth;
+    try {
+      window.innerWidth = 1440;
+      const page = { left: 220, words: 540 };
+      const { rerender } = render(drawer());
+      await showsTurns([1, 2, 3]);
+      const dialog = screen.getByRole("dialog", { name: "Session" });
+      expect(dialog).toHaveStyle({ width: "1037px" });
+      rerender(drawer({ page }));
+      expect(dialog).toHaveStyle({ width: "1220px" });
+      // With room for both, it stands beside what the page says.
+      act(() => {
+        window.innerWidth = 2560;
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(dialog).toHaveStyle({ width: "1400px" });
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
   it("asks for nothing while it is closed, and begins anew after it was", async () => {
     const server = serve(three());
     const view = render(drawer({ open: false }));

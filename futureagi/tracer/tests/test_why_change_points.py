@@ -478,8 +478,49 @@ def test_a_change_is_read_from_its_settled_days():
     result = change_points.detect(points, largest=True, fewest=FEW)
     assert result["onset"]["t"] == points[7]["t"] and "thin" not in result
     before, after = result["segments"]
-    assert before["mean"] == pytest.approx(90) and after["mean"] == pytest.approx(56)
+    # Those four sessions count in the level as four among two hundred.
+    assert before["mean"] == pytest.approx(90)
+    assert after["mean"] == pytest.approx((56 * 200 + 300) / 204)
     assert "pooled" not in result
+
+
+def test_a_rates_levels_count_every_row_and_not_every_day_alike():
+    """Quiet weekends at another rate: the title's level is that of all the
+    sessions, as the split by topic on the same page counts them."""
+    before = [(80, 10_000)] * 5 + [(60, 500)] * 2
+    after = [(50, 10_000)] * 5 + [(30, 500)] * 2
+    points = counted(*before, *before, *after)
+    at = T0 + timedelta(days=14)
+    for result in (
+        change_points.detect(points, largest=True, fewest=FEW),
+        change_points.split_at(points, at, fewest=FEW),
+    ):
+        was, now = (segment["mean"] for segment in result["segments"])
+        assert result["onset"]["t"] == at
+        assert was == pytest.approx((80 * 50_000 + 60 * 1_000) / 51_000)
+        assert now == pytest.approx((50 * 50_000 + 30 * 1_000) / 51_000)
+        assert result["onset"]["delta"] == pytest.approx(now - was)
+    # Any other number stays the mean of its days.
+    [was, _] = change_points.split_at(points, at)["segments"]
+    assert was["mean"] == pytest.approx((80 * 5 + 60 * 2) / 7)
+
+
+def test_a_day_of_a_few_rows_right_after_a_named_split_is_of_the_time_after():
+    """The first day after it can't be read alone, so the later segment starts
+    a day on; its rows still belong to the days after the split."""
+    at = T0 + timedelta(days=7)
+    down = [(56, 40), (55, 40), (58, 40), (54, 40), (57, 40)]
+    result = change_points.split_at(counted(*STEADY, (20, 4), *down), at, fewest=FEW)
+    was, now = (segment["mean"] for segment in result["segments"])
+    assert result["onset"]["t"] == at
+    assert was == pytest.approx(90)
+    assert now == pytest.approx((56 * 200 + 20 * 4) / 204)
+    assert result["onset"]["delta"] == pytest.approx(now - was)
+    # Also where nothing changed.
+    held = change_points.split_at(counted(*STEADY, (20, 4), *STEADY), at, fewest=FEW)
+    was, now = (segment["mean"] for segment in held["segments"])
+    assert held["is_noise"] is True and was == pytest.approx(90)
+    assert now == pytest.approx((90 * 280 + 20 * 4) / 284)
 
 
 def test_a_rate_of_a_few_rows_every_day_moves_by_all_its_rows():
