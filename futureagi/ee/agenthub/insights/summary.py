@@ -4,14 +4,18 @@ The thinking model sees only computed statistics and numbered example units
 (each with a quote from its conversation), writes a few findings with
 citations, and picks highlighted examples. Every number in a finding
 (headline, detail and action, citations aside) is then checked against the
-statistics; a finding with a number that isn't there is dropped rather than
-shown. A finding and a highlight carry the quotes of the examples they cite,
-each found verbatim in its example's text when the example was read; nothing
-here checks a finding's own words against them.
+statistics, or, in a sentence of the detail that cites an example, against
+that example's words. A finding with a number in neither is dropped rather
+than shown; what its category counts takes its place when no other finding
+tells of it. A finding and a highlight carry the quotes of the examples they
+cite, each found verbatim in its example's text when the example was read.
+What a finding or a highlight says of an example is checked afterwards,
+against the example's whole text (``statements``).
 """
 
 from __future__ import annotations
 
+import math
 import re
 
 from ee.agenthub.insights.llm import THINKING, Spend, chat_json
@@ -21,6 +25,9 @@ MAX_HIGHLIGHTS = 6
 EXAMPLES_PER_CATEGORY = 2
 MAX_FINDING_QUOTES = 3
 EXAMPLE_QUOTE_CHARS = 200
+# The status of the categories that hold what fitted none: they are the run's,
+# and are never saved on its report as something to sort into.
+UNMATCHED = "unmatched"
 # A highlight card's title, as the design writes one: six words at most
 # ("Offer repeated, cancel ignored"), the full title in its tooltip.
 SHORT_TITLE_WORDS = 6
@@ -49,8 +56,32 @@ _SYSTEM = (
 )
 
 
+def whole_pct(value: float) -> int:
+    """A share in whole percents, half a point up, as the page writes it
+    (``formatPercent``): Python's own rounding takes 12.5 down to 12."""
+    return math.floor(value * 100 + 0.5)
+
+
 def _pct(value: float) -> str:
-    return f"{round(value * 100)}%"
+    return f"{whole_pct(value)}%"
+
+
+_SHARE_OF = re.compile(r"(\d[\d,]*) of (\d[\d,]*) \((\d+)%\)")
+
+
+def as_shown(text: str) -> str:
+    """A claim's "13 of 104 (12%)" with the percent the page gives that share,
+    so a half is not one number in the words and the next in the table. Only a
+    share rounded the other way is rewritten: a percent that is not that
+    share's is the writer's, for the number check to judge."""
+
+    def shown(match: re.Match[str]) -> str:
+        part, whole, said = (int(g.replace(",", "")) for g in match.groups())
+        if not whole or abs(100 * part / whole - said) > 0.5 + 1e-9:
+            return match[0]
+        return f"{match[1]} of {match[2]} ({whole_pct(part / whole)}%)"
+
+    return _SHARE_OF.sub(shown, text)
 
 
 # The outcome counts a number-first headline can lead with: how many of a
@@ -70,10 +101,13 @@ def _rate_counts(stats: dict) -> list[tuple[int, str]]:
     ]
 
 
-def _outcome_counts(stats: dict) -> str:
+def _outcome_counts(stats: dict, totals: dict) -> str:
     """The category line's outcome counts ("Of them: 13 unresolved or
-    abandoned, 9 with an agent failure."), or nothing when it has neither."""
-    parts = [f"{n} {words}" for n, words in _rate_counts(stats)]
+    abandoned, 9 with an agent failure."), or nothing when it has neither. A
+    rate that is 100% for the whole report (each unit of one on failures holds
+    a failure) says nothing of a category, so its count is not given."""
+    telling = {k: v for k, v in stats.items() if k == "count" or totals.get(k) != 1}
+    parts = [f"{n} {words}" for n, words in _rate_counts(telling)]
     return f" Of them: {', '.join(parts)}." if parts else ""
 
 
@@ -88,6 +122,39 @@ def short_title(value) -> str:
     full title itself)."""
     words = str(value or "").split()
     return " ".join(words) if 0 < len(words) <= SHORT_TITLE_WORDS else ""
+
+
+# Where a sentence of an action written as plain text ends and the next starts:
+# not after "e.g.", "i.e.", "vs." or an initial ("U.S.").
+_NEXT_FIX = re.compile(
+    r"(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\b[A-Z]\.)\s+(?=[A-Z])"
+)
+
+
+def action_text(action, said: str) -> str:
+    """A finding's action in words: its fixes, each on a line of its own that
+    ends with the examples that call for it ("Check sources (#2, #5)."), so
+    that the check of the examples can tell whose fix goes with one that falls
+    (``statements``, which joins them). Only examples the finding itself cites
+    in what is ``said`` count, when it cites any: each one more is a
+    conversation to check. Of an action written as plain text each sentence is
+    taken for a fix."""
+    if not isinstance(action, list):
+        return _NEXT_FIX.sub("\n", " ".join(str(action or "").split()))
+    cited = re.findall(r"#(\d+)", said)
+    sentences = []
+    for entry in action:
+        entry = entry if isinstance(entry, dict) else {"fix": entry}
+        fix = " ".join(str(entry.get("fix") or "").replace(";", ",").split())
+        fix = fix.rstrip(" .,")
+        answers = re.findall(
+            r"\d+", " ".join(map(str, model_list(entry.get("answers"))))
+        )
+        numbers = [f"#{n}" for n in answers if not cited or n in cited]
+        called_for = f" ({', '.join(numbers)})" if numbers else ""
+        if fix:
+            sentences.append(f"{fix[0].upper()}{fix[1:]}{called_for}.")
+    return "\n".join(sentences)
 
 
 def _notable_text(note: dict) -> str:
@@ -112,7 +179,9 @@ def allowed_numbers(result: dict) -> set[str]:
         if isinstance(value, float):
             texts = [f"{value:.1f}", f"{value:.2f}", f"{round(value)}"]
             if rate:
+                # Half a point may be written up (as the page does) or down.
                 texts += [f"{value * 100:.0f}", f"{value * 100:.1f}"]
+                texts.append(str(whole_pct(value)))
             for text in texts:
                 numbers.add(text.rstrip("0").rstrip(".") if "." in text else text)
         else:
@@ -189,6 +258,48 @@ def verified(text: str, numbers: set[str]) -> bool:
     return True
 
 
+def numbers_in(text: str) -> set[str]:
+    """The numbers ``text`` holds, as ``verified`` looks them up."""
+    found = _NUMBER.findall(without_citations(text))
+    return {number.replace(",", "") for number in found}
+
+
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _verified_detail(detail: str, numbers: set[str], example_lines: list[str]) -> bool:
+    """Whether every number in a finding's detail is in the statistics, or in
+    the example its sentence cites, as the model was given it: "In #3 it
+    promised 300 words" tells what a conversation says, not a count."""
+    for sentence in _SENTENCE.split(detail):
+        said = [
+            example_lines[int(ref) - 1]
+            for ref in re.findall(r"#(\d+)", sentence)
+            if 0 < int(ref) <= len(example_lines)
+        ]
+        in_them = {number for line in said for number in numbers_in(line)}
+        if not verified(without_citations(sentence), numbers | in_them):
+            return False
+    return True
+
+
+def _counted_finding(category: dict, total: int, numbers: set[str], severity) -> dict:
+    """What a category's statistics say, in place of a finding about it whose
+    numbers did not hold: how many units are in it, and what belongs there."""
+    count = category["stats"]["count"]
+    share = f" ({_pct(count / total)})" if total else ""
+    description = " ".join(str(category.get("description") or "").split())
+    return {
+        "headline": f"{count} of {total}{share} · {category['name']}",
+        "detail": description if verified(description, numbers) else "",
+        "action": "",
+        "severity": severity,
+        "category_ids": [category["id"]],
+        "refs": [],
+        "evidence": [],
+    }
+
+
 def unit_quote(unit: dict) -> dict | None:
     """The quote that best stands for a unit: the first that shows its
     failure, else its first."""
@@ -258,14 +369,16 @@ def write_summary(
     noun = UNIT_WORDS.get(unit, "items")
     # A call has no user: the clause naming users is left out for calls.
     by_users = unit != "calls"
-    categories = result["categories"]
+    # What fitted no category has no theme to write of.
+    categories = [c for c in result["categories"] if c.get("status") != UNMATCHED]
     tops = [c for c in categories if c["level"] == 1]
+    totals = result["totals"]
     lines = []
     for top in sorted(tops, key=lambda c: -c["stats"]["count"]):
         stats = top["stats"]
         line = (
             f"[{top['id']}] {top['name']}: {stats['count']} {noun} ({_pct(stats['share'])})"
-            f"{_by_users(stats['users'], by_users)}.{_outcome_counts(stats)} "
+            f"{_by_users(stats['users'], by_users)}.{_outcome_counts(stats, totals)} "
             f"{top['description']}"
         )
         for note in top.get("notable", [])[:3]:
@@ -279,7 +392,7 @@ def write_summary(
             sline = (
                 f"    [{sub['id']}] {sub['name']}: {sstats['count']} {noun} "
                 f"({_pct(sstats['share'])}){_by_users(sstats['users'], by_users)}."
-                f"{_outcome_counts(sstats)}"
+                f"{_outcome_counts(sstats, totals)}"
             )
             for note in sub.get("notable", [])[:2]:
                 sline += f" Notable: {_notable_text(note)}."
@@ -293,7 +406,6 @@ def write_summary(
             words = " ".join(quote["quote"].split())[:EXAMPLE_QUOTE_CHARS]
             line += f' Quote: "{words}"'
         example_lines.append(line)
-    totals = result["totals"]
     prompt = (
         f"Report question: {question}\nAgent: {agent_description or 'an AI application'}\n"
         f"Analysed {totals['count']} {noun}{_from_users(totals['users'], by_users)} "
@@ -305,22 +417,28 @@ def write_summary(
         + '\n\nReturn {"title": "the report question, phrased crisply", '
         f'"findings": [up to {MAX_POINTS} {{"headline": "{HEADLINE_RULE}", '
         '"detail": "one or two sentences on how it '
-        'happens, citing examples as #n", "action": "imperative fix, at most 120 '
-        'characters", "severity": "high|medium|low", "category_ids": ["..."]}}], '
+        'happens, citing examples as #n", "action": [at most 2 {"fix": '
+        '"imperative, at most 60 characters", "answers": [the n of each cited '
+        "example that calls for it]}], "
+        '"severity": "high|medium|low", "category_ids": ["..."]}], '
         f'"highlights": [up to {MAX_HIGHLIGHTS} {{"ref": n, "title": "at most 90 '
         'characters, what happened", "short_title": "the same in at most '
         f'{SHORT_TITLE_WORDS} words, e.g. Offer repeated, cancel ignored", '
         '"reason": "why this example matters, one line"}}]}}. '
         "Lead with the biggest or most actionable finding. Be specific: name the task, tool, "
         "policy or behaviour, never 'some users had issues'. The quotes are copied from the "
-        "conversations: claim only what the examples show."
+        "conversations, on one line: claim only what the examples show, and nothing of "
+        "line breaks or indentation."
     )
     raw = chat_json(
         _SYSTEM, prompt, tier=THINKING, max_tokens=2200, temperature=0.3, spend=spend
     )
     numbers = allowed_numbers(result)
-    ids = {c["id"] for c in categories}
-    points, findings, dropped = [], [], 0
+    by_id = {c["id"]: c for c in categories}
+    # Each finding written, or, for one left out, the one its category's
+    # numbers make: (its text, the finding, whether it was written).
+    points: list[tuple[str, dict, bool]] = []
+    dropped = 0
     raw_points = (
         model_list(raw.get("findings") or raw.get("key_points"))
         if isinstance(raw, dict)
@@ -331,14 +449,32 @@ def write_summary(
             continue
         headline = " ".join(str(point.get("headline", "")).split())
         detail = " ".join(str(point.get("detail", "")).split())
-        action = " ".join(str(point.get("action", "")).split())
         if not headline:  # older shape: one "text" field
             headline = " ".join(str(point.get("text", "")).split())
+        headline, detail = as_shown(headline), as_shown(detail)
         text = " ".join(p for p in (headline, detail) if p)
         if not text:
             continue
-        if not verified(without_citations(f"{text} {action}"), numbers):
+        action = action_text(point.get("action"), text)
+        severity = (
+            point.get("severity")
+            if point.get("severity") in ("high", "medium", "low")
+            else "medium"
+        )
+        category_ids = [
+            str(c) for c in model_list(point.get("category_ids")) if str(c) in by_id
+        ]
+        if not (
+            verified(without_citations(f"{headline} {action}"), numbers)
+            and _verified_detail(detail, numbers, example_lines)
+        ):
             dropped += 1
+            if category_ids:
+                largest = max(
+                    (by_id[c] for c in category_ids), key=lambda c: c["stats"]["count"]
+                )
+                counted = _counted_finding(largest, totals["count"], numbers, severity)
+                points.append((counted["headline"], counted, False))
             continue
         refs = sorted(
             {
@@ -350,27 +486,28 @@ def write_summary(
         ref_items = [
             {"ref": r, "unit_id": examples[r - 1]["unit"]["unit_id"]} for r in refs
         ]
-        category_ids = [
-            str(c) for c in model_list(point.get("category_ids")) if str(c) in ids
-        ]
-        points.append({"text": text, "category_ids": category_ids, "refs": ref_items})
-        findings.append(
-            {
-                "headline": re.sub(r"\s*\(?#\d+(?:,\s*#\d+)*\)?", "", headline).strip(),
-                "detail": detail,
-                "action": action,
-                "severity": (
-                    point.get("severity")
-                    if point.get("severity") in ("high", "medium", "low")
-                    else "medium"
-                ),
-                "category_ids": category_ids,
-                "refs": ref_items,
-                "evidence": _cited_quotes(examples, refs),
-            }
-        )
-        if len(points) >= MAX_POINTS:
+        finding = {
+            "headline": re.sub(r"\s*\(?#\d+(?:,\s*#\d+)*\)?", "", headline).strip(),
+            "detail": detail,
+            "action": action,
+            "severity": severity,
+            "category_ids": category_ids,
+            "refs": ref_items,
+            "evidence": _cited_quotes(examples, refs),
+        }
+        points.append((text, finding, True))
+        if sum(written for _, _, written in points) >= MAX_POINTS:
             break
+    # A category another finding tells of needs no count of its own.
+    told = {c for _, f, written in points if written for c in f["category_ids"]}
+    kept = []
+    for text, finding, written in points:
+        if not written:
+            if told & set(finding["category_ids"]):
+                continue
+            told.update(finding["category_ids"])
+        kept.append((text, finding))
+    findings = [finding for _, finding in kept]
     highlights = []
     for entry in model_list(raw.get("highlights")) if isinstance(raw, dict) else []:
         try:
@@ -403,7 +540,10 @@ def write_summary(
             if isinstance(raw, dict)
             else ""
         ),
-        "key_points": points,
+        "key_points": [
+            {"text": text, "category_ids": f["category_ids"], "refs": f["refs"]}
+            for text, f in kept
+        ],
         "findings": findings,
         "highlights": highlights,
         "examples": [

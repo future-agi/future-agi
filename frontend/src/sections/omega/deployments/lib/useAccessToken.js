@@ -7,6 +7,7 @@ import {
   accessTokenEntry,
   forgetAccessTokensOfOthers,
   subscribeAccessTokens,
+  usableToken,
 } from "./accessTokens";
 
 /** Whose access tokens this page may hold and show: the person signed in, in this organization. */
@@ -31,6 +32,5 @@ export function useAccessTokenEntry(id) {
 
 /** The token this tab holds for a deployment and that can be used, or null. */
 export function useAccessToken(id) {
-  const entry = useAccessTokenEntry(id);
-  return entry && !entry.unused ? entry.token : null;
+  return usableToken(useAccessTokenEntry(id));
 }

@@ -13,6 +13,7 @@ class AgentccWebhook(BaseModel):
         ("request.completed", "Request Completed"),
         ("guardrail.triggered", "Guardrail Triggered"),
         ("budget.exceeded", "Budget Exceeded"),
+        ("budget.warning", "Budget Warning"),
         ("error.occurred", "Error Occurred"),
         ("batch.completed", "Batch Completed"),
     ]

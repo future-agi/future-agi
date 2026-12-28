@@ -4,6 +4,7 @@ import { Box } from "@mui/material";
 import { useParams } from "react-router";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 
+import { ATTRIBUTE_KEY_BUDGET } from "src/api/contracts/filter-contract";
 import TraceGrid from "../../LLMTracing/TraceGrid";
 import ObserveToolbar from "../../LLMTracing/ObserveToolbar";
 import CustomColumnDialog from "../../LLMTracing/CustomColumnDialog";
@@ -230,6 +231,7 @@ const UserTraceTabV2 = ({ dateFilter }) => {
         projectId={projectId}
         cellHeight={cellHeight}
         pendingCustomColumnsRef={pendingCustomColumnsRef}
+        onEditCustomColumns={() => setOpenCustomColumn(true)}
       />
 
       <ColumnConfigureDropDown
@@ -258,6 +260,7 @@ const UserTraceTabV2 = ({ dateFilter }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
       />
     </Box>
   );

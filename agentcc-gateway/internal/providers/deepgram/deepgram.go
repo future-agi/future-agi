@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -95,13 +96,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = defaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     idleConnTimeout,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	return &Provider{
 		Provider: speechProvider,
@@ -189,7 +190,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTranscriptBodyBytes))
+	respBody, err := answer.Read(ctx, resp, maxTranscriptBodyBytes)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "deepgram: reading transcription response")
 	}
@@ -199,7 +200,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	var listen listenResponse
-	if err := json.Unmarshal(respBody, &listen); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &listen); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("deepgram: parsing transcription response: %v", err))
 	}
 	if len(listen.Results.Channels) == 0 || len(listen.Results.Channels[0].Alternatives) == 0 {

@@ -74,7 +74,7 @@ func TestTelnyxGateway(t *testing.T) {
 			defer upstream.Close()
 
 			path := filepath.Join(t.TempDir(), "config.yaml")
-			yaml := fmt.Sprintf("providers:\n  telnyx:\n    type: telnyx\n    base_url: %s/v2/ai\n    api_key: ${TELNYX_TEST_API_KEY}\n    local: false\n    models: [%s]\n", upstream.URL, model)
+			yaml := fmt.Sprintf("auth:\n  enabled: false\nproviders:\n  telnyx:\n    type: telnyx\n    base_url: %s/v2/ai\n    api_key: ${TELNYX_TEST_API_KEY}\n    local: false\n    models: [%s]\n", upstream.URL, model)
 			if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
 				t.Fatal(err)
 			}

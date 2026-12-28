@@ -102,7 +102,7 @@ func checkOrgOverride(rc *models.RequestContext, ov *tenant.ModelOverrideOrgConf
 					field, asked, limit, rc.Model),
 			}
 		case req.MaxTokens == nil && req.MaxCompletionTokens == nil:
-			req.MaxTokens = &limit
+			rc.SetOutputLimits(&limit, nil)
 		}
 	}
 	return nil
@@ -120,7 +120,7 @@ type capabilitySwitch struct {
 var capabilitySwitches = []capabilitySwitch{
 	{"function_calling", "the request sends tools",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.FunctionCalling },
-		func(r *models.ChatCompletionRequest) bool { return len(r.Tools) > 0 }},
+		func(r *models.ChatCompletionRequest) bool { return len(r.Tools) > 0 || hasExtra(r, "functions") }},
 	{"parallel_tool_calls", "the request sets parallel_tool_calls",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.ParallelToolCalls },
 		func(r *models.ChatCompletionRequest) bool { return extraTrue(r, "parallel_tool_calls") }},
@@ -142,7 +142,8 @@ var capabilitySwitches = []capabilitySwitch{
 	{"response_schema", "the request asks for a json_schema response format",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.ResponseSchema },
 		func(r *models.ChatCompletionRequest) bool {
-			return r.ResponseFormat != nil && r.ResponseFormat.Type == "json_schema"
+			format := r.RequiredFormat()
+			return format != nil && format.Type == "json_schema"
 		}},
 	{"system_messages", "the request sends a system message",
 		func(c *tenant.CapabilityOverrideOrg) *bool { return c.SystemMessages },
@@ -175,7 +176,7 @@ func hasRole(r *models.ChatCompletionRequest, roles ...string) bool {
 // hasPart reports whether a message's content is an array with a part of one
 // of types.
 func hasPart(r *models.ChatCompletionRequest, types ...string) bool {
-	for _, m := range r.Messages {
+	for _, m := range r.RequiredMessages() {
 		trimmed := bytes.TrimSpace(m.Content)
 		if len(trimmed) == 0 || trimmed[0] != '[' {
 			continue

@@ -126,6 +126,18 @@ describe("startAskRun", () => {
   const ask = (args) =>
     startAskRun({ projectId: "p1", questions: [QUESTION], ...args });
 
+  it("lists a question by the short name its asker gives it", async () => {
+    serve();
+    await ask({
+      unit: "sessions",
+      questions: [{ ...QUESTION, name: "Refunds: handled right" }],
+    });
+    const config = postBody("/config");
+    expect(config.name).toBe("Refunds: handled right");
+    // What it asks, and is found again by, is the question.
+    expect(config.config.instant_eval.question).toBe(QUESTION.question);
+  });
+
   it("saves a new question as a Jev evaluator and starts a sample of the view", async () => {
     serve();
     const started = await ask({

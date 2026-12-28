@@ -9,8 +9,10 @@ import {
   buildConfigPatch,
   guardrailsForSave,
   guardrailsWithPlaintextSecrets,
+  isConfigConflict,
   isStoredChecksMap,
   postConfigPatch,
+  postGuardrailsWithCredential,
   refreshAfterConfigSave,
   reportConfigWarnings,
   saveErrorMessage,
@@ -28,7 +30,6 @@ import {
   RULE_TO_CATALOG,
   ruleBodyForSave,
 } from "../catalog/rule-model";
-import { writableOrgConfig } from "../../utils/orgConfig";
 
 // The writes here report a missing plan or license themselves.
 const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
@@ -68,8 +69,9 @@ const postGateway = (url, body, action) =>
  * dev's update-guardrail does NOT encrypt partner credentials, any save that
  * carries a new plaintext credential is NEVER sent to update-guardrail: when
  * the full orgConfig is available it routes through POST /agentcc/org-configs/
- * (which encrypts credentials into AgentccGuardrailPolicy), and otherwise it
- * refuses to save unencrypted. Array-shaped policy-synced checks cannot be
+ * (which encrypts credentials into AgentccGuardrailPolicy) with every other
+ * section as it is active at that moment, and otherwise it refuses to save
+ * unencrypted. Array-shaped policy-synced checks cannot be
  * deleted via DELETE update-guardrail (dev accepts POST only), so removal is
  * disabled for those checks and must be done on the Policies tab.
  */
@@ -109,9 +111,10 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
               variant: "error",
             });
           }
+          if (isConfigConflict(err)) refreshAfterConfigSave(queryClient);
           throw err;
         }),
-    [write],
+    [queryClient, write],
   );
 
   // The whole section, edited as a checks map, saved through update-config.
@@ -175,12 +178,11 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
             },
           };
           const toSave = guardrailsForSave(edited, saved || {});
-          return postGateway(
-            endpoints.gateway.orgConfig.create,
+          return postGuardrailsWithCredential(
             {
-              ...writableOrgConfig(orgConfig),
               guardrails: toSave,
-              change_description: `Update ${name} guardrail credentials`,
+              saved: orgConfig,
+              changeDescription: `Update ${name} guardrail credentials`,
             },
             `Saving ${name}`,
           );

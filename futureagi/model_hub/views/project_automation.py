@@ -133,8 +133,10 @@ class ProjectAutomationRuleViewSet(viewsets.ModelViewSet):
         )
 
     def perform_update(self, serializer):
-        if serializer.validated_data.get("enabled", serializer.instance.enabled):
-            check = automation_rule_entitlement_check(serializer.instance)
+        rule = serializer.instance
+        # The limit applies when a rule is switched on, not to edits of one already on.
+        if not rule.enabled and serializer.validated_data.get("enabled", False):
+            check = automation_rule_entitlement_check(rule)
             if check is not None and not check.allowed:
                 raise PermissionDenied(check.reason)
         serializer.save()

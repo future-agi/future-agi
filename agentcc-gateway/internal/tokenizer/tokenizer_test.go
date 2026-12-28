@@ -201,3 +201,12 @@ func TestEstimateStringTokens_DenseText(t *testing.T) {
 		})
 	}
 }
+
+func TestEstimateTokens_CountsTheLegacyFunctionCallAsAToolCall(t *testing.T) {
+	call := models.FunctionCall{Name: "get_weather", Arguments: `{"location": "San Francisco"}`}
+	legacy := EstimateTokens([]models.Message{{Role: "assistant", FunctionCall: &call}})
+	tools := EstimateTokens([]models.Message{{Role: "assistant", ToolCalls: []models.ToolCall{{ID: "call_1", Type: "function", Function: call}}}})
+	if none := EstimateTokens([]models.Message{{Role: "assistant"}}); legacy != tools || legacy <= none {
+		t.Errorf("function_call %d tokens, tool_calls %d, no call %d; want the first two equal and above the last", legacy, tools, none)
+	}
+}

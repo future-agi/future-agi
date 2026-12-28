@@ -240,6 +240,22 @@ def project_eval_config_ids(
         raise EvalTaskReadBudgetExceeded(_SAFE_EVAL_METADATA_MESSAGE) from None
 
 
+def eval_metric_filter_ids(ui_filters: list[dict[str, Any]]) -> tuple[str, ...]:
+    """Ordered, unique column ids of the EVAL_METRIC leaves."""
+    eval_ids_in_order: list[str] = []
+    for item in ui_filters:
+        if not isinstance(item, dict):
+            continue
+        config = item.get("filter_config") or item.get("filterConfig") or {}
+        if not isinstance(config, dict):
+            continue
+        col_type = str(config.get("col_type") or config.get("colType") or "").upper()
+        column_id = item.get("column_id") or item.get("columnId")
+        if col_type == "EVAL_METRIC" and column_id:
+            eval_ids_in_order.append(str(column_id))
+    return tuple(dict.fromkeys(eval_ids_in_order))
+
+
 @primary_required
 def _eval_filter_metadata_for_filters(
     project_id: str,
@@ -259,18 +275,7 @@ def _eval_filter_metadata_for_filters(
     replica-eligible.
     """
 
-    eval_ids_in_order: list[str] = []
-    for item in ui_filters:
-        if not isinstance(item, dict):
-            continue
-        config = item.get("filter_config") or item.get("filterConfig") or {}
-        if not isinstance(config, dict):
-            continue
-        col_type = str(config.get("col_type") or config.get("colType") or "").upper()
-        column_id = item.get("column_id") or item.get("columnId")
-        if col_type == "EVAL_METRIC" and column_id:
-            eval_ids_in_order.append(str(column_id))
-    eval_ids = tuple(dict.fromkeys(eval_ids_in_order))
+    eval_ids = eval_metric_filter_ids(ui_filters)
     if not eval_ids:
         return None
 

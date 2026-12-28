@@ -44,6 +44,8 @@ spec:
         - name: code-executor
           image: {{ include "futureagi.image" (dict "root" . "image" $e.image "digestKey" "codeExecutor") }}
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $e.image) }}
+          # `kubectl describe pod` then shows the last log lines, with the cause.
+          terminationMessagePolicy: FallbackToLogsOnError
           ports:
             - name: http
               containerPort: 8060
@@ -58,15 +60,19 @@ spec:
             {{- with $e.extraEnv }}
             {{- include "futureagi.envMap" . | nindent 12 }}
             {{- end }}
+          # /readyz runs one short evaluation first: a pod on a node where none can
+          # start takes no traffic, and a rolling update keeps the one that works.
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 5
+          # /healthz is /health without the list of modules an operator asks for: a new
+          # start brings no missing module.
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: http
             periodSeconds: 20
             timeoutSeconds: 5

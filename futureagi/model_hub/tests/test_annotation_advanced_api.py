@@ -1720,6 +1720,37 @@ class TestAutomationRules:
         assert resp.status_code == status.HTTP_200_OK
         assert resp.data["enabled"] is False
 
+    def test_plan_limit_stops_switching_a_rule_on_but_not_editing_it(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Auto Q over limit")
+        create_resp = auth_client.post(
+            self._rules_url(queue_id),
+            {
+                "name": "Over limit rule",
+                "source_type": "dataset_row",
+                "conditions": {},
+                "enabled": True,
+            },
+            format="json",
+        )
+        url = self._rule_detail_url(queue_id, create_resp.data["id"])
+
+        with patch(
+            "model_hub.views.annotation_queues.automation_rule_entitlement_check",
+            return_value=SimpleNamespace(allowed=False, reason="Plan limit reached"),
+        ):
+            edited = auth_client.patch(
+                url, {"name": "Renamed rule", "enabled": True}, format="json"
+            )
+            switched_off = auth_client.patch(url, {"enabled": False}, format="json")
+            switched_on = auth_client.patch(url, {"enabled": True}, format="json")
+
+        assert edited.status_code == status.HTTP_200_OK, edited.data
+        assert edited.data["name"] == "Renamed rule"
+        assert switched_off.status_code == status.HTTP_200_OK, switched_off.data
+        assert switched_on.status_code == status.HTTP_403_FORBIDDEN
+
     def test_delete_automation_rule(self, auth_client, organization, workspace):
         queue_id = _create_queue(auth_client, name="Auto Q4")
         create_resp = auth_client.post(

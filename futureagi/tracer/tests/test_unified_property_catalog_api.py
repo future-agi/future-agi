@@ -797,3 +797,90 @@ def test_live_catalog_schema_describes_request_and_metric_fields():
     assert item["filterable"]["type"] == "boolean"
     assert item["version"]["type"] == "integer"
     assert item["operators"]["items"]["type"] == "string"
+
+
+@pytest.mark.parametrize("search", ["foo\tbar", "foo\x00bar", "foo\rbar", "foo\nbar"])
+def test_property_catalog_reader_rejects_control_character_search(search):
+    from tracer.services.clickhouse.v2.property_catalog.codec import CatalogCodecError
+    from tracer.services.clickhouse.v2.property_catalog.reader import (
+        PropertyCatalogReader,
+    )
+
+    executor = Mock()
+    executor.execute.return_value = []
+    definition_source = Mock()
+    definition_source.read_page.return_value = ()
+    reader = PropertyCatalogReader(
+        executor=executor,
+        catalog_database="test_index",
+        definition_source=definition_source,
+    )
+    scope = {
+        "organization_id": "11111111-1111-1111-1111-111111111111",
+        "workspace_id": WORKSPACE_ID,
+        "project_ids": [PROJECT_ID],
+    }
+
+    with pytest.raises(CatalogCodecError, match="control character"):
+        reader.read_page(
+            scope=scope,
+            query={
+                "category": "custom_attribute",
+                "source": "traces",
+                "search": search,
+            },
+            page_size=50,
+        )
+
+    definition_source.read_page.assert_not_called()
+    executor.execute.assert_not_called()
+
+
+def test_property_catalog_reader_preserves_oversized_search_error():
+    from tracer.services.clickhouse.v2.property_catalog.reader import (
+        PROPERTY_CATALOG_MAX_SEARCH_BYTES,
+        PropertyCatalogReader,
+    )
+
+    with pytest.raises(ValueError, match="search exceeds the property catalog limit"):
+        PropertyCatalogReader._validate_query(
+            {"search": "a" * (PROPERTY_CATALOG_MAX_SEARCH_BYTES + 1)}
+        )
+
+
+@pytest.mark.parametrize("search", ["foo\tbar", "foo\x00bar", "foo\rbar", "foo\nbar"])
+def test_current_metrics_returns_400_for_control_character_search(settings, search):
+    from tracer.services.clickhouse.v2.property_catalog.reader import (
+        PropertyCatalogReader,
+    )
+
+    _enable_catalog_reads(settings)
+    executor = Mock()
+    executor.execute.return_value = []
+    definition_source = Mock()
+    definition_source.read_page.return_value = ()
+    reader = PropertyCatalogReader(
+        executor=executor,
+        catalog_database="property_catalog_dev_clean",
+        definition_source=definition_source,
+    )
+
+    with (
+        patch(
+            "tracer.views.dashboard.resolve_property_catalog_project_scope",
+            return_value=[PROJECT_ID],
+        ),
+        patch(
+            "tracer.views.dashboard.resolve_property_catalog_agent_scope",
+            return_value="",
+        ),
+        patch("tracer.views.dashboard.PropertyCatalogReader", return_value=reader),
+    ):
+        response = inspect.unwrap(DashboardViewSet.metrics)(
+            DashboardViewSet(), _request(search=search)
+        )
+
+    assert response.status_code == 400
+    assert "control character" in str(response.data)
+    definition_source.read_page.assert_not_called()
+    executor.execute.assert_not_called()
