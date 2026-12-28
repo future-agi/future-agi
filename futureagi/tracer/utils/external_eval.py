@@ -4,6 +4,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
 from evaluations.usage_step import (
     activity_event_id,
     scheduled_activity,
@@ -161,6 +162,7 @@ def _emit_external_eval_usage(
     *,
     eval_template=None,
     api_call_type: str | None = None,
+    evaluator=None,
 ):
     """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
@@ -201,11 +203,14 @@ def _emit_external_eval_usage(
                 UsageEvent(
                     org_id=str(config.organization.id),
                     event_type=resolved_api_call_type,
-                    properties={
-                        "source": "tracer",
-                        "source_id": str(config.id),
-                        **token_usage_properties(log_config.get("token_usage", {})),
-                    },
+                    **own_key_fee_event(
+                        evaluator,
+                        {
+                            "source": "tracer",
+                            "source_id": str(config.id),
+                            **token_usage_properties(log_config.get("token_usage", {})),
+                        },
+                    ),
                     **usage_event_id_kwargs(
                         activity_event_id(
                             scheduled_activity(), "external_eval", config.id
@@ -214,7 +219,8 @@ def _emit_external_eval_usage(
                 )
             )
     except Exception:
-        pass  # Metering failure must not break the action
+        # Metering failure must not break the action
+        logger.warning("external_eval_usage_event_failed", exc_info=True)
 
 
 def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
@@ -461,6 +467,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                 config,
                 eval_template=eval_template,
                 api_call_type=reconciled_type,
+                evaluator=eval_instance,
             )
     if jev:
         try:

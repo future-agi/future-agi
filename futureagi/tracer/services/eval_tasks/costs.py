@@ -13,6 +13,8 @@ from uuid import NAMESPACE_URL, uuid5
 import structlog
 from django.utils import timezone
 
+from evaluations.engine.billing import paid_with_own_key
+
 logger = structlog.get_logger(__name__)
 
 _LEDGER_NAMESPACE = uuid5(NAMESPACE_URL, "futureagi:eval-task-cost-ledger")
@@ -49,12 +51,38 @@ def billable_eval_cost(cost, evaluator=None):
     """USD charged for one evaluator execution, or None when it is unknown.
 
     The same amount the usage event bills: the evaluator's reported cost plus
-    the per-run eval fee, or the fee alone for a Jev evaluator. Without the
-    billing module there is no fee and the reported cost is the charge. An
-    evaluator that reports no cost (code and local evaluators) costs the fee.
-    A model with no known price, or an invalid amount, is unknown rather than
-    free, and so is a failure reading the fee.
+    the per-run eval fee, or the fee alone for a Jev evaluator and for a judge
+    that ran on the customer's own key, whatever its cost says. Without the
+    billing module there is no fee and the reported cost is the charge (nothing
+    on the customer's own key). An evaluator that reports no cost (code and
+    local evaluators) costs the fee. A model with no known price, or an invalid
+    amount, is unknown rather than free, and so is a failure reading the fee.
     """
+    own_key = paid_with_own_key(evaluator)
+    try:
+        from ee.usage.services.config import BillingConfig
+    except ImportError:
+        return Decimal("0") if own_key else _reported_cost(cost)
+    try:
+        from sdk.utils.helpers import _is_jev_evaluator
+
+        fee_only = own_key or _is_jev_evaluator(evaluator)
+        reported = Decimal("0") if fee_only else _reported_cost(cost)
+        if reported is None:
+            return None
+        fee = _amount(BillingConfig.get().get_eval_per_run_fee())
+        if fee is None:
+            return None
+        return reported + fee
+    except Exception as exc:  # noqa: BLE001 - fail closed on any fee read error
+        # A pricing failure must not record a lower spend than was charged. The
+        # unknown cost closes a limited task's gate for the week, so say why.
+        logger.warning("eval_task_cost_fee_unreadable", error_type=type(exc).__name__)
+        return None
+
+
+def _reported_cost(cost):
+    """The cost an evaluator reported, or None when it is unknown."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 
     if cost is not None and not isinstance(cost, dict):
@@ -62,25 +90,7 @@ def billable_eval_cost(cost, evaluator=None):
     if cost_is_unknown(cost):
         return None
     total = (cost or {}).get("total_cost")
-    reported = Decimal("0") if total is None else _amount(total)
-    if reported is None:
-        return None
-    try:
-        from ee.usage.services.config import BillingConfig
-    except ImportError:
-        return reported
-    try:
-        from sdk.utils.helpers import _is_jev_evaluator
-
-        fee = _amount(BillingConfig.get().get_eval_per_run_fee())
-        if fee is None:
-            return None
-        return fee if _is_jev_evaluator(evaluator) else reported + fee
-    except Exception as exc:  # noqa: BLE001 - fail closed on any fee read error
-        # A pricing failure must not record a lower spend than was charged. The
-        # unknown cost closes a limited task's gate for the week, so say why.
-        logger.warning("eval_task_cost_fee_unreadable", error_type=type(exc).__name__)
-        return None
+    return Decimal("0") if total is None else _amount(total)
 
 
 def record_eval_cost(amount, *, custom_eval_config_id, owner=None, run=None):
