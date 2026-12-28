@@ -37,10 +37,8 @@ import {
   useDatasetSplits,
 } from "src/api/develop/dataset-splits";
 import {
-  useCreateDatasetFromObserve,
   useImportCommit,
   useImportPreview,
-  useObserveSourcePreview,
 } from "src/api/develop/r2";
 import { useAnnotationQueuesList } from "src/api/annotation-queues/annotation-queues";
 import { datasetKindOf } from "src/sections/common/Datasets/datasetKind";
@@ -70,13 +68,13 @@ import {
   pagedText,
   windowChipLabel,
   importBody,
-  normalizeObserveSourcePreview,
   realCommitBody,
   realImportBody,
   realImportProblem,
-  realNewDatasetCommitBody,
-  realNewPreviewBody,
+  REAL_IMPORT_DEFAULT_WINDOW,
+  realPreviewKey,
   realSavedSourceBody,
+  realWindowOf,
   importDescription,
   includeEstimate,
   cappedText,
@@ -233,8 +231,10 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [widenSessions, setWidenSessions] = useState(false);
   // W3-5: the window the user picked (null = the sheet's default).
   const [windowId, setWindowId] = useState(null);
-  // The served route reads the newest 7 days only.
-  const effWindow = real ? "7d" : windowId ?? (widenSessions ? "30d" : "7d");
+  // The served route reads one of its own windows (7 days by default).
+  const effWindow = real
+    ? realWindowOf(windowId)
+    : windowId ?? (widenSessions ? "30d" : "7d");
   const windowLabel =
     typeof effWindow === "object"
       ? `from ${windowChipLabel(effWindow)}`
@@ -328,24 +328,37 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const pinnedSessions = sourceKind === "sessions" ? sessionIds.length : 0;
   const pinnedTraces = sourceKind === "traces" ? traceIds.length : 0;
   // Source counts (live; never flash 0 while re-counting).
+  const countWindow = real ? effWindow : undefined;
   const sessionsCountQ = useSourceCount(
-    { sourceKind: "sessions", projectId: effProjectId, resolution },
+    {
+      sourceKind: "sessions",
+      projectId: effProjectId,
+      resolution,
+      window: countWindow,
+    },
     Boolean(effProjectId) && !pinnedSessions,
   );
   const tracesCountQ = useSourceCount(
-    { sourceKind: "traces", projectId: effProjectId, resolution },
+    {
+      sourceKind: "traces",
+      projectId: effProjectId,
+      resolution,
+      window: countWindow,
+    },
     Boolean(effProjectId) && !pinnedTraces,
   );
   // The served route has no filter, so Resolution = Fail imports the ids
   // the failures count listed (not a placeholder from the previous filter).
   const countQ = sourceKind === "traces" ? tracesCountQ : sessionsCountQ;
-  const realNewObserve =
-    real && isNew && (sourceKind === "sessions" || sourceKind === "traces");
   const realState = {
     sourceKind,
     projectId: effProjectId,
     datasetId: isNew ? null : datasetId,
     isNew,
+    // A new dataset goes through the same route as Add rows: one row per
+    // session or trace, the same preview, the same duplicate check.
+    target: isNew ? { new: { name: target.new.name, kind: newKind } } : target,
+    window: effWindow,
     sessionIds,
     traceIds,
     resolution,
@@ -354,11 +367,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     expected,
     dedupe,
   };
-  const realBody = real
-    ? realNewObserve
-      ? realNewPreviewBody(realState)
-      : realImportBody(realState)
-    : null;
+  const realBody = real ? realImportBody(realState) : null;
   const tBody = useMemo(
     () =>
       isNew
@@ -430,18 +439,31 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       isNew ? { ...body, target: { new: { name: "", kind: newKind } } } : body,
     [body, isNew, newKind],
   );
-  const bodyKey = JSON.stringify(real ? realBody : previewBody);
 
   // ---------------------------------------------------------- preview
   const previewM = useImportPreview();
-  const observePreviewM = useObserveSourcePreview();
   const [preview, setPreview] = useState({
     data: null,
     error: null,
     loading: false,
-    // The body that produced `data`: a served commit replays it exactly.
+    // The body that produced `data`: a served commit replays it (a new
+    // dataset under the name typed since).
     body: null,
   });
+  // A served preview reads nothing by the new dataset's name, so typing one
+  // previews again only after a refused preview (a name that is taken).
+  const realBodyRef = useRef(realBody);
+  realBodyRef.current = realBody;
+  const previewRefused = useRef(false);
+  previewRefused.current = Boolean(preview.error);
+  const [renamed, setRenamed] = useState(0);
+  const typedName = isNew ? target.new.name : null;
+  useEffect(() => {
+    if (previewRefused.current) setRenamed((n) => n + 1);
+  }, [typedName]);
+  const bodyKey = real
+    ? `${renamed}:${realPreviewKey(realBody)}`
+    : JSON.stringify(previewBody);
   const identity = JSON.stringify([
     sourceKind,
     effShape,
@@ -452,6 +474,8 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     resolution,
     queueId,
     completedOnly,
+    // A served window reads other sessions or traces: their ticks start over.
+    real ? effWindow : null,
   ]);
   const lastIdentity = useRef(identity);
   useEffect(() => {
@@ -475,25 +499,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     }
     setPreview((p) => ({ ...p, loading: true }));
     const t = setTimeout(() => {
-      const sent = JSON.parse(bodyKey);
-      if (realNewObserve) {
-        observePreviewM.mutate(sent, {
-          onSuccess: (data) =>
-            setPreview({
-              data: normalizeObserveSourcePreview(data, sourceKind),
-              error: null,
-              loading: false,
-              body: sent,
-            }),
-          onError: (e) =>
-            setPreview((p) => ({
-              ...p,
-              loading: false,
-              error: getRequestErrorMessage(e, "Couldn't preview this import."),
-            })),
-        });
-        return;
-      }
+      const sent = real ? realBodyRef.current : JSON.parse(bodyKey);
       previewM.mutate(sent, {
         onSuccess: (data) =>
           setPreview({ data, error: null, loading: false, body: sent }),
@@ -670,7 +676,6 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
 
   // ---------------------------------------------------------- commit
   const commitM = useImportCommit();
-  const createFromObserveM = useCreateDatasetFromObserve();
   const addCount = counts?.add ?? 0;
   // IT-R5 G5 P7: Escape with sessions selected asks before discarding them.
   const selectedSessions =
@@ -714,8 +719,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     !pinnedSessions &&
     !pinnedTraces &&
     // A served source saves traces only, and its refresh reads the newest
-    // week unfiltered, so it keeps only an unfiltered import.
-    (!real || (sourceKind === "traces" && resolution === "any"));
+    // week unfiltered, so it keeps only an unfiltered import of that week.
+    (!real ||
+      (sourceKind === "traces" &&
+        resolution === "any" &&
+        effWindow === REAL_IMPORT_DEFAULT_WINDOW));
   const sourceNoun = sourceKind === "traces" ? "traces" : "sessions";
   const notImportable = {
     file: "Choose a file above; the upload adds the rows.",
@@ -762,6 +770,19 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   // destination's pages stale and tells an open grid to read them again
   // (useProductionImportRefresh).
   const finishRealCommit = async (res) => {
+    if (isNew) {
+      // The import created the dataset: its id comes back with the result.
+      const createdId = res?.dataset_id;
+      queryClient.invalidateQueries({ queryKey: ["develop"] });
+      if (createdId) notifyProductionImport(createdId);
+      onClose();
+      if (createdId) navigate(`/dashboard/develop/${createdId}?tab=data`);
+      enqueueSnackbar(
+        `Created "${newName}" with ${plural(res?.added ?? addCount, "row")}`,
+        { variant: "success" },
+      );
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["develop"] });
     queryClient.invalidateQueries({ queryKey: ["dataset-detail", datasetId] });
     notifyProductionImport(datasetId);
@@ -914,7 +935,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     const previewId = preview.data?.preview_id;
     const key = commitKeys.current.get(previewId) ?? uuid();
     commitKeys.current.set(previewId, key);
-    return realCommitBody(preview.body, {
+    // A new dataset is created under the name as it reads now.
+    const previewed = isNew
+      ? { ...preview.body, target: realBody.target }
+      : preview.body;
+    return realCommitBody(previewed, {
       previewId,
       idempotencyKey: key,
       tempIds: includedTempIds(items, unchecked, addAgain),
@@ -922,36 +947,14 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   };
   const onCommit = () => {
     setCommitError(null);
-    if (realNewObserve) {
-      const payload = realNewDatasetCommitBody({
-        projectId: effProjectId,
-        newName,
-        sourceKind,
-        items,
-        unchecked,
-        addAgain,
-        expected,
-      });
-      createFromObserveM.mutate(payload, {
-        onSuccess: (res) => {
-          const createdId = res?.dataset_id;
-          if (createdId) notifyProductionImport(createdId);
-          onClose();
-          if (createdId) navigate(`/dashboard/develop/${createdId}?tab=data`);
-          enqueueSnackbar(
-            `Created "${newName}" with ${plural(res?.added ?? addCount, "row")}`,
-            { variant: "success" },
-          );
-        },
-        onError: (e) =>
-          setCommitError(
-            getRequestErrorMessage(e, "Couldn't create the dataset."),
-          ),
-      });
-      return;
-    }
     commitM.mutate(real ? realCommit() : commitBody, {
       onSuccess: (res) => {
+        // A served new dataset is written in the request itself: its job
+        // comes back done, with the result.
+        if (res?.job_id && res.state === "done" && res.result) {
+          finishCommit(res.result);
+          return;
+        }
         // W3-5: above 1,000 rows IM1 answers `{job_id, total}`, and the
         // served route always answers 202 `{job_id, state}`; the sheet
         // follows the job and finishes when it is done.
@@ -967,7 +970,12 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         finishCommit(res);
       },
       onError: (e) =>
-        setCommitError(getRequestErrorMessage(e, "Couldn't add the rows.")),
+        setCommitError(
+          getRequestErrorMessage(
+            e,
+            isNew ? "Couldn't create the dataset." : "Couldn't add the rows.",
+          ),
+        ),
     });
   };
   const job = jobQ.data ?? null;
@@ -1195,7 +1203,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           sourceKind={sourceKind}
           rangeDays={sourceKind === "sessions" && widenSessions ? 30 : 7}
           windowId={effWindow}
-          onWindow={real ? undefined : setWindowId}
+          onWindow={setWindowId}
+          // The served routes read their own windows, not a custom range.
+          customRange={!real}
           projects={projects}
           projectId={effProjectId}
           onProject={setProjectId}
@@ -1569,9 +1579,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <LoadingButton
               variant="contained"
               color="primary"
-              loading={
-                commitM.isPending || createFromObserveM.isPending || jobRunning
-              }
+              loading={commitM.isPending || jobRunning}
               disabled={Boolean(blockReason) || jobRunning}
               onClick={onCommit}
               data-testid="add-data-commit"

@@ -275,10 +275,13 @@ def test_new_dataset_preview_from_session_unwraps_text_and_sets_columns():
         "input",
         "output",
         "session_id",
+        "conversation",
         "metrics",
     ]
     [item] = result["items"]
     assert item["cells"]["input"] == "Reset my password"
+    # Every turn is kept, not only the first question and the last answer.
+    assert item["cells"]["conversation"] == {"turns": session["turns"]}
     assert item["cells"]["session_id"] == "s-1"
     assert item["session_id"] == "s-1"
     assert result["summary"]["add"] == 1
