@@ -79,8 +79,8 @@ test('INSIGHTSHUB-E2E-024: follow a topic to its saved report across all three I
   }, { timeout: 2 * UI_READY });
 
   await test.step('Open the failures overview and check the source run', async () => {
-    // LiveBoundary.jsx: with live Topics off on the server, as in the ordinary
-    // E2E jobs, a project opens on its report's topics and nothing offers a
+    // LiveBoundary.jsx: with live Topics off on the server, as in the Standalone
+    // stack, a project opens on its report's topics and nothing offers a
     // setup. With it on, a project not set up opens on the setup page, report
     // or not, and only a link naming the report's grouping opens its topics.
     await openLicensedTopics(page, seed.projectId, seed.projectName);

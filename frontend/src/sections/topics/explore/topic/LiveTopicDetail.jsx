@@ -70,7 +70,7 @@ import {
   reportWindow,
   settledDays,
 } from "../live/liveModel";
-import { useLiveCohort } from "../live/liveCohort";
+import { useLiveCohort, withoutCohort } from "../live/liveCohort";
 import {
   deltaText,
   greyTip,
@@ -90,7 +90,7 @@ import {
   valueSlice,
 } from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
-import { fixPlanTip } from "./loop/loopModel";
+import { COUNT_KIND, fixPlanTip } from "./loop/loopModel";
 import { useLoopSteps } from "./loop/useLoopSteps";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
@@ -128,6 +128,13 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// Fix plan, in the page's header and in a conversation: Close the loop comes
+// into view, and the keyboard goes on from there.
+function goToPlan() {
+  const card = document.getElementById(CLOSE_LOOP_ID);
+  card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  card?.focus?.({ preventScroll: true });
+}
 // How long a rename (or its Undo) shows its name over the page's reads.
 const RENAME_HOLD_MS = 10000;
 // The next whole hour, where the page's own windows end.
@@ -629,7 +636,12 @@ export default function LiveTopicDetail() {
   if (missing)
     return (
       <Alert severity="warning" sx={{ m: 3 }}>
-        This selection is unavailable.{" "}
+        This selection is unavailable. Filters stay in the tab they were set in,
+        until it is reloaded.{" "}
+        <Link component={RouterLink} to={{ search: withoutCohort(params) }}>
+          Open the whole topic
+        </Link>
+        {" · "}
         <Link
           component={RouterLink}
           to={
@@ -775,9 +787,7 @@ function ScopedTopic({
   const loopSteps = useLoopSteps({
     projectId,
     route: data?.route ?? null,
-    unit: data?.unit || undefined,
     askDenied: denied,
-    canAsk: true,
   });
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
@@ -829,11 +839,7 @@ function ScopedTopic({
   useEffect(() => {
     if (openExample || !fixPlanPending.current) return undefined;
     fixPlanPending.current = false;
-    const timer = setTimeout(() => {
-      const card = document.getElementById(CLOSE_LOOP_ID);
-      card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-      card?.focus?.({ preventScroll: true });
-    }, DRAWER_CLOSE_MS);
+    const timer = setTimeout(goToPlan, DRAWER_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [openExample]);
   // The conversations moved out of this topic here, each with its undo:
@@ -1302,7 +1308,7 @@ function ScopedTopic({
     switch (body.op) {
       case "rename":
         return edit(body, {
-          message: `Renamed to "${body.name}" everywhere.`,
+          message: `Renamed to "${body.name}" in Insights and in its alerts.`,
           optimistic: {
             apply: () =>
               setRenamed({ id: topic.id, name: body.name, held: true }),
@@ -1367,13 +1373,22 @@ function ScopedTopic({
         onUndone: () => navigate(path(topicId)),
       },
     );
-  // Alert me and Edit alert open the Track drawer (topic.js:661-714); Close
-  // the loop keeps its own Watch after release step.
-  const openAlert = () => {
+  // Alert me and Edit alert open the Track drawer (topic.js:661-714), which
+  // holds rates and growth. A count a day is made and changed in Close the
+  // loop's own Track step.
+  const openAlert = (alert = data.alert) => {
     setAlertView(false);
-    setTracking(true);
+    if (alert?.kind !== COUNT_KIND) {
+      setTracking(true);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.set("action", "watch");
+    next.set("alert", alert.id);
+    setParams(next, { replace: true });
   };
-  const alertable = canRun && !cohort && topic.sessions > 0;
+  const alertable =
+    canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
   // as it is) so its card can say "Moved out" while the counts refresh.
   const forget = (unitId) =>
@@ -1654,7 +1669,6 @@ function ScopedTopic({
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}
-        onAsk={() => handoff(true)}
       />
     ),
     cause: !cohort && (
@@ -1897,11 +1911,7 @@ function ScopedTopic({
                 variant="contained"
                 color="primary"
                 startIcon={<Iconify icon="solar:routing-2-linear" />}
-                onClick={() =>
-                  document
-                    .getElementById(CLOSE_LOOP_ID)
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
+                onClick={goToPlan}
               >
                 {data.route ? "Cut the cost" : "Fix plan"}
               </Button>
@@ -1923,7 +1933,7 @@ function ScopedTopic({
             askDenied={denied}
             onAsk={() => handoff(true)}
             onReport={() => handoff(false)}
-            onAlert={openAlert}
+            onAlert={() => openAlert()}
             onEdit={editTopic}
             onRemove={unsorted ? removeTopic : undefined}
             openOnMount={editing}
@@ -1972,20 +1982,25 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert
-          severity="info"
-          action={
-            unsorted && canRun ? (
-              <Button color="inherit" size="small" onClick={removeTopic}>
-                Remove topic
-              </Button>
-            ) : undefined
-          }
-        >
-          {unsorted
-            ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
-            : `No sorted ${units} in this time range.`}
-        </Alert>
+        <>
+          <Alert
+            severity="info"
+            action={
+              unsorted && canRun ? (
+                <Button color="inherit" size="small" onClick={removeTopic}>
+                  Remove topic
+                </Button>
+              ) : undefined
+            }
+          >
+            {unsorted
+              ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
+              : `No sorted ${units} in this time range.`}
+          </Alert>
+          {/* A topic goes quiet once it is fixed: what was made for it, its
+              alert above all, stays within reach. */}
+          {parts.loop}
+        </>
       ) : (
         <>
           {strip.length > 0 && (

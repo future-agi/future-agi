@@ -703,6 +703,24 @@ describe("live topic page header", () => {
     expect(why.getAttribute("title")).toBe("Prompt v2.4 · Likely");
   });
 
+  it("takes the keyboard along to the plan", () => {
+    const plan = document.createElement("section");
+    plan.id = "fix-plan";
+    plan.tabIndex = -1;
+    plan.scrollIntoView = vi.fn();
+    document.body.appendChild(plan);
+    try {
+      mount();
+      const button = screen.getByRole("button", { name: "Fix plan" });
+      button.focus();
+      fireEvent.click(button);
+      expect(plan.scrollIntoView).toHaveBeenCalled();
+      expect(plan).toHaveFocus();
+    } finally {
+      plan.remove();
+    }
+  });
+
   it("counts the steps the plan shows in the Fix plan tooltip", async () => {
     mount();
     fireEvent.mouseOver(screen.getByRole("button", { name: "Fix plan" }));
@@ -1412,6 +1430,64 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBeNull();
   });
 
+  it("says when an alert can't be judged yet, and changes a count where it was made", () => {
+    const count = {
+      id: "a1",
+      kind: "volume_below",
+      measure: "topic_volume",
+      threshold: 9,
+      status: "on",
+      frequency_min: 60,
+      level: { judged: false, units: 12, needed: 30, days: 14 },
+    };
+    h.detail.mockReturnValue({ data: detail({ alert: count }) });
+    h.alerts.mockReturnValue({ data: { alerts: [count] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(
+      within(view).getByText("On · too few to judge yet"),
+    ).toBeInTheDocument();
+    expect(view).toHaveTextContent("one quiet day would cross it");
+    // The Track drawer holds rates and growth, so Close the loop's step opens.
+    fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
+    expect(
+      screen.queryByRole("dialog", { name: "Alert on Refund status" }),
+    ).toBeNull();
+    expect(search().get("action")).toBe("watch");
+  });
+
+  it.each([
+    [
+      { kind: "volume_below", threshold: 560, last_value: 393.86 },
+      "Now394 sessions a day · alert under 560",
+    ],
+    [
+      { kind: "volume_below", threshold: 4, last_value: 5.29 },
+      "Now5.3 sessions a day · alert under 4",
+    ],
+    // How much it grew is no rate either; its line says it.
+    [{ kind: "volume_jump", threshold: 50, last_value: 35 }, null],
+  ])("reads a count as a count, not as a rate: %j", (watched, now) => {
+    const alert = {
+      id: "a1",
+      measure: "topic_volume",
+      status: "on",
+      frequency_min: 60,
+      level: { judged: true, units: 5514, needed: 30, days: 14 },
+      ...watched,
+    };
+    h.detail.mockReturnValue({ data: detail({ alert }) });
+    h.alerts.mockReturnValue({ data: { alerts: [alert] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).queryByTestId("alert-bullet")).toBeNull();
+    expect(view).not.toHaveTextContent(/now\d+%/);
+    if (now)
+      expect(within(view).getByTestId("alert-count")).toHaveTextContent(now);
+  });
+
   it("names and reads an alert by its own measure, not the page's", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -1514,6 +1590,28 @@ describe("live topic facts", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps Close the loop and the alert within reach in an empty time range", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { sessions: 0 },
+        alert: { id: "a1", kind: "measure_above", threshold: 0.9 },
+      }),
+    });
+    h.alerts.mockReturnValue({ data: { alerts: [] } });
+    mount({ action: "watch" });
+    expect(
+      screen.getByRole("region", { name: "Close the loop" }),
+    ).toBeInTheDocument();
+    expect(h.plan).toHaveBeenLastCalledWith(
+      expect.objectContaining({ alert: expect.objectContaining({ id: "a1" }) }),
+    );
+    // The page's own chip opens the alert there too.
+    fireEvent.click(screen.getByText("Alert on"));
+    expect(
+      screen.getByRole("dialog", { name: "Alert: Refund status" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();
@@ -1588,7 +1686,7 @@ describe("live topic changes", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        'Renamed to "Refund state" everywhere.',
+        'Renamed to "Refund state" in Insights and in its alerts.',
         expect.objectContaining({ variant: "success" }),
       ),
     );

@@ -425,6 +425,19 @@ class EvalTaskIdQuerySerializer(StrictInputSerializer):
     eval_task_id = serializers.UUIDField(required=True)
 
 
+class EvalTaskResumeQuerySerializer(EvalTaskIdQuerySerializer):
+    from_now = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For a continuous task: go on with what arrives from now on. What "
+            "came while it was stopped, and what it had not answered before, "
+            "stays unanswered and costs nothing. Without it a resumed task "
+            "answers those too."
+        ),
+    )
+
+
 class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
     eval_task_ids = serializers.ListField(
         child=serializers.UUIDField(),

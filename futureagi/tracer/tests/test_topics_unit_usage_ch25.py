@@ -344,6 +344,37 @@ def test_another_projects_spans_never_count(store, reader):
     )
 
 
+def test_a_trace_ran_on_the_model_of_its_calls(store, reader):
+    """The root names none; of several models the one that took the most tokens
+    is the trace's, by each span's newest version. A deleted call, a trace of
+    another project and a trace that names no model say nothing."""
+    project, session = ids()
+    several, single, none = seed(
+        store,
+        project,
+        session,
+        [
+            [
+                root(),
+                call(model="small", total_tokens=10),
+                call(2, model="small", total_tokens=10),
+                call(3, model="big", total_tokens=900),
+                call(4, model="gone", total_tokens=9000, is_deleted=1),
+            ],
+            [root(model="old"), root(model="new", _version=2)],
+            [root()],
+        ],
+    )
+    seed(store, str(uuid.uuid4()), session, [[root(model="theirs")]])
+
+    assert reader.models_by_trace_ids([several, single, none], project_id=project) == {
+        several: "big",
+        single: "new",
+    }
+    assert reader.models_by_trace_ids([several], project_id=str(uuid.uuid4())) == {}
+    assert reader.models_by_trace_ids([], project_id=project) == {}
+
+
 def test_an_id_that_is_no_session_is_left_out(store, reader):
     project, session = ids()
     assert reader.usage_by_session_ids([session, "s1"], project_id=project) == {}

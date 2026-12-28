@@ -2760,6 +2760,38 @@ class CHSpanReader:
             found.update((str(row[0]), _span_usage(row)) for row in rows)
         return found
 
+    def models_by_trace_ids(
+        self, trace_ids: list[str], *, project_id: str
+    ) -> dict[str, str]:
+        """The model each trace ran on in one project: a model call reports it
+        on its own span as often as on the root. Of several, the one that took
+        the most tokens, then the most calls. A trace that names none is
+        absent."""
+        # See ``usage_by_trace_ids`` for the setting and the missing is_deleted
+        # predicate: the rows of a deleted span are dropped by FINAL.
+        sql = (
+            "SELECT trace_id, model FROM ("
+            " SELECT trace_id, model, sum(total_tokens) AS used, count() AS calls"
+            " FROM spans FINAL"
+            " WHERE project_id = %(pid)s AND trace_id IN %(ids)s"
+            " GROUP BY trace_id, model"
+            ") WHERE model != ''"
+            " ORDER BY trace_id, used DESC, calls DESC, model LIMIT 1 BY trace_id"
+        )
+        ids = list(dict.fromkeys(str(i) for i in trace_ids if i))
+        found: dict[str, str] = {}
+        for start in range(0, len(ids), self._ACTIVITY_BATCH):
+            rows = self._client.query(
+                sql,
+                parameters={
+                    "pid": str(project_id),
+                    "ids": tuple(ids[start : start + self._ACTIVITY_BATCH]),
+                },
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            found.update((str(trace_id), str(model)) for trace_id, model in rows)
+        return found
+
     # ─── What a trace did between its input and output (Insights) ────────────
     _ACTIVITY_KEYS: tuple[str, ...] = (
         "trace_id",

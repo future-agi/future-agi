@@ -18,6 +18,7 @@ from tracer.views.topics import (
     explore,
     grid,
     lenses,
+    loop,
     map,
     map_explain,
     map_mini,
@@ -170,6 +171,11 @@ urlpatterns = [
     path("topics/pricing/", org.TopicsPricingView.as_view(), name="topics-pricing"),
     path("topics/alerts/", alerts.TopicAlertsView.as_view(), name="topics-alerts"),
     path(
+        "topics/alerts/level/",
+        alerts.TopicAlertLevelView.as_view(),
+        name="topics-alerts-level",
+    ),
+    path(
         "topics/alerts/<uuid:alert_id>/",
         alerts.TopicAlertDetailView.as_view(),
         name="topics-alerts-detail",
@@ -203,6 +209,11 @@ urlpatterns = [
         "topics/<uuid:topic_id>/units/",
         topic.TopicUnitsView.as_view(),
         name="topics-topic-units",
+    ),
+    path(
+        "topics/<uuid:topic_id>/loop/",
+        loop.TopicLoopView.as_view(),
+        name="topics-topic-loop",
     ),
     path(
         "topics/<uuid:topic_id>/errors/",

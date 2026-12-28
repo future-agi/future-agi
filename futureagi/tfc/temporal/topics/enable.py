@@ -753,12 +753,10 @@ def run_enable_discover(input: dict) -> dict:
                 )
             # How the project reads is its own: a grouping split by an
             # attribute was read locally only because it needs no model.
+            # A few units a failing model left to basic mode don't decide it.
             if readings and not by_attribute:
-                config.reading_mode = (
-                    "basic"
-                    if any(r.get("reading_mode") == "basic" for r in readings.values())
-                    else "model"
-                )
+                basic = sum(r.get("reading_mode") == "basic" for r in readings.values())
+                config.reading_mode = "basic" if 2 * basic >= len(readings) else "model"
                 config.save(update_fields=["reading_mode", "updated_at"])
     # The usage meter is on the network: never while the project is locked.
     if send_charge is not None:

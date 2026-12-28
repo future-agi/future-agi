@@ -877,7 +877,12 @@ def drain_units(
     for name in ("_billing", "_unread", "_waiting"):
         totals.pop(name, None)
     if totals["read"] and not restricted:
-        mode = read.BASIC if totals["basic"] else read.MODEL
+        # A model that failed for a moment leaves a few units to basic mode; the
+        # project reads so once its readings mostly are.
+        by_model = not totals["basic"] or (
+            not gate_denied and store.mostly_read_by_model(project)
+        )
+        mode = read.MODEL if by_model else read.BASIC
         TopicConfig._base_manager.filter(pk=config.pk).update(reading_mode=mode)
     logger.info(
         "topics_drained",

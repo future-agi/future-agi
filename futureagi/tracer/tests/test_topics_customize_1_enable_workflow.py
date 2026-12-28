@@ -262,6 +262,36 @@ def test_the_first_topics_are_written(observe_project, config, store, monkeypatc
 
 
 @needs_buildout
+@pytest.mark.parametrize("by_model, mode", [(3, "model"), (1, "basic")])
+def test_the_project_reads_as_most_of_its_first_units_were(
+    observe_project, config, store, monkeypatch, by_model, mode
+):
+    """A model that failed for one of the first units does not leave the
+    project's pages without outcomes."""
+    readings = {
+        f"u{i}": {
+            **_reading(f"u{i}", "track"),
+            "reading_mode": "model" if i <= by_model else "basic",
+        }
+        for i in range(1, 5)
+    }
+    found = FakeDiscover()
+    found.discover = lambda _project_id, **_kwargs: {
+        **FOUND,
+        "readings": readings,
+        "vectors": {"want": {unit_id: [1.0, 0.0] for unit_id in readings}},
+    }
+    monkeypatch.setattr(enable, "_discover", lambda: found)
+
+    enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "preview_id": None, "lenses": None}
+    )
+
+    config.refresh_from_db()
+    assert config.reading_mode == mode
+
+
+@needs_buildout
 def test_only_the_units_read_count_as_done(observe_project, config, store, monkeypatch):
     """Three were drawn and one could not be read: the sort starts from two,
     and its pages bring the third back."""

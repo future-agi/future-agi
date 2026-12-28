@@ -122,12 +122,12 @@ export default function TopicMenu({
     action();
   };
   const closeDialog = () => setDialog(null);
-  // Nothing to hand over from a topic with no sessions in this time range;
-  // the alert editor lives in Close the loop, which needs them too.
+  // Nothing to hand over from a topic with no sessions in this time range,
+  // nor to set a new alert by; one that is there can be changed.
   const empty = !topic.sessions;
   const alertReason = filtered
     ? ALERT_REASONS.filtered
-    : empty
+    : empty && !alert
       ? ALERT_REASONS.empty
       : null;
   const noSplit = splitReason({ topic, subtopics, listLens });
