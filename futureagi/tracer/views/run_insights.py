@@ -46,6 +46,7 @@ from tracer.services.run_insights import (
     RunInsightsRefused,
     finished_call_count,
     population_for,
+    preview_call_ids,
     project_for_run,
     resolve_run_scope,
     run_configs,
@@ -260,16 +261,17 @@ class RunInsightPreviewView(InsightsLicenseRequired, APIView):
         if observe._pipeline() is None or engine is None:
             return observe._unavailable(self._gm)
         try:
-            calls = population_for(scope)
+            population_for(scope)
         except RunInsightsRefused as refusal:
             return _refused(self._gm, refusal)
         data = request.validated_data
+        unit_ids = data.get("call_ids") or preview_call_ids(scope)
         return observe.preview_report(
             self._gm,
             scope.organization,
             data["config"],
             unit="calls",
-            unit_ids=data.get("call_ids") or [call_id for call_id, _ in calls[:3]],
+            unit_ids=unit_ids,
             source_id=scope.execution.id,
             engine=engine,
             read_options={"test_execution_id": str(scope.execution.id)},
