@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -54,6 +55,7 @@ func (s *Server) configureInternalListener(handler http.Handler) {
 		WriteTimeout:      s.cfg.Server.WriteTimeout,
 		IdleTimeout:       s.cfg.Server.IdleTimeout,
 		MaxHeaderBytes:    s.cfg.Server.MaxHeaderBytes,
+		ConnContext:       answer.ToClient,
 	}
 }
 

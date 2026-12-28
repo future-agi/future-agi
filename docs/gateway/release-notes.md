@@ -657,6 +657,21 @@ This is for a gateway on Linux. **What to do:** nothing.
 Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
 `TestAConnectionIsBoundedAtItsFirstUse`.
 
+### A slow client holds less memory
+
+- Over HTTP/1.1, the connection to a client takes only a small part of an answer before it can
+  send it. The rest waits in the gateway, where it counts in the memory for answers.
+- So a large event of a stream needs a smaller part of that memory, and more large streams run
+  at the same time.
+- Answers have the same bytes as before. HTTP/2 connections do not change, and a gateway
+  without a memory limit does not either.
+
+**Who notices:** nobody has to do anything. Operators with many slow clients see less memory
+used by network connections. This is for a gateway on Linux.
+
+Proof: `TestAConnectionToAClientTakesLittleAhead`, `TestAClientThatDoesNotReadLeavesLittle`,
+`TestEachListenerBoundsWhatAClientLeaves`.
+
 ### The check for personal data takes less processor time on long texts
 
 - The guardrail `pii-detection` takes less processor time on long texts. What it finds does

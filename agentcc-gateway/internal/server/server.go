@@ -1429,6 +1429,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		IdleTimeout:       cfg.Server.IdleTimeout,
 		// 0 leaves net/http's default (1MB).
 		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
+		ConnContext:    answer.ToClient,
 	}
 	if cfg.Server.TLS.Enabled {
 		s.certs = newCertReloader(cfg.Server.TLS.CertFile, cfg.Server.TLS.KeyFile, cfg.Server.TLS.ReloadInterval)
@@ -1441,6 +1442,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			WriteTimeout:      cfg.Server.WriteTimeout,
 			IdleTimeout:       cfg.Server.IdleTimeout,
 			MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
+			ConnContext:       answer.ToClient,
 			TLSConfig:         serverTLSConfig(minVersion, s.certs.GetCertificate),
 		}
 	}

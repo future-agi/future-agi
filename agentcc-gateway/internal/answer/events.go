@@ -13,10 +13,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/room"
 )
 
-// eventWeight is what a large event of a stream needs for each byte, as measured: five in
-// the gateway, while it is read, decoded and encoded again, and up to four in the
-// connection to the client.
-const eventWeight = 9
+// What a large event of a stream needs for each byte, as measured. Five are for the gateway,
+// while it is read, decoded and encoded again. Up to four more are for the connection to the
+// client, unless it takes little ahead (ToClient). What is on its way there does not count.
+const (
+	eventWeight       = 9
+	eventWeightLittle = 5
+)
 
 // Events counts the events of one stream while they arrive. One of more than SmallText
 // bytes takes its part of the memory for answers, as a whole answer does (Read). For
@@ -60,7 +63,11 @@ func newEvents(ctx context.Context, ends func(p []byte) (ended, open int), pause
 	if h.memory == nil {
 		return nil
 	}
-	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: eventWeight, Sent: eventWeight}, begun: time.Now()}
+	weight := int64(eventWeight)
+	if h.little {
+		weight = eventWeightLittle
+	}
+	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: weight, Sent: weight}, begun: time.Now()}
 }
 
 // NewAnswerEvents is NewEvents for the text of resp when it brings one answer: the last of
