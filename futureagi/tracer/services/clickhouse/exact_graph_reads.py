@@ -3171,6 +3171,9 @@ _SESSION_MEMBER_USAGE_METRICS = frozenset(
     }
 )
 _SESSION_COST_METRICS = frozenset({"cost", "total_cost"})
+_SESSION_AVERAGE_METRICS = frozenset(
+    {"latency", "cost", "error_rate", "avg_duration", "avg_traces_per_session"}
+)
 # Post-aggregate filters whose HAVING column is a member usage sum in the
 # background Sessions system chart (root-span sums everywhere else).
 _SESSION_MEMBER_USAGE_FILTER_COLUMNS = frozenset({"total_cost", "total_tokens"})
@@ -5930,15 +5933,18 @@ def read_exact_session_system_graph(
             None if raw_value is None and unknown_allowed else float(raw_value or 0),
             int(_row_value(row, columns, "primary_traffic", 0) or 0),
         )
+    # The average of no session is no value; a count or sum of none is 0.
+    of_nothing = None if metric_id in _SESSION_AVERAGE_METRICS else 0.0
     points = []
     for timestamp in BaseQueryBuilder._generate_timestamp_range(
         start_date, end_date, interval
     ):
-        value, traffic = values.get(_bucket_key(timestamp), (0.0, 0))
+        value, traffic = values.get(_bucket_key(timestamp), (of_nothing, 0))
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                # ``None``: an unknown cost in the bucket (see ``session_value``).
+                # ``None``: no session in the bucket of an average, or an
+                # unknown cost in it (see ``session_value``).
                 "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic,
             }

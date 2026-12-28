@@ -132,7 +132,7 @@ def _assert_public_reader_absence_gate(
             "timestamp": (first_day + timedelta(days=day)).isoformat(),
             "value": float(expected_value)
             if day == 0 and expected_value is not None
-            else 0.0,
+            else None,
             "primary_traffic": int(day == 0 and expected_value is not None),
         }
         for day in range(8)

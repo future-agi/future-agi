@@ -44,8 +44,12 @@ from model_hub.serializers.scores import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    MADE_BY_ANSWER,
     DefaultQueueArchived,
+    attach_unlinked_scores,
     get_or_create_source_queue_item,
+    hold_queue_item,
+    keep_added_items,
     pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
@@ -167,7 +171,18 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
                 deleted=False,
             )
         except QueueItem.DoesNotExist:
-            return None
+            # An item that an answer made goes with that answer. Whoever gives
+            # it again names the item it stood on: it gets a new one.
+            if not QueueItem.all_objects.filter(
+                pk=queue_item_id,
+                organization=organization,
+                queue__is_default=True,
+                metadata=MADE_BY_ANSWER,
+            ).exists():
+                return None
+            return resolve_default_queue_item_for_source(
+                source_type, source_obj, organization, user
+            )
         fk_field = SCORE_SOURCE_FK_MAP.get(source_type)
         queue_item_source_id = (
             getattr(queue_item, f"{fk_field}_id", None) if fk_field else None
@@ -189,6 +204,27 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
     return resolve_default_queue_item_for_source(
         source_type, source_obj, organization, user
     )
+
+
+def _resolve_and_hold_queue_item(
+    queue_item_id, source_type, source_obj, organization, user
+):
+    """``_resolve_queue_item`` for a save, inside its transaction.
+
+    Taking the last answer back deletes an item that answers made. A default
+    queue's item is held, so that it stays until the save is done; one that
+    went before it was held is resolved again.
+    """
+    while True:
+        queue_item = _resolve_queue_item(
+            queue_item_id, source_type, source_obj, organization, user
+        )
+        if (
+            queue_item is None
+            or not queue_item.queue.is_default
+            or hold_queue_item(queue_item.pk)
+        ):
+            return queue_item
 
 
 def _score_project_conflict(
@@ -354,6 +390,65 @@ def _auto_complete_queue_items(source_type, source_obj, annotator):
                 qi.save(update_fields=["status", "updated_at"])
 
 
+def _settle_default_queue_item(queue_item_id):
+    """Bring a default queue's item in line with an answer taken back from it.
+
+    An item that only an answer had made goes with its last one, unless somebody
+    was assigned to it, has it open to answer or wrote on it. Any other one is
+    work to do again, as far as its required labels lack an answer now.
+    """
+    from model_hub.models.annotation_queues import (
+        QueueItemNote,
+        QueueItemReviewThread,
+    )
+    from model_hub.views.annotation_queues import (
+        _item_has_required_label_coverage,
+        _queue_item_has_assignments,
+    )
+
+    item = (
+        QueueItem.no_workspace_objects.select_for_update(of=("self",), no_key=True)
+        .select_related("queue")
+        .filter(pk=queue_item_id, deleted=False, queue__is_default=True)
+        .first()
+    )
+    if item is None:
+        return
+    here = {"queue_item_id": item.pk, "deleted": False}
+    is_answered = Score.no_workspace_objects.filter(**here).exists()
+    now = timezone.now()
+    is_reserved = item.reserved_by_id is not None and (
+        item.reservation_expires_at is None or item.reservation_expires_at > now
+    )
+    if (
+        not is_answered
+        and item.metadata == MADE_BY_ANSWER
+        and not is_reserved
+        and not _queue_item_has_assignments(item)
+        and not QueueItemNote.no_workspace_objects.filter(**here).exists()
+        and not QueueItemReviewThread.no_workspace_objects.filter(**here).exists()
+    ):
+        item.deleted = True
+        item.deleted_at = now
+        item.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        return
+    if item.status not in (
+        QueueItemStatus.COMPLETED.value,
+        QueueItemStatus.IN_PROGRESS.value,
+    ):
+        return
+    if is_answered and _item_has_required_label_coverage(item):
+        return
+    item.status = (
+        QueueItemStatus.IN_PROGRESS.value
+        if is_answered
+        else QueueItemStatus.PENDING.value
+    )
+    # What was up for review, or reviewed, is not there any more.
+    item.review_status = None
+    item.save(update_fields=["status", "review_status", "updated_at"])
+
+
 def _auto_create_queue_items_for_default_queues(
     source_type, source_obj, label_ids, organization=None, *, score_project_id=None
 ):
@@ -482,34 +577,31 @@ def _auto_create_queue_items_for_default_queues(
             project_id = getattr(project, "id", None) or getattr(
                 source_obj, "project_id", None
             )
-        item, _ = get_or_create_source_queue_item(
-            queue,
-            source_type,
-            source_obj.pk,
-            project_id=project_id,
-            defaults={
-                "organization": source_org,
-                "workspace": queue.workspace,
-                "status": QueueItemStatus.PENDING.value,
-            },
-            manager=QueueItem.no_workspace_objects,
-        )
-        scores = Score.no_workspace_objects.filter(
-            source_type=source_type,
-            **{f"{fk_field}_id": source_obj.pk},
-            label_id__in=queue.queue_labels.filter(deleted=False).values_list(
-                "label_id", flat=True
-            ),
-            organization=source_org,
-            queue_item__isnull=True,
-            deleted=False,
-        )
-        if score_project_id is not None:
-            scores = scores.filter(
-                Q(tracer_project_id=score_project_id)
-                | Q(tracer_project_id__isnull=True)
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # As for a save: an item that went before it was held is made again.
+            while True:
+                item, _ = get_or_create_source_queue_item(
+                    queue,
+                    source_type,
+                    source_obj.pk,
+                    project_id=project_id,
+                    defaults={
+                        "organization": source_org,
+                        "workspace": queue.workspace,
+                        "status": QueueItemStatus.PENDING.value,
+                        "metadata": dict(MADE_BY_ANSWER),
+                    },
+                    manager=QueueItem.no_workspace_objects,
+                )
+                if hold_queue_item(item.pk):
+                    break
+            attach_unlinked_scores(
+                item,
+                queue.queue_labels.filter(deleted=False).values_list(
+                    "label_id", flat=True
+                ),
+                project_id=score_project_id,
             )
-        scores.update(queue_item=item)
 
 
 class _ScorePagination(ExtendedPageNumberPagination):
@@ -563,10 +655,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
             return self._gm.bad_request("Invalid feedback source or key.")
 
         try:
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
                 # Serialize our key provisioning within the project, avoiding
                 # competing get_or_create/full_clean calls for a brand-new key.
-                type(project).no_workspace_objects.select_for_update().get(
+                # The lock leaves foreign key checks free: a save that holds the
+                # item this waits for may add a note of the project.
+                type(project).no_workspace_objects.select_for_update(no_key=True).get(
                     pk=project.pk
                 )
                 labels = list(
@@ -593,11 +687,14 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         project=project,
                     )
                 )
-                item = _resolve_queue_item(
+                item = _resolve_and_hold_queue_item(
                     None, source_type, source, organization, request.user
                 )
                 if item is None or str(item.project_id) != str(project.pk):
                     raise ValidationError("No feedback queue for this project.")
+                # The token names this item: it does not go with an answer that
+                # somebody takes back before the feedback is given.
+                keep_added_items(item.queue, pk=item.pk)
                 payload = {
                     "source_type": source_type,
                     "source_id": str(getattr(source, "pk", None) or source.id),
@@ -704,7 +801,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     value = {"value": value}
             trace_id = _span_source_trace_id(source_type, source)
             try:
-                with transaction.atomic():
+                with cooperative_pg_response_writer(), transaction.atomic():
+                    # The item can have been removed since it was read.
+                    if not hold_queue_item(item.pk):
+                        return self._gm.bad_request(FEEDBACK_TOKEN_ERROR)
                     # A token's random Score PK makes retries single-use, even
                     # concurrently or after soft deletion. Different tokens can
                     # collect independent anonymous feedback on the same key.
@@ -813,57 +913,62 @@ class ScoreViewSet(viewsets.ModelViewSet):
         except AnnotationsLabels.DoesNotExist:
             return self._gm.not_found(f"Label not found: {label_id}")
 
-        # Resolve the queue context the score belongs to. Every Score must
-        # have a non-null queue_item — caller may pass an explicit one
-        # (queue-flow annotation), otherwise we attribute it to the source's
-        # default queue (auto-created if missing). Per product decision:
-        # there is no truly "inline" score; everything lives in a queue.
-        try:
-            queue_item = _resolve_queue_item(
-                data.get("queue_item_id"),
-                source_type,
-                source_obj,
-                request.organization,
-                request.user,
-            )
-        except DefaultQueueArchived:
-            return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
-        except QueueItemAccessError as exc:
-            return self._gm.custom_error_response(exc.status_code, exc.message)
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
-        conflict = _score_project_conflict(
-            queue_item,
-            tracer_project_id,
-            source_lookup={f"{fk_field}_id": source_obj.pk},
-            label_ids=[label.pk],
-            annotator_id=request.user.pk,
-        )
-        if conflict:
-            return self._gm.custom_error_response(
-                status.HTTP_409_CONFLICT,
-                conflict,
-                code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
-            )
-
-        # Upsert: update if exists, create if not.
-        #
-        # WHY no_workspace_objects is used here:
-        # The default manager adds a LEFT JOIN on the nullable workspace FK
-        # for workspace-scoped filtering.  PostgreSQL's SELECT … FOR UPDATE
-        # (used internally by update_or_create) cannot be applied to the
-        # nullable side of an outer join, causing
-        # "FOR UPDATE cannot be applied to the nullable side of an outer join".
-        # Using no_workspace_objects bypasses that LEFT JOIN.  The workspace
-        # field is still populated automatically via the post-save signal
-        # (set_workspace_from_organization), so workspace-scoped reads
-        # continue to work correctly.
         source_trace_id = _span_source_trace_id(source_type, source_obj)
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # Resolve the queue context the score belongs to. Every Score must
+            # have a non-null queue_item — caller may pass an explicit one
+            # (queue-flow annotation), otherwise we attribute it to the source's
+            # default queue (auto-created if missing). Per product decision:
+            # there is no truly "inline" score; everything lives in a queue.
+            try:
+                queue_item = _resolve_and_hold_queue_item(
+                    data.get("queue_item_id"),
+                    source_type,
+                    source_obj,
+                    request.organization,
+                    request.user,
+                )
+            except DefaultQueueArchived:
+                return self._gm.bad_request(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
+            except QueueItemAccessError as exc:
+                return self._gm.custom_error_response(exc.status_code, exc.message)
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=[label.pk],
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
+            if queue_item.queue.is_default:
+                # The answer this one replaces may belong to no item yet.
+                attach_unlinked_scores(
+                    queue_item, [label.pk], project_id=tracer_project_id
+                )
+            # Upsert: update if exists, create if not.
+            #
+            # WHY no_workspace_objects is used here:
+            # The default manager adds a LEFT JOIN on the nullable workspace FK
+            # for workspace-scoped filtering.  PostgreSQL's SELECT … FOR UPDATE
+            # (used internally by update_or_create) cannot be applied to the
+            # nullable side of an outer join, causing
+            # "FOR UPDATE cannot be applied to the nullable side of an outer join".
+            # Using no_workspace_objects bypasses that LEFT JOIN.  The workspace
+            # field is still populated automatically via the post-save signal
+            # (set_workspace_from_organization), so workspace-scoped reads
+            # continue to work correctly.
             score, created = Score.no_workspace_objects.update_or_create(
                 **{f"{fk_field}_id": source_obj.pk},
                 label_id=label.pk,
@@ -1006,7 +1111,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 return self._gm.success_response({"scores": [], "errors": []})
 
             try:
-                queue_item = _resolve_queue_item(
+                queue_item = _resolve_and_hold_queue_item(
                     data.get("queue_item_id"),
                     source_type,
                     source_obj,
@@ -1034,6 +1139,12 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     status.HTTP_409_CONFLICT,
                     conflict,
                     code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
+            if active_label_ids and queue_item.queue.is_default:
+                # As in create(): the answers these replace may have no item.
+                attach_unlinked_scores(
+                    queue_item, active_label_ids, project_id=tracer_project_id
                 )
 
             for score_data in data["scores"]:
@@ -1514,5 +1625,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         score.deleted = True
         score.deleted_at = timezone.now()
-        score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # The item before its answer, as every save on the item locks them.
+            if score.queue_item_id is not None:
+                hold_queue_item(score.queue_item_id)
+            score.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            _settle_default_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})

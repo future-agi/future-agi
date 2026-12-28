@@ -626,7 +626,11 @@ function TopicGrid({
                       title={nameTip(topic, model.unit_label?.many)}
                       arrow
                       describeChild
-                      placement="top-start"
+                      // Under the name, so the heading and the row above stay
+                      // in sight; gone as soon as the pointer leaves it.
+                      placement="bottom-start"
+                      disableInteractive
+                      enterDelay={400}
                     >
                       <Typography
                         variant="s1"

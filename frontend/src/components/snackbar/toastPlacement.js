@@ -55,6 +55,8 @@ export const TOAST_COLUMN_PX = 420;
 const GAP = 16;
 /** How high above the bottom edge a bar may start and still be lifted over. */
 const BAND_PX = 180;
+/** How tall the toast column is taken to be when checking overlaps. */
+const COLUMN_HEIGHT_PX = 140;
 /**
  * Small fixed launchers at the bottom right, checked by their box as well as
  * by the hit test (which samples three points and can miss one that only
@@ -129,8 +131,27 @@ function liftAt(edge, doc, view) {
       if (r.right <= colLeft || r.left >= edge) return;
       lift = Math.max(lift, Math.round(h - r.top + 8));
     });
+    lift = overMarked(doc, { h, colLeft, edge, lift });
   }
   return lift;
+}
+
+/**
+ * The lift that also clears a marked box that starts higher than the band, such
+ * as a card of tiles, where a toast at `lift` would lie over it. One that starts
+ * in the upper half of the window is left as it is: the toast keeps to the
+ * bottom.
+ */
+function overMarked(doc, { h, colLeft, edge, lift }) {
+  return [...doc.querySelectorAll("[data-toast-clear]")]
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.height && r.right > colLeft && r.left < edge)
+    .sort((a, b) => b.bottom - a.bottom)
+    .reduce((at, r) => {
+      const isUnder = r.top < h - at && r.bottom > h - at - COLUMN_HEIGHT_PX;
+      const above = Math.round(h - r.top + 8);
+      return isUnder && r.top > h / 2 ? Math.max(at, above) : at;
+    }, lift);
 }
 
 /**
@@ -194,8 +215,6 @@ const MIN_OBSTACLE_PX = 64;
  * several drawers and dialogs set), so a toast shown over one is on top.
  */
 export const TOAST_Z_INDEX = 10000;
-/** How tall the toast column is taken to be when checking overlaps. */
-const COLUMN_HEIGHT_PX = 140;
 /** Drawers and dialogs: the column moves left of them, or shows over them. */
 const DRAWERS = ".MuiDrawer-paper, .MuiDialog-paper, [role='dialog']";
 /** Custom right-hand panels: the column moves left of them while it can. */

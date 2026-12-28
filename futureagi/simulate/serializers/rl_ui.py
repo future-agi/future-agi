@@ -7,6 +7,7 @@ from simulate.serializers.rl_evaluations import (
     RlEvaluationPolicySerializer,
 )
 from simulate.serializers.rl_runs import RlHarnessSerializer
+from simulate.services.rl_ui_runs import RUN_ORDERINGS
 
 
 class RlUiRunsQuerySerializer(serializers.Serializer):
@@ -20,10 +21,98 @@ class RlUiHeldOutQuerySerializer(serializers.Serializer):
     run = serializers.CharField(required=False, allow_blank=True)
 
 
+class RlUiWorkspaceRunFiltersSerializer(serializers.Serializer):
+    """Filters are combined with AND. An environment with no run is
+    found by search, environment_id and suite_release_id only."""
+
+    search = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=255,
+        help_text="Part of the run's name or the environment's name, any case.",
+    )
+    environment_id = serializers.UUIDField(
+        required=False, help_text="One built environment."
+    )
+    suite_release_id = serializers.UUIDField(
+        required=False,
+        help_text="One ready-made environment; not together with environment_id.",
+    )
+    status = serializers.ChoiceField(
+        required=False,
+        choices=("running", "finished", "cancelled"),
+        help_text="The run's state.",
+    )
+    trains = serializers.ChoiceField(required=False, choices=("model", "agent"))
+    started_after = serializers.DateTimeField(
+        required=False, help_text="Runs started at or after this time."
+    )
+    started_before = serializers.DateTimeField(
+        required=False, help_text="Runs started before this time."
+    )
+
+    def validate(self, attrs):
+        if "environment_id" in attrs and "suite_release_id" in attrs:
+            raise serializers.ValidationError(
+                "Give environment_id or suite_release_id, not both."
+            )
+        return attrs
+
+
+class RlUiWorkspaceRunsQuerySerializer(
+    RlUiWorkspaceRunFiltersSerializer, RlUiRunsQuerySerializer
+):
+    ordering = serializers.ChoiceField(
+        required=False,
+        choices=RUN_ORDERINGS,
+        help_text="Runs with no value come last either way, then environments with no "
+        "run. held_out is the score the row shows. Without it, newest first.",
+    )
+
+
+class RlUiWorkspaceRunsDeleteRequestSerializer(RlUiWorkspaceRunFiltersSerializer):
+    run_refs = serializers.ListField(
+        child=serializers.CharField(max_length=64),
+        required=False,
+        default=list,
+        max_length=1000,
+        help_text="The runs to delete; with select_all, the runs to keep.",
+    )
+    select_all = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Delete every run that matches the filters, except run_refs.",
+    )
+    expected_count = serializers.IntegerField(
+        required=False,
+        min_value=0,
+        help_text="Required with select_all: how many runs the caller agreed to delete. "
+        "Any other number now matching is refused with runs_changed, deleting none.",
+    )
+
+    def validate(self, attrs):
+        if not attrs["select_all"] and not attrs["run_refs"]:
+            raise serializers.ValidationError("Give run_refs or select_all.")
+        if attrs["select_all"] and "expected_count" not in attrs:
+            raise serializers.ValidationError("Give expected_count with select_all.")
+        return super().validate(attrs)
+
+
+class RlUiWorkspaceRunsDeleteResponseSerializer(serializers.Serializer):
+    deleted = serializers.IntegerField()
+    skipped = serializers.IntegerField(
+        help_text="Asked for and kept: running, hosted, untagged or no longer listed."
+    )
+
+
 class RlUiCompareQuerySerializer(serializers.Serializer):
     runs = serializers.CharField(required=False, allow_blank=True)
     checkpoints = serializers.CharField(required=False, allow_blank=True)
     run = serializers.CharField(required=False, allow_blank=True)
+    lock = serializers.UUIDField(
+        required=False,
+        help_text="Compare on this lock, active or not: its attempts, held-out scores and scenarios only.",
+    )
 
 
 class RlUiHeldOutSummarySerializer(serializers.Serializer):
@@ -71,6 +160,16 @@ class RlUiLockListSerializer(serializers.Serializer):
     results = RlUiLockListItemSerializer(many=True)
 
 
+class RlUiCompareWithSerializer(serializers.Serializer):
+    run_ref = serializers.CharField()
+    name = serializers.CharField()
+    basis = serializers.ChoiceField(choices=("previous",))
+    lock_id = serializers.UUIDField(
+        allow_null=True,
+        help_text="The lock both runs were played on, to send as Compare's ``lock``; null for a ready-made environment.",
+    )
+
+
 class RlUiRunRowSerializer(serializers.Serializer):
     run_ref = serializers.CharField()
     kind = serializers.CharField()
@@ -95,6 +194,10 @@ class RlUiRunRowSerializer(serializers.Serializer):
     reward_versions = serializers.ListField(
         child=serializers.CharField(),
         help_text="The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+    )
+    compare_with = RlUiCompareWithSerializer(
+        allow_null=True,
+        help_text="The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.",
     )
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
@@ -126,12 +229,43 @@ class RlUiWorkspaceRunRowSerializer(serializers.Serializer):
         allow_null=True,
         help_text="Null for an environment that has been locked and has no run yet.",
     )
+    environment_run_count = serializers.IntegerField(
+        help_text="Named runs of this environment that match the filters, on every page."
+    )
+
+
+class RlUiWorkspaceEnvironmentSerializer(serializers.Serializer):
+    environment_id = serializers.UUIDField(allow_null=True)
+    suite_release_id = serializers.UUIDField(allow_null=True)
+    name = serializers.CharField()
+    run_count = serializers.IntegerField(
+        help_text="All its named runs, whatever the filters."
+    )
+
+
+class RlUiWorkspaceRunStatusCountsSerializer(serializers.Serializer):
+    running = serializers.IntegerField()
+    finished = serializers.IntegerField()
+    cancelled = serializers.IntegerField()
 
 
 class RlUiWorkspaceRunListSerializer(serializers.Serializer):
     count = serializers.IntegerField()
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
+    environments = RlUiWorkspaceEnvironmentSerializer(
+        many=True,
+        help_text="Every environment of the unfiltered list, whatever the page or filters.",
+    )
+    status_counts = RlUiWorkspaceRunStatusCountsSerializer(
+        help_text="Every named run of the workspace by state, whatever the filters."
+    )
+    named_count = serializers.IntegerField(
+        help_text="Named runs that match the filters, on every page."
+    )
+    deletable_count = serializers.IntegerField(
+        help_text="Runs that match the filters and can be deleted, on every page."
+    )
     results = RlUiWorkspaceRunRowSerializer(many=True)
 
 

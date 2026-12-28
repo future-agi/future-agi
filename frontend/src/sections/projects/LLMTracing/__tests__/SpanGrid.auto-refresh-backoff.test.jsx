@@ -146,7 +146,7 @@ vi.mock("../LLMTracingTraceDetailDrawer", () => ({ default: () => null }));
 vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
-import { LIST_CURSOR_CONTINUATION_LIMIT_ERROR_CODE } from "../listCursorPagination";
+import { LIST_CURSOR_CONTINUATION_LIMIT_ERROR_CODE } from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 
 // ObserveHeader's auto-refresh period.

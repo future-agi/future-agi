@@ -2290,11 +2290,12 @@ def _add_annotation(trace_entry, lid, ltype, stored, uid, user_name):
 
     if ltype in ("numeric", "star"):
         entry = trace_entry.setdefault(
-            lid, {"score": None, "_sum": 0.0, "_count": 0, "annotators": {}}
+            lid, {"score": None, "count": 0, "_sum": 0.0, "annotators": {}}
         )
+        # The average with its fraction, and of how many answers it is one.
         entry["_sum"] += answer
-        entry["_count"] += 1
-        entry["score"] = int(entry["_sum"] / entry["_count"])
+        entry["count"] += 1
+        entry["score"] = entry["_sum"] / entry["count"]
         anno = entry["annotators"].setdefault(
             uid, {**person, "_sum": 0.0, "_count": 0, "score": None}
         )
@@ -6369,6 +6370,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 page_number=page_number,
                 page_size=page_size,
                 deadline_ms=candidate_deadline_ms,
+                hydration_deadline_ms=read_deadline.remaining_ms(),
                 cursor_start_time=(
                     cursor_state.order[0] if cursor_state is not None else None
                 ),

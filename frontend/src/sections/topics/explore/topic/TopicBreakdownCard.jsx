@@ -389,6 +389,15 @@ GroupCard.propTypes = {
   onOpenValue: PropTypes.func,
 };
 
+// In the whole points shown ("8%" against "5%" is +3), so a chip and its
+// colour agree with the numbers beside it. Null with no average.
+const LIFT = Math.round(SIGNAL_LIFT * 100);
+const gapOf = (signal) =>
+  Number.isFinite(signal?.rate) && Number.isFinite(signal.project_rate)
+    ? Math.round(signal.rate * 100) - Math.round(signal.project_rate * 100)
+    : null;
+const isLifted = (signal) => (gapOf(signal) ?? 0) >= LIFT;
+
 // "Re-asked 16% +7": each behaviour signal in this topic against every
 // session in scope, the gap red at 5 points or more above the average.
 function SignalsGrid({ signals }) {
@@ -404,13 +413,9 @@ function SignalsGrid({ signals }) {
         .filter(([key]) => Number.isFinite(signals[key]?.rate))
         .map(([key, label]) => {
           const { rate, project_rate: usual } = signals[key];
-          // In the whole points shown ("8%" against "5%" is +3), so the
-          // chip and its colour agree with the numbers beside it.
-          const gap = Number.isFinite(usual)
-            ? Math.round(rate * 100) - Math.round(usual * 100)
-            : null;
+          const gap = gapOf(signals[key]);
           const points = gap == null ? null : Math.abs(gap);
-          const lifted = gap != null && gap >= Math.round(SIGNAL_LIFT * 100);
+          const lifted = isLifted(signals[key]);
           const tip =
             points == null
               ? null
@@ -479,7 +484,13 @@ function CrossLens({ items, lens, units, onOpenTopic }) {
           item.usual_share > 0
             ? ` · ${(item.share / item.usual_share).toFixed(1)}x its share across all ${units}`
             : "";
-        const tip = `${item.name} · ${formatCount(item.sessions)} ${units} (${metric(item.share, "pct")})${ratio}. Click to open it.`;
+        const tip = (
+          <>
+            {`${item.name} · ${formatCount(item.sessions)} ${units} (${metric(item.share, "pct")})${ratio}`}
+            <br />
+            Click to open
+          </>
+        );
         // On a request topic a far-over failure is bad news (red); on a
         // falls-short topic a far-over request is only where it happens.
         const color = item.high
@@ -488,7 +499,14 @@ function CrossLens({ items, lens, units, onOpenTopic }) {
             : "primary.main"
           : "status.neutral.border";
         return (
-          <Tooltip key={item.topic_id} title={tip} arrow describeChild>
+          <Tooltip
+            key={item.topic_id}
+            title={tip}
+            arrow
+            describeChild
+            disableInteractive
+            placement="top-start"
+          >
             <ButtonBase
               onClick={() => onOpenTopic?.(item)}
               disabled={!onOpenTopic}
@@ -612,6 +630,12 @@ export default function Breakdown({
               <Box sx={{ ...swatch, bgcolor: "primary.main" }} />
               Topic
             </Stack>
+            {Object.keys(SIGNALS).some((key) => isLifted(signals[key])) && (
+              <Stack direction="row" alignItems="center" gap={0.5}>
+                <Box sx={{ ...swatch, bgcolor: "error.main" }} />
+                {`Topic, ${LIFT} or more points above average`}
+              </Stack>
+            )}
             <Stack direction="row" alignItems="center" gap={0.5}>
               <Box sx={{ ...swatch, bgcolor: "text.disabled" }} />
               Average

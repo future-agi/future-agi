@@ -1,5 +1,5 @@
 import { simulateAgentDefinitionsVersionsChangeCreateBodyPromptMax as PROMPT_MAX } from "src/generated/api-contracts/api.zod";
-import { promptLength } from "src/sections/agents/constants";
+import { promptLength } from "src/api/agents/agentConstants";
 import { phoneNumberError } from "src/sections/simulate/environments/components/phoneNumber";
 
 export { PROMPT_MAX };

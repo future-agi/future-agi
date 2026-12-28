@@ -92,9 +92,12 @@ def _identity(*, end_offset: timedelta = OPEN, metric_id: str = "latency") -> di
 
 def _payload(metric_id: str = "latency", **extra) -> dict:
     return {
-        # What a current worker writes; the system graph requires it.
+        # What a current worker writes; the graphs require it.
         graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
             graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
         ),
         "metric_name": metric_id,
         "data": [{"timestamp": "2026-06-01T00:00:00Z", "value": _VALUE}],

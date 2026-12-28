@@ -1,14 +1,3 @@
-const STOP_CHIPS = {
-  requested: "stop_requested",
-  confirmed: "stopped",
-  unconfirmed: "stop_unconfirmed",
-  cleanup_failed: "cleanup_failed",
-};
-
-export const STOP_CHIP_STATUSES = new Set(Object.values(STOP_CHIPS));
-
-export const stopChipOf = (stop) => STOP_CHIPS[stop?.status] || null;
-
 const clock = (iso) =>
   iso
     ? new Date(iso).toLocaleTimeString([], {

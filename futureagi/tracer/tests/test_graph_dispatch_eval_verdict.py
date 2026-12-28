@@ -86,6 +86,9 @@ def test_unmarked_eval_snapshot_is_not_served(monkeypatch):
         graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
             graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
         ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        ),
     }
     stale = {key: value for key, value in marked.items() if key != "pass_fail_value"}
 
@@ -109,6 +112,9 @@ def test_cached_verdict_marker_is_not_served(
         ),
         graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
             graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
+        ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
+            graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
         ),
     }
     snapshot = dict(cached)
