@@ -173,11 +173,11 @@ def test_worker_marks_the_payload_it_caches(
     )
 
     assert (payload.get(FIELD) == MICROSECOND) is stamped
-    # The series statistic is the other marker a current worker writes.
+    # The series statistic and the version computed are the other markers a
+    # current worker writes.
+    other = {"metric_statistic", graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD}
     assert {
-        key: value
-        for key, value in payload.items()
-        if key not in {FIELD, "metric_statistic"}
+        key: value for key, value in payload.items() if key not in {FIELD, *other}
     } == {"ok": True}
 
 

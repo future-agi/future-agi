@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   inAppHref,
+  namedProblem,
   originBack,
   originFromSeed,
-  originProblem,
   runBack,
   seedSplit,
   splitParam,
   splitSides,
   splitTitle,
+  withHandedProblem,
 } from "../askOrigin";
 
 const TOPIC_PAGE = "/dashboard/insights/p1/topics/want/t1";
@@ -73,9 +74,10 @@ describe("where a handed-over question came from", () => {
         before: ["2026-11-18T00:00:00Z", "2026-11-24T22:00:00Z"],
         after: ["2026-11-24T22:00:00Z", "2026-12-02T00:00:00Z"],
       },
+      questions: [{ question: "Did this trace fail?" }],
       problem: "Yes",
     };
-    expect(originFromSeed(seed)).toEqual({
+    expect(originFromSeed(seed, seed.questions)).toEqual({
       kind: "why",
       label: "The explanation",
       href: WHY_PAGE,
@@ -92,6 +94,89 @@ describe("where a handed-over question came from", () => {
       by: "model",
       value: "gpt-4.1",
     });
+  });
+
+  it("names the bad answer of the question it was handed over with only", () => {
+    const question = "Did the user get “Cancel subscription” done?";
+    const seed = {
+      unit: "sessions",
+      topic: { lens: "want", topicId: "t1", name: "Cancel subscription" },
+      questions: [{ question, answerType: "yes_no" }],
+      writtenFrom: "resolution",
+      problem: "No",
+    };
+    const asked = { question: `${question} `, answerType: "yes_no" };
+    const added = {
+      question: "Did the agent hallucinate?",
+      answerType: "yes_no",
+    };
+    expect(withHandedProblem(seed, [asked])).toEqual([
+      { ...asked, problemAnswer: "No" },
+    ]);
+    expect(originFromSeed(seed, [asked])).toHaveProperty("problem", "No");
+    // Beside another question it keeps it, and the run names it for its first.
+    expect(withHandedProblem(seed, [asked, added])).toEqual([
+      { ...asked, problemAnswer: "No" },
+      added,
+    ]);
+    expect(originFromSeed(seed, [asked, added])).toHaveProperty(
+      "problem",
+      "No",
+    );
+    expect(originFromSeed(seed, [added, asked])).not.toHaveProperty("problem");
+    // Reworded, or asked for categories, it is another question.
+    expect(withHandedProblem(seed, [added])).toEqual([added]);
+    expect(originFromSeed(seed, [added])).not.toHaveProperty("problem");
+    const sorted = {
+      ...asked,
+      answerType: "category",
+      categories: ["Done", "Left"],
+    };
+    expect(withHandedProblem(seed, [sorted])).toEqual([sorted]);
+    expect(withHandedProblem(null, [asked])).toEqual([asked]);
+  });
+
+  // A hand-over that leads nowhere, checks nothing and splits nothing: the
+  // run still says which answer is the bad one.
+  it("keeps the bad answer alone when it is all the hand-over names", () => {
+    const question = "Does this session show “Tool failed”?";
+    const seed = {
+      unit: "sessions",
+      questions: [{ question, answerType: "yes_no" }],
+      writtenFrom: "root_cause",
+      problem: "Yes",
+    };
+    const origin = originFromSeed(seed, seed.questions);
+    expect(origin).toEqual({ kind: "ask", problem: "Yes" });
+    expect(originBack(origin)).toBeNull();
+    const other = { question: "Was the customer polite?" };
+    expect(originFromSeed(seed, [other])).toBeNull();
+
+    // Asked beside another question too.
+    expect(originFromSeed(seed, [...seed.questions, other])).toEqual(origin);
+
+    const summary = { scope: { origin } };
+    expect(namedProblem({ questions: [other], summary })).toBe("Yes");
+    expect(namedProblem({ questions: [other, other], summary })).toBe("Yes");
+    expect(namedProblem({ questions: [other], summary: null })).toBeNull();
+  });
+
+  it("reads the bad answer a question or an explanation names", () => {
+    const [first, second] = ["Was it resolved?", "Did it repeat itself?"];
+    const several = {
+      questions: [
+        { question: first, problemAnswer: "No" },
+        { question: second, problemAnswer: "Yes" },
+      ],
+    };
+    const asked = [{ question: first }, { question: second }];
+    expect(
+      withHandedProblem(several, asked).map((item) => item.problemAnswer),
+    ).toEqual(["No", "Yes"]);
+    const chip = { questions: [{ question: second }], bad: "Yes" };
+    expect(withHandedProblem(chip, [{ question: second }])).toEqual([
+      { question: second, problemAnswer: "Yes" },
+    ]);
   });
 
   it("names the Observe view it came from", () => {
@@ -153,7 +238,7 @@ describe("a run's split by version", () => {
     });
   });
 
-  it("names its sides and its problem answer", () => {
+  it("names its sides", () => {
     const split = { by: "prompt_version", value: "v-24", label: "Prompt v2.4" };
     expect(splitSides(split, "sessions")).toEqual({
       with: "Prompt v2.4 sessions",
@@ -161,7 +246,5 @@ describe("a run's split by version", () => {
     });
     expect(splitTitle(split)).toBe("Split by prompt version");
     expect(splitTitle({ by: "window" })).toBe("Split by the change");
-    expect(originProblem(null)).toBe("No");
-    expect(originProblem({ problem: "Yes" })).toBe("Yes");
   });
 });

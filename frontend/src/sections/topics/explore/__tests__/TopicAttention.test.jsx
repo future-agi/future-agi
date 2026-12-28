@@ -517,6 +517,8 @@ describe("Worth your attention on live Topics", () => {
       kind: "peaks",
       chip: "concentrated",
       action: { id: "open_topic", label: "Open topic" },
+      lens: "short",
+      cardTitle: "Can't do this (no tool) peaks on change an address",
       cardValue: { now: 0.79, before: 0.04, unit: "pct", delta: null },
     };
     renderCards({ ranked: [refund, peak] });
@@ -524,7 +526,13 @@ describe("Worth your attention on live Topics", () => {
       name: "Open topic: Can't do this (no tool)",
     });
     expect(within(card).getByText("79%")).toBeVisible();
-    expect(within(card).getByText("vs 4% across all")).toBeVisible();
+    // What the 79% is of, and which sessions the two bars are.
+    expect(
+      within(card).getByText("have this fault, vs 4% across all"),
+    ).toBeVisible();
+    expect(within(card).getByText("Peaks on change an address")).toBeVisible();
+    expect(within(card).getByText("Change an address")).toBeVisible();
+    expect(within(card).getByText("All sessions")).toBeVisible();
   });
 
   // QA: a peak's big number had an empty tooltip, while every other card's
@@ -624,9 +632,9 @@ describe("Worth your attention on live Topics", () => {
     const card = screen.getByRole("button", {
       name: "Open topic: Prescription refill",
     });
-    expect(
-      within(card).getByText("Prescription refill: worst on Concierge 3.1"),
-    ).toBeVisible();
+    // The name, and the group on a line of its own, which one line cut off.
+    expect(within(card).getByText("Prescription refill")).toBeVisible();
+    expect(within(card).getByText("Worst on Concierge 3.1")).toBeVisible();
     expect(within(card).getByTestId("card-number")).toHaveTextContent("47%");
     expect(within(card).getByText("vs 80% for the rest")).toBeVisible();
     expect(within(card).getByText("Concierge 3.1")).toBeVisible();
@@ -886,9 +894,53 @@ describe("Worth your attention on live Topics", () => {
       ),
     };
     renderCards({ ranked: [gaps, cancel, address] });
-    // Shown at rest, beside a goal.
-    expect(screen.getByText("14 days")).toBeInTheDocument();
-    expect(screen.queryByText(/11 days/)).toBeNull();
+    // Shown at rest, beside a goal: the chart's own days by name, for the
+    // number beside the title is of the page's period.
+    expect(screen.getByText("Daily, Nov 18 to Dec 1")).toBeInTheDocument();
+  });
+
+  it("names the period of the lead's number, whose chart spans other days", () => {
+    renderCards({
+      ranked: [{ ...refund, periodLabel: "Past 30D" }, cancel, address],
+    });
+    expect(screen.getByText("resolution rate, Past 30D")).toBeVisible();
+  });
+
+  // The overview ended at 33% from 3 sessions, the topic's page at 28%.
+  it("ends the lead's line before a day of too few sessions, and says so", () => {
+    const daily = refund.daily.map((point, i) =>
+      i === 13 ? { ...point, value: 0.33, sessions: 3 } : point,
+    );
+    renderCards({ ranked: [{ ...refund, daily }, cancel, address] });
+    expect(
+      screen.getByText(
+        "Daily, Nov 18 to 30 · days of fewer than 5 sessions are too few for a rate",
+      ),
+    ).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("slider"), { key: "End" });
+    const tip = screen.getByTestId("trend-tip");
+    expect(tip).toHaveTextContent("Nov 30");
+    expect(tip).not.toHaveTextContent("33%");
+  });
+
+  it("says why a topic with fewer sessions is here, and how many it had", () => {
+    const rewriting = {
+      ...address,
+      id: "rewriting",
+      name: "Rewriting",
+      kind: "fewer",
+      chip: "fewer",
+      sessions: 34,
+      action: { id: "open_topic", label: "Open topic" },
+      cardTitle: "Rewriting down 42% this week",
+      cardValue: { now: 34, before: 59, unit: "count", delta: -25 },
+    };
+    renderCards({ ranked: [refund, rewriting] });
+    const card = screen.getByRole("button", { name: "Open topic: Rewriting" });
+    expect(within(card).getByText("Rewriting")).toBeVisible();
+    expect(within(card).getByText("Down 42% this week")).toBeVisible();
+    expect(within(card).getByTestId("card-number")).toHaveTextContent("34");
+    expect(within(card).getByText("sessions, was 59")).toBeVisible();
   });
 
   it("says which way a change went and what it is measured against", async () => {

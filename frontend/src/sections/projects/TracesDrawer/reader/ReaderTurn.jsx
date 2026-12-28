@@ -89,8 +89,11 @@ function TurnHead({ turn, foldable, current, now, onFold, link, onOpenTrace }) {
     <div className="th" data-now={now ? "" : undefined}>
       {!lone && <b aria-hidden="true">{n}</b>}
       {facts.length > 0 && (
+        // Above the line: below it stand the words, and the mark where it broke.
         <Tooltip
           arrow
+          placement="top"
+          disableInteractive
           title={exact.filter(Boolean).map((line) => (
             <div key={line}>{line}</div>
           ))}
@@ -133,12 +136,14 @@ function TurnHead({ turn, foldable, current, now, onFold, link, onOpenTrace }) {
           )}
         </span>
         {runs && (
-          <Tooltip title={current ? "Open trace (O)" : ""} arrow describeChild>
-            <Press className="text open1" onClick={onOpenTrace}>
-              Open trace
-              <Iconify icon="solar:arrow-right-up-linear" width={12} />
-            </Press>
-          </Tooltip>
+          <Press
+            className="text open1"
+            aria-keyshortcuts={current ? "O" : undefined}
+            onClick={onOpenTrace}
+          >
+            Open trace
+            <Iconify icon="solar:arrow-right-up-linear" width={12} />
+          </Press>
         )}
       </span>
     </div>

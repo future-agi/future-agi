@@ -305,6 +305,9 @@ export const getDefaultTaskValues = (data, observeId) => {
       evalsDetails: data?.evals_applied,
       runType: data?.run_type,
       rowType: data?.row_type ?? "spans",
+      run_condition: data?.run_condition ?? null,
+      webhook_saved: Boolean(data?.webhook_configured),
+      webhook_condition: data?.webhook_condition ?? null,
       startDate: formatDate(
         sub(new Date(), {
           months: 6,

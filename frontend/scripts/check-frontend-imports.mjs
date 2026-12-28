@@ -30,6 +30,15 @@ export const DEFAULT_DIST_TEST_FIXTURE_MARKERS = Object.freeze([
   "Our whole team is locked out since this morning's SSO change.",
 ]);
 
+// Folders of the API layer that must not import from the UI built on it.
+const ONE_WAY_API_FOLDERS = [
+  "api/simulate-environments/",
+  "api/rl-training/",
+  "api/agents/",
+  "api/agent-definition/",
+];
+const UI_FOLDERS = ["sections/", "pages/", "components/"];
+
 function isTestOrStoryPath(filePath) {
   return /(?:^|\/)(?:__tests__|__mocks__)(?:\/|$)|\.(?:test|spec|stories)\.[cm]?[jt]sx?$/.test(
     filePath.replaceAll("\\", "/"),
@@ -221,6 +230,15 @@ function targetsTestFixtures(fromFile, specifier, srcRoot) {
   return /(?:^|\/)test-fixtures(?:\/|$)/.test(specifier);
 }
 
+function targetsUiFolder(fromFile, specifier, srcRoot) {
+  const target = specifier.startsWith("src/")
+    ? specifier.slice(4)
+    : path
+        .relative(srcRoot, path.resolve(path.dirname(fromFile), specifier))
+        .replaceAll("\\", "/");
+  return UI_FOLDERS.some((folder) => `${target}/`.startsWith(folder));
+}
+
 export function loadMockBaseline(baselinePath) {
   if (!baselinePath || !isFile(baselinePath)) return new Set();
   const parsed = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
@@ -240,6 +258,8 @@ export function loadMockBaseline(baselinePath) {
  *    (preview fixtures must be lazily imported behind an environment guard).
  * 4. Every relative or src/ static import in test files must resolve, and any
  *    unresolved vi.mock/vi.doMock/vi.importActual specifier not in mockBaseline fails.
+ * 5. No non-test module under ONE_WAY_API_FOLDERS may import, statically or
+ *    dynamically, from src/sections, src/pages or src/components.
  */
 export function checkFrontendImports(
   srcRoot,
@@ -258,6 +278,7 @@ export function checkFrontendImports(
   const missingExports = [];
   const unresolvedImports = [];
   const staticTestFixtureImports = [];
+  const upwardApiImports = [];
   const unresolvedTestImports = [];
   const allUnresolvedTestMocks = [];
 
@@ -274,6 +295,14 @@ export function checkFrontendImports(
         staticTestFixtureImports.push(
           `${relFile} statically imports test-fixtures module "${spec}"`,
         );
+      }
+    }
+
+    if (ONE_WAY_API_FOLDERS.some((folder) => relFile.startsWith(folder))) {
+      for (const spec of extractRelativeSpecifiers(stripped)) {
+        if (targetsUiFolder(file, spec, absRoot)) {
+          upwardApiImports.push(`${relFile} imports "${spec}"`);
+        }
       }
     }
 
@@ -354,6 +383,7 @@ export function checkFrontendImports(
     missingExports,
     unresolvedImports,
     staticTestFixtureImports,
+    upwardApiImports,
     unresolvedTestImports,
     unresolvedTestMocks,
     allUnresolvedTestMocks,
@@ -434,6 +464,7 @@ if (isMain) {
     missingExports,
     unresolvedImports,
     staticTestFixtureImports,
+    upwardApiImports,
     unresolvedTestImports,
     unresolvedTestMocks,
   } = checkFrontendImports(srcRoot, { mockBaseline });
@@ -442,6 +473,10 @@ if (isMain) {
     ...unresolvedImports.map((e) => `[unresolved-import] ${e}`),
     ...missingExports.map((e) => `[missing-export] ${e}`),
     ...staticTestFixtureImports.map((e) => `[static-test-fixture] ${e}`),
+    ...upwardApiImports.map(
+      (e) =>
+        `[api-imports-ui] ${e}: move what it needs into src/api or src/utils`,
+    ),
     ...unresolvedTestImports.map((e) => `[unresolved-test-import] ${e}`),
     ...unresolvedTestMocks.map((e) => `[unresolved-test-mock] ${e}`),
   ];
@@ -454,6 +489,6 @@ if (isMain) {
     process.exit(1);
   }
   console.log(
-    "Frontend import/export integrity check passed (0 unresolved imports, 0 missing exports, 0 static test-fixture imports, 0 unresolved test imports/mocks).",
+    "Frontend import/export integrity check passed (0 unresolved imports, 0 missing exports, 0 static test-fixture imports, 0 API imports from the UI, 0 unresolved test imports/mocks).",
   );
 }
