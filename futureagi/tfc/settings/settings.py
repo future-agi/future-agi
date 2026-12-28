@@ -2410,9 +2410,11 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
-from .stripe_billing import (  # noqa: E402
+from .stripe_billing import (  # noqa: E402 - Stripe settings live with the billing configuration block
+    refuse_api_base_with_live,
     reject_stripe_on_self_hosted,
     resolve_accept_live,
+    resolve_stripe_api_base,
 )
 
 reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
@@ -2423,6 +2425,8 @@ BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
 BUSINESS_YEARLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_YEARLY_STRIPE_PRICE_ID")
 
 STRIPE_LIVE = bool(STRIPE_SECRET_KEY and STRIPE_SECRET_KEY.startswith("sk_live"))
+STRIPE_API_BASE = resolve_stripe_api_base(os.environ.get("STRIPE_API_BASE", ""))
+refuse_api_base_with_live(STRIPE_API_BASE, STRIPE_LIVE)
 
 # Signing secret for the billing webhook endpoint. Keyed off the same
 # live/test signal StripeService._is_live() uses, so the secret can never
