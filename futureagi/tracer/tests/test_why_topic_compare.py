@@ -344,6 +344,46 @@ def test_a_name_only_hidden_templates_share_still_matches_by_name(
         )
 
 
+def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
+    story, organization, workspace, user
+):
+    project, metric, old, new = (
+        story["project"],
+        story["metric"],
+        story["old"],
+        story["new"],
+    )
+    ids = {"v1": str(old.id), "v2": str(new.id)}
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
+        version = fact.attrs.get("prompt_version")
+        if version in ids:
+            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.save(update_fields=["attrs"])
+    billing = PromptTemplate.objects.create(
+        name="Billing", organization=organization, workspace=workspace, created_by=user
+    )
+    billing_v2 = PromptVersion.objects.create(
+        original_template=billing, template_version="v2"
+    )
+    refunds = Topic.no_workspace_objects.get(project=project, name="Refunds")
+    # Billing's v2 runs in the topic on the same days as Support's v2.
+    for day in range(7, DAYS):
+        for i in range(30):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            attrs = {"prompt_version": "v2", "prompt_version_id": str(billing_v2.id)}
+            _fact(project, refunds, at, "unresolved", attrs)
+    event = _prompt_event(new)
+    sides = ((DAY, ONSET), (ONSET, END))
+    read = topic_compare.shares(project, metric, sides, [event])[event["id"]]
+    # Support's 210 v2 sessions of the 281 + 210 after the change; Billing's
+    # are not counted as having run it.
+    assert read["before"] == pytest.approx(0.0)
+    assert read["after"] == pytest.approx(210 / 491)
+    # The same sessions compare_change's with group holds.
+    found = topic_compare.compare_change(project, metric, DAY, END, event, [ids["v1"]])
+    assert found["with"]["n"] == round(read["after"] * 491) == 210
+
+
 def test_only_means_of_the_sessions_are_compared():
     assert topic_compare.supported({"id": "resolution_rate"})
     assert topic_compare.supported({"id": "cost_per_session"})

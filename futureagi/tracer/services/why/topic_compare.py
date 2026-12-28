@@ -142,23 +142,13 @@ def _reading(metric: dict, prefix: str = ""):
     raise ValueError("This measure is not a mean of its sessions.")
 
 
-def prompt_values(project, ref: str, peers: list[str]) -> tuple[set, set] | None:
-    """The values a session's prompt lane (``level_of``) holds when it ran
-    the version ``ref`` and when it ran one of its ``peers`` (the other
-    versions of its template): each version's id, and its name only when no
-    other template the project sees (``compare._versions``) has a version of
-    that name, since a session that kept only the name cannot be told apart
-    otherwise. None when ``ref`` is not a version id."""
-    try:
-        ids = [UUID(str(ref)), *(UUID(str(peer)) for peer in peers)]
-    except ValueError:
-        return None
-    rows = PromptVersion.no_workspace_objects.filter(id__in=ids).values_list(
-        "id", "template_version", "original_template_id"
-    )
-    found = {row[0]: row[1:] for row in rows}
-    if ids[0] not in found:
-        return None
+def _version_levels(project, found: dict) -> dict[str, set[str]]:
+    """``{version id: values}``: what a session's prompt lane (``level_of``)
+    holds when it ran each version of ``found`` (``{id: (name, template
+    id)}``): its id, and its name only when no other template the project
+    sees (``compare._versions``) has a version of that name. A session that
+    kept only a name other templates share (its spans were never linked to
+    a version) cannot be told apart, so it is on neither side."""
     named = {name for name, _ in found.values() if name}
     owners: dict[str, set] = {}
     for name, template in (
@@ -167,17 +157,32 @@ def prompt_values(project, ref: str, peers: list[str]) -> tuple[set, set] | None
         .values_list("template_version", "original_template_id")
     ):
         owners.setdefault(name, set()).add(template)
+    levels: dict[str, set[str]] = {}
+    for version, (name, template) in found.items():
+        levels[str(version)] = {str(version)}
+        if name and owners.get(name) == {template}:
+            levels[str(version)].add(str(name))
+    return levels
 
-    def values(version_ids) -> set[str]:
-        kept = {str(version) for version in version_ids}
-        for version in version_ids:
-            name, template = found.get(version, (None, None))
-            if name and owners.get(name) == {template}:
-                kept.add(str(name))
-        return kept
 
-    got = values(ids[:1])
-    return got, values(ids[1:]) - got
+def prompt_values(project, ref: str, peers: list[str]) -> tuple[set, set] | None:
+    """The values a session's prompt lane (``level_of``) holds when it ran
+    the version ``ref`` and when it ran one of its ``peers`` (the other
+    versions of its template), as ``_version_levels`` reads them. None when
+    ``ref`` is not a version id."""
+    try:
+        ids = [UUID(str(ref)), *(UUID(str(peer)) for peer in peers)]
+    except ValueError:
+        return None
+    rows = PromptVersion.no_workspace_objects.filter(id__in=ids).values_list(
+        "id", "template_version", "original_template_id"
+    )
+    levels = _version_levels(project, {row[0]: row[1:] for row in rows})
+    if str(ids[0]) not in levels:
+        return None
+    got = levels[str(ids[0])]
+    other = set().union(*(levels.get(str(peer), {str(peer)}) for peer in ids[1:]))
+    return got, other - got
 
 
 def model_values(ref: str) -> set[str]:
@@ -719,9 +724,7 @@ def shares(project, metric, sides, changes) -> dict[str, dict]:
         return {}
     kinds = {change.kind for change in ran}
     kinds |= {other_lane(kind) for kind in kinds}
-    levels = {
-        f"ran_{kind}": KeyTextTransform(KEYS[kind], "attrs") for kind in sorted(kinds)
-    }
+    levels = {f"ran_{kind}": level_of(kind) for kind in sorted(kinds)}
     before, after = (
         Count("reading", filter=Q(started_at__gte=start, started_at__lt=end))
         for start, end in sides
@@ -895,32 +898,38 @@ def _lasting(
 
 def _ran_values(project, changes) -> list[Ran]:
     """Each change as a topic's sessions keep it, as ``compare_change`` reads
-    its with group, the versions of the prompts in two reads. A change that is
-    neither a prompt version, a model nor a named release is left out."""
+    its with group (a prompt version's values by ``_version_levels``), the
+    versions of the prompts in three reads. A change that is neither a prompt
+    version, a model nor a named release is left out."""
     refs = [str(event["ref"]) for event in changes if event["kind"] == PROMPT]
-    names: dict[str, tuple[str, str]] = {}
+    lines: dict[str, str] = {}
+    levels: dict[str, set[str]] = {}
     peers: dict[str, set[str]] = {}
     if refs:
         versions = PromptVersion.no_workspace_objects
-        names = {
-            str(pk): (str(name), str(template))
-            for pk, name, template in versions.filter(id__in=refs).values_list(
-                "id", "template_version", "original_template_id"
+        lines = {
+            str(pk): str(template)
+            for pk, template in versions.filter(id__in=refs).values_list(
+                "id", "original_template_id"
             )
         }
-        templates = {template for _, template in names.values()}
-        for pk, number, prompt in versions.filter(
-            original_template_id__in=templates
-        ).values_list("id", "template_version", "original_template_id"):
-            peers.setdefault(str(prompt), set()).update((str(pk), str(number)))
+        found = {
+            pk: (number, prompt)
+            for pk, number, prompt in versions.filter(
+                original_template_id__in=set(lines.values())
+            ).values_list("id", "template_version", "original_template_id")
+        }
+        levels = _version_levels(project, found)
+        for pk, (_, prompt) in found.items():
+            peers.setdefault(str(prompt), set()).update(levels[str(pk)])
     ran = []
     for event in changes:
         kind, ref = event["kind"], str(event.get("ref") or "")
         change = Ran(str(event["id"]), kind, utc(event["at"]), set())
-        if kind == PROMPT and ref in names:
-            name, template = names[ref]
+        if kind == PROMPT and ref in lines:
+            template = lines[ref]
             change = change._replace(
-                got={ref, name}, line=template, peers=peers[template]
+                got=set(levels.get(ref, {ref})), line=template, peers=peers[template]
             )
         elif kind == MODEL:
             replaced = model_lane.replaced(event)

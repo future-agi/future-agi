@@ -675,7 +675,8 @@ def _billing(story, organization, workspace, user, *, linked):
     """A second template whose versions have the same names as Support's,
     with sessions on the same day and models: every v2.4 one failed. With
     ``linked`` the sessions keep the version they linked, as facts built
-    now do; without, only the name, as facts built before."""
+    now do; without, only the name, as facts built before and as facts of
+    spans never linked to a version (unlinked at ingest) still do."""
     template = PromptTemplate.objects.create(
         name="Billing", organization=organization, workspace=workspace, created_by=user
     )
@@ -750,8 +751,9 @@ def test_a_name_two_templates_share_is_on_neither_side_without_the_link(
     assert _compare(pairs_story, run, worse_change=False)["flips"] is not None
     _billing(pairs_story, organization, workspace, user, linked=False)
     found = _compare(pairs_story, run)
-    # Sessions that kept only a shared name are on neither side: no pairs,
-    # never Billing's failures counted against Support.
+    # Sessions that kept only a shared name (old facts, or a project whose
+    # spans are never linked) are on neither side: no pairs, never Billing's
+    # failures counted against Support. A known limit, failing closed.
     assert found["flips"] is None
     assert found["pairs_reason"] == pairs.TOO_FEW_PAIRS
     failing = topic_pairs.failing_units(
