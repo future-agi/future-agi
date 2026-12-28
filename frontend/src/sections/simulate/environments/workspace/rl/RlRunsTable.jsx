@@ -31,6 +31,7 @@ import {
   RUN_NAME_CELL_SX,
   pct,
   rlCapSx,
+  runDetail,
   runTitle,
 } from "./rl.constants";
 
@@ -267,7 +268,7 @@ export default function RlRunsTable({
     );
   };
 
-  const row = (run, { name, detail, pickable = true }) => {
+  const row = (run, { name, detail, pickable }) => {
     const open = onOpenRun ? () => onOpenRun(run.id) : undefined;
     return (
       <TableRow
@@ -323,8 +324,6 @@ export default function RlRunsTable({
     );
   };
 
-  const kindOf = (run) => RL_RUNS_COPY.kinds[run.trains];
-
   return (
     <Box>
       {/* Its own scroll frame, so a very narrow pane never scrolls the page sideways. */}
@@ -336,13 +335,11 @@ export default function RlRunsTable({
           <RlRunsHead />
           <TableBody>
             {results.map((run) =>
-              run.kind === "untagged"
-                ? row(run, {
-                    name: runTitle(run),
-                    detail: RL_RUNS_COPY.untaggedDetail,
-                    pickable: false,
-                  })
-                : row(run, { name: runTitle(run), detail: kindOf(run) }),
+              row(run, {
+                name: runTitle(run),
+                detail: runDetail(run),
+                pickable: run.kind !== "untagged",
+              }),
             )}
           </TableBody>
         </Table>

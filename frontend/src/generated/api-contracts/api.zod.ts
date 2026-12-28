@@ -162901,7 +162901,7 @@ export const TracerDashboardWidgetsListResponse = zod.object({
         .looseObject({})
         .optional()
         .describe(
-          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
         ),
       created_by: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162957,7 +162957,7 @@ export const TracerDashboardWidgetsCreateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -163886,7 +163886,7 @@ export const TracerDashboardWidgetsReorderBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -163939,7 +163939,7 @@ export const TracerDashboardWidgetsReadResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -163994,7 +163994,7 @@ export const TracerDashboardWidgetsUpdateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -164042,7 +164042,7 @@ export const TracerDashboardWidgetsUpdateResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -164097,7 +164097,7 @@ export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
@@ -164146,7 +164146,7 @@ export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
   created_by: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -164209,7 +164209,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
     .looseObject({})
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
     ),
 });
 
