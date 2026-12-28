@@ -84,7 +84,7 @@ def _assert_each_kept(ids, children_run):
 
 
 @pytest.fixture
-def evaluate(trace, observation_span, trace_session, composite, custom_eval_config):
+def configs(composite, custom_eval_config):
     def config(name):
         return CustomEvalConfig.objects.create(
             name=name,
@@ -95,8 +95,11 @@ def evaluate(trace, observation_span, trace_session, composite, custom_eval_conf
             filters={},
         )
 
-    configs = [config("one"), config("other")]
+    return [config("one"), config("other")]
 
+
+@pytest.fixture
+def evaluate(trace, observation_span, trace_session, configs):
     def run(target, feedback_id=None, which=0):
         common = {"eval_task_id": None, "run_params": {}, "feedback_id": feedback_id}
         if target == "span":
@@ -142,6 +145,40 @@ def test_other_composites_of_one_activity_never_share_an_id(evaluate, children):
     ids = {event.get("event_id") for event in children}
     assert None not in ids
     assert len(ids) == len(children) == 14
+
+
+def test_a_composite_stored_in_several_tags_runs_once_per_span(
+    observation_span, configs, children, settings, monkeypatch
+):
+    """Its copies would share the ids, so all but one would run without being billed."""
+    settings.EVAL_SPAN_READ_SOURCE = "postgres"
+    # An activity called directly would close the connection of this test.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
+    tags = [
+        {
+            "type": "OBSERVATION_SPAN_TYPE",
+            "value": observation_span.observation_type,
+            "custom_eval_config_id": str(config.id),
+        }
+        for config in configs
+    ]
+
+    def run(eval_tags):
+        children.clear()
+        in_activity(
+            lambda: tracer_eval.eval_observation_span_runner._original_func(
+                observation_span.id, eval_tags
+            )
+        )
+        return [event.get("event_id") for event in children]
+
+    copies = run([tags[0]] * 10)
+    assert len(copies) == 2  # the children of one run
+    both = run(tags * 2)
+    assert len(both) == 4
+    assert None not in both and len(set(both)) == 4
 
 
 @pytest.fixture
