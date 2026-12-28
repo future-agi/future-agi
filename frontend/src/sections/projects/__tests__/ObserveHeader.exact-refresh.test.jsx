@@ -638,6 +638,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
     async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
+      h.projectDetail = { source: "simulator" };
       axios.get.mockResolvedValueOnce({
         data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
       });
@@ -686,7 +687,21 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     },
   );
 
+  // The Trace page's toolbar exports every row; a voice project's has none.
+  it.each([
+    ["traces", 0],
+    ["simulator", 1],
+  ])("on the Trace page of a %s project offers %i export", (source, count) => {
+    h.pathname = "/dashboard/observe/project-1/llm-tracing";
+    h.projectDetail = { source };
+    renderHeader();
+    expect(
+      screen.queryAllByRole("button", { name: "Export CSV (bounded)" }),
+    ).toHaveLength(count);
+  });
+
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.projectDetail = { source: "simulator" };
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
     const urlFilters = [
       {
@@ -791,7 +806,11 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
 
     try {
-      h.projectDetail = { id: "project-1", name: "billing-prod", source: "traces" };
+      h.projectDetail = {
+        id: "project-1",
+        name: "billing-prod",
+        source: "simulator",
+      };
       render(
         <ObserveHeader
           text="LLM Tracing"
