@@ -709,6 +709,35 @@ def test_every_graph_keyed_by_the_version_carries_the_one_computed(namespace, pa
     assert graph_dispatch._without_graph_payload_version(stamped) == payload
 
 
+@pytest.mark.parametrize(
+    "computed",
+    [
+        pytest.param(None, id="no-version"),
+        # What a worker before the annotation version stamped.
+        pytest.param(7, id="pre-annotation-version"),
+    ],
+)
+def test_annotation_snapshot_an_older_worker_computed_is_a_miss(computed):
+    old = {"data": []}
+    if computed is not None:
+        old[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD] = computed
+
+    assert not graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", old
+    )
+
+    stamped = graph_dispatch.stamp_graph_payload_version(
+        "observe-annotation-graph", {"data": []}
+    )
+    assert (
+        stamped[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD]
+        == OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION
+    )
+    assert graph_dispatch._snapshot_has_current_version(
+        "observe-annotation-graph", stamped
+    )
+
+
 def test_the_agent_graph_keeps_its_own_version():
     payload = {"nodes": []}
 

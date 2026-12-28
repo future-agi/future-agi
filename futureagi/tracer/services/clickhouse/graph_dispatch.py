@@ -116,9 +116,11 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
 # which covers an older worker that takes a current-version job.
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
-# Annotation graph snapshots. 1: retires snapshots that trusted the client's
+# Annotation graph snapshots. Workers before this constant stamped annotation
+# payloads with OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION (7), so this must never
+# equal a version they stamped. 8: retires snapshots that trusted the client's
 # output_type and plotted a flat 1.0 for every label type.
-OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION = 1
+OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION = 8
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -1202,45 +1204,41 @@ def _without_exact_bucket_interval(payload: Any) -> Any:
 # and writes no field, or its own version, so its snapshot is a miss and a
 # current worker recomputes it. The field is removed before a hit is served.
 GRAPH_PAYLOAD_VERSION_FIELD = "computed_payload_version"
-# The namespaces whose identity carries OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION.
-_GRAPH_PAYLOAD_VERSION_NAMESPACES = frozenset(
-    {
-        "observe-system-graph",
-        "observe-session-system-graph",
-        "observe-user-system-graph",
-        "observe-eval-graph",
-        "observe-eval-chart-series",
-        "observe-annotation-graph",
-    }
-)
+# Each stamped namespace and the version its identity carries.
+_GRAPH_PAYLOAD_VERSIONS: dict[str, int] = {
+    "observe-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-session-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-user-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-chart-series": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-annotation-graph": OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
+}
 
 
 def stamp_graph_payload_version(namespace: str, payload: Any) -> Any:
     """Write the version a worker computes into a payload, before it is cached."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return payload
     if isinstance(payload, list):
         return [stamp_graph_payload_version(namespace, item) for item in payload]
     if isinstance(payload, dict):
-        return {
-            **payload,
-            GRAPH_PAYLOAD_VERSION_FIELD: OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
-        }
+        return {**payload, GRAPH_PAYLOAD_VERSION_FIELD: version}
     return payload
 
 
 def _snapshot_has_current_version(namespace: str, payload: Any) -> bool:
     """Whether a worker of this version computed a cached snapshot."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return True
     if isinstance(payload, list):
         return all(_snapshot_has_current_version(namespace, item) for item in payload)
     return (
         isinstance(payload, dict)
-        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD)
-        == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD) == version
     )
 
 
