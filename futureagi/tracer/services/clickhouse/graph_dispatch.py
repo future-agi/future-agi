@@ -18,8 +18,6 @@ from django.conf import settings
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import RedisError
 
-from model_hub.models.choices import AnnotationTypeChoices
-from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.services.annotation_label_source import (
     AnnotationLabelScoresProjectPG,
     AnnotationScoreReadUnavailable,
@@ -118,6 +116,11 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 # here on a worker writes its version into the payload (GRAPH_PAYLOAD_VERSION_FIELD),
 # which covers an older worker that takes a current-version job.
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
+# Annotation graph snapshots. Workers before this constant stamped annotation
+# payloads with OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION (7), so this must never
+# equal a version they stamped. 8: retires snapshots that trusted the client's
+# output_type and plotted a flat 1.0 for every label type.
+OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION = 8
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -1237,45 +1240,41 @@ def _without_graph_observe_type(payload: Any) -> Any:
 # and writes no field, or its own version, so its snapshot is a miss and a
 # current worker recomputes it. The field is removed before a hit is served.
 GRAPH_PAYLOAD_VERSION_FIELD = "computed_payload_version"
-# The namespaces whose identity carries OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION.
-_GRAPH_PAYLOAD_VERSION_NAMESPACES = frozenset(
-    {
-        "observe-system-graph",
-        "observe-session-system-graph",
-        "observe-user-system-graph",
-        "observe-eval-graph",
-        "observe-eval-chart-series",
-        "observe-annotation-graph",
-    }
-)
+# Each stamped namespace and the version its identity carries.
+_GRAPH_PAYLOAD_VERSIONS: dict[str, int] = {
+    "observe-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-session-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-user-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-chart-series": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-annotation-graph": OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
+}
 
 
 def stamp_graph_payload_version(namespace: str, payload: Any) -> Any:
     """Write the version a worker computes into a payload, before it is cached."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return payload
     if isinstance(payload, list):
         return [stamp_graph_payload_version(namespace, item) for item in payload]
     if isinstance(payload, dict):
-        return {
-            **payload,
-            GRAPH_PAYLOAD_VERSION_FIELD: OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
-        }
+        return {**payload, GRAPH_PAYLOAD_VERSION_FIELD: version}
     return payload
 
 
 def _snapshot_has_current_version(namespace: str, payload: Any) -> bool:
     """Whether a worker of this version computed a cached snapshot."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return True
     if isinstance(payload, list):
         return all(_snapshot_has_current_version(namespace, item) for item in payload)
     return (
         isinstance(payload, dict)
-        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD)
-        == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD) == version
     )
 
 
@@ -3621,23 +3620,6 @@ def fetch_eval_chart_series_ch(
     )
 
 
-def annotation_output_type(
-    label: AnnotationsLabels, requested: str | None = None
-) -> str:
-    if requested:
-        return str(requested)
-    if label.type in (
-        AnnotationTypeChoices.NUMERIC.value,
-        AnnotationTypeChoices.STAR.value,
-    ):
-        return "float"
-    if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-        return "bool"
-    if label.type == AnnotationTypeChoices.CATEGORICAL.value:
-        return "str_list"
-    return "text"
-
-
 def _finite_trace_span_ids(
     *,
     analytics: Any,
@@ -3801,32 +3783,6 @@ def _finite_annotation_rows(
     return rows[:GRAPH_EVENT_LIMIT], truncated, 1, len(rows)
 
 
-def _annotation_value(payload: Any, output_type: str, selected: Any) -> float | None:
-    if isinstance(payload, str):
-        try:
-            payload = json.loads(payload)
-        except (TypeError, ValueError, json.JSONDecodeError):
-            payload = {}
-    if not isinstance(payload, dict):
-        return None
-    if output_type == "float":
-        raw = payload.get("rating", payload.get("value"))
-        try:
-            return float(raw) if raw is not None and not isinstance(raw, bool) else None
-        except (TypeError, ValueError, OverflowError):
-            return None
-    if output_type == "bool":
-        raw = payload.get("value")
-        wanted = "up" if _selected_bool(selected) else "down"
-        return 100.0 if str(raw).lower() == wanted else 0.0
-    if output_type == "str_list":
-        values = payload.get("selected") or []
-        if isinstance(values, str):
-            values = [values]
-        return 100.0 if str(selected) in {str(value) for value in values} else 0.0
-    return 1.0
-
-
 def fetch_annotation_graph_ch(
     *,
     analytics: Any,
@@ -3882,10 +3838,16 @@ def fetch_annotation_graph_ch(
                 "project_id": project_id,
                 "filters": filters,
                 "interval": interval,
-                "req_data_config": req_data_config,
+                # The reader derives output_type from the label; keep it out
+                # of the cache key.
+                "req_data_config": {
+                    key: value
+                    for key, value in req_data_config.items()
+                    if key != "output_type"
+                },
                 "observe_type": normalized_observe_type,
                 "aggregation_context": normalized_aggregation_context,
-                "payload_version": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+                "payload_version": OBSERVE_ANNOTATION_GRAPH_PAYLOAD_VERSION,
             },
             pending_payload=_pending_graph_payload(label_id),
             refresh=refresh,
@@ -3919,7 +3881,6 @@ __all__ = [
     "AnnotationLabelNotAvailableError",
     "GRAPH_READ_SETTINGS",
     "GRAPH_WALL_DEADLINE_MS",
-    "annotation_output_type",
     "degraded_graph_response",
     "enforce_exact_graph_data_contract",
     "graph_payload_is_publishable",
