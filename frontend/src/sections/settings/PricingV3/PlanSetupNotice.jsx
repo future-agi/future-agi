@@ -6,7 +6,23 @@ import { Alert, AlertTitle, CircularProgress, Link } from "@mui/material";
 // charge the card and switch the plan. Says so until the page shows the plan.
 // Once it is late the page cannot know why, so it names what the person can do.
 // `isDone`: the server has switched the plan, only this page does not show it.
-export default function PlanSetupNotice({ isLate, isDone }) {
+// `planOfOthers`: a colleague, or this person in another window, has bought it.
+export default function PlanSetupNotice({ isLate, isDone, planOfOthers }) {
+  if (planOfOthers) {
+    return (
+      <Alert
+        severity="info"
+        role="status"
+        icon={<CircularProgress size={20} color="inherit" aria-hidden />}
+        data-testid="plan-setup-notice"
+        sx={{ mb: 3 }}
+      >
+        <AlertTitle>{`${planOfOthers} is being set up`}</AlertTitle>
+        Somebody in your organization has just bought it. It appears here when
+        it is ready, so you do not need to buy a plan.
+      </Alert>
+    );
+  }
   if (isLate && !isDone) {
     return (
       <Alert
@@ -49,4 +65,5 @@ export default function PlanSetupNotice({ isLate, isDone }) {
 PlanSetupNotice.propTypes = {
   isLate: PropTypes.bool,
   isDone: PropTypes.bool,
+  planOfOthers: PropTypes.string,
 };

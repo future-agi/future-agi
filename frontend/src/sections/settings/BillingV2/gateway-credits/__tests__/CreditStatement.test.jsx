@@ -42,4 +42,24 @@ describe("CreditStatement month selector dropdown", () => {
     await userEvent.click(options[1]);
     expect(mockUseCreditStatement).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ["25.00", true],
+    ["0.00", false],
+  ])("leads from top-ups of %s to their receipts: %s", (topup, leads) => {
+    mockUseCreditStatement.mockReturnValue({
+      data: {
+        opening_balance: "10.00",
+        closing_balance: "35.00",
+        credits_by_kind: { topup, grant: "10.00" },
+        spend_by_model: [],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    render(<CreditStatement />);
+    const link = screen.queryByRole("link", { name: "invoice history" });
+    expect(Boolean(link)).toBe(leads);
+    if (leads) expect(link).toHaveAttribute("href", "#billing-invoices");
+  });
 });

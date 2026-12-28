@@ -274,7 +274,7 @@ def fee_billing(monkeypatch) -> Mock:
 
 
 def _assert_fee_only(event, *, flagged):
-    assert event.amount == pytest.approx(PER_RUN_FEE * 100)
+    assert event.amount == 1  # one run
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(PER_RUN_FEE)
     if flagged:
         assert event.properties["pricing_source"] == "unknown"

@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,9 +38,15 @@ const (
 	plentyMicros    = 1_000_000_000
 )
 
-// holdAt is the hold of a "hi" call to limitModel for out tokens:
-// (8 x $2 + out x $10) per million, plus 5%, rounded up.
+// holdAt is the estimate of a "hi" call to limitModel for out tokens:
+// (8 x $2 + out x $10) per million, plus 5%, rounded up. It picks the output
+// limit, it is the least that is held, and a call without an answer costs it.
 func holdAt(out int64) int64 { return ((16+out*10)*105 + 99) / 100 }
+
+// holdsFor reports whether held is the hold of a "hi" call for out tokens: its
+// estimate, and at most $0.0015 more for the most that so short a prompt can
+// count as.
+func holdsFor(held, out int64) bool { return held > holdAt(out) && held <= holdAt(out)+1_500 }
 
 func newLimitGateway(t *testing.T, cfg *tenant.OrgConfig, plugins ...pipeline.Plugin) *managedTestGateway {
 	t.Helper()
@@ -87,7 +96,7 @@ func TestCreditCallWithoutALimitIsSentWithTheOneItIsHeldFor(t *testing.T) {
 			{"exactly four holds", 4 * holdAt(64_000), 64_000, ""},
 			{"one micro less steps down", 4*holdAt(64_000) - 1, 16_384, "16384"},
 			{"a small balance steps down again", 4*holdAt(16_384) - 1, 4_096, "4096"},
-			{"the last step needs only its own hold", holdAt(4_096), 4_096, "4096"},
+			{"the last step needs only its own estimate", holdAt(4_096), 4_096, "4096"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				g := newLimitGateway(t, managedOptIn())
@@ -103,8 +112,10 @@ func TestCreditCallWithoutALimitIsSentWithTheOneItIsHeldFor(t *testing.T) {
 					t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 				}
 				wantLimits(t, g.managed, tc.sent)
-				if want := holdAt(int64(tc.sent)); held != want {
-					t.Errorf("held %d while the call ran, want %d (the limit that was sent)", held, want)
+				// A balance of exactly the estimate does not cover the bound.
+				onlyEstimate := tc.balance == holdAt(int64(tc.sent)) && held == tc.balance
+				if !onlyEstimate && !holdsFor(held, int64(tc.sent)) {
+					t.Errorf("held %d while the call ran, want the hold for %d tokens, the limit that was sent", held, tc.sent)
 				}
 				if got := w.Header().Get(clampedHeader); got != tc.clamped {
 					t.Errorf("%s = %q, want %q", clampedHeader, got, tc.clamped)
@@ -345,7 +356,7 @@ func TestOrgEstimateIsTheLimitSent(t *testing.T) {
 }
 
 // A caller's thinking budget needs a limit above it: a lower one is refused by
-// the provider, so none is sent and the hold is the smallest.
+// the provider, so none is sent and the estimate is the smallest.
 func TestLimitStaysAboveTheCallersThinkingBudget(t *testing.T) {
 	for _, tc := range []struct {
 		thinking int
@@ -353,7 +364,7 @@ func TestLimitStaysAboveTheCallersThinkingBudget(t *testing.T) {
 		sent     int
 	}{
 		{10_000, plentyMicros, 64_000},
-		{10_000, 4*holdAt(16_384) - 1, 16_384}, // the lowest limit above the budget needs only its own hold
+		{10_000, 4*holdAt(16_384) - 1, 16_384}, // the lowest limit above the budget needs only its own estimate
 		{10_000, holdAt(16_384), 16_384},
 		{10_000, holdAt(16_384) - 1, 0},
 		{20_000, holdAt(64_000), 64_000},
@@ -389,7 +400,7 @@ func (l *lockedBuffer) String() string {
 }
 
 // A call that was sent and never answered is held for the larger limit and
-// charged what it was charged before that limit existed: $0.043025, the hold of
+// charged what it was charged before that limit existed: $0.043025, the estimate for
 // 4,096 tokens. The log has one line with both amounts.
 func TestUnansweredCallCostsNoMoreThanBefore(t *testing.T) {
 	const before = 43_025
@@ -435,13 +446,17 @@ func TestUnansweredCallCostsNoMoreThanBefore(t *testing.T) {
 				time.Sleep(5 * time.Millisecond)
 			}
 			out := g.outbox("org-m")
-			if len(out) != 1 || out[0]["kind"] != "spend" || out[0]["billed_micros"] != fmt.Sprint(before) || out[0]["hold_micros"] != fmt.Sprint(holdAt(64_000)) {
-				t.Fatalf("settlement = %v, want one spend of %d on a hold of %d", out, before, holdAt(64_000))
+			if len(out) != 1 || out[0]["kind"] != "spend" || out[0]["billed_micros"] != fmt.Sprint(before) {
+				t.Fatalf("settlement = %v, want one spend of %d", out, before)
+			}
+			held, err := strconv.ParseInt(out[0]["hold_micros"], 10, 64)
+			if err != nil || !holdsFor(held, 64_000) {
+				t.Fatalf("held %d (%v), want the hold for 64,000 tokens", held, err)
 			}
 			if a := g.account(t, "org-m"); a.HeldMicros != 0 || a.SpentMicros != before {
 				t.Fatalf("account held %d, spent %d; want 0 and %d", a.HeldMicros, a.SpentMicros, before)
 			}
-			want := fmt.Sprintf(`"model":%q,"hold_micros":%d,"charged_micros":%d`, limitModel, holdAt(64_000), before)
+			want := fmt.Sprintf(`"model":%q,"hold_micros":%d,"charged_micros":%d`, limitModel, held, before)
 			if n := strings.Count(logs.String(), want); n != 1 {
 				t.Errorf("%d log lines with %s, want 1", n, want)
 			}
@@ -465,6 +480,90 @@ func TestNextHopStepsDownBesideAHoldThatIsKept(t *testing.T) {
 	})
 }
 
+// The hold of a call without a limit is for all that the model can write. When
+// the provider fails, the next model still gets the room that it had beside an
+// estimate.
+func TestFallbackRunsBesideAHoldAtTheBound(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		g := newLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"openai/gpt-6-sol"}}))
+		g.grant(t, "org-m", 750_000)
+		all := maps.Clone(g.srv.handlers.catalog.Load().Snapshots()[0].Models)
+		m := *all[limitModel]
+		m.ContextLength = 22_393
+		all[limitModel] = &m
+		installBillabilityModels(all)(t, g)
+		g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
+		var held []int64
+		g.srv.handlers.hookObserver = func(hook, _ string, _ *models.RequestContext) {
+			if hook == hookRewriteUpstream {
+				held = append(held, g.account(t, "org-m").HeldMicros)
+			}
+		}
+		w := g.chat(t, strings.Replace(limitBody(limitModel, "", stream), `"hi"`, `"`+strings.Repeat("abcd", 4_000)+`"`, 1), nil)
+		if w.Code != http.StatusOK || len(held) != 2 || held[0] < 700_000 || held[1] > 750_000 {
+			t.Fatalf("HTTP %d, held %v; want 200 after the bound and a hop beside it: %s", w.Code, held, w.Body)
+		}
+	})
+}
+
+// An attempt that reported usage and failed keeps its whole hold. When the next
+// attempt does not fit beside it, the caller gets the first one's error, and not
+// a 402 that hides it.
+func TestAttemptThatDoesNotFitLeavesTheFirstError(t *testing.T) {
+	const second = "openai/gpt-6-sol"
+	retry := managedOptIn()
+	retry.Routing = &tenant.RoutingConfig{Retry: &tenant.RetryConfig{Enabled: true, MaxRetries: 1, InitialDelay: "1ms", MaxDelay: "2ms", OnStatusCodes: []int{http.StatusBadGateway}}}
+	for name, org := range map[string]*tenant.OrgConfig{"retry": retry, "fallback": ownKeyConfig(map[string][]string{limitModel: {second}})} {
+		t.Run(name, func(t *testing.T) {
+			bothShapes(t, func(t *testing.T, stream bool) {
+				// call answers the first attempt with usage and an error. It gives the
+				// hold of each attempt.
+				call := func(balance int64) (w *httptest.ResponseRecorder, g *managedTestGateway, held []int64) {
+					probe := &attemptsAtHoldProbe{}
+					g = newLimitGateway(t, org, probe)
+					g.grant(t, "org-m", balance)
+					answer := upstreamStream(func(w http.ResponseWriter, r *http.Request, model string) {
+						held = append(held, g.account(t, "org-m").HeldMicros)
+						reply := `{"error":{"code":502,"message":"the first failure"},"usage":{"prompt_tokens":8,"completion_tokens":3}}`
+						if len(held) > 1 {
+							reply = `{"id":"c1","object":"chat.completion","model":"m","choices":[{"index":0,"delta":{"content":"hi"},"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}`
+						}
+						if stream {
+							w.Header().Set("Content-Type", "text/event-stream")
+							reply = "data: " + reply + "\n\n"
+						} else {
+							w.Header().Set("Content-Type", "application/json")
+						}
+						if !stream && len(held) == 1 {
+							w.WriteHeader(http.StatusBadGateway)
+						}
+						fmt.Fprint(w, reply)
+					})
+					g.managed.responseWith.Store(&answer)
+					g.managed.streamWith.Store(&answer)
+					w = g.chat(t, limitBody(limitModel, `,"max_tokens":64`, stream), nil)
+					if a := probe.only(t).attempts; len(a) == 0 || !a[0].BilledByUsage() {
+						t.Fatalf("attempts %+v, want a first one with usage", a)
+					}
+					return w, g, held
+				}
+				w, _, held := call(plentyMicros)
+				if w.Code != http.StatusOK || len(held) != 2 {
+					t.Fatalf("HTTP %d, held %v; want an answer from the second attempt: %s", w.Code, held, w.Body)
+				}
+				least := (held[1] - held[0]) / 8 // an estimate is far more than this
+				w, g, held := call(held[0] + least)
+				if len(held) != 1 || w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "the first failure") {
+					t.Errorf("HTTP %d after %d calls, want the first attempt's 502: %s", w.Code, len(held), w.Body)
+				}
+				if a := g.account(t, "org-m"); a.HeldMicros != 0 || a.AvailableMicros() < 0 {
+					t.Errorf("account %+v, want nothing held and nothing below zero", a)
+				}
+			})
+		})
+	}
+}
+
 // A limit too large for the context is refused by the provider, and one above a
 // host's maximum shuts that host out. The limit that is sent fits both.
 func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
@@ -482,8 +581,10 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 		{"room for a part of the default", 26_010, "", long, plentyMicros, 20_000, 0},
 		{"room for the least that a context may set", 22_394, "", long, plentyMicros, 16_384, 0},
 		{"one token less", 22_393, "", long, plentyMicros, 0, 0},
-		// $0.75 allows 16,384 tokens and not 64,000. Held for 4,096.
-		{name: "one token less and a middle balance", context: 22_393, prompt: long, balance: 750_000, held: 51_423},
+		// $0.75 allows 16,384 tokens and not 64,000. No limit is sent, so the
+		// hold is for the 64,000 that the model can write: 16,596 prompt tokens at
+		// most, at $2, and 64,000 at $10 per million, plus 5%.
+		{name: "one token less and a middle balance", context: 22_393, prompt: long, balance: 750_000, held: 706_852},
 		{"one token less and a small balance", 22_393, "", long, small, 4_096, 0},
 		{"room for the smallest limit", 10_106, "", long, small, 4_096, 0},
 		{"no room for it", 10_105, "", long, small, 0, 0},
@@ -525,31 +626,37 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 // budgets and x-agentcc-max-cost-usd.
 func newCappedLimitGateway(t *testing.T, cfg *tenant.OrgConfig) *managedTestGateway {
 	t.Helper()
+	return newRunLimitGateway(t, cfg, nil)
+}
+
+// newRunLimitGateway is newCappedLimitGateway with runs in store, and plugins.
+func newRunLimitGateway(t *testing.T, cfg *tenant.OrgConfig, store *redisstate.AgentBudgetStore, plugins ...pipeline.Plugin) *managedTestGateway {
+	t.Helper()
 	var g *managedTestGateway
 	caps := agentbudget.New(agentbudget.Deps{
+		Store:    store,
 		Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096, MarkupPercent: 5},
 		Prices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
 			return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
 		},
 	})
-	g = newLimitGateway(t, cfg, caps)
+	g = newLimitGateway(t, cfg, append(plugins, caps)...)
 	g.srv.handlers.SetRunBudget(caps)
 	return g
 }
 
-// A cost cap or a run budget sets 4,096 on a call without a limit before the
-// credit hold is taken. The larger default does not replace it, on the first
-// call or on a fallback.
-func TestCostCapKeepsItsOwnLimitOnACreditCall(t *testing.T) {
+// Under a cost cap a call without a limit gets the most that the cap can pay
+// for, on the first call and on a fallback. This one pays for the longest answer.
+func TestCostCapPaysForTheLimitOfACreditCall(t *testing.T) {
 	bothShapes(t, func(t *testing.T, stream bool) {
 		g := newCappedLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"openai/gpt-6-sol"}}))
 		g.grant(t, "org-m", plentyMicros)
 		g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
-		w := g.chat(t, limitBody(limitModel, "", stream), map[string]string{"x-agentcc-max-cost-usd": "1"})
+		w := g.chat(t, limitBody(limitModel, "", stream), map[string]string{"x-agentcc-max-cost-usd": "3"})
 		if w.Code != http.StatusOK {
 			t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 		}
-		wantLimits(t, g.managed, 4_096, 4_096)
+		wantLimits(t, g.managed, 64_000, 64_000)
 	})
 }
 

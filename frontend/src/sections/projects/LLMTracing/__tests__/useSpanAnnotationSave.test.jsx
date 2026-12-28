@@ -46,12 +46,14 @@ const renderSave = ({ projectId = "project-1" } = {}) => {
     );
   }
   Wrapper.propTypes = { children: PropTypes.node };
+  const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
   const onSaved = vi.fn();
+  const onWritten = vi.fn();
   const { result } = renderHook(
-    () => useSpanAnnotationSave({ projectId, onSaved }),
+    () => useSpanAnnotationSave({ projectId, onSaved, onWritten }),
     { wrapper: Wrapper },
   );
-  return { result, onSaved };
+  return { result, onSaved, onWritten, invalidateQueries };
 };
 
 describe("useSpanAnnotationSave", () => {
@@ -137,5 +139,55 @@ describe("useSpanAnnotationSave", () => {
       observation_span_id: "span-1",
       annotation_values: { "label-a": "good" },
     });
+  });
+
+  it("invalidates span annotation queries and calls onWritten on full and partial saves", async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { failed_labels: ["label-b"], success_labels: ["label-a"] },
+      },
+    });
+    const { result, onSaved, onWritten, invalidateQueries } = renderSave();
+
+    act(() => {
+      result.current.mutate({
+        observation_span_id: "span-1",
+        annotation_values: { "label-a": "good", "label-b": "rude" },
+      });
+    });
+
+    await waitFor(() => expect(onWritten).toHaveBeenCalledTimes(1));
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["span-annotation", "span-1"],
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["scores", "observation_span", "span-1"],
+    });
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["annotation-queues", "for-source"],
+    });
+  });
+
+  it("does not call onWritten or onSaved when the request fails", async () => {
+    mocks.post.mockRejectedValue(new Error("network"));
+    const { result, onSaved, onWritten } = renderSave();
+
+    act(() => {
+      result.current.mutate({
+        observation_span_id: "span-1",
+        annotation_values: { "label-a": "good" },
+      });
+    });
+
+    await waitFor(() =>
+      expect(mocks.enqueueSnackbar).toHaveBeenCalledWith(
+        "Failed to save annotation",
+        { variant: "error" },
+      ),
+    );
+    expect(onWritten).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });

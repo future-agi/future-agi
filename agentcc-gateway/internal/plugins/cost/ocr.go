@@ -51,7 +51,7 @@ func (p *Plugin) ocrCost(rc *models.RequestContext, a *models.Attempt) (float64,
 	resp := rc.OCRResponse
 	pages, _ := resp.PagesProcessed()
 	rc.Metadata[models.OCRPagesMetadataKey] = strconv.Itoa(pages)
-	perPage, perAnnotated, ok := p.pricer().modelDB().OCRPrices(a.Provider, a.Model)
+	perPage, perAnnotated, ok := p.pricerFor(rc, a).modelDB().OCRPrices(a.Provider, a.Model)
 	if !ok {
 		return 0, models.CostSourceUnpriced, false
 	}

@@ -138,8 +138,12 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		mode := mapMode(entry.Mode)
+		billed := mode // a classifier is called and priced as a chat model
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
+		}
+		if mode == ModeChat && isRealtimeAPIModel(key) {
+			mode, billed = ModeRealtime, ModeRealtime
 		}
 
 		if strict && !statesRate(rawEntry) {
@@ -151,9 +155,9 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		if zero != nil {
-			if mode == ModeChat || mode == ModeEmbedding {
+			if billed == ModeChat || billed == ModeEmbedding || billed == ModeRealtime {
 				state := priceNonzero
-				if isZeroPricing(mode, entry) {
+				if isZeroPricing(billed, entry) {
 					state = declaredPrice(rawEntry, nil)
 				}
 				zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
@@ -206,7 +210,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				AudioInput:        entry.SupportsAudioInput,
 				AudioOutput:       entry.SupportsAudioOutput,
 				PDFInput:          entry.SupportsPDFInput,
-				Streaming:         mode == ModeChat,
+				Streaming:         mode == ModeChat || mode == ModeRealtime,
 				ResponseSchema:    stated(entry.SupportsResponseSchema),
 				SystemMessages:    entry.SupportsSystemMessages,
 				PromptCaching:     entry.SupportsPromptCaching,
@@ -220,8 +224,10 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			Regions:         entry.SupportedRegions,
 		}
 
+		m.Pricing.serviceTiers = parseServiceTiers(key, rawEntry, m.Pricing)
 		models[key] = m
 	}
+	shareServiceTiers(models)
 
 	slog.Info("parsed litellm pricing data", "loaded", len(models), "skipped", skipped)
 	return models, nil
@@ -232,12 +238,22 @@ func stated(flag *bool) bool {
 	return flag != nil && *flag
 }
 
+// isRealtimeAPIModel is for OpenAI's Realtime models that the price table lists as chat.
+// It is asked for the table's own names only: elsewhere the word can be in any name.
+func isRealtimeAPIModel(key string) bool {
+	name := key[strings.LastIndexByte(key, '/')+1:]
+	return strings.HasPrefix(name, "gpt-4o-realtime-preview") || strings.HasPrefix(name, "gpt-4o-mini-realtime-preview") ||
+		strings.HasPrefix(name, "gpt-realtime")
+}
+
 func mapMode(s string) ModelMode {
 	switch s {
 	case "chat", "completion":
 		return ModeChat
 	case "embedding":
 		return ModeEmbedding
+	case "realtime":
+		return ModeRealtime
 	case "image_generation", "image_edit":
 		return ModeImageGeneration
 	case "audio_transcription":
@@ -378,7 +394,7 @@ func statesRate(raw json.RawMessage) bool {
 
 func isZeroPricing(mode ModelMode, entry liteLLMEntry) bool {
 	switch mode {
-	case ModeChat:
+	case ModeChat, ModeRealtime:
 		return entry.InputCostPerToken == 0
 	case ModeEmbedding:
 		return entry.InputCostPerToken == 0 && entry.OutputCostPerToken == 0

@@ -119,10 +119,12 @@ func TestOpenAIProvider_Preserves400And429WithRetryAfter(t *testing.T) {
 
 func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 	var attempts atomic.Int32
+	var dropNext atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := attempts.Add(1)
-		if n == 1 {
-			// Simulate abrupt pre-response connection drop (same class as HTTP/2 GOAWAY/reset).
+		attempts.Add(1)
+		if dropNext.Swap(false) {
+			// Simulate an idle keep-alive connection closed by the upstream before
+			// sending a response.
 			if hj, ok := w.(http.Hijacker); ok {
 				conn, _, err := hj.Hijack()
 				if err == nil {
@@ -148,12 +150,21 @@ func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	resp, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+	req := &models.ChatCompletionRequest{
 		Model:    "gpt-4o",
 		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"ping"`)}},
-	})
+	}
+
+	// Warm up a pooled keep-alive connection so the next call reuses it.
+	if _, err := p.ChatCompletion(context.Background(), req); err != nil {
+		t.Fatalf("warmup: %v", err)
+	}
+	attempts.Store(0)
+	dropNext.Store(true)
+
+	resp, err := p.ChatCompletion(context.Background(), req)
 	if err != nil {
-		t.Fatalf("expected automatic retry on pre-response drop, got err: %v", err)
+		t.Fatalf("expected automatic retry on reused idle connection drop, got err: %v", err)
 	}
 	if resp.ID != "c1" {
 		t.Fatalf("resp.ID = %q, want c1", resp.ID)
@@ -162,8 +173,13 @@ func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 		t.Fatalf("attempts = %d, want 2", attempts.Load())
 	}
 
-	// Verify streaming also retries once before first byte.
+	// Verify streaming also retries once when a reused idle connection drops before first byte.
+	// Warm up a pooled connection first (the retry above closed its connection with Close=true).
+	if _, err := p.ChatCompletion(context.Background(), req); err != nil {
+		t.Fatalf("stream warmup: %v", err)
+	}
 	attempts.Store(0)
+	dropNext.Store(true)
 	chunks, errs := p.StreamChatCompletion(context.Background(), &models.ChatCompletionRequest{
 		Model:    "gpt-4o",
 		Stream:   true,
@@ -174,10 +190,52 @@ func TestOpenAIProvider_RetriesOnceOnPreResponseConnectionDrop(t *testing.T) {
 		gotChunks++
 	}
 	if sErr := <-errs; sErr != nil {
-		t.Fatalf("expected stream retry to succeed, got err: %v", sErr)
+		t.Fatalf("expected stream retry on reused idle connection to succeed, got err: %v", sErr)
 	}
 	if gotChunks == 0 || attempts.Load() != 2 {
 		t.Fatalf("stream gotChunks=%d attempts=%d, want >0 and 2", gotChunks, attempts.Load())
+	}
+}
+
+func TestOpenAIProvider_DoesNotSilentlyRetryFreshConnectionAfterWrite(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if hj, ok := w.(http.Hijacker); ok {
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	p, err := New("openrouter", config.ProviderConfig{BaseURL: srv.URL, APIKey: "k"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	req := &models.ChatCompletionRequest{
+		Model:    "gpt-4o",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"ping"`)}},
+	}
+	if _, err := p.ChatCompletion(context.Background(), req); err == nil {
+		t.Fatal("expected error when upstream closes fresh connection after reading request")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Fatalf("attempts on fresh connection drop = %d, want 1 (no silent uncounted repeat)", got)
+	}
+
+	// Caller cancellation never repeats either.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	attempts.Store(0)
+	if _, err := p.ChatCompletion(ctx, req); err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if got := attempts.Load(); got != 0 {
+		t.Fatalf("attempts for canceled context = %d, want 0", got)
 	}
 }
 

@@ -6,7 +6,8 @@ and change monitor; it never reacquires NET_ADMIN. The uid-scoped policy allows
 only the server's control replies in addition to eval egress; no new connection
 from this uid reaches the executor's own API.
 The child runs without root, supplementary groups or privilege gain;
-seccomp forbids non-IP sockets and io_uring (including Unix-socket bypasses)
+seccomp forbids non-IP sockets, but for a connected pair of the run's own, and
+io_uring (including Unix-socket bypasses)
 and new user namespaces (unshare, setns, clone with CLONE_NEWUSER; clone3
 answers ENOSYS so libc falls back to clone), so eval code cannot regain
 capabilities in a namespace of its own. It also refuses prctl(PR_SET_PDEATHSIG),
@@ -22,12 +23,15 @@ in resolv.conf; resolved destinations still pass the same address/port policy.
 
 import ctypes
 import errno
-import ipaddress
 import os
-import platform
-import shutil
-import subprocess
 import sys
+
+if __name__ != "__main__":
+    # Each run starts through this file (below), which needs none of these. They would
+    # take longer than all the rest of that start.
+    import ipaddress
+    import shutil
+    import subprocess
 
 EVAL_UID = 65534
 # Special-use, private, shared, loopback, metadata, multicast and reserved space.
@@ -254,8 +258,16 @@ def socket_filter(machine):
         (0x06, 0, 0, 0x80000000),  # no x32
         (0x15, 0, 1, 425),
         (0x06, 0, 0, 0x50000 | errno.EPERM),  # io_uring_setup
-        (0x15, 0, 1, pair_nr),
+        # A connected pair of the run's own (asyncio, node's child processes). It cannot
+        # be connected to another socket, unlike a pair of datagram sockets.
+        (0x15, 0, 7, pair_nr),
+        (0x20, 0, 0, 16),
+        (0x15, 0, 3, 1),  # AF_UNIX
+        (0x20, 0, 0, 24),
+        (0x54, 0, 0, 0xF),  # without SOCK_CLOEXEC and SOCK_NONBLOCK
+        (0x15, 1, 0, 1),  # SOCK_STREAM
         (0x06, 0, 0, 0x50000 | errno.EPERM),
+        (0x06, 0, 0, 0x7FFF0000),
         (0x15, 0, 1, unshare_nr),
         (0x06, 0, 0, 0x50000 | errno.EPERM),
         (0x15, 0, 1, setns_nr),
@@ -300,7 +312,7 @@ def restrict_child():
     class Program(ctypes.Structure):
         _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(Filter))]
 
-    instructions = socket_filter(platform.machine())
+    instructions = socket_filter(os.uname().machine)
     filters = (Filter * len(instructions))(*(Filter(*row) for row in instructions))
     program = Program(len(instructions), filters)
     libc = ctypes.CDLL(None, use_errno=True)

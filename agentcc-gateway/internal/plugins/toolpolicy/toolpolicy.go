@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	"github.com/futureagi/agentcc-gateway/internal/toolview"
 )
 
 // Plugin implements tool/function filtering as a pipeline plugin.
@@ -84,6 +86,9 @@ func (p policyNames) add(name string) {
 
 // has reports whether this list covers the tool.
 func (p policyNames) has(tool toolRef) bool {
+	if tool.group != "" && p.exact[tool.group] {
+		return true
+	}
 	if tool.builtin {
 		// Native protocol/version schemas also yield exact built-in identities
 		// outside the shared capability alias table. Match those as written;
@@ -101,6 +106,7 @@ func (p policyNames) empty() bool { return len(p.exact) == 0 }
 type toolRef struct {
 	name    string
 	builtin bool
+	group   string // the type of a custom or an MCP tool, which a list can name too
 }
 
 func (p *Plugin) Name() string  { return "toolpolicy" }
@@ -191,33 +197,80 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 
 	// Filter tools: global deny → org deny → per-key deny → global allow → org allow → per-key allow.
 	filtered := make([]models.Tool, 0, len(rc.Request.Tools))
+	removedNames := 0 // of tools on servers
+	var reader models.ToolReader
+nextTool:
 	for _, tool := range rc.Request.Tools {
-		// An entry that declares a non-function type and a function name asks
-		// for two things at once. Enforcing either one would leave the other
-		// unchecked, so it is refused rather than resolved.
-		if tool.ContradictsItsType() {
-			return pipeline.ResultError(models.ErrBadRequest(
-				"contradictory_tool",
-				fmt.Sprintf("tool declares type %q and function %q; a tools entry may name only one capability",
-					tool.Type, tool.Function.Name),
-			))
+		if err := nativeContextError(ctx, rc); err != nil {
+			return pipeline.ResultError(err)
 		}
-
-		// The capability the provider will actually forward, and whether alias
-		// equivalence applies to it. Reading Function.Name here instead let a
-		// policy approve one capability while the provider sent another.
-		ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
-		if reason, denied := p.denyReason(ref, effective); denied {
-			if effectiveAction == "reject" {
-				return pipeline.ResultError(models.ErrForbidden(reason))
+		readings, clear := reader.Read(tool)
+		if !clear {
+			return pipeline.ResultError(models.ErrBadRequest("contradictory_tool", fmt.Sprintf(
+				"a tools entry has a member twice, or more than %d members, or all entries have more than %d; an entry may name only one tool", models.MaxToolMembers, models.MaxToolsMembers)))
+		}
+		kept := tool
+		// Each way in which a provider can read the entry has to pass.
+		for _, tool := range readings {
+			// An entry that declares a non-function type and a function name asks
+			// for two things at once. Enforcing either one would leave the other
+			// unchecked, so it is refused rather than resolved.
+			if tool.ContradictsItsType() {
+				if tool.Function.Name == "" {
+					return pipeline.ResultError(models.ErrBadRequest(
+						"contradictory_tool", "a custom tool has one name in \"custom\" and another one beside it; it may have only one"))
+				}
+				return pipeline.ResultError(models.ErrBadRequest(
+					"contradictory_tool",
+					fmt.Sprintf("tool declares type %q and function %q; a tools entry may name only one capability",
+						tool.Type, tool.Function.Name),
+				))
 			}
-			continue // strip
+
+			// The capability the provider will actually forward, and whether alias
+			// equivalence applies to it. Reading Function.Name here instead let a
+			// policy approve one capability while the provider sent another.
+			ref := toolRef{name: tool.Capability(), builtin: tool.NamesBuiltinCapability()}
+			entry, named, readable := toolview.ReadChatTool(ctx, tool.Tool)
+			if readable {
+				ref = toolRef{name: entry.Name, builtin: entry.Group == "mcp", group: entry.Group}
+			}
+			reason, denied := p.denyReason(ref, effective)
+			if !denied && named {
+				// A list of denied tools can name it, or a tool on the server, which the
+				// provider calls on its own.
+				if err := nativeContextError(ctx, rc); err != nil {
+					return pipeline.ResultError(err)
+				}
+				if !readable && p.namedDenied(effective, "") {
+					return pipeline.ResultError(models.ErrBadRequest("invalid_tools", fmt.Sprintf(
+						"the name of the tool of type %q cannot be read, so the tool policy cannot be applied", tool.Type)))
+				}
+				raw, offers := entry.Without(ctx, func(name string) bool { return p.namedDenied(effective, name) })
+				if offers > 0 && raw != nil && effectiveAction != "reject" {
+					kept = tool.Tool
+					kept.Raw = raw
+					removedNames += offers
+				} else if offers > 0 {
+					reason, denied = "a tool of "+strconv.Quote(entry.Name)+" is not allowed by policy", true
+				}
+			}
+			if denied {
+				if effectiveAction == "reject" {
+					return pipeline.ResultError(models.ErrForbidden(reason))
+				}
+				removedNames += entry.Names()
+				continue nextTool // strip
+			}
 		}
 
-		filtered = append(filtered, tool)
+		filtered = append(filtered, kept)
 	}
 
 	removedCount := len(rc.Request.Tools) - len(filtered)
+	if removedCount > 0 {
+		dropChoiceOfRemoved(rc.Request, filtered)
+	}
 	rc.Request.Tools = filtered
 
 	if hasLegacyFunctions {
@@ -282,8 +335,32 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if removedCount > 0 {
 		rc.Metadata["tools_filtered"] = strconv.Itoa(removedCount)
 	}
+	noteRemovedNames(rc, removedNames)
 
 	return pipeline.ResultContinue()
+}
+
+// dropChoiceOfRemoved takes out of req what a provider refuses once only kept is left of
+// its tools: any choice when no tool is left, and one that names a function that went. A
+// list of allowed tools stays: without it the model could call the others.
+func dropChoiceOfRemoved(req *models.ChatCompletionRequest, kept []models.Tool) {
+	if len(kept) == 0 {
+		req.ToolChoice, req.ParallelToolCalls = nil, nil
+		return
+	}
+	name, ok := models.NamedToolChoice(req.ToolChoice)
+	named := func(tool models.Tool) bool { return tool.IsFunction() && tool.Function.Name == name }
+	if ok && slices.ContainsFunc(req.Tools, named) && !slices.ContainsFunc(kept, named) {
+		req.ToolChoice = nil
+	}
+}
+
+// noteRemovedNames records how many names of tools on servers the policy took out of the
+// request, with those of an entry that went as a whole.
+func noteRemovedNames(rc *models.RequestContext, n int) {
+	if n > 0 {
+		rc.Metadata["tool_names_filtered"] = strconv.Itoa(n)
+	}
 }
 
 func (p *Plugin) denyReason(ref toolRef, effective effectivePolicy) (string, bool) {

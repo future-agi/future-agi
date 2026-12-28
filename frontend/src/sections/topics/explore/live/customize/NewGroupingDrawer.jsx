@@ -464,7 +464,7 @@ export default function NewGroupingDrawer({
           {pricing.data && !billed && (
             <Stack direction="row" alignItems="center" gap={0.5}>
               <Typography variant="s1" color="text.secondary">
-                No credits on this deployment
+                Not billed on this deployment
               </Typography>
               <InfoTip title="This deployment does not bill credits. Your model provider bills the reads." />
             </Stack>

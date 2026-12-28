@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import structlog
-from django.db.models import QuerySet
+from django.db.models import Max, QuerySet
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition
@@ -30,6 +30,11 @@ from tracer.utils.skill_files_read import stored_file_attributes
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
+
+# Fewer transcripts only means fewer intents: the fan-out spreads no_of_rows
+# across however many intents there are.
+MAX_REPLAY_TRANSCRIPTS = 50
+MAX_REPLAY_TRANSCRIPT_CHARS = 20_000
 
 
 def _build_trace_query(
@@ -407,11 +412,27 @@ def link_agent_to_replay_session(
     )
 
 
+def _newest(trace_query: QuerySet, unit: str, limit: int) -> QuerySet:
+    if unit == "session":
+        keep = list(
+            trace_query.values("session_id")
+            .annotate(last=Max("created_at"))
+            .order_by("-last")
+            .values_list("session_id", flat=True)[:limit]
+        )
+        return trace_query.filter(session_id__in=keep)
+    keep = list(
+        trace_query.order_by("-created_at").values_list("id", flat=True)[:limit]
+    )
+    return trace_query.filter(id__in=keep)
+
+
 def get_transcripts(
     project_id: str,
     replay_type: str,
     ids: Optional[list[str]] = None,
     select_all: bool = False,
+    limit: int | None = None,
 ) -> Optional[dict[str, dict]]:
     """
     Get transcripts from sessions or traces as a dictionary keyed by session/trace ID.
@@ -421,6 +442,7 @@ def get_transcripts(
         replay_type: "session" or "trace"
         ids: List of session/trace IDs (depending on replay_type)
         select_all: If True, fetch all for the replay_type
+        limit: Optional cap on the number of newest sessions/traces to include
 
     Returns:
         Dictionary with session/trace IDs as keys:
@@ -436,6 +458,9 @@ def get_transcripts(
 
     # Check if these are voice traces (have conversation-type spans)
     is_voice = _is_voice_trace_query(trace_query)
+    if limit is not None:
+        unit = "trace" if is_voice else replay_type
+        trace_query = _newest(trace_query, unit, min(limit, MAX_REPLAY_TRANSCRIPTS))
 
     if is_voice:
         # Load conversation spans once and extract both recordings and transcripts
@@ -462,10 +487,15 @@ def get_transcripts(
         logger.warning("No transcripts found for project", project_id=project_id)
         return None
 
+    from simulate.temporal.activities.xl import _bound_eval_transcript
+
     return {
         id_key: {
             "replay_type": replay_type,
-            "transcript": json.dumps(transcript),
+            "transcript": _bound_eval_transcript(
+                json.dumps(transcript),
+                max_chars=MAX_REPLAY_TRANSCRIPT_CHARS,
+            ),
         }
         for id_key, transcript in transcripts_map.items()
     }
@@ -982,6 +1012,16 @@ def create_scenario(
     )
 
     return scenario
+
+
+def fail_replay_scenario(scenario: Scenarios, error: BaseException) -> None:
+    """Mark a still-processing replay scenario as failed with a reason."""
+    from simulate.services.scenario_failure import apply_failure_reason
+
+    apply_failure_reason(scenario, error)
+    Scenarios.objects.filter(id=scenario.id, status=StatusType.PROCESSING.value).update(
+        status=StatusType.FAILED.value, metadata=scenario.metadata
+    )
 
 
 def parse_trace_input_for_graph_chat_scenario(trace_input: list[dict]) -> dict | None:

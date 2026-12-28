@@ -19,6 +19,7 @@ from tracer.models.trace_error_analysis import (
     TraceErrorGroup,
 )
 from tracer.queries import feed
+from tracer.serializers.feed import ScoreTrendSerializer
 
 pytestmark = pytest.mark.django_db
 
@@ -48,6 +49,7 @@ def no_clickhouse():
     with (
         patch.object(feed, "_resolve_member_traces", side_effect=_members_without_ch),
         patch.object(feed, "_get_trace_totals_batch", return_value={}),
+        patch.object(feed, "_get_trace_costs_batch", return_value={}),
         patch.object(feed, "_get_root_spans_batch", return_value={}),
         patch.object(feed, "_get_investigation_reports_batch", return_value={}),
         patch.object(feed, "_session_judges_batch", return_value={}),
@@ -266,3 +268,94 @@ def test_scanner_trend_error_rate_counts_traces_not_spans(project, no_clickhouse
 
     assert metrics[0].label == "Error rate"
     assert metrics[0].value == "100%"
+
+
+def test_score_trends_current_only_leaves_prev_none(trace_eval_issue, no_clickhouse):
+    trends = feed._fetch_score_trends(
+        trace_eval_issue, 14, project_id=str(trace_eval_issue.project_id)
+    )
+
+    assert len(trends) == 1
+    assert trends[0].current == pytest.approx(0.4)
+    assert trends[0].prev is None
+
+
+def test_score_trends_prev_only_leaves_current_none(trace_eval_issue, no_clickhouse):
+    ErrorClusterTraces.objects.filter(cluster=trace_eval_issue).update(
+        created_at=timezone.now() - timedelta(days=10)
+    )
+
+    trends = feed._fetch_score_trends(
+        trace_eval_issue, 14, project_id=str(trace_eval_issue.project_id)
+    )
+
+    assert len(trends) == 1
+    assert trends[0].current is None
+    assert trends[0].prev == pytest.approx(0.4)
+
+
+def test_score_trends_both_halves_use_membership_occurrence_time(
+    project, project_version, trace_eval_issue, custom_eval_config, no_clickhouse
+):
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.models.trace import Trace
+
+    now = timezone.now()
+    prev_trace = Trace.objects.create(
+        project=project,
+        project_version=project_version,
+        name="Prev Trace",
+    )
+    prev_span = ObservationSpan.objects.create(
+        id=f"span_{uuid.uuid4().hex[:16]}",
+        project=project,
+        trace=prev_trace,
+        name="prev-root",
+        observation_type="llm",
+        start_time=now - timedelta(days=10, seconds=5),
+        end_time=now - timedelta(days=10),
+    )
+    prev_eval = _eval(
+        custom_eval_config,
+        prev_span,
+        0.8,
+        target_type=EvalTargetType.TRACE,
+    )
+    prev_member = ErrorClusterTraces.objects.create(
+        cluster=trace_eval_issue,
+        trace_id=prev_trace.id,
+        eval_logger=prev_eval,
+    )
+    ErrorClusterTraces.objects.filter(pk=prev_member.pk).update(
+        created_at=now - timedelta(days=10)
+    )
+
+    trends = feed._fetch_score_trends(
+        trace_eval_issue, 14, project_id=str(trace_eval_issue.project_id)
+    )
+
+    assert len(trends) == 1
+    assert trends[0].current == pytest.approx(0.4)
+    assert trends[0].prev == pytest.approx(0.8)
+
+
+def test_score_trend_serializer_allows_null_halves():
+    cur_only = ScoreTrendSerializer(
+        feed.ScoreTrend(label="Faithfulness", current=0.4, prev=None, sparkline=[0.4])
+    )
+    assert cur_only.data == {
+        "label": "Faithfulness",
+        "current": 0.4,
+        "prev": None,
+        "sparkline": [0.4],
+    }
+
+    prev_only = ScoreTrendSerializer(
+        feed.ScoreTrend(label="Faithfulness", current=None, prev=0.7, sparkline=[0.7])
+    )
+    assert prev_only.data == {
+        "label": "Faithfulness",
+        "current": None,
+        "prev": 0.7,
+        "sparkline": [0.7],
+    }

@@ -13,6 +13,7 @@ from agentcc.services.analytics import (
     get_error_breakdown,
     get_latency_stats,
     get_model_comparison,
+    get_overview_kpis,
 )
 
 T0 = datetime(2026, 11, 9, 9, 0, tzinfo=UTC)
@@ -365,3 +366,35 @@ class TestEndpoints:
         result = self._get(auth_client, "latency-stats", api_key_id="key-2")
 
         assert result["summary"]["total_requests"] == 6
+
+
+def test_ranges_that_meet_count_a_minute_once(org):
+    _counter(org, bucket_start=T0, request_count=5)
+    logs = AgentccRequestLog.no_workspace_objects.filter(organization=org)
+    counters = AgentccRequestMetricBucket.no_workspace_objects.filter(organization=org)
+
+    def requests(start, end):
+        cost = get_cost_breakdown(logs, start, end, "model", metric_buckets=counters)
+        latency = get_latency_stats(logs, start, end, "hour", metric_buckets=counters)
+        models = get_model_comparison(logs, start, end, metric_buckets=counters)
+        overview = get_overview_kpis(logs, start, end, metric_buckets=counters)
+        return (
+            cost["unstored_requests"],
+            latency["summary"]["total_requests"],
+            sum(row["request_count"] for row in models["models"]),
+            overview["total_requests"]["value"],
+        )
+
+    assert requests(START, T0) == (0, 0, 0, 0)
+    assert requests(T0, END) == (5, 5, 5, 5)
+
+
+def test_a_counter_below_zero_does_not_fail_the_tabs(org):
+    """Nothing writes one. A row that was changed by hand can hold it."""
+    _log(org, latency_ms=100)
+    _counter(org, request_count=-1)
+
+    assert _read(get_latency_stats, org, "hour")["summary"]["avg_ms"] == 0
+    assert [row["model"] for row in _read(get_model_comparison, org)["models"]] == [
+        "gpt-4o"
+    ]

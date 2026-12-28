@@ -219,7 +219,7 @@ func TestUnlistedModelStillNotAvailableForOrgKey(t *testing.T) {
 // orgProviderBuildFailures counts the org provider build failures the gateway
 // logs while fn runs.
 func orgProviderBuildFailures(fn func()) int {
-	var logs bytes.Buffer
+	var logs lockedBuffer // the connectivity check of a provider can log beside fn
 	orig := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	fn()

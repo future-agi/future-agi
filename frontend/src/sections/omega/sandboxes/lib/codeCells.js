@@ -124,16 +124,20 @@ const isOnlyNote = ({ image, table, text, page }) =>
 
 /**
  * A result in which there is nothing to see is left out. A chart that can't be
- * shown comes in several pieces: they get one note.
+ * shown comes in several pieces: they get one note, the one that says most.
  */
 function addResult(outputs, result) {
   const shown = richResult(result);
   if (!showsSomething(shown)) return outputs;
   const before = lastOf(outputs)?.result;
-  const isSaid =
-    before?.note === shown.note && isOnlyNote(before) && isOnlyNote(shown);
-  if (isSaid) return outputs;
-  return add(outputs, { kind: "result", result: shown });
+  let kept = outputs;
+  if (before && isOnlyNote(before)) {
+    if (before.piece && shown.piece) {
+      if (isOnlyNote(shown) && shown.piece < before.piece) return outputs;
+      kept = outputs.slice(0, -1);
+    } else if (isOnlyNote(shown) && shown.note === before.note) return outputs;
+  }
+  return add(kept, { kind: "result", result: shown });
 }
 
 function addError(outputs, error) {
@@ -385,7 +389,7 @@ export function cellNotes(cell) {
   if (truncated)
     notes.push(
       cell.kernel
-        ? "Output was truncated at the sandbox output limit. A chart or result that came after that is missing too: print less, or save it to a file and download it from Files."
+        ? "Output was truncated at the sandbox output limit. A chart or result that came after that may be missing too: print less, or save it to a file and download it from Files."
         : "Output was truncated at the sandbox output limit.",
     );
   return notes;
