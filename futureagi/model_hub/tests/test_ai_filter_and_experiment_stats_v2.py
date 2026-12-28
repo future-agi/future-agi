@@ -196,6 +196,28 @@ def test_smart_filters_single_is_row_keeps_scalar_value():
     assert filters[0]["value"] == "gpt-4o"
 
 
+@pytest.mark.parametrize("ftype", ["array", "map"])
+def test_smart_filters_keep_is_rows_on_multi_valued_field_separate(ftype):
+    tags_prop = "span_attribute:traces:tags"
+    filters = _validate_smart_filters(
+        [_row(tags_prop, "is", "prod"), _row(tags_prop, "is", "beta")],
+        [
+            {
+                "field": "tags",
+                "property_id": tags_prop,
+                "label": "Tags",
+                "category": "attribute",
+                "type": ftype,
+            }
+        ],
+        {tags_prop: ("prod", "beta")},
+    )
+    assert [(f["operator"], f["value"]) for f in filters] == [
+        ("is", "prod"),
+        ("is", "beta"),
+    ]
+
+
 def test_smart_agent_recovers_from_unknown_field_and_blank_search(monkeypatch):
     schema = [
         {

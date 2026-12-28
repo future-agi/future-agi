@@ -301,7 +301,7 @@ b. **Negation via is_not.** If the user asks for the OPPOSITE of an existing val
    - user: "non-test calls", returned test_execution values: ["test_run_a", "test_run_b"] → if the user wants to EXCLUDE all, use `is_not` for each, OR use `is_empty` if available
    - user: "failed traces", returned status values: ["success"] → emit `{status, is_not, "success"}`
 
-c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The server combines `is` rows on the same field into one "is any of" filter (for multi-valued fields such as tags or list columns: "has any of"). Same-field `is` rows always mean OR, never AND.
+c. **Multi-value matching.** If the user named multiple things (e.g. "Spanish or French", "voicemail or busy"), emit one filter row per value, all using `is`. The server combines `is` rows on the same single-valued field into one "is any of" filter, so they mean OR, not AND.
 
 d. **Substring fallback.** If no exact value matches but the user clearly named a substring (e.g. "production" but the only tag is "production-eu-west"), use `contains` instead of `is`.
 
@@ -1337,6 +1337,9 @@ _NUMBER_OPS_ALWAYS_ALLOWED = {
 _NUMERIC_FIELD_TYPES = {"number", "integer", "float"}
 
 _DATE_FIELD_TYPES = {"date", "datetime", "timestamp"}
+# A list value on these means "contains", whose any/all reading is not pinned,
+# so same-field `is` rows on them are not merged into one any-of row.
+_MULTI_VALUED_FIELD_TYPES = {"array", "map"}
 _DATE_OPS_ALWAYS_ALLOWED = {
     "greater_than",
     "greater_than_or_equal",
@@ -1453,6 +1456,7 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
             operator == "is"
             and ftype not in _NUMERIC_FIELD_TYPES
             and ftype not in _DATE_FIELD_TYPES
+            and ftype not in _MULTI_VALUED_FIELD_TYPES
         ):
             first = any_of_rows.get(identity)
             if first is not None:
