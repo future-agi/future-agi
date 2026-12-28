@@ -126,6 +126,7 @@ function PairDrawer({ scope, pair, units, unit, topicPath, onClose, labels }) {
     topicId: pair.row.topic_id,
     name: pair.row.name,
     back: topicPath({ id: pair.row.topic_id, lens: "want" }),
+    range: { start: scope.start, end: scope.end },
   });
   const total = data?.sessions ?? pair.sessions;
   const share = Number.isFinite(pair.share)

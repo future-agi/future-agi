@@ -31,6 +31,7 @@ import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
 import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
+import { isBlob, readJsonBlob } from "./apiError";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
@@ -132,11 +133,19 @@ const avoidRedirect = [
   "/auth/jwt/invitation/accept-existing/",
   "/auth/jwt/invitation/set-password/",
   "/auth/jwt/verify/",
+  "/auth/jwt/unlock-account",
   "/mcp/authorize",
   "/auth/jwt/two-factor",
   "/auth/jwt/org-removed",
   "/shared/",
 ];
+
+// Opens the login page once a session has ended. The emailed sign-in unlock
+// page is for a signed-out visitor and holds a one-time link, so it stays open.
+const openLogin = () => {
+  if (window.location.pathname.startsWith("/auth/jwt/unlock-account")) return;
+  window.location.href = "/auth/jwt/login";
+};
 
 // The backend's code for an organization or workspace, named by a request,
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
@@ -242,11 +251,27 @@ const reportApiError = (error) => {
   }
 };
 
+// Every run credit limit this app sends is in $1.00 credits. The API refuses a
+// browser's limit that does not say so: a page loaded before credits changed
+// still counts 100 per dollar (futureagi/simulate/services/run_limit_unit.py).
+export const CREDIT_UNIT_HEADER = "X-FI-Credit-Unit";
+const DOLLAR_CREDIT_UNIT = "usd_1";
+// The address first: no other request's body is looked at here.
+const carriesRunLimit = (config) =>
+  String(config.url || "").includes("/simulate/") &&
+  (config.data?.max_credits != null || config.data?.max_run_credits != null);
+
 axiosInstance.interceptors.request.use((config) => {
   // Start time for the error event's duration. A retried request keeps the
   // first attempt's start, so the duration includes a token refresh.
   if (!Number.isFinite(config[API_ERROR_STARTED_AT])) {
     config[API_ERROR_STARTED_AT] = performance.now();
+  }
+  if (carriesRunLimit(config)) {
+    config.headers = AxiosHeaders.from(config.headers).set(
+      CREDIT_UNIT_HEADER,
+      DOLLAR_CREDIT_UNIT,
+    );
   }
   if (usesCookieTokenTransport(config)) {
     config.headers = AxiosHeaders.from(config.headers).set(
@@ -283,6 +308,15 @@ axiosInstance.interceptors.response.use(
         error.response = await checkResponseContract(error.response);
       } catch (contractError) {
         return Promise.reject(contractError);
+      }
+      // A failed `responseType: "blob"` request (an export or a download) has
+      // its JSON error body as a Blob. Read it here, so the codes checked below
+      // and the caller see the same body as for any other request.
+      if (isBlob(error.response.data)) {
+        error.response = {
+          ...error.response,
+          data: (await readJsonBlob(error.response.data)) ?? {},
+        };
       }
     }
 
@@ -439,7 +473,7 @@ axiosInstance.interceptors.response.use(
         setSession(null);
         resetPostHogUser();
         clearTokens();
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(error);
       }
 
@@ -528,7 +562,7 @@ axiosInstance.interceptors.response.use(
           );
         }
 
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(err);
       } finally {
         setIsRefreshing(false); // 🧼 Always reset
@@ -597,7 +631,9 @@ axiosInstance.interceptors.response.use(
     };
 
     const customError = {
-      ...errData,
+      // Spreading a text body (a proxy's HTML page) would add one key per
+      // character.
+      ...(typeof errData === "object" && errData),
       statusCode: error.response?.status,
       // Keep Axios' transport classification without overwriting a semantic
       // API error code from the response body (for example snapshot_changed).
@@ -749,6 +785,7 @@ export const endpoints = {
         environment_id: environmentId,
       }),
     workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
+    deleteWorkspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/delete/"),
   },
   rlTrainingReady: {
     support: (suite_release_id) =>
@@ -831,6 +868,7 @@ export const endpoints = {
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
+    ssoProviders: apiPath("/saml2_auth/idp-uploads/"),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     handoffRedeem: apiPath("/accounts/handoff/redeem/"),
@@ -2276,6 +2314,9 @@ export const endpoints = {
       apiPath("/tracer/project/update_project_session_config/"),
     traceSession: apiPath("/tracer/trace-session/"),
     scoreAnalytics: () => apiPath("/tracer/score-analytics/"),
+    scoreOverview: () => apiPath("/tracer/score-analytics/overview/"),
+    scoreWhere: () => apiPath("/tracer/score-analytics/where/"),
+    scoreWritten: () => apiPath("/tracer/score-analytics/written/"),
     traceSessionQuery: (id) =>
       apiPath("/tracer/trace-session/{id}/query/", { id }),
     projectExperimentDetail: (projectId) =>

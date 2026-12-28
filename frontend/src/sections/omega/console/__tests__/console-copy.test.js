@@ -14,6 +14,12 @@ describe("consoleGateCopy", () => {
     expect(consoleGateCopy(MINT_STATE.REFUSED).needsKey.title).toBe(
       "Omega Console isn't available for your role",
     );
+    expect(consoleGateCopy(MINT_STATE.VIEWER).needsKey.title).toBe(
+      "Viewers can't use Omega Console",
+    );
+    expect(consoleGateCopy(MINT_STATE.OPERATOR).needsKey.title).toBe(
+      "Operators can't use Omega Console",
+    );
     expect(consoleGateCopy(MINT_STATE.SIGNED_OUT).needsKey.title).toBe(
       "Your Future AGI session has ended",
     );

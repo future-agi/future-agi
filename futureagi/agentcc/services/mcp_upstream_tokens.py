@@ -540,6 +540,7 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
             row.oauth_client_id,
             auth_methods=auth_methods,
             org_only=org_only,
+            issuer=row.oauth_issuer,
         )
         if org_only and client.kind != connect_clients.ORG:
             return None
@@ -581,10 +582,12 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
         # invalid_client to a public client's refresh is definitive: the
         # client resolved cleanly to none of ours with this id (the org
         # replaced or removed it, or it is a CIMD or DCR client the server
-        # no longer takes). An unresolved client (its secret cannot be read
-        # for now) and a confidential one that sent its secret stay retryable.
+        # no longer takes), and to one it registered for us with a secret, which
+        # nobody can enter again. An unresolved client (its secret cannot be read
+        # for now) and the organization's own that sent its secret stay retryable.
         terminal = error == "invalid_grant" or (  # type: ignore[misc]
-            error == "invalid_client" and client.kind == connect_clients.PUBLIC  # type: ignore[misc]
+            error == "invalid_client"  # type: ignore[misc]
+            and client.kind in (connect_clients.PUBLIC, connect_clients.DCR)
         )
     return RefreshResult(terminal=terminal)
 

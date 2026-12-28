@@ -22,6 +22,11 @@ import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
 import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
+  settleWebhookAfterSave,
+  webhookErrors,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
+import {
   isResumableTaskStatus,
   shouldPollTaskStatus,
 } from "src/sections/common/EvalsTasks/task_status";
@@ -138,18 +143,35 @@ const TaskDetailPage = () => {
   const formValues = useWatch({ control });
 
   const hydratedConfigRef = useRef(null);
+  const hydratedTaskIdRef = useRef(null);
 
   // Populate form once task is loaded, or when its saved config changes.
   useEffect(() => {
     if (!taskDetails) return;
     const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
     if (hydratedConfigRef.current === key) return;
+    const sameTask = hydratedTaskIdRef.current === taskId;
     hydratedConfigRef.current = key;
+    hydratedTaskIdRef.current = taskId;
+    const defaults = getDefaultTaskValues(taskDetails, null);
+    const currentEvals = sameTask ? getValues("evalsDetails") || [] : [];
+    const draftsById = new Map(
+      currentEvals
+        .filter((item) => item?.pendingUpdate && item?.id)
+        .map((item) => [item.id, item]),
+    );
+    const mergedEvals =
+      draftsById.size > 0
+        ? (defaults.evalsDetails || []).map(
+            (item) => draftsById.get(item?.id) || item,
+          )
+        : defaults.evalsDetails;
     reset({
-      ...getDefaultTaskValues(taskDetails, null),
+      ...defaults,
+      evalsDetails: mergedEvals,
       samplingTaskId: taskId,
     });
-  }, [taskDetails, taskId, reset]);
+  }, [taskDetails, taskId, reset, getValues]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({
@@ -162,7 +184,25 @@ const TaskDetailPage = () => {
           ? { sampling_policy: samplingPolicyForApi(payload.sampling_policy) }
           : {}),
       }),
-    onSuccess: (_data, { mode, payload: { eval_task_id: updatedId } }) => {
+    onSuccess: (_data, { mode, payload }) => {
+      const updatedId = payload.eval_task_id;
+      settleWebhookAfterSave(setValue, payload);
+      const currentEvals = getValues("evalsDetails");
+      if (
+        Array.isArray(currentEvals) &&
+        currentEvals.some((item) => item?.pendingUpdate)
+      ) {
+        setValue(
+          "evalsDetails",
+          currentEvals.map((item) => {
+            if (!item?.pendingUpdate) return item;
+            const { pendingUpdate: _unused, ...rest } = item;
+            return rest;
+          }),
+          { shouldDirty: false },
+        );
+      }
+      hydratedConfigRef.current = null;
       // A fresh run archives/replaces the cohort. Do not leave its old audit
       // visible while the current cohort is being fetched or has not frozen.
       queryClient.resetQueries({ queryKey: ["samplingAudit", updatedId] });
@@ -312,6 +352,14 @@ const TaskDetailPage = () => {
       ? formValues
       : getDefaultTaskValues(taskDetails, null);
 
+    if ((src.evalsDetails || []).some((item) => item?.pendingUpdate)) {
+      enqueueSnackbar(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+      return;
+    }
+
     const samplingError = samplingContextError(src);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
@@ -354,6 +402,8 @@ const TaskDetailPage = () => {
         ...wireFilters,
         ...(attributeFilters?.length > 0 ? { filters: attributeFilters } : {}),
       },
+      ...executionPayload(src),
+      ...webhookPayload(src, { copy: true }),
     };
     duplicateTask(payload, {
       onSuccess: () => {
@@ -368,6 +418,12 @@ const TaskDetailPage = () => {
       const samplingError = samplingContextError(data);
       if (samplingError) {
         enqueueSnackbar(samplingError, { variant: "error" });
+        setConfirmMode(null);
+        return;
+      }
+      const firstWebhookError = Object.values(webhookErrors(data))[0];
+      if (firstWebhookError) {
+        enqueueSnackbar(firstWebhookError, { variant: "error" });
         setConfirmMode(null);
         return;
       }
@@ -403,9 +459,25 @@ const TaskDetailPage = () => {
         filterFields = { ...filterFields, filters: nextFilters };
       }
 
+      const evalConfigUpdates = (data.evalsDetails || [])
+        .filter((item) => item?.pendingUpdate)
+        .map((item) => ({ id: item.id, ...item.pendingUpdate }));
+
+      const execFields = executionPayload(data);
+      if (!dirtyFields.run_condition) {
+        delete execFields.run_condition;
+      } else if (
+        !Object.prototype.hasOwnProperty.call(execFields, "run_condition")
+      ) {
+        execFields.run_condition = null;
+      }
+
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
+        ...(evalConfigUpdates.length
+          ? { eval_config_updates: evalConfigUpdates }
+          : {}),
         ...filterFields,
         project_id: data.project,
         name: data.name,
@@ -416,7 +488,8 @@ const TaskDetailPage = () => {
           ? { sampling_policy: data.samplingPolicy ?? null }
           : {}),
         spans_limit: data.spansLimit ? Number(data.spansLimit) : undefined,
-        ...executionPayload(data),
+        ...execFields,
+        ...webhookPayload(data),
         edit_type: editType,
       };
       updateTask({ payload: transformedData, mode: confirmMode });

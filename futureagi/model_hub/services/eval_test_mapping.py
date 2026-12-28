@@ -15,6 +15,10 @@ name is not a trace field path)::
                     "project_id": "<uuid>", "row_type": "Span"},
         "dataset": {"mapping": {"input": "question"}},
     }
+
+An empty string in the Tracing mapping is a box the user cleared. It is kept so
+that the page does not map that variable by name again. A Dataset box cannot be
+cleared, so an empty string there is dropped.
 """
 
 from __future__ import annotations
@@ -59,7 +63,7 @@ def _normalize_variable_mapping(raw: Any, tab: str) -> dict[str, str]:
             raise EvalTestMappingError(
                 f"test_mapping.{tab}.mapping has an entry that is too long."
             )
-        if value:
+        if value or tab == TRACING:
             mapping[variable] = value
     return mapping
 

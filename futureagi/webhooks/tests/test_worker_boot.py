@@ -16,6 +16,7 @@ import pytest
 from django.core.management import call_command
 
 from tfc.management.commands import start_temporal_worker as cmd
+from tfc.temporal.common import activity_pools, lookup_threads
 from webhooks.temporal import boot
 
 
@@ -130,3 +131,29 @@ def test_the_worker_command_starts_the_loops_where_it_polls_webhooks(
     assert len(fake_temporal) == (1 if expect_start else 0)
     if expect_start:
         assert isinstance(fake_temporal[0], _FakeClient)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pools", ["on", "off", "failing"])
+def test_the_worker_command_gives_its_loop_lookup_threads(
+    fake_temporal, monkeypatch, pools
+):
+    seen = []
+
+    async def run(_self):
+        loop = asyncio.get_running_loop()
+        seen.append(lookup_threads.has_own_lookup_threads(loop))
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    def install_from_env(_loop):
+        raise RuntimeError("no activity pools")
+
+    monkeypatch.setattr(_FakeWorker, "run", run)
+    enabled = "false" if pools == "off" else "true"
+    monkeypatch.setenv("TEMPORAL_ACTIVITY_POOLS_ENABLED", enabled)
+    if pools == "failing":
+        monkeypatch.setattr(activity_pools, "install_from_env", install_from_env)
+
+    call_command("start_temporal_worker", reload_dispatcher=False, task_queue="default")
+
+    assert seen == [True]

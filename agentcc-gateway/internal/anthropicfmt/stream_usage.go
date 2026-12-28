@@ -37,7 +37,8 @@ func (s *StreamUsageScanner) Write(chunk []byte) {
 		}
 	}
 
-	s.tail = append(s.tail, chunk...)
+	// The rest of a large event would stay in the memory behind the tail.
+	s.tail = append(s.tail, chunk[max(len(chunk)-maxUsageScanBytes, 0):]...)
 	if len(s.tail) > maxUsageScanBytes {
 		s.tail = s.tail[len(s.tail)-maxUsageScanBytes:]
 	}
@@ -104,6 +105,8 @@ type usageFields struct {
 	CacheReadInputTokens     *int                  `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens *int                  `json:"cache_creation_input_tokens"`
 	CacheCreation            *models.CacheCreation `json:"cache_creation"`
+	Speed                    json.RawMessage       `json:"speed"`
+	InferenceGeo             json.RawMessage       `json:"inference_geo"`
 }
 
 type usageEvent struct {

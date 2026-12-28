@@ -30,7 +30,6 @@ export function volumeWindow(filters = {}, now = new Date(), oldest = null) {
     start: start.toISOString(),
     end: end.toISOString(),
     granularity,
-    since: Boolean(first),
     openEnd: !before,
     lastDay: !after && !before && !first,
   };
@@ -44,21 +43,20 @@ export function volumeWindow(filters = {}, now = new Date(), oldest = null) {
  * cut and the bars show) when there is one, else the window's.
  */
 export function volumeTitleParts(
-  { start, end, granularity: asked, lastDay, since, openEnd },
+  { start, end, granularity: asked, lastDay, openEnd },
   data,
 ) {
   const granularity = data?.granularity || asked;
   const per = `Requests per ${UNIT[granularity] || granularity}`;
   if (lastDay) return { text: `${per}, last 24 hours`, from: null, to: null };
-  if (since && openEnd)
-    return { text: `${per}, since `, from: start, to: null };
+  // The API ends an open window at its own time, not at this computer's.
+  if (openEnd) return { text: `${per}, since `, from: start, to: null };
   return { text: `${per}, `, from: start, to: end };
 }
 
 /**
- * "Requests per hour, last 24 hours", "..., since <first request>" (no time
- * filter: the table's whole window) or "..., <from> to <to>", which names the
- * day at both ends. Times read as the From / To chips do: "Nov 23, 09:07 AM".
+ * "Requests per hour, last 24 hours", "..., since <start or first request>" (no
+ * end is set) or "..., <from> to <to>", which names the day at both ends. Times read as the From / To chips do: "Nov 23, 09:07 AM".
  */
 export function volumeTitle(window, data) {
   const { text, from, to } = volumeTitleParts(window, data);
@@ -102,28 +100,32 @@ export function volumeSeries(points = []) {
 /**
  * What the bars draw for `volume`: every part that is not zero is at least
  * `smallest` of the tallest bar, so a few errors among many requests can be
- * seen. The height comes off the bar's OK part, so the bar itself keeps its
+ * seen. The height comes off the bar's largest part, so the bar itself keeps its
  * height where that part has room. `count` is the number to show for a part.
  */
 export function drawnVolume({ ok, errors, refused }, smallest) {
-  const tallest = ok.reduce(
-    (max, { y }, i) => Math.max(max, y + errors[i].y + refused[i].y),
+  const names = ["ok", "errors", "refused"];
+  const bars = ok.map((part, i) => [part, errors[i], refused[i]]);
+  const total = (heights) => heights.reduce((sum, height) => sum + height, 0);
+  const tallest = bars.reduce(
+    (max, bar) => Math.max(max, total(bar.map(({ y }) => y))),
     0,
   );
   const least = tallest * smallest;
-  const draw = ({ x, y }, taken = 0) => ({
-    x,
-    y: y > 0 ? Math.max(y - taken, least) : 0,
-    count: y,
+  const drawn = bars.map((bar) => {
+    const counts = bar.map(({ y }) => y);
+    const heights = counts.map((y) => (y > 0 ? Math.max(y, least) : 0));
+    const largest = counts.indexOf(Math.max(...counts));
+    if (counts[largest] > 0) {
+      const others = total(heights) - heights[largest];
+      heights[largest] = Math.max(total(counts) - others, least);
+    }
+    return heights;
   });
-  const drawnErrors = errors.map((part) => draw(part));
-  const drawnRefused = refused.map((part) => draw(part));
-  const added = (part) => part.y - part.count;
-  return {
-    ok: ok.map((part, i) =>
-      draw(part, added(drawnErrors[i]) + added(drawnRefused[i])),
-    ),
-    errors: drawnErrors,
-    refused: drawnRefused,
-  };
+  return Object.fromEntries(
+    names.map((name, n) => [
+      name,
+      bars.map((bar, i) => ({ x: bar[n].x, y: drawn[i][n], count: bar[n].y })),
+    ]),
+  );
 }

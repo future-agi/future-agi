@@ -864,6 +864,75 @@ describe("the Insights hub's confirm of a held new question", () => {
   });
 });
 
+describe("a question handed over with its bad answer, in the hub", () => {
+  const HANDED = "Did the user get “Cancel subscription” done?";
+  const OTHER = "Did the agent hallucinate?";
+  const seed = {
+    unit: "sessions",
+    questions: [{ question: HANDED, answerType: "yes_no" }],
+    writtenFrom: "resolution",
+    problem: "No",
+  };
+  const type = (name, value) =>
+    fireEvent.change(screen.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  // Opens the composer on the hand-over, edits it, and gives the start's
+  // questions and origin.
+  async function start(edit) {
+    fakes.estimate.mockResolvedValue(smallEstimate(4000));
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-new",
+      questions: QUESTIONS,
+    });
+    renderAt(askLink(PROJECT, seed).replace("/observe/", "/insights/"));
+    expect(
+      await screen.findByRole("textbox", { name: "Question 1" }),
+    ).toHaveValue(HANDED);
+    edit();
+    await screen.findByRole("radio", { name: "Every one of the 4,000" });
+    const ask = await screen.findByRole("button", { name: "Ask" });
+    await waitFor(() => expect(ask).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(ask);
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledTimes(1);
+    const [{ questions, origin }] = fakes.startAskRun.mock.calls[0];
+    return {
+      asked: questions.map((item) => [item.question, item.problemAnswer]),
+      origin,
+    };
+  }
+
+  it("saves the answer with the question it was handed over with", async () => {
+    const { asked, origin } = await start(() => {});
+    expect(asked).toEqual([[HANDED, "No"]]);
+    expect(origin.problem).toBe("No");
+  });
+
+  it("leaves a question added to it to its own words", async () => {
+    const { asked, origin } = await start(() => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Add another question" }),
+      );
+      type("Question 2", OTHER);
+    });
+    expect(asked).toEqual([
+      [HANDED, "No"],
+      [OTHER, undefined],
+    ]);
+    // The run still names the answer, for its first question: an evaluator
+    // saved before may not.
+    expect(origin.problem).toBe("No");
+  });
+
+  it("drops the answer once the question is reworded", async () => {
+    const { asked, origin } = await start(() => type("Question 1", OTHER));
+    expect(asked).toEqual([[OTHER, undefined]]);
+    expect(origin).not.toHaveProperty("problem");
+  });
+});
+
 // The labels of the contained primary buttons on the page.
 const primaryButtons = () =>
   screen
@@ -1366,6 +1435,34 @@ describe("the Ask page", () => {
     }
     expect(
       screen.getAllByText(/you have none left this month\./).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("says a Developer plan's credits are used up, not that more come next month", async () => {
+    fakes.estimate.mockResolvedValue({
+      ...ESTIMATE,
+      credit_check: {
+        allowed: false,
+        error_code: "DEVELOPER_CREDITS_EXHAUSTED",
+        current_usage: 1000,
+        limit: 0,
+        credits_left: 0,
+        blocked: false,
+        message:
+          "This run needs about 60 credits; your credits are used up. Add credits or upgrade your plan in billing to run it.",
+      },
+      credit_max_sample: 0,
+    });
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByRole("radio", { name: /All 104,233/ });
+    expect(
+      screen.getAllByText(
+        /your credits are used up\. Add credits or upgrade your plan in billing to run it\./,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText(/left this month/)).toBeNull();
+    expect(
+      screen.getAllByRole("link", { name: "Open billing" }).length,
     ).toBeGreaterThan(0);
   });
 
@@ -4314,6 +4411,80 @@ describe("the run's menu in the Insights hub", () => {
     expect(screen.queryByText(/Review the question, labels/)).toBeNull();
   });
 
+  describe("on a run whose origin names the bad answer", () => {
+    // The words don't give it, and neither does the saved question.
+    const SHOWS = "Does this session show “Tool failed”?";
+    const asked = { ...QUESTIONS[0], question: SHOWS };
+    beforeEach(() => {
+      fakes.saved = [asked];
+      fakes.askRuns["task-sessions"] = {
+        ...doneRun,
+        questions: [asked],
+        summary: {
+          ...doneRun.summary,
+          scope: {
+            ...doneRun.summary.scope,
+            origin: { kind: "ask", problem: "Yes" },
+          },
+        },
+      };
+    });
+
+    it("asks the unchanged question again with that answer", async () => {
+      fakes.estimate.mockResolvedValue(smallEstimate(4000));
+      fakes.startAskRun.mockResolvedValue({
+        taskId: "task-new",
+        questions: [asked],
+      });
+      renderAt(OPEN, { hub: true });
+      openMenu();
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: "Edit as a new question" }),
+      );
+      await screen.findByRole("radio", { name: "Every one of the 4,000" });
+      const ask = await screen.findByRole("button", { name: "Ask" });
+      await waitFor(() => expect(ask).toBeEnabled());
+      await act(async () => {
+        fireEvent.click(ask);
+      });
+      expect(fakes.startAskRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          questions: [
+            expect.objectContaining({ question: SHOWS, problemAnswer: "Yes" }),
+          ],
+          origin: { kind: "ask", problem: "Yes" },
+        }),
+      );
+    });
+
+    it("marks it on the run's card, and keeps it once another run is open", async () => {
+      globalThis.localStorage.setItem("hub-ask-rail-collapsed", "0");
+      fakes.runs = [
+        {
+          ...historyItem("task-sessions", "sessions", SHOWS),
+          items: [asked],
+          counts: { [CONFIG]: { Yes: 620, No: 380 } },
+        },
+        historyItem("task-other", "sessions", "Is it a repeat customer?"),
+      ];
+      renderAt(OPEN, { hub: true });
+      const bar = () =>
+        within(
+          screen.getByRole("link", { name: `Open the run: ${SHOWS}` }),
+        ).getByRole("img", { name: /^Answers:/ }).children;
+      const red = { backgroundColor: theme.palette.status.danger.solid };
+      const grey = { backgroundColor: theme.palette.text.disabled };
+      await waitFor(() => expect(bar()[0]).toHaveStyle(red));
+      expect(bar()[1]).toHaveStyle(grey);
+      fireEvent.click(
+        screen.getByRole("link", { name: /^Open the run: Is it a repeat/ }),
+      );
+      expect(where().params.run).toBe("task-other");
+      expect(bar()[0]).toHaveStyle(red);
+      expect(bar()[1]).toHaveStyle(grey);
+    });
+  });
+
   it("deletes the run, refreshes History and opens another run", async () => {
     const { HISTORY_KEY, historyRun } = await vi.importActual(
       "../../useInstantEval",
@@ -4459,7 +4630,7 @@ describe("the run's menu in the Insights hub", () => {
       screen.queryByRole("menuitem", { name: "Edit as a new question" }),
     ).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /in Reports/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /in Insights/ })).toBeNull();
   });
 });
 

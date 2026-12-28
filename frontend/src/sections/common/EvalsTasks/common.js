@@ -309,6 +309,9 @@ export const getDefaultTaskValues = (data, observeId) => {
         data?.weekly_spend_limit_usd == null
           ? null
           : Number(data.weekly_spend_limit_usd),
+      run_condition: data?.run_condition ?? null,
+      webhook_saved: Boolean(data?.webhook_configured),
+      webhook_condition: data?.webhook_condition ?? null,
       startDate: formatDate(
         sub(new Date(), {
           months: 6,

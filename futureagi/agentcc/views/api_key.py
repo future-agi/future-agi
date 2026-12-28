@@ -1,5 +1,3 @@
-from contextlib import nullcontext
-
 import structlog
 from django.db import transaction
 from django.http import Http404
@@ -14,9 +12,13 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
+    GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE,
+    GATEWAY_KEY_WORKSPACE_REQUIRED,
+    GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
     CanManageGatewayAPIKeys,
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    active_workspace,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -39,10 +41,24 @@ from agentcc.services import (
     key_replacement,
     org_config_writer,
 )
-from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
-from agentcc.services.key_metadata import key_allowed_ips
+from agentcc.services.key_budget_follow import (
+    follow_key_budget_after_rename,
+    follow_key_budget_on_rotation,
+    key_name_budget_conflict,
+    owner_budget_refusal,
+    prepare_key_budget_before_rename,
+)
+from agentcc.services.key_metadata import (
+    KEY_LIMITS,
+    KEY_LIMITS_ENFORCED,
+    MAX_KEY_LIMIT,
+    edited_limits,
+    key_allowed_ips,
+    with_new_limits,
+)
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
@@ -65,6 +81,7 @@ ADMIN_ONLY_KEY_FIELDS = frozenset(
         "allowed_ips",
         "metadata_enforcement",
         "expires_at",
+        *KEY_LIMITS,
     }
 )
 
@@ -171,13 +188,17 @@ class AgentccAPIKeyViewSet(
         metadata = dict(data.get("metadata") or {})
         if data.get("log_content"):
             metadata["log_content"] = data["log_content"]
-        if data.get("rate_limit_rpm") is not None:
-            metadata["rate_limit_rpm"] = str(data["rate_limit_rpm"])
-        if data.get("rate_limit_tpm") is not None:
-            metadata["rate_limit_tpm"] = str(data["rate_limit_tpm"])
         if data.get("allowed_ips"):
             metadata["allowed_ips"] = ",".join(data["allowed_ips"])
-        return metadata
+        metadata.pop(KEY_LIMITS_ENFORCED, None)
+        return with_new_limits(
+            metadata,
+            {
+                name: str(min(int(data[name]), MAX_KEY_LIMIT))
+                for name in KEY_LIMITS
+                if data.get(name) is not None
+            },
+        )
 
     def create(self, request, *args, **kwargs):
         try:
@@ -195,6 +216,12 @@ class AgentccAPIKeyViewSet(
             revoke_rotated_key = bool(data.get("revoke_rotated_key"))
             given = request.data if isinstance(request.data, dict) else {}
             expiry_copied = False
+
+            # Only a key that takes the place of an organization-wide one can be
+            # made without a workspace.
+            workspace = active_workspace(request)
+            if workspace is None and not revoke_rotated_key:
+                return self._workspace_required()
 
             if rotates_key_id is not None:
                 source_key = self.get_queryset().get(id=rotates_key_id)
@@ -228,6 +255,20 @@ class AgentccAPIKeyViewSet(
                 # True for a key without an expiry too: the new one has none.
                 expiry_copied = data["expires_at"] == source_key.expires_at
 
+            if conflict := key_name_budget_conflict(
+                org,
+                data["name"],
+                allow_name=source_key.name if source_key is not None else None,
+            ):
+                return self._gm.bad_request(conflict)
+            if refusal := owner_budget_refusal(
+                is_gateway_admin(request),
+                org,
+                old_owner=source_key.owner if source_key is not None else "",
+                new_owner=data.get("owner", ""),
+            ):
+                return self._gm.forbidden_response(refusal)
+
             project = None
             if data.get("project_id"):
                 project = AgentccProject.no_workspace_objects.filter(
@@ -239,6 +280,24 @@ class AgentccAPIKeyViewSet(
                 )
             elif source_key is not None and "project_id" not in given:
                 project = source_key.project
+
+            # A new key belongs to the active workspace, also when it is made beside
+            # a key that stays. A replacement belongs to the workspace of the key
+            # that it ends, whatever project the request gives it. The replacement
+            # of an organization-wide key is organization-wide too, unless the
+            # request gives it a project of a workspace: then it belongs to the
+            # active workspace.
+            key_workspace = workspace
+            if source_key is not None and revoke_rotated_key:
+                key_workspace = workspace_of(source_key)
+                if (
+                    key_workspace is None
+                    and project is not None
+                    and project.workspace_id is not None
+                ):
+                    if workspace is None:
+                        return self._workspace_required()
+                    key_workspace = workspace
 
             # A replacement stays with the person of the key that it ends. A key
             # made beside one that stays belongs to whoever makes it.
@@ -263,13 +322,8 @@ class AgentccAPIKeyViewSet(
             if data.get("expires_at") is not None:
                 provision_kwargs["expires_at"] = data["expires_at"]
 
-            # A new key belongs to the workspace it is made in, a replacement to
-            # the one of the old key.
-            with (
-                nullcontext()
-                if source_key is None
-                else restored_workspace_context(workspace=source_key.workspace)
-            ):
+            # The row and the gateway both take the key's workspace from the context.
+            with restored_workspace_context(workspace=key_workspace):
                 api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
 
             gateway_failed = False
@@ -374,6 +428,15 @@ class AgentccAPIKeyViewSet(
                     actor=request.user,
                 )
 
+            if source_key is not None:
+                follow_key_budget_on_rotation(
+                    org,
+                    source_key,
+                    api_key,
+                    revoke_rotated_key=revoke_rotated_key,
+                    user=request.user,
+                )
+
             result = AgentccAPIKeySerializer(api_key).data
             result["key"] = raw_key  # Only returned on creation.
             if source_key is not None:
@@ -398,6 +461,13 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def _workspace_required(self):
+        return self._gm.custom_error_response(
+            status.HTTP_403_FORBIDDEN,
+            GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
+            code=GATEWAY_KEY_WORKSPACE_REQUIRED,
+        )
+
     def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
         return self._gm.custom_error_response(
             status.HTTP_409_CONFLICT, reason, code=code
@@ -421,11 +491,23 @@ class AgentccAPIKeyViewSet(
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
 
-        An organization Owner or Admin changes every key. Anyone else changes
-        only a key that was created for them, and not its limits.
+        A key of a workspace is changed only from that workspace while it is
+        active: an organization Owner or Admin without an active workspace
+        reads it and does not change it. Otherwise an Owner or Admin changes
+        every key. Anyone else needs an active workspace, and changes only a key
+        that was created for them, and not its limits.
         """
+        # For a request with an active workspace, get_queryset already leaves out
+        # the keys of the other workspaces.
+        workspace = active_workspace(request)
+        if workspace is None and workspace_of(api_key) is not None:
+            return self._gm.forbidden_response(GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE)
         if is_gateway_admin(request):
             return None
+        if workspace is None:
+            return self._gm.forbidden_response(
+                "Choose or join a workspace to change or revoke a gateway API key."
+            )
         if api_key.user_id is None or api_key.user_id != request.user.pk:
             return self._gm.forbidden_response(
                 "Only an organization Owner or Admin can change or revoke a "
@@ -472,20 +554,57 @@ class AgentccAPIKeyViewSet(
                 return refusal
 
             data = serializer.validated_data
+            if "metadata" in data:
+                limits = edited_limits(data["metadata"], api_key.metadata)
+                if refusal := self._refuse_key_change(request, api_key, limits):
+                    return refusal
             if "expires_at" in data and (
                 refusal := self._refuse_expiry_change(api_key, data["expires_at"])
             ):
                 return refusal
 
+            org = getattr(request, "organization", None) or api_key.organization
+            if "name" in data and (
+                conflict := key_name_budget_conflict(
+                    org, data["name"], allow_name=api_key.name
+                )
+            ):
+                return self._gm.bad_request(conflict)
+            if "owner" in data and (
+                refusal := owner_budget_refusal(
+                    is_gateway_admin(request),
+                    org,
+                    old_owner=api_key.owner,
+                    new_owner=data["owner"],
+                )
+            ):
+                return self._gm.forbidden_response(refusal)
+
             # Read first: update_key changes api_key in place.
             before = {field: _key_field_value(api_key, field) for field in data}
+            old_name = api_key.name
+            moved_before = False
+            if (
+                "name" in data
+                and (data["name"] or "").strip() != (old_name or "").strip()
+            ):
+                moved_before = prepare_key_budget_before_rename(
+                    org, api_key, old_name, data["name"], user=request.user
+                )
             api_key = auth_bridge.update_key(api_key, **data)
+            if (
+                not moved_before
+                and "name" in data
+                and (api_key.name or "").strip() != (old_name or "").strip()
+            ):
+                follow_key_budget_after_rename(
+                    org, api_key, old_name, api_key.name, user=request.user
+                )
             changed = sorted(
                 field
                 for field in data
                 if _key_field_value(api_key, field) != before[field]
             )
-            org = getattr(request, "organization", None) or api_key.organization
             if org is not None and changed:
                 from accounts.models.audit_log import AuditAction, AuditScope
                 from tfc.utils.audit import log_audit

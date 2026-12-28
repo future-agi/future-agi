@@ -237,18 +237,16 @@ func TestBufferedUsageCountsARefusedWriteAsFailedOnly(t *testing.T) {
 	}
 	setTracingMode(t, rdb, "org", "storage")
 	u := NewBufferedUsageEmitter(rdb, nil, slog.Default(), 0)
-	defer u.Close()
 
 	u.EmitIngestion("org", 1, 1, 100, "")
-	deadline := time.Now().Add(5 * time.Second)
-	for u.UsageSnapshot().Failed != 1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("refused write not counted as failed: %+v", u.UsageSnapshot())
-		}
-		time.Sleep(time.Millisecond)
+	// It waits for Redis, and is a failure only when it is given up.
+	waitFor(t, func() bool { return u.UsageSnapshot().Kept == 1 })
+	if got := u.UsageSnapshot(); got.Failed != 0 {
+		t.Fatalf("an event that waits counts as failed: %+v", got)
 	}
-	if got := u.UsageSnapshot(); got.Dropped != 0 || got.Written != 0 {
-		t.Fatalf("refused write snapshot=%+v, want dropped=0 written=0", got)
+	u.Close()
+	if got := u.UsageSnapshot(); got.Failed != 1 || got.Dropped != 0 || got.Written != 0 || got.Kept != 0 {
+		t.Fatalf("refused write snapshot=%+v, want failed=1 dropped=0 written=0 kept=0", got)
 	}
 }
 

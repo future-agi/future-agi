@@ -1,4 +1,4 @@
-import React, { useId, useRef } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Button from "@mui/material/Button";
 import DialogActions from "@mui/material/DialogActions";
@@ -11,14 +11,17 @@ import { ClosableDialog } from "src/components/custom-dialog";
 
 import ActionError from "./ActionError";
 import KeepTrafficChoice from "./KeepTrafficChoice";
+import { OVERTAKEN, switchNews } from "./actionCopy";
 import { useDeploymentAction } from "./useDeploymentAction";
 import { useSwitchover } from "./useSwitchover";
+import { useUnansweredSwitch } from "./useUnansweredSwitch";
 
 /** Start the live revision again from its own files and settings. */
 export default function RedeployDialog({ deployment, onClose }) {
   const { enqueueSnackbar } = useSnackbar();
   const textId = useId();
-  const revision = deployment.liveRevision;
+  // The one that was asked about, also when another one goes live meanwhile.
+  const [revision] = useState(deployment.liveRevision);
   const withSecondCopy = useRef(false);
   const action = useDeploymentAction(deployment, "redeploy", {
     onSuccess: () => {
@@ -27,8 +30,27 @@ export default function RedeployDialog({ deployment, onClose }) {
     },
   });
   const switchover = useSwitchover(deployment, revision, action.isPending);
+  const question = useUnansweredSwitch(deployment, {
+    // The server records it as a restart: the same revision starts again.
+    action: "restart",
+    revision,
+    expected: revision,
+    isPending: action.isPending,
+    error: action.error,
+    onStarted: (operation) => {
+      const [text, variant] = switchNews(operation, {
+        going: `Redeploying revision ${revision}`,
+        done: `Revision ${revision} is redeployed`,
+      });
+      enqueueSnackbar(text, { variant });
+      onClose();
+    },
+  });
+
+  const error = question.isOver ? null : action.error;
 
   const submit = () => {
+    question.noteSent();
     withSecondCopy.current = switchover.keep;
     action.start({
       revisionId: revision,
@@ -66,9 +88,9 @@ export default function RedeployDialog({ deployment, onClose }) {
             }}
           />
         )}
-        {action.error && (
+        {(error || question.isOvertaken) && (
           <ActionError
-            error={action.error}
+            error={question.isOvertaken ? OVERTAKEN : error}
             kind="redeploy"
             withSecondCopy={withSecondCopy.current}
             canSwitchOff={switchover.offered}
@@ -95,7 +117,7 @@ export default function RedeployDialog({ deployment, onClose }) {
           variant="contained"
           color="primary"
           onClick={submit}
-          disabled={action.isPending}
+          disabled={action.isPending || question.isStale}
           data-testid="confirm-redeploy"
         >
           {!action.isPending && `Redeploy revision ${revision}`}

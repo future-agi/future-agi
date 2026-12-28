@@ -1,6 +1,7 @@
 import structlog
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -13,7 +14,7 @@ from agentcc.serializers.email_alert import (
 )
 from agentcc.services.email_sender import (
     alert_email_worker_available,
-    send_alert_email,
+    send_test_email,
 )
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -101,6 +102,8 @@ class AgentccEmailAlertViewSet(
                 return self._gm.bad_request(serializer.errors)
             alert = serializer.save()
             return self._gm.success_response(AgentccEmailAlertSerializer(alert).data)
+        except ValidationError as e:  # the alert changed since it was read
+            return self._gm.bad_request(e.detail)
         except Exception as e:
             logger.exception("email_alert_update_error", error=str(e))
             return self._gm.bad_request(str(e))
@@ -130,13 +133,17 @@ class AgentccEmailAlertViewSet(
                 return self._gm.bad_request(serializer.errors)
 
             recipient_override = serializer.validated_data.get("recipient_override")
-            result = send_alert_email(
-                alert=instance,
-                event_type="test.email",
-                context={"message": "This is a test email from Agentcc Gateway."},
-                recipient_override=recipient_override,
-            )
+            result = send_test_email(instance, recipient_override)
 
+            if result.get("unconfirmed"):
+                who = "mail server" if instance.provider == "smtp" else "email provider"
+                return self._gm.success_response(
+                    {
+                        "message": f"The {who} took the test email and has not confirmed "
+                        "it yet. Check the inbox.",
+                        "unconfirmed": True,
+                    }
+                )
             if result.get("success"):
                 return self._gm.success_response(
                     {"message": "Test email sent successfully."}

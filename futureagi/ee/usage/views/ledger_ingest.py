@@ -3,8 +3,9 @@
 A service credential only (``Authorization: Bearer fa_ledger_...``): a session,
 cookie or user API key is 401. Whole-request answers: 401 ``unauthenticated``,
 403 for a disabled credential, 400 for a body that is not an
-``IngestRequest``, 413 for more than 500 items, 503 when the database is down
-(the producer retries the same bytes). Otherwise 200 with one result per item,
+``IngestRequest``, 413 for more than 500 items, 503 when the database is down or
+no price catalog can be read (the producer retries the same bytes). Otherwise 200
+with one result per item,
 in request order (``services/usage_ingest.py``).
 """
 
@@ -88,4 +89,6 @@ class UsageEventIngestView(APIView):
                 error_body("unavailable", "The billing ledger is unavailable."),
                 status=503,
             )
+        except usage_ingest.CatalogMissing as missing:
+            return Response(error_body("unavailable", str(missing.detail)), status=503)
         return Response({"results": [r.as_json() for r in results]})

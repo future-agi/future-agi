@@ -2,6 +2,7 @@ package credits
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"math"
@@ -12,11 +13,10 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
-
-const defaultKeyHoldTTL = 5 * time.Minute
 
 // RedisCreditBackend is an optional interface for Redis-backed managed-key
 // credit balances.
@@ -67,21 +67,54 @@ type pendingKeySettle struct {
 
 // keyFlushBatch is how many queued items are sent in one go: a key's calls wait
 // for its lock meanwhile.
-const keyFlushBatch = 16
+const (
+	keyFlushBatch        = 16
+	maxPendingKeyQueue   = 10_000
+	keyHoldBalanceAbsent = -2 // matches redisstate.KeyHoldBalanceAbsent
+)
 
 type keyHoldState struct {
 	mu                 sync.Mutex
 	heldMicros         int64 // sum of active pod-local holds not yet settled or released
 	pendingTTLReleases []string
 	pendingTTLSettles  []pendingKeySettle
+	releaseQueueCapped bool
+	settleQueueCapped  bool
 
-	// owedSeedMicros is the balance that this gateway could not seed at its
-	// start, because the store did not answer. The first answer to the seed, or
-	// the first balance that the store shows, ends it: when the store loses a
-	// balance later, another gateway may have charged the key, and nobody knows
-	// the right amount any more.
+	// owedSeed / owedSeedMicros is the balance that this gateway could not seed
+	// at its start, because the store did not answer. The first answer to the
+	// seed, or the first balance that the store shows, ends it: when the store
+	// loses a balance later, another gateway may have charged the key, and
+	// nobody knows the right amount any more.
+	owedSeed       bool
 	owedSeedMicros int64
 	balanceLost    bool // the store has no balance, and the log says so
+}
+
+func (s *keyHoldState) enqueueRelease(keyID, holdID string) {
+	if len(s.pendingTTLReleases) >= maxPendingKeyQueue {
+		s.pendingTTLReleases = append(s.pendingTTLReleases[1:], holdID)
+		if !s.releaseQueueCapped {
+			s.releaseQueueCapped = true
+			slog.Warn("prepaid key: pending release queue reached capacity; dropping oldest release (Redis TTL will reclaim)",
+				"key_id", keyID, "limit", maxPendingKeyQueue)
+		}
+		return
+	}
+	s.pendingTTLReleases = append(s.pendingTTLReleases, holdID)
+}
+
+func (s *keyHoldState) enqueueSettle(keyID string, item pendingKeySettle) {
+	if len(s.pendingTTLSettles) >= maxPendingKeyQueue {
+		s.pendingTTLSettles = append(s.pendingTTLSettles[1:], item)
+		if !s.settleQueueCapped {
+			s.settleQueueCapped = true
+			slog.Error("prepaid key: pending settlement queue reached capacity; dropping oldest pending charge",
+				"key_id", keyID, "limit", maxPendingKeyQueue)
+		}
+		return
+	}
+	s.pendingTTLSettles = append(s.pendingTTLSettles, item)
 }
 
 func (s *keyHoldState) queued() int {
@@ -104,14 +137,19 @@ func (s *keyHoldState) unbookedMicros() (sum int64) {
 
 // noBalance notes that the store has no balance for the key: the holds of the
 // queued charges are gone with it. It logs once for each loss.
-func (s *keyHoldState) noBalance(keyID string) {
+func (s *keyHoldState) noBalance(keyID string, hasCreditBalance bool) {
 	for i := range s.pendingTTLSettles {
 		s.pendingTTLSettles[i].heldMicros = 0
 	}
-	if s.owedSeedMicros > 0 || s.balanceLost {
+	if s.owedSeed || s.balanceLost {
 		return
 	}
 	s.balanceLost = true
+	if !hasCreditBalance {
+		slog.Error("prepaid key: key has no credit_balance configured and no balance in Redis; its calls get 503 credit_state_unavailable until a balance is configured or topped up",
+			"key_id", keyID, "queued_charges", len(s.pendingTTLSettles), "queued_micros", s.unbookedMicros())
+		return
+	}
 	slog.Error("prepaid key: Redis has no balance for this key; its calls get 503 credit_state_unavailable until Redis is restored from a backup or a gateway is restarted. "+
 		"A restart forgets earlier spend and the charges that wait in that gateway.",
 		"key_id", keyID, "queued_charges", len(s.pendingTTLSettles), "queued_micros", s.unbookedMicros())
@@ -120,18 +158,24 @@ func (s *keyHoldState) noBalance(keyID string) {
 // setKeyBalance copies the store's balance, less the charges that it does not
 // show yet, to the local key.
 func (p *Plugin) setKeyBalance(key *auth.APIKey, state *keyHoldState, bal int64) int64 {
-	state.owedSeedMicros, state.balanceLost = 0, false
+	state.owedSeed, state.owedSeedMicros, state.balanceLost = false, 0, false
 	bal -= p.unrecordedMicros(key.ID) + state.unbookedMicros()
 	key.SetBalanceMicros(bal)
 	return bal
 }
 
-func (p *Plugin) keyHoldTTLDuration() time.Duration {
+// keyHoldTTLFor is how long the Redis hold of the call under ctx lives when it is
+// neither settled nor released.
+func (p *Plugin) keyHoldTTLFor(ctx context.Context) time.Duration {
 	if p.keyHoldTTL > 0 {
 		return p.keyHoldTTL
 	}
-	return defaultKeyHoldTTL
+	return budget.HoldTTL(ctx, p.maxCallTime)
 }
+
+// SetMaxCallTime gives the plugin the longest that a call may run, for the holds of
+// calls without a deadline; set it before the gateway serves.
+func (p *Plugin) SetMaxCallTime(d time.Duration) { p.maxCallTime = d }
 
 // SetKeyHoldTTL overrides the TTL applied to Redis managed-key holds.
 func (p *Plugin) SetKeyHoldTTL(ttl time.Duration) {
@@ -139,11 +183,10 @@ func (p *Plugin) SetKeyHoldTTL(ttl time.Duration) {
 }
 
 func (p *Plugin) nextKeyHoldID(rc *models.RequestContext) string {
-	seq := p.keyHoldSeq.Add(1)
 	if rc != nil && rc.RequestID != "" {
-		return fmt.Sprintf("%s-%d", rc.RequestID, seq)
+		return fmt.Sprintf("%s-%d", rc.RequestID, p.keyHoldSeq.Add(1))
 	}
-	return fmt.Sprintf("kh-%d-%d", time.Now().UnixNano(), seq)
+	return "kh-" + rand.Text() // no other gateway on this ledger may have it
 }
 
 func (p *Plugin) keyHoldStateFor(keyID string) *keyHoldState {
@@ -246,7 +289,7 @@ func (p *Plugin) estimateKeyHoldMicros(rc *models.RequestContext) int64 {
 // checkKeyBalance atomically checks a managed key's available balance and places
 // a pre-flight reservation before upstream dispatch so concurrent bursts cannot
 // overdraft the key. Redis is authoritative across replicas when reachable.
-func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) checkKeyBalance(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
 	key, keyID := p.managedKey(rc)
 	if key == nil {
 		return pipeline.ResultContinue()
@@ -255,6 +298,10 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 	state := p.keyHoldStateFor(keyID)
 	state.mu.Lock()
 	defer state.mu.Unlock()
+
+	if len(state.pendingTTLSettles) >= maxPendingKeyQueue {
+		return pipeline.ResultError(errKeyCreditStateUnavailable())
+	}
 
 	holdMicros := p.estimateKeyHoldMicros(rc)
 
@@ -267,7 +314,7 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 				// Key is absent from Redis (unseeded/evicted/restarted store):
 				// fail closed rather than conflating missing state with a $0
 				// balance or trusting a potentially stale pod-local copy.
-				state.noBalance(keyID)
+				state.noBalance(keyID, key.BalanceMicros() > 0)
 				return pipeline.ResultError(errKeyCreditStateUnavailable())
 			}
 			// Charges the store refused (a full noeviction Redis) are not in
@@ -292,7 +339,13 @@ func (p *Plugin) checkKeyBalance(rc *models.RequestContext) pipeline.PluginResul
 		if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok {
 			// Kept also when no answer comes: Redis may have taken the hold.
 			holdID = p.nextKeyHoldID(rc)
-			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, p.keyHoldTTLDuration()); ok {
+			ttl := p.keyHoldTTLFor(ctx)
+			rc.Billing.KeyHoldUntil = time.Now().Add(ttl)
+			if newBal, ok := ttlHolder.ReserveKeyHold(keyID, holdID, holdMicros, ttl); ok {
+				if newBal == keyHoldBalanceAbsent {
+					state.noBalance(keyID, key.BalanceMicros() > 0)
+					return pipeline.ResultError(errKeyCreditStateUnavailable())
+				}
 				if newBal < 0 {
 					return pipeline.ResultError(errKeyCreditsExhausted(auth.MicrosToUSD(availMicros)))
 				}
@@ -364,11 +417,12 @@ func (p *Plugin) releaseKeyHold(rc *models.RequestContext) {
 				return
 			}
 			if ok {
-				state.noBalance(keyID)
+				k := p.keyStore.Get(keyID)
+				state.noBalance(keyID, k != nil && k.BalanceMicros() > 0)
 			} else {
 				// Queue idempotent TTL hold release for retry once Redis recovers
 				// (and TTL guarantees automatic reclamation even if this pod dies).
-				state.pendingTTLReleases = append(state.pendingTTLReleases, holdID)
+				state.enqueueRelease(keyID, holdID)
 			}
 			if key := p.keyStore.Get(keyID); key != nil && inRedis {
 				key.AddMicros(holdMicros)
@@ -446,11 +500,11 @@ func (p *Plugin) chargeKey(rc *models.RequestContext) pipeline.PluginResult {
 			if !inRedis {
 				holdMicros = 0 // it may not be there: count the whole charge
 			}
-			state.pendingTTLSettles = append(state.pendingTTLSettles, pendingKeySettle{
+			state.enqueueSettle(keyID, pendingKeySettle{
 				holdID: holdID, actualMicros: micros,
-				heldMicros: holdMicros, heldUntil: rc.StartTime.Add(p.keyHoldTTLDuration())})
+				heldMicros: holdMicros, heldUntil: rc.Billing.KeyHoldUntil})
 			if ok {
-				state.noBalance(keyID)
+				state.noBalance(keyID, key.BalanceMicros() > 0)
 			}
 			if micros >= holdMicros {
 				remaining = key.DeductMicros(micros - holdMicros)
@@ -571,7 +625,7 @@ func (p *Plugin) SeedKeyBalances() {
 	seeded, owed := 0, 0
 	for _, key := range p.keyStore.List() {
 		micros := key.BalanceMicros()
-		if !key.IsManaged() || micros <= 0 {
+		if !key.IsManaged() || micros < 0 {
 			continue
 		}
 		set, answered := store.SeedBalance(key.ID, micros)
@@ -582,8 +636,11 @@ func (p *Plugin) SeedKeyBalances() {
 			owed++
 			state := p.keyHoldStateFor(key.ID)
 			state.mu.Lock()
+			state.owedSeed = true
 			state.owedSeedMicros = micros
 			state.mu.Unlock()
+			slog.Warn("prepaid key: Redis did not answer at the start; key will be seeded when Redis answers",
+				"key_id", key.ID, "configured_balance_usd", auth.MicrosToUSD(micros))
 		}
 	}
 	if seeded > 0 {
@@ -600,12 +657,13 @@ func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState, limit 
 		return
 	}
 	if ttlHolder, ok := p.redisCredit.(RedisTTLKeyHoldBackend); ok && state != nil {
-		if micros := state.owedSeedMicros; micros > 0 {
+		if state.owedSeed {
+			micros := state.owedSeedMicros
 			seeded, answered := ttlHolder.SeedBalance(keyID, micros)
 			if !answered {
 				return
 			}
-			state.owedSeedMicros = 0
+			state.owedSeed, state.owedSeedMicros = false, 0
 			if seeded {
 				slog.Warn("prepaid key: Redis had no balance for this key when it answered again; the key starts at its credit_balance, without earlier spend",
 					"key_id", keyID, "balance_usd", auth.MicrosToUSD(micros))
@@ -633,13 +691,15 @@ func (p *Plugin) flushUnrecordedLocked(keyID string, state *keyHoldState, limit 
 				return
 			}
 			if !exists {
-				state.noBalance(keyID) // the charge waits for one
+				k := p.keyStore.Get(keyID)
+				state.noBalance(keyID, k != nil && k.BalanceMicros() > 0) // the charge waits for one
 				return
 			}
 			state.balanceLost = false
 			state.pendingTTLSettles = state.pendingTTLSettles[1:]
 		}
 		state.pendingTTLReleases, state.pendingTTLSettles = nil, nil // free the arrays
+		state.releaseQueueCapped, state.settleQueueCapped = false, false
 	}
 	v, ok := p.unrecorded.Load(keyID)
 	if !ok {
@@ -723,7 +783,7 @@ func (p *Plugin) replayQueuedKeys(ctx context.Context) {
 			}
 			state.mu.Lock()
 			before := state.queued()
-			if before > 0 || state.owedSeedMicros > 0 || p.unrecordedMicros(keyID) != 0 {
+			if before > 0 || state.owedSeed || p.unrecordedMicros(keyID) != 0 {
 				p.flushUnrecordedLocked(keyID, state, keyFlushBatch)
 			}
 			left, lost := state.queued(), state.balanceLost
@@ -767,6 +827,7 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		ctx = context.Background()
 	}
 	p.stopKeyReplay(ctx) // what it sends is missing in the summary
+	p.stopLateCosts(ctx)
 
 	seen := make(map[string]struct{})
 	var keys []string
@@ -869,7 +930,7 @@ func (p *Plugin) Drain(ctx context.Context) DrainSummary {
 		}
 	}
 	if summary.OrgSettlementsRemaining == 0 {
-		p.voidQueue().Flush(ctx) // after every charge: a void only ends a hold early
+		p.voidQueue().Flush(ctx) // after every charge: these voids only end a hold early
 	}
 	return summary
 }

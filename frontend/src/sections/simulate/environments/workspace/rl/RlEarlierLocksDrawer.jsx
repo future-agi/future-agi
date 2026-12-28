@@ -32,6 +32,7 @@ import {
   RUN_NAME_CELL_SX,
   lockDays,
   pct,
+  runDetail,
   runTitle,
 } from "./rl.constants";
 
@@ -124,14 +125,7 @@ function LockRuns({ envId, lockId, enabled }) {
             {data.results.map((run) => (
               <TableRow key={run.id}>
                 <TableCell sx={RUN_NAME_CELL_SX}>
-                  <RlRunName
-                    name={runTitle(run)}
-                    detail={
-                      run.kind === "untagged"
-                        ? RL_RUNS_COPY.untaggedDetail
-                        : RL_RUNS_COPY.kinds[run.trains]
-                    }
-                  />
+                  <RlRunName name={runTitle(run)} detail={runDetail(run)} />
                 </TableCell>
                 <TableCell sx={NUM_SX}>
                   {run.attempts == null ? DASH : run.attempts.toLocaleString()}

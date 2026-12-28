@@ -93,8 +93,9 @@ vi.mock("../components/TaskHeader", () => ({
 }));
 
 vi.mock("../components/TaskConfigPanel", () => ({
-  default: ({ control, setValue }) => {
+  default: ({ control, getValues, setValue }) => {
     const watchedFilters = useWatch({ control, name: "filters" });
+    const watchedEvals = useWatch({ control, name: "evalsDetails" });
     return (
       <div>
         <div>task config</div>
@@ -141,7 +142,37 @@ vi.mock("../components/TaskConfigPanel", () => ({
         >
           set filters
         </button>
+        <button
+          type="button"
+          data-testid="stage-eval-draft"
+          onClick={() => {
+            const current = getValues?.("evalsDetails") || [];
+            const first = current[0] || { id: "eval-1" };
+            setValue?.(
+              "evalsDetails",
+              [
+                {
+                  ...first,
+                  mapping: { text: "output.value" },
+                  pendingUpdate: {
+                    eval_template: "tpl-1",
+                    name: first.name || "Eval 1",
+                    model: "gpt-4o",
+                    mapping: { text: "output.value" },
+                    config: { mapping: { text: "output.value" } },
+                    error_localizer: false,
+                  },
+                },
+                ...current.slice(1),
+              ],
+              { shouldDirty: true },
+            );
+          }}
+        >
+          stage eval draft
+        </button>
         <span data-testid="test-filters">{JSON.stringify(watchedFilters)}</span>
+        <span data-testid="test-evals">{JSON.stringify(watchedEvals)}</span>
       </div>
     );
   },
@@ -1378,5 +1409,154 @@ describe("TaskDetailPage", () => {
     const [, body] = axiosPatchMock.mock.calls[0];
     expect(body.filters.date_range[0]).not.toBe(savedWindow[0]);
     expect(body.filters.date_preset).toBe("12m");
+  });
+
+  it("sends eval_config_updates on Save and clears pendingUpdate on success", async () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "paused",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    // Leaving/before saving sends no direct config PATCH.
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [url, body] = axiosPatchMock.mock.calls[0];
+    expect(url).toBe("/tracer/eval-task/update_eval_task/");
+    expect(body.evals).toEqual(["eval-1"]);
+    expect(body.eval_config_updates).toEqual([
+      {
+        id: "eval-1",
+        eval_template: "tpl-1",
+        name: "Eval 1",
+        model: "gpt-4o",
+        mapping: { text: "output.value" },
+        config: { mapping: { text: "output.value" } },
+        error_localizer: false,
+      },
+    ]);
+
+    await waitFor(() => {
+      const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+      expect(evals[0]?.pendingUpdate).toBeUndefined();
+    });
+  });
+
+  it("preserves pending evaluator draft across a poll refetch on a pending task", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "pending",
+        name: "Pending Task",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    // Simulate a refetch whose saved config signature changes.
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "pending",
+        name: "Pending Task Updated",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+    expect(evals[0]?.pendingUpdate?.mapping).toEqual({ text: "output.value" });
+    expect(evals[0]?.mapping).toEqual({ text: "output.value" });
+  });
+
+  it("refuses Duplicate while an evaluator draft is unsaved", async () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        name: "Source Task",
+        evals_applied: [{ id: "eval-1", name: "Eval 1" }],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    fireEvent.click(screen.getByRole("button", { name: /actions/i }));
+    const duplicateItem = await screen.findByRole("menuitem", {
+      name: /duplicate/i,
+    });
+    fireEvent.click(duplicateItem);
+
+    const createButton = await screen.findByRole("button", {
+      name: /^create$/i,
+    });
+    fireEvent.click(createButton);
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+    });
+    expect(axiosPostMock).not.toHaveBeenCalled();
   });
 });

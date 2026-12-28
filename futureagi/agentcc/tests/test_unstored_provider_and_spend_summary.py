@@ -273,7 +273,8 @@ class TestProvider24hUnstoredBuckets:
             organization=organization,
             workspace=None,
         )
-        rows = _provider_bucket_stats_rows(req, organization, since)
+        recent = now - timedelta(minutes=5)
+        rows = _provider_bucket_stats_rows(req, organization, since, recent)
         summary = _summarize_provider_stats(rows, None, set())
         assert summary["request_count"] == 5
         assert summary["avg_latency_ms"] == pytest.approx(200.0)

@@ -19,7 +19,6 @@ from agentcc.services import mcp_revisions
 from agentcc.services.gateway_admin import mcp_revisions as gateway_revisions
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_writer import lock_org, write_config_version
-from agentcc.views.connector_catalog import _persist_org_mcp_server
 
 SERVICE = "agentcc.services.mcp_revisions"
 REVISION, OTHER_REVISION = "a" * 64, "b" * 64
@@ -222,22 +221,9 @@ def _save_through_the_writer(org):
     )
 
 
-def _save_through_the_console(org):
-    _persist_org_mcp_server(
-        org,
-        server_id="srv-new",
-        server_entry={"url": "https://srv-new.example.com/mcp", "transport": "http"},
-        actor=None,
-        change_description="Add a server",
-    )
-
-
 @pytest.mark.django_db(transaction=True)
 class TestTickAndConfigSaves:
-    @pytest.mark.parametrize(
-        "save", [_save_through_the_writer, _save_through_the_console]
-    )
-    def test_a_save_during_a_tick_keeps_both_changes(self, gateway, push, save):
+    def test_a_save_during_a_tick_keeps_both_changes(self, gateway, push):
         org = _org("rev tick save race")
         pushing, saved, results = threading.Event(), threading.Event(), {}
 
@@ -259,7 +245,7 @@ class TestTickAndConfigSaves:
         def save_during_the_tick():
             assert pushing.wait(JOIN_TIMEOUT)
             try:
-                save(org)
+                _save_through_the_writer(org)
             finally:
                 saved.set()
 

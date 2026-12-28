@@ -21,7 +21,7 @@ vi.mock("../useObserveTopicColumn", () => ({
 import TopicColumnHeader from "../TopicColumnHeader";
 import { lensMenuTopics, topicFilterSearch } from "../topicColumnMenu";
 import TopicColumnCell from "../TopicColumnCell";
-import { topicColumnDef } from "../topicColumnDef";
+import { loadPageTopics, topicColumnDef } from "../topicColumnDef";
 import {
   TOPIC_COLUMN_ID,
   resetTopicLookups,
@@ -221,6 +221,70 @@ describe("a row's Topic cell", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getAllByText("—")).toHaveLength(2);
     expect(http.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a page of the Trace list", () => {
+  const SESSION = "5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11";
+  // Two turns of one session, named by the customer, and a trace in none.
+  const rows = [
+    { trace_id: "t1", trace_session_id: SESSION, "session.id": "wc-9035" },
+    { trace_id: "t2", trace_session_id: SESSION, "session.id": "wc-9035" },
+    { trace_id: "t3", trace_session_id: null },
+  ];
+  const cells = (unit) => (
+    <>
+      {rows.map((data) => (
+        <TopicColumnCell
+          key={data.trace_id}
+          data={data}
+          projectId="p1"
+          list="traces"
+          unit={unit}
+        />
+      ))}
+    </>
+  );
+  const asked = () => http.post.mock.calls.map(([, body]) => body.unit_ids);
+  const answered = (id) =>
+    http.post.mockResolvedValue({
+      data: {
+        result: {
+          topics: {
+            [id]: [{ lens: "want", topic_id: REFUND, name: "Refund status" }],
+          },
+        },
+      },
+    });
+  const load = (unit) =>
+    act(async () => {
+      loadPageTopics(
+        { enabled: true, unit },
+        { projectId: "p1", list: "traces" },
+        rows,
+      );
+    });
+
+  it("shows each trace its session's topic, asked for by id", async () => {
+    answered(SESSION);
+    await load("sessions");
+    mount(cells("sessions"));
+    expect(asked()).toEqual([[SESSION]]);
+    expect(screen.getAllByRole("link", { name: "Refund status" })).toHaveLength(
+      2,
+    );
+    expect(screen.getAllByText("—")).toHaveLength(1);
+  });
+
+  it("shows each trace its own topic where Topics counts traces", async () => {
+    answered("t2");
+    await load("traces");
+    mount(cells("traces"));
+    expect(asked()).toEqual([["t1", "t2", "t3"]]);
+    expect(screen.getAllByRole("link", { name: "Refund status" })).toHaveLength(
+      1,
+    );
+    expect(screen.getAllByText("—")).toHaveLength(2);
   });
 });
 

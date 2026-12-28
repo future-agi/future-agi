@@ -588,7 +588,7 @@ def outbound():
         patch(
             "agentcc.services.config_push.push_org_config", return_value=True
         ) as config_push,
-        patch("agentcc.views.email_alert.send_alert_email") as send_email,
+        patch("agentcc.views.email_alert.send_test_email") as send_email,
     ):
         gateway_client.return_value.health_check.return_value = {"status": "ok"}
         auth_bridge.sync_keys.return_value = 0

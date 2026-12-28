@@ -4,6 +4,7 @@
 // Error Feed issues, and Run results).
 // The create body's own types come from the generated contract.
 
+import type { ObserveKind } from "src/api/simulate-environments/evidenceReview";
 import type {
   EvidenceDatasetColumnsApiRoles,
   EvidenceErrorFeedPickApi,
@@ -13,9 +14,10 @@ import type {
   EvidenceSelectionApi,
   EvidenceTranscriptInputApi,
 } from "src/generated/api-contracts/api.schemas";
+import { paths } from "src/routes/paths";
 
 export type ImportKind = EvidenceImportCreateApiSourceKind;
-export type ObserveKind = "session" | "call" | "trace";
+export type { ObserveKind };
 
 // The tiles of the drawer, by id.
 export type SourceId =
@@ -36,12 +38,27 @@ export interface SourcePanelEnv {
 // Every source matching an Observe filter, sent as is in place of ids.
 export type ObserveSelection = EvidenceSelectionApi;
 
+// The Insights topic the picks came from. It is kept with the import, so the
+// topic's page finds the tests its sessions became; `filters` says in words
+// what that page was narrowed to.
+export interface PickedTopic {
+  // None for a topic of a saved report: it has no page that finds them again.
+  topic_id?: string;
+  name: string;
+  filters?: string;
+  // Which of the picks are the topic's, where others were picked beside them.
+  source_ids?: string[];
+}
+
 export interface ObservePreselect {
   kind?: ObserveKind;
   projectId?: string;
   ids?: string[];
   selection?: ObserveSelection;
   fromObserve?: boolean;
+  topic?: PickedTopic;
+  // The days the picks are from, so the list can show them.
+  window?: { start: string; end: string };
 }
 
 export interface ErrorFeedPreselect {
@@ -86,6 +103,7 @@ export interface ObservePicks {
   ids?: string[];
   selection?: ObserveSelection;
   simulated?: boolean;
+  topic?: PickedTopic;
 }
 
 export interface ErrorFeedPicks {
@@ -135,6 +153,12 @@ export const HANDOFF_PARAMS = [
   "run",
 ] as const;
 
+// Where Observe picks land: the environment's Add scenarios drawer, on "From
+// production", with the picks in router state. A filter does not fit in a
+// URL, so a reload keeps the tile and loses the picks.
+export const handoffTarget = (envId: string, kind: ObserveKind) =>
+  `${paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios")}&${ADD_PARAM}=production&kind=${kind}`;
+
 const ADD_TO_SOURCE: Record<string, SourceId> = {
   production: "observe",
   observe: "observe",
@@ -166,6 +190,8 @@ interface RouterState {
   kind?: string;
   ids?: string[];
   selection?: ObserveSelection;
+  topic?: PickedTopic;
+  window?: { start: string; end: string };
   row_ids?: string[];
   selected_all_rows?: boolean;
 }
@@ -221,6 +247,8 @@ export function readHandoff(
         ids: routed.ids,
         selection: routed.selection,
         fromObserve: Boolean(routed.ids?.length || routed.selection),
+        ...(routed.topic ? { topic: routed.topic } : {}),
+        ...(routed.window ? { window: routed.window } : {}),
       },
     };
   }

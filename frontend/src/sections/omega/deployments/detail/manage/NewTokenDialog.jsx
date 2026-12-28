@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { replayBlockProps } from "src/utils/replay-block";
 
+import { isUncertain } from "../../api/idempotency";
 import {
   newIdempotencyKey,
   retryIdempotent,
@@ -27,13 +28,9 @@ import {
 import { absoluteTime, isBusy } from "../../lib/format";
 import { isHostOnly } from "../../lib/reach";
 import ActionError from "../actions/ActionError";
+import { useRefreshDeployments } from "../actions/useDeploymentAction";
 
 const A_DAY = 24 * 60 * 60;
-
-/** No answer, or none that says so: the token may be made or not. */
-const isUncertain = (error) =>
-  !(error?.status >= 400 && error.status < 500) &&
-  error?.code !== "deployments_unavailable";
 
 const isAhead = (iso) => Date.parse(iso) > Date.now();
 
@@ -54,6 +51,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   // somebody else may have made one: read it before saying what will happen.
   const detail = useDeployment(id, { refetchOnMount: "always" });
   const now = detail.data ?? deployment;
+  const refresh = useRefreshDeployments();
   const [openedAt] = useState(() => Date.now());
   const read = detail.dataUpdatedAt >= openedAt;
   const [keepOld, setKeepOld] = useState(true);
@@ -225,7 +223,15 @@ export default function NewTokenDialog({ deployment, onClose }) {
               </Alert>
             )}
             {rotate.error && !uncertain && (
-              <ActionError error={rotate.error} kind="token" onRetry={send} />
+              <ActionError
+                error={rotate.error}
+                kind="token"
+                onRetry={send}
+                onRefresh={async () => {
+                  await refresh();
+                  onClose();
+                }}
+              />
             )}
           </>
         )}

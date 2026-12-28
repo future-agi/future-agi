@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -113,6 +114,26 @@ func ProviderFailureAnswer(err error) bool {
 // shutdown deadline ended.
 var ErrServerShutdown = errors.New("server shutdown")
 
+// ErrBatchCut is ErrServerShutdown for an item of a batch: its call still ran when the
+// gateway had to end, or this gateway lost the batch. Nobody gets the answer, so the
+// organization does not pay for the call on Future AGI credits.
+var ErrBatchCut = fmt.Errorf("%w: the batch ends", ErrServerShutdown)
+
+type serverStopKey struct{}
+
+// WithServerStop is ctx with the context that ends when the gateway cancels
+// its requests, for work that goes on after its request's own context has
+// ended: that one cannot tell it of a stop.
+func WithServerStop(ctx, stop context.Context) context.Context {
+	return context.WithValue(ctx, serverStopKey{}, stop)
+}
+
+// ServerStop is the context that WithServerStop put into ctx, or nil.
+func ServerStop(ctx context.Context) context.Context {
+	stop, _ := ctx.Value(serverStopKey{}).(context.Context)
+	return stop
+}
+
 // ShutdownError is the error of a provider call that returned err when the
 // gateway's shutdown cut it: the gateway's own 503, neither the client's
 // cancel nor the provider's failure. nil when the shutdown did not end ctx, or
@@ -137,4 +158,12 @@ func ErrEndedBeforeCall(ctx context.Context) *APIError {
 		return cut
 	}
 	return ErrRequestTimeout("request timed out before provider call")
+}
+
+// ErrEndedBeforeSend is ErrEndedBeforeCall for a call whose adapter had sent nothing
+// (APIError.NotSent).
+func ErrEndedBeforeSend(ctx context.Context) *APIError {
+	err := ErrEndedBeforeCall(ctx)
+	err.NotSent = true
+	return err
 }

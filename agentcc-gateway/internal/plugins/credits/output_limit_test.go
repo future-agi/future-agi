@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -116,7 +118,10 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 			s.DefaultMaxOutputTokens = 2_000
 			p.SetSettings(s)
 		}, []int{2_000}},
-		{"an owned request", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.OwnedRequired = true }, nil},
+		{"an owned request", func(_ *Plugin, rc *models.RequestContext) { rc.Billing.OwnedRequired = true }, []int{65_536, 16_384, 4_096}},
+		{"an inclusive request", func(_ *Plugin, rc *models.RequestContext) {
+			rc.Billing.ReservePrice = &models.PriceCard{Inclusive: &models.InclusivePrice{Model: "m"}}
+		}, nil},
 		{"a document beside the text", func(_ *Plugin, rc *models.RequestContext) {
 			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"text","text":"hi"},{"type":"file","file":{"file_id":"f"}}]`)
 		}, []int{16_384, 4_096}},
@@ -314,8 +319,9 @@ func TestUnansweredCallPaysNeitherForAStepNorForTheLargerLimit(t *testing.T) {
 			if sent != tc.sent || spent != want || want == 0 || low <= want {
 				t.Errorf("sent %d, spent %d, want %d and %d", sent, spent, tc.sent, want)
 			}
-			if tc.sent > 0 && held <= low || tc.sent == 0 && held != low {
-				t.Errorf("held %d beside %d with the smallest limit", held, low)
+			// Without a limit the hold covers the model's maximum of 128,000 tokens.
+			if tc.sent > 0 && held >= low || tc.sent == 0 && held != low {
+				t.Errorf("held %d beside %d without a limit from the gateway", held, low)
 			}
 		})
 	}
@@ -350,5 +356,56 @@ func TestPrepaidKeyGetsTheGatewaysLimitOnlyOnCredits(t *testing.T) {
 				t.Errorf("limit %d, key held %d, want %d and %d", rc.Billing.OutputLimit, rc.Billing.KeyHoldMicros, tc.sent, tc.hold)
 			}
 		})
+	}
+}
+
+// With managed.catalogue_families enabled, every managed call is owned
+// (OwnedRequired). A call without max_tokens still receives a gateway output
+// limit and holds for that limit, while an unanswered call charges only the
+// base unanswered estimate both immediately and on crash recovery.
+func TestOwnedRequestWithoutMaxTokensGetsOutputLimitAndUnansweredCharge(t *testing.T) {
+	g := newManagedGateway(t, 1<<40)
+	rc := chatWithoutLimit("req-owned-limit")
+	defer rc.Release()
+	rc.Billing.OwnedRequired = true
+
+	base := admission.WorstCase(rc, rc.Provider, rc.Request.Model, g.plugin.prices, g.plugin.settings.markupBps(), g.plugin.settings.ReserveDefaultOutputTokens)
+	if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("ProcessRequest: %v", res.Error)
+	}
+	if !rc.Billing.OwnedRequest {
+		t.Fatal("OwnedRequest = false, want true")
+	}
+	if rc.Billing.OutputLimit != 65_536 {
+		t.Fatalf("OutputLimit = %d, want 65536", rc.Billing.OutputLimit)
+	}
+	if rc.Billing.HoldMicros <= base.Micros {
+		t.Fatalf("HoldMicros = %d, want > base %d", rc.Billing.HoldMicros, base.Micros)
+	}
+	id := rc.Billing.OwnedAttemptID
+	if err := g.plugin.BeginInclusive(rc, id); err != nil {
+		t.Fatalf("BeginInclusive: %v", err)
+	}
+	journal, err := g.mem.ReadOwnedJournal(context.Background(), testOrg, rc.RequestID)
+	if err != nil {
+		t.Fatalf("ReadOwnedJournal: %v", err)
+	}
+	recovered := journal.RecoveryRecord(testOrg, rc.RequestID, time.Now()).BilledMicros
+	rc.AddAttempt(models.Attempt{
+		FinancialID:            id,
+		Provider:               rc.Provider,
+		Model:                  rc.Request.Model,
+		CredentialType:         models.CredentialManaged,
+		Outcome:                models.OutcomeTimeout,
+		DispatchedWithoutUsage: true,
+		Pricing:                models.NewAttemptPricing(&rc.Billing),
+	})
+	g.plugin.ProcessResponse(context.Background(), rc)
+	a := g.account(t)
+	if a.HeldMicros != 0 {
+		t.Errorf("HeldMicros = %d, want 0", a.HeldMicros)
+	}
+	if a.SpentMicros != base.Micros || recovered != base.Micros {
+		t.Errorf("spent %d, recovered %d, want base unanswered %d (hold was %d)", a.SpentMicros, recovered, base.Micros, rc.Billing.HoldMicros)
 	}
 }

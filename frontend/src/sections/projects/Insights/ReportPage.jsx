@@ -65,7 +65,7 @@ import { checksText } from "./insightsFindings";
 import { formatCount, runOutcome, runReadAny } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { isRunActive, lensFor, unitTitle } from "./insightsLenses";
-import { reportMetaParts, summaryIncomplete } from "./insightsReport";
+import { readOnce, reportMetaParts, summaryIncomplete } from "./insightsReport";
 import { shownScopeLabel } from "./insightsScope";
 import { ReportProvider, useReportModel } from "./reportContext";
 import { ErrorState, ToneChip } from "./parts";
@@ -217,11 +217,15 @@ export function ReportHeader({
   return (
     <Stack
       direction="row"
-      spacing={2}
+      flexWrap="wrap"
+      columnGap={2}
+      rowGap={1}
       alignItems="flex-start"
       justifyContent="space-between"
     >
-      <Box sx={{ minWidth: 0, flex: 1 }}>
+      {/* Where the name would have less than 240px beside the actions, they
+          go under it. */}
+      <Box sx={{ minWidth: 0, flex: "1 1 240px" }}>
         {/* In the hub the report's question is its name's tooltip, not a
             second heading over the findings. */}
         <InlineName
@@ -699,6 +703,22 @@ export default function ReportPage({
   // In the hub, a category picked on the share card is shown in the table
   // below; a row still opens its explorer.
   const [focus, setFocus] = useState(null);
+  const latestRunId = config?.latest_run?.id ?? null;
+  const prevLatestRunIdRef = useRef(latestRunId);
+  useEffect(() => {
+    if (
+      prevLatestRunIdRef.current &&
+      latestRunId &&
+      prevLatestRunIdRef.current !== latestRunId &&
+      config?.id
+    ) {
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === config.id,
+      });
+    }
+    prevLatestRunIdRef.current = latestRunId;
+  }, [config?.id, latestRunId, queryClient]);
 
   const openCategory = useCallback(
     (id) => onView({ category: id, example: null }, { push: true }),
@@ -716,6 +736,7 @@ export default function ReportPage({
       projectId,
       runId: run?.id,
       unit: run?.unit || config?.unit,
+      readOnce: readOnce(run?.result?.engine),
       openCategory,
       // In the hub a category named on the page (a finding's chip, the
       // share card) is focused in the table below, as the design does.
@@ -727,6 +748,7 @@ export default function ReportPage({
       projectId,
       run?.id,
       run?.unit,
+      run?.result?.engine,
       config?.unit,
       openCategory,
       pickCategory,
@@ -789,6 +811,10 @@ export default function ReportPage({
     deleting.run(async () => {
       await deleteConfig(config.id);
       forgetConfig(queryClient, config.id);
+      queryClient.invalidateQueries({
+        queryKey: ["insights", "run"],
+        predicate: (q) => q.state.data?.config_id === config.id,
+      });
       setConfirmDelete(false);
       onDeleted();
       return true;
@@ -928,6 +954,7 @@ export default function ReportPage({
               <Box sx={{ mt: 2 }}>
                 <TrendCard
                   runs={runs}
+                  run={run}
                   runId={effectiveRunId}
                   order={model.order}
                   taxonomy={config.taxonomy}
@@ -993,7 +1020,7 @@ export default function ReportPage({
         content={
           <Stack spacing={1}>
             <Typography variant="body2">
-              “{config.name}” and all {formatCount(runs.length)} of its runs
+              “{config.name}” and all {formatCount(config.run_count ?? runs.length)} of its runs
               will be deleted. This can&apos;t be undone.
             </Typography>
             {deleting.state.status === "error" && (

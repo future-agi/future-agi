@@ -304,6 +304,43 @@ def test_session_page_limits_final_reads(total_traces, limit, offset, final_read
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("total_traces", [None, 2])
+def test_detail_counts_a_traces_tools_and_what_failed(detail_engine, total_traces):
+    execute, insert = detail_engine
+    tool = {"observation_type": "tool", "parent_span_id": "root"}
+    insert(id="root", trace_id="a", observation_type="agent", status="ERROR")
+    insert(id="a1", trace_id="a", name="search", status="OK", **tool)
+    for n, name in enumerate(["send", "refund", "charge", "book", "refund", ""]):
+        insert(id=f"a2{n}", trace_id="a", name=name, status="ERROR", **tool)
+    # The newest version of a call counts, a deleted one does not.
+    insert(id="a3", trace_id="a", name="late", status="ERROR", **tool)
+    insert(id="a3", trace_id="a", name="late", status="OK", _version=9, **tool)
+    insert(id="a4", trace_id="a", name="gone", status="ERROR", **tool)
+    insert(id="a4", trace_id="a", name="gone", is_deleted=1, _version=9, **tool)
+    # A step that failed below the root is neither a tool nor the run.
+    later = START + timedelta(minutes=1)
+    insert(id="root", trace_id="b", start_time=later, status="OK")
+    insert(
+        id="b1",
+        trace_id="b",
+        parent_span_id="root",
+        observation_type="llm",
+        start_time=later,
+        status="ERROR",
+    )
+
+    rows = {row["trace_id"]: row for row in page(execute, total_traces=total_traces)}
+    counted = ("tool_count", "failed_tool_count", "failed_tools", "run_failed")
+    assert [rows["a"][key] for key in counted] == [
+        8,
+        6,
+        ["book", "charge", "refund"],
+        1,
+    ]
+    assert [rows["b"][key] for key in counted] == [0, 0, [], 0]
+
+
+@pytest.mark.integration
 def test_page_rechecks_session_membership_within_selected_trace(detail_engine):
     execute, insert = detail_engine
     insert(id="member", trace_id="shared", input="member", cost=1)

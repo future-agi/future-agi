@@ -138,4 +138,59 @@ describe("OverviewTab EventsUsersChart redraw on equal-length data changes", () 
       2, 3, 9,
     ]);
   });
+
+  it("labels the low-volume summary as All time when showing all-time event and user totals", () => {
+    mockOverview.mockReturnValue({
+      data: {
+        representative_total: 42,
+        events_over_time: [
+          { date: "2026-12-01", errors: 1, users: 0 },
+          { date: "2026-12-02", errors: 2, users: 0 },
+        ],
+        representative_traces: [],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <OverviewTab
+        _error={{
+          cluster_id: "cluster-low-volume",
+          project_id: "proj-1",
+          source: "scanner",
+          users_affected: 7,
+        }}
+      />,
+    );
+
+    expect(apexConstructor).not.toHaveBeenCalled();
+    expect(screen.getByText("All time")).toBeInTheDocument();
+    expect(screen.queryByText("Last 7 days")).not.toBeInTheDocument();
+    expect(screen.getByText("42 events · 7 users")).toBeInTheDocument();
+  });
+
+  it("omits the user count suffix when users_affected is not provided", () => {
+    mockOverview.mockReturnValue({
+      data: {
+        representative_total: 1,
+        events_over_time: [{ date: "2026-12-01", errors: 1, users: 0 }],
+        representative_traces: [],
+      },
+      isLoading: false,
+    });
+
+    render(
+      <OverviewTab
+        _error={{
+          cluster_id: "cluster-no-users",
+          project_id: "proj-1",
+          source: "scanner",
+        }}
+      />,
+    );
+
+    expect(screen.getByText("All time")).toBeInTheDocument();
+    expect(screen.getByText("1 event")).toBeInTheDocument();
+    expect(screen.queryByText(/\d+\s+users?/i)).not.toBeInTheDocument();
+  });
 });

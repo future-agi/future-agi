@@ -40,10 +40,10 @@ const agentSignalTimeout = 200 * time.Millisecond
 // none of its deadline or cancellation, and agentSignalTimeout of its own.
 // The plugin and /v1/feedback call the store on the request's context, which
 // has often expired by then (the gateway timeout fired, or the client went
-// away); an error from that context would count against the circuit breaker
-// every Redis store shares, and three in a row open it for credits, budgets,
-// rate limits and licensing alike. A Redis call slower than the timeout still
-// counts, as it does for those stores. The caller falls back to memory on
+// away); an error from that context would count against the client's circuit
+// breaker, and three in a row open it. A Redis call slower than the timeout
+// still counts, so the client needs a breaker that no other store shares
+// (WithOwnBreaker). The caller falls back to memory on
 // any error, so a failure other than the open breaker (which logs its own
 // opening) is logged here, where it would otherwise pass unseen. fn's ctx
 // shadows the caller's on purpose: every Redis call inside it is bounded.
