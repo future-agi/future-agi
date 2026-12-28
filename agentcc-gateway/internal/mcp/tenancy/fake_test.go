@@ -9,6 +9,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func (f *fakeFactory) build(cfg mcp.ClientConfig) (mcp.UpstreamClient, error) {
 	}
 	if f.failLeft[cfg.URL] > 0 {
 		f.failLeft[cfg.URL]--
-		return nil, fmt.Errorf("connect %s: connection refused", cfg.URL)
+		return nil, fmt.Errorf("connect %s: %w", cfg.URL, syscall.ECONNREFUSED)
 	}
 	u := f.upstreams[cfg.URL]
 	if u == nil {

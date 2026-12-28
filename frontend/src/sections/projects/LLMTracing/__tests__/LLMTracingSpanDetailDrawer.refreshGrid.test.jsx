@@ -45,7 +45,7 @@ describe("LLMTracingSpanDetailDrawer grid refresh after annotation", () => {
         fromSpansView: true,
       },
       setSpanDetailDrawerOpen: vi.fn(),
-      visibleTraces: [{ traceId: "trace-1", projectId: "project-1" }],
+      visibleSpanTraces: [{ traceId: "trace-1", projectId: "project-1" }],
     };
   });
   afterEach(() => {

@@ -23,6 +23,9 @@ export function dsFoundation(theme, density = "compact") {
     MuiCssBaseline: {
       styleOverrides: {
         body: { ...type.body_sm, fontFamily: type.fontFamily },
+        // A browser gives a button a font of its own (Arial), which the small
+        // text styles, that name no family, would be drawn in.
+        button: { fontFamily: "inherit" },
         ":focus-visible": focus,
         "@media (prefers-reduced-motion: reduce)": {
           "*, *::before, *::after": {

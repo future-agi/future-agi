@@ -13,6 +13,15 @@ export const HUB_TABS = Object.freeze({
   REPORTS: "reports",
 });
 
+// The tabs' names on screen. The third is called Insights, as the same
+// screen is in a project's Observe tabs. Its key and addresses stay
+// "reports", which is also what the code's comments call it.
+export const HUB_TAB_LABELS = Object.freeze({
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Insights",
+});
+
 // The source of a voice project. Voice projects have every hub tab: Topics
 // sorts their calls and Reports reads them as traces, like any other
 // project's units. Only the Observe tab bar keeps its own Insights tab from
@@ -69,7 +78,8 @@ export const defaultHubTab = (source, topics = false) =>
   hubTabsFor(source, topics).find((tab) => tab !== HUB_TABS.ASK) ??
   HUB_TABS.ASK;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 // The periods the Topics tab offers, in days (Past 3M reads 90).
 const TOPICS_PERIOD_DAYS = [1, 7, 14, 30, 90];
 
@@ -83,21 +93,43 @@ function calendarDay(start, end, now) {
 }
 
 /**
+ * The Topics period that is `start` to `end` now ("today", "7"), else null.
+ * "Past 7D" is the days up to now (its window ends on the next whole hour),
+ * so seven days that ended before are only their own dates. A page left open
+ * keeps the window it opened on, so these count as now for a day after their
+ * end. Past 24h does for an hour: a day later it is another day.
+ */
+export function periodOfWindow(start, end, now = Date.now()) {
+  const from = Date.parse(start);
+  const to = Date.parse(end);
+  const day = calendarDay(from, to, now);
+  if (day) return day;
+  const days = (to - from) / DAY_MS;
+  const keptFor = days > 1 ? DAY_MS : HOUR_MS;
+  const endsNow = to - now < HOUR_MS && now - to < keptFor;
+  return endsNow && TOPICS_PERIOD_DAYS.includes(days) ? String(days) : null;
+}
+
+/**
  * The query string a topic page hands back to the Topics tab: the topic's
  * lens, then the page's period as `days` and its filters as `cohort`, so the
  * overview opens on what the topic page showed. A topic page holds its
- * period as `start` and `end`; only a whole Topics period goes back.
+ * period as `start` and `end`; one that is no Topics period now goes back so.
  */
 export function topicsTabSearch(lens, search = "", now = Date.now()) {
   const from = new URLSearchParams(search);
   const next = new URLSearchParams({ lens });
-  const start = Date.parse(from.get("start"));
-  const end = Date.parse(from.get("end"));
-  let days = Number(from.get("days"));
-  if (!TOPICS_PERIOD_DAYS.includes(days)) days = (end - start) / DAY_MS;
-  const day = from.has("days") ? null : calendarDay(start, end, now);
-  if (day) next.set("days", day);
-  else if (TOPICS_PERIOD_DAYS.includes(days)) next.set("days", String(days));
+  const start = from.get("start");
+  const end = from.get("end");
+  const days = Number(from.get("days"));
+  const period = TOPICS_PERIOD_DAYS.includes(days)
+    ? String(days)
+    : periodOfWindow(start, end, now);
+  if (period) next.set("days", period);
+  else if (Date.parse(start) < Date.parse(end)) {
+    next.set("start", start);
+    next.set("end", end);
+  }
   const cohort = from.get("cohort");
   if (cohort) next.set("cohort", cohort);
   return next.toString();

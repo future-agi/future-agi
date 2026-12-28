@@ -245,6 +245,33 @@ def test_all_tracks_made_deletes_the_raw_recording_and_clears_an_old_error():
     }
 
 
+@pytest.mark.parametrize(
+    ("stored_room", "egress_room", "made"),
+    [
+        ("sip__15550100_a", "sip__15550100_a", True),
+        ("sip__15550100_a", "sip__15550199_b", False),
+        ("other-room", "other-room", False),
+    ],
+)
+def test_tracks_are_made_from_the_phone_room_stored_as_the_room_name(
+    stored_room, egress_room, made
+):
+    """The provider call id still names the dispatch room (call_call-1)."""
+    from ee.voice.services.livekit.service import PROVIDER_KEY
+
+    stream = MagicMock(side_effect=_output_url)
+    result, _, delete, _ = _extract(
+        {PROVIDER_KEY: {"egress_id": "EG_1", "room_name": stored_room}},
+        stream=stream,
+        response_room=egress_room,
+    )
+
+    assert stream.called is made
+    assert delete.called is made
+    assert bool(result.recording_url) is made
+    assert (result.error is None) is made
+
+
 def test_empty_track_url_keeps_raw_recording():
     from ee.voice.services.livekit.service import PROVIDER_KEY
 

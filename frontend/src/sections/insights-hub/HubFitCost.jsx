@@ -6,7 +6,7 @@ import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { costLine } from "./hubFitCostLine";
 import { HUB_TABS } from "./insightsHubLinks";
 
-// "Credits per 1,000 sessions: Topics ~2 · Ask ~59 · Reports ~1,000", under
+// "Credits per 1,000 sessions: Topics ~2 · Ask ~59 · Insights ~1,000", under
 // the hand-offs in "How they fit together": what each of the project's tabs
 // costs for the same number of units, from the project's prices (E38). Topics
 // is priced at the model it reads with (Fast unless its settings say

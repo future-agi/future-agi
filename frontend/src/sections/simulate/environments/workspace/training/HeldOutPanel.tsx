@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Alert,
   Box,
@@ -6,20 +7,22 @@ import {
   Chip,
   Collapse,
   LinearProgress,
-  MenuItem,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from "@mui/material";
+import { useForm } from "react-hook-form";
+import { getApiErrorText } from "src/utils/apiError";
 import {
   type RlUiHeldOutItem,
   useStartRlHeldOutEvaluation,
 } from "src/api/simulate-environments/rlTraining";
+import { type HeldOutFormValues, heldOutFormSchema } from "./heldOutFormSchema";
+import StartHeldOutForm from "./StartHeldOutForm";
 
 export interface HeldOutPanelProps {
   environmentId: string;
@@ -53,6 +56,11 @@ function stateColor(
   return "default";
 }
 
+function startErrorMessage(err: unknown): string | null {
+  if (!err) return null;
+  return getApiErrorText(err) || "Could not start blind evaluation.";
+}
+
 export default function HeldOutPanel({
   environmentId,
   runRef = null,
@@ -65,53 +73,56 @@ export default function HeldOutPanel({
   onDownloadEvalCard,
 }: HeldOutPanelProps) {
   const [formOpen, setFormOpen] = useState(false);
-  const [checkpoint, setCheckpoint] = useState(defaultCheckpoint || "");
-  const [trains, setTrains] = useState<"model" | "agent">(defaultTrains);
-  const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState("");
-  const [trials, setTrials] = useState(1);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!formOpen) {
-      setCheckpoint(defaultCheckpoint || "");
-      setTrains(defaultTrains);
-    }
-  }, [defaultCheckpoint, defaultTrains, formOpen]);
-
   const startMutation = useStartRlHeldOutEvaluation(environmentId);
+  // Kept here, not in the collapsed form, so the endpoint and model typed for
+  // one evaluation are still there for the next.
+  const form = useForm<HeldOutFormValues>({
+    resolver: zodResolver(heldOutFormSchema),
+    defaultValues: {
+      checkpoint: defaultCheckpoint || "",
+      trains: defaultTrains,
+      trials: 1,
+      baseUrl: "",
+      model: "",
+      apiKey: "",
+    },
+  });
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSubmitError(null);
-    if (!checkpoint.trim() || !baseUrl.trim() || !apiKey.trim()) {
-      setSubmitError("Checkpoint ID, policy base URL, and API key are required.");
-      return;
-    }
-    try {
-      await startMutation.mutateAsync({
-        checkpoint: checkpoint.trim(),
-        trains,
-        trials,
-        ...(runRef ? { run_ref: runRef } : {}),
-        policy: {
-          base_url: baseUrl.trim(),
-          api_key: apiKey.trim(),
-          ...(model.trim() ? { model: model.trim() } : {}),
-        },
-      });
-      setApiKey("");
-      setFormOpen(false);
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } }; message?: string })
-          ?.response?.data?.message ||
-        (err as { message?: string })?.message ||
-        "Could not start blind evaluation.";
-      setSubmitError(msg);
-    }
+  const openForm = () => {
+    form.setValue("checkpoint", defaultCheckpoint || "");
+    form.setValue("trains", defaultTrains);
+    setFormOpen(true);
   };
+
+  const closeForm = () => {
+    form.clearErrors();
+    // A start still on its way keeps the button disabled when reopened.
+    if (!startMutation.isPending) startMutation.reset();
+    setFormOpen(false);
+  };
+
+  const handleSubmit = form.handleSubmit(
+    async ({ checkpoint, trains, trials, baseUrl, apiKey, model }) => {
+      try {
+        await startMutation.mutateAsync({
+          checkpoint,
+          trains,
+          trials,
+          ...(runRef ? { run_ref: runRef } : {}),
+          policy: {
+            base_url: baseUrl,
+            api_key: apiKey,
+            ...(model ? { model } : {}),
+          },
+        });
+      } catch {
+        return;
+      }
+      form.setValue("apiKey", "");
+      setFormOpen(false);
+    },
+    () => startMutation.reset(),
+  );
 
   return (
     <Box
@@ -133,116 +144,32 @@ export default function HeldOutPanel({
         sx={{ mb: 1.5 }}
       >
         <Box>
-          <Typography variant="subtitle2">Held-out blind evaluations</Typography>
+          <Typography variant="subtitle2">
+            Held-out blind evaluations
+          </Typography>
           <Typography variant="caption" color="text.secondary">
-            Evaluated on the hidden test split; test task names are never disclosed.
+            Evaluated on the hidden test split; test task names are never
+            disclosed.
           </Typography>
         </Box>
         <Button
           size="small"
           variant="contained"
           data-testid="start-blind-eval-btn"
-          onClick={() => setFormOpen((prev) => !prev)}
+          onClick={formOpen ? closeForm : openForm}
         >
           {formOpen ? "Cancel" : "Start blind evaluation"}
         </Button>
       </Stack>
 
       <Collapse in={formOpen}>
-        <Box
-          component="form"
+        <StartHeldOutForm
+          form={form}
+          isStarting={startMutation.isPending}
+          startError={startErrorMessage(startMutation.error)}
           onSubmit={handleSubmit}
-          data-testid="start-blind-eval-form"
-          sx={{
-            mb: 2,
-            p: 1.5,
-            borderRadius: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            bgcolor: "background.default",
-          }}
-        >
-          <Stack spacing={1.5}>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-              <TextField
-                size="small"
-                label="Checkpoint ID"
-                value={checkpoint}
-                onChange={(e) => setCheckpoint(e.target.value)}
-                required
-                fullWidth
-              />
-              <TextField
-                size="small"
-                select
-                label="Mode"
-                value={trains}
-                onChange={(e) => setTrains(e.target.value as "model" | "agent")}
-                sx={{ minWidth: 160 }}
-              >
-                <MenuItem value="model">Policy only (model)</MenuItem>
-                <MenuItem value="agent">Hosted agent</MenuItem>
-              </TextField>
-              <TextField
-                size="small"
-                type="number"
-                label="Trials"
-                value={trials}
-                inputProps={{ min: 1, max: 3 }}
-                onChange={(e) =>
-                  setTrials(Math.max(1, Math.min(3, Number(e.target.value) || 1)))
-                }
-                sx={{ width: 100 }}
-              />
-            </Stack>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
-              <TextField
-                size="small"
-                label="Policy endpoint base URL"
-                placeholder="https://policy.example.com/v1"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                required
-                fullWidth
-              />
-              <TextField
-                size="small"
-                label="Model name"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                required={trains === "model"}
-                fullWidth
-              />
-              <TextField
-                size="small"
-                type="password"
-                label="Policy API key"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                required
-                fullWidth
-              />
-            </Stack>
-            {submitError && <Alert severity="error">{submitError}</Alert>}
-            <Stack direction="row" justifyContent="flex-end" spacing={1}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => setFormOpen(false)}
-              >
-                Close
-              </Button>
-              <Button
-                size="small"
-                type="submit"
-                variant="contained"
-                disabled={startMutation.isPending}
-              >
-                {startMutation.isPending ? "Starting…" : "Run blind evaluation"}
-              </Button>
-            </Stack>
-          </Stack>
-        </Box>
+          onClose={closeForm}
+        />
       </Collapse>
 
       {error ? (
@@ -274,7 +201,9 @@ export default function HeldOutPanel({
           {evaluations.map((ev) => {
             const doneCount = ev.graded + ev.ungraded;
             const progress =
-              ev.total > 0 ? Math.min(100, Math.round((doneCount / ev.total) * 100)) : 0;
+              ev.total > 0
+                ? Math.min(100, Math.round((doneCount / ev.total) * 100))
+                : 0;
             const perHarnessEntries = ev.per_harness
               ? Object.entries(ev.per_harness)
               : [];
@@ -297,8 +226,16 @@ export default function HeldOutPanel({
                   flexWrap="wrap"
                   gap={1}
                 >
-                  <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                    <Typography variant="subtitle2" sx={{ fontFamily: "monospace" }}>
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    alignItems="center"
+                    flexWrap="wrap"
+                  >
+                    <Typography
+                      variant="subtitle2"
+                      sx={{ fontFamily: "monospace" }}
+                    >
                       {ev.checkpoint}
                     </Typography>
                     <Chip
@@ -352,13 +289,17 @@ export default function HeldOutPanel({
                   color="text.secondary"
                   sx={{ display: "block", mt: 0.75 }}
                 >
-                  Graded: {ev.graded}/{ev.total} · Running: {ev.running} · Waiting:{" "}
-                  {ev.waiting} · Ungraded: {ev.ungraded}
+                  Graded: {ev.graded}/{ev.total} · Running: {ev.running} ·
+                  Waiting: {ev.waiting} · Ungraded: {ev.ungraded}
                   {ev.eta_seconds != null ? ` · ETA ~${ev.eta_seconds}s` : ""}
                 </Typography>
 
                 {perHarnessEntries.length > 0 && (
-                  <Table size="small" sx={{ mt: 1 }} data-testid="per-harness-table">
+                  <Table
+                    size="small"
+                    sx={{ mt: 1 }}
+                    data-testid="per-harness-table"
+                  >
                     <TableHead>
                       <TableRow>
                         <TableCell>Harness</TableCell>
@@ -373,12 +314,16 @@ export default function HeldOutPanel({
                     <TableBody>
                       {perHarnessEntries.map(([name, stats]) => (
                         <TableRow key={name}>
-                          <TableCell sx={{ fontFamily: "monospace" }}>{name}</TableCell>
+                          <TableCell sx={{ fontFamily: "monospace" }}>
+                            {name}
+                          </TableCell>
                           <TableCell>{stats.graded}</TableCell>
                           <TableCell>{stats.passed}</TableCell>
                           <TableCell>{stats.ungraded}</TableCell>
                           <TableCell>{formatPct(stats.pass_rate)}</TableCell>
-                          <TableCell>{formatCi(stats.pass_rate_wilson_95)}</TableCell>
+                          <TableCell>
+                            {formatCi(stats.pass_rate_wilson_95)}
+                          </TableCell>
                           <TableCell>
                             {stats.mean_tool_calls != null
                               ? stats.mean_tool_calls.toFixed(1)

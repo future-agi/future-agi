@@ -12,6 +12,7 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from model_hub.models.evals_metric import EvalTemplate
 from tracer.models.observation_span import EvalLogger
 from tracer.models.trace_error_analysis import (
     ClusterSource,
@@ -213,6 +214,51 @@ def test_clustering_maps_numeric_choice_labels_before_numeric_parse(
     results = get_unclustered_eval_results(str(project.id))
 
     assert [result.eval_logger_id for result in results] == [str(ev.id)]
+    assert results[0].score == 0.0
+
+
+@pytest.mark.django_db
+def test_built_in_answers_older_than_its_score_table_never_cluster(
+    project, trace, observation_span, custom_eval_config
+):
+    """A score table added to a built-in evaluator grades new answers only.
+
+    An answer graded with the table is stored with its score; one stored as bare
+    labels was given before the table existed.
+    """
+    EvalTemplate.no_workspace_objects.filter(
+        pk=custom_eval_config.eval_template_id
+    ).update(
+        eval_id=16,
+        organization=None,
+        workspace=None,
+        choice_scores={"neutral": 1.0, "anger": 0.0},
+        pass_threshold=0.5,
+    )
+    answers = {
+        "et-label-list": {"output_str_list": ["anger"]},
+        "et-label-text": {"output_str": "anger", "output_str_list": ["anger"]},
+        "et-scored": {
+            "output_str": '{"score": 0.0, "choices": ["anger"]}',
+            "output_str_list": ["anger"],
+        },
+    }
+    rows = {
+        task_id: EvalLogger.objects.create(
+            trace=trace,
+            observation_span=observation_span,
+            custom_eval_config=custom_eval_config,
+            target_type="span",
+            eval_explanation="the message is hostile",
+            eval_task_id=task_id,
+            **answer,
+        )
+        for task_id, answer in answers.items()
+    }
+
+    results = get_unclustered_eval_results(str(project.id))
+
+    assert [r.eval_logger_id for r in results] == [str(rows["et-scored"].id)]
     assert results[0].score == 0.0
 
 

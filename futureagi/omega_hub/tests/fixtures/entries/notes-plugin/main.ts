@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 
 const pluginRoot = path.join(import.meta.dirname, "plugin");
 
@@ -17,13 +17,24 @@ export function readManifest() {
   };
 }
 
+// Only "\n" ends a message. node:readline would also cut one at U+2028 and U+2029, which JSON allows in a string.
+async function* messages(output: Readable) {
+  let rest = "";
+  for await (const chunk of output.setEncoding("utf8")) {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop()!;
+    yield* lines;
+  }
+  if (rest !== "") yield rest;
+}
+
 export async function useNotes(notes = ["Buy oat milk", "Call the plumber on Monday"]) {
   const manifest = readManifest();
   const server = manifest.contributes.mcpServers[0]!;
   const file = path.join(mkdtempSync(path.join(tmpdir(), "notes-")), "notes.json");
   const script = server.args[0]!.replace("${pluginRoot}", pluginRoot);
   const child = spawn(process.execPath, [script], { stdio: ["pipe", "pipe", "inherit"], env: { NOTES_FILE: file, PATH: process.env.PATH ?? "" } });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const lines = messages(child.stdout);
   let next = 1;
   const request = async (method: string, params: unknown = {}) => {
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: next++, method, params })}\n`);

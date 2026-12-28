@@ -1163,12 +1163,12 @@ class LivekitService(VoiceServiceBlueprint):
             logger.warning("livekit_no_egress_id", call_id=call_id_str)
             return RecordingUrls(recording_fields_persisted=True)
         # Bridges can expose a customer-side display ID; egress still runs
-        # in call_<id>. SIP outbound can instead use the persisted SIP room.
+        # in call_<id>. SIP outbound can instead use the persisted SIP room, which
+        # is stored as the provider call id, as the room name, or as both.
         call_rooms = {_room_name(call_id_str)}
-        if call.service_provider_call_id and call.service_provider_call_id.startswith(
-            "sip_"
-        ):
-            call_rooms.add(call.service_provider_call_id)
+        for room in (call.service_provider_call_id, provider_data.get("room_name")):
+            if isinstance(room, str) and room.startswith("sip_"):
+                call_rooms.add(room)
 
         def source_key(info):
             if (

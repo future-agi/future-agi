@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 )
 
 // hookScanArgs is step 16 of the tools/call chain (chain.go).
@@ -72,10 +74,15 @@ func (g guardScanner) ScanArgs(cc *CallContext) *Denial {
 	return nil
 }
 
-func (g guardScanner) ScanResult(cc *CallContext) *Denial {
-	if cc.legacy.toolResult == nil {
+func (g guardScanner) ScanResult(cc *CallContext) (d *Denial) {
+	if cc.legacy.toolResult == nil || !g.s.guardsResults(cc) {
 		return nil
 	}
+	answer.InTurn(cc.Context(), len(cc.Result), func() { d = g.scanResult(cc) })
+	return d
+}
+
+func (g guardScanner) scanResult(cc *CallContext) *Denial {
 	if d := g.s.checkOrgGuardPost(cc, cc.legacy.toolResult); d != nil {
 		return d
 	}

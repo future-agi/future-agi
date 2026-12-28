@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -226,6 +227,9 @@ type postBlockSetup struct {
 	// orgChecks are more checks the org enables, as its config sets them.
 	orgChecks map[string]*tenant.GuardrailCheck
 
+	// keyPolicies are the org's guardrail policies for chosen keys.
+	keyPolicies []*tenant.KeyGuardrailPolicy
+
 	// openaiModels are more models the openai provider serves (embeddings,
 	// images, speech, ...), and extraProviders more providers whose upstream
 	// is the test's (BaseURL left empty); both are in the org's provider
@@ -248,12 +252,18 @@ type postBlockSetup struct {
 	cache *cache.Store
 	// priced runs the cost plugin, so the request log carries the cost.
 	priced bool
+	// checkTimeout overrides the 2s test guardrail DefaultTimeout when > 0.
+	checkTimeout time.Duration
+	// maxInFlight is how many requests may run at once, when > 0.
+	maxInFlight int
 }
 
 type postBlockGateway struct {
 	srv     *Server
 	flusher *loggingplugin.LogFlusher
 	logs    *postBlockLogSink
+
+	clientLimit time.Duration // how long doAs waits for an answer: 5 s when zero
 }
 
 func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
@@ -262,6 +272,9 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 	g := &postBlockGateway{logs: startPostBlockLogSink(t)}
 
 	cfg := config.DefaultConfig()
+	if s.maxInFlight > 0 {
+		cfg.Server.MaxInFlight, cfg.Server.MaxInFlightPerOrg = s.maxInFlight, -1
+	}
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "post-block", Key: postBlockKey, Owner: "o", KeyType: "byok",
 		Metadata: map[string]string{"org_id": postBlockOrg}},
@@ -270,7 +283,11 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 			Metadata: map[string]string{"org_id": postBlockOrg, "allow_policy_override": "true"}},
 		{Name: "post-block-internal-org", Key: postBlockInternalOrgKey, Owner: "ops", KeyType: "internal",
 			Metadata: map[string]string{"org_id": postBlockOrg}}}
-	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: 2 * time.Second}
+	checkTimeout := s.checkTimeout
+	if checkTimeout <= 0 {
+		checkTimeout = 2 * time.Second
+	}
+	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, FailOpen: s.failOpen, DefaultTimeout: checkTimeout}
 	action := s.action
 	if action == "" {
 		action = "block"
@@ -355,6 +372,12 @@ func newPostBlockGateway(t *testing.T, s postBlockSetup) *postBlockGateway {
 		}
 		org.Guardrails.Checks[name] = check
 	}
+	if s.keyPolicies != nil {
+		if org.Guardrails == nil {
+			org.Guardrails = &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{}}
+		}
+		org.Guardrails.KeyPolicies = s.keyPolicies
+	}
 	if s.cache != nil {
 		// The response cache is opt-in per org: the org turns it on.
 		org.Cache = &tenant.CacheConfig{Enabled: true}
@@ -405,7 +428,7 @@ func (g *postBlockGateway) doAs(t *testing.T, key, path, body string, headers ma
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(req.Context(), cmp.Or(g.clientLimit, 5*time.Second))
 	defer cancel()
 	w := httptest.NewRecorder()
 	g.srv.httpServer.Handler.ServeHTTP(w, req.WithContext(ctx))

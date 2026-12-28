@@ -1,4 +1,16 @@
 /**
+ * The digests that tell whether two revisions have the same project files: of
+ * the content where the server gives it for both. The digest of the packed file
+ * also changes when the same files are packed another time.
+ */
+export function bundleDigests(one, other) {
+  const name = [one, other].every(({ bundle }) => bundle?.contentSha256)
+    ? "contentSha256"
+    : "sha256";
+  return [one, other].map(({ bundle }) => bundle?.[name] || "");
+}
+
+/**
  * Pure revision-diff model comparing a candidate deployment revision against the
  * currently live revision. Operates strictly on env variable keys, secret ref names,
  * and bundle digests/file counts — never exposes raw secret values.
@@ -38,8 +50,10 @@ export function computeRevisionDiff(liveRevision, targetRevision) {
     .filter((name) => !targetSecrets.has(name))
     .sort();
 
-  const liveDigest = liveRevision.bundle?.sha256 || "";
-  const targetDigest = targetRevision.bundle?.sha256 || "";
+  const [liveDigest, targetDigest] = bundleDigests(
+    liveRevision,
+    targetRevision,
+  );
   const liveFiles = Number(liveRevision.bundle?.files || 0);
   const targetFiles = Number(targetRevision.bundle?.files || 0);
   const bundleChanged = liveDigest !== targetDigest;

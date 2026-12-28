@@ -222,12 +222,13 @@ func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
 }
 
 // isSourcedEntry reports whether info's prices belong to provider (or its price
-// table) rather than borrowing another vendor's fallback entry.
+// table) rather than borrowing another vendor's fallback entry. A database that
+// lends list prices (WithListPrices) says yes to each entry.
 func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table string) bool {
 	if info == nil || provider == "" {
 		return true
 	}
-	if db != nil && (db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
+	if db != nil && (db.listPrices || db.priceOverridden[key] || db.priceOverridden[info.ID] || db.priceOverridden[model]) {
 		return true
 	}
 	// Preserve exact non-catalog-vendor prefixed models declared explicitly with
@@ -246,6 +247,31 @@ func (db *ModelDB) isSourcedEntry(info *ModelInfo, key, model, provider, table s
 		return false
 	}
 	return true
+}
+
+// PricedByFetchedList reports whether the price list that the gateway fetched prices
+// model, under a name by which provider's models are looked up. It is false for a price
+// that only the bundled list states.
+func (db *ModelDB) PricedByFetchedList(provider, model string) bool {
+	if db == nil {
+		return false
+	}
+	names := []string{provider + "/" + model, DBPrefix(provider) + "/" + model, model}
+	if i := strings.IndexByte(model, '/'); i >= 0 {
+		names = append(names, model[i+1:], model[strings.LastIndexByte(model, '/')+1:])
+	}
+	for _, name := range names {
+		if db.fetched[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// PriceSetInConfig reports whether the operator's config sets a price for model, bare
+// or under the provider's name or its prefix in the price list.
+func (db *ModelDB) PriceSetInConfig(provider, model string) bool {
+	return db != nil && (db.priceOverridden[model] || db.priceOverridden[provider+"/"+model] || db.priceOverridden[DBPrefix(provider)+"/"+model])
 }
 
 // WithSourcedPricing returns info with Pricing cleared when info comes from an

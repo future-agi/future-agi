@@ -6,7 +6,7 @@ import "github.com/futureagi/agentcc-gateway/internal/catalog"
 // the attempt. It runs after policy filters, so a price never grants access
 // to an endpoint the org or caller excludes. BYOK is not narrowed.
 func checkBillability(c *checker) (string, string) {
-	if !c.in.Managed || c.in.Entry == nil || len(c.in.Entry.Endpoints) == 0 {
+	if !c.in.Managed || c.in.Entry == nil || !c.hasEndpoints {
 		return "", ""
 	}
 	inclusive := c.in.Entry.InclusivePrice(catalog.SourceOpenRouter) != nil

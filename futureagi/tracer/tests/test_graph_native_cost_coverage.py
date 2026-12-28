@@ -507,20 +507,9 @@ def test_winner_reversal_tombstone_partition_and_direct_dispatch(
             result = analytics.execute_ch_query(sql, params)
             batches.append((result.data, result.columns))
         rows, columns = exact_graph_reads._merge_exact_trace_contribution_rows(batches)
-        # The existing formatter includes the empty end-boundary bucket;
-        # it carries no monetary facts or subtotal from the half-open query.
         assert [
             p["cost_coverage"] for p in builder.format_result(rows, columns)["cost"]
-        ] == [
-            expected,
-            UNKNOWN,
-            {
-                "status": "complete",
-                "known_subtotal": 0.0,
-                "known_fact_count": 0,
-                "unknown_fact_count": 0,
-            },
-        ]
+        ] == [expected, UNKNOWN]
     finally:
         client.execute("SYSTEM START MERGES spans")
 
@@ -726,9 +715,14 @@ def test_rolling_worker_cache_cannot_drop_monetary_companion(
         pending_payload={},
     )
     accept = schedule.call_args.kwargs["accept_snapshot"]
-    # Agent Graph snapshots also need their own current-worker markers; carry
-    # them on both sides so this test isolates the money companion.
-    stamp = graph_dispatch.stamp_exact_window_bounds
+
+    # The snapshots also need their own current-worker markers; carry them on
+    # both sides so this test isolates the money companion.
+    def stamp(namespace, payload):
+        return graph_dispatch.stamp_graph_payload_version(
+            namespace, graph_dispatch.stamp_exact_window_bounds(namespace, payload)
+        )
+
     marker = (
         {"path_ordering_basis": "observed_start_order"}
         if namespace == "observe-agent-graph"

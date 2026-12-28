@@ -44,6 +44,18 @@ test("a source folder is for Official entries only, and limits hold", () => {
   assert.deepEqual(rules(unpack(big, { tier: "community" })), ["size"]);
 });
 
+test("a path that the entry and its source folder both have is refused", () => {
+  const good = fixture("good");
+  const manifest = Buffer.from(JSON.stringify({ ...JSON.parse(good.get("omega.hub.json").toString("utf8")), source: "skill" }));
+  const official = (rel) => {
+    const files = new Map([...good, ["omega.hub.json", manifest], [rel, Buffer.from("# entry\n")]].map(([name, data]) => [`entry/${name}`, data]));
+    const members = [...files.set("source/SKILL.md", Buffer.from("# skill\n"))].map(([name, data]) => ({ name, data }));
+    return unpack(upload(new Map(), { layout: "root", extra: members }), { tier: "official" });
+  };
+  assert.deepEqual(official("source/OTHER.md").findings, []);
+  assert.deepEqual(official("source/SKILL.md").findings.map((item) => [item.severity, item.rule, item.file]), [["block", "duplicate", "source/SKILL.md"]]);
+});
+
 test("a manifest that nests too deeply is refused with the reason", () => {
   const good = fixture("good");
   const nested = (levels) => {

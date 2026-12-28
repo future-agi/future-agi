@@ -6,7 +6,9 @@ The earlier version is the newest non-draft version of the same template
 created before the cause, among the versions the project sees in Prompts
 (compare's rule: live templates of the project's organization that its
 workspace sees). A label move is not a new version, so it is never offered;
-nor is a cause the snapshot does not name by a version id.
+nor is a cause the snapshot does not name by a version id, nor one that moved
+the number because it ran less (``explain.ran_less``): the version before it
+is what brought the number down.
 
 The plan is read live, never saved with the snapshot: whether a version is
 the default can change after the explanation was written.
@@ -16,7 +18,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 
 from tracer.models.why import COMPLETED, WhyExplanation
-from tracer.services.why import compare
+from tracer.services.why import compare, explain
 
 PROMPT = "prompt"
 # A label move's event key, as the prompt lane names it ("label-<pk>").
@@ -86,6 +88,9 @@ def plan(explanation: WhyExplanation) -> PromptRestore | None:
     if event is None or event.get("kind") != PROMPT:
         return None
     if _label_move(str(event.get("id") or "")):
+        return None
+    comparisons = explanation.result.get("comparisons") or {}
+    if explain.ran_less(comparisons.get(event["id"])):
         return None
     ref = _uuid(event.get("ref"))
     if ref is None:

@@ -9,6 +9,8 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
+// Before the router: it has to be the first to hear of Back.
+import "./utils/popBeforeRouter";
 import { importWithRecovery } from "./utils/chunkRecovery";
 import { configureLocalMonaco } from "./utils/localMonaco";
 

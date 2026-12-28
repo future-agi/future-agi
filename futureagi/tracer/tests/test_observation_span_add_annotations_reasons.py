@@ -14,9 +14,7 @@ from model_hub.utils.annotation_queue_helpers import DEFAULT_QUEUE_ARCHIVED_MESS
 pytestmark = pytest.mark.django_db
 
 ADD_ANNOTATIONS_URL = "/tracer/observation-span/add_annotations/"
-RESOLVE_QUEUE_ITEM = (
-    "model_hub.utils.annotation_queue_helpers.resolve_default_queue_item_for_source"
-)
+RESOLVE_QUEUE_ITEM = "model_hub.views.scores.resolve_default_queue_item_for_source"
 
 
 def test_add_annotations_returns_validation_reason_for_out_of_range_numeric_value(

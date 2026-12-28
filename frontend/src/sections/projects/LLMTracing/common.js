@@ -1,5 +1,5 @@
 import { getRandomId, safeParse } from "src/utils/utils";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { AnnotationLabelTypes, PROJECT_SOURCE } from "src/utils/constants";
 import { SpanTypes } from "src/utils/constant";
@@ -485,6 +485,25 @@ export const applyQuickFilters =
     }
   };
 
+export const PROJECT_SWITCHER_LIMIT = 50;
+
+export const useProjectSwitcherPage = (searchText, enabled) =>
+  useQuery({
+    queryKey: ["project-list", "switcher", searchText || ""],
+    queryFn: () =>
+      axios.get(endpoints.project.listProjects(), {
+        params: {
+          project_type: "observe",
+          limit: PROJECT_SWITCHER_LIMIT,
+          ...(searchText ? { name: searchText } : {}),
+        },
+      }),
+    select: (data) => data.data?.result,
+    placeholderData: keepPreviousData,
+    staleTime: 1 * 60 * 1000,
+    enabled,
+  });
+
 export const useProjectList = (search_text, enabled = true) => {
   const payload = {};
   const queryKey = ["project-list"];
@@ -889,6 +908,7 @@ export const generateAnnotationColumnsForTracing = (
       const displayName = metric?.name?.replace(/_/g, " ") || metricId;
       const outputType = metric?.annotationLabelType;
       const settings = metric?.settings || {};
+      const answerCount = (data) => data?.[metricId]?.count;
       const isExpanded =
         outputType === "text" || expandedMetrics.includes(metricId);
 
@@ -911,6 +931,7 @@ export const generateAnnotationColumnsForTracing = (
           cellRendererParams: {
             annotationType: outputType,
             isAverage: true,
+            answerCount,
             settings,
             originType: "Tracing",
           },
@@ -942,6 +963,7 @@ export const generateAnnotationColumnsForTracing = (
         cellRendererParams: {
           annotationType: outputType,
           isAverage: true,
+          answerCount,
           settings,
           originType: "Tracing",
         },
@@ -995,8 +1017,16 @@ export const generateAnnotationColumnsForTracing = (
               isTextType: true,
               showActions: false,
             },
-            valueGetter: (params) =>
-              annotationCellValue(params?.data?.[metricId]),
+            // No column has a person's name here, so an answer that names
+            // nobody (an end user's) stands in this one.
+            valueGetter: (params) => {
+              const cell = params?.data?.[metricId];
+              return (
+                annotationCellValue(cell) ??
+                cell?.annotators?.None?.value ??
+                null
+              );
+            },
             cellRenderer: NewAnnotationCellRenderer,
             cellRendererParams: {
               annotationType: outputType,

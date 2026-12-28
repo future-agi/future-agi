@@ -16,19 +16,26 @@ import (
 	costplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/testhttp"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 type audioSecondsCapturePlugin struct {
 	mu           sync.Mutex
 	audioSeconds string
 	costUSD      string
+	characters   string
+	cost         string
+	billing      string // set before the call, when it is not empty
 }
 
 func (p *audioSecondsCapturePlugin) Name() string { return "audio-seconds-capture" }
 func (p *audioSecondsCapturePlugin) Priority() int {
 	return 1000
 }
-func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *audioSecondsCapturePlugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if p.billing != "" {
+		rc.Metadata["billing_mode"] = p.billing
+	}
 	return pipeline.PluginResult{}
 }
 func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -36,10 +43,19 @@ func (p *audioSecondsCapturePlugin) ProcessResponse(_ context.Context, rc *model
 	defer p.mu.Unlock()
 	p.audioSeconds = rc.Metadata["audio_seconds"]
 	p.costUSD = rc.Metadata["cost_usd"]
+	p.characters = rc.Metadata["input_characters"]
+	p.cost = rc.Metadata["cost"]
 	return pipeline.PluginResult{}
 }
 
-func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server, *audioSecondsCapturePlugin) {
+func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc, change ...func(*config.ProviderConfig)) (*Server, *audioSecondsCapturePlugin) {
+	t.Helper()
+	return newOpenAIAudioTestServerFor(t, "internal", upstream, change...)
+}
+
+// newOpenAIAudioTestServerFor has a key of keyType. One that is not the platform's belongs
+// to an organization that has its own provider key.
+func newOpenAIAudioTestServerFor(t *testing.T, keyType string, upstream http.HandlerFunc, change ...func(*config.ProviderConfig)) (*Server, *audioSecondsCapturePlugin) {
 	t.Helper()
 	fakeOpenAI := testhttp.NewServer(upstream)
 	t.Cleanup(fakeOpenAI.Close)
@@ -51,16 +67,28 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 		Name:      "internal-service",
 		Key:       "sk-openai-audio",
 		Owner:     "org-1",
-		KeyType:   "internal",
+		KeyType:   keyType,
 		Providers: []string{"openai"},
 	}}
-	cfg.Providers["openai"] = config.ProviderConfig{
+	entry := config.ProviderConfig{
 		BaseURL:      "http://openai.test",
 		APIKey:       "platform-openai-key",
 		APIFormat:    "openai",
-		Models:       []string{"whisper-1"},
+		Models:       []string{"whisper-1", "gpt-4o-transcribe"},
 		AutoDiscover: &autoDiscoverOff,
 		DialContext:  fakeOpenAI.DialContext,
+	}
+	for _, change := range change {
+		change(&entry)
+	}
+	cfg.Providers["openai"] = entry
+	var orgs *tenant.Store
+	if keyType != "internal" {
+		cfg.Auth.Keys[0].Metadata = map[string]string{"org_id": "org-1"}
+		orgs = tenant.NewStore()
+		orgs.Set("org-1", &tenant.OrgConfig{Providers: map[string]*tenant.ProviderConfig{
+			"openai": {Enabled: true, APIKey: "own-openai-key", APIFormat: "openai", Models: entry.Models},
+		}})
 	}
 
 	registry, err := providers.NewRegistry(cfg)
@@ -71,10 +99,10 @@ func newOpenAIAudioTestServer(t *testing.T, upstream http.HandlerFunc) (*Server,
 
 	db := testModelDBPtr()
 	keyStore := auth.NewKeyStore(cfg.Auth)
-	cost := costplugin.New(true, db.Load, nil, nil)
+	cost := costplugin.New(true, db.Load, orgs, nil)
 	capture := &audioSecondsCapturePlugin{}
 	engine := pipeline.NewEngine(authplugin.New(keyStore, true), cost, capture)
-	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, nil, nil)
+	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, db, orgs, nil)
 	cost.SetPriceTables(srv.PriceTableName)
 	srv.ready.Store(true)
 	return srv, capture

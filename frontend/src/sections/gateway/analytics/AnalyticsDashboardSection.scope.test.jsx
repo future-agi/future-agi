@@ -17,6 +17,10 @@ vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 vi.mock("react-apexcharts", () => ({
   default: (props) => <div data-testid={`chart-${props.type}`} />,
 }));
+const role = vi.hoisted(() => ({ canEdit: true }));
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
+}));
 vi.mock("../context/useGatewayContext", () => ({
   useGatewayContext: () => ({ gatewayId: "gw-1" }),
 }));
@@ -165,37 +169,55 @@ afterEach(() => {
 });
 
 describe("Analytics scope note and error-rate wording", () => {
-  it("reads requests in the error-rate headline and shows one link to MCP > Tool calls when the explorer is on", async () => {
+  it("reads requests in the error-rate headline and shows one link to the Call log when the explorer is on", async () => {
     const user = userEvent.setup();
     renderAt("/dashboard/gateway/analytics/errors");
 
     const headline = (await screen.findByText("6 errors")).closest("p");
     expect(headline.textContent).toBe("6 errors in 8 requests (75.0%)");
 
-    const link = await screen.findByRole("link", { name: "MCP > Tool calls" });
+    const link = await screen.findByRole("link", { name: "Call log" });
     const description = screen
       .getByText(
         /^Requests through the gateway \(model requests and refused tool calls\):/,
       )
       .closest("p");
     expect(description.textContent).toBe(
-      `Requests through the gateway (model requests and refused tool calls): cost, latency and errors over time, by model and provider. Every tool call is in MCP > Tool calls. ${zoneNote()}`,
+      `Requests through the gateway (model requests and refused tool calls): cost, latency and errors over time, by model and provider. Every tool call is in the Call log. ${zoneNote()}`,
     );
 
     const toolLinks = screen.getAllByRole("link", {
-      name: "MCP > Tool calls",
+      name: "Call log",
     });
     expect(toolLinks).toHaveLength(1);
-    expect(link).toHaveAttribute("href", "/dashboard/gateway/mcp?tab=calls");
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
+    );
 
     await user.click(link);
     expect(screen.getByLabelText("Current URL")).toHaveTextContent(
-      "/dashboard/gateway/mcp?tab=calls",
+      "/dashboard/gateway/mcp?tab=calls&sub=log",
     );
     expect(screen.getByText("MCP tool calls destination")).toBeInTheDocument();
   });
 
-  it("keeps the Requests KPI label and a single MCP > Tool calls link on the page", async () => {
+  it("promises a Member only their own tool calls", async () => {
+    role.canEdit = false;
+    try {
+      renderAt("/dashboard/gateway/analytics/errors");
+      const link = await screen.findByRole("link", { name: "Call log" });
+      const description = link.closest("p");
+      expect(description).toHaveTextContent(
+        "Your own tool calls are in the Call log.",
+      );
+      expect(description).not.toHaveTextContent("Every tool call");
+    } finally {
+      role.canEdit = true;
+    }
+  });
+
+  it("keeps the Requests KPI label and a single Call log link on the page", async () => {
     renderAt("/dashboard/gateway/analytics");
 
     const kpis = within(
@@ -207,11 +229,11 @@ describe("Analytics scope note and error-rate wording", () => {
     expect(kpis.getByText("Models used").nextSibling).toHaveTextContent(/^1—$/);
     expect(kpis.queryByRole("link")).toBeNull();
     expect(
-      await screen.findAllByRole("link", { name: "MCP > Tool calls" }),
+      await screen.findAllByRole("link", { name: "Call log" }),
     ).toHaveLength(1);
   });
 
-  it("omits the MCP > Tool calls link when the explorer is off", async () => {
+  it("omits the Call log link when the explorer is off", async () => {
     mcpStatusResult = {
       enabled: true,
       features: { tool_call_explorer: false },
@@ -229,7 +251,7 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Call log" })).toBeNull();
     const description = screen
       .getByText(
         /^Requests through the gateway \(model requests and refused tool calls\):/,
@@ -240,7 +262,7 @@ describe("Analytics scope note and error-rate wording", () => {
     );
   });
 
-  it("omits the MCP > Tool calls link when MCP runtime is off", async () => {
+  it("omits the Call log link when MCP runtime is off", async () => {
     mcpStatusResult = {
       enabled: false,
       reason: "gateway_mcp_disabled",
@@ -258,7 +280,7 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Call log" })).toBeNull();
     const description = screen
       .getByText(
         /^Requests through the gateway \(model requests and refused tool calls\):/,

@@ -1652,6 +1652,32 @@ func TestSpeechRelayOrgBYOKRealtimeGuardrails(t *testing.T) {
 		}
 	})
 
+	// A session may last for hours. The time limit of an ordinary request, five
+	// minutes or what the client's header asks for, ended the checks: the next
+	// text then closed the session, whatever it said.
+	t.Run("the checks go on after the time limit of an ordinary request", func(t *testing.T) {
+		gateway, _, _, _ := startBYOKGuardrailSetup(t, "cartesia", guardrails.StagePre,
+			map[string]*tenant.GuardrailCheck{"speech-test": {Enabled: true, Action: "block"}}, nil)
+		conn, _, err := dialSpeechRelay(t, gateway, "/cartesia/tts/websocket",
+			http.Header{"X-API-Key": {"sk-byok-gr"}, "X-Agentcc-Timeout": {"500ms"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		time.Sleep(700 * time.Millisecond)
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"model_id":"sonic-3","transcript":"hello","context_id":"t1"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, data, err := conn.ReadMessage(); err != nil || string(data) != `{"type":"ack"}` {
+			t.Fatalf("allowed text after the limit = (%q, %v), want ack", data, err)
+		}
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(`{"model_id":"sonic-3","transcript":"prohibited","context_id":"t2"}`)); err != nil {
+			t.Fatal(err)
+		}
+		requireSpeechClose(t, conn, "realtime_guardrail_blocked")
+	})
+
 	t.Run("transcription post-stage blocks prohibited transcript from org upstream", func(t *testing.T) {
 		final := `{"type":"Results","is_final":true,"speech_final":true,"channel":{"alternatives":[{"transcript":"prohibited"}]}}`
 		gateway, _, _, snapshot := startBYOKGuardrailSetup(t, "deepgram", guardrails.StagePost,

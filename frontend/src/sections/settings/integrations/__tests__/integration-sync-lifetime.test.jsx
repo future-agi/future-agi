@@ -2,7 +2,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useSyncNow } from "src/api/integrations";
+import { integrationKeys, useSyncNow } from "src/api/integrations";
 import { IntegrationsScopeContext } from "../scope";
 
 const h = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), toast: vi.fn() }));
@@ -272,5 +272,33 @@ describe("Sync operation owns its lifetime from the synchronous call", () => {
     expect(view.result.current.variables).toBe(ID);
     expect(onSuccess.mock.calls[0][1]).toBe(ID);
     expect(onSettled.mock.calls[0][2]).toBe(ID);
+  });
+
+  it("reads page 0 with page_size 10 and writes polled history to the page-0 sync-logs cache key", async () => {
+    h.post.mockImplementationOnce(() => {
+      logs = [{ id: "new-run", completed_at: "2026-10-27T00:00:00Z" }];
+      return Promise.resolve(response({ message: "Sync triggered." }));
+    });
+    const view = mount();
+    act(() => view.result.current.mutate(ID));
+    await flush();
+
+    const syncLogCalls = h.get.mock.calls.filter(([url]) =>
+      url.includes("sync-logs"),
+    );
+    expect(syncLogCalls.length).toBeGreaterThanOrEqual(2);
+    for (const [, config] of syncLogCalls) {
+      expect(config?.params).toEqual({
+        connection_id: ID,
+        page_number: 0,
+        page_size: 10,
+      });
+    }
+    expect(writeCache).toHaveBeenCalledWith(
+      integrationKeys.syncLogs(ID, 0),
+      expect.objectContaining({
+        data: { result: { sync_logs: logs } },
+      }),
+    );
   });
 });

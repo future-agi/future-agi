@@ -24,8 +24,18 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, JSONField, Max, OuterRef, Q
+from django.db.models import (
+    DateTimeField,
+    Exists,
+    F,
+    JSONField,
+    Max,
+    OuterRef,
+    Q,
+    Value,
+)
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -4245,13 +4255,13 @@ def retry_preflight(version: AgentVersion) -> bool:
             duplicate = _live_duplicate(runtime)
             if duplicate is not None:
                 raise _duplicate(duplicate)
-            if isinstance(runtime.preflight_report, Mapping):
-                runtime.preflight_report = {
-                    name: value
-                    for name, value in runtime.preflight_report.items()
-                    if name not in _ATTEMPT_REPORT_KEYS
-                }
-                update_fields.append("preflight_report")
+        if isinstance(runtime.preflight_report, Mapping):
+            runtime.preflight_report = {
+                name: value
+                for name, value in runtime.preflight_report.items()
+                if name not in _ATTEMPT_REPORT_KEYS
+            }
+            update_fields.append("preflight_report")
         try:
             with transaction.atomic():
                 runtime.save(update_fields=update_fields)
@@ -5750,7 +5760,11 @@ def make_production(
             agent_definition_id=version.agent_definition_id, status=Statuses.ACTIVE
         ).exclude(id=version.id).update(status=Statuses.ARCHIVED, updated_at=now)
         AgentVersion._base_manager.filter(id=version.id).update(
-            status=Statuses.ACTIVE, updated_at=now
+            status=Statuses.ACTIVE,
+            activated_at=Coalesce(
+                F("activated_at"), Value(now, output_field=DateTimeField())
+            ),
+            updated_at=now,
         )
     return "promoted"
 
@@ -5989,7 +6003,11 @@ def mirror_default_status(version: AgentVersion) -> None:
             agent_definition_id=version.agent_definition_id, status=Statuses.ACTIVE
         ).exclude(id=version.id).update(status=Statuses.ARCHIVED, updated_at=now)
         AgentVersion._base_manager.filter(id=version.id).update(
-            status=Statuses.ACTIVE, updated_at=now
+            status=Statuses.ACTIVE,
+            activated_at=Coalesce(
+                F("activated_at"), Value(now, output_field=DateTimeField())
+            ),
+            updated_at=now,
         )
 
 

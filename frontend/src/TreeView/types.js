@@ -1,8 +1,7 @@
 /**
  * Shared types for the lightweight TreeView components.
  *
- * This repo uses `jsconfig.json` with `checkJs: true`, so we keep this in JS
- * and expose JSDoc typedefs for editor/typechecking support.
+ * JSDoc typedefs, for editor support in the JS files that use them.
  */
 
 /**

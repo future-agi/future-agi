@@ -221,6 +221,17 @@ VOICE_ENDED_REASON_FILTER_EXPRESSION = (
 )
 
 
+VOICE_DURATION_FILTER_EXPRESSION = (
+    "multiIf("
+    "mapContains(span_attr_num, 'call.duration'), "
+    "toInt64(span_attr_num['call.duration']), "
+    f"NOT {_VOICE_HAS_NONEMPTY_RAW_LOG} AND end_time IS NOT NULL, "
+    "greatest(toInt64(0), intDiv(toUnixTimestamp64Micro(end_time) "
+    "- toUnixTimestamp64Micro(start_time), 1000000)), "
+    "CAST(NULL AS Nullable(Int64)))"
+)
+
+
 VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS = {
     "call_status": VOICE_CALL_STATUS_FILTER_EXPRESSION,
     "cost_cents": VOICE_COST_CENTS_FILTER_EXPRESSION,
@@ -244,6 +255,7 @@ __all__ = [
     "VOICE_CALL_STATUS_FILTER_EXPRESSION",
     "VOICE_CALL_TYPE_FILTER_EXPRESSION",
     "VOICE_COST_CENTS_FILTER_EXPRESSION",
+    "VOICE_DURATION_FILTER_EXPRESSION",
     "VOICE_ENDED_REASON_FILTER_EXPRESSION",
     "VOICE_NORMALIZED_ROOT_SYSTEM_METRIC_EXPRS",
     "VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS",

@@ -1,6 +1,10 @@
 import { create } from "src/utils/zustand";
 import { createJSONStorage, devtools, persist } from "zustand/middleware";
 import { CURRENT_ENVIRONMENT } from "src/config-global";
+import {
+  keepInWorkspace,
+  workspaceScopedStorage,
+} from "src/utils/workspaceScopedStorage";
 import { mergeFileRows } from "../buildDrawer/forms/shared/buildFiles";
 import { READ_MS, untitledNameOf } from "./design";
 
@@ -238,8 +242,9 @@ export const useDesignDraftStore = create(
       }),
       {
         name: "simulate-design-drafts",
-        storage: createJSONStorage(() => localStorage),
+        storage: createJSONStorage(() => workspaceScopedStorage(localStorage)),
         partialize: (state) => ({ drafts: state.drafts }),
+        merge: (saved, current) => ({ ...current, drafts: {}, ...saved }),
       },
     ),
     {
@@ -248,3 +253,5 @@ export const useDesignDraftStore = create(
     },
   ),
 );
+
+keepInWorkspace(useDesignDraftStore);
