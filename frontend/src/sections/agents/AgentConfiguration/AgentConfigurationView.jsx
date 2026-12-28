@@ -1,22 +1,20 @@
 import PropTypes from "prop-types";
 import React from "react";
-import { Alert, Box, Button, Divider, Link, Typography } from "@mui/material";
+import { Alert, Box, Divider, Link, Typography } from "@mui/material";
+import AgentFormActions from "./AgentFormActions";
 import EditAgentDetails from "./EditAgentDetails";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 import { useAgentConfigForm, useAgentSubmit } from "../useAgentConfigForm";
 import { useParams } from "react-router";
 import { createAgentDefinitionSchema } from "../agentDefinitionSchema";
 import { useSnackbar } from "notistack";
-import { LoadingButton } from "@mui/lab";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 // import SaveNewAgentVersionModal from "./SaveNewAgentVersionModal";
 
 const AgentConfigurationView = ({ agentDetails, onVersionChange }) => {
   const { agentDefinitionId } = useParams();
   const { enqueueSnackbar } = useSnackbar();
   const agentKind = agentDetails?.agent_kind;
-  const { canEdit } = useSimulationAccess();
   // const [open, setOpen] = useState(false);
   const {
     control,
@@ -33,7 +31,7 @@ const AgentConfigurationView = ({ agentDetails, onVersionChange }) => {
     agentDetails,
   );
 
-  const { errors, isSubmitting, isDirty } = formState;
+  const { errors } = formState;
 
   const { onSubmit, error, clearError } = useAgentSubmit({
     agentDefinitionId,
@@ -110,34 +108,14 @@ const AgentConfigurationView = ({ agentDetails, onVersionChange }) => {
                 </Link>{" "}
               </Typography>
             </Box>
-            {/* Right side buttons */}
-            {isDirty && (
-              <Box display="flex" gap={1}>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  disabled={isSubmitting}
-                  onClick={() => {
-                    reset();
-                    clearError();
-                  }}
-                >
-                  Cancel
-                </Button>
-                <LoadingButton
-                  variant="contained"
-                  size="small"
-                  color="primary"
-                  onClick={handleSubmit(onSubmit)}
-                  // onClick={() => setOpen(true)}
-                  loading={isSubmitting}
-                  disabled={!canEdit}
-                  // disabled={!isValid}
-                >
-                  Save
-                </LoadingButton>
-              </Box>
-            )}
+            <AgentFormActions
+              control={control}
+              onCancel={() => {
+                reset();
+                clearError();
+              }}
+              onSave={handleSubmit(onSubmit)}
+            />
           </Box>
           <Divider sx={{ borderColor: "divider" }} />
         </Box>
