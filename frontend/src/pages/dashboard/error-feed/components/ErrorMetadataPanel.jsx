@@ -901,7 +901,12 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
-        <Typography typography="s1" fontWeight={600} color="text.primary" noWrap>
+        <Typography
+          typography="s1"
+          fontWeight={600}
+          color="text.primary"
+          noWrap
+        >
           {name}
         </Typography>
         <Typography
@@ -1329,7 +1334,9 @@ export default function ErrorMetadataPanel({ error }) {
         {/* ── Issue Details (non-duplicated rail facts; users/traces/project live in header) ── */}
         <Section title="Details">
           <Stack gap={0.7}>
-            {fixLayerLabel && <MetaRow label="Fix layer" value={fixLayerLabel} />}
+            {fixLayerLabel && (
+              <MetaRow label="Fix layer" value={fixLayerLabel} />
+            )}
             {sidebar?.ai_metadata?.trace_id && (
               <MetaRow label="Trace ID" value={sidebar.ai_metadata.trace_id} />
             )}
@@ -1370,7 +1377,9 @@ export default function ErrorMetadataPanel({ error }) {
                     sx={{ p: 0.25, color: "text.secondary" }}
                   >
                     <Iconify
-                      icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
+                      icon={
+                        idCopied ? "solar:check-linear" : "solar:copy-linear"
+                      }
                       width={13}
                     />
                   </IconButton>
@@ -1391,9 +1400,7 @@ export default function ErrorMetadataPanel({ error }) {
           </Section>
         ) : (
           qualityScores.length > 0 && (
-            <Section title="Checks">
-              <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
-            </Section>
+            <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
           )
         )}
 
@@ -1423,7 +1430,11 @@ export default function ErrorMetadataPanel({ error }) {
                 }}
               >
                 <Stack gap={0}>
-                  <Typography typography="s3" fontWeight={600} color="text.secondary">
+                  <Typography
+                    typography="s3"
+                    fontWeight={600}
+                    color="text.secondary"
+                  >
                     Co-occurring issues ({coOccurringIssues.length})
                   </Typography>
                   <Typography typography="s3" color="text.tertiary">

@@ -106,6 +106,11 @@ describe("ErrorChecksList", () => {
     expect(style.overflowY).toBe("auto");
     expect(style.overflowX).toBe("hidden");
     expect(parseFloat(style.maxHeight)).toBeGreaterThan(0);
+    // The heading and counts sit in the same box, above the scrolling list.
+    const outer = screen.getByTestId("error-checks");
+    expect(within(outer).getByText("Checks")).toBeInTheDocument();
+    expect(within(outer).getByText("All 23 passed")).toBeInTheDocument();
+    expect(box.contains(screen.getByText("Checks"))).toBe(false);
   });
 
   it("says all passed when no check failed", () => {

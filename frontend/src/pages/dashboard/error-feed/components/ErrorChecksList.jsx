@@ -4,7 +4,7 @@ import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { runStatusOf, statusColors } from "src/utils/runStatus";
 
 const ROW_HEIGHT = 24;
-const VISIBLE_ROWS = 8;
+const VISIBLE_ROWS = 14;
 const VERDICT_VALUES = new Set(["passed", "failed"]);
 
 const isFailed = (check) => /^fail/i.test(String(check.result ?? ""));
@@ -88,50 +88,76 @@ export default function ErrorChecksList({ checks }) {
   const passed = checks.filter((c) => !isFailed(c));
 
   return (
-    <Stack gap={0.5} sx={{ minWidth: 0 }}>
-      <Typography typography="s3" color="text.secondary">
-        {failed.length > 0 ? (
-          <>
-            <Box component="span" sx={{ color: "status.danger.fg" }}>
-              {failed.length} failed
-            </Box>
-            {passed.length > 0 && ` · ${passed.length} passed`}
-          </>
-        ) : (
-          `All ${passed.length} passed`
-        )}
-      </Typography>
-      <Box
-        aria-hidden="true"
-        sx={{
-          display: "flex",
-          height: 4,
-          borderRadius: "2px",
-          overflow: "hidden",
-          mb: 0.5,
-        }}
-      >
-        {failed.length > 0 && (
-          <Box
+    // One box holds the heading, the counts, the bar and every check, failed
+    // first. Only the list scrolls, so the heading and counts stay in view.
+    <Box
+      data-testid="error-checks"
+      sx={{
+        minWidth: 0,
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: "6px",
+        overflow: "hidden",
+      }}
+    >
+      <Stack gap={0.75} sx={{ px: 1.25, pt: 1, pb: 1 }}>
+        <Stack
+          direction="row"
+          alignItems="baseline"
+          justifyContent="space-between"
+          gap={1}
+        >
+          <Typography
             sx={{
-              flex: failed.length,
-              bgcolor: statusColors(theme, "danger").solid,
+              fontSize: "10px",
+              fontWeight: 600,
+              color: "text.tertiary",
+              letterSpacing: "0.01em",
             }}
-          />
-        )}
-        {passed.length > 0 && (
-          <Box
-            sx={{
-              flex: passed.length,
-              bgcolor: statusColors(theme, "success").solid,
-              opacity: 0.35,
-            }}
-          />
-        )}
-      </Box>
-
-      {/* Every check, failed first, in a box that scrolls on its own so the
-          panel stays short however many checks there are. */}
+          >
+            Checks
+          </Typography>
+          <Typography typography="s3" color="text.secondary" noWrap>
+            {failed.length > 0 ? (
+              <>
+                <Box component="span" sx={{ color: "status.danger.fg" }}>
+                  {failed.length} failed
+                </Box>
+                {passed.length > 0 && ` · ${passed.length} passed`}
+              </>
+            ) : (
+              `All ${passed.length} passed`
+            )}
+          </Typography>
+        </Stack>
+        <Box
+          aria-hidden="true"
+          sx={{
+            display: "flex",
+            height: 4,
+            borderRadius: "2px",
+            overflow: "hidden",
+          }}
+        >
+          {failed.length > 0 && (
+            <Box
+              sx={{
+                flex: failed.length,
+                bgcolor: statusColors(theme, "danger").solid,
+              }}
+            />
+          )}
+          {passed.length > 0 && (
+            <Box
+              sx={{
+                flex: passed.length,
+                bgcolor: statusColors(theme, "success").solid,
+                opacity: 0.35,
+              }}
+            />
+          )}
+        </Box>
+      </Stack>
       <Box
         data-testid="error-checks-scroll"
         sx={{
@@ -139,10 +165,9 @@ export default function ErrorChecksList({ checks }) {
           maxHeight: ROW_HEIGHT * VISIBLE_ROWS + 8,
           overflowY: "auto",
           overflowX: "hidden",
-          border: "1px solid",
+          borderTop: "1px solid",
           borderColor: "divider",
-          borderRadius: "6px",
-          px: 1,
+          px: 1.25,
           py: 0.5,
         }}
       >
@@ -150,7 +175,7 @@ export default function ErrorChecksList({ checks }) {
           <CheckRow key={check.label} check={check} />
         ))}
       </Box>
-    </Stack>
+    </Box>
   );
 }
 ErrorChecksList.propTypes = {
