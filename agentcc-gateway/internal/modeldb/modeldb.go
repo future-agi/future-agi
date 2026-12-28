@@ -422,6 +422,15 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 			return prefixed
 		}
 	}
+	// Vertex AI names Google's models "google/<model>". Where the entry under
+	// that name repeats another service's price, Vertex's own is the bare row.
+	if bare, ok := strings.CutPrefix(model, "google/"); ok && !db.priceOverridden[model] &&
+		(entryVendor(provider) == "vertex_ai" || entryVendor(table) == "vertex_ai") {
+		named, plain := db.models[model], db.models[bare]
+		if named != nil && named.copyOf != "" && plain != nil && entryVendor(plain.Provider) == "vertex_ai" {
+			return bare
+		}
+	}
 	return model
 }
 

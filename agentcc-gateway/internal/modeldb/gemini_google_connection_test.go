@@ -45,6 +45,30 @@ func TestGemini25ProCostsTheSameOnAGoogleConnection(t *testing.T) {
 	}
 }
 
+// Vertex AI spells the model "google/gemini-2.5-pro". Its calls keep its own
+// price, long-prompt step included, also where the list price lends the rest.
+func TestAVertexConnectionNamingGoogleGemini25ProPaysVertexsPrice(t *testing.T) {
+	db := New(BundledModels, nil)
+	for _, provider := range []string{"vertex", "vertex_ai", "vertex_ai_global"} {
+		for name, lookup := range map[string]*ModelDB{"own price": db, "list price": db.WithListPrices()} {
+			for _, tc := range []struct {
+				in   int
+				opts CostOptions
+				want float64
+			}{
+				{100_000, CostOptions{}, 0.135},
+				{300_000, CostOptions{}, 0.765},
+				{100_000, CostOptions{ReadTokens: 100_000}, 0.0225},
+			} {
+				got, ok := lookup.CalculateProviderCost("google/gemini-2.5-pro", provider, "", tc.in, 1_000, tc.opts)
+				if !ok || !sameUSD(got, tc.want) {
+					t.Errorf("%s, %s, %d tokens: $%v (%v), want $%v", provider, name, tc.in, got, ok, tc.want)
+				}
+			}
+		}
+	}
+}
+
 // A list that the gateway fetches with another price for the "gemini/" row
 // moves a "google" connection with it.
 func TestSync_AGoogleConnectionFollowsTheFetchedGeminiRow(t *testing.T) {
