@@ -26,7 +26,7 @@ function open(caps = CAPS, api = fakeApi(), onCreated = vi.fn()) {
 }
 
 describe("Create sandbox drawer", () => {
-  it("keeps the network off by default and explains what a policy can allow", () => {
+  it("keeps the network off by default and explains what can be reached", () => {
     open();
     const toggle = screen.getByTestId("create-network-toggle");
     expect(toggle).not.toBeChecked();
@@ -34,7 +34,7 @@ describe("Create sandbox drawer", () => {
     // Explain the policy choices rather than repeat the legacy provider reason.
     const egress = screen.getByTestId("create-egress-reason").textContent;
     expect(egress).toBe(
-      "A policy can allow all public hosts, or only listed IPv4 address ranges, optionally limited to TCP or UDP and then to specific ports. This deployment sets the widest mode you can use. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked in every mode.",
+      "Choose all public addresses, or only the IPv4 addresses you list. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked either way.",
     );
     expect(egress).not.toContain(CAPS.egressAllowList.reason);
     expect(egress).not.toMatch(/provider|operator/i);
@@ -43,7 +43,7 @@ describe("Create sandbox drawer", () => {
     );
   });
 
-  it("describes deployment network controls when networking is selected", () => {
+  it("says what a sandbox with the network on can reach", () => {
     open();
     const toggle = screen.getByTestId("create-network-toggle");
     expect(toggle).not.toBeDisabled();
@@ -51,14 +51,11 @@ describe("Create sandbox drawer", () => {
     fireEvent.click(toggle);
     expect(toggle).toBeChecked();
     expect(screen.getByTestId("create-network-explain").textContent).toBe(
-      "With networking selected, outbound access depends on this deployment's network controls. Where per-sandbox network policy is enabled, sandboxes created here start with outbound IP traffic blocked until you set an allowed policy through the Sandboxes API.",
+      "Programs in the sandbox can reach every public address.",
     );
     expect(screen.getByTestId("create-egress-reason").textContent).toBe(
-      "A policy can allow all public hosts, or only listed IPv4 address ranges, optionally limited to TCP or UDP and then to specific ports. This deployment sets the widest mode you can use. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked in every mode.",
+      "Choose all public addresses, or only the IPv4 addresses you list. Cloud metadata, private and link-local addresses, the sandbox host and other sandboxes stay blocked either way.",
     );
-    const drawerText = screen.getByTestId("create-sandbox-drawer").textContent;
-    expect(drawerText).not.toContain("can reach the internet");
-    expect(drawerText).not.toContain("open outbound access");
   });
 
   it("greys out the network when the provider offers none", () => {

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildJobPayload,
   MAX_SCENARIO_COUNT,
-  parseEgressDomains,
-  parseGitHubInput,
   unsupportedCredentialWarnings,
 } from "./requestMapper";
+import { parseEgressDomains } from "src/api/simulate-environments/egressDomains";
+import { parseGitHubInput } from "src/utils/githubRepository";
 
 describe("parseGitHubInput", () => {
   it("parses owner/repo shorthand", () => {

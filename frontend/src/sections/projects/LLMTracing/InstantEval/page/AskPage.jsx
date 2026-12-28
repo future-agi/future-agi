@@ -64,7 +64,7 @@ import {
   useAskRun,
 } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
-import { originFromSeed } from "./askOrigin";
+import { namedProblem, originFromSeed, withHandedProblem } from "./askOrigin";
 import { MAX_HANDOVER } from "./askPopulation";
 import { fetchRowIds } from "./useAskRows";
 import {
@@ -133,10 +133,11 @@ function RunPane({
     questions: launch?.questions,
     startedAt: launch?.startedAt,
   });
-  // History's card for this run counts, and says where it stands, from
-  // this summary too.
+  // History's card for this run counts, says where it stands and marks the
+  // answer its origin names from this summary too.
   const settled = run.answered + run.failed;
   const counts = run.summary?.counts;
+  const problem = namedProblem(run);
   useEffect(() => {
     if (taskId && counts)
       onProgress?.({
@@ -145,8 +146,9 @@ function RunPane({
         total: run.total,
         counts,
         status: run.status,
+        problem,
       });
-  }, [taskId, settled, run.total, counts, run.status, onProgress]);
+  }, [taskId, settled, run.total, counts, run.status, problem, onProgress]);
   // A run opened by its link alone learns its unit from the server, so the
   // URL (and the tab bar) can follow it.
   useEffect(() => {
@@ -242,7 +244,7 @@ function Welcome({ onNew }) {
 
 Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 
-export default function AskPage() {
+function ProjectAskPage() {
   const { observeId } = useParams();
   // The hub's word for the project's unit ("session", "run", "call"), not
   // the unitWord helper, which words a count of a unit.
@@ -320,6 +322,9 @@ export default function AskPage() {
   // unit (it mounts again) instead of being cleared.
   const typedQuestions = useRef(null);
   const [carriedQuestions, setCarriedQuestions] = useState(null);
+  // The questions of the run being edited as a new question, each with the
+  // answer its page marks: asked again unchanged, one is marked the same.
+  const [editedRun, setEditedRun] = useState(null); // {questions}
   const [draftVersion, setDraftVersion] = useState(0);
   const onQuestionsChange = useCallback((next) => {
     if (typedQuestions.current && typedQuestions.current !== next)
@@ -437,6 +442,7 @@ export default function AskPage() {
   const startOver = (nextUnit = unit) => {
     setEdited(null);
     setCarriedQuestions(null);
+    setEditedRun(null);
     if (inHub) {
       typedQuestions.current = null;
       setComposerConfirm(null);
@@ -472,6 +478,7 @@ export default function AskPage() {
         ? { key: "own", scope: seedScope(seed, nextUnit), notice: null }
         : null,
     );
+    setEditedRun(seed ? { questions: seed.questions } : null);
     setCarriedQuestions(
       draftsFromQuestions(
         questions.map((question) => ({
@@ -556,6 +563,7 @@ export default function AskPage() {
           question: q.question.trim(),
           answerType: q.answerType,
           labels: answerLabels(q),
+          ...(q.problemAnswer ? { problemAnswer: q.problemAnswer } : {}),
         })),
       startedAt,
       window,
@@ -648,14 +656,18 @@ export default function AskPage() {
     }
   };
 
-  // A question handed over keeps where it came from with its run.
-  const askFromComposer = (args) =>
-    launchRun({
+  // A question handed over keeps where it came from with its run, and the
+  // answer its hand-over (or the run it was edited from) names.
+  const askFromComposer = (args) => {
+    const from = handedOff || editedRun;
+    return launchRun({
       ...args,
-      origin: originFromSeed(handedOff, args.questions),
+      questions: withHandedProblem(from, args.questions),
+      origin: originFromSeed(from, args.questions),
       onNeedsConfirm: (held) =>
         setComposerConfirm({ args, rows: held.rows, credits: held.credits }),
     });
+  };
 
   // The same questions over the same filters and sample (the same
   // hash-ordered rows), a date preset re-anchored to now, the same rows
@@ -887,6 +899,9 @@ export default function AskPage() {
     <InsightsReplayScope>
       <Box
         {...INSIGHTS_REPLAY_BLOCK_PROPS}
+        // The list of questions and the answer: a session opened from the
+        // answer covers both where it can't stand beside them.
+        data-ask-page
         sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
         <AskRail
@@ -954,4 +969,9 @@ export default function AskPage() {
       </Box>
     </InsightsReplayScope>
   );
+}
+
+export default function AskPage() {
+  const { observeId } = useParams();
+  return <ProjectAskPage key={observeId} />;
 }

@@ -713,4 +713,38 @@ describe("Edit report drawer", () => {
       ),
     ).toBeInTheDocument();
   });
+
+  it("shows and preserves a custom saved sample_size in the Sample size select", () => {
+    renderIn(
+      <EditDrawer
+        open
+        projectId="p1"
+        config={{ ...config, sample_size: 200 }}
+        hasRun
+        scopeLabel="Past 7D"
+        onClose={() => {}}
+        onRunNow={() => {}}
+      />,
+      { hub: true },
+    );
+
+    const select = screen.getByLabelText("Sample size");
+    expect(select).toHaveTextContent("200");
+
+    fireEvent.mouseDown(select);
+    const listbox = screen.getByRole("listbox");
+    expect(
+      within(listbox)
+        .getAllByRole("option")
+        .map((el) => el.textContent),
+    ).toEqual(["50", "100", "200", "300", "500", "1,000"]);
+
+    fireEvent.click(within(listbox).getByRole("option", { name: "300" }));
+    expect(select).toHaveTextContent("300");
+
+    fireEvent.mouseDown(select);
+    expect(
+      within(screen.getByRole("listbox")).getByRole("option", { name: "200" }),
+    ).toBeInTheDocument();
+  });
 });

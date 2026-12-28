@@ -1,6 +1,8 @@
 import React from "react";
 import {
   act,
+  cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -13,18 +15,19 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
+import { roomAtEnd } from "src/sections/common/ux/__tests__/roomAtEnd";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { createLiveCohorts } from "../../live/liveCohort";
 import { liveTopicPath } from "../../live/liveModel";
 import LiveTopicDetail from "../LiveTopicDetail";
 import {
-  brokeReason,
   captionRelease,
   chartPeriod,
   leadAlert,
@@ -42,7 +45,8 @@ const h = vi.hoisted(() => ({
   detail: vi.fn(),
   sessions: vi.fn(),
   examples: null,
-  transcript: vi.fn(),
+  walk: vi.fn(),
+  screen: vi.fn(),
   why: vi.fn(),
   plan: vi.fn(),
   units: vi.fn(),
@@ -69,6 +73,10 @@ vi.mock("../../api/configApi", () => ({
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: h.whyOn, projectId: "p1" }),
 }));
+// The project's model switches, read for a project only with explanations on.
+vi.mock("../../../why/modelSwitches", () => ({
+  useModelSwitches: (projectId) => (projectId ? h.switches : []),
+}));
 // The page's reads are stubbed; a picked "Which groups" card reads nothing
 // here, and the error helpers stay real.
 vi.mock("../../api/topicApi", async (importOriginal) => ({
@@ -82,7 +90,52 @@ vi.mock("../../api/topicApi", async (importOriginal) => ({
 vi.mock("../../api/topicSessionsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useTopicSessions: (...args) => h.sessions(...args),
-  useTranscript: (...args) => h.transcript(...args),
+}));
+// The list Prev and Next go through has its own tests.
+vi.mock("../../../conversation/useConversationWalk", async (original) => ({
+  ...(await original()),
+  default: (...args) => h.walk(...args),
+}));
+// So does the screen a conversation is read in: here, what the page hands it,
+// and what comes back when somebody presses what the page brought.
+vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
+  default: (props) => {
+    h.screen(props);
+    const { rowData, actions, removal, walk, onClose } = props;
+    const go = (id) => (id ? walk.onOpen(id) : undefined);
+    return (
+      <div role="dialog" aria-label="Conversation" data-id={rowData.session_id}>
+        {actions.map(({ id, text, tip, busy, onClick }) => (
+          <button
+            key={id}
+            type="button"
+            title={tip}
+            disabled={busy}
+            onClick={onClick}
+          >
+            {text}
+          </button>
+        ))}
+        {removal && !removal.movedFrom && (
+          <button type="button" onClick={() => removal.run(rowData.session_id)}>
+            Remove
+          </button>
+        )}
+        {removal?.movedFrom && <p>{`Moved out of ${removal.movedFrom}`}</p>}
+        {removal?.onUndo && (
+          <button type="button" onClick={removal.onUndo}>
+            Undo
+          </button>
+        )}
+        <button type="button" onClick={() => go(walk.nextId)}>
+          Next
+        </button>
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    );
+  },
 }));
 // Every change is a POST to the edits endpoint; the messages stay real.
 vi.mock("../../api/editsApi", async (importOriginal) => ({
@@ -166,6 +219,13 @@ vi.mock("src/sections/projects/runPermission", () => ({
   useCanStartRuns: () => h.canRun,
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
+  default: ({ overlay, about, selectedTraces }) => (
+    <output data-testid="dataset">
+      {JSON.stringify({ overlay, about, selectedTraces })}
+    </output>
+  ),
+}));
 // The rest of notistack stays real: the breakdown's Split by loads lazily
 // with the filter panel, whose imports reach the app's snackbar styles.
 vi.mock("notistack", async (importOriginal) => ({
@@ -234,7 +294,7 @@ const metrics = [
     value: 0.049,
     previous: 0.042,
     delta: 0.17,
-    significant: true,
+    significant: false,
     unit: "usd",
     higher_is_better: false,
   },
@@ -296,8 +356,10 @@ function detail({ topic, ...rest } = {}) {
   };
 }
 
+let goBy;
 function Where() {
   const { pathname, search } = useLocation();
+  goBy = useNavigate();
   return (
     <>
       <output data-testid="where">{search}</output>
@@ -322,9 +384,15 @@ function mount({
   topicId = "t1",
   measure = lens === "short" ? "ended_badly" : "resolution_rate",
   state,
+  turn,
+  trace,
+  only,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
-  const preview = state ? `&state=${state}` : "";
+  const preview = Object.entries({ state, turn, trace, only })
+    .filter(([, value]) => value)
+    .map(([key, value]) => `&${key}=${value}`)
+    .join("");
   const path = liveTopicPath(
     {
       project_id: "p1",
@@ -361,11 +429,14 @@ function mount({
       </MemoryRouter>
     </ThemeProvider>
   );
+  // null: a page that can ask for nothing.
   render(
-    client ? (
-      <QueryClientProvider client={client}>{page}</QueryClientProvider>
-    ) : (
+    client === null ? (
       page
+    ) : (
+      <QueryClientProvider client={client ?? new QueryClient()}>
+        {page}
+      </QueryClientProvider>
     ),
   );
   return liveCohorts;
@@ -410,12 +481,71 @@ const EXAMPLES = {
   ],
 };
 
+// What the reading of a conversation found, and a conversation that broke.
+const READING = {
+  by_model: true,
+  failure_present: true,
+  title: "Refund claimed too early",
+  sentence: "The agent said it was done while it was pending.",
+  mode: "",
+  wanted: "",
+  wanted_label: "",
+  did: "",
+  feeling: "",
+  feeling_words: "",
+  signals: [],
+  quotes: [{ text: "It is done.", turn: 1 }],
+  broke_turn: 1,
+  read_at: null,
+  metrics: {},
+  evals: [],
+};
+const BROKE = {
+  unit_id: "u1",
+  outcome: "unresolved",
+  ask: "Where is my refund?",
+  chips: [],
+  diagnosis: READING,
+};
+// The list Prev and Next go through, as useConversationWalk gives it, with
+// what the topic's list holds of the conversation that is open.
+const walkOf =
+  (ids, row = null) =>
+  ({ id }) => {
+    const index = ids.indexOf(id);
+    return {
+      ids,
+      total: ids.length,
+      index,
+      stand: Math.max(index, 0),
+      away: "",
+      which: "",
+      checked: null,
+      counts: {},
+      rowAt: () => row,
+      nameAt: () => "",
+      prevId: ids[index - 1] ?? null,
+      nextId: ids[index + 1] ?? null,
+      show: () => {},
+    };
+  };
+// The address follows an opened conversation, and the page is drawn again with
+// it: longer than a second on a busy machine.
+configure({ asyncUtilTimeout: 10_000 });
+const conversation = () => screen.getByRole("dialog", { name: "Conversation" });
+// What the page handed the screen last.
+const handed = () => h.screen.mock.calls.at(-1)[0];
+const pressIn = (name) =>
+  fireEvent.click(within(conversation()).getByRole("button", { name }));
+
 beforeEach(() => {
   vi.clearAllMocks();
+  h.walk.mockImplementation(({ id }) => walkOf([id])({ id }));
   h.mode = "model";
   h.status = "live";
   h.lenses = undefined;
   h.whyOn = true;
+  h.switches = [];
   h.canRun = true;
   h.filterMounts = 0;
   h.examples = { rows: [], total: 0 };
@@ -426,7 +556,6 @@ beforeEach(() => {
       ? { data: h.examples }
       : { data: { rows: [], total: 0 } },
   );
-  h.transcript.mockReturnValue({ isLoading: true });
   h.units.mockResolvedValue({ unit_ids: [] });
   h.edit.mockResolvedValue(EDITED);
   h.undo.mockResolvedValue({ ...EDITED, edit_id: "e2", undo: null });
@@ -485,7 +614,14 @@ describe("the topic page's state previews", () => {
 });
 
 describe("live topic page header", () => {
+  it("ends above the chat button, whose top is 124 px above the bottom", () => {
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(roomAtEnd(crumb)).toBeGreaterThanOrEqual(124);
+  });
+
   it("shows the Topics / lens / topic crumb with both levels linked", () => {
+    clockAt(range.end);
     mount();
     const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
     const topics = within(crumb).getByRole("link", { name: "Topics" });
@@ -524,7 +660,7 @@ describe("live topic page header", () => {
     mount();
     expect(screen.getByText("New")).toBeVisible();
     expect(screen.getByText("Alert on")).toBeVisible();
-    expect(screen.queryByText("From Reports")).toBeNull();
+    expect(screen.queryByText("From a report")).toBeNull();
   });
 
   it("keeps at most two chips", () => {
@@ -537,7 +673,7 @@ describe("live topic page header", () => {
     mount();
     // The design's chip: "Sorting 30 days".
     expect(screen.getByText("Sorting 30 days")).toBeVisible();
-    expect(screen.getByText("From Reports")).toBeVisible();
+    expect(screen.getByText("From a report")).toBeVisible();
     expect(screen.queryByText("Alert on")).toBeNull();
   });
 
@@ -579,6 +715,24 @@ describe("live topic page header", () => {
     expect(why.getAttribute("title")).toBe("Prompt v2.4 · Likely");
   });
 
+  it("takes the keyboard along to the plan", () => {
+    const plan = document.createElement("section");
+    plan.id = "fix-plan";
+    plan.tabIndex = -1;
+    plan.scrollIntoView = vi.fn();
+    document.body.appendChild(plan);
+    try {
+      mount();
+      const button = screen.getByRole("button", { name: "Fix plan" });
+      button.focus();
+      fireEvent.click(button);
+      expect(plan.scrollIntoView).toHaveBeenCalled();
+      expect(plan).toHaveFocus();
+    } finally {
+      plan.remove();
+    }
+  });
+
   it("counts the steps the plan shows in the Fix plan tooltip", async () => {
     mount();
     fireEvent.mouseOver(screen.getByRole("button", { name: "Fix plan" }));
@@ -599,6 +753,27 @@ describe("live topic page header", () => {
     expect(screen.queryByRole("link", { name: "Why it rose" })).toBeNull();
   });
 
+  // A saved run that found nothing moving explains nothing: the way to it
+  // asks what its page asks, and the topic's own cause keeps its place.
+  it("promises no why for an explanation that found no move", () => {
+    const why = {
+      explanation_id: "e1",
+      clickable: true,
+      cause: "Normal ups and downs",
+      confidence: null,
+      direction: null,
+    };
+    const root_cause = { text: "The agent asks for the order twice." };
+    h.detail.mockReturnValue({ data: detail({ topic: { why, root_cause } }) });
+    mount();
+    const link = screen.getByRole("link", { name: "Did it change?" });
+    expect(link.getAttribute("title")).toBe("Normal ups and downs");
+    expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
+    const cause = screen.getByRole("region", { name: "Why it happens" });
+    expect(cause).toHaveTextContent("The agent asks for the order twice.");
+    expect(cause).not.toHaveTextContent("Normal ups and downs");
+  });
+
   it("links no saved explanation while explanations are off", () => {
     h.whyOn = false;
     mount();
@@ -606,6 +781,20 @@ describe("live topic page header", () => {
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("↓ 31 pp").closest("a")).toBeNull();
     expect(h.why).toHaveBeenCalled();
+  });
+
+  it("says beside a topic's sessions what all sessions did", () => {
+    const busier = metrics.map((cell) =>
+      cell.id === "sessions" ? { ...cell, hint: "all sessions +65%" } : cell,
+    );
+    h.detail.mockReturnValue({ data: detail({ metrics: busier }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    // Its own change, and right beside it theirs.
+    expect(strip).toHaveTextContent(/\+6%\s*all sessions \+65%/);
+    expect(within(strip).getByText("all sessions +65%")).toBeVisible();
+    // Another cell's hint stays in its tooltip.
+    expect(within(strip).queryByText("3% of this topic")).toBeNull();
   });
 
   it("offers a new explanation when none is saved", () => {
@@ -618,6 +807,19 @@ describe("live topic page header", () => {
     expect(h.why).toHaveBeenCalledWith(
       expect.objectContaining({ measure: "resolution_rate", ...range }),
     );
+  });
+
+  it("explains the change against the days the page compares with", () => {
+    const compare = {
+      mode: "prev7",
+      label: "Previous 7 days",
+      start: "2026-12-04T00:00:00Z",
+      end: "2026-12-11T00:00:00Z",
+    };
+    const data = detail({ topic: { why: null } });
+    h.detail.mockReturnValue({ data: { ...data, compare } });
+    mount();
+    expect(h.why).toHaveBeenCalledWith(expect.objectContaining({ compare }));
   });
 
   // Without explanations the header keeps the design's Explain → Reports.
@@ -1240,6 +1442,64 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBeNull();
   });
 
+  it("says when an alert can't be judged yet, and changes a count where it was made", () => {
+    const count = {
+      id: "a1",
+      kind: "volume_below",
+      measure: "topic_volume",
+      threshold: 9,
+      status: "on",
+      frequency_min: 60,
+      level: { judged: false, units: 12, needed: 30, days: 14 },
+    };
+    h.detail.mockReturnValue({ data: detail({ alert: count }) });
+    h.alerts.mockReturnValue({ data: { alerts: [count] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(
+      within(view).getByText("On · too few to judge yet"),
+    ).toBeInTheDocument();
+    expect(view).toHaveTextContent("one quiet day would cross it");
+    // The Track drawer holds rates and growth, so Close the loop's step opens.
+    fireEvent.click(within(view).getByRole("button", { name: "Edit alert" }));
+    expect(
+      screen.queryByRole("dialog", { name: "Alert on Refund status" }),
+    ).toBeNull();
+    expect(search().get("action")).toBe("watch");
+  });
+
+  it.each([
+    [
+      { kind: "volume_below", threshold: 560, last_value: 393.86 },
+      "Now394 sessions a day · alert under 560",
+    ],
+    [
+      { kind: "volume_below", threshold: 4, last_value: 5.29 },
+      "Now5.3 sessions a day · alert under 4",
+    ],
+    // How much it grew is no rate either; its line says it.
+    [{ kind: "volume_jump", threshold: 50, last_value: 35 }, null],
+  ])("reads a count as a count, not as a rate: %j", (watched, now) => {
+    const alert = {
+      id: "a1",
+      measure: "topic_volume",
+      status: "on",
+      frequency_min: 60,
+      level: { judged: true, units: 5514, needed: 30, days: 14 },
+      ...watched,
+    };
+    h.detail.mockReturnValue({ data: detail({ alert }) });
+    h.alerts.mockReturnValue({ data: { alerts: [alert] } });
+    mount();
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).queryByTestId("alert-bullet")).toBeNull();
+    expect(view).not.toHaveTextContent(/now\d+%/);
+    if (now)
+      expect(within(view).getByTestId("alert-count")).toHaveTextContent(now);
+  });
+
   it("names and reads an alert by its own measure, not the page's", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -1342,6 +1602,28 @@ describe("live topic facts", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps Close the loop and the alert within reach in an empty time range", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { sessions: 0 },
+        alert: { id: "a1", kind: "measure_above", threshold: 0.9 },
+      }),
+    });
+    h.alerts.mockReturnValue({ data: { alerts: [] } });
+    mount({ action: "watch" });
+    expect(
+      screen.getByRole("region", { name: "Close the loop" }),
+    ).toBeInTheDocument();
+    expect(h.plan).toHaveBeenLastCalledWith(
+      expect.objectContaining({ alert: expect.objectContaining({ id: "a1" }) }),
+    );
+    // The page's own chip opens the alert there too.
+    fireEvent.click(screen.getByText("Alert on"));
+    expect(
+      screen.getByRole("dialog", { name: "Alert: Refund status" }),
+    ).toBeInTheDocument();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();
@@ -1416,7 +1698,7 @@ describe("live topic changes", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        'Renamed to "Refund state" everywhere.',
+        'Renamed to "Refund state" in Insights and in its alerts.',
         expect.objectContaining({ variant: "success" }),
       ),
     );
@@ -1756,13 +2038,29 @@ describe("a new topic's metric strip", () => {
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).queryByText("New")).toBeNull();
   });
+
+  // Where the project's own sessions start this week, every topic was first
+  // seen this week: the server calls none of them new.
+  it("says nothing of New where only the project is", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: [], first_seen_at: "2026-11-26T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).queryByText("New")).toBeNull();
+    expect(screen.getByText("Since Nov 26")).toBeVisible();
+  });
 });
 
 describe("live topic metric strip", () => {
   // Each chip is written as the design writes a change: points on a rate
-  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count
-  // ("↑ 6%").
-  it("shows each change as a short chip, coloured only when it matters", () => {
+  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count.
+  // One the server can't tell from noise takes a sign for its arrow ("+6%");
+  // money, which nothing tests, keeps it, in grey.
+  it("draws a colour only on the changes that were tested", async () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
@@ -1776,11 +2074,16 @@ describe("live topic metric strip", () => {
     // $0.042 → $0.049: as a share of what it was, so it reads next to
     // "$0.049" (a difference of $0.0070 can't be read off the values).
     const cost = within(strip).getByText("↑ 17%");
-    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
+    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     expect(cost.closest("a")).toBeNull();
+    fireEvent.mouseOver(cost);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 17% vs .*before\)\. Not tested, so it may be chance$/,
+    );
     // Sessions and users never take a colour on this lens.
-    const volume = within(strip).getAllByText("↑ 6%");
+    const volume = within(strip).getAllByText("+6%");
     expect(volume).toHaveLength(2);
+    expect(within(strip).getAllByText(/^[↑↓]/)).toHaveLength(2);
     volume.forEach((chip) => {
       expect(chip.closest(".MuiChip-root")).not.toHaveClass(
         "MuiChip-colorError",
@@ -1790,7 +2093,7 @@ describe("live topic metric strip", () => {
       );
     });
     // Escalated moves by its share, in points.
-    const escalated = within(strip).getByText("↑ 1 pp");
+    const escalated = within(strip).getByText("+1 pp");
     expect(escalated.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorError",
     );
@@ -1829,8 +2132,8 @@ describe("live topic metric strip", () => {
     });
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
-    // "↑ <1 pp", as deltaText writes it, never a "–" that says no change.
-    const small = within(strip).getByText("↑ <1 pp");
+    // "+<1 pp", as deltaText writes it, never a "–" that says no change.
+    const small = within(strip).getByText("+<1 pp");
     expect(small.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorSuccess",
     );
@@ -1839,6 +2142,63 @@ describe("live topic metric strip", () => {
     );
     // A rate that did not move at all still reads "–".
     expect(within(strip).getByText("–")).toBeInTheDocument();
+  });
+
+  // 54.2% to 58.1% on 2,201 sessions is real, and under the list's 5 points.
+  it("says that a real change too small to call one is small", async () => {
+    const small = {
+      ...metrics[1],
+      value: 0.581,
+      previous: 0.542,
+      delta: 0.039,
+      significant: false,
+    };
+    const measure = { ...small, q: 0.007 };
+    h.detail.mockReturnValue({
+      data: detail({ topic: { measure }, metrics: [small] }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+4 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. A small change/,
+    );
+  });
+
+  // The page has a test's answer for the measure alone. Of another rate, 10% to
+  // 60% on 20 sessions is far beyond chance and grey for being too few.
+  it("does not call a large change of another rate the usual ups and downs", async () => {
+    const escalated = {
+      id: "escalated",
+      label: "Escalated",
+      value: 12,
+      previous: 10,
+      delta: 0.5,
+      delta_unit: "pct",
+      significant: false,
+      unit: "count",
+      higher_is_better: false,
+    };
+    h.detail.mockReturnValue({ data: detail({ metrics: [escalated] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+50 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. Not clearly a change$/,
+    );
+  });
+
+  // How many sessions there were has a rule of its own (Grew, Fewer): a topic
+  // up 119% was said to be within the usual ups and downs.
+  it("says of a count its figures alone", async () => {
+    const grown = { ...metrics[0], value: 79, previous: 36, delta: 1.19 };
+    h.detail.mockReturnValue({ data: detail({ metrics: [grown] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+119%"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 119% vs .*\(36 before\)$/,
+    );
   });
 
   it("writes a score's change as its amount", () => {
@@ -1861,10 +2221,11 @@ describe("live topic metric strip", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     const chip = within(strip).getByText("↑ 0.30");
-    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorSuccess");
-    // Its chart names the server's 14 days, whatever the time range.
+    // Nothing tests a score, whatever a kept answer says of it.
+    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
+    // Its chart names the days it draws, whatever the time range.
     expect(
-      screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
+      screen.getByRole("heading", { name: "Sentiment · Nov 18 to Dec 1" }),
     ).toBeVisible();
   });
 
@@ -2066,36 +2427,61 @@ describe("live topic chart", () => {
     expect(storyOrder("default", "want")[0]).toBe("time");
   });
 
-  it("labels the chart with the server's days, whatever the time range", () => {
+  it("names the days the chart draws, whatever the time range", () => {
     h.detail.mockReturnValue({ data: detail({ series_days: 14 }) });
     mount({ start: "2026-12-01T00:00:00.000Z" });
     expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
-      "Daily · last 14 days",
+      "Daily, Nov 18 to Dec 1, whatever the time range",
     );
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
-  // Under filters a day with a session or two reads 0% or 100%: it keeps its
-  // volume and draws no rate, so the line shows no swing that isn't there.
-  it("draws no rate for a filtered day with only a few sessions", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
-    const store = createLiveCohorts("p1", "ws");
-    mount({ store, cohort: store.save([{ ...panelRow }]) });
-    const drawn = h.chart.mock.calls.at(-1)[0].series;
-    expect(drawn[3]).toMatchObject({ sessions: 1, resolution: null });
-    expect(drawn[4].resolution).toBe(0.92);
-  });
+  // A day with a session or two reads 0% or 100%: it keeps its volume and
+  // draws no rate, so the line shows no swing that isn't there, and the page
+  // says why a day has none. Filtered or not.
+  it.each([false, true])(
+    "draws no rate for a day with only a few sessions (filtered: %s)",
+    (filtered) => {
+      const thin = series.map((day, i) =>
+        i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+      );
+      h.detail.mockReturnValue({ data: detail({ series: thin }) });
+      const store = createLiveCohorts("p1", "ws");
+      mount(filtered ? { store, cohort: store.save([{ ...panelRow }]) } : {});
+      const drawn = h.chart.mock.calls.at(-1)[0].series;
+      expect(drawn[3]).toMatchObject({
+        sessions: 1,
+        resolution: null,
+        thin: true,
+      });
+      expect(drawn[4].resolution).toBe(0.92);
+      expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+        "days of fewer than 5 sessions are too few for a rate",
+      );
+    },
+  );
 
-  it("draws a thin day's rate when no filter is on", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+  // Forty sessions a day, two of them scored by the eval the page shows: the
+  // rate of two says as little as a day of two sessions does.
+  it("draws no rate for a busy day with only a few readings", () => {
+    const sampled = series.map((day, i) => ({
+      ...day,
+      sessions: 40,
+      measure: i === 3 ? 0 : day.measure,
+      readings: i === 3 ? 2 : 40,
+    }));
+    h.detail.mockReturnValue({ data: detail({ series: sampled }) });
     mount();
-    expect(h.chart.mock.calls.at(-1)[0].series[3].resolution).toBe(0);
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({
+      sessions: 40,
+      resolution: null,
+      thin: true,
+    });
+    expect(drawn[4].resolution).toBe(0.92);
+    expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+      "days of fewer than 5 sessions with a reading are too few for a rate",
+    );
   });
 
   it("draws no marker when no release is attributed", () => {
@@ -2148,6 +2534,31 @@ describe("live topic chart", () => {
     const { tip } = h.chart.mock.calls.at(-1)[0].period;
     expect(tip).not.toContain("after Tone v4");
     expect(tip).not.toContain("marked as expected");
+  });
+
+  // It reached every topic that day, recorded as a release or not.
+  it("marks the day a model took another's place, and credits it with nothing", () => {
+    h.switches = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-11-24T01:00Z") },
+      { id: "o", name: "gpt-4 → gpt-4o", t: Date.parse("2026-01-01T01:00Z") },
+    ];
+    h.detail.mockReturnValue({ data: detail({ markers: [] }) });
+    mount();
+    const { marker, period } = h.chart.mock.calls.at(-1)[0];
+    expect(marker.cohorts.map((group) => group.label)).toEqual([
+      "Before",
+      "gpt-4o → gpt-5.1",
+    ]);
+    expect(marker.cohorts[1].date).toContain("2026-11-24");
+    expect(marker.cohorts[1].onOpen).toBeUndefined();
+    expect(period.tip).not.toContain("gpt-5.1");
+    cleanup();
+    // On a release's own day the line names both.
+    h.detail.mockReturnValue({ data: detail() });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].marker.cohorts[1].label).toBe(
+      "Prompt v2.4 + gpt-4o → gpt-5.1",
+    );
   });
 
   it("credits the release, under its own name, past a change marked as expected", () => {
@@ -2343,7 +2754,7 @@ describe("live topic breakdown", () => {
       ),
     ).toBeVisible();
     expect(within(card).getByTestId("group-answer")).toHaveTextContent(
-      "v2.4 12% vs 4%",
+      "v2.4: 12% vs 4%",
     );
     const group = within(card).getByRole("group", { name: "Prompt version" });
     expect(within(group).getByText("v2.4")).toBeVisible();
@@ -2355,6 +2766,10 @@ describe("live topic breakdown", () => {
     expect(within(card).getByText("Re-asked")).toBeVisible();
     expect(within(card).getByText("+7")).toBeVisible();
     expect(within(card).getByText("±0")).toBeVisible();
+    // A bar is drawn in red, so the key says what red is.
+    expect(
+      within(card).getByText("Topic, 5 or more points above average"),
+    ).toBeVisible();
     fireEvent.click(within(card).getByRole("button", { name: "Falls short" }));
     expect(
       within(card).getByText("Said it was done but the tool failed"),
@@ -2430,25 +2845,85 @@ describe("live topic conversations", () => {
     const section = screen.getByRole("region", { name: "Conversations" });
     expect(within(section).getByText("Unresolved")).toBeVisible();
     expect(within(section).getByText("Resolved")).toBeVisible();
-    expect(
-      within(section).getByText("free").closest(".MuiChip-root"),
-    ).toHaveAttribute("title", "Plan: free");
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
-    // "Broke here" says why, as the design's tooltip does.
-    expect(
-      within(section)
-        .getByText("Your refund was issued.")
-        .closest("[title='Broke here: this reply did not do what was asked']"),
-    ).not.toBeNull();
-    // A resolved conversation shows its last reply, untinted.
+    // Two that no model read: the user's words and the agent's last ones,
+    // with nothing marked in them.
+    expect(within(section).getByText("Your refund was issued.")).toBeVisible();
     expect(within(section).getByText("Refund confirmed")).toBeVisible();
-    const last = within(section).getByText("It reached your card on Monday.");
-    expect(last.closest("[title^='Broke here']")).toBeNull();
+    expect(
+      within(section).getByText("It reached your card on Monday."),
+    ).toBeVisible();
+    expect(section.querySelector(".q")).toBeNull();
     expect(
       within(section).getByRole("button", { name: "All 12.5k" }),
     ).toBeVisible();
+  });
+
+  // The page is drawn again when the address changes, for seconds on a large
+  // topic: nothing showed until then.
+  it("shows a conversation at once, and names it in the address after", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
     fireEvent.click(within(section).getByText("Where is my refund?"));
-    expect(search().get("example")).toBe("u1");
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    expect(search().has("example")).toBe(false);
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
+  });
+
+  it("stays closed when it is closed before the address names it", async () => {
+    h.examples = EXAMPLES;
+    mount();
+    const section = screen.getByRole("region", { name: "Conversations" });
+    fireEvent.click(within(section).getByText("Where is my refund?"));
+    pressIn("Close");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(search().has("example")).toBe(false);
+  });
+
+  // On a phone the drawer covers the page, and Back is how one closes it.
+  it("closes a conversation with Back, and leaves no step behind on closing", async () => {
+    // The page of the test before gives its focus back a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    h.examples = EXAMPLES;
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount();
+    const open = () => search().get("example");
+    const card = () =>
+      within(
+        screen.getByRole("region", { name: "Conversations", hidden: true }),
+      ).getByText("Where is my refund?");
+    fireEvent.click(card());
+    pressIn("Next");
+    await waitFor(() => expect(open()).toBe("u2"));
+    act(() => goBy(-1));
+    expect(open()).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The conversation last read has the focus.
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-conversation", "u2"),
+    );
+    act(() => goBy(1));
+    expect(open()).toBe("u2");
+    pressIn("Close");
+    expect(open()).toBeNull();
+    // Closing took the same step back: Forward opens it again.
+    act(() => goBy(1));
+    expect(open()).toBe("u2");
+  });
+
+  it("closes a conversation its own link opened without leaving the page", () => {
+    mount({ example: "u1" });
+    const page = pathname();
+    pressIn("Close");
+    expect(search().has("example")).toBe(false);
+    expect(pathname()).toBe(page);
   });
 
   it("moves a conversation out with the ×, into no topic, until Undo", async () => {
@@ -2469,13 +2944,17 @@ describe("live topic conversations", () => {
     });
     expect(body).not.toHaveProperty("into");
     const moved = await within(section).findByTestId("topic-card-moved");
-    expect(within(moved).getByText("Moved out")).toBeVisible();
+    expect(within(moved).getByText("Removed")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Moved out. Topics learns from this.",
-      expect.objectContaining({ variant: "success" }),
+      "Removed from Refund status. Future sorting learns from this.",
+      expect.objectContaining({ variant: "success", autoHideDuration: 20000 }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
+    // It says so until the server answers, and is pressed once.
+    const undoing = within(moved).getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
     await waitFor(() =>
       expect(h.undo).toHaveBeenCalledWith({
         project_id: "p1",
@@ -2487,6 +2966,7 @@ describe("live topic conversations", () => {
       expect(within(section).queryByTestId("topic-card-moved")).toBeNull(),
     );
     expect(within(section).getByText("Where is my refund?")).toBeVisible();
+    expect(h.undo).toHaveBeenCalledTimes(1);
   });
 
   it("offers no × to someone who can't change topics", () => {
@@ -2583,166 +3063,270 @@ describe("live topic conversations", () => {
     );
   });
 
-  it("moves an open conversation out from its footer, then closes it", async () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [{ index: 0, role: "user", text: "Where is my refund?" }],
-        links: {
-          session_url: "/dashboard/observe/p1/llm-tracing?tab=traces",
-          trace_url: "/dashboard/observe/p1/trace/tr1",
-        },
-      },
-    });
+  // The drawer stays where it was: thirty are read in a row, and Undo stands
+  // in the place of the button that was pressed.
+  it("moves an open conversation out and keeps it in sight, with Undo", async () => {
     mount({ example: "u1" });
-    // Titled "<Session> <id>", as the design does.
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const drawer = conversation();
+    pressIn("Remove");
     expect(
-      within(drawer)
-        .getByRole("link", { name: "Open this session in Observe" })
-        .getAttribute("href"),
-    ).toBe("/dashboard/observe/p1/llm-tracing?tab=traces");
-    fireEvent.click(
-      within(drawer).getByRole("button", { name: "Remove from topic" }),
-    );
-    await waitFor(() => expect(search().has("example")).toBe(false));
+      await within(drawer).findByText("Moved out of Refund status"),
+    ).toBeVisible();
+    expect(search().get("example")).toBe("u1");
     expect(h.edit).toHaveBeenCalledWith({
       project_id: "p1",
       lens: "want",
       op: "move_session",
       unit_ids: ["u1"],
     });
+    expect(within(drawer).queryByRole("button", { name: "Remove" })).toBeNull();
+    pressIn("Undo");
+    await waitFor(() => expect(h.undo).toHaveBeenCalled());
+    expect(
+      await within(drawer).findByRole("button", { name: "Remove" }),
+    ).toBeVisible();
+  });
+
+  it("offers no Remove to someone who can't change topics", () => {
+    mount({ example: "u1" });
+    // Of this topic alone: a link may have opened one that is in another.
+    expect(handed().removal).toMatchObject({ topicId: "t1" });
+    cleanup();
+    h.canRun = false;
+    mount({ example: "u1" });
+    expect(handed().removal).toBeNull();
+  });
+
+  // What the screen does with a conversation is tested with it, in
+  // projects/TracesDrawer; here, what the page hands it.
+  it("opens a conversation with what the topic knows of it", () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
+    const labels = { unresolved: "Failed" };
+    h.detail.mockReturnValue({ data: detail({ outcome_labels: labels }) });
+    mount({ example: "u1" });
+    expect(handed()).toMatchObject({
+      projectId: "p1",
+      unit: "session",
+      rowData: { session_id: "u1" },
+      topic: { id: "t1", name: "Refund status", lens: "want" },
+      known: BROKE,
+      // The outcomes in the project's own words.
+      labels,
+      // Every conversation of a topic was read.
+      awaitsReading: true,
+    });
+    expect(handed().at).toBeUndefined();
+    // The list it was opened from: the topic's, in the page's time range.
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        projectId: "p1",
+        topicId: "t1",
+        id: "u1",
+        range: expect.objectContaining(range),
+        only: "",
+      }),
+    );
+  });
+
+  it("opens a run of a project read by runs as a run", () => {
+    h.detail.mockReturnValue({
+      data: detail({ unit_label: { one: "run", many: "runs" } }),
+    });
+    mount({ example: "u1" });
+    expect(handed()).toMatchObject({
+      unit: "run",
+      rowData: { session_id: "u1" },
+    });
+  });
+
+  it("goes through the list of those that ended badly when opened from it", async () => {
+    h.examples = EXAMPLES;
+    h.sessions.mockImplementation((pid, topicId, opts) =>
+      opts?.kind === "examples"
+        ? { data: EXAMPLES }
+        : { data: { ...EXAMPLES, rows: [EXAMPLES.rows[0]] } },
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "All 12.5k" }));
+    const all = screen.getByRole("dialog", { name: "All conversations" });
+    fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
+    fireEvent.click(within(all).getByText("Where is my refund?"));
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "badly" }),
+    );
+  });
+
+  it("goes on in the part of the list its address names, until it is closed", async () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "unresolved" });
+    const part = () => h.walk.mock.calls.at(-1)[0].only;
+    expect(part()).toBe("unresolved");
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u2"));
+    expect(search().get("only")).toBe("unresolved");
+    expect(part()).toBe("unresolved");
+    // Back or a link to another part counts at once.
+    const other = search();
+    other.set("only", "badly");
+    act(() => goBy({ search: `?${other}` }, { replace: true }));
+    expect(part()).toBe("badly");
+    pressIn("Close");
+    expect(search().has("only")).toBe(false);
+  });
+
+  it("goes through every conversation where the address names no part it knows", () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2"]));
+    mount({ example: "u1", only: "sideways" });
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "" }),
+    );
+  });
+
+  // Links sent before traces were named in them hold the turn's number.
+  it.each([
+    [{ turn: 6 }, { turn: 6 }],
+    [{ trace: "tr-6" }, { traceId: "tr-6" }],
+  ])(
+    "keeps the turn of a link (%o) only for the conversation it names",
+    async (named, at) => {
+      h.walk.mockImplementation(walkOf(["u1", "u2"]));
+      mount({ example: "u1", ...named });
+      expect(handed().at).toMatchObject(at);
+      pressIn("Next");
+      expect(handed().at).toBeUndefined();
+      await waitFor(() => expect(search().get("example")).toBe("u2"));
+      expect(search().has("turn")).toBe(false);
+      expect(search().has("trace")).toBe(false);
+    },
+  );
+
+  it("shows the next conversation at once, its address when one rests on it", async () => {
+    h.walk.mockImplementation(walkOf(["u1", "u2", "u3"]));
+    mount({ example: "u1" });
+    const seen = [];
+    const press = () => {
+      pressIn("Next");
+      seen.push([handed().rowData.session_id, search().get("example")]);
+    };
+    press();
+    press();
+    expect(seen).toEqual([
+      ["u2", "u1"],
+      ["u3", "u1"],
+    ]);
+    await waitFor(() => expect(search().get("example")).toBe("u3"));
+    // An address that changes by itself opens what it names.
+    const other = search();
+    other.set("example", "u1");
+    act(() => goBy({ search: `?${other}` }, { replace: true }));
+    expect(handed().rowData.session_id).toBe("u1");
+  });
+
+  // The chart of those that ended badly each day is the page's; the screen
+  // keeps the way to the fix plan, with how many there were.
+  it("offers the fix plan for one that broke, saying how many ended badly", () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          root_cause: { text: "Says done too early.", fix: "Wait for it" },
+          outcomes: { resolved: 14, partial: 40, escalated: 2, unresolved: 21 },
+        },
+      }),
+    });
+    mount({ example: "u1" });
+    expect(
+      within(conversation()).getByRole("button", { name: "Fix plan" }),
+    ).toHaveAttribute(
+      "title",
+      "23 sessions of this topic ended badly in this time range. Suggested fix: Wait for it. Opens the 4-step plan on the topic page.",
+    );
   });
 
   it.each([
-    ["someone who can't change topics", { canRun: false, topicId: "t1" }],
-    ["a conversation in another topic", { canRun: true, topicId: "t9" }],
-  ])("offers no Remove from topic to %s", (_, { canRun, topicId }) => {
-    h.canRun = canRun;
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        topic: { id: topicId, name: "Elsewhere", lens: "want" },
-        turns: [],
-        summary: "Asked where a refund is",
-        links: {
-          session_url: null,
-          trace_url: "/dashboard/observe/p1/trace/tr1",
-        },
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).queryByRole("button", { name: "Remove from topic" }),
-    ).toBeNull();
-    // A trace-only conversation still opens in Observe.
-    expect(
-      within(drawer)
-        .getByRole("link", { name: "Open this session in Observe" })
-        .getAttribute("href"),
-    ).toBe("/dashboard/observe/p1/trace/tr1");
-  });
-
-  it("heads the transcript with its outcome, topic, attributes and turns", () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        chips: [
-          { key: "prompt_version", label: "Prompt version", value: "v2.4" },
-          { key: "plan", label: "Plan", value: "free" },
-        ],
-        timeline: [
-          { turn: 1, role: "user", status: "ok" },
-          { turn: 1, role: "tool", status: "error" },
-          { turn: 1, role: "agent", status: "broke" },
-        ],
-        turns: [
-          { index: 0, role: "user", text: "Where is my refund?" },
-          {
-            index: 1,
-            role: "tool",
-            text: "pending",
-            tool: { name: "refund.status", status: "error" },
-          },
-          { index: 2, role: "agent", text: "It is done.", broke: true },
-        ],
-        links: { session_url: null, trace_url: null },
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(within(drawer).getByText("Unresolved")).toBeVisible();
-    expect(within(drawer).getByText("Refund status")).toBeVisible();
-    expect(within(drawer).getByText("v2.4 +1")).toBeVisible();
-    const strip = within(drawer).getByTestId("transcript-timeline");
-    expect(strip.children).toHaveLength(3);
-    expect(strip.children[2]).toHaveAttribute("data-status", "broke");
-    expect(within(drawer).getByText("Broke here")).toBeVisible();
-    expect(
-      brokeReason({ role: "agent" }, [{ role: "tool", text: "pending" }]),
-    ).toBe("the agent said it was done, but the tool reply says otherwise");
-  });
-
-  it("shows how many more ended badly under a transcript that broke", () => {
+    [
+      "one that did not break",
+      { diagnosis: { ...READING, failure_present: false } },
+      {},
+    ],
+    ["one that was not read", { diagnosis: null }, {}],
+    ["a topic with no suggested fix", {}, { root_cause: null }],
+  ])("offers no fix plan for %s", (_, row, topic) => {
     h.detail.mockReturnValue({
       data: detail({
-        series: series.map((point, i) => ({
-          ...point,
-          ended_badly: i < 7 ? 10 : 20,
-        })),
-        topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
+        topic: { root_cause: { text: "Early.", fix: "Wait." }, ...topic },
       }),
     });
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [
-          { index: 0, role: "user", text: "Where is my refund?" },
-          { index: 1, role: "agent", text: "It is done.", broke: true },
-        ],
-        links: {},
-      },
+    h.walk.mockImplementation(walkOf(["u1"], { ...BROKE, ...row }));
+    mount({ example: "u1" });
+    expect(
+      within(conversation()).queryByRole("button", { name: "Fix plan" }),
+    ).toBeNull();
+  });
+
+  // A session's traces the screen itself adds, wherever it opens.
+  it("adds a run to a dataset beside it, which stays, and a session not twice", async () => {
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
+    mount({ example: "u1" });
+    expect(handed().actions).toEqual([]);
+    cleanup();
+    h.detail.mockReturnValue({
+      data: detail({ unit_label: { one: "run", many: "runs" } }),
     });
     mount({ example: "u1" });
-    const card = screen.getByRole("region", { name: "Ended badly" });
-    // This week: the last 7 days, 20 a day.
-    expect(within(card).getByText("140")).toBeVisible();
-    expect(within(card).getByTestId("ended-badly-release")).toBeTruthy();
-    expect(
-      within(card).getByRole("button", { name: "Fix plan" }),
-    ).toBeVisible();
+    pressIn("Add to dataset");
+    const dataset = await screen.findByTestId("dataset");
+    expect(JSON.parse(dataset.textContent)).toEqual({
+      overlay: true,
+      about: "Adds the run “Refund claimed too early”.",
+      selectedTraces: ["u1"],
+    });
+    expect(conversation()).toHaveAttribute("data-id", "u1");
+  });
+
+  // The page behind the screen stays alive.
+  it("goes through all of them again when a card opens another one", async () => {
+    h.examples = EXAMPLES;
+    h.sessions.mockImplementation((pid, topicId, opts) =>
+      opts?.kind === "examples"
+        ? { data: EXAMPLES }
+        : { data: { ...EXAMPLES, rows: [EXAMPLES.rows[0]] } },
+    );
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "All 12.5k" }));
+    const all = screen.getByRole("dialog", { name: "All conversations" });
+    fireEvent.click(within(all).getByRole("button", { name: "Ended badly" }));
+    fireEvent.click(within(all).getByText("Where is my refund?"));
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u1", only: "badly" }),
+    );
+    await waitFor(() => expect(search().get("only")).toBe("badly"));
+    const cards = screen.getByRole("region", {
+      name: "Conversations",
+      hidden: true,
+    });
+    fireEvent.click(within(cards).getByText("Refund confirmed"));
+    expect(h.walk).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "u2", only: "" }),
+    );
+    expect(search().has("only")).toBe(false);
   });
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
     h.detail.mockReturnValue({
       data: detail({
-        series: series.map((point) => ({ ...point, ended_badly: 20 })),
         topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
       }),
     });
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [{ index: 0, role: "agent", text: "It is done.", broke: true }],
-        links: {},
-      },
-    });
+    h.walk.mockImplementation(walkOf(["u1"], BROKE));
     const plan = document.createElement("section");
     plan.id = "fix-plan";
     plan.scrollIntoView = vi.fn();
     document.body.appendChild(plan);
     try {
       mount({ example: "u1" });
-      const card = screen.getByRole("region", { name: "Ended badly" });
-      fireEvent.click(within(card).getByRole("button", { name: "Fix plan" }));
+      pressIn("Fix plan");
       // Not at the click: the closing drawer would give focus back first.
       expect(plan.scrollIntoView).not.toHaveBeenCalled();
       expect(search().has("example")).toBe(false);
@@ -2765,6 +3349,68 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+    // In the page's period, so the list holds as many as the link says.
+    const dates = JSON.parse(url.searchParams.get("sessionDateFilter"));
+    expect(dates.dateFilter.map((d) => new Date(d).toISOString())).toEqual([
+      range.start,
+      range.end,
+    ]);
+  });
+
+  // Partly was a mint close to white here, and another green than the list's.
+  it("draws a sub-topic's outcomes in the Topics list's colours", () => {
+    const sub = (id, name, worse) => ({
+      id,
+      name,
+      sessions: 40,
+      outcomes: { resolved: 20, partial: 20 },
+      measure: { value: 0.5 },
+      worse,
+    });
+    h.detail.mockReturnValue({
+      data: detail({
+        subtopics: [sub("a", "Late refund", true), sub("b", "Quick one")],
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sub-topics" });
+    const bars = within(card).getAllByLabelText(/^Resolved 50%/);
+    expect(bars.map((bar) => bar.getAttribute("data-tone"))).toEqual([
+      null,
+      "calm",
+    ]);
+    const green = palette("light").status.success.solid;
+    expect(bars[0].children[1]).toHaveStyle({
+      backgroundColor: alpha(green, 0.24),
+    });
+  });
+
+  // Three sub-topics held 63 of a topic's 90 sessions, and nothing said so.
+  it("says how many of the topic's sessions are in no sub-topic", () => {
+    const sub = (id, sessions) => ({
+      id,
+      name: id,
+      sessions,
+      outcomes: { resolved: sessions },
+      measure: { value: 1 },
+      worse: false,
+    });
+    const card = (sessions, extra = {}) => {
+      cleanup();
+      h.detail.mockReturnValue({
+        data: detail({
+          topic: { sessions },
+          subtopics: [sub("a", 33), sub("b", 16), sub("c", 14)],
+          ...extra,
+        }),
+      });
+      mount();
+      return screen.getByRole("region", { name: "Sub-topics" });
+    };
+    expect(card(90)).toHaveTextContent("27 sessions are in none of them");
+    const runs = { unit_label: { one: "run", many: "runs" } };
+    expect(card(64, runs)).toHaveTextContent("1 run is in none of them");
+    expect(card(63)).not.toHaveTextContent("in none of them");
   });
 
   it("opens a sub-topic's sessions as Topic › sub-topic, red when worse", () => {
@@ -2795,71 +3441,11 @@ describe("live topic conversations", () => {
       "Refund status › Late refund",
     );
   });
-
-  it("shows a conversation with no stored transcript as empty, with no retry", () => {
-    h.transcript.mockReturnValue({
-      isError: true,
-      error: { statusCode: 404, message: "This conversation is not stored." },
-      refetch: vi.fn(),
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText("No retained transcript"),
-    ).toBeInTheDocument();
-    expect(
-      within(drawer).getByText("This conversation is not stored."),
-    ).toBeInTheDocument();
-    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
-    expect(within(drawer).queryByText("Conversation unavailable")).toBeNull();
-  });
-
-  it("says a conversation whose text can't be read can't be shown", () => {
-    h.transcript.mockReturnValue({
-      data: {
-        unit_id: "u1",
-        outcome: "unresolved",
-        topic: { id: "t1", name: "Refund status", lens: "want" },
-        turns: [],
-        timeline: [],
-        summary: "Asked where a refund is",
-        text_missing: true,
-        content_unavailable: true,
-        links: {},
-      },
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText("This conversation's text can't be shown."),
-    ).toBeInTheDocument();
-    expect(
-      within(drawer).getByText("Asked where a refund is"),
-    ).toBeInTheDocument();
-    // Its text is stored, not gone, and there is nothing to retry.
-    expect(within(drawer).queryByText("No retained transcript")).toBeNull();
-    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
-  });
-
-  it("keeps Retry for a conversation that failed to load", () => {
-    const refetch = vi.fn();
-    h.transcript.mockReturnValue({
-      isError: true,
-      error: { statusCode: 500 },
-      refetch,
-    });
-    mount({ example: "u1" });
-    const drawer = screen.getByRole("dialog", { name: "Session u1" });
-    expect(
-      within(drawer).getByText("Conversation unavailable"),
-    ).toBeInTheDocument();
-    fireEvent.click(within(drawer).getByRole("button", { name: /Retry/ }));
-    expect(refetch).toHaveBeenCalled();
-  });
 });
 
 describe("live topic scope controls", () => {
   it("shows the window as a time range and moves it", () => {
+    clockAt(range.end);
     mount();
     fireEvent.click(
       screen.getByRole("button", { name: "Time range: Past 14D" }),
@@ -2882,8 +3468,9 @@ describe("live topic scope controls", () => {
   it("ends a new window on the next whole hour, so a repeat read is the server's copy", () => {
     clockAt("2026-12-17T10:20:31.250Z");
     mount();
+    // Two weeks that ended on Dec 2 are not the past 14 days any more.
     fireEvent.click(
-      screen.getByRole("button", { name: "Time range: Past 14D" }),
+      screen.getByRole("button", { name: "Time range: Nov 18 – Dec 1" }),
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 7D" }));
     const next = search();
@@ -2892,6 +3479,7 @@ describe("live topic scope controls", () => {
   });
 
   it("drops the list's goal when the window moves, as it was set for the old one", () => {
+    clockAt(range.end);
     mount({ goal: 0.9 });
     expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.9);
     fireEvent.click(
@@ -2963,6 +3551,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the server's goal when the window moves", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ data: detail({ goal: 0.85 }) });
     mount({ goal: 0.9 });
     fireEvent.click(
@@ -2975,9 +3564,41 @@ describe("live topic scope controls", () => {
 
   it("names a window that matches no preset by its dates", () => {
     mount({ start: "2026-11-20T00:00:00.000Z" });
+    // It ends as Dec 2 begins, so Dec 1 is its last day.
     expect(
-      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 2" }),
+      screen.getByRole("button", { name: "Time range: Nov 20 – Dec 1" }),
     ).toBeVisible();
+    // The way back keeps those dates: it opened Past 7D before.
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe("2026-11-20T00:00:00.000Z");
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
+  });
+
+  it("keeps its preset, and the way back to it, on a page left open past the hour", () => {
+    clockAt("2026-12-02T01:05:00.000Z");
+    mount();
+    expect(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    ).toBeVisible();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("days")).toBe("14");
+    expect(to.searchParams.has("start")).toBe(false);
+  });
+
+  it("goes back by its dates from two weeks that ended since", () => {
+    clockAt("2026-12-28T10:00:00.000Z");
+    mount();
+    const crumb = screen.getByRole("navigation", { name: "Breadcrumb" });
+    const back = within(crumb).getByRole("link", { name: "Topics" });
+    const to = new URL(back.getAttribute("href"), "https://x.invalid");
+    expect(to.searchParams.get("start")).toBe(range.start);
+    expect(to.searchParams.get("end")).toBe(range.end);
+    expect(to.searchParams.has("days")).toBe(false);
   });
 
   it("applies new filters as an opaque selection", () => {
@@ -3019,6 +3640,7 @@ describe("live topic scope controls", () => {
   });
 
   it("keeps the scope controls while the topic loads", () => {
+    clockAt(range.end);
     h.detail.mockReturnValue({ isLoading: true });
     mount();
     expect(
@@ -3086,7 +3708,7 @@ describe("live topic scope controls", () => {
   it("reads no count where the page has no query client", () => {
     const store = createLiveCohorts("p1", "ws");
     const id = store.save([{ ...panelRow }]);
-    mount({ store, cohort: id });
+    mount({ store, cohort: id, client: null });
     expect(h.live).not.toHaveBeenCalledWith(
       "overview",
       expect.objectContaining({ filters: expect.anything() }),
@@ -3133,7 +3755,44 @@ describe("live topic why it happens", () => {
         name: "Open the conversation quoted as #2",
       }),
     );
-    expect(search().get("example")).toBe("u2");
+    expect(conversation()).toHaveAttribute("data-id", "u2");
+  });
+
+  it("gives the focus back to the quote a conversation was opened from", async () => {
+    // The page of the test before gives its focus back a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    h.examples = EXAMPLES;
+    h.walk.mockImplementation(walkOf(["u2", "u1"]));
+    h.detail.mockReturnValue({
+      data: detail({ topic: { root_cause: CAUSE } }),
+    });
+    mount();
+    const quote = () =>
+      screen.getByRole("button", {
+        name: "Open the conversation quoted as #2",
+        hidden: true,
+      });
+    const close = () => {
+      // The screen holds the focus while it is there.
+      const button = within(conversation()).getByRole("button", {
+        name: "Close",
+      });
+      button.focus();
+      fireEvent.click(button);
+    };
+    quote().focus();
+    fireEvent.click(quote());
+    close();
+    // Also where the page has a card for the same conversation.
+    await waitFor(() => expect(quote()).toHaveFocus());
+    fireEvent.click(quote());
+    pressIn("Next");
+    await waitFor(() => expect(search().get("example")).toBe("u1"));
+    close();
+    // Whoever went on to another one is at that one's card.
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute("data-conversation", "u1"),
+    );
   });
 
   it("says how sure once: 'Likely cause: Prompt v2.4', not '· Likely'", () => {

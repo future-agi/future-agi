@@ -13,6 +13,7 @@ import Typography from "@mui/material/Typography";
 import { QueryClientContext } from "@tanstack/react-query";
 
 import SvgColor from "src/components/svg-color";
+import { addTypedOnBlur } from "../components/addTypedOnBlur";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import useMetadataValues from "../logs/hooks/useMetadataValues";
 import { Glyph } from "../settings/ui";
@@ -40,29 +41,32 @@ const KEY_CHOICE = PropTypes.shape({
 function KeysField({ value, choices, onChange }) {
   const label = keyLabeler(choices);
   const byId = new Map(choices.map((c) => [c.id, c]));
+  const picked = value.map((v) => byId.get(v) ?? v);
+  const change = (next) =>
+    onChange(
+      next
+        .map((item) =>
+          typeof item === "string" ? keyValueFor(choices, item) : item.id,
+        )
+        .filter(Boolean),
+    );
   return (
     <Autocomplete
       multiple
       freeSolo
-      autoSelect
+      disableCloseOnSelect
+      clearOnBlur
       filterSelectedOptions
       options={choices}
-      value={value.map((v) => byId.get(v) ?? v)}
+      value={picked}
       getOptionLabel={(option) =>
         typeof option === "string" ? label(option) : option.name
       }
       isOptionEqualToValue={(option, selected) =>
         option.id === (typeof selected === "string" ? selected : selected.id)
       }
-      onChange={(_, next) =>
-        onChange(
-          next
-            .map((item) =>
-              typeof item === "string" ? keyValueFor(choices, item) : item.id,
-            )
-            .filter(Boolean),
-        )
-      }
+      onChange={(_, next) => change(next)}
+      onBlur={addTypedOnBlur((typed) => change([...picked, typed]))}
       renderOption={({ key, ...optionProps }, option) => (
         <li key={key ?? option.id} {...optionProps}>
           <Box sx={{ minWidth: 0 }}>
@@ -123,10 +127,12 @@ function ValuesField({ label, value, options, onChange, helperText, testId }) {
     <Autocomplete
       multiple
       freeSolo
-      autoSelect
+      disableCloseOnSelect
+      clearOnBlur
       options={options}
       value={value}
       onChange={(_, next) => onChange(next)}
+      onBlur={addTypedOnBlur((typed) => onChange([...value, typed]))}
       renderTags={(tags, getTagProps) =>
         tags.map((tag, index) => {
           const { key, ...tagProps } = getTagProps({ index });

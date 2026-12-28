@@ -7,6 +7,8 @@ from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models import Case, F, IntegerField, Max, When
+from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
 from model_hub.utils.prompt_config import (
@@ -25,33 +27,45 @@ class ServiceError:
     code: str = "ERROR"
 
 
-def get_next_version_number(template_id, organization_id):
-    """Get the next version number atomically to prevent race conditions.
+def _version_number():
+    """The number of a version named "v" plus a number; NULL for any other name.
 
-    Uses database-level locking to ensure uniqueness.
-    Gets the latest created version and increments its number.
+    At most nine digits, so that the number always fits an integer.
+    """
+    return Case(
+        When(
+            template_version__regex=r"^v[0-9]{1,9}$",
+            then=Cast(Substr("template_version", 2), IntegerField()),
+        ),
+        default=None,
+        output_field=IntegerField(),
+    )
+
+
+def order_by_version_number(versions, *first):
+    """Highest number first, then the versions with other names, newest first.
+
+    ``first`` are orderings that come before the number.
+    """
+    return versions.annotate(version_number=_version_number()).order_by(
+        *first, F("version_number").desc(nulls_last=True), "-created_at"
+    )
+
+
+def get_next_version_number(template_id, organization_id):
+    """One more than the prompt's highest version number.
+
+    Versions with other names do not count. Two callers can get the same
+    number: the unique (prompt, version name) refuses the second insert.
     """
     from model_hub.models.run_prompt import PromptVersion
 
-    with transaction.atomic():
-        latest_version = (
-            PromptVersion.objects.filter(
-                original_template_id=template_id,
-                original_template__organization_id=organization_id,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-
-        if latest_version:
-            try:
-                current_version_num = int(latest_version.template_version.lstrip("v"))
-                return current_version_num + 1
-            except (ValueError, AttributeError):
-                return 1
-        else:
-            return 1
+    highest = PromptVersion.objects.filter(
+        original_template_id=template_id,
+        original_template__organization_id=organization_id,
+        deleted=False,
+    ).aggregate(highest=Max(_version_number()))["highest"]
+    return (highest or 0) + 1
 
 
 def _normalize_message_content(messages):

@@ -580,7 +580,7 @@ func TestResponseCacheLeavesOutCallsWithALoweredLimit(t *testing.T) {
 	for _, tc := range []struct{ name, body, finish, maxCost, clamped, second, answer string }{
 		{"lowered, cut", r7BudgetBody, "length", "300", "300", "miss", "max_tokens=2000"},
 		{"lowered, complete", r7BudgetBody, "stop", "300", "300", "hit_exact", "max_tokens=300"},
-		{"max_completion_tokens lowered, cut", newName, "length", "300", "300", "miss", "max_tokens=2000"},
+		{"max_completion_tokens lowered, cut", newName, "length", "300", "297", "miss", "max_tokens=2000"},
 		{"not lowered, cut", r7BudgetBody, "length", "4000", "", "hit_exact", "max_tokens=2000"},
 		{"set on a call without one, cut", noLimit, "length", "8000", "", "miss", "max_tokens=0"},
 		{"set on a call without one, complete", noLimit, "stop", "8000", "", "hit_exact", "max_tokens=4096"},

@@ -34,6 +34,7 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
     STATEMENT_BOUNDS,
     bounded_params,
     naive_utc,
+    ran_models,
 )
 
 PROMPT = "prompt"
@@ -146,6 +147,9 @@ def _membership(project_id, start, end, candidate) -> tuple[str, str, dict]:
     params["value"] = candidate["value"]
     params["peers"] = list(candidate.get("peers", ()))
     had = f"has({_ARRAYS[candidate['kind']]}, %(value)s)"
+    if candidate["kind"] == MODEL:
+        had, names = ran_models("spellings", [candidate["value"]], start, end)
+        params.update(names)
     if candidate["kind"] == PROMPT:
         member = (
             "(has(prompts, %(value)s)"

@@ -100,3 +100,30 @@ describe("escalation explanation", () => {
     expect(screen.getByText("For review")).toBeVisible();
   });
 });
+
+describe("escalation reason in the issue header", () => {
+  it("takes only the space the chips leave (TH-16385)", () => {
+    render(
+      <EscalationReason
+        inline
+        issue={{
+          status: "escalating",
+          status_origin: "system",
+          escalation: {
+            current_count: 20,
+            affected_trace_count: 8,
+            baseline: 5,
+            entry_threshold: 20,
+            unit: "findings",
+          },
+        }}
+      />,
+    );
+    const reason = screen.getByText(/20/);
+    const style = getComputedStyle(reason);
+    expect(style.flexBasis).toBe("0px");
+    expect(style.flexGrow).toBe("1");
+    expect(style.minWidth).toBe("0");
+    expect(style.whiteSpace).toBe("nowrap");
+  });
+});

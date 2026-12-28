@@ -8,7 +8,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
-import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
+import { keyGate } from "src/sections/common/agents/keyGate";
 import GitHubConnectFlow from "../GitHubConnectFlow";
 
 const mockConnect = vi.fn();
@@ -1381,7 +1381,9 @@ describe("GitHubConnectFlow", () => {
       scanSource: SCANNED,
     });
 
-    const card = screen.getByTestId("found-agent-recruiting-screener-langchain");
+    const card = screen.getByTestId(
+      "found-agent-recruiting-screener-langchain",
+    );
     expect(card).toHaveTextContent("LangGraph.js");
     expect(card).toHaveTextContent(
       "about 6 tools · 0 prompt files · high confidence",

@@ -1,7 +1,14 @@
 import copy
+import json
 import uuid
+from bisect import bisect_right
+from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
+import redis
+import structlog
+from django.conf import settings
 from django.core.cache import cache
 from django.core.validators import RegexValidator
 from django.db import models, transaction
@@ -17,7 +24,11 @@ from model_hub.utils.credential_encryption import (
 )
 from tfc.utils.base_model import BaseModel
 
+logger = structlog.get_logger(__name__)
+
 _UNSET = object()
+
+FI_PRICING_INVALIDATE_CHANNEL = "fi:pricing:invalidate"
 
 # The purpose label of the key behind a model name's digest in the custom pricing
 # cache key and log. With the organization id it scopes the key derived from
@@ -35,7 +46,37 @@ def model_name_hash(model: Any, organization_id: Any) -> str:
 
 
 def custom_model_pricing_cache_key(organization_id, workspace_id, model_hash) -> str:
+    return f"custom_model_pricing:v4:{organization_id}:{workspace_id}:{model_hash}"
+
+
+def _legacy_v3_pricing_cache_key(organization_id, workspace_id, model_hash) -> str:
+    # TODO: drop the v3 key once no pod reads it.
     return f"custom_model_pricing:v3:{organization_id}:{workspace_id}:{model_hash}"
+
+
+def _publish_pricing_invalidation(organization_id) -> None:
+    """Tell fi-collector to drop its cached prices for the organization."""
+    payload = json.dumps(
+        {"organization_id": str(organization_id)}, separators=(",", ":")
+    )
+    try:
+        client = redis.Redis.from_url(
+            settings.REDIS_URL, socket_connect_timeout=1, socket_timeout=1
+        )
+        try:
+            client.publish(FI_PRICING_INVALIDATE_CHANNEL, payload)
+        finally:
+            client.close()
+    except Exception:
+        logger.warning("fi_pricing_invalidate_publish_failed", exc_info=True)
+
+
+def effective_index(froms: Sequence[datetime], when: datetime) -> int | None:
+    """Index in ``froms`` (ascending effective_from values) of the price in
+    effect at ``when``: the latest <= when, else the earliest; None if empty."""
+    if not froms:
+        return None
+    return max(bisect_right(froms, when) - 1, 0)
 
 
 def invalidate_custom_model_pricing_cache(
@@ -56,16 +97,18 @@ def invalidate_custom_model_pricing_cache(
         hashes = {
             model_name_hash(name, organization_id) for name in user_model_ids if name
         }
-        cache.delete_many(
-            [
-                custom_model_pricing_cache_key(organization_id, pk, digest)
-                for pk in visible
-                for digest in hashes
-            ]
-        )
+        keys = []
+        for pk in visible:
+            for digest in hashes:
+                keys.append(custom_model_pricing_cache_key(organization_id, pk, digest))
+                keys.append(_legacy_v3_pricing_cache_key(organization_id, pk, digest))
+        cache.delete_many(keys)
 
     # A cache outage must not fail a write that already committed.
     transaction.on_commit(invalidate, robust=True)
+    transaction.on_commit(
+        lambda: _publish_pricing_invalidation(organization_id), robust=True
+    )
 
 
 class CustomAIModel(BaseModel):
@@ -285,7 +328,7 @@ class CustomAIModel(BaseModel):
     def price_at(self, when=None):
         """The price effective at ``when`` (default now): the greatest
         effective_from <= when, else the earliest price; without any history,
-        the model's own input/output columns with fallback detail rates."""
+        the model's own input/output columns with null detail rates."""
         if when is None:
             when = timezone.now()
         history = self.price_history.all()
@@ -340,8 +383,9 @@ class CustomAIModel(BaseModel):
 
 class CustomAIModelPrice(models.Model):
     """Append-only, effective-dated price of a custom model, in USD per 1M
-    tokens. A NULL cache rate uses the input rate and a NULL reasoning rate
-    the output rate; 0 is an explicit free rate."""
+    tokens. Cache-read, cache-write, and reasoning rates are stored on the
+    price entry for future pricing support, but are not yet applied to trace
+    span costs; 0 is stored as an explicit zero rate."""
 
     DETAIL_RATE_FIELDS = (
         "cache_read_token_cost",

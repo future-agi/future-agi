@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-const wantMessagesToolResultMediaMessage = "Images or other media inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model with native pass-through (without automatic routing, retries or fallbacks), or put the image in a user content block outside tool_result."
+const wantMessagesToolResultMediaMessage = "Documents, audio or video inside tool_result blocks can't be sent to this model's provider through /v1/messages in this release. Use an Anthropic model, or put the document in a user content block outside tool_result."
 
-const wantMessagesRoutingTranslationMessage = "This Messages request contains native-only fields that cannot be preserved by the configured routing chain. Use a canonical-compatible Messages request or a route without automatic routing, retries or fallbacks."
+const wantMessagesRoutingTranslationMessage = "This Messages request contains native-only fields that cannot be sent to the provider of this model. Use a canonical-compatible Messages request, or a model of a provider that speaks the Messages API."
 
 func assertMessagesToolResultMediaRefusal(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
@@ -40,11 +40,11 @@ func TestMessagesToolResultRefusalClassification(t *testing.T) {
 	}{
 		{"string", `"result"`, ""},
 		{"text", `[{"type":"text","text":"result"}]`, ""},
-		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_tool_result_media_unsupported"},
+		{"image", `[{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, ""},
 		{"document", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`, "messages_tool_result_media_unsupported"},
 		{"audio", `[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"YXVkaW8="}}]`, "messages_tool_result_media_unsupported"},
 		{"video", `[{"type":"video","source":{"type":"url","url":"https://example.invalid/video.mp4"}}]`, "messages_tool_result_media_unsupported"},
-		{"annotated_text_and_image", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}},{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_tool_result_media_unsupported"},
+		{"annotated_text_and_image", `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}},{"type":"image","source":{"type":"url","url":"https://example.invalid/image.png"}}]`, "messages_routing_translation_unsupported"},
 		{"tool_use", `[{"type":"tool_use","id":"nested","name":"capture","input":{}}]`, "messages_routing_translation_unsupported"},
 		{"tool_result", `[{"type":"tool_result","tool_use_id":"nested","content":"result"}]`, "messages_routing_translation_unsupported"},
 		{"invalid_type", `[{"type":42,"text":"result"}]`, "messages_routing_translation_unsupported"},
@@ -71,17 +71,15 @@ func TestMessagesToolResultRefusalClassification(t *testing.T) {
 	}
 }
 
-// The generic refusal sends its stable code as the wire error.code. Preserve
-// both that envelope and its exact message for non-media.
+// The generic refusal, for a provider that does not speak the Messages API, sends
+// its stable code as the wire error.code. Preserve both that envelope and its exact
+// message for non-media.
 func TestMessagesToolResultOtherRefusalsUnchanged(t *testing.T) {
 	for _, stream := range []bool{false, true} {
-		for _, reason := range []string{"thinking", "annotated_tool_text"} {
-			t.Run(fmt.Sprintf("%s/stream=%v", reason, stream), func(t *testing.T) {
-				srv, up := messagesRoutingGateway(t, true, `{"model_fallbacks":{"org-model":["org-model-2"]}}`)
-				body := fmt.Sprintf(`{"model":"org-model","max_tokens":32,"stream":%v,"messages":[{"role":"user","content":"hello"}],"thinking":{"type":"enabled","budget_tokens":1024}}`, stream)
-				if reason == "annotated_tool_text" {
-					body = messagesToolResultBody("org-model", stream, `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}}]`)
-				}
+		for _, routing := range []string{`{}`, `{"model_fallbacks":{"org-model":["org-model-2"]}}`} {
+			t.Run(fmt.Sprintf("%s/stream=%v", routing, stream), func(t *testing.T) {
+				srv, up := messagesRoutingGateway(t, false, routing)
+				body := messagesToolResultBody("org-model", stream, `[{"type":"text","text":"result","cache_control":{"type":"ephemeral"}}]`)
 				err := messagesRoutedTranslationError([]byte(body))
 				if err == nil || err.Code != "messages_routing_translation_unsupported" || err.Message != wantMessagesRoutingTranslationMessage {
 					t.Fatalf("generic refusal changed: %+v", err)

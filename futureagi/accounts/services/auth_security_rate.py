@@ -5,23 +5,24 @@ hourly limit; AUTH_SECURITY_WINDOW_SECONDS defaults to one hour. All editions
 but OSS (which skips admission) require shared Redis unless the gate is
 explicitly disabled. LocMemCache is a
 single-worker option only for tests or AUTH_SECURITY_ALLOW_LOCAL_FALLBACK.
-Rejected requests do not extend the window. Completed sign-ins, refreshes and
-marketplace verifications release their own reservation, in the peer and the
-pair window alike; successful signup and reset work stays counted. A failed
-release is logged and never changes the response. A completed password reset
-clears the sign-in pair of its email from the peer that completed it, once the
-reset commits; every other key keeps its count.
+Rejected requests do not extend the window. Completed sign-ins, refreshes,
+sign-in unlocks and marketplace verifications release their own reservation, in
+the peer and the pair window alike; successful signup and reset work stays
+counted. A failed release is logged and never changes the response. A completed
+password reset, once it commits, or a redeemed sign-in unlock clears the sign-in
+pair of its email from the peer that completed it; every other key keeps its
+count.
 
 The peer budget (every identity from one peer) applies only while
 AUTH_TRUSTED_PROXY_CIDRS is set. Without it the peer is the connection address,
 which behind a proxy is the proxy's own, shared by every client; the peer and
-identity budget still applies. Each route group (sign-in and refresh, signup,
-password reset, marketplace verify) has a peer budget of its own, so resets
-from one address never spend its sign-in and refresh budget.
+identity budget still applies. Each route group (sign-in and refresh, sign-in
+unlock, signup, password reset, marketplace verify) has a peer budget of its
+own, so resets from one address never spend its sign-in and refresh budget.
 
-The identity is the email; a refresh is keyed on its refresh token, and a
-marketplace verification on its marketplace token. A token reaches a key only
-as a keyed digest.
+The identity is the email; a refresh is keyed on its refresh token, a sign-in
+unlock on its link token, and a marketplace verification on its marketplace
+token. A token reaches a key only as a keyed digest.
 
 Failed sign-ins are counted per peer and email. Each sign-in also reserves one
 attempt in the count of its email, shared by every peer, before its password is
@@ -62,6 +63,7 @@ _ROUTES = {
     "/accounts/login/": "signin",
     "/accounts/token/": "signin",
     "/accounts/token/refresh/": "refresh",
+    "/accounts/signin-unlock/redeem/": "signin-unlock",
     "/accounts/2fa/verify/totp/": "2fa-verify",
     "/accounts/2fa/verify/recovery/": "2fa-verify",
     "/accounts/2fa/verify/passkey/": "2fa-verify",
@@ -77,6 +79,7 @@ _GROUPS = {
     "signin": "signin",
     "refresh": "signin",
     "2fa-verify": "signin",
+    "signin-unlock": "signin-unlock",
     "signup": "signup",
     "aws-signup": "signup",
     "gcp-signup": "signup",
@@ -89,9 +92,11 @@ _TOKEN_FIELDS = {
     "aws-verify": "x-amzn-marketplace-token",
     "gcp-verify": "x-gcp-marketplace-token",
 }
+# JSON routes keyed on a token in the body instead of an email.
+_JSON_TOKEN_FIELDS = {"refresh": "refresh", "signin-unlock": "token"}
 # Routes whose successes give back their reservation.
 _RELEASED_ON_SUCCESS = frozenset(
-    {"signin", "refresh", "2fa-verify", "aws-verify", "gcp-verify"}
+    {"signin", "refresh", "2fa-verify", "signin-unlock", "aws-verify", "gcp-verify"}
 )
 _BODY_LIMIT = 64 * 1024
 _LOCAL_LOCK = threading.Lock()
@@ -310,11 +315,11 @@ def _identity(request, route):
             data = {}
     else:
         data = request.POST
-    field = "refresh" if route == "refresh" else "email"
+    field = _JSON_TOKEN_FIELDS.get(route, "email")
     value = data.get(field) if isinstance(data, dict) else None
     if not isinstance(value, str):
         return ""
-    return value if route == "refresh" else _email_identity(value)
+    return value if route in _JSON_TOKEN_FIELDS else _email_identity(value)
 
 
 @lru_cache(maxsize=8)
@@ -503,10 +508,10 @@ def _release(reservation, route):
 
 def clear_signin_pair(email, peer):
     """Remove the sign-in pair of one email from one peer, as a completed
-    password reset does. ``peer`` is get_auth_peer of the request; the key is
-    built as admit builds it. The peer's own budget and the pairs of other
-    peers keep their counts. A failed removal is logged and raises nothing:
-    the pair still ends with its window."""
+    password reset or sign-in unlock does. ``peer`` is get_auth_peer of the
+    request; the key is built as admit builds it. The peer's own budget and the
+    pairs of other peers keep their counts. A failed removal is logged and
+    raises nothing: the pair still ends with its window."""
     try:
         key = _pair_key(_peer_prefix(peer), "signin", _email_identity(email))
         backend = _backend()

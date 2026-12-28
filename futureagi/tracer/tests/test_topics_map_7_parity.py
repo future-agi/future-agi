@@ -135,6 +135,66 @@ def test_suggestions_are_carved_out_of_the_catch_all_topic(live_project, no_map_
 
 
 @pytest.mark.django_db
+def test_an_island_merges_into_the_topic_that_review_names(live_project, no_map_lobes):
+    """An open one of its grouping, or none: nobody can choose another."""
+    from tracer.models.topics import TopicReviewItem
+    from tracer.tests._topics import topic
+    from tracer.views.topics.review import _merge_suggestion
+
+    refunds = topic(live_project, "Refund status")
+    layout(live_project, "want")
+    group(live_project, "want", refunds, 10, prefix="r")
+    group(
+        live_project,
+        "want",
+        None,
+        4,
+        prefix="near",
+        centre=(-5.0, 0.0),
+        embeddings={"want": [0.0, 1.0, 0.0]},
+    )
+    item = TopicReviewItem.objects.create(
+        project=live_project,
+        lens="want",
+        proposed_name="Price match request",
+        sessions=4,
+        centroid=[0.0, 1.0, 0.0],
+        embed_model="hash-v1",
+    )
+    found = {
+        "open": refunds,
+        "merged since": topic(
+            live_project, "Where is it", status="merged", merged_into=refunds
+        ),
+        "hidden since": topic(live_project, "Returns", status="hidden"),
+        "removed since": topic(live_project, "Exchanges", deleted=True),
+        "of another grouping": topic(live_project, "Annoyed", "feel"),
+        "none": None,
+    }
+
+    on_map, in_review = {}, {}
+    for what, target in found.items():
+        item.merge_suggestion = target
+        item.save()
+        cache.clear()
+        clusters = {c["id"]: c for c in model_for(live_project)["clusters"]}
+        on_map[what] = clusters[f"sug:{item.id}"]["emerging"]["merge_into"]
+        listed = _merge_suggestion(TopicReviewItem.objects.get(id=item.id))
+        in_review[what] = listed and {**listed, "topic_id": str(listed["topic_id"])}
+
+    named = {"topic_id": str(refunds.id), "name": "Refund status"}
+    assert on_map == {
+        "open": named,
+        "merged since": named,
+        "hidden since": None,
+        "removed since": None,
+        "of another grouping": None,
+        "none": None,
+    }
+    assert on_map == in_review
+
+
+@pytest.mark.django_db
 def test_the_mini_map_reads_the_catch_all_topic_as_unsorted(live_project):
     from tracer.services.topics import map_read
     from tracer.tests._topics import topic

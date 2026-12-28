@@ -43,6 +43,7 @@ import StatusBadge from "../components/status-badge";
 import QueueItemsTable from "../items/queue-items-table";
 import QueueItemsEmpty from "../items/queue-items-empty";
 import AddItemsDialog from "../items/add-items-dialog";
+import RemoveItemsDialog from "../items/remove-items-dialog";
 import QueueSettingsTab from "./queue-settings-tab";
 import QueueAnalyticsTab from "./queue-analytics-tab";
 import QueueAgreementTab from "./queue-agreement-tab";
@@ -227,17 +228,30 @@ export default function QueueDetailView() {
     navigate(paths.dashboard.annotations.queues);
   }, [currentTab, navigate]);
 
-  const handleFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+  const clearSelectedItems = useCallback(() => {
+    gridRef.current?.api?.deselectAll();
+    setSelectedIds(new Set());
   }, []);
 
-  const handleMultiFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({
-      ...prev,
-      [field]: Array.isArray(value) ? value : [],
-      page: 0,
-    }));
-  }, []);
+  const handleFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+    },
+    [clearSelectedItems],
+  );
+
+  const handleMultiFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({
+        ...prev,
+        [field]: Array.isArray(value) ? value : [],
+        page: 0,
+      }));
+    },
+    [clearSelectedItems],
+  );
 
   const handleSelectToggle = useCallback((id) => {
     setSelectedIds((prev) => {
@@ -255,25 +269,33 @@ export default function QueueDetailView() {
     });
   }, [items]);
 
+  // What a removal is asked about: one row, or the selected ones. The ids stay
+  // while the dialog closes.
+  const [removal, setRemoval] = useState({ open: false, ids: [] });
+  const closeRemoval = () => setRemoval((was) => ({ ...was, open: false }));
   const handleRemove = useCallback(
-    (item) => {
-      removeItem({ queueId, itemId: item.id });
-    },
-    [queueId, removeItem],
+    (item) => setRemoval({ open: true, ids: [item.id], single: true }),
+    [],
   );
-
-  const clearSelectedItems = useCallback(() => {
-    gridRef.current?.api?.deselectAll();
-    setSelectedIds(new Set());
-  }, []);
 
   const handleBulkRemove = useCallback(() => {
     if (selectedIds.size === 0 || isBulkRemoving) return;
+    setRemoval({ open: true, ids: Array.from(selectedIds) });
+  }, [selectedIds, isBulkRemoving]);
+
+  const handleConfirmRemove = () => {
+    // The button can still be pressed while the dialog fades out.
+    if (!removal.open) return;
+    closeRemoval();
+    if (removal.single) {
+      removeItem({ queueId, itemId: removal.ids[0] });
+      return;
+    }
     bulkRemove(
-      { queueId, itemIds: Array.from(selectedIds) },
+      { queueId, itemIds: removal.ids },
       { onSuccess: clearSelectedItems },
     );
-  }, [queueId, selectedIds, bulkRemove, clearSelectedItems, isBulkRemoving]);
+  };
 
   const handleBulkApprove = useCallback(() => {
     if (selectedReviewableItems.length === 0 || isBulkReviewing) return;
@@ -330,9 +352,13 @@ export default function QueueDetailView() {
     );
   }, [allAssigneesSelected, queueAnnotators]);
 
-  const handleAddedSortChange = useCallback((direction) => {
-    setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
-  }, []);
+  const handleAddedSortChange = useCallback(
+    (direction) => {
+      clearSelectedItems();
+      setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
+    },
+    [clearSelectedItems],
+  );
 
   const handleDownloadExport = useCallback(() => {
     setExportMenuAnchor(null);
@@ -856,6 +882,14 @@ export default function QueueDetailView() {
         onClose={() => setAddDialogOpen(false)}
         queueId={queueId}
         queue={queue}
+      />
+
+      <RemoveItemsDialog
+        open={removal.open}
+        queueId={queueId}
+        itemIds={removal.ids}
+        onClose={closeRemoval}
+        onConfirm={handleConfirmRemove}
       />
 
       <ExportToDatasetDialog

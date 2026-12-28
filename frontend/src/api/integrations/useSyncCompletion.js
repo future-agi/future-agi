@@ -6,6 +6,7 @@ import { scopedConfig } from "src/sections/settings/integrations/scope";
 const POLL_MS = 2000;
 const MAX_WAIT_MS = 5 * 60 * 1000;
 export const SYNC_READ_TIMEOUT_MS = 10000;
+export const SYNC_LOG_PAGE_SIZE = 10;
 const TERMINAL_CONNECTION_STATES = ["active", "error", "paused"];
 const resultOf = (response) => response?.data?.result || response?.data;
 const logsOf = (response) => {
@@ -104,7 +105,11 @@ export default function useSyncCompletion(
     axios.get(
       endpoints.integrations.syncLogs,
       scopedConfig(workspaceId, {
-        params: { connection_id: id },
+        params: {
+          connection_id: id,
+          page_number: 0,
+          page_size: SYNC_LOG_PAGE_SIZE,
+        },
         signal,
         timeout: SYNC_READ_TIMEOUT_MS,
       }),
@@ -194,7 +199,7 @@ export default function useSyncCompletion(
         );
         if (signal.aborted) return;
         queryClient.setQueryData(keys.connection(id), connection);
-        queryClient.setQueryData(keys.syncLogs(id), history);
+        queryClient.setQueryData(keys.syncLogs(id, 0), history);
         const completed =
           TERMINAL_CONNECTION_STATES.includes(resultOf(connection)?.status) &&
           logsOf(history).some(

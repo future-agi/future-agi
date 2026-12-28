@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -117,19 +118,10 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 			},
 		},
 		{
-			name: "max_tokens maps to max_output_tokens",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":20,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(20)},
-		},
-		{
-			name: "max_completion_tokens wins over max_tokens",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":20,"max_completion_tokens":300,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(300)},
-		},
-		{
-			name: "limit below the backend minimum is raised to it",
-			req:  `{"model":"gpt-5.3-codex","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`,
-			want: map[string]any{"max_output_tokens": float64(codexMinOutputTokens)},
+			name:   "an output token limit is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","max_tokens":20,"max_completion_tokens":300,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"max_output_tokens", "max_tokens", "max_completion_tokens"},
 		},
 		{
 			name: "reasoning_effort maps to reasoning.effort",
@@ -142,10 +134,70 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 			want: map[string]any{"reasoning.effort": "low"},
 		},
 		{
-			name:   "temperature 1 is the backend default and is not sent",
+			name:   "temperature 1 is not sent",
 			req:    `{"model":"gpt-5.3-codex","temperature":1,"messages":[{"role":"user","content":"hi"}]}`,
 			want:   map[string]any{"model": "gpt-5.3-codex"},
 			absent: []string{"temperature"},
+		},
+		{
+			name:   "temperature 0 is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","temperature":0,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"temperature"},
+		},
+		{
+			name:   "temperature 0.7 is left out, not refused",
+			req:    `{"model":"gpt-5.3-codex","temperature":0.7,"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"temperature"},
+		},
+		{
+			name:   "audio output is left out",
+			req:    `{"model":"gpt-5.3-codex","modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"audio", "modalities"},
+		},
+		{
+			name: "file and audio parts are skipped, text and images are kept",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"AAAA"}},{"type":"text","text":"Summarize"},{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}},{"type":"image_url","image_url":{"url":"https://example.com/pic.png"}}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "Summarize",
+				"input.0.content.1.type": "input_image",
+			},
+			absent: []string{"input.0.content.2"},
+		},
+		{
+			name: "text of an unknown part type is kept",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"output_text","text":"earlier answer"}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "earlier answer",
+			},
+		},
+		{
+			name: "a message with only an audio part is sent with empty text",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
+			want: map[string]any{
+				"input.0.content.0.type": "input_text",
+				"input.0.content.0.text": "",
+			},
+			absent: []string{"input.0.content.1"},
+		},
+		{
+			name: "audio part in an assistant message is skipped",
+			req:  `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}},{"type":"text","text":"hello"}]}]}`,
+			want: map[string]any{
+				"input.1.role":           "assistant",
+				"input.1.content.0.text": "hello",
+			},
+			absent: []string{"input.1.content.1"},
+		},
+		{
+			name:   "unknown response_format type is left out",
+			req:    `{"model":"gpt-5.3-codex","response_format":{"type":"grammar"},"messages":[{"role":"user","content":"hi"}]}`,
+			want:   map[string]any{"input.0.content.0.text": "hi"},
+			absent: []string{"text", "response_format"},
 		},
 		{
 			name: "system prompt becomes instructions; provider prefix stripped",
@@ -197,49 +249,19 @@ func TestCodexUpstream_OutboundBodyMapsChatFields(t *testing.T) {
 	}
 }
 
-func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.T) {
+func TestCodexUpstream_RefusesMalformedRequestsWithoutCallingUpstream(t *testing.T) {
 	allowInsecureLoopbackForTest.Store(true)
 	defer allowInsecureLoopbackForTest.Store(false)
 
 	cases := []struct {
-		name      string
-		req       string
-		wantCode  string
-		wantParam string
+		name     string
+		req      string
+		wantCode string
 	}{
 		{
 			name:     "missing model",
 			req:      `{"model":"  ","messages":[{"role":"user","content":"hi"}]}`,
 			wantCode: "missing_model",
-		},
-		{
-			name:     "input_audio part in a user message",
-			req:      `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
-			wantCode: "unsupported_content_part",
-		},
-		{
-			name:      "input_audio part in an assistant message",
-			req:       `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"input_audio","input_audio":{"data":"abc","format":"wav"}}]}]}`,
-			wantCode:  "unsupported_content_part",
-			wantParam: "messages[1].content",
-		},
-		{
-			name:      "audio output",
-			req:       `{"model":"gpt-5.3-codex","audio":{"voice":"alloy","format":"wav"},"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "audio",
-		},
-		{
-			name:      "audio modality",
-			req:       `{"model":"gpt-5.3-codex","modalities":["text","audio"],"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "modalities",
-		},
-		{
-			name:      "non-default temperature",
-			req:       `{"model":"gpt-5.3-codex","temperature":0,"messages":[{"role":"user","content":"hi"}]}`,
-			wantCode:  "unsupported_parameter",
-			wantParam: "temperature",
 		},
 		{
 			name:     "json_schema without a schema",
@@ -268,14 +290,6 @@ func TestCodexUpstream_RefusesUnmappableFieldsWithoutCallingUpstream(t *testing.
 			}
 			if apiErr.Status != http.StatusBadRequest || apiErr.Code != tc.wantCode {
 				t.Fatalf("APIError = (%d, %q), want (400, %q)", apiErr.Status, apiErr.Code, tc.wantCode)
-			}
-			if tc.wantParam != "" && (apiErr.Param == nil || *apiErr.Param != tc.wantParam) {
-				t.Errorf("APIError.Param = %v, want %q", apiErr.Param, tc.wantParam)
-			}
-			if tc.wantCode == "unsupported_content_part" || tc.wantCode == "unsupported_parameter" {
-				if !strings.Contains(apiErr.Message, "not supported for Codex subscription accounts") {
-					t.Errorf("message = %q, want it to name Codex subscription accounts", apiErr.Message)
-				}
 			}
 			if calls.Load() != 0 {
 				t.Fatalf("upstream calls = %d, want 0 for a refused request", calls.Load())
@@ -334,5 +348,102 @@ func TestCodexUpstream_IncompleteReplyEndsWithLengthAndKeepsUsage(t *testing.T) 
 	}
 	if streamUsage == nil || streamUsage.CompletionTokens != 20 {
 		t.Fatalf("stream usage = %+v, want completion 20", streamUsage)
+	}
+}
+
+func TestCodexUpstream_EarlyStreamEOFDoesNotReturnStop(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, ev := range []string{
+			`{"type":"response.created","response":{"id":"resp_eof","model":"gpt-5.3-codex"}}`,
+			`{"type":"response.output_text.delta","delta":"partial answer"}`,
+		} {
+			_, _ = w.Write([]byte("data: " + ev + "\n\n"))
+		}
+	}))
+	defer srv.Close()
+
+	provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+	raw := `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"Hello"}]}`
+
+	resp, err := provider.ChatCompletion(context.Background(), codexChatRequest(t, raw))
+	if err != nil {
+		t.Fatalf("ChatCompletion: %v", err)
+	}
+	if len(resp.Choices) != 1 || resp.Choices[0].FinishReason == "stop" || resp.Choices[0].FinishReason != "" {
+		t.Fatalf("choices = %+v, want empty finish_reason (not stop) on early EOF", resp.Choices)
+	}
+}
+
+// A custom tool is left out, as before, and the answer names it.
+func TestACustomToolOfAnAccountIsLeftOutAndNamed(t *testing.T) {
+	req := &models.ChatCompletionRequest{}
+	if err := json.Unmarshal([]byte(`{"model":"gpt-5.3-codex","tools":[{"type":"function","function":{"name":"lookup"}},{"type":"custom","custom":{"name":"run_code"}}],"messages":[{"role":"user","content":"hi"}]}`), req); err != nil {
+		t.Fatal(err)
+	}
+	out, err := TranslateChatToCodexResponses(req)
+	if sent, _ := json.Marshal(out); err != nil || strings.Contains(string(sent), "run_code") || !strings.Contains(string(sent), "lookup") {
+		t.Errorf("%v, sent %s", err, sent)
+	}
+	if route, drops := (&CodexUpstreamProvider{}).ChatRouteDrops(req); route != models.RouteAccount || !slices.Equal(drops, []string{"custom_tools"}) {
+		t.Errorf("%s leaves out %q", route, drops)
+	}
+}
+
+// A call of one in the history goes out with its name and its text, and its result as the
+// result of such a call: beside function calls, whole and as a stream.
+func TestACustomCallInTheHistoryReachesAnAccount(t *testing.T) {
+	allowInsecureLoopbackForTest.Store(true)
+	defer allowInsecureLoopbackForTest.Store(false)
+
+	const history = `{"model":"gpt-5.3-codex","messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","tool_calls":[
+			{"id":"c1","type":"custom","custom":{"name":"run_code","input":"print(\"a\")\n"}},
+			{"id":"c2","type":"function","function":{"name":"lookup","arguments":"{\"q\":1}"}},
+			{"id":"c3","type":"custom","custom":{"name":"run_code","input":""}}]},
+		{"role":"tool","tool_call_id":"c3","content":""},
+		{"role":"tool","tool_call_id":"c2","content":"found"},
+		{"role":"tool","tool_call_id":"c1","content":"a"},
+		{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c1","content":"again"}]}`
+	want := []any{
+		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "hi"}}},
+		map[string]any{"type": "custom_tool_call", "call_id": "c1", "name": "run_code", "input": "print(\"a\")\n"},
+		map[string]any{"type": "function_call", "call_id": "c2", "name": "lookup", "arguments": `{"q":1}`},
+		map[string]any{"type": "custom_tool_call", "call_id": "c3", "name": "run_code", "input": ""},
+		map[string]any{"type": "custom_tool_call_output", "call_id": "c3", "output": ""},
+		map[string]any{"type": "function_call_output", "call_id": "c2", "output": "found"},
+		map[string]any{"type": "custom_tool_call_output", "call_id": "c1", "output": "a"},
+		map[string]any{"type": "function_call", "call_id": "c1", "name": "lookup", "arguments": "{}"}, // the id again, for a function
+		map[string]any{"type": "function_call_output", "call_id": "c1", "output": "again"},
+	}
+	for _, stream := range []bool{false, true} {
+		var calls atomic.Int32
+		var body []byte
+		srv := codexCaptureServer(t, &calls, &body)
+		provider := NewCodexUpstreamProvider("tok", "acct", srv.URL, srv.Client())
+		var err error
+		if stream {
+			chunks, errs := provider.StreamChatCompletion(context.Background(), codexChatRequest(t, history))
+			for range chunks {
+			}
+			err = <-errs
+		} else {
+			_, err = provider.ChatCompletion(context.Background(), codexChatRequest(t, history))
+		}
+		srv.Close()
+		if err != nil || calls.Load() != 1 {
+			t.Fatalf("stream %v: %d calls, %v", stream, calls.Load(), err)
+		}
+		var sent map[string]any
+		if err := json.Unmarshal(body, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(sent["input"], want) {
+			t.Errorf("stream %v: sent %s", stream, body)
+		}
 	}
 }

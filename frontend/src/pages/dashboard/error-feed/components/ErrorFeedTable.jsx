@@ -32,6 +32,7 @@ import {
   useIssueEpochs,
 } from "src/api/errorFeed/epochFromIssue";
 import EpochIssueIcon from "../epoch/EpochIssueIcon";
+import { errorTypeLabel } from "../errorTypeLabel";
 import { FEED_PAGE_STATE } from "../feedPageState";
 import { SCAN_EMPTY_KIND } from "src/api/errorFeed/scanStatus";
 import { selectHasAttributeFilters, useErrorFeedStore } from "../store";
@@ -60,15 +61,7 @@ const humanizeTime = (iso) => {
 };
 
 function ErrorTypeTag({ type }) {
-  const shortType = type
-    .replace(/Error$/, "")
-    // Only split camelCase boundaries (lowercase→uppercase). The old
-    // `/([A-Z])/g` inserted a space before every capital, which is a no-op
-    // on already-spaced strings like "Tool Selection Errors" (HTML collapses
-    // the doubled space) but visibly breaks acronyms with no existing space,
-    // e.g. "KB Groundedness" -> "K B Groundedness".
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .trim();
+  const shortType = errorTypeLabel(type);
   return (
     <Tooltip arrow title={`Error type: ${shortType}`}>
       <Typography

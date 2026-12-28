@@ -5,7 +5,7 @@ import Iconify from "src/components/iconify";
 import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
-import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
+import useDynamicAnalysis from "./useDynamicAnalysis";
 import useImagineStore, { analysisKey } from "./useImagineStore";
 
 const DEFAULT_ROW_HEIGHT = 260;
@@ -54,7 +54,7 @@ export default function WidgetCanvas({
   );
 
   // Run and poll analysis for this canvas's saved view
-  useDynamicAnalysis(resolvedWidgets, traceData, {
+  const rerunAnalysis = useDynamicAnalysis(resolvedWidgets, traceData, {
     traceId,
     projectId,
     savedViewId,
@@ -62,8 +62,8 @@ export default function WidgetCanvas({
 
   // Handler for the "Rerun" button on dynamic widgets
   const handleRunAnalysis = useCallback(
-    (widget) => runAnalysis(widget, { traceId, projectId, savedViewId }),
-    [traceId, projectId, savedViewId],
+    (widget) => rerunAnalysis(widget),
+    [rerunAnalysis],
   );
 
   if (!resolvedWidgets?.length) {

@@ -20,6 +20,13 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+const (
+	// maxCacheObjectBytes bounds raw and decompressed cache objects read from remote or local stores.
+	maxCacheObjectBytes = 64 << 20
+	// maxSemanticResponseBytes bounds JSON answers read from semantic cache vector stores.
+	maxSemanticResponseBytes = 16 << 20
+)
+
 // S3Backend stores cached responses in Amazon S3.
 type S3Backend struct {
 	client    *http.Client
@@ -88,8 +95,8 @@ func (s *S3Backend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		}
 	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCacheObjectBytes+1))
+	if err != nil || int64(len(body)) > maxCacheObjectBytes {
 		return nil, false
 	}
 
@@ -99,9 +106,9 @@ func (s *S3Backend) Get(key string) (*models.ChatCompletionResponse, bool) {
 		if err != nil {
 			return nil, false
 		}
-		body, err = io.ReadAll(gr)
+		body, err = io.ReadAll(io.LimitReader(gr, maxCacheObjectBytes+1))
 		gr.Close()
-		if err != nil {
+		if err != nil || int64(len(body)) > maxCacheObjectBytes {
 			return nil, false
 		}
 	}

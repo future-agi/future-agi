@@ -164,6 +164,18 @@ def _parse_dt(val: Any) -> datetime | None:
     return None
 
 
+_COARSE_INTERVALS = frozenset({"week", "month", "year"})
+
+
+def long_window_interval(interval: str, start: datetime, end: datetime) -> str:
+    """Use weekly buckets past the long-window limit unless already coarser."""
+    if interval not in _COARSE_INTERVALS and end - start > timedelta(
+        days=settings.DASHBOARD_WEEKLY_AGGREGATION_AFTER_DAYS
+    ):
+        return "week"
+    return interval
+
+
 class BaseQueryBuilder(ABC):
     """Base class for all ClickHouse query builders.
 
@@ -695,13 +707,14 @@ class BaseQueryBuilder(ABC):
         end_date: datetime,
         interval: str,
     ) -> Generator[datetime, None, None]:
-        """Yield normalized timestamps from *start_date* to *end_date*."""
+        """Yield the buckets of the window from *start_date* up to, not
+        including, *end_date*; one where both are the same instant."""
         interval = interval.lower()
-        current = BaseQueryBuilder._normalize_timestamp(start_date, interval)
+        current = first = BaseQueryBuilder._normalize_timestamp(start_date, interval)
         if end_date.tzinfo:
             end_date = end_date.astimezone(UTC).replace(tzinfo=None)
 
-        while current <= end_date:
+        while current < end_date or current == first == end_date:
             yield current
             if interval == "minute":
                 current += timedelta(minutes=1)
@@ -729,11 +742,14 @@ class BaseQueryBuilder(ABC):
         start_date: datetime,
         end_date: datetime,
         value_keys: list[str] | None = None,
+        fill: int | None = 0,
     ) -> list[dict[str, Any]]:
         """Convert ClickHouse result rows to time-series format with zero-fill.
 
         The first column is assumed to be the time bucket.  Remaining columns
-        become value fields.  Missing time buckets are filled with zeros.
+        become value fields.  Missing time buckets are filled with ``fill``:
+        zeros for counts and sums, ``None`` where the series is an average, as
+        that of nothing is not 0.
 
         Args:
             rows: Raw rows from ClickHouse.
@@ -747,7 +763,7 @@ class BaseQueryBuilder(ABC):
 
         Returns:
             A list of dicts with ``"timestamp"`` and value fields, sorted
-            chronologically with gaps zero-filled.
+            chronologically with gaps filled.
         """
         if value_keys is None:
             value_keys = columns[1:] if len(columns) > 1 else []
@@ -780,9 +796,9 @@ class BaseQueryBuilder(ABC):
             if ts in existing:
                 result.append(existing[ts])
             else:
-                zero_point: dict[str, Any] = {"timestamp": _utc_isoformat(ts)}
+                empty_point: dict[str, Any] = {"timestamp": _utc_isoformat(ts)}
                 for key in value_keys:
-                    zero_point[key] = 0
-                result.append(zero_point)
+                    empty_point[key] = fill
+                result.append(empty_point)
 
         return result

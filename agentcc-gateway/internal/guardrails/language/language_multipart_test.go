@@ -98,13 +98,18 @@ func TestLanguageMultipartIgnoresNonTextParts(t *testing.T) {
 		[]map[string]interface{}{{"type": "image_url", "image_url": map[string]string{"url": "https://example.invalid/Привет"}}},
 		[]map[string]interface{}{
 			{"type": "text", "text": "Hello, how are you today?"},
-			{"type": "image_url", "text": "Привет как дела сегодня друзья", "image_url": map[string]string{"url": "https://example.invalid/image.png"}},
+			{"type": "image_url", "image_url": map[string]string{"url": "https://example.invalid/Привет-как-дела-сегодня-друзья"}},
 		},
 	} {
 		g := New(map[string]interface{}{"allowed_scripts": []interface{}{"latin"}})
 		if got := g.Check(context.Background(), multipartLanguageInput(t, content)); !got.Pass || got.Score != 0 {
 			t.Errorf("non-text parts must not affect the language decision: %+v", got)
 		}
+	}
+	g := New(map[string]interface{}{"allowed_scripts": []interface{}{"latin"}})
+	withText := []map[string]interface{}{{"type": "image_url", "text": "Привет как дела сегодня друзья", "image_url": map[string]string{"url": "https://example.invalid/image.png"}}}
+	if got := g.Check(context.Background(), multipartLanguageInput(t, withText)); got.Pass {
+		t.Errorf("the text of an image part must affect the language decision: %+v", got)
 	}
 }
 
