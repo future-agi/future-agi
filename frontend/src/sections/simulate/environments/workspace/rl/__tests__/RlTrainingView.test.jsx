@@ -110,6 +110,9 @@ describe("RlTrainingView", () => {
     ["Testing", "75%", "Not enough test tasks graded", "Not scored"].forEach(
       (text) => expect(screen.getAllByText(text).length).toBeGreaterThan(0),
     );
+    expect(
+      screen.getByText("rebook-ppo-7").closest("tr"),
+    ).not.toHaveTextContent("Not scored");
     expect(screen.queryByText("+25 pts")).toBeNull();
     expect(screen.queryByText("42s")).toBeNull();
     expect(
@@ -227,7 +230,8 @@ describe("RlTrainingView", () => {
     renderView();
     const box = (name) =>
       screen.getByRole("checkbox", { name: `Select ${name}` });
-    // rebook-ppo-3 trains a model; rebook-ppo-4 an agent.
+    expect(box("rebook-ppo-3").closest("tr")).toHaveTextContent("Your agent");
+    expect(box("rebook-ppo-4").closest("tr")).toHaveTextContent("Your model");
     await userEvent.click(box("rebook-ppo-3"));
     expect(box("rebook-ppo-4")).toBeDisabled();
     expect(box("rebook-ppo-6")).toBeEnabled();
