@@ -89,6 +89,11 @@ def _enqueue(run):
     transaction.on_commit(enqueue)
 
 
+_NON_RETRYABLE_PREVIEW_CODES = frozenset(
+    {"user_preview_unavailable", "trace_preview_unavailable"}
+)
+
+
 def _metric_error(code, message, *, status_code, retryable, **extra):
     """The common error envelope; ``code``, ``message`` and ``retryable`` stay as before."""
     return Response(
@@ -132,11 +137,12 @@ class MetricViewSet(viewsets.GenericViewSet):
 
     def handle_exception(self, exc):
         if isinstance(exc, service.MetricUnavailableError):
+            retryable = getattr(exc, "code", None) not in _NON_RETRYABLE_PREVIEW_CODES
             return _metric_error(
                 exc.code,
                 exc.message,
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                retryable=True,
+                retryable=retryable,
                 **({"value_mode": exc.value_mode} if exc.value_mode else {}),
                 **(
                     {"calculated_through": exc.calculated_through.isoformat()}

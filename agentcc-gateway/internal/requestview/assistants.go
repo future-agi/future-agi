@@ -43,11 +43,17 @@ func ToolOutputs(body []byte) *View { return &View{body: body, read: readToolOut
 // query, a string or a list of strings, each as a user message.
 func VectorStoreSearch(body []byte) *View { return &View{body: body, read: readVectorStoreSearch} }
 
-// GeminiEmbedContent is an embedContent body: its content's text parts, as
-// a user message, and its title, as another. Its answer is an embedding, so
-// the checks on the answer do not read it (NoChatAnswerView).
-func GeminiEmbedContent(body []byte) NoChatAnswerView {
-	return NoChatAnswerView{&View{body: body, read: readGeminiEmbedContent}}
+// GeminiEmbedContent is an embedContent body sent to model: its content's text
+// parts, as a user message, and its title, as another. Its answer is an
+// embedding, so the checks on the answer do not read it (NoChatAnswerView).
+func GeminiEmbedContent(body []byte, model string) NoChatAnswerView {
+	return NoChatAnswerView{&View{body: body, read: func(d *doc) (*chat, error) {
+		c, err := readGeminiEmbedContent(d)
+		if err == nil {
+			c.req.Model = model
+		}
+		return c, err
+	}}}
 }
 
 // assistantsObject is an Assistants API body as an object. An empty body, or
@@ -283,8 +289,9 @@ func assistantsMessages(b *builder, o map[string]json.RawMessage, at path, key s
 // assistantsMessage reads a message of a thread (at path at): its content,
 // a string or a list of parts, as a message of its role. A text part is its
 // text; an image_url part its image. An image_file part and the message's
-// attachments name files stored at the provider, which are not read. The
-// text of a part of a type the reader does not know is read (pickText).
+// attachments name files stored at the provider, which are not read. The text
+// field of an image part is read too (mediaText), and the text of a part of a
+// type the reader does not know (pickText).
 func assistantsMessage(b *builder, raw json.RawMessage, at path) error {
 	d := b.d
 	o, ok := d.object(raw)
@@ -330,8 +337,10 @@ func assistantsMessage(b *builder, raw json.RawMessage, at path) error {
 					url, _ := stringField(u, pat, "url")
 					m.addImage(url)
 				}
+				d.mediaText(m, p, pat)
 			case "image_file":
-				// A file stored at the provider, named by id: not read.
+				// A file stored at the provider, named by id.
+				d.mediaText(m, p, pat)
 			default:
 				d.pickText(m, raw, pat)
 			}
@@ -363,7 +372,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 		}
 		kind, _ := stringField(t, iat, "type")
 		if kind != "function" {
-			b.tool(kind, "", nil)
+			b.tool(kind, "", nil, nil, "")
 			continue
 		}
 		fn, ok := b.d.object(t["function"])
@@ -375,7 +384,7 @@ func assistantsTools(b *builder, o map[string]json.RawMessage, at path) error {
 			return err
 		}
 		description, _ := stringField(fn, iat.to("function"), "description")
-		b.tool(name, description, fn["parameters"])
+		b.tool(name, description, fn["parameters"], iat.to("function"), "parameters")
 	}
 	return nil
 }

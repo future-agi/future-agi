@@ -216,24 +216,34 @@ describe("ManualVariablesForm", () => {
       expect(inputs.length).toBeGreaterThan(0);
     });
 
-    it("renders an image picker for image URL variables", () => {
+    const url = "https://example.com/photo.png";
+    const renderAvatar = (value) =>
       renderForm({
-        variables: { avatar: "https://example.com/photo.png" },
-        formValues: { avatar: "https://example.com/photo.png" },
-        cellMap: {
-          avatar: {
-            id: "cell-3",
-            columnId: "col-3",
-            value: "https://example.com/photo.png",
-          },
-        },
+        variables: { avatar: value },
+        formValues: { avatar: value },
+        cellMap: { avatar: { id: "cell-3", columnId: "col-3", value } },
       });
+
+    it("keeps a saved image link in its text box, with the picture under it", () => {
+      renderAvatar(url);
       expect(screen.getByText("{{avatar}}")).toBeInTheDocument();
-      const textboxes = screen.queryAllByRole("textbox");
-      const hasUrlAsTextboxValue = textboxes.some(
-        (tb) => tb.value === "https://example.com/photo.png",
-      );
-      expect(hasUrlAsTextboxValue).toBe(false);
+      expect(screen.getByRole("textbox")).toHaveValue(url);
+      expect(screen.getByAltText("avatar preview")).toHaveAttribute("src", url);
+    });
+
+    it("keeps the same text box when typing completes an image link", () => {
+      renderAvatar("https://example.com/photo.pn");
+      expect(screen.queryByAltText("avatar preview")).not.toBeInTheDocument();
+
+      const input = screen.getByRole("textbox");
+      input.focus();
+      fireEvent.change(input, { target: { value: url } });
+      expect(screen.getByAltText("avatar preview")).toBeInTheDocument();
+      expect(screen.getByRole("textbox")).toBe(input);
+      expect(input).toHaveFocus();
+
+      fireEvent.change(input, { target: { value: `${url}?width=200` } });
+      expect(input).toHaveValue(`${url}?width=200`);
     });
   });
 });

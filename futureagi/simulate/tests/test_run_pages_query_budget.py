@@ -714,7 +714,7 @@ def test_detail_get_query_count_constant(auth_client, organization, workspace, u
     with CaptureQueriesContext(connection) as ctx_500:
         resp_500 = auth_client.get(url)
     assert resp_500.status_code == status.HTTP_200_OK, resp_500.data
-    assert len(resp_500.data["results"]) == 200
+    assert len(resp_500.data["results"]) == 500
     assert len(ctx_500) == len(ctx_10)
 
 

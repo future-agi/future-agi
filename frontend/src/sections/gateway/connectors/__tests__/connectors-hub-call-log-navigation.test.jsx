@@ -22,6 +22,7 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 
+const role = vi.hoisted(() => ({ canEdit: true }));
 const { api } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
 }));
@@ -51,7 +52,7 @@ vi.mock("../../context/useGatewayContext", () => ({
 }));
 
 vi.mock("../../hooks/useGatewayAdmin", () => ({
-  useGatewayAdmin: () => ({ canEdit: true }),
+  useGatewayAdmin: () => ({ canEdit: role.canEdit }),
   gatewayAdminRefusal: () => null,
 }));
 
@@ -115,7 +116,17 @@ beforeEach(() => {
       };
     }
     if (u.includes("/config/")) {
-      return { data: { status: true, result: { mcp: { enabled: true, virtual_servers: { s1: { title: "Server 1" } } } } } };
+      return {
+        data: {
+          status: true,
+          result: {
+            mcp: {
+              enabled: true,
+              virtual_servers: { s1: { title: "Server 1" } },
+            },
+          },
+        },
+      };
     }
     if (u.includes("/mcp-analytics/") || u.includes("/mcp/analytics/")) {
       return {
@@ -145,12 +156,24 @@ beforeEach(() => {
       };
     }
     if (/\/mcp\/tool-calls\/\d+\/?/.test(u)) {
-      return { data: { result: { id: 55, server_id: "s1", tool_name: "lookup", outcome: "success" } } };
+      return {
+        data: {
+          result: {
+            id: 55,
+            server_id: "s1",
+            tool_name: "lookup",
+            outcome: "success",
+          },
+        },
+      };
     }
     if (u.includes("/mcp/tool-calls/")) {
       return { data: { next: null, results: [] } };
     }
-    if (u.includes("/connector-catalog/") || u.includes("/connectors/catalog/")) {
+    if (
+      u.includes("/connector-catalog/") ||
+      u.includes("/connectors/catalog/")
+    ) {
       return {
         data: {
           status: true,
@@ -208,13 +231,30 @@ describe("Unified hub Calls / Call Log deep-link routing", () => {
     expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
   });
 
+  it("tells a Member that the Call log holds their own calls", async () => {
+    role.canEdit = false;
+    try {
+      renderHub("/dashboard/gateway/connectors?hub=calls&sub=log");
+      expect(
+        await screen.findByText("Your own MCP tool calls."),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Audit trail of MCP tool executions/i),
+      ).toBeNull();
+    } finally {
+      role.canEdit = true;
+    }
+  });
+
   it("opens Analytics by default when ?hub=calls has no call, server, or run", async () => {
     renderHub("/dashboard/gateway/connectors?hub=calls");
 
     expect(
       await screen.findByTestId("mcp-analytics-dashboard"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Audit trail of MCP tool executions/i)).toBeNull();
+    expect(
+      screen.queryByText(/Audit trail of MCP tool executions/i),
+    ).toBeNull();
   });
 
   it("carries the default Analytics range into Call Log", async () => {

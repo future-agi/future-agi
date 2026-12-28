@@ -38,7 +38,7 @@ const (
 	replicaAdminToken   = "replica-admin-token"
 )
 
-func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.Client, prefix string) (*Server, func() error) {
+func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.Client, prefix string, configure ...func(*config.Config)) (*Server, func() error) {
 	t.Helper()
 	cfg := config.DefaultConfig()
 	cfg.Redis.Prefix = prefix
@@ -62,6 +62,9 @@ func newSharedStoreReplica(t *testing.T, upstreamURL string, client *redisstate.
 		Name:        "replica-gateway",
 		Description: "Multi-replica test gateway",
 		Version:     "1.0",
+	}
+	for _, change := range configure {
+		change(cfg)
 	}
 
 	keys := auth.NewKeyStore(cfg.Auth)

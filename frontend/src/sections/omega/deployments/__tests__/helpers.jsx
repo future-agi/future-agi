@@ -203,11 +203,15 @@ export function fakeApi(overrides = {}) {
  * Omega client (fetch, then the answer's body, then OmegaError) as it does in
  * the browser, so a page shows what a customer reads for that answer.
  * `answer(route, init)` returns `[status, body]`; the body is sent as JSON.
+ * `mintAssertion` is the sign-in step before each request; it can fail.
  */
-export function realApi(answer) {
+export function realApi(
+  answer,
+  { mintAssertion = async () => ({ token: "t" }) } = {},
+) {
   const fetchImpl = vi.fn(async (url, init) => {
     const route = String(url).slice(DEFAULT_OMEGA_API_BASE.length);
-    const [status, body] = answer(route, init);
+    const [status, body] = await answer(route, init);
     return new Response(JSON.stringify(body), {
       status,
       headers: { "content-type": "application/json" },
@@ -216,7 +220,7 @@ export function realApi(answer) {
   const { omegaJson } = createOmegaClient({
     basePath: DEFAULT_OMEGA_API_BASE,
     fetchImpl,
-    mintAssertion: async () => ({ token: "t" }),
+    mintAssertion,
   });
   return { api: createDeploymentsApi({ omegaJson }), fetchImpl };
 }
@@ -265,6 +269,10 @@ export function renderDeployments(
       queries: { retry: false, refetchInterval: false },
       mutations: { retry: false },
     },
+  });
+  // An own server has no plans, and then nobody asks for them.
+  queryClient.setQueryData(["deployment-info"], {
+    data: { result: { mode: "cloud" } },
   });
   queryClient.setQueryData(CAPABILITIES_QUERY_KEY, {
     data: capabilitiesAnswer({ parts }),

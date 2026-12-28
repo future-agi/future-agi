@@ -15,8 +15,10 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import Section from "src/components/section";
 
 import { useCanManageDeployments } from "../../code/manageRole";
+import { liveEntries } from "../lib/callExample";
 import {
   deriveDeploymentStatus,
+  inMaintenance,
   servingRevision,
 } from "../lib/deploymentStatus";
 import { relativeTime } from "../lib/format";
@@ -62,15 +64,6 @@ export function readInput(text, asText = false) {
   } catch (error) {
     return { problem: `This is not valid JSON: ${error.message}` };
   }
-}
-
-/** The entries of the revision that serves; a test runs one of them. */
-function liveEntries(deployment) {
-  const live = servingRevision(deployment);
-  const record = (deployment.revisions || []).find(
-    (item) => item.revision === live,
-  );
-  return (record?.entries || []).filter((entry) => entry?.name);
 }
 
 const showOutput = (output) =>
@@ -273,7 +266,8 @@ function TestForm({ deployment, run, healthProbe = null }) {
   if (!canManage)
     return (
       <Typography typography="s2" color="text.secondary">
-        Only workspace owners and admins can run a test. Ask one of them.
+        Only owners and admins of the organization can run a test. Ask one of
+        them.
       </Typography>
     );
 
@@ -387,11 +381,17 @@ TestForm.propTypes = {
 };
 
 /** Why a live agent cannot be tested from its page. */
-function noTestText({ test }) {
+function noTestText(deployment) {
   // A server that can pass a test on says for each deployment whether it does.
+  const { test } = deployment;
+  const reason = test
+    ? "This agent cannot be tested from this page."
+    : "This server cannot run a test from this page.";
+  if (inMaintenance(deployment))
+    return `${reason} Maintenance mode is on, so calls from outside are refused.`;
   return test
-    ? "This agent cannot be tested from this page. To try it, call it at its address."
-    : "This server cannot run a test from this page. To try the agent, call it at its address with its access token.";
+    ? `${reason} To try it, call it at its address.`
+    : `${reason} To try the agent, call it at its address with its access token.`;
 }
 
 /**

@@ -265,6 +265,7 @@ func TestServerSpan_RetriedRequestChildPerAttempt(t *testing.T) {
 	rc.Model = "gpt-4o"
 	run := runTraced(t, rc, "POST", "/v1/chat/completions", func(_ context.Context, rc *models.RequestContext) error {
 		now := time.Now()
+		rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "gone", Model: "gpt-4o", StatusCode: 502, Outcome: models.OutcomeError, ErrorClass: models.ErrClassNetwork, NotSent: true, StartedAt: now})
 		rc.AddAttempt(models.Attempt{Kind: models.AttemptPrimary, Provider: "openai", Model: "gpt-4o", StatusCode: 429, Outcome: models.OutcomeError, ErrorClass: "rate_limit", StartedAt: now, LatencyMs: 5})
 		rc.AddAttempt(models.Attempt{Kind: models.AttemptFailover, Provider: "azure", Model: "gpt-4o", Outcome: models.OutcomeCircuitOpen, StartedAt: now})
 		rc.AddAttempt(models.Attempt{Kind: models.AttemptModelFallback, Reason: "rate_limited", Provider: "anthropic", Model: "claude-sonnet-4", ServedModel: "claude-sonnet-4-20250514", StatusCode: 200, Outcome: models.OutcomeSuccess, StartedAt: now, LatencyMs: 12})
@@ -289,7 +290,7 @@ func TestServerSpan_RetriedRequestChildPerAttempt(t *testing.T) {
 	assertAttr(t, second, "gen_ai.provider.name", "anthropic")
 	assertAttr(t, second, "gen_ai.response.model", "claude-sonnet-4-20250514")
 	assertAttr(t, second, "agentcc.attempt.kind", "model_fallback")
-	assertAttr(t, second, "agentcc.attempt.index", 3)
+	assertAttr(t, second, "agentcc.attempt.index", 4)
 	if second.Name != "chat claude-sonnet-4" {
 		t.Fatalf("fallback child name = %q", second.Name)
 	}

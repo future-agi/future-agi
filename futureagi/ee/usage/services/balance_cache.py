@@ -80,9 +80,9 @@ return 1
 
 
 def _redis():
-    from ee.usage.services.emitter import get_redis
+    from ee.usage.services.emitter import get_request_redis
 
-    return get_redis()
+    return get_request_redis()
 
 
 def write(org_id: str, *, balance_micros: int, entry_seq: int, mode: str = "") -> None:

@@ -5753,7 +5753,7 @@ def test_page_500_slow_candidate_admits_every_exact_enrichment_wave():
         ),
         mock.patch(
             "tracer.views.trace.update_span_column_config_based_on_annotations",
-            side_effect=lambda config, _labels: config,
+            side_effect=lambda config, _labels, **_kwargs: config,
         ),
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
