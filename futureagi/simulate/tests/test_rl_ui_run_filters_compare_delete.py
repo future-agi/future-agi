@@ -1,0 +1,477 @@
+"""RL training page: filters on the workspace runs, compare on one lock, the run to
+compare with, and deleting a run."""
+
+import json
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from accounts.tests.test_rbac_regressions import _viewer_client
+from simulate.models import (
+    HarnessLockedVersion,
+    HostedHarnessJob,
+    RlSession,
+    RlTrainingRun,
+)
+from simulate.services import rl_sessions, rl_training_runs
+from simulate.tests.test_rl_front_door import _key
+from simulate.tests.test_rl_path_b import _start, chat_agent, started
+from simulate.tests.test_rl_ui_endpoints import (
+    WORKSPACE_RUNS,
+    _held_out_result,
+    _locked_environment,
+    _make_session,
+    _other_organization,
+    _other_workspace,
+    _ready_entry,
+    _ready_suite,
+    _relock,
+    _training_run,
+    _ui_url,
+)
+from tfc.tests.sign_in import password_sign_in
+
+__all__ = ["chat_agent", "started"]
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def versioning_on(settings):
+    settings.HARNESS_VERSIONING_ENABLED = True
+
+
+def _run(
+    lock, key, name, *, hours_ago, trains="model", state="finished", task="task-1"
+):
+    """A named run of the lock's environment with one attempt, started ``hours_ago``."""
+    at = timezone.now() - timedelta(hours=hours_ago)
+    run = _training_run(lock.environment, key, name)
+    RlTrainingRun.no_workspace_objects.filter(id=run.id).update(
+        created_at=at, trains=trains, state=state
+    )
+    run.refresh_from_db()
+    _make_session(lock, api_key=key, training_run=run, task=task, created_at=at)
+    return run
+
+
+def _refs(body):
+    return {row["run"]["run_ref"] for row in body["results"] if row["run"]}
+
+
+def _outsiders(user, organization):
+    """A client of another workspace of the organization, and one of another organization."""
+    other_user, foreign_ws = _other_organization()
+    return (
+        password_sign_in(user, _other_workspace(user, organization)),
+        password_sign_in(other_user, foreign_ws),
+    )
+
+
+def test_workspace_runs_filters_paging_and_environment_list(
+    signed_in_client, user, workspace, lock, storage
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    alpha = _run(lock, key, "alpha-ckpt", hours_ago=3)
+    beta = _run(lock, key, "beta", hours_ago=2, state="running")
+    gamma = _run(lock, key, "gamma", hours_ago=1, trains="agent", state="cancelled")
+    second = _locked_environment(user, workspace, storage, "second")
+    delta = _run(second, key, "delta", hours_ago=4)
+    waiting = _locked_environment(user, workspace, storage, "waiting")
+    retail = _ready_suite("zebra", "Zebra Bank", "1")
+    ready = _ready_entry(
+        retail, workspace, key, "omega", at=timezone.now() - timedelta(hours=5)
+    )
+    ref = {run.name: f"tr_{run.id}" for run in (alpha, beta, gamma, delta, ready)}
+
+    def read(client=signed_in_client, **params):
+        resp = client.get(WORKSPACE_RUNS, params)
+        assert resp.status_code == 200, resp.content
+        return resp.json()
+
+    everything = read()
+    assert everything["count"] == 6  # Five runs and the environment with none.
+    assert _refs(everything) == set(ref.values())
+    environments = everything["environments"]
+    # Each environment once, by name, the one with no run included.
+    assert [one["environment_id"] for one in environments].count(str(env.id)) == 1
+    assert {one["environment_id"] for one in environments} == {
+        str(env.id),
+        str(second.environment_id),
+        str(waiting.environment_id),
+        None,
+    }
+    assert {
+        "environment_id": None,
+        "suite_release_id": str(retail.id),
+        "name": "Zebra Bank",
+    } in environments
+    names = [one["name"].casefold() for one in environments]
+    assert names == sorted(names)
+    assert {one["name"] for one in environments} == {
+        row["environment_name"] for row in everything["results"]
+    }
+
+    # Each filter alone. With one on, the environment with no run is left out.
+    assert _refs(read(search="ALPHA")) == {ref["alpha-ckpt"]}
+    assert read(search="ALPHA")["count"] == 1
+    assert _refs(read(search="zebra bank")) == {ref["omega"]}  # The environment's name.
+    assert read(search="  ")["count"] == 6  # A blank search is no filter.
+    assert _refs(read(status="running")) == {ref["beta"]}
+    assert _refs(read(status="cancelled")) == {ref["gamma"]}
+    assert _refs(read(trains="agent")) == {ref["gamma"]}
+    assert _refs(read(environment_id=str(second.environment_id))) == {ref["delta"]}
+    assert read(environment_id=str(waiting.environment_id))["count"] == 0
+    assert _refs(read(suite_release_id=str(retail.id))) == {ref["omega"]}
+    assert read(suite_release_id=str(uuid.uuid4()))["count"] == 0
+    at_beta = beta.created_at.isoformat()
+    # After is inclusive, before is exclusive.
+    assert _refs(read(started_after=at_beta)) == {ref["beta"], ref["gamma"]}
+    assert _refs(read(started_before=at_beta)) == {
+        ref["alpha-ckpt"],
+        ref["delta"],
+        ref["omega"],
+    }
+    # Together, with AND.
+    assert _refs(read(status="finished", trains="model")) == {
+        ref["alpha-ckpt"],
+        ref["delta"],
+        ref["omega"],
+    }
+    assert _refs(
+        read(status="finished", trains="model", environment_id=str(env.id))
+    ) == {ref["alpha-ckpt"]}
+    assert read(search="alpha", status="running")["count"] == 0
+
+    # Count and paging follow the filters; the environment list stays whole.
+    paged = read(trains="model", page=2, page_size=3)
+    assert (paged["count"], paged["page"], len(paged["results"])) == (4, 2, 1)
+    assert _refs(paged) | _refs(read(trains="model", page_size=3)) == {
+        ref["alpha-ckpt"],
+        ref["beta"],
+        ref["delta"],
+        ref["omega"],
+    }
+    assert paged["environments"] == environments
+    assert read(page=2, page_size=1)["environments"] == environments
+    assert read(environment_id=str(uuid.uuid4()))["environments"] == environments
+
+    for bad in (
+        {"status": "done"},
+        {"trains": "robot"},
+        {"environment_id": "phone-agent"},
+        {"suite_release_id": "x"},
+        {"started_after": "yesterday"},
+        {"started_before": "soon"},
+        {"search": "a" * 256},
+        {"environment_id": str(env.id), "suite_release_id": str(retail.id)},
+    ):
+        assert signed_in_client.get(WORKSPACE_RUNS, bad).status_code == 400, bad
+
+    # Filters cost no query.
+    with CaptureQueriesContext(connection) as plain:
+        read()
+    with CaptureQueriesContext(connection) as filtered:
+        read(search="a", status="finished", trains="model", started_after=at_beta)
+    assert len(filtered.captured_queries) == len(plain.captured_queries)
+
+    # Another workspace and another organization reach nothing with any param.
+    for outsider in _outsiders(user, env.organization):
+        for params in (
+            {"environment_id": str(env.id)},
+            {"search": "alpha"},
+            {"status": "finished"},
+            {"trains": "model"},
+            {"started_before": timezone.now().isoformat()},
+        ):
+            body = read(outsider, **params)
+            assert body["count"] == 0 and body["results"] == [], params
+            shown = json.dumps(body)
+            assert str(env.id) not in shown and str(alpha.id) not in shown
+
+
+def test_each_run_names_the_run_to_compare_with(
+    signed_in_client, user, workspace, lock
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    m1 = _run(lock, key, "m1", hours_ago=6)
+    m2 = _run(lock, key, "m2", hours_ago=5)
+    _run(lock, key, "a1", hours_ago=4, trains="agent")
+    _run(lock, key, "m3", hours_ago=3)
+    _make_session(lock, api_key=key)  # Untagged.
+    _training_run(env, key, "no-attempts")
+    newer = _relock(lock, user)
+    m4 = _run(newer, key, "m4", hours_ago=1)
+
+    def by_name(body):
+        return {
+            row["run"]["name"]: row["run"]["compare_with"]
+            for row in body["results"]
+            if row["run"]
+        }
+
+    def previous(run):
+        return {"run_ref": f"tr_{run.id}", "name": run.name, "basis": "previous"}
+
+    expected = {
+        "m1": None,  # The first run.
+        "m2": previous(m1),
+        "a1": None,  # Trains an agent; the others train a model.
+        "m3": previous(m2),  # The agent run between them is skipped.
+        "m4": None,  # On another lock.
+        "no-attempts": None,
+        "Untagged attempts": None,
+    }
+    assert by_name(signed_in_client.get(WORKSPACE_RUNS).json()) == expected
+    own = signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    assert {row["name"]: row["compare_with"] for row in own} == expected
+
+    # It ignores the page and the filters: m2 is on neither.
+    alone = signed_in_client.get(WORKSPACE_RUNS, {"search": "m3"}).json()
+    assert by_name(alone) == {"m3": previous(m2)}
+    pages = [
+        signed_in_client.get(WORKSPACE_RUNS, {"page": page, "page_size": 1}).json()
+        for page in range(1, 8)
+    ]
+    assert all(len(page["results"]) == 1 for page in pages)
+    assert {k: v for page in pages for k, v in by_name(page).items()} == expected
+
+    # A second run on the newer lock compares with the first one there.
+    m5 = _run(newer, key, "m5", hours_ago=0)
+    after = by_name(signed_in_client.get(WORKSPACE_RUNS).json())
+    assert after["m5"] == previous(m4) and after["m4"] is None
+    assert m5.id != m4.id
+
+    # Another workspace and another organization see none of it.
+    for outsider in _outsiders(user, env.organization):
+        assert outsider.get(WORKSPACE_RUNS).json()["results"] == []
+
+
+def test_compare_on_one_lock_active_unlocked_and_locked_again(
+    signed_in_client, user, workspace, lock, storage
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    a = _training_run(env, key, "a")
+    b = _training_run(env, key, "b")
+    for _ in range(3):
+        _make_session(lock, api_key=key, training_run=a, reward=0.0)
+        _make_session(lock, api_key=key, training_run=b, reward=1.0)
+    _held_out_result(lock, key, a, [1.0, 0.0, 0.0, 0.0], "futureagi.reward.v3")
+    _held_out_result(lock, key, b, [1.0, 1.0, 1.0, 1.0], "futureagi.reward.v3")
+    runs = f"tr_{a.id},tr_{b.id}"
+
+    def compare(client=signed_in_client, **params):
+        return client.get(_ui_url(env.id, "compare/"), {"runs": runs, **params})
+
+    def scores(body):
+        return [
+            (one["name"], one["training_pass_rate"], one["held_out"]["pass_rate"])
+            for one in body["runs"]
+        ]
+
+    # Active lock: the same answer with and without the param.
+    active = compare(lock=str(lock.id))
+    assert active.status_code == 200, active.content
+    active = active.json()
+    assert active == compare().json()
+    assert scores(active) == [("a", 0.0, 0.25), ("b", 1.0, 1.0)]
+    scenarios = [one["scenario"] for one in active["scenarios"]]
+    assert len(scenarios) > 1  # The lock's train scenarios, not only the one played.
+
+    # Unlocked: refused without the lock, unchanged with it, scenario list included.
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+    refused = compare()
+    assert (refused.status_code, refused.json()["error"]) == (409, "not_locked")
+    assert compare(lock=str(lock.id)).json() == active
+
+    # Locked again: still the old lock's scores and scenarios.
+    newer = _relock(lock, user)
+    assert compare(lock=str(lock.id)).json() == active
+
+    # A run that continues on the newer lock keeps its old lock's score there.
+    for _ in range(3):
+        _make_session(newer, api_key=key, training_run=b, reward=0.0)
+    assert scores(compare(lock=str(lock.id)).json()) == scores(active)
+    # A run with no attempt on the asked lock is not found.
+    missing = compare(lock=str(newer.id))
+    assert (missing.status_code, missing.json()["error"]) == (404, "run_not_found")
+
+    # Runs first played on different locks share none: refused, locked or not.
+    c = _training_run(env, key, "c")
+    _make_session(newer, api_key=key, training_run=c)
+    mixed = {"runs": f"tr_{a.id},tr_{c.id}"}
+    refused = signed_in_client.get(_ui_url(env.id, "compare/"), mixed)
+    assert (refused.status_code, refused.json()["error"]) == (
+        400,
+        "runs_on_different_locks",
+    )
+    HarnessLockedVersion.no_workspace_objects.filter(id=newer.id).update(
+        unlocked_at=timezone.now()
+    )
+    refused = signed_in_client.get(_ui_url(env.id, "compare/"), mixed)
+    assert refused.json()["error"] == "runs_on_different_locks"
+
+    # Another environment's lock, an unknown one, a malformed one.
+    elsewhere = _locked_environment(user, workspace, storage, "elsewhere")
+    for unknown in (elsewhere.id, uuid.uuid4()):
+        resp = compare(lock=str(unknown))
+        assert (resp.status_code, resp.json()["error"]) == (404, "lock_not_found")
+    assert compare(lock="v1").status_code == 400
+
+    # Another workspace and another organization.
+    for outsider in _outsiders(user, env.organization):
+        resp = compare(outsider, lock=str(lock.id))
+        assert (resp.status_code, resp.json()["error"]) == (
+            404,
+            "environment_not_found",
+        )
+
+
+def test_delete_hides_a_run_and_its_attempts_everywhere(
+    signed_in_client, user, workspace, lock, chat_agent, trainer, started
+):
+    env = lock.environment
+    key = _key(env.organization, workspace, user, kind="rl_trainer")
+    task = rl_sessions.Playable.of(lock).train_tasks()[0]
+    done = _run(lock, key, "done", hours_ago=3, task=task)
+    _make_session(lock, api_key=key, training_run=done, task=task, reward=0.0)
+    evaluation = _held_out_result(lock, key, done, [1.0, 0.0], "futureagi.reward.v3")
+    live = _run(lock, key, "live", hours_ago=2, state="running", task=task)
+    _make_session(lock, api_key=key, task=task)  # Untagged.
+    started_run = _start(trainer, {"checkpoint": "ckpt-a"})
+    assert started_run.status_code == 201
+    hosted = HostedHarnessJob.no_workspace_objects.get(id=started_run.json()["run_id"])
+    done_sessions = {
+        f"s_{sid}"
+        for sid in RlSession.no_workspace_objects.filter(
+            training_run=done, split="train"
+        ).values_list("id", flat=True)
+    }
+
+    def url(run_ref):
+        return _ui_url(env.id, f"runs/{run_ref}/")
+
+    def get(subpath):
+        resp = signed_in_client.get(_ui_url(env.id, subpath))
+        assert resp.status_code == 200, (subpath, resp.content)
+        return resp.json()
+
+    def refused(resp, status, error):
+        assert (resp.status_code, resp.json().get("error")) == (status, error)
+
+    refused(signed_in_client.delete(url(f"tr_{live.id}")), 409, "run_running")
+    refused(signed_in_client.delete(url("untagged")), 400, "run_not_deletable")
+    refused(signed_in_client.delete(url(f"hr_{hosted.id}")), 400, "run_not_deletable")
+    refused(signed_in_client.delete(url(f"hr_{uuid.uuid4()}")), 404, "run_not_found")
+    refused(signed_in_client.delete(url(f"tr_{uuid.uuid4()}")), 404, "run_not_found")
+    refused(signed_in_client.delete(url("tr_x")), 404, "run_not_found")
+    # A Viewer, another workspace and another organization cannot delete it.
+    viewer = _viewer_client(env.organization, workspace)
+    assert viewer.get(url(f"tr_{done.id}")).status_code == 200
+    assert viewer.delete(url(f"tr_{done.id}")).status_code == 403
+    for outsider in _outsiders(user, env.organization):
+        refused(outsider.delete(url(f"tr_{done.id}")), 404, "environment_not_found")
+    assert not RlTrainingRun.all_objects.filter(deleted=True).exists()
+
+    # The hosted run now belongs to the run, so it is hidden with it.
+    payload = dict(hosted.payload or {})
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "training_run_id": str(done.id),
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=hosted.id).update(payload=payload)
+    assert get(f"attempts/?run=hr_{hosted.id}") is not None
+    before = get("attempts/?page_size=200")
+    shown_before = {row["attempt_ref"] for row in before["results"]}
+    assert done_sessions <= shown_before
+    played_before = sum(
+        row["attempts"] for row in get("scenarios/?page_size=200")["results"]
+    )
+    assert get("held-out/")["count"] == 1
+    assert get(f"pass-rules/?run=tr_{done.id}") is not None
+
+    deleted = signed_in_client.delete(url(f"tr_{done.id}"))
+    assert deleted.status_code == 204 and not deleted.content
+
+    # Gone from both lists and its own page; deleting it again finds nothing.
+    assert {row["name"] for row in get("runs/")["results"]} == {
+        "live",
+        "Untagged attempts",
+    }
+    listed = signed_in_client.get(WORKSPACE_RUNS).json()
+    assert f"tr_{done.id}" not in _refs(listed)
+    assert str(done.id) not in json.dumps(listed)
+    refused(signed_in_client.get(url(f"tr_{done.id}")), 404, "run_not_found")
+    refused(signed_in_client.delete(url(f"tr_{done.id}")), 404, "run_not_found")
+    # Its attempts leave attempts, scenarios, pass rules and held-out, and do not move
+    # into the untagged bucket.
+    after = get("attempts/?page_size=200")
+    shown_after = {row["attempt_ref"] for row in after["results"]}
+    assert shown_after == shown_before - done_sessions - {
+        ref for ref in shown_before if ref.startswith("e_")
+    }
+    assert after["count"] == 2  # The running run's and the untagged one.
+    assert get("attempts/?run=untagged")["count"] == 1
+    played_after = sum(
+        row["attempts"] for row in get("scenarios/?page_size=200")["results"]
+    )
+    assert played_after == played_before - (len(shown_before) - len(shown_after))
+    for subpath in ("attempts/", "scenarios/", "pass-rules/", "held-out/"):
+        missing = signed_in_client.get(_ui_url(env.id, f"{subpath}?run=tr_{done.id}"))
+        refused(missing, 404, "run_not_found")
+    hidden = signed_in_client.get(_ui_url(env.id, f"attempts/?run=hr_{hosted.id}"))
+    refused(hidden, 404, "run_not_found")
+    assert get("pass-rules/") is not None
+    assert get("held-out/")["count"] == 0
+    refused(
+        signed_in_client.get(_ui_url(env.id, f"held-out/{evaluation.id}/")),
+        404,
+        "evaluation_not_found",
+    )
+    for ref in done_sessions:
+        refused(
+            signed_in_client.get(_ui_url(env.id, f"attempts/{ref}/")),
+            404,
+            "attempt_not_found",
+        )
+
+    # Hidden, not removed: the row and its attempts are kept.
+    kept = RlTrainingRun.all_objects.get(id=done.id)
+    assert kept.deleted and kept.deleted_at is not None
+    assert RlSession.no_workspace_objects.filter(training_run_id=done.id).count() == 4
+    # The trainer's next attempt under the same name starts a new run.
+    again = rl_training_runs.join_or_create_training_run(
+        organization=env.organization,
+        workspace=workspace,
+        environment=env,
+        name="done",
+        trains="model",
+        api_key=key,
+    )
+    assert again.id != done.id
+
+
+def test_delete_a_ready_environments_run(signed_in_client, user, workspace):
+    retail = _ready_suite("retail", "Retail", "1")
+    key = _key(workspace.organization, workspace, user, kind="rl_trainer")
+    run = _ready_entry(retail, workspace, key, "ready-run")
+    base = f"/simulate/api/rl-ui/ready/{retail.id}"
+    assert signed_in_client.get(f"{base}/attempts/").json()["count"] == 1
+
+    for outsider in _outsiders(user, workspace.organization):
+        assert outsider.delete(f"{base}/runs/tr_{run.id}/").status_code == 404
+    assert signed_in_client.delete(f"{base}/runs/untagged/").status_code == 400
+    assert signed_in_client.delete(f"{base}/runs/tr_{run.id}/").status_code == 204
+
+    assert signed_in_client.get(f"{base}/runs/tr_{run.id}/").status_code == 404
+    assert signed_in_client.get(f"{base}/attempts/").json()["count"] == 0
+    assert signed_in_client.get(WORKSPACE_RUNS).json()["results"] == []
