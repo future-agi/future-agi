@@ -13,6 +13,11 @@ vi.mock("src/api/errorFeed/error-feed", () => ({
   },
 }));
 vi.mock("react-apexcharts", () => ({ default: () => null }));
+// The browser zone differs from the API's, so titles must name the API's.
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
+}));
 
 const error = { cluster_id: "E-1" };
 const payload = (overrides) => ({
@@ -20,6 +25,7 @@ const payload = (overrides) => ({
   events_over_time: [],
   score_trends: [],
   activity_heatmap: [],
+  time_zone: "Asia/Kolkata",
   ...overrides,
 });
 
@@ -33,7 +39,10 @@ describe("TrendsTab windows", () => {
 
     render(<TrendsTab error={error} />);
 
-    expect(state.calls[0]).toEqual(["E-1", { days: 14 }]);
+    expect(state.calls[0]).toEqual([
+      "E-1",
+      { days: 14, tz: "America/Los_Angeles" },
+    ]);
     expect(screen.getByText("Last 14 days")).toBeInTheDocument();
   });
 
@@ -75,7 +84,24 @@ describe("TrendsTab windows", () => {
     render(<TrendsTab error={error} />);
 
     expect(
-      screen.getByText("Activity Heatmap (errors by hour, last 30 days)"),
+      screen.getByText(
+        "Activity Heatmap (errors by hour, last 30 days, Asia/Kolkata)",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the API's time zone in the bucketed chart titles", () => {
+    state.data = payload({
+      activity_heatmap: [[{ day: 0, hour: 0, value: 1 }]],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByText("Score Trends (Asia/Kolkata)")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Activity Heatmap (errors by hour, last 30 days, Asia/Kolkata)",
+      ),
     ).toBeInTheDocument();
   });
 

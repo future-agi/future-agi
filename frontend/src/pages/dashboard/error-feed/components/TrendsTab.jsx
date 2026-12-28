@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { viewerTimeZone } from "src/sections/common/format/fmt";
 import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -584,6 +585,7 @@ export default function TrendsTab({ error }) {
   const shared = useSharedIssue();
   const fetched = useErrorFeedTrends(shared ? null : clusterId, {
     days: TRENDS_WINDOW_DAYS,
+    tz: viewerTimeZone(),
   });
   const data = shared ? shared.trends : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
@@ -644,20 +646,26 @@ export default function TrendsTab({ error }) {
 
       {/* Events over time */}
       {data.events_over_time?.length > 0 && (
-        <SectionCard title="Events Over Time" icon="solar:chart-2-linear">
+        <SectionCard
+          title={`Events Over Time (${data.time_zone})`}
+          icon="solar:chart-2-linear"
+        >
           <EventsLineChart eventsData={data.events_over_time} />
         </SectionCard>
       )}
 
       {/* Score trends */}
-      <SectionCard title="Score Trends" icon="solar:graph-up-linear">
+      <SectionCard
+        title={`Score Trends (${data.time_zone})`}
+        icon="solar:graph-up-linear"
+      >
         <ScoreTrends scoreTrends={data.score_trends ?? []} />
       </SectionCard>
 
       {/* Activity heatmap */}
       {hasHeatmapData && (
         <SectionCard
-          title="Activity Heatmap (errors by hour, last 30 days)"
+          title={`Activity Heatmap (errors by hour, last 30 days, ${data.time_zone})`}
           icon="solar:widget-4-linear"
         >
           <ActivityHeatmap data={data.activity_heatmap} />
