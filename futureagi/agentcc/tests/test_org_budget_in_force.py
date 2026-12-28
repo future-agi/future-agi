@@ -14,7 +14,7 @@ from agentcc.contracts.gateway_admin import BudgetsConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services.budget_periods import effective_budget_periods
 from agentcc.services.config_push import _transform_budgets, validate_org_config
-from agentcc.services.org_budget import settle_org_budget
+from agentcc.services.org_budget import effective_org_budget, settle_org_budget
 from agentcc.services.org_config_writer import write_config_version
 
 SET_BUDGET = "/agentcc/gateways/default/set-budget/"
@@ -621,3 +621,41 @@ def test_a_mark_in_a_patch_marks_nothing(auth_client, user, push):
     stored = _active(user).budgets
     assert "in_force" not in stored["hard_limit"]
     assert _pushed(stored)["org_limit"] == 1000
+
+
+@pytest.mark.unit
+def test_effective_org_budget_reports_enforced_level_period_action_and_rpm():
+    assert (
+        effective_org_budget({"enabled": True, "teams": {"eng": {"limit": 10}}}) is None
+    )
+
+    assert effective_org_budget(
+        {
+            "enabled": True,
+            "org_period": "weekly",
+            "org_limit": _dialog(1000, "warn", T1),
+            "hard_limit": {
+                **_dialog(200, "throttle", T2, throttle_rpm=45),
+                "in_force": True,
+            },
+        }
+    ) == {
+        "level": "hard_limit",
+        "limit": 200.0,
+        "period": "weekly",
+        "action": "throttle",
+        "throttle_rpm": 45,
+    }
+
+    assert effective_org_budget(
+        {
+            "enabled": True,
+            "org_limit": {"limit": 100, "in_force": True},
+            "hard_limit": {"limit": 50},
+        }
+    ) == {
+        "level": "org_limit",
+        "limit": 100.0,
+        "period": "monthly",
+        "action": "block",
+    }

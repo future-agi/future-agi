@@ -62,6 +62,7 @@ from agentcc.services.config_push import (
     push_only_secret_paths,
 )
 from agentcc.services.guardrail_mistakes import guardrail_notes, new_check_error
+from agentcc.services.org_budget import effective_org_budget
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     mask_guardrail_secrets,
@@ -1071,6 +1072,7 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("budgets"),
             self._keys_of,
         )
+        data["effective_org_budget"] = effective_org_budget(data.get("budgets"))
         return data
 
     class Meta:
