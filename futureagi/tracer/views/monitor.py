@@ -812,6 +812,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },

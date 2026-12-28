@@ -176244,6 +176244,11 @@ export type tracerUserAlertsDuplicateResponse400 = {
   status: 400;
 };
 
+export type tracerUserAlertsDuplicateResponse402 = {
+  data: UserAlertMonitorEntitlementResponseApi;
+  status: 402;
+};
+
 export type tracerUserAlertsDuplicateResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -176256,7 +176261,7 @@ export type tracerUserAlertsDuplicateResponse500 = {
 
 export type tracerUserAlertsDuplicateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type tracerUserAlertsDuplicateResponseSuccess =
@@ -176265,6 +176270,7 @@ export type tracerUserAlertsDuplicateResponseSuccess =
   };
 export type tracerUserAlertsDuplicateResponseError = (
   | tracerUserAlertsDuplicateResponse400
+  | tracerUserAlertsDuplicateResponse402
   | tracerUserAlertsDuplicateResponse404
   | tracerUserAlertsDuplicateResponse500
   | tracerUserAlertsDuplicateResponseDefault

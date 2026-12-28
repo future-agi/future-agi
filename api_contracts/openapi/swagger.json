@@ -159948,6 +159948,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/UserAlertMonitorEntitlementResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
