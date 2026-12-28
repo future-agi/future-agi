@@ -57,6 +57,20 @@ export function isSafeMediaUrl(url, mediaKind) {
   );
 }
 
+function stableMediaIdentity(url, artifactId) {
+  if (typeof artifactId === "string" && artifactId.trim()) {
+    return artifactId.trim().toLowerCase();
+  }
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  const qIdx = trimmed.indexOf("?");
+  const hIdx = trimmed.indexOf("#");
+  let cut = trimmed.length;
+  if (qIdx !== -1 && qIdx < cut) cut = qIdx;
+  if (hIdx !== -1 && hIdx < cut) cut = hIdx;
+  return trimmed.slice(0, cut);
+}
+
 function extractSafeMediaPages(rawPages) {
   if (!Array.isArray(rawPages) || rawPages.length === 0) return [];
   const byNumber = new Map();
@@ -85,6 +99,12 @@ function extractSafeMediaPages(rawPages) {
       byNumber.set(pageNumber, {
         page_number: pageNumber,
         url: rawUrl.trim(),
+        artifact_id:
+          typeof entry.artifact_id === "string"
+            ? entry.artifact_id.trim()
+            : typeof entry.media_artifact_id === "string"
+              ? entry.media_artifact_id.trim()
+              : "",
         mime:
           typeof entry.mime === "string"
             ? entry.mime.trim()
@@ -123,40 +143,36 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
     [isValidRecord, mediaKind, corpusEpisode],
   );
 
+  // P2-1: Key reset identity on stable artifact_id or query-stripped URL so rotating
+  // presigned query parameters during live refetches never reset pageIndex or close zoom.
   const pagesSignature = useMemo(
-    () => safePages.map((p) => `${p.page_number}:${p.url}`).join("|"),
+    () =>
+      safePages
+        .map((p) => `${p.page_number}:${stableMediaIdentity(p.url, p.artifact_id)}`)
+        .join("|"),
     [safePages],
   );
   const primaryMediaUrl =
     isValidRecord && isSafeMediaUrl(corpusEpisode.media_url, mediaKind)
       ? corpusEpisode.media_url.trim()
       : null;
+  const primaryMediaIdentity = primaryMediaUrl
+    ? stableMediaIdentity(
+        primaryMediaUrl,
+        corpusEpisode.media_artifact_id ?? corpusEpisode.artifact_id,
+      )
+    : "";
 
   useEffect(() => {
     setPageIndex(0);
     setZoomed(false);
-  }, [primaryMediaUrl, pagesSignature]);
+  }, [primaryMediaIdentity, pagesSignature]);
 
   const isMultiPage = safePages.length > 1;
   const pageCount = safePages.length;
   const safeIndex = isMultiPage
     ? Math.min(pageIndex, Math.max(0, pageCount - 1))
     : 0;
-
-  useEffect(() => {
-    if (!zoomed || !isMultiPage) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        setPageIndex((prev) => Math.max(0, prev - 1));
-      } else if (event.key === "ArrowRight") {
-        event.preventDefault();
-        setPageIndex((prev) => Math.min(pageCount - 1, prev + 1));
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [zoomed, isMultiPage, pageCount]);
 
   if (!isValidRecord) {
     return null;
@@ -281,7 +297,39 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
     );
   }
 
-  const imageAlt = `${caption || "Corpus episode document"} — Page ${safeIndex + 1} of ${pageCount}`;
+  // P2-2: Use actual page.page_number (handles sparse pages when an intermediate page is missing).
+  const activePage = safePages[safeIndex];
+  const activePageNumber = activePage.page_number;
+  const isContiguousPages = safePages.every(
+    (page, idx) => page.page_number === idx + 1,
+  );
+  const pageIndicatorText = isContiguousPages
+    ? `Page ${activePageNumber} of ${pageCount}`
+    : `Page ${activePageNumber} (${safeIndex + 1} of ${pageCount})`;
+  const compactIndicatorText = isContiguousPages
+    ? `${activePageNumber}/${pageCount}`
+    : `p.${activePageNumber} (${safeIndex + 1}/${pageCount})`;
+  const imageAlt = `${caption || "Corpus episode document"} — ${pageIndicatorText}`;
+
+  // P2-6: Attach keyboard nav directly to the dialog and ignore modified/prevented events.
+  const handleDialogKeyDown = (event) => {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      goPrev();
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      goNext();
+    }
+  };
 
   return (
     <Box
@@ -317,9 +365,10 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
             <Typography
               variant="caption"
               color="text.secondary"
+              aria-live="polite"
               data-testid="corpus-page-indicator"
             >
-              {`Page ${safeIndex + 1} of ${pageCount}`}
+              {pageIndicatorText}
             </Typography>
           )}
         </Stack>
@@ -338,9 +387,10 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
             <Typography
               variant="caption"
               color="text.secondary"
+              aria-live="polite"
               data-testid="corpus-page-indicator"
             >
-              {`${safeIndex + 1}/${pageCount}`}
+              {compactIndicatorText}
             </Typography>
           )}
           <IconButton
@@ -379,9 +429,9 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
                 key={page.page_number}
                 size="small"
                 variant="outlined"
-                aria-label={`Page ${idx + 1}`}
-                aria-current={isActive ? "page" : undefined}
-                data-testid={`corpus-page-pill-${idx + 1}`}
+                aria-label={`Page ${page.page_number}`}
+                aria-current={isActive ? "step" : undefined}
+                data-testid={`corpus-page-pill-${page.page_number}`}
                 onClick={() => setPageIndex(idx)}
                 sx={{
                   minWidth: 28,
@@ -390,7 +440,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
                   color: "text.primary",
                 }}
               >
-                {idx + 1}
+                {page.page_number}
               </Button>
             );
           })}
@@ -423,6 +473,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
       <ClosableDialog
         open={zoomed}
         onClose={() => setZoomed(false)}
+        onKeyDown={handleDialogKeyDown}
         closeLabel="Close zoom viewer"
         maxWidth="lg"
         fullWidth
@@ -442,9 +493,10 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
               <Typography
                 variant="caption"
                 color="text.secondary"
+                aria-live="polite"
                 data-testid="corpus-zoom-page-indicator"
               >
-                {`Page ${safeIndex + 1} of ${pageCount}`}
+                {pageIndicatorText}
               </Typography>
             </Stack>
             <Stack direction="row" alignItems="center" spacing={0.5}>
@@ -485,9 +537,9 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
                     key={page.page_number}
                     size="small"
                     variant="outlined"
-                    aria-label={`Zoom page ${idx + 1}`}
-                    aria-current={isActive ? "page" : undefined}
-                    data-testid={`corpus-zoom-pill-${idx + 1}`}
+                    aria-label={`Zoom page ${page.page_number}`}
+                    aria-current={isActive ? "step" : undefined}
+                    data-testid={`corpus-zoom-pill-${page.page_number}`}
                     onClick={() => setPageIndex(idx)}
                     sx={{
                       minWidth: 28,
@@ -496,7 +548,7 @@ export default function CorpusEpisodeMedia({ corpusEpisode, compact = false }) {
                       color: "text.primary",
                     }}
                   >
-                    {idx + 1}
+                    {page.page_number}
                   </Button>
                 );
               })}
@@ -534,6 +586,8 @@ CorpusEpisodeMedia.propTypes = {
   corpusEpisode: PropTypes.shape({
     media_kind: PropTypes.string,
     media_url: PropTypes.string,
+    media_artifact_id: PropTypes.string,
+    artifact_id: PropTypes.string,
     caption: PropTypes.string,
     media_pages: PropTypes.arrayOf(
       PropTypes.shape({
@@ -545,6 +599,7 @@ CorpusEpisodeMedia.propTypes = {
         kind: PropTypes.string,
         media_kind: PropTypes.string,
         artifact_id: PropTypes.string,
+        media_artifact_id: PropTypes.string,
       }),
     ),
   }),

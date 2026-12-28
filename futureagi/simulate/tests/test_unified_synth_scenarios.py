@@ -2843,5 +2843,128 @@ def test_multipage_document_media_indexing_security_and_receipt_serializer(
         )
         assert not bad_ser.is_valid()
 
+    # P2-5: Single-page producers emitting media_pages: null must be accepted cleanly.
+    null_pages_ser = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "test",
+                "media_kind": "image",
+                "media_artifact_id": f"sha256:{sha1}",
+                "media_pages": None,
+            }
+        }
+    )
+    assert null_pages_ser.is_valid(), null_pages_ser.errors
+    assert "media_pages" not in null_pages_ser.validated_data["corpus_episode"]
+
+
+@pytest.mark.django_db
+def test_multipage_live_poll_double_index_preserves_cover_and_pages_without_refetch(
+    monkeypatch,
+) -> None:
+    """Option 2 P1-1, P2-3, P2-4: double live-poll indexing never collides cover with page 3 or wipes pages."""
+    from simulate.services import hosted_harness_gateway as gateway
+
+    org = Organization.objects.create(name=f"Org {uuid4().hex[:6]}")
+    job = _make_mode23_job(org, input_modality=SYNTHETIC_MODALITY_OCR_DOCUMENT)
+
+    p1 = _PNG_BYTES + b"LIVE_P1"
+    p2 = _PNG_BYTES + b"LIVE_P2"
+    p3 = _PNG_BYTES + b"LIVE_P3"
+    sha1 = hashlib.sha256(p1).hexdigest()
+    sha2 = hashlib.sha256(p2).hexdigest()
+    sha3 = hashlib.sha256(p3).hexdigest()
+
+    sandbox_files = {
+        "scenarios/inv_live/page_1.png": p1,
+        "scenarios/inv_live/page_2.png": p2,
+        "scenarios/inv_live/page_3.png": p3,
+    }
+    reads: list[str] = []
+    uploads: list[str] = []
+
+    def _fake_read_confined(_sandbox, _root: str, rel_path: str, _max_bytes: int, *, timeout: int) -> bytes:
+        reads.append(rel_path)
+        return sandbox_files[rel_path]
+
+    monkeypatch.setattr(gateway, "read_confined_file_head", _fake_read_confined)
+    monkeypatch.setattr(
+        harness_releases,
+        "put_private",
+        lambda key, body, content_type: uploads.append(key),
+    )
+
+    # Case A: Normal authored doc WITHOUT pre-declared IDs polled twice through sandbox.
+    raw_doc_no_ids = {
+        "scenario_key": "inv_live",
+        "name": "3-page live invoice",
+        "brief": "Extract totals across 3 pages.",
+        "split": "test",
+        "media_path": "scenarios/inv_live/page_1.png",
+        "media_mime": "image/png",
+        "media_kind": "image",
+        "media_pages": [
+            {"page_number": 1, "media_path": "scenarios/inv_live/page_1.png", "media_mime": "image/png", "media_kind": "image"},
+            {"page_number": 2, "media_path": "scenarios/inv_live/page_2.png", "media_mime": "image/png", "media_kind": "image"},
+            {"page_number": 3, "media_path": "scenarios/inv_live/page_3.png", "media_mime": "image/png", "media_kind": "image"},
+        ],
+    }
+
+    # Poll 1: reads and uploads all 3 pages cleanly; cover is sha1 (page 1).
+    poll1 = gateway._index_authoring_scenario_media(job, [raw_doc_no_ids], sandbox=object())
+    assert poll1[0]["media_artifact_id"] == f"sha256:{sha1}"
+    assert [p["media_artifact_id"] for p in poll1[0]["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+    assert len(uploads) == 3
+
+    harness_scenarios.index_scenarios(job, poll1)
+    row = HostedHarnessScenario.no_workspace_objects.get(job=job, scenario_key="inv_live")
+    assert row.media_artifact_id == f"sha256:{sha1}"
+    assert len(row.materialization_spec["media_pages"]) == 3
+
+    # Poll 2 (no pre-declared IDs): MUST NOT raise release_invalid, MUST keep cover = sha1,
+    # and MUST perform ZERO sandbox reads / ZERO MinIO uploads (P1-1 + P2-3)!
+    reads.clear()
+    uploads.clear()
+    poll2 = gateway._index_authoring_scenario_media(job, [raw_doc_no_ids], sandbox=object())
+    assert reads == []
+    assert uploads == []
+    assert poll2[0]["media_artifact_id"] == f"sha256:{sha1}"
+    assert [p["media_artifact_id"] for p in poll2[0]["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+
+    # Case B: Poll 3 WITH pre-declared page IDs (no top-level ID): cover STILL stays sha1 (never sha3)!
+    raw_doc_with_page_ids = {
+        **raw_doc_no_ids,
+        "media_pages": [
+            {**raw_doc_no_ids["media_pages"][0], "media_artifact_id": f"sha256:{sha1}"},
+            {**raw_doc_no_ids["media_pages"][1], "media_artifact_id": f"sha256:{sha2}"},
+            {**raw_doc_no_ids["media_pages"][2], "media_artifact_id": f"sha256:{sha3}"},
+        ],
+    }
+    poll3 = gateway._index_authoring_scenario_media(job, [raw_doc_with_page_ids], sandbox=object())
+    assert reads == []
+    assert uploads == []
+    assert poll3[0]["media_artifact_id"] == f"sha256:{sha1}"
+    harness_scenarios.index_scenarios(job, poll3)
+    row.refresh_from_db()
+    assert row.media_artifact_id == f"sha256:{sha1}"
+
+    # P2-4: Re-indexing a doc with media_pages paths but NO resolved IDs preserves existing media_pages + cover!
+    harness_scenarios.index_scenarios(job, [raw_doc_no_ids])
+    row.refresh_from_db()
+    assert row.media_artifact_id == f"sha256:{sha1}"
+    assert [p["media_artifact_id"] for p in row.materialization_spec["media_pages"]] == [
+        f"sha256:{sha1}",
+        f"sha256:{sha2}",
+        f"sha256:{sha3}",
+    ]
+
 
 

@@ -3862,12 +3862,22 @@ def _index_scenario_media_artifacts_from_files(
                                     "release_invalid",
                                     f"scenario page media_artifact_id mismatch for {canonical_page_path!r}",
                                 )
+                        # P1-1: Use a page-qualified scenario_key on page rows so they
+                        # never collide with the primary scenario cover lookup in
+                        # hosted_harness_gateway.existing_by_key. (If page 1 shares
+                        # identical bytes with primary media_path, uploaded_shas skips
+                        # overwriting the primary row.)
+                        page_scenario_key = (
+                            f"{scenario_key_val}#page:{page_number}"[:255]
+                            if scenario_key_val
+                            else None
+                        )
                         _upload_and_register(
                             media_bytes=page_bytes,
                             media_mime=page_mime,
                             media_kind="image",
                             ext=page_ext,
-                            scenario_key_val=scenario_key_val,
+                            scenario_key_val=page_scenario_key,
                         )
                         sanitized_pages_by_num.setdefault(
                             page_number,

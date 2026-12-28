@@ -19184,20 +19184,51 @@ def _index_authoring_scenario_media(
 
     # Live poll or post-freeze poll without an in-memory archive: only fetch media
     # for scenarios whose HostedHarnessArtifact has not yet been registered on `job`.
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.harness_scenarios import _sanitize_scenario_media_pages
+
     existing_rows = list(
         HostedHarnessArtifact.no_workspace_objects.filter(
             job=job,
             kind__in=("scenario_image", "scenario_audio"),
-        ).values("sha256", "scenario_key", "kind", "content_type")
+        )
+        .order_by("created_at")
+        .values("sha256", "scenario_key", "kind", "content_type")
     )
     existing_by_sha = {
         str(row["sha256"]).lower(): row for row in existing_rows if row.get("sha256")
     }
-    existing_by_key = {
-        str(row["scenario_key"]): row
-        for row in existing_rows
-        if row.get("scenario_key")
-    }
+    # P1-1: Never let page rows (`<key>#page:<n>`) overwrite the primary cover lookup.
+    existing_by_key: dict[str, dict[str, Any]] = {}
+    existing_pages_by_key: dict[tuple[str, int], dict[str, Any]] = {}
+    for row in existing_rows:
+        raw_sk = str(row.get("scenario_key") or "")
+        if not raw_sk:
+            continue
+        if "#page:" in raw_sk:
+            base_sk, _, page_str = raw_sk.rpartition("#page:")
+            if base_sk and page_str.isdigit():
+                existing_pages_by_key[(base_sk, int(page_str))] = row
+        else:
+            existing_by_key.setdefault(raw_sk, row)
+
+    # P2-3: Also seed known page digests from already-indexed scenario rows (covers
+    # page 1 when it shares identical bytes with the primary cover artifact).
+    for sc_key, mat_spec in HostedHarnessScenario.no_workspace_objects.filter(
+        job=job, materialization_spec__isnull=False
+    ).values_list("scenario_key", "materialization_spec"):
+        if not sc_key or not isinstance(mat_spec, Mapping):
+            continue
+        for saved_page in _sanitize_scenario_media_pages(mat_spec.get("media_pages")):
+            pnum = saved_page["page_number"]
+            p_match = _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(
+                saved_page["media_artifact_id"]
+            )
+            p_hex = p_match.group(1).lower() if p_match else ""
+            if p_hex and p_hex in existing_by_sha:
+                existing_pages_by_key.setdefault(
+                    (sc_key, pnum), existing_by_sha[p_hex]
+                )
 
     docs_with_existing: list[dict[str, Any]] = []
     missing_docs_candidates: list[list[str]] = []
@@ -19207,10 +19238,13 @@ def _index_authoring_scenario_media(
             docs_with_existing.append(doc)
             continue
         doc_copy = dict(doc)
+        scenario_key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
         raw_media_path = doc.get("media_path")
+        canonical_primary_path: str | None = None
         if isinstance(raw_media_path, str) and raw_media_path.strip():
             try:
                 canonical_path = _canonical_scenario_media_path(doc)
+                canonical_primary_path = canonical_path
             except HostedHarnessError:
                 # Let the shared validator enforce invalid-path rejection even in mixed batches.
                 has_invalid_media_path = True
@@ -19223,9 +19257,6 @@ def _index_authoring_scenario_media(
                     else None
                 )
                 declared_hex = match.group(1).lower() if match else ""
-                scenario_key = str(
-                    doc.get("scenario_key") or doc.get("key") or ""
-                ).strip()
                 if declared_hex and declared_hex in existing_by_sha:
                     pass
                 elif not declared_id and scenario_key and scenario_key in existing_by_key:
@@ -19244,11 +19275,23 @@ def _index_authoring_scenario_media(
 
         raw_pages = doc.get("media_pages")
         if isinstance(raw_pages, list):
-            for page in raw_pages[:_MAX_SCENARIO_MEDIA_PAGES]:
+            updated_pages: list[Any] = []
+            for page_idx, page in enumerate(
+                raw_pages[:_MAX_SCENARIO_MEDIA_PAGES], start=1
+            ):
                 if not isinstance(page, Mapping):
+                    updated_pages.append(page)
                     continue
-                raw_page_path = page.get("media_path")
+                page_copy = dict(page)
+                raw_pnum = page_copy.get("page_number")
+                page_number = (
+                    raw_pnum
+                    if isinstance(raw_pnum, int) and not isinstance(raw_pnum, bool)
+                    else page_idx
+                )
+                raw_page_path = page_copy.get("media_path")
                 if not (isinstance(raw_page_path, str) and raw_page_path.strip()):
+                    updated_pages.append(page_copy)
                     continue
                 try:
                     canonical_page_path = _canonical_scenario_media_path_for(
@@ -19257,16 +19300,44 @@ def _index_authoring_scenario_media(
                 except HostedHarnessError:
                     has_invalid_media_path = True
                     missing_docs_candidates.append([])
+                    updated_pages.append(page_copy)
                     continue
-                declared_page_id = str(page.get("media_artifact_id") or "").strip()
+                declared_page_id = str(page_copy.get("media_artifact_id") or "").strip()
                 page_match = (
                     _SCENARIO_MEDIA_ARTIFACT_ID_RE.match(declared_page_id)
                     if declared_page_id
                     else None
                 )
                 page_hex = page_match.group(1).lower() if page_match else ""
-                if not (page_hex and page_hex in existing_by_sha):
+                if page_hex and page_hex in existing_by_sha:
+                    # Already uploaded with matching digest; strip media_path to avoid re-reading.
+                    page_copy.pop("media_path", None)
+                elif (
+                    not declared_page_id
+                    and scenario_key
+                    and (
+                        (scenario_key, page_number) in existing_pages_by_key
+                        or (
+                            canonical_primary_path is not None
+                            and canonical_page_path == canonical_primary_path
+                            and scenario_key in existing_by_key
+                        )
+                    )
+                ):
+                    art = existing_pages_by_key.get(
+                        (scenario_key, page_number)
+                    ) or existing_by_key[scenario_key]
+                    page_copy["media_artifact_id"] = (
+                        f"sha256:{str(art['sha256']).lower()}"
+                    )
+                    if not page_copy.get("media_mime") and art.get("content_type"):
+                        page_copy["media_mime"] = art["content_type"]
+                    page_copy["media_kind"] = "image"
+                    page_copy.pop("media_path", None)
+                else:
                     missing_docs_candidates.append([canonical_page_path])
+                updated_pages.append(page_copy)
+            doc_copy["media_pages"] = updated_pages
 
         docs_with_existing.append(doc_copy)
 
@@ -19283,19 +19354,30 @@ def _index_authoring_scenario_media(
             media_files.update(
                 _extract_archive_files_for_paths(frozen_archive, missing_paths)
             )
+    # P2-3: Cap total buffered bytes per live-poll batch (256 MiB) so large multi-page
+    # suites cannot exhaust worker memory in a single poll.
+    _max_batch_bytes = 256 * 1024 * 1024
+    buffered_bytes = sum(len(b) for b in media_files.values())
     if sandbox is not None:
         for group in missing_docs_candidates:
+            if buffered_bytes >= _max_batch_bytes:
+                break
             if any(path in media_files for path in group):
                 continue
             for candidate in group:
+                remaining = _max_batch_bytes - buffered_bytes
+                if remaining <= 0:
+                    break
                 try:
-                    media_files[candidate] = read_confined_file_head(
+                    data = read_confined_file_head(
                         sandbox,
                         "/work/authoring",
                         candidate,
-                        _SCENARIO_MEDIA_MAX_BYTES,
+                        min(_SCENARIO_MEDIA_MAX_BYTES, remaining),
                         timeout=_PROGRESS_FILE_TIMEOUT_SECONDS,
                     )
+                    media_files[candidate] = data
+                    buffered_bytes += len(data)
                     break
                 except (
                     SandboxNotFoundError,

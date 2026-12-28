@@ -1554,15 +1554,41 @@ def pair_scenarios(
                 job=job, scenario_key=planned.key, **fields
             )
         else:
-            # Preserve already-indexed media linkage if a subsequent poll re-indexes
-            # scenarios.json where media_path/materialization_spec is present without
-            # media_artifact_id populated yet.
+            # Preserve already-indexed media linkage (including multi-page media_pages)
+            # if a subsequent poll re-indexes scenarios.json where media_path/media_pages
+            # or materialization_spec is present without resolved artifact IDs yet (P2-4).
+            doc_has_media_pages = isinstance(
+                planned.doc.get("media_pages"), list
+            ) and bool(planned.doc["media_pages"])
+            existing_mat_spec = (
+                row.materialization_spec
+                if isinstance(row.materialization_spec, Mapping)
+                else None
+            )
+            existing_pages = (
+                existing_mat_spec.get("media_pages")
+                if existing_mat_spec is not None
+                and isinstance(existing_mat_spec.get("media_pages"), list)
+                and existing_mat_spec["media_pages"]
+                else None
+            )
+            incoming_pages = (
+                fields["materialization_spec"].get("media_pages")
+                if isinstance(fields["materialization_spec"], Mapping)
+                else None
+            )
+            if doc_has_media_pages and not incoming_pages and existing_pages:
+                fields["materialization_spec"] = {
+                    **(fields["materialization_spec"] or {}),
+                    "media_pages": list(existing_pages),
+                }
             if (
                 not fields["media_artifact_id"]
                 and row.media_artifact_id
                 and (
                     str(planned.doc.get("media_path") or "").strip()
                     or fields["materialization_spec"] is not None
+                    or doc_has_media_pages
                 )
             ):
                 fields["media_artifact_id"] = row.media_artifact_id

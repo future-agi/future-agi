@@ -309,18 +309,41 @@ describe("CorpusEpisodePanel", () => {
     );
     expect(screen.getByTestId("corpus-page-next")).toBeDisabled();
 
-    // Open Zoom modal — starts synchronized on page 3, supports ArrowLeft/ArrowRight.
+    // Open Zoom modal — starts synchronized on page 3, supports dialog ArrowLeft/ArrowRight
+    // while ignoring modifier keys (P2-6) and using aria-live="polite" + aria-current="step".
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+    expect(screen.getByTestId("corpus-page-pill-3")).toHaveAttribute(
+      "aria-current",
+      "step",
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expect(screen.getByTestId("corpus-zoom-modal")).toBeInTheDocument();
+    const modal = screen.getByTestId("corpus-zoom-modal");
+    expect(modal).toBeInTheDocument();
     expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
       "Page 3 of 3",
+    );
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveAttribute(
+      "aria-live",
+      "polite",
     );
     expect(screen.getByTestId("corpus-zoom-image")).toHaveAttribute(
       "src",
       pages[2].url,
     );
 
-    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    // Modifier combos like Alt+ArrowLeft or Meta+ArrowLeft must NOT hijack browser navigation.
+    fireEvent.keyDown(modal, { key: "ArrowLeft", altKey: true });
+    fireEvent.keyDown(modal, { key: "ArrowLeft", metaKey: true });
+    fireEvent.keyDown(modal, { key: "ArrowLeft", ctrlKey: true });
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
+      "Page 3 of 3",
+    );
+
+    fireEvent.keyDown(modal, { key: "ArrowLeft" });
     expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
       "Page 2 of 3",
     );
@@ -329,7 +352,28 @@ describe("CorpusEpisodePanel", () => {
       pages[1].url,
     );
 
-    fireEvent.keyDown(window, { key: "ArrowRight" });
+    // P2-1: Rotating presigned query parameters on live refetch must NOT reset pageIndex or close zoom!
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: `${pages[0].url}?X-Amz-Signature=rotated-sig-2`,
+          caption: "Multi-page invoice",
+          media_pages: pages.map((p) => ({
+            ...p,
+            url: `${p.url}?X-Amz-Signature=rotated-sig-2`,
+          })),
+        }}
+      />,
+    );
+    expect(screen.getByTestId("corpus-zoom-modal")).toBeInTheDocument();
+    expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
+      "Page 2 of 3",
+    );
+
+    fireEvent.keyDown(screen.getByTestId("corpus-zoom-modal"), {
+      key: "ArrowRight",
+    });
     expect(screen.getByTestId("corpus-zoom-page-indicator")).toHaveTextContent(
       "Page 3 of 3",
     );
@@ -339,6 +383,35 @@ describe("CorpusEpisodePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close zoom viewer" }));
     expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
       "Page 2 of 3",
+    );
+
+    // P2-2: Sparse page numbers (e.g. pages 1 and 3 when page 2 is missing) display real page_number.
+    rerender(
+      <CorpusEpisodeMedia
+        corpusEpisode={{
+          media_kind: "image",
+          media_url: "https://cdn.futureagi.com/sparse/p1.png",
+          caption: "Sparse doc",
+          media_pages: [
+            {
+              page_number: 1,
+              url: "https://cdn.futureagi.com/sparse/p1.png",
+              kind: "image",
+            },
+            {
+              page_number: 3,
+              url: "https://cdn.futureagi.com/sparse/p3.png",
+              kind: "image",
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("corpus-page-pill-1")).toHaveTextContent("1");
+    expect(screen.getByTestId("corpus-page-pill-3")).toHaveTextContent("3");
+    fireEvent.click(screen.getByTestId("corpus-page-pill-3"));
+    expect(screen.getByTestId("corpus-page-indicator")).toHaveTextContent(
+      "Page 3 (2 of 2)",
     );
 
     // Switching to a different 2-page Replay row resets index back to Page 1 of 2.

@@ -83,6 +83,7 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
         child=HarnessCorpusEpisodeMediaPageSerializer(),
         max_length=20,
         required=False,
+        allow_null=True,
     )
     played_media_artifact_id = serializers.RegexField(
         regex=_CORPUS_ARTIFACT_ID_REGEX,
@@ -129,6 +130,8 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
                     }
                 )
         result = super().to_internal_value(data)
+        if result.get("media_pages") is None:
+            result.pop("media_pages", None)
         for num_field in ("score", "error_rate", "cer", "wer"):
             val = result.get(num_field)
             if isinstance(val, float) and not math.isfinite(val):
