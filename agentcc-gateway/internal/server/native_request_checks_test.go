@@ -1,0 +1,282 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+// These tests hold what key policies and an organization's checks decide on a request
+// that goes to the provider as the caller wrote it, on each API that sends one so.
+
+// nativeAPI is such an API. more is written after the body's own members.
+type nativeAPI struct {
+	name  string
+	path  string // of a stream, when it has its own
+	plain string
+	text  string // the body around one text: stream, text, more
+	image string // the same with a picture after the text
+}
+
+var nativeAPIs = []nativeAPI{
+	{"messages", "/v1/messages", "/v1/messages",
+		`{"model":"` + postBlockClaude + `", "max_tokens":16,"stream":%v,"messages":[{"role":"user","content":%q}]%s}`,
+		`{"model":"` + postBlockClaude + `", "max_tokens":16,"stream":%v,"messages":[{"role":"user","content":[{"type":"text","text":%q},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}]%s}`},
+	{"genai", "/v1beta/models/" + postBlockGemini + ":streamGenerateContent?alt=sse", "/v1beta/models/" + postBlockGemini + ":generateContent",
+		`{"contents": [{"role":"user","parts":[{"text":%[2]q}]}]%[3]s}`,
+		`{"contents": [{"role":"user","parts":[{"text":%[2]q},{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo="}}]}]%[3]s}`},
+	{"responses", "/v1/responses", "/v1/responses",
+		`{"model":"gpt-4o", "stream":%v,"input":%q%s}`,
+		`{"model":"gpt-4o", "stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":%q},{"type":"input_image","image_url":"data:image/png;base64,iVBORw0KGgo="}]}]%s}`},
+}
+
+func eachNativeAPI(t *testing.T, run func(t *testing.T, api nativeAPI, path string, stream bool)) {
+	for _, api := range nativeAPIs {
+		bothShapes(t, func(t *testing.T, stream bool) {
+			path := api.plain
+			if stream {
+				path = api.path
+			}
+			t.Run(api.name, func(t *testing.T) { run(t, api, path, stream) })
+		})
+	}
+}
+
+// nativeGateway keeps each body that the provider got.
+type nativeGateway struct {
+	*postBlockGateway
+	mu     sync.Mutex
+	sent   []string
+	during func() // runs once, while a call is at the provider
+}
+
+func newNativeGateway(t *testing.T, s postBlockSetup) *nativeGateway {
+	t.Helper()
+	g := &nativeGateway{}
+	dialect := &dialectUpstream{reply: "an answer"}
+	s.upstream = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost { // the list of models, which the gateway asks for at the start
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		g.mu.Lock()
+		g.sent = append(g.sent, string(body))
+		during := g.during
+		g.during = nil
+		g.mu.Unlock()
+		if during != nil {
+			during()
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		dialect.ServeHTTP(w, r)
+	}
+	g.postBlockGateway = newPostBlockGateway(t, s)
+	return g
+}
+
+func (g *nativeGateway) bodies() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.sent)
+}
+
+// readsRequests is a check that keeps what it read, and refuses a text with "forbidden".
+type readsRequests struct {
+	mu   sync.Mutex
+	read []string
+}
+
+func (*readsRequests) Name() string            { return "reads-requests" }
+func (*readsRequests) Stage() guardrails.Stage { return guardrails.StagePre }
+func (c *readsRequests) Check(ctx context.Context, in *guardrails.CheckInput) *guardrails.CheckResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	result := &guardrails.CheckResult{Pass: true}
+	for i := range in.Request.Messages {
+		text, _ := guardrails.MessageText(ctx, &in.Request.Messages[i])
+		c.read = append(c.read, in.Request.Model+": "+text)
+		if strings.Contains(text, "forbidden") {
+			result = &guardrails.CheckResult{Score: 1}
+		}
+	}
+	return result
+}
+
+func nativePolicy(mode, check, action string) []*tenant.KeyGuardrailPolicy {
+	return []*tenant.KeyGuardrailPolicy{{ID: "p", Name: "P", Mode: mode, KeyIDs: []string{"cfg_1"},
+		Checks: map[string]*tenant.GuardrailCheck{check: {Enabled: true, Action: action, ConfidenceThreshold: 0.1}}}}
+}
+
+// A key policy's decision, what the request's log says about it, and the bytes that the
+// provider gets: the caller's own, unless the policy redacts.
+func TestKeyPolicy_OnANativeRequest(t *testing.T) {
+	const incomplete = "input contains content without a complete text projection"
+	for _, tc := range []struct {
+		mode, action string
+		image        bool
+		text         string
+		code         int
+		outcome      string // of the check, in the log
+		message      string
+		redacted     bool
+	}{
+		{mode: "", text: kpRedactEmail, code: 200},
+		{mode: "", image: true, text: "hi", code: 200},
+		{mode: "enforce", action: "block", text: "hi", code: 200},
+		{mode: "enforce", action: "block", text: kpRedactEmail, code: 403, outcome: "blocked", message: "Detected PII"},
+		{mode: "enforce", action: "block", image: true, text: "hi", code: 403, outcome: "blocked", message: incomplete},
+		{mode: "enforce", action: "redact", text: "hi", code: 200},
+		{mode: "enforce", action: "redact", text: kpRedactEmail, code: 200, outcome: "redacted", message: "Detected PII", redacted: true},
+		{mode: "enforce", action: "redact", image: true, text: "hi", code: 200},
+		{mode: "enforce", action: "log", text: kpRedactEmail, code: 200, outcome: "logged", message: "Detected PII"},
+		{mode: "enforce", action: "log", image: true, text: "hi", code: 200, outcome: "logged", message: "guardrail_unavailable"},
+		{mode: "monitor", action: "block", text: kpRedactEmail, code: 200, outcome: "would_block", message: "Detected PII"},
+		{mode: "monitor", action: "block", image: true, text: "hi", code: 200, outcome: "logged", message: "guardrail_unavailable"},
+		{mode: "monitor", action: "redact", text: kpRedactEmail, code: 200, outcome: "would_redact", message: "Detected PII"},
+	} {
+		t.Run(fmt.Sprintf("%s %s, picture %v, %s", tc.mode, tc.action, tc.image, tc.text), func(t *testing.T) {
+			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
+				var s postBlockSetup
+				if tc.mode != "" {
+					s.keyPolicies = nativePolicy(tc.mode, requestCheck, tc.action)
+				}
+				g := newNativeGateway(t, s)
+				shape := api.text
+				if tc.image {
+					shape = api.image
+				}
+				body := fmt.Sprintf(shape, stream, tc.text, "")
+				code, answer := g.do(t, path, body)
+				if code != tc.code || strings.Contains(answer, "an answer") != (code == 200) {
+					t.Fatalf("HTTP %d, want %d: %.300s", code, tc.code, answer)
+				}
+				var want []string
+				switch {
+				case tc.redacted: // a rewrite does not keep the space between the members
+					var sent bytes.Buffer
+					if err := json.Compact(&sent, []byte(strings.Replace(body, kpRedactEmail, "[REDACTED:email]", 1))); err != nil {
+						t.Fatal(err)
+					}
+					want = []string{sent.String()}
+				case code == 200:
+					want = []string{body}
+				}
+				if got := g.bodies(); !slices.Equal(got, want) {
+					t.Errorf("the provider got %q, want %q", got, want)
+				}
+				results, _ := g.entry(t)["guardrail_results"].([]any)
+				if tc.outcome == "" {
+					if len(results) != 0 {
+						t.Errorf("the log has %v, want no result", results)
+					}
+					return
+				}
+				if len(results) != 1 {
+					t.Fatalf("the log has %v, want one result", results)
+				}
+				result, _ := results[0].(map[string]any)
+				if message, _ := result["message"].(string); result["outcome"] != tc.outcome || !strings.Contains(message, tc.message) {
+					t.Errorf("the log has %v, want %s with %q", result, tc.outcome, tc.message)
+				}
+			})
+		})
+	}
+}
+
+// An organization's check that redacts and a key policy on the same request: each does
+// its part once, and the provider gets the redacted text.
+func TestKeyPolicy_OnANativeRequestThatAnOrganizationsCheckRedacts(t *testing.T) {
+	eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
+		check := &readsRequests{}
+		g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{check.Name(): check},
+			orgRequestCheck: requestCheck, requestAction: "redact", keyPolicies: nativePolicy("enforce", check.Name(), "block")})
+		if code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, "mail "+kpRedactEmail, "")); code != 200 {
+			t.Fatalf("HTTP %d: %s", code, answer)
+		}
+		if len(check.read) != 1 || !strings.HasSuffix(check.read[0], ": mail "+kpRedactEmail) {
+			t.Errorf("the policy read %q", check.read)
+		}
+		if sent := g.bodies(); len(sent) != 1 || strings.Contains(sent[0], kpRedactEmail) || !strings.Contains(sent[0], "mail [REDACTED:email]") {
+			t.Errorf("the provider got %q", sent)
+		}
+	})
+}
+
+// A key gets a policy on the request while its call is at the provider. That call keeps
+// the configuration it began with, and the next one is checked before it is sent.
+func TestAKeyGetsAPolicyWhileItsNativeCallRuns(t *testing.T) {
+	eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
+		check := &readsRequests{}
+		g := newNativeGateway(t, postBlockSetup{checks: map[string]guardrails.Guardrail{check.Name(): check}})
+		g.during = func() { g.givePolicy(t, "enforce", check.Name()) }
+		body := fmt.Sprintf(api.text, stream, "forbidden", "")
+		if code, answer := g.do(t, path, body); code != 200 || len(check.read) != 0 {
+			t.Fatalf("the call that ran when the policy came: HTTP %d, the policy read %q: %s", code, check.read, answer)
+		}
+		if code, answer := g.do(t, path, body); code != 403 || !strings.Contains(answer, "content_blocked") || len(check.read) != 1 {
+			t.Errorf("the next call: HTTP %d, the policy read %q: %s", code, check.read, answer)
+		}
+		if n := len(g.bodies()); n != 1 {
+			t.Errorf("the provider got %d calls, want the first alone", n)
+		}
+	})
+}
+
+// secret-detection reads the members beside the messages too, also when another check of
+// the organization has redacted the text before it.
+func TestSecretDetection_OnAMemberOfANativeRequest(t *testing.T) {
+	const secret = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"
+	members := map[string]string{
+		"messages":  `,"stop_sequences":["` + secret + `"]`,
+		"genai":     `,"generationConfig":{"stopSequences":["` + secret + `"]}`,
+		"responses": `,"metadata":{"note":"` + secret + `"}`,
+	}
+	for _, redacts := range []bool{false, true} {
+		t.Run(fmt.Sprintf("after a check that redacts %v", redacts), func(t *testing.T) {
+			eachNativeAPI(t, func(t *testing.T, api nativeAPI, path string, stream bool) {
+				s := postBlockSetup{checks: map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)},
+					orgChecks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block", ConfidenceThreshold: 0.1}}}
+				if redacts {
+					s.requestRule, s.requestAction = requestCheck, "redact"
+				}
+				g := newNativeGateway(t, s)
+				text := "mail " + kpRedactEmail
+				if code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, "")); code != 200 {
+					t.Errorf("without a secret: HTTP %d: %s", code, answer)
+				}
+				code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, text, members[api.name]))
+				if code != 403 || strings.Contains(answer, secret) || len(g.bodies()) != 1 {
+					t.Errorf("with a secret: HTTP %d after %d calls: %s", code, len(g.bodies()), answer)
+				}
+			})
+		})
+	}
+}
+
+// A GenAI request that gives a function's parameters twice is refused before the provider
+// is called, also for a key without a policy.
+func TestAGenAIRequestWithTwoSchemasForAFunctionIsRefused(t *testing.T) {
+	bothShapes(t, func(t *testing.T, stream bool) {
+		api, g := nativeAPIs[1], newNativeGateway(t, postBlockSetup{})
+		path := api.plain
+		if stream {
+			path = api.path
+		}
+		code, answer := g.do(t, path, fmt.Sprintf(api.text, stream, "hi",
+			`,"tools":[{"functionDeclarations":[{"name":"look","parameters":{"type":"OBJECT"},"parametersJsonSchema":{"type":"object"}}]}]`))
+		if code != 400 || !strings.Contains(answer, "Cannot inspect GenAI request") || len(g.bodies()) != 0 {
+			t.Errorf("HTTP %d after %d calls: %s", code, len(g.bodies()), answer)
+		}
+	})
+}
