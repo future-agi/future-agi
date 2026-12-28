@@ -5,16 +5,16 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
+import { normalizeEvalResult } from "src/utils/evalResult";
 import {
   SUB_GOAL_SUBJECT_KIND,
   SUB_GOAL_VERDICT,
   findMatchingSubGoal,
   resolveSubGoalVerdict,
   subGoalKey,
-} from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
-import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
-import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+} from "src/api/simulate-environments/subGoals";
+import { TRACE_COLUMNS } from "src/api/simulate-environments/traceColumns";
+import { ACTIVE_EXECUTION_STATUSES } from "src/api/simulate-environments/runLifecycle";
 import { formatTrialAttemptLabel } from "./liveRun.constants";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -592,11 +592,12 @@ export function toScenarioRows(data) {
  * one however the responses arrive.
  * @param {string} executionId
  * @param {Object} params
+ * @param {{ signal?: AbortSignal }} [options]
  */
-export function fetchRunCalls(executionId, params) {
+export function fetchRunCalls(executionId, params, { signal } = {}) {
   const requestedAt = Date.now();
   return axios
-    .get(endpoints.runResultsV3.calls(executionId), { params })
+    .get(endpoints.runResultsV3.calls(executionId), { params, signal })
     .then((response) => ({ ...toScenarioRows(response.data), requestedAt }));
 }
 
@@ -630,15 +631,19 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       // Only when asked, so a call-row key stays what it was.
       ...(unit ? [unit] : []),
     ],
-    queryFn: () =>
-      fetchRunCalls(executionId, {
-        page,
-        page_size: limit,
-        search,
-        filters: JSON.stringify(serverCallFilters(filters)),
-        ...(groupBy ? { group_by: groupBy } : {}),
-        ...(unit === "scenario" ? { rows: "scenarios" } : {}),
-      }),
+    queryFn: ({ signal } = {}) =>
+      fetchRunCalls(
+        executionId,
+        {
+          page,
+          page_size: limit,
+          search,
+          filters: JSON.stringify(serverCallFilters(filters)),
+          ...(groupBy ? { group_by: groupBy } : {}),
+          ...(unit === "scenario" ? { rows: "scenarios" } : {}),
+        },
+        { signal },
+      ),
     staleTime: 1000 * 60,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,

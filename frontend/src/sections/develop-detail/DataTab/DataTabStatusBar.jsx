@@ -282,6 +282,7 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   const parts = dataFooterParts({
     kind,
     total: counts.total,
+    expected: asOfVersion ? null : base?.expected_rows,
     shown,
     columns: source?.column_config,
     rows: source?.table,

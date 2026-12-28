@@ -496,7 +496,15 @@ const words = {
     position: "relative",
     pb: "30px",
     "&:has(> .reply:not(.open))": { pb: "16px" },
-    "&:focus-visible": { outlineOffset: "6px" },
+    // Its frame ends above the head of the next one.
+    "&:focus-visible": { outline: "none" },
+    "&:focus-visible::before": {
+      ...spread("-6px -6px 8px"),
+      border: "2px solid",
+      borderColor: "border.focus",
+      borderRadius: RADIUS.sm,
+      pointerEvents: "none",
+    },
     "& > * + *": { mt: "10px" },
     "& > .sr + *, & > .sr": { mt: 0 },
     "& > .th + *": { mt: "6px" },
@@ -917,6 +925,10 @@ const twoColumns = {
     },
     "& .col .tools": {
       marginInline: "calc((100% - min(100cqi - 48px, 760px)) / 2)",
+    },
+    // The frame of a turn that holds one of these goes around it as well.
+    "& .turn:has(.tools, .md-code, .md-table, .mono):focus-visible::before": {
+      insetInline: "calc((100% - 100cqi + 24px) / 2)",
     },
     // Code a user pasted runs up to 200 px further to the left.
     "& .col .ask:has(.mono)": {

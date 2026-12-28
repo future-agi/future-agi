@@ -467,6 +467,41 @@ def test_datetime_complements_are_contribution_predicates_not_trace_flags(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("observe_type", "bars"),
+    [
+        (
+            "trace",
+            "uniqExactIf(trace_id, (parent_span_id IS NULL OR parent_span_id = ''))",
+        ),
+        ("span", "count()"),
+    ],
+)
+def test_left_out_dates_keep_what_the_bars_of_a_graph_count(observe_type, bars):
+    left_out = {
+        "column_id": "start_time",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "not_between",
+            "filter_value": ["2026-01-10T00:00:00Z", "2026-01-12T00:00:00Z"],
+        },
+    }
+    query, _params = TimeSeriesQueryBuilder(
+        project_id=PROJECT_ID,
+        filters=[_time_filter(), left_out],
+        interval="day",
+        exact_snapshot=True,
+        observe_type=observe_type,
+        start_date=START,
+        end_date=END,
+    ).build()
+
+    assert "graph_contribution_match_0 = 1" in query
+    assert f"{bars} AS traffic_count" in query
+
+
+@pytest.mark.unit
 def test_combined_relations_and_attributes_keep_one_compact_spans_source():
     scalar_filter = {
         "column_id": "final_status",

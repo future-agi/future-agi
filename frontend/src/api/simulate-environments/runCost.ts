@@ -211,12 +211,15 @@ export function formatCostTimestamp(iso: string | null | undefined): string {
 async function fetchRunCostDetail(
   executionId: string,
   knownJobId: string | null,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<{ jobId: string | null; cost: RunCostDetailApi | null }> {
   if (knownJobId) {
-    const job = (await getHarnessJob(knownJobId)) as HarnessJobReadApi;
+    const job = (await getHarnessJob(knownJobId, {
+      signal,
+    })) as HarnessJobReadApi;
     return { jobId: job?.job?.job_id ?? knownJobId, cost: job?.cost ?? null };
   }
-  const jobs = (await listHarnessJobs()) as HarnessJobReadApi[];
+  const jobs = (await listHarnessJobs({ signal })) as HarnessJobReadApi[];
   if (!Array.isArray(jobs)) return { jobId: null, cost: null };
   const match = jobs.find(
     (item) => item?.platform?.test_execution_id === executionId,
@@ -269,17 +272,20 @@ export function useRunCostDetail(
           (resolvedJobIdRef.current !== null &&
             event.job_id === String(resolvedJobIdRef.current)))),
     onInvalidate: () => {
-      queryClient.invalidateQueries({ queryKey: runCostDetailKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: runCostDetailKey(executionId),
+      });
     },
   });
 
   return useQuery<RunCostDetailApi | null>({
     queryKey: runCostDetailKey(executionId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!executionId) return null;
       const result = await fetchRunCostDetail(
         executionId,
         resolvedJobIdRef.current,
+        { signal },
       );
       if (result.jobId) resolvedJobIdRef.current = result.jobId;
       return result.cost;
@@ -303,7 +309,6 @@ export function useRunCostDetail(
     meta: { errorHandled: true },
   });
 }
-
 
 export const RUN_COST_STATE = Object.freeze({
   PROVISIONAL: "provisional",
@@ -332,8 +337,16 @@ export const runCostPath = (executionId: string) =>
 export const runCostKey = (executionId: string | null | undefined) =>
   ["simulation-run-cost", executionId] as const;
 
+interface RunCostQuery {
+  state?: {
+    data?: { state?: string } | null;
+    dataUpdateCount?: number;
+    errorUpdateCount?: number;
+  };
+}
+
 export function provisionalPollIntervalMs(
-  query: any,
+  query: RunCostQuery | null | undefined,
   backoffSchedule: readonly number[] = RUN_COST_PROVISIONAL_BACKOFF_MS,
 ): number | false {
   if (query?.state?.data?.state !== RUN_COST_STATE.PROVISIONAL) {
@@ -372,7 +385,7 @@ export function useRunCost(
     refetchInterval !== undefined
       ? refetchInterval
       : pollWhileProvisional
-        ? (query: unknown) => provisionalPollIntervalMs(query)
+        ? (query: RunCostQuery) => provisionalPollIntervalMs(query)
         : false;
 
   const query = useQuery({

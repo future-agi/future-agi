@@ -2336,6 +2336,24 @@ class CHSpanReader:
                     found.append(began if began.tzinfo else began.replace(tzinfo=UTC))
         return min(found, default=None)
 
+    def first_hour(
+        self, *, project_id: str, deadline: ReadDeadline | None = None
+    ) -> datetime | None:
+        """The hour in which the first span of a project began, deleted ones
+        too. Grouped by the keys of the hourly projection, which answers it from
+        a row per hour instead of one per span."""
+        [(began,)] = self._client.query(
+            "SELECT minOrNull(hour) FROM ("
+            "SELECT toStartOfHour(start_time) AS hour FROM spans"
+            " WHERE project_id = %(pid)s GROUP BY project_id, hour)",
+            parameters={"pid": str(project_id)},
+            settings=_deadline_settings(deadline),
+        ).result_rows
+        hour: datetime | None = began
+        if hour is None or hour.tzinfo:
+            return hour
+        return hour.replace(tzinfo=UTC)
+
     def span_ids_in_several_traces(
         self,
         span_ids: list[str],

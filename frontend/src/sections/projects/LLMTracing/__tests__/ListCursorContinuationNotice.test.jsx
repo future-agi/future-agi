@@ -7,7 +7,7 @@ import ListCursorContinuationNotice from "../ListCursorContinuationNotice";
 import {
   createListCursorPagination,
   retryServerSideCursorLoad,
-} from "../listCursorPagination";
+} from "src/utils/listCursorPagination";
 
 function RetryHarness({ api }) {
   const [pending, setPending] = useState(true);

@@ -43,6 +43,7 @@ import { useErrorFeedStore } from "../store";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import ErrorStatusChip from "./ErrorStatusChip";
+import ErrorChecksList from "./ErrorChecksList";
 import ErrorSeverityBadge, { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
 import { statusColors } from "src/utils/runStatus";
@@ -160,25 +161,44 @@ MetaRow.propTypes = {
 };
 
 // ── Section ──────────────────────────────────────────────────────────────────
-function Section({ title, children }) {
+function Section({ title, action, children }) {
+  const heading = (
+    <Typography
+      sx={{
+        fontSize: "10px",
+        fontWeight: 600,
+        color: "text.tertiary",
+        textTransform: "none",
+        letterSpacing: "0.01em",
+      }}
+    >
+      {title}
+    </Typography>
+  );
   return (
     <Stack gap={0.85}>
-      <Typography
-        sx={{
-          fontSize: "10px",
-          fontWeight: 600,
-          color: "text.tertiary",
-          textTransform: "none",
-          letterSpacing: "0.01em",
-        }}
-      >
-        {title}
-      </Typography>
+      {action ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ minHeight: 20 }}
+        >
+          {heading}
+          {action}
+        </Stack>
+      ) : (
+        heading
+      )}
       {children}
     </Stack>
   );
 }
-Section.propTypes = { title: PropTypes.string, children: PropTypes.node };
+Section.propTypes = {
+  title: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
+};
 
 // ── Status dropdown ──────────────────────────────────────────────────────────
 const STATUS_OPTIONS = [
@@ -958,7 +978,12 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
-        <Typography typography="s1" fontWeight={600} color="text.primary" noWrap>
+        <Typography
+          typography="s1"
+          fontWeight={600}
+          color="text.primary"
+          noWrap
+        >
           {name}
         </Typography>
         <Typography
@@ -1186,7 +1211,7 @@ const EVAL_TYPE_MAP = {
   deterministic: "deterministic",
 };
 
-export default function ErrorMetadataPanel({ error }) {
+export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
   const errorSeverity = error?.severity ?? "high";
   const errorAssignee = error?.assignees?.[0] ?? null;
   const [severity, setSeverityLocal] = useState(errorSeverity);
@@ -1313,13 +1338,36 @@ export default function ErrorMetadataPanel({ error }) {
         borderWidth: { xs: "1px 0 0", md: "0 0 0 1px" },
         borderColor: "divider",
         overflowY: { xs: "visible", md: "auto" },
+        // Long values truncate inside their rows; the panel never scrolls
+        // sideways (TH-16385).
+        overflowX: "hidden",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <Stack gap={2.25} sx={{ p: 2, pb: 9 }}>
+      <Stack gap={2.25} sx={{ p: 2, pb: 9, minWidth: 0 }}>
         {/* ── Triage (single source of truth for Status & Severity) ── */}
-        <Section title="Triage">
+        <Section
+          title="Triage"
+          action={
+            onHide && (
+              <Tooltip title="Hide panel" placement="left" arrow>
+                <IconButton
+                  ref={hideButtonRef}
+                  size="small"
+                  aria-label="Hide panel"
+                  onClick={onHide}
+                  sx={{ p: 0.25, mr: -0.5, color: "text.secondary" }}
+                >
+                  <Iconify
+                    icon="solar:double-alt-arrow-right-linear"
+                    width={14}
+                  />
+                </IconButton>
+              </Tooltip>
+            )
+          }
+        >
           <Stack gap={0.9}>
             <FieldRow label="Status">
               {readOnlyTriage ? (
@@ -1408,7 +1456,9 @@ export default function ErrorMetadataPanel({ error }) {
         {/* ── Issue Details (non-duplicated rail facts; users/traces/project live in header) ── */}
         <Section title="Details">
           <Stack gap={0.7}>
-            {fixLayerLabel && <MetaRow label="Fix layer" value={fixLayerLabel} />}
+            {fixLayerLabel && (
+              <MetaRow label="Fix layer" value={fixLayerLabel} />
+            )}
             {sidebar?.ai_metadata?.trace_id && (
               <MetaRow label="Trace ID" value={sidebar.ai_metadata.trace_id} />
             )}
@@ -1449,7 +1499,9 @@ export default function ErrorMetadataPanel({ error }) {
                     sx={{ p: 0.25, color: "text.secondary" }}
                   >
                     <Iconify
-                      icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
+                      icon={
+                        idCopied ? "solar:check-linear" : "solar:copy-linear"
+                      }
                       width={13}
                     />
                   </IconButton>
@@ -1470,39 +1522,7 @@ export default function ErrorMetadataPanel({ error }) {
           </Section>
         ) : (
           qualityScores.length > 0 && (
-            <Section title="Checks">
-              <Stack gap={0.65}>
-                {qualityScores.map((qs) => {
-                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
-                  const isPath = qs.result === "INFO" || qs.type === "info";
-                  return (
-                    <FieldRow key={qs.label} label={qs.label}>
-                      <Typography
-                        typography="s3"
-                        fontWeight={500}
-                        color={
-                          isPath
-                            ? "text.primary"
-                            : isConfirmed
-                              ? "status.warning.fg"
-                              : qs.result === "FAIL"
-                                ? "status.danger.fg"
-                                : "status.success.fg"
-                        }
-                        sx={
-                          isPath
-                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
-                            : undefined
-                        }
-                        noWrap
-                      >
-                        {qs.value || qs.result}
-                      </Typography>
-                    </FieldRow>
-                  );
-                })}
-              </Stack>
-            </Section>
+            <ErrorChecksList key={error.cluster_id} checks={qualityScores} />
           )
         )}
 
@@ -1532,7 +1552,11 @@ export default function ErrorMetadataPanel({ error }) {
                 }}
               >
                 <Stack gap={0}>
-                  <Typography typography="s3" fontWeight={600} color="text.secondary">
+                  <Typography
+                    typography="s3"
+                    fontWeight={600}
+                    color="text.secondary"
+                  >
                     Co-occurring issues ({coOccurringIssues.length})
                   </Typography>
                   <Typography typography="s3" color="text.tertiary">
@@ -1589,4 +1613,8 @@ export default function ErrorMetadataPanel({ error }) {
 
 ErrorMetadataPanel.propTypes = {
   error: PropTypes.object,
+  /* Shows a "Hide panel" button beside the Triage heading. */
+  onHide: PropTypes.func,
+  /* Lets the page focus the Hide button after the panel is shown again. */
+  hideButtonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };

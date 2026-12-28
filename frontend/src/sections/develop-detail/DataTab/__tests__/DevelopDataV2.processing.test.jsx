@@ -413,6 +413,34 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     ).toBeInTheDocument();
   });
 
+  it("follows rows that are still on their way until all are in", async () => {
+    server.isDone = () => true;
+    let there = 2;
+    getMock.mockImplementation(async (url, options) => {
+      const response = await detailResponse(url, options);
+      const { result } = response.data;
+      if (result.table) {
+        result.table = result.table.slice(0, there);
+        result.metadata = {
+          total_rows: there,
+          // Said only while more are on their way.
+          ...(there < ROW_IDS.length ? { expected_rows: ROW_IDS.length } : {}),
+        };
+      }
+      return response;
+    });
+    renderGrid();
+    await advance(1000);
+    expect(gridRowIds()).toEqual(["row-1", "row-2"]);
+    there = 3;
+    await advance(7000);
+    expect(gridRowIds()).toEqual(ROW_IDS);
+    // And looks no more once they are.
+    const settled = server.requests.length;
+    await advance(15000);
+    expect(server.requests).toHaveLength(settled);
+  });
+
   it("waits for a mounted grid before refreshing rows", async () => {
     const client = createClient();
     client.setQueryData(getDatasetQueryKey("dataset-1", 0, [], [], ""), {

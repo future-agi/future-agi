@@ -2869,7 +2869,7 @@ class TestTimeSeriesQueryBuilder:
             filters=[],
             interval="hour",
             start_date=datetime(2026, 9, 1, 10, tzinfo=UTC),
-            end_date=datetime(2026, 9, 1, 16, 30, tzinfo=plus_0530),
+            end_date=datetime(2026, 9, 1, 17, 30, tzinfo=plus_0530),
         )
         rows = [
             {
@@ -3299,6 +3299,11 @@ class TestTimeSeriesQueryBuilder:
         query, _ = builder.build()
 
         root_clause = "(parent_span_id IS NULL OR parent_span_id = '')"
+        # The bars count roots, whatever the filter is of.
+        query, bars = query.split(") AS graph_trace_count", 1)
+        query, counted = query.rsplit(f" AND {root_clause}", 1)
+        assert counted == ") > 0"
+        query += bars
         assert (root_clause in query) is expects_root_witness
         assert query.count("FROM spans") == 1
         assert "FROM spans FINAL" not in query
@@ -5172,7 +5177,7 @@ class TestBaseQueryBuilder:
         assert result == datetime(2024, 6, 1, 0, 0, 0)
 
     def test_generate_timestamp_range_hourly(self):
-        """_generate_timestamp_range should yield hourly buckets."""
+        """_generate_timestamp_range should yield hourly buckets up to the end."""
         from datetime import datetime
 
         from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -5182,9 +5187,14 @@ class TestBaseQueryBuilder:
         timestamps = list(
             BaseQueryBuilder._generate_timestamp_range(start, end, "hour")
         )
-        assert len(timestamps) == 4  # 10, 11, 12, 13
-        assert timestamps[0] == datetime(2024, 6, 15, 10, 0, 0)
-        assert timestamps[-1] == datetime(2024, 6, 15, 13, 0, 0)
+        assert timestamps == [datetime(2024, 6, 15, hour) for hour in (10, 11, 12)]
+        # A window that ends inside an hour holds that hour; one instant is one.
+        partly = BaseQueryBuilder._generate_timestamp_range(
+            start, end.replace(minute=30), "hour"
+        )
+        assert list(partly)[-1] == end
+        one = BaseQueryBuilder._generate_timestamp_range(start, start, "hour")
+        assert list(one) == [start]
 
     def test_generate_timestamp_range_daily(self):
         """_generate_timestamp_range should yield daily buckets."""
@@ -5195,9 +5205,8 @@ class TestBaseQueryBuilder:
         start = datetime(2024, 6, 10, 0, 0, 0)
         end = datetime(2024, 6, 13, 0, 0, 0)
         timestamps = list(BaseQueryBuilder._generate_timestamp_range(start, end, "day"))
-        assert len(timestamps) == 4  # 10, 11, 12, 13
-        assert timestamps[0] == datetime(2024, 6, 10, 0, 0, 0)
-        assert timestamps[-1] == datetime(2024, 6, 13, 0, 0, 0)
+        # The window ends at the midnight before the 13th begins.
+        assert timestamps == [datetime(2024, 6, day) for day in (10, 11, 12)]
 
 
 # ============================================================================

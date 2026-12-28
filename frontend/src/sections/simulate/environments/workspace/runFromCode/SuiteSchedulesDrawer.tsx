@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { getApiErrorText } from "src/utils/apiError";
 import { useNamedSuites } from "src/api/simulate-environments/namedSuites";
 import {
   useCreateSuiteSchedule,
@@ -33,18 +34,6 @@ import {
   pad,
   runResultLabel,
 } from "./suiteSchedules.copy";
-
-function errorMessage(error: unknown, fallback: string): string {
-  // The API client rejects with the response body itself, plus statusCode.
-  const failure = error as {
-    message?: unknown;
-    detail?: unknown;
-    response?: { data?: Record<string, unknown> };
-  } | null;
-  const data = failure?.response?.data ?? failure;
-  const message = data?.message ?? data?.detail;
-  return typeof message === "string" && message ? message : fallback;
-}
 
 function History({ envId, scheduleId }: { envId: string; scheduleId: string }) {
   const { data, isLoading } = useSuiteScheduleHistory(envId, scheduleId);
@@ -278,7 +267,7 @@ function CreateForm({
       />
       {create.isError && (
         <Alert severity="error">
-          {errorMessage(create.error, SCHEDULE_COPY.saveError)}
+          {getApiErrorText(create.error) || SCHEDULE_COPY.saveError}
         </Alert>
       )}
       <Stack direction="row" spacing={1} justifyContent="flex-end">

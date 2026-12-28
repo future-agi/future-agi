@@ -6,6 +6,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.adapters";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -31,7 +32,7 @@ export function useConnectAgentInPlace() {
   return useMutation({
     mutationFn: createHarnessAdaptation,
     onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] }),
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.list() }),
     meta: { errorHandled: true },
   });
 }

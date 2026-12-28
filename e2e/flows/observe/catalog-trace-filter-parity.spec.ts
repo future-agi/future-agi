@@ -144,8 +144,9 @@ test('OBS-E2E-005: discovered attributes filter traces and graph traffic consist
         .toEqual([...scenario.ids].sort());
       expect(graph.result.query_status).toBe('complete');
       expect(graph.result.query_sampled).toBe(false);
+      // The bars count traces, whatever the line is of.
       expect(graph.result.data.reduce((sum: number, point: { primary_traffic: number | null }) =>
-        sum + (point.primary_traffic ?? 0), 0)).toBe(scenario.spans);
+        sum + (point.primary_traffic ?? 0), 0)).toBe(scenario.ids.length);
       // TimeSeriesQueryBuilder aggregates all spans of a matched trace. These
       // fresh two-span trees have one time bucket and distinct mean latencies.
       expect(graph.result.data.filter((point: { primary_traffic: number }) => point.primary_traffic > 0)

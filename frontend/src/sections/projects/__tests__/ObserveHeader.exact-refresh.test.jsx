@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
-import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import ObserveHeader from "../ObserveHeader";
 import {
   FOCUS_LIST_REFRESH_MIN_GAP_MS,
@@ -643,6 +642,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "exports a bounded CSV for %s honoring active local filters and disclosing row-limit truncation",
     async (text, pathname, expectedEndpoint, filterProps, expectedFilters) => {
       h.pathname = pathname;
+      h.projectDetail = { source: "simulator" };
       axios.get.mockResolvedValueOnce({
         data: "id,name\n1,demo\n# truncated: narrow filters for remaining rows\n",
       });
@@ -691,94 +691,17 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     },
   );
 
-  it("exports the spans while Spans is open, with exactly the list's filters", async () => {
+  // The Trace page's toolbar exports every row; a voice project's has none.
+  it.each([
+    ["traces", 0],
+    ["simulator", 1],
+  ])("on the Trace page of a %s project offers %i export", (source, count) => {
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
-    h.projectDetail = { id: "project-1", name: "Support", source: "traces" };
-    // LLMTracingView hands over the whole filter list of the Spans grid.
-    const filterSpan = [
-      {
-        column_id: "created_at",
-        filter_config: {
-          filter_type: "datetime",
-          filter_op: "between",
-          filter_value: ["2026-12-18T00:00:00Z", "2026-12-25T00:00:00Z"],
-        },
-      },
-      {
-        column_id: "has_eval",
-        filter_config: {
-          filter_type: "boolean",
-          filter_op: "equals",
-          filter_value: true,
-        },
-      },
-    ];
-    const viewFilter = {
-      column_id: "status",
-      filter_config: {
-        filter_type: "text",
-        filter_op: "equals",
-        filter_value: "ERROR",
-      },
-    };
-    axios.get.mockResolvedValueOnce({ data: "span_id,trace_id\ns1,t1\n" });
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    URL.createObjectURL = vi.fn(() => "blob:spans");
-    URL.revokeObjectURL = vi.fn();
-    const names = [];
-    const clickSpy = vi
-      .spyOn(HTMLAnchorElement.prototype, "click")
-      .mockImplementation(function click() {
-        names.push(this.getAttribute("download"));
-      });
-
-    try {
-      render(
-        <ObserveHeaderContext.Provider
-          value={{
-            headerConfig: {},
-            getViewConfig: () => ({
-              filters: [viewFilter],
-              extra_filters: [viewFilter],
-            }),
-          }}
-        >
-          <ObserveHeader
-            text="LLM Tracing"
-            refreshData={vi.fn()}
-            selectedTab="spans"
-            filterTrace={[viewFilter]}
-            filterSpan={filterSpan}
-          />
-        </ObserveHeaderContext.Provider>,
-      );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Export CSV (bounded)" }),
-      );
-      await waitFor(() =>
-        expect(enqueueSnackbar).toHaveBeenCalledWith(
-          "Exported CSV (bounded to current export row limit)",
-          { variant: "success" },
-        ),
-      );
-      expect(axios.get).toHaveBeenCalledWith(
-        "/tracer/observation-span/get_spans_export_data/",
-        {
-          params: {
-            project_id: "project-1",
-            filters: JSON.stringify(filterSpan),
-          },
-          responseType: "text",
-        },
-      );
-      expect(names).toEqual(["Support_spans.csv"]);
-    } finally {
-      clickSpy.mockRestore();
-      URL.createObjectURL = origCreate;
-      URL.revokeObjectURL = origRevoke;
-      h.projectDetail = { source: "traces" };
-    }
+    h.projectDetail = { source };
+    renderHeader();
+    expect(
+      screen.queryAllByRole("button", { name: "Export CSV (bounded)" }),
+    ).toHaveLength(count);
   });
 
   it("exports the calls of a voice project also while Spans is pressed", async () => {
@@ -840,6 +763,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
   });
 
   it("falls back to URL primaryTraceFilter when local filter props are absent", async () => {
+    h.projectDetail = { source: "simulator" };
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
     const urlFilters = [
       {
@@ -944,7 +868,11 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
 
     try {
-      h.projectDetail = { id: "project-1", name: "billing-prod", source: "traces" };
+      h.projectDetail = {
+        id: "project-1",
+        name: "billing-prod",
+        source: "simulator",
+      };
       render(
         <ObserveHeader
           text="LLM Tracing"

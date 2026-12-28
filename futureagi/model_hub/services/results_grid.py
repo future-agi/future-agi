@@ -63,6 +63,7 @@ def assessed_scores(refs, bindings):
             "passed": passed,
             "evaluator_version_id": str(version),
             "explanation": ref.get("explanation"),
+            "reason": ref.get("reason"),
         }
         # The picked labels (picked_labels) and the evaluator's own trace, only
         # for a score that recorded them.
@@ -303,6 +304,10 @@ def result_cell(trials):
         )
         if stored and not known:
             scores[key]["explanation"] = stored[:MAX_CELL_EXPLANATION]
+        # Why no try was scored, as the evaluator's own code for it.
+        reasons = [t["scores"].get(key, {}).get("reason") for t in trials]
+        if not known and any(reasons):
+            scores[key]["reason"] = next(filter(None, reasons))
     completed = [t for t in trials if t["status"] == "completed"]
     first = completed[0] if completed else (trials[0] if trials else {})
     cost = (

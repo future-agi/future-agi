@@ -134,7 +134,7 @@ export function dataHelpText({
   const marked = has(columns, "input") || has(columns, "expected");
   // L6 launch switch: no run hint while New experiment is hidden.
   const runHint = isSurfaceShown("exp.new")
-    ? "Mark an input and an expected column to run experiments"
+    ? "Mark an expected column to compare answers with it"
     : null;
   const eachText = parts.length
     ? `Each has ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`
@@ -177,6 +177,8 @@ export function dataHelpText({
 export function dataFooterParts({
   kind,
   total,
+  // How many rows there will be, while more are on their way; else null.
+  expected = null,
   shown,
   columns,
   failedRows,
@@ -202,6 +204,8 @@ export function dataFooterParts({
   let count = filtered
     ? `${fmtCount(shown)} of ${fmtCount(total, wordOf(kind))} (filtered)`
     : help.count;
+  if (expected > total)
+    count += `, still filling (${fmtCount(expected)} expected)`;
   if (added > 0) count += ` + ${fmtCount(added)} new, unsaved`;
   return {
     count,

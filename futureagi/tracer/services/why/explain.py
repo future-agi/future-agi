@@ -119,7 +119,7 @@ NON_NEGATIVE_UNITS = frozenset({"%", "ms", "USD", "spans", "count", "score"})
 # A headline is at most this many words, counting "·" and "+". Labels are cut
 # to fit, and a cut label never ends on one of these words.
 HEADLINE_WORDS = 10
-DANGLING = ("and", "from", "to")
+DANGLING = ("and", "from", "of", "to")
 # How the chance of noise reads, by two-sided p-value.
 ODDS = (
     (0.0001, "< 1 in 10,000"),

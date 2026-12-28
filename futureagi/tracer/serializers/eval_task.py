@@ -624,6 +624,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # Create only, never stored: hand back a live task with the same row type,
     # evaluators, filters and sampling instead of saving a second one.
     reuse_existing = serializers.BooleanField(required=False, write_only=True)
+    webhook_configured = serializers.SerializerMethodField()
 
     def get_fields(self):
         fields = super().get_fields()
@@ -686,6 +687,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "failed_spans",
             "progress",
             "reuse_existing",
+            "webhook_configured",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -702,6 +704,9 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
+
+    def get_webhook_configured(self, obj) -> bool:
+        return bool(obj.webhook_url)
 
     def get_progress(self, obj):
         if obj.run_type != RunType.HISTORICAL:
@@ -818,8 +823,30 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         if not self.context.get("sampling_edit_preflight"):
             # The preflight has no stored task to check these against; the
             # scoped instance serializer checks them before any save.
-            validate_run_condition(attrs, self.instance)
-            validate_task_webhook(attrs, self.instance)
+            preserved = self.context.get("preserved_eval_ids") or ()
+            if "evals" in attrs and preserved:
+                preserved_configs = list(
+                    CustomEvalConfig.objects.using("default").filter(id__in=preserved)
+                )
+                check_attrs = {**attrs, "evals": [*attrs["evals"], *preserved_configs]}
+            else:
+                check_attrs = attrs
+            if any(
+                key in attrs
+                for key in ("run_condition", "evals", "project", "row_type")
+            ):
+                validate_run_condition(check_attrs, instance=self.instance)
+            if any(
+                key in attrs
+                for key in (
+                    "webhook_url",
+                    "webhook_condition",
+                    "evals",
+                    "project",
+                    "row_type",
+                )
+            ):
+                validate_task_webhook(check_attrs, instance=self.instance)
         return attrs
 
 

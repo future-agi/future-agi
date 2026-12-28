@@ -81,6 +81,7 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.views.scores import (
     _auto_complete_queue_items,
     _auto_create_queue_items_for_default_queues,
+    _resolve_and_hold_queue_item,
 )
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import read_only_post, validated_request
@@ -224,6 +225,9 @@ from tracer.services.clickhouse.v2.span_selectors import (
     flatten_span_attributes_into_entry,
     merge_content_rows,
     merged_row_span_attributes,
+)
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.recalculate import (
     HANDED_TO_TASK,
@@ -6295,97 +6299,109 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
                         DefaultQueueArchived,
-                        resolve_default_queue_item_for_source,
+                        attach_unlinked_scores,
                         span_source_trace_id,
                         tracer_project_id_for_source,
                     )
 
-                    try:
-                        default_item = resolve_default_queue_item_for_source(
-                            "observation_span",
-                            observation_span,
-                            _get_request_organization(request),
-                            request.user,
-                            request=request,
-                        )
-                    except DefaultQueueArchived as exc:
-                        # An archived default queue is restored only by a queue
-                        # manager; for others the label is reported as failed.
-                        failed_labels.append(label_id)
-                        failed_reasons[str(label_id)] = str(exc)
-                        logger.warning(
-                            "score_skip_default_queue_archived",
-                            source_type="observation_span",
-                            source_id=str(observation_span.pk),
-                            label_id=str(annotation_label.pk),
-                            reason=str(exc),
-                        )
-                        continue
-                    if default_item is None:
-                        # Per-queue Score uniqueness requires a queue_item.
-                        # Skip rather than insert with queue_item=NULL —
-                        # NULL ≠ NULL in Postgres, so a silent orphan
-                        # insert could accumulate duplicates the on_commit
-                        # auto-attach hook can no longer migrate safely.
-                        failed_labels.append(label_id)
-                        failed_reasons[str(label_id)] = (
-                            "No active default annotation queue is available "
-                            "for this span."
-                        )
-                        logger.warning(
-                            "score_skip_no_default_queue_scope",
-                            source_type="observation_span",
-                            source_id=str(observation_span.pk),
-                            label_id=str(annotation_label.pk),
-                        )
-                        continue
-                    tracer_project_id = tracer_project_id_for_source(
-                        "observation_span", observation_span
-                    )
-                    span_trace_id = span_source_trace_id(
-                        "observation_span", observation_span
-                    )
-                    score, _ = Score.no_workspace_objects.update_or_create(
-                        observation_span_id=observation_span.pk,
-                        label_id=annotation_label.pk,
-                        annotator_id=request.user.pk,
-                        queue_item=default_item,
-                        deleted=False,
-                        defaults={
-                            "source_type": "observation_span",
-                            "value": score_value,
-                            "score_source": "human",
-                            "notes": notes or "",
-                            "organization": _get_request_organization(request),
-                            **({"trace_id": span_trace_id} if span_trace_id else {}),
-                            **(
-                                {"tracer_project_id": tracer_project_id}
-                                if tracer_project_id
-                                else {}
-                            ),
-                        },
-                    )
-                    if notes is not None:
-                        from model_hub.models.annotation_queues import QueueItemNote
-
-                        if notes:
-                            QueueItemNote.no_workspace_objects.update_or_create(
-                                queue_item=default_item,
-                                annotator=request.user,
-                                deleted=False,
-                                defaults={
-                                    "notes": notes,
-                                    "organization": _get_request_organization(request),
-                                    "workspace": getattr(request, "workspace", None)
-                                    or default_item.workspace,
-                                },
+                    # One transaction per label, so a label that fails takes
+                    # back none of the ones before it.
+                    with cooperative_pg_response_writer(), transaction.atomic():
+                        try:
+                            default_item = _resolve_and_hold_queue_item(
+                                None,
+                                "observation_span",
+                                observation_span,
+                                organization,
+                                request.user,
+                                request=request,
                             )
-                        else:
-                            QueueItemNote.no_workspace_objects.filter(
-                                queue_item=default_item,
-                                annotator=request.user,
-                                deleted=False,
-                            ).update(deleted=True, deleted_at=timezone.now())
+                        except DefaultQueueArchived as exc:
+                            # An archived default queue is restored only by a
+                            # queue manager, so the label is reported as failed.
+                            failed_labels.append(label_id)
+                            failed_reasons[str(label_id)] = str(exc)
+                            logger.warning(
+                                "score_skip_default_queue_archived",
+                                source_type="observation_span",
+                                source_id=str(observation_span.pk),
+                                label_id=str(annotation_label.pk),
+                                reason=str(exc),
+                            )
+                            continue
+                        if default_item is None:
+                            # Per-queue Score uniqueness requires a queue_item.
+                            # Skip rather than insert with queue_item=NULL —
+                            # NULL ≠ NULL in Postgres, so a silent orphan
+                            # insert could accumulate duplicates the on_commit
+                            # auto-attach hook can no longer migrate safely.
+                            failed_labels.append(label_id)
+                            failed_reasons[str(label_id)] = (
+                                "No active default annotation queue is available "
+                                "for this span."
+                            )
+                            logger.warning(
+                                "score_skip_no_default_queue_scope",
+                                source_type="observation_span",
+                                source_id=str(observation_span.pk),
+                                label_id=str(annotation_label.pk),
+                            )
+                            continue
+                        tracer_project_id = tracer_project_id_for_source(
+                            "observation_span", observation_span
+                        )
+                        span_trace_id = span_source_trace_id(
+                            "observation_span", observation_span
+                        )
+                        # The answer this one replaces may belong to no item yet.
+                        attach_unlinked_scores(
+                            default_item,
+                            [annotation_label.pk],
+                            project_id=tracer_project_id,
+                        )
+                        score, _ = Score.no_workspace_objects.update_or_create(
+                            observation_span_id=observation_span.pk,
+                            label_id=annotation_label.pk,
+                            annotator_id=request.user.pk,
+                            queue_item=default_item,
+                            deleted=False,
+                            defaults={
+                                "source_type": "observation_span",
+                                "value": score_value,
+                                "score_source": "human",
+                                "notes": notes or "",
+                                "organization": organization,
+                                **(
+                                    {"trace_id": span_trace_id} if span_trace_id else {}
+                                ),
+                                **(
+                                    {"tracer_project_id": tracer_project_id}
+                                    if tracer_project_id
+                                    else {}
+                                ),
+                            },
+                        )
+                        if notes is not None:
+                            from model_hub.models.annotation_queues import QueueItemNote
+
+                            if notes:
+                                QueueItemNote.no_workspace_objects.update_or_create(
+                                    queue_item=default_item,
+                                    annotator=request.user,
+                                    deleted=False,
+                                    defaults={
+                                        "notes": notes,
+                                        "organization": organization,
+                                        "workspace": getattr(request, "workspace", None)
+                                        or default_item.workspace,
+                                    },
+                                )
+                            else:
+                                QueueItemNote.no_workspace_objects.filter(
+                                    queue_item=default_item,
+                                    annotator=request.user,
+                                    deleted=False,
+                                ).update(deleted=True, deleted_at=timezone.now())
 
                     success_labels.append(label_id)
 

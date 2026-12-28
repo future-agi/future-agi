@@ -29,7 +29,7 @@ from tracer.models.project import Project
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.v2 import query_service
 from tracer.services.clickhouse.v2.query_builders import why_behaviour as sql
-from tracer.services.why import behaviour, events, pairs
+from tracer.services.why import behaviour, events, lanes, pairs
 from tracer.views.why import WhyBehaviourView
 
 BEHAVIOUR = "/tracer/why/behaviour/"
@@ -937,7 +937,13 @@ def test_reads_are_bounded_by_project_window_and_bound_values(build):
 
 def test_a_model_is_compared_with_traces_that_ran_any_other_model():
     query, params = sql.measures_query("p1", DAY, NEXT_DAY, MODEL)
-    assert "notEmpty(models)" in query and "has(models, %(value)s)" in query
+    assert "notEmpty(models)" in query
+    # With or without its provider, as a span may name only the model.
+    assert "hasAny(models, arrayConcat(CAST(%(spellings)s, 'Array(String)')" in query
+    assert params["spellings"] == [MODEL["value"]]
+    assert params["spellings_bare"] == [MODEL["value"].split("/")[1]]
+    # The providers are looked for as long before the window as the lane looks.
+    assert params["served_from"] == DAY - lanes.LOOKBACK
     assert params["peers"] == []
 
 

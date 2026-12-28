@@ -111,6 +111,7 @@ export const SNIPPETS = {
       '  -H "Content-Type: application/json" \\',
       "  -d '{",
       `    "env_name": "${modelEnvName}",`,
+      '    "training_run": "<run name>",',
       '    "checkpoint_id": "<ckpt-12>",',
       '    "mode": "policy_only",',
       '    "trials": 3,',
@@ -258,7 +259,10 @@ export const pts = (change) =>
     ? "0 pts"
     : `${change > 0 ? "+" : "−"}${Math.abs(change).toLocaleString()} pts`;
 
-const API_TRAINS = { ownTrainerLoop: "model", agentHostedWithUs: "agent" };
+export const API_TRAINS = {
+  ownTrainerLoop: "model",
+  agentHostedWithUs: "agent",
+};
 
 // Runs › Training runs.
 export const RL_RUNS_COPY = {
@@ -309,6 +313,10 @@ export const RL_RUNS_COPY = {
   partialTip: "Some attempts have no price yet, so this total is partial.",
   untagged: "Untagged attempts",
   untaggedDetail: "add run and round to see a curve",
+  rewardVersions: (versions) =>
+    `reward ${versions
+      .map((version) => version.replace("futureagi.reward.", ""))
+      .join(", ")}`,
   notPriced: "Not priced",
   heldOut: {
     notScored: "Not scored",
@@ -523,7 +531,7 @@ export const labelledPoints = (labels, spacing) => {
 // The run view, opened in place from a Training runs row with ?rlRun=<id>.
 export const RL_RUN_PARAM = "rlRun";
 
-const plural = (count, one) =>
+export const plural = (count, one) =>
   `${count.toLocaleString()} ${one}${count === 1 ? "" : "s"}`;
 
 export const RL_RUN_VIEW_COPY = {
@@ -640,6 +648,13 @@ export const RL_RUN_VIEW_COPY = {
 // Attempts sent with no training_run label have no name: the Untagged row.
 export const runTitle = (run) => run.name ?? RL_RUNS_COPY.untagged;
 
+export const runDetail = ({ kind, trains, rewardVersions }) => {
+  if (kind === "untagged") return RL_RUNS_COPY.untaggedDetail;
+  const versions =
+    rewardVersions.length > 0 && RL_RUNS_COPY.rewardVersions(rewardVersions);
+  return [RL_RUNS_COPY.kinds[trains], versions].filter(Boolean).join(" · ");
+};
+
 // The attempt drawer, opened from an Attempts row.
 export const RL_ATTEMPT_COPY = {
   // The row's round and checkpoint, then its number in the run.
@@ -673,6 +688,7 @@ export const RL_ATTEMPT_COPY = {
 
 // Compare training runs, opened in place with ?rlCompare=<id>,<id>.
 export const RL_COMPARE_PARAM = "rlCompare";
+export const RL_COMPARE_LOCK_PARAM = "rlLock";
 // compare/ refuses more runs than this (compare_invalid).
 export const RL_COMPARE_MAX = 5;
 
@@ -689,8 +705,14 @@ export const RL_COMPARE_COPY = {
   removeRun: (name) => `Remove ${name}`,
   scores: { training: "Training score", heldOut: "Held-out score" },
   // The headline compares one score, baseline to latest, and says on which.
-  notEnough: RL_RUNS_COPY.heldOut.notEnough,
-  changeTooSmall: "too small to tell",
+  uncalled: {
+    too_few_scored: RL_RUNS_COPY.heldOut.notEnough,
+    change_too_small: "too small to tell",
+    reward_versions_differ: "not comparable",
+  },
+  rewardVersions: RL_RUNS_COPY.rewardVersions,
+  rewardVersionsDiffer:
+    "Some of these scores come from different reward versions, so they aren't directly comparable.",
   notScored: RL_RUNS_COPY.heldOut.notScored,
   // compare/'s call, as one line above the scores: held-out's when that is the basis,
   // else training's.
@@ -698,14 +720,16 @@ export const RL_COMPARE_COPY = {
     heldOut: {
       improved: "Better on held-out scenarios",
       worse: "Worse on held-out scenarios",
-      "not enough to tell": "Not enough held-out scores to tell",
+      too_few_scored: "Not enough held-out scores to tell",
+      change_too_small: "Held-out score change is too small to tell",
+      reward_versions_differ: "Held-out scores can't be compared",
     },
     training: {
       improved: "Better on training scenarios",
       worse: "Worse on training scenarios",
-      "not enough to tell": "Not enough training scores to tell",
-      changeTooSmall:
-        "Training score change is under 10 points, too small to tell",
+      too_few_scored: "Not enough training scores to tell",
+      change_too_small: "Training score change is too small to tell",
+      reward_versions_differ: "Training scores can't be compared",
     },
   },
   search: "Search",
@@ -720,6 +744,11 @@ export const RL_COMPARE_COPY = {
   loadError: "Couldn't load this comparison",
   tooMany: `You can compare 2 to ${RL_COMPARE_MAX} runs`,
 };
+
+export const oldestFirst = (runs) =>
+  [...runs].sort((a, b) =>
+    (a.startedAt ?? "").localeCompare(b.startedAt ?? ""),
+  );
 
 // "?rlCompare=a,b" as ids; fewer than two is no comparison.
 export const compareIds = (value) => {

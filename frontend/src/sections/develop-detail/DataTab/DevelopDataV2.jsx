@@ -197,6 +197,8 @@ const TraceDetailDrawerV2 = lazy(
 const getResultColumnConfig = (result) => result?.column_config ?? [];
 const getResultIsProcessingData = (result) =>
   Boolean(result?.is_processing_data);
+// The server says how many rows there will be only while more are on their way.
+const hasRowsToCome = (result) => result?.metadata?.expected_rows != null;
 const getResultIsSyntheticDataset = (result) =>
   Boolean(result?.synthetic_dataset);
 const getResultSyntheticPercentage = (result) =>
@@ -491,6 +493,7 @@ export const getDataSource = (
                 columnConfig,
                 servedFromCache || cachedState?.fetchStatus === "fetching",
               )),
+          hasRowsToCome(result),
         );
 
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
@@ -1076,6 +1079,7 @@ const DevelopDataV2 = ({
     EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
+  const areRowsComing = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
   const setEditCell = useEditCellStoreShallow((s) => s.setEditCell);
   const performedClicks = useRef(0);
@@ -1095,8 +1099,9 @@ const DevelopDataV2 = ({
     [setProcessingComplete],
   );
 
-  const updateRefreshing = useCallback((val) => {
-    isRefreshingColumns.current = val;
+  const updateRefreshing = useCallback((val, rowsComing) => {
+    isRefreshingColumns.current = val || rowsComing;
+    areRowsComing.current = rowsComing;
   }, []);
 
   const cellHeight = useDevelopCellHeight((s) => s.cellHeight);
@@ -1674,15 +1679,28 @@ const DevelopDataV2 = ({
             }
           }
 
-          isRefreshingColumns.current = syncAndCheckRefresh(
-            queryClient,
-            headerKey,
-            before,
-            columnConfig,
-          );
+          const wereComing = areRowsComing.current;
+          areRowsComing.current = hasRowsToCome(result);
+          isRefreshingColumns.current =
+            syncAndCheckRefresh(queryClient, headerKey, before, columnConfig) ||
+            areRowsComing.current;
 
           if (!isRefreshingColumns.current) {
             refreshAverage();
+          }
+
+          // An update transaction adds no row: where more came in, every page
+          // is read again, with the new count.
+          if (
+            (wereComing || areRowsComing.current) &&
+            result?.metadata?.total_rows !==
+              api.getGridOption("context")?.filteredRowCount
+          ) {
+            queryClient.invalidateQueries({
+              queryKey: ["dataset-detail", dataset],
+            });
+            api.refreshServerSide();
+            return;
           }
 
           // The grid still shows the processing placeholders, which an

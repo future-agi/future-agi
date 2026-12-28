@@ -528,6 +528,23 @@ def test_a_model_is_compared_with_any_other_model(ch):
     assert {row["had"]: row["traces"] for row in rows} == {1: 2, 0: 3}
 
 
+@pytest.mark.parametrize(("other", "with_it"), [("openai", 2), ("azure", 1)])
+def test_a_model_without_its_provider_is_its_only_providers(ch, other, with_it):
+    project = uuid.uuid4()
+    ch.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " model, provider) VALUES",
+        [
+            (project, "llm", H0, trace, trace, "gpt-5", provider)
+            for trace, provider in (("a", "openai"), ("b", ""), ("c", other))
+            if (trace, provider) != ("c", "openai")
+        ],
+    )
+    model = {"kind": "model", "value": "openai/gpt-5"}
+    rows = run(ch, why_behaviour.measures_query(project, *WINDOW, model))
+    assert {row["had"]: row["traces"] for row in rows}[1] == with_it
+
+
 def test_each_path_step_carries_its_median_time(ch):
     query = why_behaviour.path_query(TIMED, *WINDOW, prompt([OLD]), [DAY])
     rows = {row["had"]: (row["path"], list(row["step_ms"])) for row in run(ch, query)}

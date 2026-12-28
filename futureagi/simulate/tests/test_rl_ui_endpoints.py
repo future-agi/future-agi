@@ -931,6 +931,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits_partial",
         "held_out",
         "reward_versions",
+        "compare_with",
         "started_at",
         "ended_at",
     }
@@ -2712,6 +2713,7 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
         "environment_id",
         "suite_release_id",
         "environment_name",
+        "environment_run_count",
         "active_lock",
         "run",
     }
@@ -2735,6 +2737,7 @@ def test_workspace_runs_cover_every_environment_of_the_workspace_only(
         "environment_id": str(never.id),
         "suite_release_id": None,
         "environment_name": environment_name(never),
+        "environment_run_count": 0,
         "active_lock": None,
         "run": None,
     }

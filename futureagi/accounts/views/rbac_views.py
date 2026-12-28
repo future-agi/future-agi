@@ -2388,6 +2388,7 @@ class MemberRemoveAPIView(APIView):
         if target_user is None:
             return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
+        from accounts.key_cache import revoke_keys_on_commit
         from accounts.models.user import OrgApiKey
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
@@ -2491,11 +2492,12 @@ class MemberRemoveAPIView(APIView):
                 schedule_virtual_bundle_group_resync(
                     organization.id, workspace_ids=removed_ws_ids
                 )
-                OrgApiKey.no_workspace_objects.filter(
-                    user_id=user_id,
-                    workspace_id__in=removed_ws_ids,
-                    enabled=True,
-                ).update(enabled=False)
+                revoke_keys_on_commit(
+                    OrgApiKey.no_workspace_objects.filter(
+                        user_id=user_id, workspace_id__in=removed_ws_ids
+                    ),
+                    disable=True,
+                )
 
                 revoke_user_sessions_in_atomic(
                     target_user.id, organization_id=organization.id
@@ -3238,14 +3240,16 @@ class WorkspaceMemberRemoveAPIView(APIView):
             if len(active_rows) <= 1:
                 return gm.bad_request(get_error_message("CANNOT_REMOVE_LAST_WS"))
 
+            from accounts.key_cache import revoke_keys_on_commit
             from accounts.models.user import OrgApiKey
 
             ws_membership.delete()
-            OrgApiKey.no_workspace_objects.filter(
-                user_id=user_id,
-                workspace=workspace,
-                enabled=True,
-            ).update(enabled=False)
+            revoke_keys_on_commit(
+                OrgApiKey.no_workspace_objects.filter(
+                    user_id=user_id, workspace=workspace
+                ),
+                disable=True,
+            )
 
         log_audit(
             organization=organization,

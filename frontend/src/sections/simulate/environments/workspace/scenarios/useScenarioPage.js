@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
+import { getApiErrorStatus } from "src/utils/apiError";
 import { selectableRowIds } from "./scenarios.constants";
 import { ageGroupLabel } from "./personaLabels";
 
@@ -53,14 +54,12 @@ export default function useScenarioPage({
       lastPage.current = { jobId, page, data: query.data };
     }
   }, [jobId, page, query.data, query.isPlaceholderData]);
-  const pageGone =
-    page > 0 &&
-    query.isError &&
-    (query.error?.statusCode ?? query.error?.response?.status) === 404;
+  const isNotFound = getApiErrorStatus(query.error) === 404;
+  const pageGone = page > 0 && query.isError && isNotFound;
   const previous =
     query.isError &&
     !query.data &&
-    !pageGone &&
+    !isNotFound &&
     lastPage.current?.jobId === jobId
       ? lastPage.current
       : null;

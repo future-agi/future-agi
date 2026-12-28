@@ -181,11 +181,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             if account_blocked:
                 _, account_block_key = account_attempt_keys(email)
                 cache.set(account_block_key, block, timeout)
-                if getattr(django_settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", False):
-                    try:
-                        request_signin_unlock(email)
-                    except Exception:
-                        logger.exception("signin_unlock_email_failed")
+                try:
+                    request_signin_unlock(email)
+                except Exception:
+                    logger.exception("signin_unlock_email_failed")
             return self._gm.bad_request(
                 {
                     "error": (
@@ -266,11 +265,10 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                     used_owner_pass = True
                     account_failures = account_failure_limit()
                 else:
-                    if getattr(django_settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", False):
-                        try:
-                            request_signin_unlock(email)
-                        except Exception:
-                            logger.exception("signin_unlock_email_failed")
+                    try:
+                        request_signin_unlock(email)
+                    except Exception:
+                        logger.exception("signin_unlock_email_failed")
                     return self._account_blocked(
                         django_settings.FAILED_ATTEMPTS_TIMEOUT
                     )

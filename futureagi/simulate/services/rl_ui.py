@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
+from django.db import transaction
 from django.db.models import Count, Q
 
 from simulate.models import (
@@ -19,6 +20,7 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
+    RlEvaluation,
     RlSession,
     RlTrainingRun,
 )
@@ -164,6 +166,50 @@ def _resolve_run_filter(
             kind="labelled", training_run=training_run, checkpoint=clean_ckpt
         )
     raise _run_not_found()
+
+
+def delete_run(
+    request, run_ref: str, *, environment_id=None, suite_release_id=None
+) -> None:
+    """Hide a named training run that is not running or being tested. Its attempts, held-out results and
+    credits are kept, and shown nowhere; the trainer can use the name again."""
+    target = _resolve_target(
+        request,
+        environment_id=environment_id,
+        suite_release_id=suite_release_id,
+        require_lock=False,
+    )
+    found = _resolve_run_filter(request, target, run_ref)
+    if found.kind != "labelled":
+        raise HostedHarnessError(
+            "run_not_deletable",
+            "Only a named training run can be deleted.",
+            status_code=400,
+        )
+    with transaction.atomic():
+        # Locked so a trainer's next attempt cannot reopen it mid-delete.
+        run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(id=found.training_run.id)
+            .first()
+        )
+        if run is None:
+            raise _run_not_found()
+        if run.state == RlTrainingRun.State.RUNNING:
+            raise HostedHarnessError(
+                "run_running",
+                "This training run is still running. Finish or cancel it first.",
+                status_code=409,
+            )
+        if RlEvaluation.no_workspace_objects.filter(
+            training_run=run, state__in=rl_evaluations.UNFINISHED_STATES
+        ).exists():
+            raise HostedHarnessError(
+                "held_out_running",
+                "This run's held-out test is still running. Delete the run once it ends.",
+                status_code=409,
+            )
+        run.delete()
 
 
 def _base_sessions_qs(

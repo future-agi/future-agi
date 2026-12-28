@@ -1532,6 +1532,7 @@ const RunExperimentForm = ({
       setSampleRowId,
       exampleCount,
       rowsInScope,
+      rowsExpected: pickedEarlier ? null : sample?.expected ?? null,
       versions,
       versionsHeld,
       savedVersions,
@@ -1588,6 +1589,8 @@ const RunExperimentForm = ({
       retrySample,
       exampleCount,
       rowsInScope,
+      pickedEarlier,
+      sample?.expected,
       versions,
       versionsHeld,
       savedVersions,
@@ -2184,24 +2187,26 @@ const RunExperimentForm = ({
               variant="contained"
               color="primary"
               loading={pending}
-              sx={{ minWidth: { xs: 0, sm: 143 }, whiteSpace: "nowrap" }}
-              endIcon={
-                keyHintShown && (
-                  <Typography
-                    component="span"
-                    typography="s3"
-                    sx={{ opacity: 0.7 }}
-                  >
-                    {`${MOD_KEY_LABEL}↵`}
-                  </Typography>
-                )
-              }
+              sx={{
+                minWidth: { xs: 0, sm: 143 },
+                whiteSpace: "nowrap",
+                gap: 1,
+              }}
             >
               {isEditing
                 ? "Save changes"
                 : allTerminal
                   ? VOCAB.CREATE_AND_GET_COMMANDS
                   : "Run experiment"}
+              {keyHintShown && (
+                <Typography
+                  component="span"
+                  typography="s3"
+                  sx={{ opacity: 0.7 }}
+                >
+                  {`${MOD_KEY_LABEL}↵`}
+                </Typography>
+              )}
             </LoadingButton>
           )}
         </Box>

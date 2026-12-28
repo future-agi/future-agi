@@ -17,8 +17,10 @@ from accounts.models import User
 from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
+    clear_signin_pair,
     login_attempt_keys,
 )
+from tfc.utils.email import email_delivery_configured
 
 logger = structlog.get_logger(__name__)
 
@@ -147,15 +149,19 @@ def is_account_signin_blocked(email: str) -> bool:
 
 
 def is_signin_unlock_email_enabled() -> bool:
-    """Return True only when sign-in unlock link emails are explicitly enabled."""
-    return bool(getattr(settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", False))
+    """Return False only when sign-in unlock link emails are explicitly disabled."""
+    return bool(getattr(settings, "SIGNIN_UNLOCK_EMAIL_ENABLED", True))
 
 
 def build_signin_unlock_url(raw_token: str) -> str:
-    """Build the frontend sign-in unlock URL for a one-time unlock token."""
+    """Build the frontend sign-in unlock URL for a one-time unlock token.
+
+    Like a password-reset link, it prefers the configured public frontend
+    origin (``FRONTEND_BASE_URL``) over ``APP_BASE_URL``.
+    """
     base_url = str(
         getattr(settings, "FRONTEND_BASE_URL", "")
-        or getattr(settings, "FRONTEND_URL", "")
+        or getattr(settings, "APP_BASE_URL", "")
         or ""
     ).rstrip("/")
     query = urlencode({"token": raw_token})
@@ -195,6 +201,7 @@ def send_signin_unlock_email(user: User, raw_token: str) -> bool:
         "Too many failed sign-in attempts were recorded for your account.\n\n"
         f"Use this one-time link within {ttl_minutes} minutes to unlock sign-in:\n"
         f"{unlock_url}\n\n"
+        "Open it on the device and network you sign in from.\n\n"
         "If you did not request this, you can safely ignore this email."
     )
     sent = send_mail(
@@ -211,10 +218,10 @@ def request_signin_unlock(email: str) -> bool:
     """Send a one-time unlock email if ``email`` belongs to an active account
     that is currently blocked by the account-wide sign-in failure limit.
 
-    Disabled by default (``SIGNIN_UNLOCK_EMAIL_ENABLED=False``) until the
-    unlock endpoint and frontend page are available. Callers should return a
-    uniform response regardless of the boolean result so unknown, inactive, or
-    unblocked accounts are not distinguishable.
+    Enabled by default whenever an email backend that delivers is configured;
+    set ``SIGNIN_UNLOCK_EMAIL_ENABLED=False`` to suppress unlock emails.
+    Callers should return a uniform response regardless of the boolean result
+    so unknown, inactive, or unblocked accounts are not distinguishable.
     """
     if not is_signin_unlock_email_enabled():
         return False
@@ -222,6 +229,9 @@ def request_signin_unlock(email: str) -> bool:
         return False
     normalized = _normalize_email(email)
     if not is_account_signin_blocked(normalized):
+        return False
+    # A backend that delivers nothing may print the message, link included.
+    if not email_delivery_configured():
         return False
     user = User.objects.filter(email__iexact=normalized, is_active=True).first()
     if user is None:
@@ -244,8 +254,10 @@ def consume_signin_unlock_token(
     same token cannot both succeed. When ``keep_account_block`` is True and
     ``client_ip`` is provided, clears only this peer's block and grants a
     single-use owner sign-in pass for ``(email, client_ip)`` so the account-wide
-    block stays in force for all other peers. Returns ``(True, normalized_email)``
-    on success or ``(False, None)`` when invalid, expired, or already consumed.
+    block stays in force for all other peers. A redeeming peer's admission
+    sign-in pair for the email is cleared too, so its own earlier attempts do
+    not hold back that sign-in. Returns ``(True, normalized_email)`` on success
+    or ``(False, None)`` when invalid, expired, or already consumed.
     """
     if not isinstance(raw_token, str) or not raw_token.strip():
         return False, None
@@ -273,5 +285,7 @@ def consume_signin_unlock_token(
         if keep_account_block:
             grant_owner_signin_pass(email, client_ip)
     cache.delete_many(keys_to_clear)
+    if client_ip:
+        clear_signin_pair(email, client_ip)
     logger.info("signin_unlock_token_consumed", user_id=str(payload.get("user_id", "")))
     return True, email

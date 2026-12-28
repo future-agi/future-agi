@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => ({
   fetchRunConfigs: vi.fn(),
 }));
 
-vi.mock("../runInsightsApi", () => ({
+vi.mock("src/api/simulate-environments/runInsights", () => ({
   runInsightsKeys: {
     configs: (id) => ["run-insights", id, "configs"],
     cost: (id) => ["run-insights", id, "cost"],

@@ -118,3 +118,41 @@ describe("getDefaultTaskValues time window", () => {
     expect(v.savedHistoricalWindow).toBeUndefined();
   });
 });
+
+describe("getDefaultTaskValues run condition and webhook hydration", () => {
+  it("hydrates run_condition, webhook_saved, and webhook_condition from task details", () => {
+    const runCondition = {
+      task_id: "task-up-1",
+      eval_config_id: "cfg-1",
+      operator: "fail",
+      value: null,
+    };
+    const webhookCondition = {
+      eval_config_id: "cfg-1",
+      operator: "lt",
+      value: 0.5,
+    };
+    const values = getDefaultTaskValues(
+      {
+        ...task(["2026-06-01 00:00:00", "2026-07-01 00:00:00"]),
+        run_condition: runCondition,
+        webhook_configured: true,
+        webhook_condition: webhookCondition,
+      },
+      null,
+    );
+    expect(values.run_condition).toEqual(runCondition);
+    expect(values.webhook_saved).toBe(true);
+    expect(values.webhook_condition).toEqual(webhookCondition);
+  });
+
+  it("defaults missing condition and webhook fields cleanly", () => {
+    const values = getDefaultTaskValues(
+      task(["2026-06-01 00:00:00", "2026-07-01 00:00:00"]),
+      null,
+    );
+    expect(values.run_condition).toBeNull();
+    expect(values.webhook_saved).toBe(false);
+    expect(values.webhook_condition).toBeNull();
+  });
+});

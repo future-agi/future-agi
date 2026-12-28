@@ -291,6 +291,7 @@ describe("useCompareRuns", () => {
         runs: RUN_IDS.join(","),
         search: "x",
       }),
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.data.rows).toHaveLength(3);
   });

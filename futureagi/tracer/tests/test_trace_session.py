@@ -942,7 +942,7 @@ class TestTraceSessionGraphAPI:
             # retires those read with whole-second window bounds; 5 retires
             # root-only session cost and token sums; 6 retires weekly-bucketed
             # Month snapshots on windows over 90 days.
-            "payload_version": 6,
+            "payload_version": 7,
             "organization_id": GRAPH_ORGANIZATION_ID,
             "workspace_id": GRAPH_WORKSPACE_ID,
         }

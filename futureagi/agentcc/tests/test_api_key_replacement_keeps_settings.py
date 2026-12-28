@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -22,6 +23,7 @@ from agentcc.models.mcp_upstream_oauth import AgentccMCPPersonalKey
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 KEYS = "/agentcc/api-keys/"
 OLD_ID = "key_old0001"
@@ -140,6 +142,16 @@ def client_of(organization):
 
 
 @pytest.fixture
+def admin_without_workspace(client_of, organization, workspace):
+    """A signed-in organization Admin whose requests resolve no workspace."""
+    _, admin = client_of("admin", workspace)
+    with patch.object(
+        APIKeyAuthentication, "_get_user_default_workspace", return_value=None
+    ):
+        yield sign_in(admin, organization=organization)
+
+
+@pytest.fixture
 def old_key(organization, workspace, user):
     """A key with every setting a person can give it."""
     project = AgentccProject.no_workspace_objects.create(
@@ -238,6 +250,131 @@ def test_a_replacement_stays_with_its_person_and_its_workspace(
     assert response.status_code == 403, response.json()
     assert gateway.made == []
     assert gateway.imported == []
+
+
+def _set_scope(key, tagged, workspace):
+    """Make ``key`` one of ``workspace``, by its own tag or only by that of its
+    project, or one of the whole organization."""
+    AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(
+        workspace=workspace if tagged == "the key" else None
+    )
+    AgentccProject.no_workspace_objects.filter(pk=key.project_id).update(
+        workspace=workspace if tagged == "its project" else None
+    )
+    key.refresh_from_db()
+
+
+@pytest.mark.parametrize(
+    "given", [{}, {"project_id": None}], ids=["project kept", "project taken away"]
+)
+@pytest.mark.parametrize("old_key_ends", [True, False], ids=["ends", "stays"])
+@pytest.mark.parametrize("tagged", ["the key", "its project", "neither"])
+def test_only_a_replacement_of_an_organization_wide_key_is_organization_wide(
+    gateway, client_of, organization, user, old_key, tagged, old_key_ends, given
+):
+    # Not the default workspace, so that no default can stand in for it.
+    active = Workspace.objects.create(
+        name="Second workspace", organization=organization, created_by=user
+    )
+    _set_scope(old_key, tagged, active)
+    client, _ = client_of("admin", active)
+
+    response = _replace(client, old_key, revoke_rotated_key=old_key_ends, **given)
+
+    assert response.status_code == 201, response.json()
+    organization_wide = tagged == "neither" and old_key_ends
+    new_key = _new_key()
+    assert new_key.workspace_id == (None if organization_wide else active.id)
+    assert new_key.project_id == (None if given else old_key.project_id)
+    # The gateway is told the same workspace as the row has.
+    sent = gateway.made[0]["metadata"]
+    assert sent.get("workspace_id") == (None if organization_wide else str(active.id))
+
+
+def test_an_organization_wide_key_is_replaced_without_a_workspace(
+    gateway, admin_without_workspace, workspace, user, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+
+    response = _replace(admin_without_workspace, old_key)
+
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.user_id, new_key.workspace_id) == (user.pk, None)
+    assert new_key.project_id == old_key.project_id
+    assert "workspace_id" not in gateway.made[0]["metadata"]
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.REVOKED
+
+
+def test_a_replacement_gets_a_project_of_a_workspace_only_from_there(
+    gateway, client_of, admin_without_workspace, organization, workspace, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+    project = AgentccProject.no_workspace_objects.create(
+        organization=organization, workspace=workspace, name="checkout"
+    )
+
+    refused = _replace(admin_without_workspace, old_key, project_id=str(project.id))
+
+    assert refused.status_code == 403, refused.json()
+    assert refused.json()["code"] == "personal_key_workspace_required"
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key, project_id=str(project.id))
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.workspace_id, new_key.project_id) == (workspace.id, project.id)
+    assert gateway.made[0]["metadata"]["workspace_id"] == str(workspace.id)
+
+
+@pytest.mark.parametrize("tagged", ["the key", "its project"])
+def test_a_key_of_a_workspace_is_replaced_only_from_there(
+    gateway, client_of, admin_without_workspace, workspace, old_key, tagged
+):
+    _set_scope(old_key, tagged, workspace)
+
+    refused = _replace(admin_without_workspace, old_key)
+
+    assert refused.status_code == 403, refused.json()
+    assert "belongs to a workspace" in refused.json()["message"]
+    assert gateway.made == []
+    old_key.refresh_from_db()
+    assert old_key.status == AgentccAPIKey.ACTIVE
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key)
+    assert response.status_code == 201, response.json()
+    new_key = _new_key()
+    assert (new_key.workspace_id, new_key.project_id) == (
+        workspace.id,
+        old_key.project_id,
+    )
+
+
+def test_a_key_made_beside_one_that_stays_needs_a_workspace(
+    gateway, client_of, admin_without_workspace, workspace, old_key
+):
+    _set_scope(old_key, "neither", workspace)
+
+    refused = _replace(admin_without_workspace, old_key, revoke_rotated_key=False)
+
+    assert refused.status_code == 403, refused.json()
+    assert refused.json()["code"] == "personal_key_workspace_required"
+    assert gateway.made == []
+
+    client, _ = client_of("admin", workspace)
+    response = _replace(client, old_key, revoke_rotated_key=False)
+    assert response.status_code == 201, response.json()
+    # Its settings come from the old key, its workspace from the request.
+    new_key = _new_key()
+    assert new_key.allowed_models == ["gpt-4o-mini"]
+    assert new_key.workspace_id == workspace.id
+    old_key.refresh_from_db()
+    assert (old_key.status, old_key.workspace_id) == (AgentccAPIKey.ACTIVE, None)
 
 
 @pytest.mark.parametrize("old_key_ends", [True, False], ids=["ends", "stays"])

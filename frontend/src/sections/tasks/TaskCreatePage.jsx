@@ -10,7 +10,10 @@ import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
-import { withoutFieldName } from "src/sections/common/EvalsTasks/task_execution";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
@@ -26,6 +29,10 @@ import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
+import {
+  webhookErrors,
+  webhookPayload,
+} from "src/sections/common/EvalsTasks/task_webhook";
 import { EVAL_TASK_DATASET_SOURCE_URL } from "./datasetSourceApi";
 
 const DatasetSourceTaskValidationSchema = z
@@ -253,9 +260,15 @@ const TaskCreatePage = () => {
       return;
     }
 
-    const samplingError = samplingContextError(getValues());
+    const rawValues = getValues();
+    const samplingError = samplingContextError(rawValues);
     if (samplingError) {
       enqueueSnackbar(samplingError, { variant: "error" });
+      return;
+    }
+    const firstWebhookError = Object.values(webhookErrors(rawValues))[0];
+    if (firstWebhookError) {
+      enqueueSnackbar(firstWebhookError, { variant: "error" });
       return;
     }
     const {
@@ -287,6 +300,8 @@ const TaskCreatePage = () => {
       evals_details: evalsDetails,
       start_date: startDate,
       end_date: endDate,
+      ...executionPayload(rawValues),
+      ...webhookPayload(rawValues),
     };
     createTask({
       endpoint: endpoints.project.createEvalTask(),

@@ -1,4 +1,4 @@
-import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import type { AgentChoice } from "src/sections/simulate/epochs/NewEpochDrawer";
 import { isExternalAgentSource } from "src/sections/simulate/epochs/epochGroups";
 

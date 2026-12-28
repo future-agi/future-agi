@@ -26,6 +26,10 @@ pytestmark = pytest.mark.django_db
 
 API_KEYS_URL = "/agentcc/api-keys/"
 GUARDRAIL_POLICIES_URL = "/agentcc/guardrail-policies/"
+KEY_OF_A_WORKSPACE = (
+    "This gateway API key belongs to a workspace. Switch to that workspace to "
+    "change or revoke it."
+)
 
 
 def _org_user(organization, level, role, workspaces=()):
@@ -87,6 +91,91 @@ def _call(
 
 def _gateway_ids(response):
     return {row["gateway_key_id"] for row in response.data["result"]}
+
+
+# Every way to change a key: method, viewset action, path suffix and body. The
+# order lets all of them succeed one after the other on one key.
+KEY_CHANGES = {
+    "patch": ("patch", "partial_update", "", {"name": "renamed"}),
+    "put": ("put", "update", "", {"name": "renamed"}),
+    "rotate secret": (
+        "post",
+        "rotate_secret",
+        "rotate-secret/",
+        {"grace_period": "24h"},
+    ),
+    "end grace period": ("post", "end_grace_period", "end-grace-period/", None),
+    "revoke": ("post", "revoke", "revoke/", None),
+    "delete": ("delete", "destroy", "", None),
+}
+CHANGED = {
+    **dict.fromkeys(KEY_CHANGES, status.HTTP_200_OK),
+    "delete": status.HTTP_204_NO_CONTENT,
+}
+
+
+def _change(user, key, *, organization, workspace):
+    """The responses to every change of ``key``, by the names in KEY_CHANGES."""
+    return {
+        name: _call(
+            method,
+            action,
+            f"{API_KEYS_URL}{key.id}/{suffix}",
+            user,
+            organization=organization,
+            workspace=workspace,
+            data=data,
+            pk=str(key.id),
+        )
+        for name, (method, action, suffix, data) in KEY_CHANGES.items()
+    }
+
+
+def _statuses(responses):
+    return {name: response.status_code for name, response in responses.items()}
+
+
+def _replace(user, key, *, organization, workspace, **given):
+    """The response to a new key that takes the place of ``key``."""
+    return _call(
+        "post",
+        "create",
+        API_KEYS_URL,
+        user,
+        organization=organization,
+        workspace=workspace,
+        data={
+            "name": key.name,
+            "rotates_key_id": str(key.id),
+            "revoke_rotated_key": True,
+            **given,
+        },
+    )
+
+
+def _as_found(workspace, found):
+    """``workspace`` as a request holds it when it is inactive or deleted, or no
+    workspace at all."""
+    if found == "none":
+        return None
+    workspace.is_active = found != "inactive"
+    workspace.deleted = found == "deleted"
+    return workspace
+
+
+@pytest.fixture
+def key_gateway():
+    """The gateway behind the key service: it makes one key and takes changes."""
+    with patch("agentcc.services.auth_bridge.get_gateway_client") as get_client:
+        client = get_client.return_value
+        client.create_key.return_value = {
+            "id": "gw-made",
+            "key": "sk-agentcc-made-secret",
+            "key_prefix": "sk-agentcc-m",
+            "models": [],
+            "providers": [],
+        }
+        yield client
 
 
 def _policy_payload(name, key_ids):
@@ -640,6 +729,319 @@ class TestAgentccAPIKeyNoWorkspaceRule:
         assert list_resp.status_code == status.HTTP_200_OK
         assert list_resp.data["result"] == []
         assert detail_resp.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.mark.parametrize(
+        "level, role",
+        [
+            (Level.ADMIN, OrganizationRoles.ADMIN),
+            (Level.OWNER, OrganizationRoles.OWNER),
+        ],
+    )
+    @pytest.mark.parametrize("key_name", ["default_key", "key_b", "project_b_key"])
+    def test_admin_and_owner_without_workspace_only_read_a_workspace_key(
+        self, key_gateway, organization, scoped_keys, level, role, key_name
+    ):
+        admin = _org_user(organization, level, role)
+        key = scoped_keys[key_name]
+
+        detail = _call(
+            "get",
+            "retrieve",
+            f"{API_KEYS_URL}{key.id}/",
+            admin,
+            organization=organization,
+            workspace=None,
+            pk=str(key.id),
+        )
+        responses = _change(admin, key, organization=organization, workspace=None)
+
+        assert detail.status_code == status.HTTP_200_OK
+        assert _statuses(responses) == dict.fromkeys(
+            KEY_CHANGES, status.HTTP_403_FORBIDDEN
+        )
+        messages = {response.data["message"] for response in responses.values()}
+        assert messages == {KEY_OF_A_WORKSPACE}
+        key_gateway.update_key.assert_not_called()
+        key_gateway.import_keys.assert_not_called()
+        key_gateway.revoke_key.assert_not_called()
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status, stored.deleted) == (
+            key.name,
+            AgentccAPIKey.ACTIVE,
+            False,
+        )
+
+    @pytest.mark.parametrize("found", ["none", "inactive", "deleted"])
+    def test_admin_without_workspace_changes_an_organization_wide_key(
+        self, key_gateway, organization, two_workspaces, scoped_keys, found
+    ):
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+        key = scoped_keys["org_key"]
+        # A grace period needs a secret that the rotation replaced.
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(key_hash="0" * 64)
+
+        responses = _change(
+            admin,
+            key,
+            organization=organization,
+            workspace=_as_found(two_workspaces[1], found),
+        )
+
+        assert _statuses(responses) == CHANGED
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status, stored.deleted) == (
+            "renamed",
+            AgentccAPIKey.REVOKED,
+            True,
+        )
+        assert stored.workspace_id is None
+
+
+@pytest.fixture(
+    params=[
+        (Level.MEMBER, OrganizationRoles.MEMBER),
+        (Level.ADMIN, OrganizationRoles.ADMIN),
+    ],
+    ids=["member", "admin"],
+)
+def maker(request, organization, two_workspaces):
+    """Someone who can make keys in both workspaces."""
+    level, role = request.param
+    return _org_user(organization, level, role, two_workspaces)
+
+
+class TestAPIKeyNeedsAnActiveWorkspace:
+    """A workspace that is inactive or deleted counts as no workspace."""
+
+    @pytest.mark.parametrize("found", ["inactive", "deleted"])
+    @pytest.mark.parametrize("key_name", ["key_b", "project_b_key"])
+    def test_a_key_of_such_a_workspace_is_only_read(
+        self,
+        key_gateway,
+        organization,
+        two_workspaces,
+        maker,
+        scoped_keys,
+        key_name,
+        found,
+    ):
+        key = scoped_keys[key_name]
+        # A member changes only a key that is theirs.
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=maker)
+        in_b = {
+            "organization": organization,
+            "workspace": _as_found(two_workspaces[1], found),
+        }
+
+        responses = _change(maker, key, **in_b)
+        responses["replace"] = _replace(maker, key, **in_b)
+        responses["replace, no project"] = _replace(maker, key, **in_b, project_id=None)
+
+        assert set(_statuses(responses).values()) == {status.HTTP_403_FORBIDDEN}
+        messages = {response.data["message"] for response in responses.values()}
+        assert messages == {KEY_OF_A_WORKSPACE}
+        assert key_gateway.method_calls == []
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status, stored.deleted) == (
+            key.name,
+            AgentccAPIKey.ACTIVE,
+            False,
+        )
+
+    @pytest.mark.parametrize("found", ["inactive", "deleted"])
+    def test_a_member_does_not_change_an_organization_wide_key_without_one(
+        self, key_gateway, organization, two_workspaces, scoped_keys, found
+    ):
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, two_workspaces
+        )
+        key = scoped_keys["org_key"]
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=member)
+        in_b = {
+            "organization": organization,
+            "workspace": _as_found(two_workspaces[1], found),
+        }
+
+        responses = _change(member, key, **in_b)
+        responses["replace"] = _replace(member, key, **in_b)
+
+        assert set(_statuses(responses).values()) == {status.HTTP_403_FORBIDDEN}
+        assert key_gateway.method_calls == []
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status) == (key.name, AgentccAPIKey.ACTIVE)
+
+    @pytest.mark.parametrize("found", ["none", "inactive", "deleted"])
+    def test_a_replacement_does_not_get_a_project_of_a_workspace_without_one(
+        self, key_gateway, organization, two_workspaces, scoped_keys, found
+    ):
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+        key = scoped_keys["org_key"]
+
+        response = _replace(
+            admin,
+            key,
+            organization=organization,
+            workspace=_as_found(two_workspaces[1], found),
+            project_id=str(scoped_keys["project_b_key"].project_id),
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        assert response.data["code"] == "personal_key_workspace_required"
+        assert key_gateway.method_calls == []
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert stored.status == AgentccAPIKey.ACTIVE
+
+
+class TestNewAPIKeyBelongsToItsWorkspace:
+    """A new key is made in the workspace of the request and is changed there."""
+
+    @pytest.fixture
+    def key_made_in_b(self, key_gateway, organization, two_workspaces, maker):
+        _, workspace_b = two_workspaces
+        response = _call(
+            "post",
+            "create",
+            API_KEYS_URL,
+            maker,
+            organization=organization,
+            workspace=workspace_b,
+            data={"name": "made-in-b"},
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        return AgentccAPIKey._base_manager.get(pk=response.data["result"]["id"])
+
+    def test_it_is_not_reached_from_another_workspace(
+        self, key_gateway, organization, two_workspaces, maker, key_made_in_b
+    ):
+        workspace_a, workspace_b = two_workspaces
+        in_a = {"organization": organization, "workspace": workspace_a}
+        key = key_made_in_b
+
+        listed = _call("get", "list", API_KEYS_URL, maker, **in_a)
+        assert listed.status_code == status.HTTP_200_OK
+        assert _gateway_ids(listed) == set()
+        detail = _call(
+            "get",
+            "retrieve",
+            f"{API_KEYS_URL}{key.id}/",
+            maker,
+            **in_a,
+            pk=str(key.id),
+        )
+        assert detail.status_code == status.HTTP_404_NOT_FOUND
+        assert _statuses(_change(maker, key, **in_a)) == dict.fromkeys(
+            KEY_CHANGES, status.HTTP_404_NOT_FOUND
+        )
+        replaced = _replace(maker, key, **in_a)
+        assert replaced.status_code == status.HTTP_404_NOT_FOUND
+
+        key_gateway.create_key.assert_called_once()
+        key_gateway.update_key.assert_not_called()
+        key_gateway.import_keys.assert_not_called()
+        key_gateway.revoke_key.assert_not_called()
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status, stored.deleted, stored.workspace_id) == (
+            "made-in-b",
+            AgentccAPIKey.ACTIVE,
+            False,
+            workspace_b.id,
+        )
+
+    def test_it_is_listed_and_changed_in_its_own_workspace(
+        self, key_gateway, organization, two_workspaces, maker, key_made_in_b
+    ):
+        _, workspace_b = two_workspaces
+        in_b = {"organization": organization, "workspace": workspace_b}
+        key = key_made_in_b
+        assert (key.workspace_id, key.user_id) == (workspace_b.id, maker.id)
+        sent = key_gateway.create_key.call_args.kwargs["metadata"]
+        assert sent["workspace_id"] == str(workspace_b.id)
+
+        listed = _call("get", "list", API_KEYS_URL, maker, **in_b)
+        assert _gateway_ids(listed) == {"gw-made"}
+        detail = _call(
+            "get",
+            "retrieve",
+            f"{API_KEYS_URL}{key.id}/",
+            maker,
+            **in_b,
+            pk=str(key.id),
+        )
+        assert detail.status_code == status.HTTP_200_OK
+        assert _statuses(_change(maker, key, **in_b)) == CHANGED
+
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.name, stored.status, stored.deleted) == (
+            "renamed",
+            AgentccAPIKey.REVOKED,
+            True,
+        )
+
+    def test_a_replacement_without_the_project_stays_in_its_workspace(
+        self, key_gateway, organization, two_workspaces, maker, scoped_keys
+    ):
+        workspace_a, workspace_b = two_workspaces
+        # Only its project makes this key one of workspace B.
+        key = scoped_keys["project_b_key"]
+        AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=maker)
+        in_a = {"organization": organization, "workspace": workspace_a}
+        in_b = {"organization": organization, "workspace": workspace_b}
+
+        response = _replace(maker, key, **in_b, project_id=None)
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        new_key = AgentccAPIKey._base_manager.get(pk=response.data["result"]["id"])
+        assert (new_key.workspace_id, new_key.project_id) == (workspace_b.id, None)
+        sent = key_gateway.create_key.call_args.kwargs["metadata"]
+        assert sent["workspace_id"] == str(workspace_b.id)
+        listed_in_a = _call("get", "list", API_KEYS_URL, maker, **in_a)
+        assert "gw-made" not in _gateway_ids(listed_in_a)
+        listed_in_b = _call("get", "list", API_KEYS_URL, maker, **in_b)
+        assert "gw-made" in _gateway_ids(listed_in_b)
+
+    @pytest.mark.parametrize(
+        "level, role",
+        [
+            (Level.ADMIN, OrganizationRoles.ADMIN),
+            (Level.OWNER, OrganizationRoles.OWNER),
+        ],
+    )
+    @pytest.mark.parametrize("found", ["none", "inactive", "deleted"])
+    def test_it_is_not_made_without_an_active_workspace(
+        self, key_gateway, organization, two_workspaces, level, role, found
+    ):
+        response = _call(
+            "post",
+            "create",
+            API_KEYS_URL,
+            _org_user(organization, level, role),
+            organization=organization,
+            workspace=_as_found(two_workspaces[1], found),
+            data={"name": "no-workspace"},
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
+        # CreateKeyDialog.jsx in the dashboard knows this code.
+        assert response.data["code"] == "personal_key_workspace_required"
+        assert response.data["message"] == (
+            "Choose or join a workspace to create API keys."
+        )
+        key_gateway.create_key.assert_not_called()
+        assert not AgentccAPIKey._base_manager.filter(
+            organization=organization
+        ).exists()
+
+    def test_a_workspace_of_another_organization_does_not_count(
+        self, organization, two_workspaces
+    ):
+        from agentcc.permissions import active_workspace
+
+        workspace_a, _ = two_workspaces
+        request = SimpleNamespace(organization=organization, workspace=workspace_a)
+        assert active_workspace(request) is workspace_a
+
+        request.organization = Organization.objects.create(name="API Key Scope Other")
+        assert active_workspace(request) is None
 
 
 def _jwt_client(user, organization, workspace=None):

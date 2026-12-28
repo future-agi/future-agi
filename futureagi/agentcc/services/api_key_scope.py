@@ -5,8 +5,20 @@ from typing import Any
 
 from django.db.models import Q, QuerySet
 
+from accounts.models.workspace import Workspace
 from agentcc.models import AgentccAPIKey
 from tfc.utils.base_viewset import reads_every_workspace, withholds_workspace_rows
+
+
+def workspace_of(api_key: AgentccAPIKey) -> Workspace | None:
+    """The workspace ``api_key`` belongs to: its own, or else its project's.
+
+    None for an organization-wide key.
+    """
+    if api_key.workspace_id is not None:
+        return api_key.workspace
+    project = api_key.project
+    return project.workspace if project is not None else None
 
 
 def scope_api_keys_for_request(

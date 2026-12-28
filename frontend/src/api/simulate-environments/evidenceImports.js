@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { getApiErrorData } from "src/utils/apiError";
 import { apiPath } from "src/api/contracts/api-surface";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -10,7 +11,10 @@ import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax,
 } from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
-import { designNotSaved, isDesignEnvId } from "./designEnvironment";
+import {
+  designNotSaved,
+  isDesignEnvId,
+} from "src/api/simulate-environments/designDrafts";
 import {
   ENVIRONMENT_LIST_STALE_TIME_MS,
   ENVIRONMENT_UPDATE_RESOURCE,
@@ -274,8 +278,7 @@ const staleReviewCodes = new Set([
 ]);
 
 const isStaleReview = (error, status) =>
-  status === 409 &&
-  staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+  status === 409 && staleReviewCodes.has(getApiErrorData(error).error);
 
 // The import and its review, which lives under the import's key.
 const refreshReview = (client, envId, importId) =>
@@ -306,7 +309,13 @@ export function useAddEvidenceCases(envId, importId) {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (
-      /** @type {{ caseIds: string[], drafts?: any }} */ { caseIds, drafts },
+      /**
+       * @type {{
+       *   caseIds: string[],
+       *   drafts?: Partial<Record<"environment" | "suite", import("./versions").VersionDraft | null>>,
+       * }}
+       */
+      { caseIds, drafts },
     ) => {
       const expectedDrafts = expectedDraftsOf(drafts);
       const signature = JSON.stringify({ caseIds, expectedDrafts });

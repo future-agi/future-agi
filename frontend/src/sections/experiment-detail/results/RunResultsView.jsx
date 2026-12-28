@@ -110,6 +110,7 @@ import {
   columnNamesById,
   columnTypesByName,
   displayInputs,
+  markedInputNames,
 } from "./cells/displayInputs";
 import EvalDetailsDialog from "./EvalDetailsDialog";
 import ResultDrawer from "./ResultDrawer";
@@ -983,6 +984,7 @@ const RunResultsView = ({
       inputTypes,
       inputPreviewField: inputsPreviewChoice(
         rows.map((r) => ({ inputs: displayInputs(r?.inputs, inputNames) })),
+        markedInputNames(datasetColumns),
       ).field,
       taskSuite,
       search,
@@ -1016,6 +1018,7 @@ const RunResultsView = ({
       taskSuite,
       inputNames,
       inputTypes,
+      datasetColumns,
     ],
   );
 

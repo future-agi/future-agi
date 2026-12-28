@@ -732,6 +732,19 @@ def _count_session_evals(
 _MAX_EVIDENCE_PAGE_SESSIONS = 500
 
 
+def _asked_question(config: Any) -> dict[str, Any] | None:
+    """The question an Instant eval's answer belongs to, or None for any other
+    eval. Its score says which answer was given, not that one passed; only
+    ``problem_answer``, where the question names one, says which is bad."""
+    meta = (config.config or {}).get("instant_eval") if config else None
+    if not isinstance(meta, dict) or not meta.get("question"):
+        return None
+    return {
+        "question": meta["question"],
+        "problem_answer": meta.get("problem_answer") or None,
+    }
+
+
 def _merge_trace_evidence(parts: list[TraceEvidence]) -> TraceEvidence:
     """Merge chunked session-page evidence reads, keeping strict verdicts dominant."""
     elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
@@ -4874,6 +4887,9 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 eval_logger_source,
                 eval_logger_version_column,
             )
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                _parse_output_str_list,
+            )
 
             analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(SESSION_LIST_WALL_DEADLINE_MS)
@@ -4909,6 +4925,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         output_bool,
                         output_float,
                         output_str,
+                        output_str_list,
                         error,
                         error_message,
                         eval_explanation,
@@ -4924,6 +4941,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             eval_scan.output_bool,
                             eval_scan.output_float,
                             eval_scan.output_str,
+                            eval_scan.output_str_list,
                             eval_scan.error,
                             eval_scan.error_message,
                             eval_scan.eval_explanation,
@@ -5003,7 +5021,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                         score_val = None
                         status = "success"
                     else:
-                        result_label = ""
+                        # A choice that has no score is stored in this list alone.
+                        result_label = ", ".join(
+                            _parse_output_str_list(log.get("output_str_list"))
+                        )
                         score_val = None
                         status = "success"
 
@@ -5047,6 +5068,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                             "eval_id": str(config.id) if config else None,
                             "eval_name": config.name if config else None,
                             "model": config.model if config else None,
+                            "asked": _asked_question(config),
                             "detail": {
                                 "eval_name": config.name if config else None,
                                 "model": config.model if config else None,

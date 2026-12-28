@@ -10,6 +10,7 @@ import {
   valueProblem,
 } from "src/sections/annotations/queues/utils/label-rules";
 import { isLabelValueEmpty } from "src/sections/annotations/queues/utils/label-value";
+import { isSecondClick } from "./doubleClick";
 import { Press } from "./reader/ReaderParts";
 import { inWords } from "./reader/words";
 import { kbdSx } from "./screenStyles";
@@ -325,6 +326,7 @@ export function AnnotationForm({
   labels,
   answers,
   hasNext,
+  openedAt,
   onNext,
   onClose,
   onAddLabel,
@@ -338,6 +340,10 @@ export function AnnotationForm({
   useEffect(() => {
     fields()[0]?.focus({ preventScroll: true });
   }, [sessionId]);
+  // Annotate stood where Next session or Done is until the form opened.
+  const pressed = (go) => (event) => {
+    if (!isSecondClick(event, openedAt)) go();
+  };
   const onKeyDown = (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
@@ -441,7 +447,7 @@ export function AnnotationForm({
                 variant="contained"
                 color="primary"
                 size="medium"
-                onClick={onNext}
+                onClick={pressed(onNext)}
               >
                 Next session
               </Button>
@@ -451,7 +457,7 @@ export function AnnotationForm({
               variant="outlined"
               color="inherit"
               size="medium"
-              onClick={onClose}
+              onClick={pressed(onClose)}
             >
               Done
             </Button>
@@ -474,6 +480,8 @@ AnnotationForm.propTypes = {
   labels: PropTypes.array.isRequired,
   answers: PropTypes.object.isRequired,
   hasNext: PropTypes.bool,
+  // A ref: when a press opened the form, which goes on from session to session.
+  openedAt: PropTypes.shape({ current: PropTypes.number }).isRequired,
   onNext: PropTypes.func,
   onClose: PropTypes.func.isRequired,
   onAddLabel: PropTypes.func.isRequired,

@@ -104,6 +104,28 @@ def test_kind_table(kind, fix, chip, action):
     assert (out["action"]["id"], out["action"]["label"]) == action
 
 
+@pytest.mark.parametrize(
+    ("value", "project_value", "hib", "below"),
+    [
+        (0.4, 0.44, True, True),
+        (0.44, 0.44, True, False),
+        (0.6, 0.44, True, False),
+        (0.6, 0.44, False, True),
+        (None, 0.44, True, False),
+        (0.4, None, True, False),
+    ],
+)
+def test_below_average_is_only_said_of_a_topic_that_is(
+    value, project_value, hib, below
+):
+    # The last kind of fix also takes topics with nothing to compare, and every
+    # falls-short topic: "low" alone does not say it is below the average.
+    row = {**topic_row("t", "Documents", unresolved=5), "measure": {"value": value}}
+    assert fixfirst.is_below(row, project_value, hib=hib) is below
+    out = fixfirst.item_for(row, "low", unit_many="sessions", below=below)
+    assert out["chips"] == (["always_low"] if below else [])
+
+
 def test_a_small_topic_is_no_high_volume():
     row = topic_row("t", "Compliance documents", unresolved=1)
     chips = {

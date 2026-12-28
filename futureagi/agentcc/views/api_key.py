@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from contextlib import nullcontext
 
 import structlog
 from django.db import transaction
@@ -16,9 +15,13 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.permissions import (
+    GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE,
+    GATEWAY_KEY_WORKSPACE_REQUIRED,
+    GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
     CanManageGatewayAPIKeys,
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    active_workspace,
     is_gateway_admin,
 )
 from agentcc.serializers.api_key import (
@@ -43,7 +46,7 @@ from agentcc.services import (
     key_replacement,
     org_config_writer,
 )
-from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.api_key_scope import scope_api_keys_for_request, workspace_of
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.key_budget_follow import (
@@ -232,6 +235,12 @@ class AgentccAPIKeyViewSet(
             given = request.data if isinstance(request.data, dict) else {}
             expiry_copied = False
 
+            # Only a key that takes the place of an organization-wide one can be
+            # made without a workspace.
+            workspace = active_workspace(request)
+            if workspace is None and not revoke_rotated_key:
+                return self._workspace_required()
+
             if rotates_key_id is not None:
                 source_key = self.get_queryset().get(id=rotates_key_id)
                 if refusal := self._refuse_key_change(request, source_key):
@@ -290,6 +299,24 @@ class AgentccAPIKeyViewSet(
             elif source_key is not None and "project_id" not in given:
                 project = source_key.project
 
+            # A new key belongs to the active workspace, also when it is made beside
+            # a key that stays. A replacement belongs to the workspace of the key
+            # that it ends, whatever project the request gives it. The replacement
+            # of an organization-wide key is organization-wide too, unless the
+            # request gives it a project of a workspace: then it belongs to the
+            # active workspace.
+            key_workspace = workspace
+            if source_key is not None and revoke_rotated_key:
+                key_workspace = workspace_of(source_key)
+                if (
+                    key_workspace is None
+                    and project is not None
+                    and project.workspace_id is not None
+                ):
+                    if workspace is None:
+                        return self._workspace_required()
+                    key_workspace = workspace
+
             # A replacement stays with the person of the key that it ends. A key
             # made beside one that stays belongs to whoever makes it.
             person = (
@@ -313,13 +340,8 @@ class AgentccAPIKeyViewSet(
             if data.get("expires_at") is not None:
                 provision_kwargs["expires_at"] = data["expires_at"]
 
-            # A new key belongs to the workspace it is made in, a replacement to
-            # the one of the old key.
-            with (
-                nullcontext()
-                if source_key is None
-                else restored_workspace_context(workspace=source_key.workspace)
-            ):
+            # The row and the gateway both take the key's workspace from the context.
+            with restored_workspace_context(workspace=key_workspace):
                 api_key, raw_key = auth_bridge.provision_key(**provision_kwargs)
 
             gateway_failed = False
@@ -457,6 +479,13 @@ class AgentccAPIKeyViewSet(
             logger.exception("api_key_create_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def _workspace_required(self):
+        return self._gm.custom_error_response(
+            status.HTTP_403_FORBIDDEN,
+            GATEWAY_KEY_WORKSPACE_REQUIRED_MESSAGE,
+            code=GATEWAY_KEY_WORKSPACE_REQUIRED,
+        )
+
     def _not_replaced(self, reason, code=key_replacement.REFUSED_CODE):
         return self._gm.custom_error_response(
             status.HTTP_409_CONFLICT, reason, code=code
@@ -524,11 +553,23 @@ class AgentccAPIKeyViewSet(
     def _refuse_key_change(self, request, api_key, updated_fields=()):
         """Return a 403 response when the caller may not change ``api_key``.
 
-        An organization Owner or Admin changes every key. Anyone else changes
-        only a key that was created for them, and not its limits.
+        A key of a workspace is changed only from that workspace while it is
+        active: an organization Owner or Admin without an active workspace
+        reads it and does not change it. Otherwise an Owner or Admin changes
+        every key. Anyone else needs an active workspace, and changes only a key
+        that was created for them, and not its limits.
         """
+        # For a request with an active workspace, get_queryset already leaves out
+        # the keys of the other workspaces.
+        workspace = active_workspace(request)
+        if workspace is None and workspace_of(api_key) is not None:
+            return self._gm.forbidden_response(GATEWAY_KEY_OF_A_WORKSPACE_MESSAGE)
         if is_gateway_admin(request):
             return None
+        if workspace is None:
+            return self._gm.forbidden_response(
+                "Choose or join a workspace to change or revoke a gateway API key."
+            )
         if api_key.user_id is None or api_key.user_id != request.user.pk:
             return self._gm.forbidden_response(
                 "Only an organization Owner or Admin can change or revoke a "

@@ -69,9 +69,10 @@ describe("a turn without a reading", () => {
     });
     const [first, second] = document.querySelectorAll(".turn");
     expect(first.querySelector(".facts").textContent).toMatch(
-      /^\d\d:\d\d:\d\d 1\.2 s 3,408 tokens \$0\.0056$/,
+      // In the browser's own language: "9:00:00 AM" or "09:00:00".
+      /^\d{1,2}:\d\d:\d\d(\s[AP]M)? 1\.2 s 3,408 tokens \$0\.0056$/,
     );
-    expect(first).toHaveAccessibleName(/^Turn 1 of 2, \d\d:\d\d$/);
+    expect(first).toHaveAccessibleName(/^Turn 1 of 2, \d{1,2}:\d\d(\s[AP]M)?$/);
     fireEvent.click(within(second).getByRole("button", { name: "Open trace" }));
     expect(onTurn).toHaveBeenCalledWith("trace", 1);
     fireEvent.click(

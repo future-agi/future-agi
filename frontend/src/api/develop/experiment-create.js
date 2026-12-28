@@ -200,9 +200,15 @@ export function useExperimentSampleTable(
         columns: r.column_config ?? [],
         rows: r.table ?? [],
         total: r.metadata?.total_rows ?? null,
+        // How many there will be, only while more rows are on their way.
+        expected: r.metadata?.expected_rows ?? null,
         datasetName: r.metadata?.dataset_name ?? null,
       };
     },
+    refetchInterval: (query) =>
+      query.state.data?.data?.result?.metadata?.expected_rows != null
+        ? 5000
+        : false,
     enabled: Boolean(datasetId) && enabled,
     // A pending/refused selection must never show the previous version's rows.
     placeholderData: undefined,

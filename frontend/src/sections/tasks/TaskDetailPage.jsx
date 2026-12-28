@@ -26,6 +26,7 @@ import {
 } from "src/sections/common/EvalsTasks/task_execution";
 import {
   settleWebhookAfterSave,
+  webhookErrors,
   webhookPayload,
 } from "src/sections/common/EvalsTasks/task_webhook";
 import { SpendNotice } from "src/sections/common/EvalsTasks/TaskExecutionFields";
@@ -427,6 +428,12 @@ const TaskDetailPage = () => {
       const samplingError = samplingContextError(data);
       if (samplingError) {
         enqueueSnackbar(samplingError, { variant: "error" });
+        setConfirmMode(null);
+        return;
+      }
+      const firstWebhookError = Object.values(webhookErrors(data))[0];
+      if (firstWebhookError) {
+        enqueueSnackbar(firstWebhookError, { variant: "error" });
         setConfirmMode(null);
         return;
       }

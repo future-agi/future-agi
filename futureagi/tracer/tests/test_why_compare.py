@@ -339,7 +339,7 @@ def test_a_stretch_neither_the_change_nor_what_it_replaced_ran_in_is_not_read():
         ]
         switched = {**MODEL, "replaces": "openai/gpt-4o"}
         found, seen = run_compare(cells, candidate=switched, after=saturday)
-        assert seen[0][1]["replaces"] == "openai/gpt-4o"
+        assert "openai/gpt-4o" in seen[0][1]["own_models"]
         assert found["share"] == pytest.approx(0.5)
         return found["later_share"]
 

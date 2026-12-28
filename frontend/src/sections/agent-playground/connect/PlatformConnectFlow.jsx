@@ -10,10 +10,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { useCapabilities } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import {
-  AGENT_TYPES,
-  connectPromptError,
-} from "src/sections/agents/constants";
+import { AGENT_TYPES, connectPromptError } from "src/api/agents/agentConstants";
 import Field from "src/sections/simulate/environments/components/Field";
 import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/countryCodes";
 import {
@@ -27,7 +24,7 @@ import { refreshAgentLinks } from "src/api/agents/agentLinks";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
-import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
+import { DISABLED_FALLBACK } from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
 import ConnectTracingProjectLine, {
@@ -285,7 +282,9 @@ export default function PlatformConnectFlow({
           ? {
               description: form.systemPrompt.trim(),
               websocket_url: form.endpointUrl.trim(),
-              ...(form.modelName.trim() ? { model: form.modelName.trim() } : {}),
+              ...(form.modelName.trim()
+                ? { model: form.modelName.trim() }
+                : {}),
               ...(form.apiKey.trim()
                 ? {
                     authentication_method: "api_key",

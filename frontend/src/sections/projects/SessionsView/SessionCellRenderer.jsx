@@ -8,6 +8,7 @@ import CustomJsonViewer, {
 } from "src/components/custom-json-viewer/CustomJsonViewer";
 import { isJson } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
 import CustomTooltip from "src/components/tooltip";
+import { formatDuration } from "src/utils/format-time";
 import { formatCost } from "../LLMTracing/formatters";
 import ObservedUsageValue from "../LLMTracing/Renderers/ObservedUsageValue";
 
@@ -35,6 +36,30 @@ const formatDate = (date) => {
   } catch (e) {
     return "-";
   }
+};
+
+/** "2h 26m", "28m 23s"; under a minute to the tenth, "12.5s", and under a
+ * second to the millisecond. */
+const durationText = (value) => {
+  if (value == null) return "-";
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return `${value}s`;
+  const short = Number(seconds.toFixed(seconds < 1 ? 3 : 1));
+  if (short < 60) return `${short}s`;
+  if (seconds < 60) return "1m";
+  return formatDuration(
+    seconds < 3600 ? Math.floor(seconds) : seconds - (seconds % 60),
+  );
+};
+
+/** A cost to three digits below a dollar and to the cent above; the whole
+ * amount is on hover. */
+const shortCost = (value) => {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    return formatCost(value);
+  return formatCost(
+    Number(Math.abs(value) < 1 ? value.toPrecision(3) : value.toFixed(2)),
+  );
 };
 
 const SessionCellRenderer = (params) => {
@@ -74,7 +99,11 @@ const SessionCellRenderer = (params) => {
             gap: 0.5,
             typography: "s2",
             fontWeight: 500,
-            color: pass ? "success.main" : n <= 0 ? "error.main" : "text.primary",
+            color: pass
+              ? "success.main"
+              : n <= 0
+                ? "error.main"
+                : "text.primary",
           }}
         >
           <Iconify
@@ -125,7 +154,7 @@ const SessionCellRenderer = (params) => {
             marginRight="7px"
             sx={{ flexShrink: 0 }}
           />
-          {value}s
+          {durationText(value)}
         </Box>
       );
     }
@@ -142,7 +171,7 @@ const SessionCellRenderer = (params) => {
     if (colId === "total_cost") {
       return (
         <Box display="flex" alignItems="center" justifyContent={VALUE_JUSTIFY}>
-          {formatCost(value)}
+          {fromCell ? shortCost(value) : formatCost(value)}
         </Box>
       );
     }
@@ -217,7 +246,10 @@ const SessionCellRenderer = (params) => {
 
   return (
     <CustomTooltip
-      show={SHOW_TOOLTIPS.includes(colId)}
+      show={
+        SHOW_TOOLTIPS.includes(colId) ||
+        (colId === "total_cost" && shortCost(value) !== formatCost(value))
+      }
       title={
         <Box sx={{ maxHeight: 200, minWidth: "200px", overflowY: "auto" }}>
           {renderValue()}

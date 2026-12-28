@@ -13,10 +13,6 @@ import {
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
 import type {
-  ObserveKind,
-  ObserveSelection as PanelSelection,
-} from "src/sections/simulate/environments/evidence/sourcePanel";
-import type {
   AgentFixIssueDefaultsApi,
   EvidenceEpochApi,
   EvidenceImportCaseDetailApi,
@@ -25,6 +21,7 @@ import type {
   EvidencePeekApi,
   EvidenceProgressApi,
   EvidenceReviewCaseApi,
+  EvidenceSelectionApi,
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
@@ -41,7 +38,7 @@ import {
   refreshReviews,
 } from "./evidenceImports";
 
-export type { ObserveKind };
+export type ObserveKind = "session" | "call" | "trace";
 export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
@@ -412,7 +409,7 @@ export function useLinkedEnvironments(
 // selection the annotation queues already send (model_hub SelectionSerializer).
 // Calls are traces of a voice project, Simulator calls included unless the
 // grid's "exclude simulation calls" is on, so the import matches the grid.
-export interface ObserveSelection extends PanelSelection {
+export interface ObserveSelection extends EvidenceSelectionApi {
   mode: "filter";
   source_type: "trace_session" | "trace";
   project_id: string;
@@ -619,6 +616,20 @@ export async function fetchObservePage({
     nextCursor: str(metadata.next_cursor),
     degraded: metadata.query_status === "degraded",
   };
+}
+
+// The exact number of rows a filter matches, when the list's total is only a
+// lower bound.
+export function useCountObserveRows() {
+  return useMutation({
+    networkMode: "always",
+    meta: { errorHandled: true },
+    mutationFn: async (list: {
+      kind: ObserveKind;
+      projectId: string;
+      filters: unknown[];
+    }) => (await fetchObservePage({ ...list, exact: true })).total,
+  });
 }
 
 export function useObserveRows({

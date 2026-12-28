@@ -26,7 +26,7 @@ def lock_task_graph(instance=None, project=None):
         list(
             Project.no_workspace_objects.filter(id__in=project_ids)
             .order_by("id")
-            .select_for_update(of=("self",))
+            .select_for_update(no_key=True, of=("self",))
         )
         if instance is not None:
             instance.refresh_from_db()
@@ -84,7 +84,11 @@ def validate_run_condition(attrs, instance=None):
 
     # An edit that touches none of these cannot break the saved condition, and
     # a rename must not fail because the task it names was deleted since.
-    if instance is not None and not attrs.keys() & {"run_condition", "project"}:
+    if instance is not None and not attrs.keys() & {
+        "run_condition",
+        "project",
+        "row_type",
+    }:
         return
     condition = attrs.get("run_condition", getattr(instance, "run_condition", None))
     if not condition:
