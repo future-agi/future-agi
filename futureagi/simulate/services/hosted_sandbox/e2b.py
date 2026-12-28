@@ -1009,14 +1009,12 @@ class E2BProcess:
             raise ValueError("invalid E2B command identifier")
         return int(pid), token
 
-    def get_session_command(
+    def _read_exit_code(
         self,
-        _session_id: str,
         command_id: str,
-        request_timeout: int | None = None,
-    ) -> SandboxCommand:
-        pid, token = self._command_parts(command_id)
-        exit_path = f"{self._COMMAND_DIR}/{token}.exit"
+        exit_path: str,
+        request_timeout: int | None,
+    ) -> int | None:
         try:
             # Capped, as the guest can write it; through this adapter's exec, so the
             # read runs as the sandbox user, in the caller's time or exec's 60 s.
@@ -1027,14 +1025,25 @@ class E2BProcess:
                 _EXIT_FILE_CAP_BYTES,
             )
         except SandboxFileNotFoundError:
-            pass
-        else:
-            if body is None:
-                # No exit status is this long: it fails as a malformed marker does.
-                raise ValueError(f"E2B command {command_id!r} exit marker is too long")
+            return None
+        if body is None:
+            # No exit status is this long: it fails as a malformed marker does.
+            raise ValueError(f"E2B command {command_id!r} exit marker is too long")
+        return int(body.decode("utf-8", errors="replace").strip())
+
+    def get_session_command(
+        self,
+        _session_id: str,
+        command_id: str,
+        request_timeout: int | None = None,
+    ) -> SandboxCommand:
+        pid, token = self._command_parts(command_id)
+        exit_path = f"{self._COMMAND_DIR}/{token}.exit"
+        exit_code = self._read_exit_code(command_id, exit_path, request_timeout)
+        if exit_code is not None:
             return SandboxCommand(
                 cmd_id=command_id,
-                exit_code=int(body.decode("utf-8", errors="replace").strip()),
+                exit_code=exit_code,
                 status="finished",
             )
         processes = _call_sandbox(
@@ -1044,6 +1053,20 @@ class E2BProcess:
         )
         running = any(int(getattr(process, "pid", -1)) == pid for process in processes)
         if not running:
+            # The wrapper may write the exit file and exit between the first read and commands.list.
+            exit_code = self._read_exit_code(command_id, exit_path, request_timeout)
+            if exit_code is not None:
+                logger.warning(
+                    "e2b_command_exit_marker_found_on_recheck",
+                    sandbox_id=_sandbox_id_of(self._sandbox),
+                    command_id=command_id,
+                    exit_code=exit_code,
+                )
+                return SandboxCommand(
+                    cmd_id=command_id,
+                    exit_code=exit_code,
+                    status="finished",
+                )
             raise SandboxProviderError(
                 f"E2B command {command_id!r} disappeared without an exit marker"
             )
