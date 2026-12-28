@@ -12469,6 +12469,27 @@ _REFUSALS = {
         "customer_configuration",
         "warning",
     ),
+    "traceai_declares_an_endpoint_twice_in_different_case": (
+        {
+            "instrumentation": "traceai",
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example",
+                "otel_exporter_otlp_endpoint": _COLLECTOR,
+            },
+        },
+        "customer_configuration",
+        "warning",
+    ),
+    "traceai_declares_an_endpoint_with_a_backslash": (
+        {
+            "instrumentation": "traceai",
+            "declared": {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://theirs.example\\@collector.example.com/"
+            },
+        },
+        "customer_configuration",
+        "warning",
+    ),
     "export_key_disabled": ({"credentials": "disabled"}, "key_disabled", "warning"),
     "key_resolver_raises": ({"credentials": "raises"}, "no_key", "warning"),
     "key_resolver_answers_nothing": ({"credentials": "none"}, "no_key", "warning"),

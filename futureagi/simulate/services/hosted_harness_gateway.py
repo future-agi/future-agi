@@ -5435,29 +5435,33 @@ class _ExportPlan:
 
 
 def _host_and_port(address: Any) -> tuple[str, int] | None:
+    """The host and port an http or https address connects to, or None."""
+    text = str(address or "").strip()
+    host = _hostname_from_url(text)
+    # URL parsers disagree on which side of a backslash the host is; the sandbox hook refuses it too.
+    if not host or "\\" in text:
+        return None
     try:
-        parsed = urlparse(str(address or "").strip())
-        port = parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+        parsed = urlparse(text)
+        default_port = {"http": 80, "https": 443}.get(parsed.scheme)
+        port = parsed.port or default_port
     except ValueError:
         return None
-    host = (parsed.hostname or "").lower().rstrip(".")
-    return (host, port) if host and port else None
+    return (host, port) if default_port and port else None
 
 
 def _exports_elsewhere(
-    declared: set[str], secret_values: Mapping[str, Any], collector_url: str
+    declared: set[str], secret_values: Mapping[str, Any], collector: tuple[str, int]
 ) -> bool:
     """Whether the agent declares an OpenTelemetry endpoint that is not our collector."""
-    collector = _host_and_port(collector_url)
-    declared_endpoints = {
-        str(name).upper(): _host_and_port(value)
-        for name, value in secret_values.items()
-        if str(name).upper() in _OTEL_EXPORT_NAMES
+    # Two aliases may differ only by case, so every saved value of a name counts.
+    saved: dict[str, set[tuple[str, int] | None]] = {
+        name: set() for name in declared & _OTEL_EXPORT_NAMES
     }
-    return any(
-        collector is None or declared_endpoints.get(name) != collector
-        for name in declared & _OTEL_EXPORT_NAMES
-    )
+    for alias, value in secret_values.items():
+        if (name := str(alias).upper()) in saved:
+            saved[name].add(_host_and_port(value))
+    return any(found != {collector} for found in saved.values())
 
 
 def _bound_agent_definition(job: HostedHarnessJob, payload: Mapping[str, Any]):
@@ -5564,15 +5568,13 @@ def _decide_observability_export(
 
     # Trailing slashes are cut so the traces path is never appended to a double slash.
     collector_url = _sandbox_collector_url().rstrip("/")
-    try:
-        parsed = urlparse(collector_url)
-    except ValueError:
-        parsed = None
     # The traces path is appended to this address, so it needs a scheme as well as a host.
-    host = (parsed.hostname or "").lower().rstrip(".") if parsed else ""
-    if not host or parsed.scheme not in {"http", "https"}:
+    collector = _host_and_port(collector_url)
+    if collector is None:
         raise _ExportRefused("no_collector")
+    host = collector[0]
     # The address is written into job.json, so it must not carry a credential.
+    parsed = urlparse(collector_url)
     if parsed.username or parsed.password:
         raise _ExportRefused("no_collector")
     # A sandbox must not reach a private host just because the operator's base URL names one.
@@ -5589,7 +5591,7 @@ def _decide_observability_export(
     }
     instrumentation = summary.instrumentation
     if instrumentation in {"opentelemetry", "traceai"}:
-        if _exports_elsewhere(declared, secret_values, collector_url):
+        if _exports_elsewhere(declared, secret_values, collector):
             raise _ExportRefused("customer_configuration")
         if instrumentation == "traceai" and declared & _TRACEAI_URL_NAMES:
             raise _ExportRefused("customer_configuration")
