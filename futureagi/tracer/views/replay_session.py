@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
 from tfc.routers import uses_db
 from tfc.temporal.common.client import _run_async_in_sync_context
 from tfc.temporal.eval_tasks.client import WF_ABSENT
@@ -262,6 +263,9 @@ class ReplaySessionView(ViewSet):
             replay_session = self.get_queryset().select_related("project").get(id=pk)
 
             project = replay_session.project
+            check_ee_feature(
+                EEFeature.SYNTHETIC_DATA, org_id=str(project.organization_id)
+            )
             agent_name = validated_data["agent_name"]
             agent_description = validated_data.get("agent_description", "")
             agent_type = validated_data.get("agent_type", "text")
@@ -374,6 +378,9 @@ class ReplaySessionView(ViewSet):
                 ),
                 status=exc.status_code,
             )
+
+        except FeatureUnavailable:
+            raise
 
         except Exception as e:
             logger.exception("Error generating scenario", error=str(e))

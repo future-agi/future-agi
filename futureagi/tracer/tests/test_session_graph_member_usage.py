@@ -596,8 +596,10 @@ def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
     assert points[day.isoformat()]["value"] is None
     assert points[day.isoformat()]["primary_traffic"] == 2
     assert points[(day + timedelta(days=1)).isoformat()]["value"] == 0.75
-    # A bucket with no session is still zero, not unknown.
-    assert points[(day + timedelta(days=2)).isoformat()]["value"] == 0.0
+    # A bucket with no session has a sum, 0, and no average.
+    empty = points[(day + timedelta(days=2)).isoformat()]
+    assert empty["value"] == (None if aggregate == "avg" else 0.0)
+    assert empty["primary_traffic"] == 0
 
 
 def test_a_null_token_value_is_never_published_as_unknown():

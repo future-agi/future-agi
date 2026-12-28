@@ -39,9 +39,15 @@ describe("Sessions-view getDateLabel", () => {
       dateOption: "Custom",
       dateFilter: ["2026-03-01 00:00:00", "2026-03-05 23:59:59"],
     });
-    const expectedStart = new Date("2026-03-01 00:00:00").toLocaleDateString();
-    const expectedEnd = new Date("2026-03-05 23:59:59").toLocaleDateString();
-    expect(label).toBe(`${expectedStart} - ${expectedEnd}`);
+    expect(label).toMatch(/^1 Mar( 2026)? to 5 Mar( 2026)?$/);
+  });
+
+  it("shows the hours of a window inside a day", () => {
+    const label = getDateLabel({
+      dateOption: "Custom",
+      dateFilter: ["2026-12-19 17:28:00", "2026-12-19 17:45:00"],
+    });
+    expect(label).toMatch(/^19 Dec( 2026)?, 17:28 to 17:45$/);
   });
 
   it("falls back to 'Past 7D' when Custom has a malformed date array", () => {
@@ -65,5 +71,5 @@ it("labels the last included local day for a half-open custom range", () => {
       dateOption: "Custom",
       dateFilter: [start.toISOString(), end.toISOString()],
     }),
-  ).toBe(`${start.toLocaleDateString()} - ${start.toLocaleDateString()}`);
+  ).toMatch(/^1 Nov( 2026)?$/);
 });

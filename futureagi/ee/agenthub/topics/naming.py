@@ -58,6 +58,14 @@ def is_leftover(name) -> bool:
     return " ".join(words) in LEFTOVERS or bool(LEFTOVER_FIRST & set(words[:1]))
 
 
+def is_word_list(name, description="") -> bool:
+    """Whether a name is only a group's most distinctive words ("method ·
+    cybercrime"), as one is given when the model can't be used: it comes in
+    small letters and without a description."""
+    text = str(name or "")
+    return SEPARATOR in text and text == text.lower() and not description
+
+
 def _clean(texts) -> list[str]:
     return [" ".join(str(t or "").split()) for t in texts or [] if str(t or "").strip()]
 

@@ -219,6 +219,29 @@ describe("w5-c results preview prefers prose", () => {
     expect(c.field).toBe("customer_message");
     expect(c.same.map((x) => x.key)).toEqual(["system", "meta"]);
   });
+  it("never takes a cost or an id for what was asked", () => {
+    const rows = ["Refund", "Refund", "Cancel"].map((input, i) => ({
+      inputs: {
+        input: JSON.stringify(input),
+        cost: `0.0043${i}`,
+        trace_id: `6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0${i}`,
+      },
+    }));
+    expect(inputsPreviewChoice(rows).field).toBe("input");
+    expect(previewFieldText(rows[0].inputs, "input")).toBe("Refund");
+  });
+  it("leads with the column marked as input, whatever differs more", () => {
+    const rows = ["Refund", "Refund", "Cancel"].map((said, i) => ({
+      inputs: { input: { messages: [said] }, output: `Answer ${i}` },
+    }));
+    expect(inputsPreviewChoice(rows).field).toBe("output");
+    expect(inputsPreviewChoice(rows, ["input"]).field).toBe("input");
+    // One that is the same on every row tells none apart.
+    const same = rows.map((row) => ({
+      inputs: { ...row.inputs, input: "Hi" },
+    }));
+    expect(inputsPreviewChoice(same, ["input"]).field).toBe("output");
+  });
   it("falls back to every field when no prose field differs", () => {
     const rows = [
       { inputs: { system: "Be brief.", payload: { id: 1 } } },

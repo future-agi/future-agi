@@ -169,6 +169,12 @@ const twoLines = {
 // A conversation moved out of the topic: it stays as a card that says so,
 // with Undo, while the counts refresh.
 function MovedCard({ onUndo }) {
+  const [busy, setBusy] = useState(false);
+  const undo = async () => {
+    setBusy(true);
+    await onUndo();
+    setBusy(false);
+  };
   return (
     <Stack
       direction="row"
@@ -190,10 +196,10 @@ function MovedCard({ onUndo }) {
         sx={{ color: "success.main", flexShrink: 0 }}
       />
       <Typography variant="s1" sx={{ flex: 1 }}>
-        Moved out
+        Removed
       </Typography>
-      <Button size="small" variant="text" onClick={onUndo}>
-        Undo
+      <Button size="small" variant="text" disabled={busy} onClick={undo}>
+        {busy ? "Undoing…" : "Undo"}
       </Button>
     </Stack>
   );
@@ -283,9 +289,9 @@ function ConversationCard({
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
-        [`&:hover .${REMOVE_CLASS}, &:focus-within .${REMOVE_CLASS}`]: {
-          opacity: 1,
-        },
+        // Not while the card itself has the focus, as it has once its
+        // conversation is closed: the button shows on its own focus.
+        [`&:hover .${REMOVE_CLASS}`]: { opacity: 1 },
       }}
     >
       <ButtonBase
@@ -347,7 +353,8 @@ function ConversationCard({
               "@media (hover: none)": { opacity: 1 },
             }}
           >
-            <Iconify icon="solar:close-linear" width={13} />
+            {/* Not an ×, which reads as closing the card. */}
+            <Iconify icon="solar:minus-circle-linear" width={14} />
           </IconButton>
         </Tooltip>
       )}
