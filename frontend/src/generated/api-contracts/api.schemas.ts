@@ -90582,6 +90582,7 @@ export interface TraceObserveColumnConfigApi {
   property_kind?: string;
   /** @minLength 1 */
   property_source?: string;
+  sortable?: boolean;
 }
 
 /**
