@@ -38,11 +38,12 @@ _COUNT_METRICS = frozenset({"count_of_errors"})
 # many periods it asks for and however long a period is.
 MAX_HISTORY_DAYS = 90
 
-# A total over a window longer than this (a 30-day spend) is judged against
-# rolling totals of that window summed from buckets of this size: whole
-# windows before the current one would not fit MIN_HISTORY_PERIODS of them in
-# MAX_HISTORY_DAYS. Rolling totals overlap, so their spread understates how much
-# one window's total varies.
+# A total over a window longer than this (a 30-day spend) is judged from the
+# buckets of this size before it: whole windows before the current one would
+# not fit MIN_HISTORY_PERIODS of them in MAX_HISTORY_DAYS. Rolling totals of
+# the window would overlap and understate how much one total varies, so the
+# band is the prediction interval of a sum of independent buckets
+# (``evaluate_total_anomaly``).
 ROLLING_BUCKET_SECONDS = 24 * 60 * 60
 
 
@@ -121,17 +122,6 @@ def max_rolling_periods(window_seconds: int, bucket_seconds: int) -> int:
     return max(0, buckets - width + 1)
 
 
-def rolling_sums(values, width: int) -> list[float | None]:
-    """Total of each run of ``width`` consecutive values, oldest first. None
-    and non-finite values count as 0; a run that totals 0 is None, as the value
-    query reports a window with no spend."""
-    sums: list[float | None] = []
-    for end in range(width, len(values) + 1):
-        total = sum(_finite(values[end - width : end]))
-        sums.append(total or None)
-    return sums
-
-
 def aligned_history_window(
     time_window_start: datetime, period_seconds: int, periods: int
 ) -> tuple[datetime, datetime]:
@@ -164,9 +154,53 @@ def evaluate_anomaly(
     values = _finite(history)
     if len(values) < max(2, min_history):
         return AnomalyResult(INSUFFICIENT_HISTORY, count=len(values))
+    mean, std = _mean_std(values)
+    return _verdict(current, mean, std, k, operator, metric_floor, len(values))
 
+
+def evaluate_total_anomaly(
+    current: float,
+    buckets,
+    window_buckets: int,
+    k: float,
+    operator: str,
+    metric_floor: float = 0.0,
+) -> AnomalyResult:
+    """Judge ``current``, a total over ``window_buckets`` buckets, against the
+    past buckets (oldest first; None, a bucket with no spend, counts as 0).
+
+    The band is the prediction interval of a sum of ``window_buckets``
+    independent buckets: mean ``w * m`` and std ``s * sqrt(w + w**2 / n)`` from
+    the buckets' mean ``m``, sample std ``s`` and count ``n``. Fewer buckets
+    than one window holds are not a baseline.
+    """
+    values = _finite(0.0 if value is None else value for value in buckets or [])
+    if len(values) < max(2, MIN_HISTORY_PERIODS, window_buckets):
+        return AnomalyResult(INSUFFICIENT_HISTORY, count=len(values))
+    mean, std = _mean_std(values)
+    count = len(values)
+    total_std = std * math.sqrt(window_buckets + window_buckets**2 / count)
+    return _verdict(
+        current, mean * window_buckets, total_std, k, operator, metric_floor, count
+    )
+
+
+def _mean_std(values: list[float]) -> tuple[float, float]:
+    """Mean and sample (n - 1) standard deviation of two or more values."""
     mean = sum(values) / len(values)
     std = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    return mean, std
+
+
+def _verdict(
+    current: float,
+    mean: float,
+    std: float,
+    k: float,
+    operator: str,
+    metric_floor: float,
+    count: int,
+) -> AnomalyResult:
     width = k * max(std, abs(mean) * RELATIVE_BAND_FLOOR, metric_floor)
     lower, upper = mean - width, mean + width
 
@@ -177,7 +211,7 @@ def evaluate_anomaly(
         edge = upper
         outside = current > upper
     return AnomalyResult(
-        ANOMALY if outside else NORMAL, mean, std, lower, upper, len(values), edge
+        ANOMALY if outside else NORMAL, mean, std, lower, upper, count, edge
     )
 
 

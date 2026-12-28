@@ -30,7 +30,11 @@ from tracer.utils.monitor import (
     _get_metric_value,
     _metric_window_duration,
 )
-from tracer.utils.monitor_anomaly import aligned_history_window, full_period_values
+from tracer.utils.monitor_anomaly import (
+    ROLLING_BUCKET_SECONDS,
+    aligned_history_window,
+    full_period_values,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
@@ -1066,11 +1070,11 @@ def test_window_judges_the_newest_start_time(ch, project_id):
 
 # --- Anomaly history agrees with the value query ------------------------------
 
-# Metrics whose value query gives no value for a window with no spend.
+# Metrics whose value query gives no value for a window with no spend. The
+# monthly one reads daily buckets instead (test below).
 _SPEND_METRICS = [
     MonitorMetricTypeChoices.TOKEN_USAGE.value,
     MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
-    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value,
     MonitorMetricTypeChoices.DAILY_COST.value,
 ]
 # Every metric the anomaly check fills periods for (read from the set), the
@@ -1143,7 +1147,6 @@ _SPEND_CASE_VALUES = {
     MonitorMetricTypeChoices.COUNT_OF_ERRORS.value: 2,
     MonitorMetricTypeChoices.TOKEN_USAGE.value: 40,
     MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value: 40,
-    MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value: 40,
     MonitorMetricTypeChoices.DAILY_COST.value: 1.0,
     MonitorMetricTypeChoices.LLM_API_FAILURE_RATES.value: 2 / 3,
     MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value: 500 / 3,
@@ -1216,6 +1219,66 @@ def test_anomaly_history_period_matches_the_value_query(
         assert value == 0
     if case != "spend" and metric_type in _SPEND_METRICS:
         assert value is None
+
+
+@pytest.mark.parametrize("case", ["spend", "empty", "zero_spend"])
+def test_monthly_anomaly_days_sum_to_the_value_query(ch, project_id, case: str):
+    """The daily buckets the monthly anomaly check reads (zero-filled, no spend
+    as NULL) total, over 30 days, what the value query gives for them."""
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value
+    day = ROLLING_BUCKET_SECONDS
+    start, end = aligned_history_window(NOW.replace(tzinfo=UTC), day, 30)
+
+    def at(offset: timedelta) -> datetime:
+        return (start + offset).replace(tzinfo=None)
+
+    # Spend the day before the 30 days is in neither.
+    rows = [
+        _span(
+            project_id,
+            total_tokens=7,
+            start_time=at(-timedelta(hours=12)),
+            created_at=at(-timedelta(hours=12)),
+        )
+    ]
+    if case == "spend":
+        rows += [
+            _span(
+                project_id,
+                total_tokens=tokens,
+                start_time=at(timedelta(days=offset, hours=6)),
+                created_at=at(timedelta(days=offset, hours=6)),
+            )
+            for offset, tokens in ((0, 10), (3, 20), (17, 5), (29, 40))
+        ]
+    elif case == "zero_spend":
+        rows += [
+            _span(
+                project_id,
+                start_time=at(timedelta(days=offset, hours=6)),
+                created_at=at(timedelta(days=offset, hours=6)),
+            )
+            for offset in (2, 20)
+        ]
+    _seed_spans(ch, rows)
+
+    builder = MonitorMetricsQueryBuilderV2(project_id=project_id)
+    query, params = builder.build_metric_value_query(monthly, start, end)
+    value = _run_query(query, params)[0]["value"]
+    query, params = builder.build_time_series_query(
+        monthly, start, end, day, null_on_no_spend=True
+    )
+    days = full_period_values(
+        _run_query(query, params), start, end, day, zero_fill=True
+    )
+    assert len(days) <= 30
+    total = sum(spent for spent in days if spent) or None
+    if case == "spend":
+        assert value == pytest.approx(75)
+        assert total == pytest.approx(value)
+    else:
+        assert value is None
+        assert total is None
 
 
 # Per eval output type: the monitored value, the earlier period's eval, and

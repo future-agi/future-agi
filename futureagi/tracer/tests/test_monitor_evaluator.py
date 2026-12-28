@@ -1258,8 +1258,8 @@ def test_monthly_anomaly_reaches_a_verdict_from_daily_totals(
     user_alert_monitor, asked: int, periods: int
 ) -> None:
     # Checked at ANOMALY_NOW, the 30-day window starts 2025-12-11 12:30, so the
-    # daily buckets end at 2025-12-11 00:00. Every rolling 30-day total of a
-    # steady 100 a day is 3000: band 3000 +/- 3 * 5% = 2550..3450.
+    # daily buckets end at 2025-12-11 00:00. A steady 100 a day predicts a
+    # 30-day total of 3000 with std 0: band 3000 +/- 3 * 5% = 2550..3450.
     monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
     _set_anomaly(user_alert_monitor, metric_type=monthly, anomaly_history_periods=asked)
     end = datetime(2025, 12, 11, tzinfo=UTC)
@@ -1288,11 +1288,32 @@ def test_monthly_anomaly_reaches_a_verdict_from_daily_totals(
     series.assert_called_once_with(monthly, start, end, 86400, null_on_no_spend=True)
     log = UserAlertMonitorLog.objects.get(alert=user_alert_monitor)
     assert (
-        f"(2550.00 to 3450.00; mean 3000.00 over the last {periods} periods)"
+        f"(2550.00 to 3450.00; mean 3000.00 over the last {days} days)"
         in log.message
     )
     user_alert_monitor.refresh_from_db()
     assert user_alert_monitor.last_evaluation_state == "anomaly"
+
+
+def test_monthly_anomaly_stationary_noisy_spend_is_normal(user_alert_monitor) -> None:
+    # 36 days alternating 80 and 120 (mean 100, sample std 20.28). Every
+    # overlapping 30-day total is exactly 3000, which would give the 5% floor
+    # band 2850..3150 and flag 3300. Summed as 30 independent days the band is
+    # 3000 +/- 3 * 20.28 * sqrt(30 + 900 / 36) = 2548.72..3451.28.
+    monthly = MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
+    _set_anomaly(user_alert_monitor, metric_type=monthly, anomaly_history_periods=7)
+    end = datetime(2025, 12, 11, tzinfo=UTC)
+    start = end - timedelta(days=36)
+    rows = [
+        {
+            "timestamp": (start + timedelta(days=day)).replace(tzinfo=None),
+            "value": 80 if day % 2 else 120,
+        }
+        for day in range(36)
+    ]
+    _run_anomaly(user_alert_monitor, 3300.0, _ch_result(rows))
+    assert UserAlertMonitorLog.objects.count() == 0
+    assert user_alert_monitor.last_evaluation_state == "normal"
 
 
 def test_spend_that_stops_fires_a_drop_monitor(user_alert_monitor) -> None:

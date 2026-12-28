@@ -55,10 +55,10 @@ from tracer.utils.monitor_anomaly import (
     aligned_history_window,
     anomaly_settings,
     evaluate_anomaly,
+    evaluate_total_anomaly,
     full_period_values,
     max_rolling_periods,
     metric_floor,
-    rolling_sums,
 )
 from tracer.validators import validate_slack_webhook_url
 
@@ -1131,8 +1131,8 @@ def _check_anomaly(
 
     metric_type = monitor.metric_type
     window_seconds = int(_metric_window_duration(monitor).total_seconds())
-    # A 30-day total is judged against 30-day totals ending at each of the
-    # last days before its window (see ROLLING_BUCKET_SECONDS).
+    # A 30-day total is judged against the daily totals before its window
+    # (see ROLLING_BUCKET_SECONDS).
     rolling = metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT
     bucket_seconds = ROLLING_BUCKET_SECONDS if rolling else window_seconds
     width = window_seconds // bucket_seconds
@@ -1157,8 +1157,6 @@ def _check_anomaly(
         bucket_seconds,
         zero_fill=no_data or rolling or metric_type in ZERO_ON_EMPTY_VALUE_METRICS,
     )
-    if rolling:
-        history = rolling_sums(history, width)
     if no_data:
         # Judged only against a baseline with spend, whose quiet periods then
         # count as 0: otherwise every idle window would be a drop.
@@ -1167,23 +1165,34 @@ def _check_anomaly(
             return
         history = [value or 0.0 for value in history]
 
-    verdict = evaluate_anomaly(
-        current_value,
-        history,
-        k,
-        monitor.threshold_operator,
-        metric_floor=metric_floor(metric_type),
-    )
+    if rolling:
+        verdict = evaluate_total_anomaly(
+            current_value,
+            history,
+            width,
+            k,
+            monitor.threshold_operator,
+            metric_floor=metric_floor(metric_type),
+        )
+    else:
+        verdict = evaluate_anomaly(
+            current_value,
+            history,
+            k,
+            monitor.threshold_operator,
+            metric_floor=metric_floor(metric_type),
+        )
     _record_anomaly_state(monitor, verdict.state, now)
     if verdict.state != ANOMALY:
         return
 
     project_name = monitor.project.name if monitor.project else None
+    unit = "days" if rolling else "periods"
     message = (
         f"Metric '{monitor.name}' for project '{project_name}' "
         f"({current_value:.2f}) is outside its expected range "
         f"({verdict.lower:.2f} to {verdict.upper:.2f}; mean {verdict.mean:.2f} "
-        f"over the last {verdict.count} periods)."
+        f"over the last {verdict.count} {unit})."
     )
     _handle_alert_trigger(
         monitor,
