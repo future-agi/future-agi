@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -49,7 +48,7 @@ func (p *walkMarkupQuoteObserver) ProcessRequest(_ context.Context, rc *models.R
 		}
 		set = []models.EndpointRef{{Price: card}}
 	}
-	_, want, ok := billing.HighestCard(set, rc.Request, bps, 4096)
+	_, want, ok := capbudget.CapHighestCard(set, rc.Request, bps, 4096)
 	if !ok || want <= 0 {
 		p.t.Fatal("fixture must have a positive exact endpoint quote")
 	}

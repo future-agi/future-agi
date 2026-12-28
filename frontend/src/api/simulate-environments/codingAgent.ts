@@ -116,8 +116,11 @@ export const attemptVerdictKey = (fixId: string | undefined) =>
 
 export async function getAttemptVerdict(
   fixId: string,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<AgentFixAttemptVerdictApi> {
-  const res = await axios.get(endpoints.agentFixRuns.verdict(fixId));
+  const res = await axios.get(endpoints.agentFixRuns.verdict(fixId), {
+    signal,
+  });
   return res.data;
 }
 
@@ -157,7 +160,7 @@ export function useAttemptVerdict(
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: attemptVerdictKey(fixId),
     // Only enabled with an id (an outside attempt is a stored Epoch).
-    queryFn: () => getAttemptVerdict(fixId as string),
+    queryFn: ({ signal }) => getAttemptVerdict(fixId as string, { signal }),
     enabled: isEnabled,
     refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,

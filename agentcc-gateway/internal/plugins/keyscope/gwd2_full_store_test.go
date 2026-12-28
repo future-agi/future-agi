@@ -17,7 +17,9 @@ import (
 // write, staying available: Redis at maxmemory under noeviction.
 type fullStore struct{ usd float64 }
 
-func (f *fullStore) RecordSpend(_, _, _, _, _ string, _ float64) (float64, bool) { return -1, false }
+func (f *fullStore) RecordSpendOnce(_, _, _, _, _, _ string, _ float64) (float64, bool) {
+	return -1, false
+}
 func (f *fullStore) GetSpend(_, _, _, _ string) (float64, map[string]float64, bool) {
 	return f.usd, nil, true
 }
@@ -51,4 +53,9 @@ func TestGWD2DailyKeyCapRefusesAtItsCapOnAFullStore(t *testing.T) {
 	if status, code, _ := refusal(t, err); code != ks.CodeBudgetExhausted {
 		t.Fatalf("refusal %d %s, want %s", status, code, ks.CodeBudgetExhausted)
 	}
+}
+
+func (f *fullStore) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := f.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
 }

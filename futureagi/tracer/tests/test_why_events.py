@@ -29,6 +29,7 @@ H0 = datetime.now(UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
 H0 -= timedelta(days=1)
 H1, H2 = H0 + timedelta(hours=1), H0 + timedelta(hours=2)
 EARLIER = H0 - timedelta(hours=5)
+DAY = timedelta(days=1)
 
 
 def prow(hour, n, version_id="", name="", version=""):
@@ -500,6 +501,37 @@ def test_a_new_speech_to_text_model_is_a_model_event():
     assert not explanations._named_version(event)
 
 
+def test_a_speech_model_that_takes_anothers_place_is_one_change():
+    """A voice agent moved from one speech-to-text model to another between
+    two hours: named by both, as an LLM model's switch is, so the charts mark
+    its day, and still never compared as one. The voice stayed."""
+    from tracer.services.why import explanations
+
+    first = H0 - timedelta(days=10)
+    speech = [
+        srow(
+            first + timedelta(hours=hour),
+            10,
+            stt="nova-2" if hour < 150 else "nova-3",
+            tts="aura-2",
+        )
+        for hour in range(240)
+    ]
+    start = first.replace(tzinfo=UTC)
+    _, [event] = model.collect(
+        Project(), start + 3 * DAY, start + 10 * DAY, speech_reads([], speech)
+    )
+    assert event["label"] == "nova-2 → nova-3"
+    assert event["at"] == start + timedelta(hours=150)
+    assert event["diff"] == {
+        "part": model.STT,
+        "words": "speech-to-text",
+        "replaces": "deepgram/nova-2",
+        "model": "deepgram/nova-3",
+    }
+    assert model.is_speech(event) and not explanations._comparable(event)
+
+
 def test_voice_calls_alone_connect_the_model_lane():
     speech = [srow(EARLIER, 5, tts="aura-2"), srow(H1, 5, tts="aura-2")]
     origin, found = model.collect(Project(), *window(), speech_reads([], speech))
@@ -519,12 +551,53 @@ def test_a_speech_read_over_budget_leaves_the_llm_models():
     assert [e["label"] for e in found] == ["anthropic/claude-x"]
 
 
+def test_a_speech_read_over_budget_is_reported_partial_not_dropped():
+    rows = [mrow(H0, "gpt-4o", "openai", 10), mrow(H1, "claude-x", "anthropic", 4)]
+
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return rows
+
+    partial: set[str] = set()
+    model.collect(Project(), *window(), run, partial=partial)
+    assert partial == {model.SPEECH_PART}
+    # The events read answers with the LLM models, the lane connected, and
+    # names the speech part it could not check.
+    result = events.collect(Project(), *window(), kinds={"model"}, run=run)
+    assert result["unchecked"] == ["speech"]
+    assert [row["state"] for row in result["sources"]] == [lanes.CONNECTED]
+    assert [event["label"] for event in result["events"]] == ["anthropic/claude-x"]
+    # A speech read that answers leaves nothing unchecked.
+    whole = events.collect(Project(), *window(), kinds={"model"}, run=lambda *_: rows)
+    assert whole["unchecked"] == []
+
+
+def test_the_speech_read_runs_for_every_project():
+    """Nothing says a project has no voice span but the read itself: it runs
+    for a project whose LLM spans alone answer, too."""
+    reads = []
+
+    def run(query, params):
+        reads.append("stt_model" in params)
+        return [] if "stt_model" in params else [mrow(H0, "gpt-4o", "openai", 10)]
+
+    project = Project(id=uuid4(), organization_id=uuid4(), workspace_id=uuid4())
+    partial: set[str] = set()
+    origin, _ = model.collect(project, *window(), run, partial=partial)
+    assert (origin, reads, partial) == (model.FROM_SPANS, [False, True], set())
+
+
 def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     query, params = sql.speech_ramp_query("p1", start, start + timedelta(days=7))
     for bound in (
         "project_id = %(project_id)s",
         "< %(end)s",
+        # Granules are skipped by the bloom filter on mapKeys(attrs_string);
+        # the test itself reads only the key array.
+        "indexHint(has(mapKeys(attrs_string), %(stt_model)s))",
+        "indexHint(has(mapKeys(attrs_string), %(tts_model)s))",
         "has(attrs_string.keys, %(stt_model)s)",
         "max_bytes_to_read = %(read_bytes)s",
         "result_overflow_mode = 'throw'",
@@ -533,6 +606,273 @@ def test_the_speech_read_is_bounded_and_binds_its_attribute_names():
     assert params["stt_model"] == "gen_ai.voice.stt.model"
     assert params["tts_model"] == "gen_ai.voice.tts.model"
     assert "gen_ai.voice" not in query
+
+
+# Whether a model has stopped depends on the weekday it was last used, so its
+# rows start on the same one whenever the tests run.
+SATURDAY = datetime(2026, 10, 31)
+
+
+def _served(days, *runs, base=20):
+    """Hourly rows over ``days`` from SATURDAY: ``base`` calls an hour of one
+    model throughout, and each ``(model, n, from hour, to hour)`` run."""
+    first = SATURDAY
+    rows = [
+        mrow(first + timedelta(hours=hour), "gpt-3.5", "openai", base)
+        for hour in range(24 * days)
+    ]
+    for name, n, since, until in runs:
+        rows += [
+            mrow(first + timedelta(hours=hour), name, "openai", n)
+            for hour in range(since, until)
+        ]
+    return first.replace(tzinfo=UTC), rows
+
+
+def _model_events(rows, start, end):
+    _, found = model.collect(Project(), start, end, lambda *_: rows)
+    return [(e["label"], e["at"], e["ref"], bool(e["ramp"])) for e in found]
+
+
+def test_a_model_that_stops_being_used_is_an_event():
+    # gpt-4 answers from before the window until hour 100, then never again.
+    first, rows = _served(10, ("gpt-4", 5, 0, 101))
+    start = first + timedelta(days=3)
+
+    found = _model_events(rows, start, first + timedelta(days=10))
+
+    # At the last hour it answered in, with nothing to compare it by.
+    last = first + timedelta(hours=100)
+    assert found == [("Switch away from openai/gpt-4", last, "", False)]
+    # Read before the day is over, whether it stopped is not known yet.
+    early = [row for row in rows if row["hour"] < last.replace(tzinfo=None) + DAY]
+    assert _model_events(early, start, last + DAY) == []
+
+
+def test_a_model_used_again_after_it_stopped_is_an_event():
+    # Off for two days, then back for a day and gone again.
+    first, rows = _served(12, ("gpt-4", 5, 0, 120), ("gpt-4", 5, 168, 192))
+    start = first + timedelta(days=6)
+
+    found = _model_events(rows, start, first + timedelta(days=12))
+
+    assert found == [
+        ("Return to openai/gpt-4", first + timedelta(hours=168), "openai/gpt-4", True),
+        ("Switch away from openai/gpt-4", first + timedelta(hours=191), "", False),
+    ]
+
+
+def test_a_quiet_or_a_regular_model_never_stops():
+    def events_of(days, *runs, base=20):
+        first, rows = _served(days, *runs, base=base)
+        return _model_events(rows, first + 2 * DAY, first + days * DAY)
+
+    # One call in a hundred is too small to miss.
+    assert events_of(10, ("rare", 1, 0, 100), base=99) == []
+    # Nights off, and a batch every third day, are how the project uses it.
+    by_day = [("day", 5, 24 * d + 8, 24 * d + 18) for d in range(12)]
+    assert events_of(12, *by_day) == []
+    batches = [("batch", 5, 72 * d, 72 * d + 6) for d in range(4)]
+    assert events_of(12, *batches) == []
+
+
+def _work_days(until, since=8):
+    """A model's runs on the weekdays of the first ``until`` days, ten hours a
+    day from ``since`` (UTC)."""
+    return [
+        ("work", 5, 24 * day + since, 24 * day + since + 10)
+        for day in range(until)
+        if (SATURDAY + day * DAY).weekday() < 5
+    ]
+
+
+# Office hours in Europe, on the American west coast and in East Asia, where
+# Monday morning is still Sunday in UTC.
+@pytest.mark.parametrize("since", [8, 16, -1])
+@pytest.mark.parametrize("days", [1, 7])
+def test_a_model_used_on_weekdays_only_has_not_stopped_at_the_weekend(days, since):
+    first, rows = _served(28, *_work_days(28, since))
+
+    # Whatever day the window starts, also with two of its weeks read, or one.
+    for day in range(7, 29 - days):
+        start, end = first + day * DAY, first + (day + days) * DAY
+        read = [
+            row
+            for row in rows
+            if start - lanes.LOOKBACK <= row["hour"].replace(tzinfo=UTC) < end
+        ]
+        assert _model_events(read, start, end) == [], start
+
+
+def test_a_model_that_stops_on_a_friday_is_named_by_how_it_was_used():
+    friday = SATURDAY + timedelta(days=13, hours=17)
+
+    def events_on(end, *runs):
+        first, rows = _served(17, *runs)
+        rows = [row for row in rows if row["hour"] < end]
+        start = first + 7 * DAY
+        return _model_events(rows, start, end.replace(tzinfo=UTC))
+
+    gone = [("Switch away from openai/work", friday.replace(tzinfo=UTC), "", False)]
+    # One used every day is missed the day after.
+    every_day = ("work", 5, 0, 24 * 13 + 18)
+    assert events_on(friday + timedelta(hours=25), every_day) == gone
+    # One used on weekdays once Monday went by without it.
+    monday = SATURDAY + 16 * DAY
+    assert events_on(monday + timedelta(hours=8), *_work_days(14)) == []
+    assert events_on(monday + timedelta(hours=18), *_work_days(14)) == gone
+
+
+def test_a_model_that_took_a_weekday_models_place_on_a_friday_is_a_switch():
+    """Before Monday nobody can say a model used on weekdays has stopped, but
+    one that took over from it at noon on the Friday says so. One that only
+    starts at the weekend, while it rests, does not."""
+    friday, sunday = SATURDAY + 13 * DAY, SATURDAY + 15 * DAY
+
+    def events_of(*runs):
+        first, rows = _served(16, *_work_days(13), ("work", 5, 13 * 24 + 8, *runs[0]))
+        first, more = _served(16, *runs[1:], base=0)
+        read = [row for row in [*rows, *more] if row["hour"] < sunday]
+        found = _changes(read, first + 7 * DAY, sunday.replace(tzinfo=UTC))
+        return [(label, at) for label, at, _, _ in found]
+
+    noon = friday + timedelta(hours=12)
+    took_over = ("next", 5, 13 * 24 + 12, 13 * 24 + 18)
+    assert events_of((13 * 24 + 12,), took_over) == [
+        ("work → next", noon.replace(tzinfo=UTC))
+    ]
+    saturday = friday + timedelta(days=1, hours=8)
+    weekend = ("batch", 5, 14 * 24 + 8, 14 * 24 + 18)
+    assert events_of((13 * 24 + 18,), weekend) == [
+        ("openai/batch", saturday.replace(tzinfo=UTC))
+    ]
+
+
+@pytest.mark.parametrize("calls, stopped", [(30, False), (60, True)])
+def test_a_model_has_stopped_once_its_absence_is_no_accident(calls, stopped):
+    # A tenth of the calls for three days, then ``calls`` more calls a day
+    # later, none of them its own: 30 can miss it by chance, 60 can not.
+    first, rows = _served(3, ("gpt-4", 2, 0, 72), base=18)
+    hour = first.replace(tzinfo=None) + timedelta(hours=98)
+    rows.append(mrow(hour, "gpt-3.5", "openai", calls))
+
+    found = _model_events(rows, first + 2 * DAY, first + 5 * DAY)
+
+    last = first + timedelta(hours=71)
+    gone = [("Switch away from openai/gpt-4", last, "", False)]
+    assert found == (gone if stopped else [])
+
+
+def test_a_release_is_not_folded_into_a_model_that_stopped():
+    at = H0.replace(tzinfo=UTC)
+    stop = lanes.event(
+        "model", "stopped:openai/gpt-4", at, "Switch away from openai/gpt-4", ""
+    )
+    stop["diff"] = {"change": model.STOPPED, "model": "openai/gpt-4"}
+    release = lanes.event("agent", "r", at, "v1.9", events.agent.FROM_MARKERS, "r")
+    meta = {"r": {"component": "model", "current": "gpt-4"}}
+
+    kept = events.fold_releases([stop, release], lambda refs: meta)
+
+    assert [event["label"] for event in kept] == [stop["label"], "v1.9"]
+
+
+def _switch_rows(*runs):
+    """Rows from SATURDAY on in which only the given ``(model, provider, n,
+    from hour, to hour)`` runs answer."""
+    first = SATURDAY
+    rows = [
+        mrow(first + timedelta(hours=hour), name, provider, n)
+        for name, provider, n, since, until in runs
+        for hour in range(since, until)
+    ]
+    return first.replace(tzinfo=UTC), rows
+
+
+def _changes(rows, start, end):
+    _, found = model.collect(Project(), start, end, lambda *_: rows)
+    return [(e["label"], e["at"], e["ref"], e["diff"]) for e in found]
+
+
+@pytest.mark.parametrize(
+    "gone, came",
+    # One hour after the other, both in the hours a rollout takes, and over a
+    # weekend in which nothing ran.
+    [(150, 150), (160, 150), (120, 180)],
+)
+def test_a_model_that_takes_anothers_place_is_one_change(gone, came):
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, gone), ("gpt-5.1", "openai", 18, came, 240)
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert found == [
+        (
+            "gpt-4o → gpt-5.1",
+            first + timedelta(hours=came),
+            "openai/gpt-5.1",
+            {"replaces": "openai/gpt-4o", "model": "openai/gpt-5.1"},
+        )
+    ]
+
+
+def test_the_model_replaced_just_before_the_window_is_still_named():
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, 100), ("claude-5", "anthropic", 20, 100, 240)
+    )
+    start = first + timedelta(hours=100)
+
+    found = _changes(rows, start, first + 10 * DAY)
+
+    assert [label for label, *_ in found] == ["openai/gpt-4o → anthropic/claude-5"]
+
+
+def test_a_small_model_that_ends_as_a_large_one_starts_is_no_switch():
+    # The large model takes over from the large one; the small one's end is a
+    # change of its own.
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 19, 0, 150),
+        ("tiny", "openai", 1, 0, 149),
+        ("gpt-5.1", "openai", 20, 150, 240),
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert [label for label, *_ in found] == [
+        "Switch away from openai/tiny",
+        "gpt-4o → gpt-5.1",
+    ]
+
+
+def test_going_back_to_the_model_before_names_both():
+    # Two days on the new one, then back.
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, 100),
+        ("gpt-5.1", "openai", 20, 100, 148),
+        ("gpt-4o", "openai", 20, 148, 240),
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert [(label, diff["replaces"]) for label, _, _, diff in found] == [
+        ("gpt-4o → gpt-5.1", "openai/gpt-4o"),
+        ("gpt-5.1 → gpt-4o", "openai/gpt-5.1"),
+    ]
+    assert found[1][3]["change"] == model.BACK
+
+
+def test_a_release_still_names_the_new_model_of_a_switch():
+    at = H0.replace(tzinfo=UTC)
+    ref = "openai/gpt-5.1"
+    switch = lanes.event("model", ref, at, "gpt-4o → gpt-5.1", model.FROM_SPANS, ref)
+    switch["diff"] = {"replaces": "openai/gpt-4o", "model": ref}
+    release = lanes.event("agent", "r", at, ref, events.agent.FROM_MARKERS, "r")
+
+    [kept] = events.fold_releases([switch, release])
+
+    assert kept["label"] == "gpt-4o → gpt-5.1"
+    assert kept[explain.FOLDED]["id"] == release["id"]
 
 
 def test_a_model_that_ran_in_the_lookback_is_not_new():
@@ -567,6 +907,64 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
     assert [(e["label"], e["at"]) for e in found] == [
         ("anthropic/claude-x", H0.replace(tzinfo=UTC))
     ]
+
+
+def _two_months(*, late=False):
+    """60 days after a lookback: gpt-4 answers until five hours before their
+    middle, and gpt-5 from ten days before their end. ``late``: the store
+    can't read the second month."""
+    first, rows = _served(67, ("gpt-4", 5, 0, 24 * 37 - 4), ("gpt-5", 5, 24 * 57, 1608))
+    reads = []
+
+    def run(query, params):
+        since, until = params["start"], params["end"]
+        reads.append(until - since)
+        if "prompt_version_id" in query:
+            return []
+        if late and until.replace(tzinfo=UTC) == first + 67 * DAY:
+            raise ReadDeadlineExceeded("budget")
+        return [row for row in rows if since <= row["hour"] < until]
+
+    return first + 7 * DAY, first + 67 * DAY, run, reads
+
+
+def test_two_months_are_read_in_parts_and_miss_no_change():
+    start, end, run, reads = _two_months()
+    asked = {"kinds": {"model"}, "run": run}
+
+    whole = events.collect(Project(), start, end, **asked)
+    assert [(e["label"], e["at"]) for e in whole["events"]] == [
+        ("Switch away from openai/gpt-4", start + 30 * DAY - timedelta(hours=5)),
+        ("openai/gpt-5", start + 50 * DAY),
+    ]
+    reads.clear()
+    parts = events.collect(Project(), start, end, longest=31 * DAY, **asked)
+
+    assert parts == whole
+    # Never more than a month, its lookback and the days around a part.
+    assert reads == [lanes.LOOKBACK + 30 * DAY + events.AROUND] * 4
+    # A window that one read covers is read once.
+    reads.clear()
+    events.collect(Project(), end - 31 * DAY, end, longest=31 * DAY, **asked)
+    assert len(reads) == 2
+
+
+def test_a_lane_that_cannot_read_every_part_is_unavailable(monkeypatch):
+    start, end, run, _ = _two_months(late=True)
+    asked = {"kinds": {"model", "prompt"}, "longest": 31 * DAY}
+
+    found = events.collect(Project(), start, end, run=run, **asked)
+
+    states = {row["source"]: row["state"] for row in found["sources"]}
+    assert states == {"prompt": lanes.NOT_CONNECTED, "model": lanes.UNAVAILABLE}
+    assert found["events"] == []
+    # Nor one whose later parts there is no time left for.
+    start, end, run, _ = _two_months()
+    monkeypatch.setattr(events, "PARTS_WITHIN_S", -1.0)
+    with pytest.raises(ReadDeadlineExceeded):
+        events.collect(
+            Project(), start, end, kinds={"model"}, run=run, longest=DAY * 31
+        )
 
 
 # The agent lane reads release markers from Postgres, so lane-wide reads need
@@ -889,6 +1287,7 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     ok = auth_client.get(EVENTS, query)
     assert ok.status_code == status.HTTP_200_OK, ok.content
     assert len(ok.json()["result"]["sources"]) == 8
+    assert ok.json()["result"]["unchecked"] == []
 
     elsewhere_org = Organization.objects.create(name="Elsewhere")
     for org in (organization, elsewhere_org):
@@ -917,6 +1316,28 @@ def test_events_api_needs_insights_and_a_project_in_scope(
     assert b"read_budget_exceeded" in over.content
     assert b"cannot be read right now" in over.content
     assert b"shorter" not in over.content
+
+
+@pytest.mark.django_db
+def test_events_api_says_the_speech_models_were_not_checked(
+    auth_client, observe_project, licensed, monkeypatch
+):
+    def run(query, params):
+        if "stt_model" in params:
+            raise ReadDeadlineExceeded("speech read")
+        return []
+
+    monkeypatch.setattr(events, "clickhouse_rows", run)
+    start, end = window()
+    query = {
+        "project_id": str(observe_project.id),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+    }
+    response = auth_client.get(EVENTS, query)
+    # Still an answer, never a silent drop: the speech part is named.
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["unchecked"] == ["speech"]
 
 
 @pytest.mark.django_db

@@ -16,6 +16,7 @@ import pytest
 
 from agentic_eval.core_evals.fi_utils import token_count_helper
 from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
+from evaluations.tests.activity_usage_support import ids_by_run
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.tasks import develop_dataset as task_module
@@ -106,7 +107,7 @@ def usage_events(monkeypatch, llm_cost, agent_cost):
     return events
 
 
-def _run_create_synthetic_dataset(organization, workspace, user):
+def _synthetic_dataset(organization, workspace, user):
     dataset = Dataset.no_workspace_objects.create(
         name="Synthetic",
         organization=organization,
@@ -124,6 +125,11 @@ def _run_create_synthetic_dataset(organization, workspace, user):
     dataset.save()
     row = Row.objects.create(dataset=dataset, order=0)
     Cell.objects.create(dataset=dataset, column=column, row=row, value="")
+    return dataset
+
+
+def _run_create_synthetic_dataset(organization, workspace, user, dataset=None):
+    dataset = dataset or _synthetic_dataset(organization, workspace, user)
     task_module.create_synthetic_dataset._original_func(
         validated_data={
             "dataset": {
@@ -216,3 +222,28 @@ def test_the_public_helper_flags_only_a_cost_that_is_unknown():
     assert usage_cost({}) == (0, {})
     assert usage_cost(None) == (0, {})
     assert usage_cost({"total_cost": None}) == (0, {})
+
+
+@pytest.fixture
+def event_id_of_a_step():
+    """Read before ``usage_events`` puts its stubs in place."""
+    from ee.usage.schemas.events import stable_evaluation_event_id
+
+    return stable_evaluation_event_id
+
+
+@pytest.mark.requires_ee
+def test_the_usage_event_keeps_its_id_when_the_task_runs_again(
+    event_id_of_a_step, usage_events, organization, workspace, user
+):
+    stub = sys.modules["ee.usage.schemas.events"]
+    stub.stable_evaluation_event_id = event_id_of_a_step
+    dataset = _synthetic_dataset(organization, workspace, user)
+    ids = ids_by_run(
+        lambda: _run_create_synthetic_dataset(organization, workspace, user, dataset),
+        usage_events,
+    )
+    assert ids.first_try == ids.second_try
+    every = ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert None not in every and len(every) == 3
+    assert ids.outside == {None}

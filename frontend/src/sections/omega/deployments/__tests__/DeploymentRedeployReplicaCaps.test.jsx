@@ -66,6 +66,20 @@ describe("Redeploy wizard replica cap on the Developer plan", () => {
     expect(screen.queryByText(/Exceeds plan cap/)).toBeNull();
   });
 
+  it.each([
+    ["https://greeter.agents.example.com", "network", true],
+    ["http://127.0.0.1:4111", "deployment-host", false],
+  ])(
+    "says at %s which calls several replicas help: only where calls are spread",
+    async (url, urlReach, isSaid) => {
+      await openRedeploySettings(detailView({ url, urlReach }));
+      expect(screen.getByTestId("scaling-max-replicas")).toBeVisible();
+      expect(
+        screen.queryAllByTestId("scaling-first-replica-note"),
+      ).toHaveLength(isSaid ? 1 : 0);
+    },
+  );
+
   it("grandfathers a real saved scale.max above the plan cap", async () => {
     await openRedeploySettings(
       detailView({

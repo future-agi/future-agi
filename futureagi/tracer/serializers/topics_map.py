@@ -204,7 +204,12 @@ class TopicMapMetaSerializer(serializers.Serializer):
     min_dots = serializers.IntegerField()
     total = serializers.IntegerField()
     total_all = serializers.IntegerField()
+    # Additive: "all sessions +65%", where every unit together moved by a tenth
+    # or more against last week; null where they held.
+    all_change = serializers.CharField(allow_null=True, required=False)
     days = serializers.ListField(child=serializers.CharField())
+    # Additive: when the first of the days begins (each is 24 hours from it).
+    starts_at = serializers.CharField(required=False)
     window = TopicMapWindowSerializer()
     releases = TopicMapReleaseSerializer(many=True)
     highlights = TopicMapHighlightSerializer(many=True)
@@ -222,6 +227,9 @@ class TopicMapMetaSerializer(serializers.Serializer):
     sorting_pct = serializers.FloatField(allow_null=True)
     # Additive: a layout was asked for because none exists yet.
     layout_queued = serializers.BooleanField()
+    # Additive: this is the last build, served while a newer one is being
+    # built: read again in a few seconds, the newer one answers.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicMapBoundsSerializer(serializers.Serializer):

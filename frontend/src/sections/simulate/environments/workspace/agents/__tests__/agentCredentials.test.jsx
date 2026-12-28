@@ -410,6 +410,54 @@ describe("AgentCredentials", () => {
     },
   );
 
+  it("leaves what is being typed alone when the versions refetch", async () => {
+    const user = userEvent.setup();
+    const { update } = renderCredentials();
+    await openForm(user);
+    await user.type(nameInput(2), "_CODE");
+    await user.type(valueInput(1), SECRET);
+    update([
+      { ...DEFAULT, label: "v5", credential_names: ["API_KEY", "OTHER"] },
+    ]);
+    expect(nameInput(2)).toHaveValue("REGION_CODE");
+    expect(valueInput(1)).toHaveValue(SECRET);
+    expect(passwordInputs()).toHaveLength(3);
+    await save(user);
+    expect(mutations.change.calls).toEqual([
+      { values: { API_KEY: SECRET }, files: undefined },
+    ]);
+  });
+
+  it("keeps the refusal, and the focus, for the next try", async () => {
+    const user = userEvent.setup();
+    mutations.change.answer = { error: { detail: "The vault is closed." } };
+    renderCredentials();
+    await openForm(user);
+    await user.type(valueInput(1), `${SECRET}{Enter}`);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The vault is closed.",
+    );
+    expect(valueInput(1)).toHaveFocus();
+
+    // Blocked by a name's own problem: nothing new was sent, so it stays.
+    await user.clear(nameInput(1));
+    await user.type(nameInput(1), "1BAD");
+    await user.type(valueInput(1), `${SECRET}{Enter}`);
+    expect(screen.getByRole("alert")).toHaveTextContent("The vault is closed.");
+    expect(mutations.change.calls).toHaveLength(1);
+  });
+
+  it("puts no value in browser storage", async () => {
+    const user = userEvent.setup();
+    const stored = vi.spyOn(Storage.prototype, "setItem");
+    renderCredentials();
+    await openForm(user);
+    await user.type(valueInput(1), SECRET);
+    await save(user);
+    expect(JSON.stringify(stored.mock.calls)).not.toContain(SECRET);
+    stored.mockRestore();
+  });
+
   it("won't let a Viewer change values, and says why", async () => {
     vi.mocked(useSimulationAccess).mockReturnValue({
       canEdit: false,

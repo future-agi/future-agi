@@ -19,6 +19,9 @@ const CONFIG_PATH = '/tracer/custom-eval-config/';
 // frontend/src/hooks/useDashboards.js usePropertyCatalog, which the mapping box searches through. It
 // reads with a POST and sends the typed text as `search` in the body.
 const FIELD_SEARCH = '/tracer/dashboard/metrics/';
+// frontend/src/utils/axios.js getEvalTasksWithProjectName, the workspace-wide list behind the Tasks page
+// (frontend/src/sections/common/EvalsTasks/TaskListView.jsx, whose isFirstRun is the empty state).
+const TASK_LIST = '/tracer/eval-task/list_eval_tasks_with_project_name/';
 
 // frontend/src/sections/evals/components/TracingTestMode.jsx: the task drawer's "Variable Mapping"
 // block. Each row is a variable's name beside its box, and the box has no label of its own.
@@ -147,8 +150,18 @@ test('TASK-E2E-002: a variable mapping cleared in a task evaluation stays empty 
 
   await test.step('open Create task from the sidebar and add the evaluation', async () => {
     await signInThroughPage(page, actor, { timeout: UI_READY });
+    // Two budgets: the sidebar's first paint, then the list's answer.
+    const listed = page.waitForResponse(
+      res => res.ok() && new URL(res.url()).pathname.endsWith(TASK_LIST), { timeout: 2 * UI_READY },
+    );
     await page.getByRole('navigation').getByRole('link', { name: 'Tasks', exact: true })
       .click({ timeout: UI_READY });
+    // While the list loads, the top bar shows a Create task button. An empty list then hides that bar
+    // and shows its own button, and a click that already found the first one waits on it for good. So
+    // the list is on screen first: empty, or with a task another flow left on this worker's account.
+    await listed;
+    await expect(page.getByRole('heading', { name: 'No tasks yet', exact: true })
+      .or(page.getByRole('cell')).first()).toBeVisible({ timeout: UI_READY });
     await page.getByRole('button', { name: 'Create task', exact: true }).click({ timeout: UI_READY });
     await page.getByRole('combobox', { name: /^Project/ }).click({ timeout: UI_READY });
     await page.getByRole('option', { name: projectName, exact: true }).click({ timeout: UI_READY });

@@ -9,7 +9,7 @@ import { SegmentedTabs } from "src/components/tabs/tabs";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { AGENT_TYPES, connectPromptError } from "src/sections/agents/constants";
+import { AGENT_TYPES, connectPromptError } from "src/api/agents/agentConstants";
 import Field from "src/sections/simulate/environments/components/Field";
 import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/countryCodes";
 import {
@@ -19,10 +19,11 @@ import {
 } from "src/sections/simulate/environments/components/phoneNumber";
 import { livekitUrlErrorOf } from "src/sections/simulate/environments/components/livekitUrl";
 import { HOSTED_PLATFORMS_BY_TYPE } from "src/sections/simulate/environments/hostedPlatforms";
+import { refreshAgentLinks } from "src/api/agents/agentLinks";
 import { mapConnectedAgent } from "src/api/agents/connectedAgents";
 import ContactInformation from "src/sections/simulate/environments/panels/ContactInformation";
 import DisabledReason from "src/sections/simulate/environments/components/DisabledReason";
-import { DISABLED_FALLBACK } from "src/sections/simulate/environments/panels/preflightCopy";
+import { DISABLED_FALLBACK } from "src/sections/common/agents/preflightCopy";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { ACTION_SX } from "./connectStyles";
 import ConnectTracingProjectLine, {
@@ -346,7 +347,7 @@ export default function PlatformConnectFlow({
       ).data,
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
-      queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+      refreshAgentLinks(queryClient);
       enqueueSnackbar(
         data?.exists
           ? !isPhone && tracingProject?.mode === "none"

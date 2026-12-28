@@ -128,6 +128,7 @@ from tracer.models.topics import (
     TopicConfig,
     TopicMapLayout,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
     TopicTaxonomyVersion,
@@ -3801,13 +3802,13 @@ def read_explanation_live(
     if start is None or end is None or onset is None or cause is None:
         return explanation
     at = onset["t"]
-    since, until = explanations._compare_window(cause, at, start, end)
+    days = explanations._compare_window(cause, at, start, end)
     from tracer.services.why import compare
 
     peers = compare.prompt_peers(project, str(cause["ref"]))
     read = None
     if peers is not None:
-        read = topic_compare.compare_change(project, metric, since, until, cause, peers)
+        read = explanations._topic_read(explanation, metric, cause, [], peers, days)
     comparisons = dict(result.get("comparisons") or {})
     if read is not None and read["days"]:
         comparisons[cause_id] = read
@@ -3824,7 +3825,7 @@ def read_explanation_live(
         events,
         comparisons,
         bucket="day",
-        metric=explanations.metric_phrase(metric, name),
+        metric=explanations.metric_phrase(metric, name, "day"),
         unit="%",
     )
     result.update(comparisons=comparisons, compare_reason=None, **answer)
@@ -4647,11 +4648,12 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += results.delete()[0]
     for project in projects:
         pid = project.id
-        # The map's points and the assignments are the only rows that point
-        # at a fact, and nothing points at them: of the three tables,
-        # hundreds of thousands of rows at full size, those two go in one
-        # statement each, first, and the facts, which Django's cascade reads
-        # before it deletes them, ``batch`` at a time by id.
+        # The map's points, the assignments and what people said of the
+        # readings are the only rows that point at a fact, and nothing points
+        # at them: they go in one statement each, first, and the facts, which
+        # Django's cascade reads before it deletes them, hundreds of thousands
+        # at full size, ``batch`` at a time by id.
+        removed += _delete_project_rows(TopicReadingVerdict, pid, batch)
         removed += _delete_project_rows(TopicMapPoint, pid, batch)
         removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
         removed += _delete_project_rows(TopicAssignment, pid, batch)

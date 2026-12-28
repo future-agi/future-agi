@@ -12,14 +12,14 @@ import {
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
 import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
-import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import { PREFLIGHT_FIELD } from "src/sections/common/agents/preflightChecks";
 import {
   FOLDER_KIND,
   ZIP_KIND,
   kindOf,
   uploadDetailsOf,
   uploadIconOf,
-} from "./uploadKind";
+} from "src/sections/common/agents/uploadKind";
 
 /**
  * Pick a folder or a ZIP and upload it as one archive. Reports the stored

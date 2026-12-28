@@ -490,6 +490,13 @@ SESSIONS_PANEL_SCHEMA = [
 
 
 def test_smart_schema_authorizes_the_sessions_panel_schema():
+    # annotation:annotator has no value reader or static choices, so it is
+    # filtered out as ungroundable rather than failing the request.
+    expected = [
+        row
+        for row in SESSIONS_PANEL_SCHEMA
+        if row["property_id"] != "annotation:annotator"
+    ]
     assert (
         _authorize_smart_property_schema(
             SESSIONS_PANEL_SCHEMA,
@@ -497,7 +504,7 @@ def test_smart_schema_authorizes_the_sessions_panel_schema():
             workspace=SimpleNamespace(),
             project_ids=(PROJECT_ID,),
         )
-        == SESSIONS_PANEL_SCHEMA
+        == expected
     )
 
 

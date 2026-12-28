@@ -129,6 +129,8 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
             stages.move("response")
         try:
             data = FeedListResponseSerializer(result).data
+            for item, row in zip(data["data"], result.data, strict=False):
+                item["root_cause_preview"] = row.root_cause_preview
             return self._gm.success_response(data)
         finally:
             if stages is not None:

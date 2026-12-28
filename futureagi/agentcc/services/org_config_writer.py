@@ -30,6 +30,7 @@ from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import normalize_cost_tracking_config
 from agentcc.services import cap_ledger_status, config_push, guardrail_urls
 from agentcc.services.budget_periods import effective_budget_periods
+from agentcc.services.budget_validation import budget_hard_limit_error
 from agentcc.services.byok_unpriced_consent import (
     audit_unpriced_change,
     require_unpriced_admin,
@@ -38,6 +39,7 @@ from agentcc.services.cap_activation import stamp_cap_activation
 from agentcc.services.cap_ledger_status import require_cap_ledger_for_activation
 from agentcc.services.cap_revision import cap_patch_under_lock
 from agentcc.services.config_sync_receipts import collect_sync_warnings
+from agentcc.services.config_values import reject_changed_bad_values
 from agentcc.services.guardrail_env_refs import (
     reject_pushed_futureagi_missing_eval_ids,
     reject_pushed_guardrail_env_references,
@@ -48,6 +50,8 @@ from agentcc.services.keyword_blocklist_rules import (
 )
 from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.model_fallback_bounds import collapse_stored_fallback_aliases
+from agentcc.services.org_budget import settle_org_budget
+from agentcc.services.request_tag_budgets import save_tag_budgets
 from agentcc.services.routing_key_rules import (
     check_routing_keys,
     routing_key_warnings,
@@ -253,6 +257,7 @@ def write_config_version(
         user=user,
         push=push,
         ledger_status=ledger_status,
+        sent_budgets=patch.get("budgets") if mode == MERGE else None,
     )
 
 
@@ -264,11 +269,13 @@ def write_config_version_with(
     user: User | None = None,
     push: Push | None = None,
     ledger_status: str | None = None,
+    sent_budgets: Any = None,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
     ``updater`` gets an unsaved copy of the active version (or a default
-    version when the org has none) and may change any section.
+    version when the org has none) and may change any section. ``sent_budgets``
+    is the budgets part of a patch (``settle_org_budget``).
     Raises ``UnsupportedRoutingKey`` (an ``OrgConfigRejected``) when the
     result holds a new or changed routing key the gateway never runs
     (routing_key_rules), ``SemanticCacheNotSupported`` for a new
@@ -310,6 +317,14 @@ def write_config_version_with(
         config.created_by = user
         config.change_description = description or f"Config update v{version}"
         updater(config)
+        stored_budgets = _stored_section(active, "budgets")
+        if reason := budget_hard_limit_error(config.budgets, stored_budgets):
+            raise config_push.OrgConfigRejected(reason)
+        config.budgets = settle_org_budget(
+            save_tag_budgets(org, config.budgets, stored_budgets),
+            stored_budgets,
+            sent=sent_budgets,
+        )
         require_capture_admin(active, config, user)
         config.mcp = _enforced_mcp(active, config)
         _revoke_server_clients_left_behind(org, config.mcp, active)
@@ -357,6 +372,7 @@ def write_config_version_with(
         guardrail_urls.reject_changed_bad_alerting_urls(
             config.alerting, _stored_section(active, "alerting")
         )
+        reject_changed_bad_values(config, active)
         if active is not None:
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
@@ -415,7 +431,7 @@ def activate_config_version(
             and cap_ledger_status.caps_enabled(config)
             and not cap_ledger_status.caps_enabled(active)
         ):
-            config = _restored_with_caps_off(config, user)
+            config = restored_with_caps_off(config, user)
         try:
             refuse_disabled_config(
                 config.mcp, active.mcp if active is not None else {}, activation=True
@@ -469,15 +485,38 @@ def activate_config_version(
     return config, warnings
 
 
-def _restored_with_caps_off(
+def restored_with_caps_off(
     restored: AgentccOrgConfig, user: User | None
 ) -> AgentccOrgConfig:
     """An unsaved next version: a copy of ``restored`` with daily caps off."""
-    config = _copy_of(restored, restored.organization)
+    config = _restored_copy(restored, user, "daily caps off")
     budgets = dict(config.budgets or {})
     budgets.pop("admissionCapsEnabled", None)
     budgets["admission_caps_enabled"] = False
     config.budgets = budgets
+    return config
+
+
+def restored_with_raw_logs(
+    restored: AgentccOrgConfig, user: User | None
+) -> AgentccOrgConfig:
+    """An unsaved next version: a copy of ``restored`` that stores raw gateway logs."""
+    config = _restored_copy(restored, user, "raw gateway logs")
+    privacy = dict(config.privacy or {})
+    privacy.pop("gatewayLogStorageMode", None)
+    privacy["gateway_log_storage_mode"] = "raw_050"
+    config.privacy = privacy
+    return config
+
+
+def _restored_copy(
+    restored: AgentccOrgConfig, user: User | None, change: str
+) -> AgentccOrgConfig:
+    if restored._state.adding:
+        # Already such a copy, with another change.
+        restored.change_description += f" and {change}"
+        return restored
+    config = _copy_of(restored, restored.organization)
     config.version = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=restored.organization_id, deleted=False
@@ -486,7 +525,7 @@ def _restored_with_caps_off(
     ) + 1
     config.created_by = user
     config.change_description = (
-        f"Restored from version {restored.version} with daily caps off"
+        f"Restored from version {restored.version} with {change}"
     )
     return config
 
@@ -512,23 +551,26 @@ def _revoke_server_clients_left_behind(
 
 
 def lock_org(org_id: Any) -> None:
-    """Take the org's config-write lock for the rest of the transaction.
+    """Take the org's config-write locks for the rest of the transaction.
 
-    Every config writer takes it first, before reading the active version,
-    and a caller that locks other rows in the same transaction before it
-    writes (a guardrail policy, say) calls this first, so every path takes
-    the org lock before any other. Locking the active row instead does not
-    serialize writers: once the first commits, the row no longer matches
-    ``is_active=True``, so the second reads no active version and its insert
-    breaks the one-active-version constraint.
+    Every config writer acquires locks in one canonical order:
+      1. Organization row (FOR NO KEY UPDATE)
+      2. Payload advisory lock (``config_push.lock_org_payload``)
+      3. Writer advisory lock (``guardrail_sync.lock_org_config_writer``)
+      4. Active ``AgentccOrgConfig`` row (FOR UPDATE, taken by callers)
 
-    The lock is FOR NO KEY UPDATE on the Organization row. It conflicts with
-    itself and with FOR UPDATE, so writers still run one at a time, but not
-    with the FOR KEY SHARE that inserting a row with a foreign key to the org
-    takes. The write holds it across the gateway push, and request logs and
-    other org rows keep being inserted meanwhile.
+    Locking the organization row with FOR NO KEY UPDATE conflicts with itself
+    and with FOR UPDATE, so writers run one at a time without blocking
+    FOR KEY SHARE inserts into child tables. Taking the payload and writer
+    advisory locks immediately after ensures saves through this writer
+    serialize cleanly with paths that lock on the payload or writer advisory
+    lock, with no lock-order inversion.
     """
+    from agentcc.services.guardrail_sync import lock_org_config_writer
+
     Organization.objects.select_for_update(no_key=True).only("pk").get(pk=org_id)
+    config_push.lock_org_payload(org_id)
+    lock_org_config_writer(org_id)
 
 
 def is_gateway_synced(warnings: list[ConfigWarning]) -> bool:

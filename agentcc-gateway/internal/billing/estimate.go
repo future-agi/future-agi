@@ -36,11 +36,15 @@ type chatSize struct {
 }
 
 func sizeOf(req *models.ChatCompletionRequest, defaultMaxOut int) chatSize {
-	n := 1
-	if req != nil && req.N != nil && *req.N > 1 {
-		n = *req.N
+	return chatSize{in: float64(EstimateInputTokens(req)), out: float64(OutputCap(req, defaultMaxOut)) * float64(Choices(req)), reachable: Reachable(req)}
+}
+
+// Choices is the number of answers that req asks for.
+func Choices(req *models.ChatCompletionRequest) int {
+	if req == nil || req.N == nil {
+		return 1
 	}
-	return chatSize{in: float64(EstimateInputTokens(req)), out: float64(OutputCap(req, defaultMaxOut)) * float64(n), reachable: Reachable(req)}
+	return max(*req.N, 1)
 }
 
 // Reachable is the cards of a price that req can be charged by. A hold on
@@ -63,6 +67,11 @@ func (s chatSize) worstCase(price models.PriceCard, markupBps int) int64 {
 	for _, card := range s.reachable(price) {
 		usd = max(usd, s.in*card.Prompt+s.out*card.DearestOutput()+card.Request)
 	}
+	return WithMarkup(usd, markupBps)
+}
+
+// WithMarkup is usd with the markup, in micros rounded up.
+func WithMarkup(usd float64, markupBps int) int64 {
 	if !(usd > 0) {
 		return 0
 	}

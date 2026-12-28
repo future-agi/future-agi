@@ -4,14 +4,24 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
+from functools import cache
 from typing import Any
 
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import (
+    CharField,
+    Exists,
+    OuterRef,
+    Prefetch,
+    Q,
+    prefetch_related_objects,
+)
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
@@ -55,11 +65,20 @@ def _refuse(
     return HostedHarnessError(code, message, status_code=status_code, details=details)
 
 
+def _not_locked() -> HostedHarnessError:
+    return _refuse("not_locked", "This environment has no active lock.", 409)
+
+
 _PASS_REWARD_THRESHOLD = 1.0
 
 
 def pass_rate(passed: int, scored: int) -> float | None:
     return round(passed / scored, 4) if scored > 0 else None
+
+
+def not_scored(attempts: int, scored: int, running: int) -> int:
+    """Attempts that ended without a score; one still being played is not counted yet."""
+    return attempts - scored - running
 
 
 def session_result(session: RlSession) -> tuple[str, bool, bool, str | None]:
@@ -158,7 +177,7 @@ def resolve_ui_target(
         )
         if lock is None:
             if require_lock:
-                raise _refuse("not_locked", "This environment has no active lock.", 409)
+                raise _not_locked()
             return _environment_target(environment, None)
         return _environment_target(
             environment, lock, playable=rl_sessions.Playable.of(lock)
@@ -231,6 +250,10 @@ def paginate_queryset(qs, page: int, page_size: int) -> tuple[int, int, int, lis
     return total, page, page_size, list(qs[start : start + page_size])
 
 
+# A deleted training run is hidden: its attempts and held-out results show nowhere.
+OF_SHOWN_RUN = Q(training_run__isnull=True) | Q(training_run__deleted=False)
+
+
 def target_sessions_qs(
     target: UiTarget,
     *,
@@ -238,6 +261,7 @@ def target_sessions_qs(
 ):
     """Every RlSession read filters test_evaluation__isnull=True, split='train', and task!=''."""
     base = RlSession.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         test_evaluation__isnull=True,
         split=TaskSplit.TRAIN,
@@ -250,7 +274,7 @@ def target_sessions_qs(
         return base.none()
     release_qs = (
         target.ready_sessions.filter(
-            test_evaluation__isnull=True, split=TaskSplit.TRAIN
+            OF_SHOWN_RUN, test_evaluation__isnull=True, split=TaskSplit.TRAIN
         ).exclude(task="")
         if target.ready_sessions is not None
         else base.filter(
@@ -272,20 +296,34 @@ def target_hosted_jobs_qs(target: UiTarget):
     )
 
 
+_EPISODES = Prefetch(
+    "scenario_executions",
+    queryset=HostedHarnessExecution.objects.select_related(
+        "source_scenario", "receipt", "call_execution"
+    ),
+)
+
+
 def _train_hosted_jobs():
-    """Every train-split hosted run, less blind test evaluations, with what a row reads."""
+    """Every train-split hosted run, less blind test evaluations and the hosted runs of a
+    deleted training run (named in the payload, so matched as text), with what a row reads."""
+    deleted_run = (
+        RlTrainingRun.all_objects.filter(
+            deleted=True, organization=OuterRef("organization")
+        )
+        .annotate(ref=Cast("id", CharField()))
+        .filter(ref=OuterRef("training_run_ref"))
+    )
     return (
         rl_runs._path_b_runs()
         .exclude(payload__metadata__has_key="rl_test_eval")
-        .prefetch_related(
-            "attempts",
-            Prefetch(
-                "scenario_executions",
-                queryset=HostedHarnessExecution.objects.select_related(
-                    "source_scenario", "receipt", "call_execution"
-                ),
-            ),
+        .annotate(
+            training_run_ref=KeyTextTransform(
+                "training_run_id", KeyTransform("metadata", "payload")
+            )
         )
+        .exclude(Exists(deleted_run))
+        .prefetch_related("attempts", _EPISODES)
     )
 
 
@@ -320,10 +358,12 @@ class _AttemptPoint:
     passed: bool
     finished: bool
     opened_at: datetime
+    running: bool = False
+    reward_version: str | None = None
 
 
 def _session_point(session: RlSession) -> _AttemptPoint:
-    _, scored, passed, _ = session_result(session)
+    result, scored, passed, _ = session_result(session)
     finished = session.finished_at is not None or session.state in (
         RlSession.State.CLOSED,
         RlSession.State.EXPIRED,
@@ -337,6 +377,8 @@ def _session_point(session: RlSession) -> _AttemptPoint:
         passed=passed,
         finished=finished,
         opened_at=session.created_at,
+        running=result == "running",
+        reward_version=rl_sessions.reward_version(session),
     )
 
 
@@ -348,7 +390,7 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
     for execution in job.scenario_executions.all():
         receipt = getattr(execution, "receipt", None)
         call_exec = getattr(execution, "call_execution", None)
-        _, _, scored, passed, _ = hosted_result(job, execution)
+        result, _, scored, passed, _ = hosted_result(job, execution)
         opened_at = (
             getattr(call_exec, "started_at", None)
             or getattr(call_exec, "created_at", None)
@@ -363,9 +405,37 @@ def _job_points(job: HostedHarnessJob) -> list[_AttemptPoint]:
                 passed=passed,
                 finished=receipt is not None,
                 opened_at=opened_at,
+                running=result == "running",
+                reward_version=rl_runs.scored_reward_definition(execution),
             )
         )
     return points
+
+
+def _named_versions(points: list[_AttemptPoint]) -> set[str]:
+    """The reward definitions the scored attempts name."""
+    return {p.reward_version for p in points if p.scored and p.reward_version}
+
+
+def _held_out_versions(evals: list[RlEvaluation | None]) -> list[set[str]]:
+    """The reward definitions each held-out evaluation's scored trials name (none for no
+    evaluation), read together: two queries for the hosted ones, one for the rest."""
+    points: dict[uuid.UUID, list[_AttemptPoint]] = {
+        ev.id: [] for ev in evals if ev is not None
+    }
+    hosted = [ev for ev in evals if ev is not None and ev.run_id is not None]
+    if hosted:
+        prefetch_related_objects(
+            hosted, Prefetch("run__scenario_executions", queryset=_EPISODES.queryset)
+        )
+        points.update({ev.id: _job_points(ev.run) for ev in hosted if ev.run})
+    played = points.keys() - {ev.id for ev in hosted}
+    if played:
+        sessions = RlSession.no_workspace_objects.filter(test_evaluation__in=played)
+        for s in sessions.defer("moves", "first_message"):
+            if (evaluation_id := s.test_evaluation_id) is not None:
+                points[evaluation_id].append(_session_point(s))
+    return [_named_versions(points[ev.id]) if ev is not None else set() for ev in evals]
 
 
 def _eval_lock_id(ev: RlEvaluation) -> str | None:
@@ -374,8 +444,7 @@ def _eval_lock_id(ev: RlEvaluation) -> str | None:
     return str(ev.locked_version_id) if ev.locked_version_id else None
 
 
-def _eval_summary(ev: RlEvaluation) -> dict[str, Any]:
-    view = rl_evaluations.evaluation_view(ev)
+def _eval_summary(ev: RlEvaluation, view: dict[str, Any]) -> dict[str, Any]:
     return {
         "evaluation_id": str(ev.id),
         "lock": _eval_lock_id(ev),
@@ -593,6 +662,7 @@ def _fetch_run_inputs(
     else:
         eval_keys = [target.target_key]
     eval_qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         target_key__in=eval_keys,
     )
@@ -633,6 +703,7 @@ def _fetch_workspace_run_inputs(
     sessions_by_env: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     for s in (
         RlSession.no_workspace_objects.filter(
+            OF_SHOWN_RUN,
             organization__in=organizations,
             test_evaluation__isnull=True,
             split=TaskSplit.TRAIN,
@@ -681,7 +752,9 @@ def _fetch_workspace_run_inputs(
     }
     evals_by_env: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        organization__in=organizations, target_key__in=env_of_eval_key.keys()
+        OF_SHOWN_RUN,
+        organization__in=organizations,
+        target_key__in=env_of_eval_key.keys(),
     ).order_by("-created_at"):
         environment_id = env_of_eval_key[ev.target_key]
         if ev.organization_id == org_of[environment_id]:
@@ -861,6 +934,24 @@ def _entries_from(
 
     entries.sort(key=lambda e: e["started_at"], reverse=True)
 
+    # Each run is compared with the one started just before it with the same kind on the
+    # same lock. A ready release has no lock; a built run with no attempt yet has none.
+    latest: dict[tuple[str, str | None], dict[str, Any]] = {}
+    for entry in reversed(entries):
+        lock_id = entry["lock"]["id"] if entry["lock"] else None
+        entry["compare_with"] = None
+        if entry["kind"] == "untagged" or not (lock_id or target.environment is None):
+            continue
+        previous = latest.get((entry["trains"], lock_id))
+        if previous is not None:
+            entry["compare_with"] = {
+                "run_ref": previous["run_ref"],
+                "name": previous["name"],
+                "basis": "previous",
+                "lock_id": lock_id,
+            }
+        latest[(entry["trains"], lock_id)] = entry
+
     for entry in entries:
         pts: list[_AttemptPoint] = entry["points"]
         attempts = len(pts)
@@ -877,7 +968,9 @@ def _entries_from(
         entry["attempts"] = attempts
         entry["scored"] = scored
         entry["passed"] = passed
-        entry["not_scored"] = attempts - scored
+        entry["not_scored"] = not_scored(
+            attempts, scored, sum(1 for p in pts if p.running)
+        )
         entry["training_pass_rate"] = pass_rate_val
         entry["rounds"] = len(round_rows)
         entry["trend"] = trend
@@ -886,9 +979,26 @@ def _entries_from(
     return entries
 
 
-def _run_row(e: dict[str, Any]) -> dict[str, Any]:
-    """A shown run's row. Its latest held-out result is summarised here, not in _entries_from,
-    because the summary reads the evaluation's trials: only a page's rows pay for it."""
+def _run_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A page's rows. Held-out results are read here, not in _entries_from, because a
+    summary reads the evaluation's trials: only a page's rows pay for it. Each evaluation
+    is summarised once, and the reward versions of the page's held-out trials are read
+    together, the same ones Compare names."""
+    view_of = cache(rl_evaluations.evaluation_view)
+    completed = [_completed_held_out(e["evals"], view_of=view_of) for e in entries]
+    held_out_versions = _held_out_versions([c[2] if c else None for c in completed])
+    return [
+        _run_row(e, view_of, _named_versions(e["points"]) | held_out)
+        for e, held_out in zip(entries, held_out_versions, strict=True)
+    ]
+
+
+def _run_row(
+    e: dict[str, Any],
+    view_of: Callable[[RlEvaluation], dict[str, Any]],
+    reward_versions: set[str],
+) -> dict[str, Any]:
+    latest = e["evals"][0] if e["evals"] else None
     return {
         "run_ref": e["run_ref"],
         "kind": e["kind"],
@@ -906,10 +1016,24 @@ def _run_row(e: dict[str, Any]) -> dict[str, Any]:
         "trend": e["trend"],
         "credits": e["credits"],
         "credits_partial": e["credits_partial"],
-        "held_out": _eval_summary(e["evals"][0]) if e["evals"] else None,
+        "held_out": _eval_summary(latest, view_of(latest)) if latest else None,
+        "reward_versions": sorted(reward_versions),
+        "compare_with": e["compare_with"],
         "started_at": e["started_at"].isoformat(),
         "ended_at": e["ended_at"].isoformat() if e["ended_at"] else None,
     }
+
+
+def _lock_of(target: UiTarget, lock_id: uuid.UUID) -> HarnessLockedVersion:
+    """One of the environment's locks, active or not. A ready release has none."""
+    lock = None
+    if target.environment is not None:
+        lock = HarnessLockedVersion.no_workspace_objects.filter(
+            id=lock_id, environment=target.environment
+        ).first()
+    if lock is None:
+        raise _refuse("lock_not_found", "No such lock on this environment.", 404)
+    return lock
 
 
 def list_runs(
@@ -920,14 +1044,7 @@ def list_runs(
     page: int = 1,
     page_size: int = 50,
 ) -> dict[str, Any]:
-    lock = None
-    if lock_id is not None:
-        if target.environment is not None:
-            lock = HarnessLockedVersion.no_workspace_objects.filter(
-                id=lock_id, environment=target.environment
-            ).first()
-        if lock is None:
-            raise _refuse("lock_not_found", "No such lock on this environment.", 404)
+    lock = _lock_of(target, lock_id) if lock_id is not None else None
     entries = _build_run_entries(target, lock=lock, all_locks=lock is None)
     # The untagged bucket heads page 1 whatever its oldest attempt's date, so it never
     # sinks to a later page; the named runs keep their newest-first order after it. The
@@ -942,7 +1059,7 @@ def list_runs(
         )
     elif target.environment is not None:
         paged["environment_name"] = target.env_name
-    paged["results"] = [_run_row(e) for e in paged["results"]]
+    paged["results"] = _run_rows(paged["results"])
     return paged
 
 
@@ -992,6 +1109,7 @@ def _ready_workspace_rows(
         runs_by_suite[sid].append(tr)
     sessions_by_suite: dict[uuid.UUID, list[RlSession]] = defaultdict(list)
     s_qs = RlSession.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         **scope,
         locked_version__isnull=True,
         suite_release__isnull=False,
@@ -1036,7 +1154,7 @@ def _ready_workspace_rows(
     eval_keys = {f"release:{sid}": sid for sid in visible}
     evals_by_suite: dict[uuid.UUID, list[RlEvaluation]] = defaultdict(list)
     for ev in RlEvaluation.no_workspace_objects.filter(
-        **scope, target_key__in=eval_keys
+        OF_SHOWN_RUN, **scope, target_key__in=eval_keys
     ).order_by("-created_at"):
         evals_by_suite[eval_keys[ev.target_key]].append(ev)
     names = ready_names(visible)
@@ -1078,26 +1196,100 @@ def _ready_workspace_rows(
     return rows
 
 
+_RUN_FILTERS = (
+    "search",
+    "environment_id",
+    "suite_release_id",
+    "status",
+    "trains",
+    "started_after",
+    "started_before",
+)
+
+
+def _run_filters(query: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The filters a query turns on; a blank ``search`` is none."""
+    found = {name: (query or {}).get(name) for name in _RUN_FILTERS}
+    if isinstance(found["search"], str):
+        found["search"] = found["search"].strip().casefold()
+    return {name: value for name, value in found.items() if value not in (None, "")}
+
+
+def _row_matches(
+    shown: dict[str, Any], entry: dict[str, Any] | None, filters: dict[str, Any]
+) -> bool:
+    """Whether a row passes every filter. An environment with no run passes none."""
+    if entry is None:
+        return False
+    search = filters.get("search")
+    names = (entry["name"], shown["environment_name"])
+    if search and not any(search in name.casefold() for name in names):
+        return False
+    for field in ("environment_id", "suite_release_id"):
+        if field in filters and shown[field] != str(filters[field]):
+            return False
+    if "status" in filters and entry["state"] != filters["status"]:
+        return False
+    if "trains" in filters and entry["trains"] != filters["trains"]:
+        return False
+    if "started_after" in filters and entry["started_at"] < filters["started_after"]:
+        return False
+    if "started_before" in filters and entry["started_at"] >= filters["started_before"]:
+        return False
+    return True
+
+
+def _listed_environments(
+    rows: list[tuple[dict[str, Any], dict[str, Any] | None]],
+) -> list[dict[str, Any]]:
+    """Each environment of the unfiltered list once, by name: the Environment filter."""
+    found: dict[tuple[str | None, str | None], dict[str, Any]] = {}
+    for shown, _ in rows:
+        found.setdefault(
+            (shown["environment_id"], shown["suite_release_id"]),
+            {
+                "environment_id": shown["environment_id"],
+                "suite_release_id": shown["suite_release_id"],
+                "name": shown["environment_name"],
+            },
+        )
+    return sorted(
+        found.values(),
+        key=lambda one: (
+            one["name"].casefold(),
+            one["environment_id"] or one["suite_release_id"],
+        ),
+    )
+
+
 def list_workspace_runs(
-    request, *, page: int = 1, page_size: int = 50
+    request,
+    *,
+    page: int = 1,
+    page_size: int = 50,
+    query: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The runs of every built environment and active ready release of the caller's
     workspace, newest first. An environment with no run yet is one row with ``run`` null,
     dated by its latest lock, or by its creation when it was never locked (``active_lock``
-    null too); unused ready releases are omitted.
+    null too); unused ready releases are omitted. ``query`` filters the rows (see
+    _row_matches); ``environments`` lists every environment whatever the filters or page.
 
     Cost: a fixed number of queries however many environments the workspace has, plus the
     held-out summary of each shown run that has one (two queries for a finished policy-only
-    result: its trials and its exposure count). The runs of every ever-locked environment are
-    read together, one query per kind, then grouped, sorted and paged in memory; a
-    never-locked one has no run, since a run needs a lock. Only the page's runs become rows,
-    so only they summarise a held-out result."""
+    result: its trials and its exposure count) and, once for the page, the reward versions
+    of its held-out trials (see _held_out_versions). A shown run whose latest result is not
+    finished and rated also pays the summary of each older finished one, newest first, until
+    a rated one is found: that one's trials name the versions. The runs of every ever-locked
+    environment are read together, one query per kind, then grouped, sorted and paged in
+    memory; a never-locked one has no run, since a run needs a lock. Only the page's runs
+    become rows, so only they summarise a held-out result."""
     org, workspace = (
         rl_sessions.request_organization(request),
         _request_workspace(request),
     )
     if org is None:
-        return paginate_items([], page, page_size)
+        return {**paginate_items([], page, page_size), "environments": []}
     locks_by_environment: dict[uuid.UUID, list[HarnessLockedVersion]] = defaultdict(
         list
     )
@@ -1157,13 +1349,19 @@ def list_workspace_runs(
 
     dated_rows.extend(_ready_workspace_rows(request, org, workspace))
     dated_rows.sort(key=lambda dated: dated[0], reverse=True)
-    paged = paginate_items(
-        [(shown, entry) for _, shown, entry in dated_rows], page, page_size
-    )
-    paged["results"] = [
-        {**shown, "run": _run_row(entry) if entry is not None else None}
-        for shown, entry in paged["results"]
-    ]
+    rows = [(shown, entry) for _, shown, entry in dated_rows]
+    environments = _listed_environments(rows)
+    # Filters are applied to the rows already read, so they cost no query.
+    filters = _run_filters(query)
+    if filters:
+        rows = [row for row in rows if _row_matches(*row, filters)]
+    paged = paginate_items(rows, page, page_size)
+    paged["environments"] = environments
+    runs = _run_rows([entry for _, entry in paged["results"] if entry is not None])
+    results = []
+    for shown, entry in paged["results"]:
+        results.append({**shown, "run": runs.pop(0) if entry is not None else None})
+    paged["results"] = results
     return paged
 
 
@@ -1219,6 +1417,7 @@ def list_held_out(
     page_size: int = 50,
 ) -> dict[str, Any]:
     qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         organization=target.organization,
         target_key=target.target_key,
     )
@@ -1249,6 +1448,7 @@ def list_held_out(
 
 def get_held_out(request, target: UiTarget, evaluation_id: uuid.UUID) -> dict[str, Any]:
     qs = RlEvaluation.no_workspace_objects.filter(
+        OF_SHOWN_RUN,
         id=evaluation_id,
         organization=target.organization,
         target_key=target.target_key,
@@ -1290,14 +1490,17 @@ def _is_active_key(key: OrgApiKey | None) -> bool:
 
 
 def _completed_held_out(
-    evals: list[RlEvaluation], *, checkpoint: str | None = None
-) -> tuple[dict[str, Any], int] | None:
+    evals: list[RlEvaluation],
+    *,
+    checkpoint: str | None = None,
+    view_of: Callable[[RlEvaluation], dict[str, Any]] | None = None,
+) -> tuple[dict[str, Any], int, RlEvaluation] | None:
     for ev in evals:
         if checkpoint is not None and ev.checkpoint_id != checkpoint:
             continue
         if ev.state != RlEvaluation.State.COMPLETED:
             continue
-        view = rl_evaluations.evaluation_view(ev)
+        view = (view_of or rl_evaluations.evaluation_view)(ev)
         if view["pass_rate"] is None:
             continue
         return (
@@ -1307,6 +1510,7 @@ def _completed_held_out(
                 "ci95": view["pass_rate_wilson_95"],
             },
             int(view["graded"]),
+            ev,
         )
     return None
 
@@ -1415,17 +1619,24 @@ _MIN_SCORED_TO_CALL = 3
 _MIN_DELTA_TO_CALL = 0.10
 
 
-def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+def _call(
+    delta: float | None, baseline_scored: int, target_scored: int
+) -> tuple[str, str | None]:
     """One check for every compared score: a change of 10 points or more, with at least
-    three scored on each side, is a call; anything less is not enough to tell."""
+    three scored on each side, is a call; anything less is not enough to tell, with why."""
     if (
-        delta is not None
-        and baseline_scored >= _MIN_SCORED_TO_CALL
-        and target_scored >= _MIN_SCORED_TO_CALL
-        and abs(delta) >= _MIN_DELTA_TO_CALL
+        delta is None
+        or baseline_scored < _MIN_SCORED_TO_CALL
+        or target_scored < _MIN_SCORED_TO_CALL
     ):
-        return "improved" if delta > 0 else "worse"
-    return "not enough to tell"
+        return "not enough to tell", "too_few_scored"
+    if abs(delta) < _MIN_DELTA_TO_CALL:
+        return "not enough to tell", "change_too_small"
+    return ("improved" if delta > 0 else "worse"), None
+
+
+def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+    return _call(delta, baseline_scored, target_scored)[0]
 
 
 def compare_runs(
@@ -1435,8 +1646,35 @@ def compare_runs(
     runs_param: str | None = None,
     checkpoints_param: str | None = None,
     run_param: str | None = None,
+    lock_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
-    entries = _build_run_entries(target)
+    """``lock_id`` compares on that lock, active or not: its attempts, held-out scores and
+    scenarios only. Without it the active lock is used, as before."""
+    refs = [r.strip() for r in (runs_param or "").split(",") if r.strip()]
+    if lock_id is not None:
+        lock = _lock_of(target, lock_id)
+        if target.lock is None or target.lock.id != lock.id:
+            target = replace(
+                target,
+                lock=lock,
+                target_key=f"lock:{lock.id}",
+                roster=rl_sessions.locked_version_splits(lock.id).splits,
+            )
+        entries = _build_run_entries(target, lock=lock)
+    else:
+        entries = _build_run_entries(target)
+        # Runs first played on different locks share no lock to compare on.
+        first_locks = {
+            e["lock"]["id"] for e in entries if e["run_ref"] in refs and e["lock"]
+        }
+        if len(first_locks) > 1:
+            raise _refuse(
+                "runs_on_different_locks",
+                "These runs were played on different locks. Compare runs of one lock.",
+                400,
+            )
+        if target.environment is not None and target.lock is None:
+            raise _not_locked()
 
     compared: list[dict[str, Any]] = []
     if checkpoints_param:
@@ -1472,10 +1710,10 @@ def compare_runs(
                     else None,
                     "training_scored": scored,
                     "points": pts,
+                    "held_out_eval": completed_ho[2] if completed_ho else None,
                 }
             )
     else:
-        refs = [r.strip() for r in (runs_param or "").split(",") if r.strip()]
         if len(refs) < 2 or len(refs) > 5:
             raise _refuse("compare_invalid", "Provide 2 to 5 runs to compare.", 400)
         selected = [_find_entry(entries, ref) for ref in refs]
@@ -1499,6 +1737,7 @@ def compare_runs(
                     "training_pass_rate": e["training_pass_rate"],
                     "training_scored": e["scored"],
                     "points": e["points"],
+                    "held_out_eval": completed_ho[2] if completed_ho else None,
                 }
             )
 
@@ -1511,11 +1750,32 @@ def compare_runs(
         if base_tr is not None and tgt_tr is not None
         else None
     )
+
+    def differ(versions: list[set[str]]) -> bool:
+        # A run that names none (nothing scored, or scored before attempts named one)
+        # differs from none.
+        return len({frozenset(one) for one in versions if one}) > 1
+
+    training_versions = [_named_versions(c["points"]) for c in compared]
+    held_out_versions = _held_out_versions([c["held_out_eval"] for c in compared])
+    # Rewards scored under different definitions are not compared: no call is made on
+    # the basis they differ on, training or held-out. The call is first against last, so
+    # a run between them does not hold it back.
+    training_differs = differ([training_versions[0], training_versions[-1]])
+    held_out_differs = differ([held_out_versions[0], held_out_versions[-1]])
+
+    def called(differs: bool, *scores) -> dict[str, str | None]:
+        if differs:
+            return {"verdict": None, "verdict_reason": "reward_versions_differ"}
+        verdict, reason = _call(*scores)
+        return {"verdict": verdict, "verdict_reason": reason}
+
     # The training row's own delta and call, the same check as held-out, whichever basis
     # the headline takes.
     training = {
         "delta": training_delta,
-        "verdict": _verdict(
+        **called(
+            training_differs,
             training_delta,
             baseline["training_scored"],
             target_item["training_scored"],
@@ -1536,8 +1796,11 @@ def compare_runs(
             "basis": "held_out",
             "baseline": baseline["run_ref"],
             "delta": delta,
-            "verdict": _verdict(
-                delta, baseline["held_out_graded"], target_item["held_out_graded"]
+            **called(
+                held_out_differs,
+                delta,
+                baseline["held_out_graded"],
+                target_item["held_out_graded"],
             ),
             "training": training,
         }
@@ -1548,7 +1811,10 @@ def compare_runs(
             "basis": "training",
             "baseline": baseline["run_ref"],
             "delta": training_delta,
-            "verdict": "no_held_out",
+            "verdict": None if training_differs else "no_held_out",
+            "verdict_reason": "reward_versions_differ"
+            if training_differs
+            else "no_held_out",
             "training": training,
         }
 
@@ -1585,7 +1851,9 @@ def compare_runs(
         b_rate = by_run[0]["pass_rate"]
         t_scored = by_run[-1]["scored"]
         t_rate = by_run[-1]["pass_rate"]
-        if (
+        if training_differs:
+            pass
+        elif (
             b_scored < _MIN_SCORED_TO_CALL
             or t_scored < _MIN_SCORED_TO_CALL
             or b_rate is None
@@ -1610,9 +1878,14 @@ def compare_runs(
                 "name": c["name"],
                 "held_out": c["held_out"],
                 "training_pass_rate": c["training_pass_rate"],
+                "reward_versions": sorted(
+                    training_versions[idx] | held_out_versions[idx]
+                ),
             }
-            for c in compared
+            for idx, c in enumerate(compared)
         ],
+        "reward_versions_differ": differ(training_versions)
+        or differ(held_out_versions),
         "headline": headline,
         "counts": counts,
         "scenarios": scenarios_out,

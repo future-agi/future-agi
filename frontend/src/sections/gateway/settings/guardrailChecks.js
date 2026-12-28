@@ -132,19 +132,20 @@ const SELECTORS = {
   },
 };
 
+const selectorHelp = (name) =>
+  `Use a ${SELECTORS[name].field} array with these exact names: ${SELECTORS[name].values.join(", ")}. Omitted or empty selectors use the default detectors.`;
+
 const BUILTIN_CONFIG_HELP = {
   ...Object.fromEntries(
-    Object.entries(SELECTORS).map(([name, { field, values }]) => [
-      name,
-      `Use a ${field} array with these exact names: ${values.join(", ")}. Omitted or empty selectors use the default detectors.`,
-    ]),
+    Object.keys(SELECTORS).map((name) => [name, selectorHelp(name)]),
   ),
+  "pii-detection": `${selectorHelp("pii-detection")} With "international_formats": true it also finds phone numbers of all countries that start with + and the country code, and IBANs with spaces.`,
   "language-detection":
     'Use an allowed_scripts array of strings, for example {"allowed_scripts":["latin"]}. Script names are case-insensitive. Empty settings impose no restriction.',
   "topic-restriction":
     'Use allowed_topics or forbidden_topics arrays of objects, each with an optional string name and a nonempty keywords array of strings. Example: {"forbidden_topics":[{"name":"restricted","keywords":["restricted"]}]}. Empty settings impose no restriction.',
   "input-validation":
-    "Use deny_patterns and require_patterns arrays of Go regex strings. Length limits (min_message_length, max_message_length, max_total_length) are optional nonnegative integers; zero disables a limit. Pattern checks here are partial: common syntax errors, lookarounds and backreferences are rejected. Character ranges, repetition bounds and Unicode class names are not checked here. The Go runtime validates remaining syntax; saving does not prove a pattern is valid.",
+    "Use deny_patterns and require_patterns arrays of Go regex strings. Length limits (min_message_length, max_message_length, max_total_length) are optional nonnegative integers; zero disables a limit. Common syntax errors, lookarounds and backreferences are rejected here. Character ranges, repetitions and Unicode class names are checked when you save. A saved pattern that the gateway cannot read is named beside its check.",
 };
 
 const BUILTIN_ALIASES = {

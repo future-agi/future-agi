@@ -51,6 +51,9 @@ vi.mock("../prepareSourceForBuild", () => ({
 }));
 
 const { default: usePanelBuild } = await import("../usePanelBuild");
+const { NEW_ENVIRONMENT, readReturnToTopic, saveReturnToTopic } = await import(
+  "../../workspace/returnToTopic"
+);
 
 describe("usePanelBuild funnel telemetry", () => {
   beforeEach(() => {
@@ -67,7 +70,10 @@ describe("usePanelBuild funnel telemetry", () => {
     const { result } = renderHook(() => usePanelBuild());
 
     await act(async () => {
-      await result.current.runPreflight({ provider: "github", repo: "acme/app" });
+      await result.current.runPreflight({
+        provider: "github",
+        repo: "acme/app",
+      });
     });
 
     expect(mockTrackEvent).toHaveBeenCalledWith(
@@ -99,7 +105,10 @@ describe("usePanelBuild funnel telemetry", () => {
     const { result, rerender } = renderHook(() => usePanelBuild());
 
     await act(async () => {
-      await result.current.runPreflight({ provider: "github", repo: "acme/app" });
+      await result.current.runPreflight({
+        provider: "github",
+        repo: "acme/app",
+      });
     });
     rerender();
 
@@ -119,10 +128,20 @@ describe("usePanelBuild funnel telemetry", () => {
       },
     );
 
+    // An Insights topic waits for the environment that is built next.
+    saveReturnToTopic({
+      href: "/dashboard/insights/p1",
+      name: "Track an order",
+      environmentId: NEW_ENVIRONMENT,
+      waits: true,
+      filtered: false,
+      units: "sessions",
+    });
     await act(async () => {
       result.current.commitBuild();
     });
 
+    expect(readReturnToTopic()?.environmentId).toBe("env-99");
     expect(mockTrackEvent).toHaveBeenCalledWith(Events.simulateBuildSubmitted, {
       status: "submitted",
       source_kind: "github",
@@ -150,7 +169,10 @@ describe("usePanelBuild funnel telemetry", () => {
     const { result, rerender } = renderHook(() => usePanelBuild());
 
     await act(async () => {
-      await result.current.runPreflight({ provider: "github", repo: "acme/app" });
+      await result.current.runPreflight({
+        provider: "github",
+        repo: "acme/app",
+      });
     });
     rerender();
     await act(async () => {

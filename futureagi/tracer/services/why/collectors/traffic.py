@@ -19,7 +19,9 @@ from datetime import UTC, timedelta
 from django.core.cache import cache
 from django.db.models import Count
 from django.db.models.functions import TruncDay
+from django.utils.dateparse import parse_datetime
 
+from tracer.services.topics import first_seen
 from tracer.services.why import lanes
 
 FROM_TOPICS = "from Topics"
@@ -184,9 +186,17 @@ def _config(project):
         return None
     return (
         TopicConfig.no_workspace_objects.filter(project_id=project.pk)
-        .only("id", "enabled", "status", "enabled_at", "created_at")
+        .only(
+            "id", "enabled", "status", "enabled_at", "backfill_progress", "created_at"
+        )
         .first()
     )
+
+
+def _first_sort(config):
+    """When the project's first sort ended or, until it has, when it began."""
+    began = (config.backfill_progress or {}).get("started_at")
+    return config.enabled_at or parse_datetime(str(began or "")) or config.created_at
 
 
 def _on(config) -> bool:
@@ -208,23 +218,27 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
     if not _on(config):
         return "", []
     since = start
-    first_sort = config.enabled_at or config.created_at
+    first_sort = _first_sort(config)
     if first_sort is not None:
         since = max(start, lanes.utc(first_sort) + FIRST_SORT)
     if since >= end:
         return FROM_TOPICS, []
+    # First seen when its first session started, which is never after the topic
+    # was stored: a topic added today whose sessions go back weeks came with
+    # no new traffic.
+    stored = Topic.no_workspace_objects.filter(
+        project_id=project.pk,
+        lens=REQUESTS_LENS,
+        parent__isnull=True,
+        status__in=LIVE_STATUSES,
+        first_seen_at__gte=since,
+        deleted=False,
+    )
     rows = list(
-        Topic.no_workspace_objects.filter(
-            project_id=project.pk,
-            lens=REQUESTS_LENS,
-            parent__isnull=True,
-            status__in=LIVE_STATUSES,
-            first_seen_at__gte=since,
-            first_seen_at__lt=end,
-            deleted=False,
-        )
-        .order_by("first_seen_at", "id")
-        .values("id", "name", "first_seen_at")[: lanes.MAX_NEW_KEYS + 1]
+        first_seen.annotated(stored, str(project.pk))
+        .filter(seen_at__gte=since, seen_at__lt=end)
+        .order_by("seen_at", "id")
+        .values("id", "name", "seen_at")[: lanes.MAX_NEW_KEYS + 1]
     )
     if len(rows) > lanes.MAX_NEW_KEYS:
         raise lanes.TooManyKeys(f"more than {lanes.MAX_NEW_KEYS} new topics")
@@ -236,7 +250,7 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
                 **lanes.event(
                     "traffic",
                     topic_id,
-                    row["first_seen_at"],
+                    row["seen_at"],
                     row["name"],
                     FROM_TOPICS,
                     ref=topic_id,

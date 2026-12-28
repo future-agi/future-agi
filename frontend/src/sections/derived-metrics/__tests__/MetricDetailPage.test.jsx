@@ -57,10 +57,10 @@ vi.mock("react-apexcharts", () => ({
   default: () => <div data-testid="trend-chart" />,
 }));
 vi.mock("src/sections/projects/TracesDrawer/TracesDrawer", () => ({
-  default: ({ open, rowData, navigationContext, onClose }) =>
+  default: ({ open, rowData, projectId, walk, onClose }) =>
     open ? (
       <div role="dialog" aria-label="Conversation source">
-        {rowData.session_id} {JSON.stringify(navigationContext)}
+        {rowData.session_id} {JSON.stringify({ projectId, ...walk })}
         <button onClick={onClose}>Close source</button>
       </div>
     ) : null,
@@ -649,14 +649,20 @@ it("renders typed driver evidence and per-row effects, opening the scoped real d
   expect(screen.getByText("-2.7 percentage points")).toBeVisible();
   expect(screen.getAllByText("Doesn't count")).toHaveLength(2);
   expect(screen.getAllByText("passed: false")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "session-a" }));
+  const opener = screen.getByRole("button", { name: "session-a" });
+  opener.focus();
+  fireEvent.click(opener);
   const source = await screen.findByRole("dialog", {
     name: "Conversation source",
   });
-  expect(source).toHaveTextContent('"workspace_id":"ws-a"');
-  expect(source).toHaveTextContent('"project_id":"project-a"');
+  expect(source).toHaveTextContent('"projectId":"project-a"');
+  // Prev and Next go through the drivers in their order.
+  expect(source).toHaveTextContent(
+    '"index":0,"total":2,"prevId":null,"nextId":"session-b"',
+  );
   fireEvent.click(within(source).getByRole("button", { name: "Close source" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
 });
 
 it("excludes open, sampled-out and expired drivers, without equal-effect claims", async () => {
@@ -937,7 +943,9 @@ it("restores the selected driver source and page after a background detail refet
     name: "Conversation source",
   });
   expect(source).toHaveTextContent("session-a");
-  expect(source).toHaveTextContent('"workspace_id":"ws-a"');
+  expect(source).toHaveTextContent('"projectId":"project-a"');
+  // Only the drivers of this page are known here.
+  expect(source).toHaveTextContent('"which":"on this page"');
   expect(screen.getByText("Page 2")).toBeVisible();
   expect(calls("drivers").at(-1)[1].params.after).toBe("signed-driver-page");
 });

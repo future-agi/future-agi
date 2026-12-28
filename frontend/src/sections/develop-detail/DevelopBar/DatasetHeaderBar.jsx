@@ -106,8 +106,6 @@ const headerDeleteProps = (row) => {
     items: [],
     typedConfirm: c.typedConfirm,
     confirmLabel: c.confirmLabel,
-    // Experiments use it: the server refuses (dataset_in_use), so say so
-    // and offer no delete.
     confirmDisabled: c.blocked,
     cancelLabel: c.blocked ? "Close" : undefined,
   };

@@ -1,5 +1,5 @@
 {
-  "_about": "R7-BUDGET (NG-02). The budgets section Django pushes after the Budgets page's Set Budget dialog, case by case. futureagi/agentcc/tests/test_r7_budget_push.py posts each case's dialog bodies to the real set-budget view and asserts the push equals the case's value here; plugins/budget/r7_budget_console_test.go decodes the same value through the generated admin contract (unknown fields refused) and runs the budget plugin on it. Edit both together.",
+  "_about": "R7-BUDGET (NG-02). The budgets section Django pushes after the Budgets page's Set Budget dialog, case by case. testdata/r7_django_budget_push.py runs each case's dialog bodies through the server's own functions, and the tests here compare what it prints with the case's value; futureagi/agentcc/tests/test_org_budget_in_force.py tests the same functions through the real views; plugins/budget/r7_budget_console_test.go decodes the same value through the generated admin contract (unknown fields refused) and runs the budget plugin on it. Edit both together.",
   "org_block": {
     "action": "block",
     "enabled": true,
