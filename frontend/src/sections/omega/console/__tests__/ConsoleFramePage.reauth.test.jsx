@@ -90,7 +90,7 @@ const answer = (path) => {
           status: 200,
           data: { accessToken: TOKEN, tokenType: "Bearer", expiresIn: 45 },
         }
-      : TOO_OLD;
+      : server.refusal;
   }
   if (path === STATUS) return server.status;
   if (path === PASSKEY_OPTIONS)
@@ -183,6 +183,7 @@ beforeEach(() => {
   logout.mockClear();
   server = {
     fresh: false,
+    refusal: TOO_OLD,
     status: methods({ password: true }),
     stepUp: () => {
       server.fresh = true;
@@ -258,6 +259,8 @@ describe("the sign-in gets too old while the Console is open", () => {
     const asked = callsTo(EXCHANGE).length;
     await hello();
     expect(callsTo(EXCHANGE)).toHaveLength(asked);
+    // The person is still signed in: the Console is never told of a sign-out.
+    expect(posted.map((m) => m.type)).not.toContain("embed.key-refused");
 
     await typePassword("right");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -340,6 +343,25 @@ describe("the sign-in gets too old while the Console is open", () => {
   });
 });
 
+describe("a session that really ended", () => {
+  it("offers a sign-in that comes back to the Console, and no prompt", async () => {
+    server.refusal = refusal(401, "authentication_failed");
+    renderPage();
+    listen();
+    await hello();
+
+    expect(
+      await screen.findByText("Your Future AGI session has ended"),
+    ).toBeInTheDocument();
+    expect(callsTo(STATUS)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe("/auth/jwt/login");
+    expect(new URLSearchParams(location.search).get("returnTo")).toBe(ROUTE);
+  });
+});
+
 describe("a session that the prompt cannot help", () => {
   const ORGANIZATION = "Your organization's sign-in can't open Omega Console";
 
@@ -377,6 +399,38 @@ describe("a session that the prompt cannot help", () => {
 
     expect(await screen.findByText(ORGANIZATION)).toBeInTheDocument();
     expect(screen.queryByText(/couldn't confirm/i)).toBeNull();
+
+    // Coming back to the tab does not offer the same confirmation again.
+    const asked = callsTo(EXCHANGE).length;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+      await flush();
+    });
+    await waitFor(() =>
+      expect(callsTo(EXCHANGE).length).toBeGreaterThan(asked),
+    );
+    await act(flush);
+    expect(screen.getByText(ORGANIZATION)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Confirm it's you" }),
+    ).toBeNull();
+  });
+
+  it("tells a support session that only the person's own sign-in opens the Console", async () => {
+    server.status = refusal(403, "support_session");
+    renderPage();
+    listen();
+    await hello();
+
+    expect(
+      await screen.findByText("A support session can't open Omega Console"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in as yourself" }),
+    );
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe("/auth/jwt/login");
   });
 
   it("opens no prompt over an open Console, and warns that signing in leaves the page", async () => {

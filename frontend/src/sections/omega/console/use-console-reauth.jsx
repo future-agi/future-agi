@@ -81,6 +81,9 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
   // null (closed) or { phase, note } of the dialog.
   const [prompt, setPrompt] = useState(null);
   const running = useRef(null);
+  // The exchange still refused after a passed step-up. The step-up status does
+  // not know that and would offer the prompt again.
+  const promptIsUseless = useRef(false);
   const latest = useRef({});
   latest.current = { open, mintAssertion, onConfirmed };
 
@@ -109,6 +112,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
         if (!over) latest.current.onConfirmed();
       } catch (error) {
         if (error?.state !== MINT_STATE.REAUTH) return;
+        if (promptIsUseless.current) return;
         const next = await readWay();
         if (!over) setKnown(next);
       }
@@ -118,6 +122,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
       over = true;
       document.removeEventListener("visibilitychange", look);
       close();
+      promptIsUseless.current = false;
       setKnown(null);
     };
   }, [needed, close]);
@@ -150,6 +155,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
     }
     setPrompt(null);
     if (exchanged === MINT_STATE.REAUTH) {
+      promptIsUseless.current = true;
       setKnown({ way: REAUTH_WAY.ORGANIZATION });
       return;
     }
