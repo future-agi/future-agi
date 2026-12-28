@@ -195,6 +195,8 @@ func TestRequestToCanonical_FailLoudUnsupportedFeatures(t *testing.T) {
 		{"computer_use_preview tool", `{"model":"m","input":"hi","tools":[{"type":"computer_use_preview"}]}`, "unsupported_tool"},
 		{"mcp tool", `{"model":"m","input":"hi","tools":[{"type":"mcp","server_label":"s"}]}`, "unsupported_tool"},
 		{"web_search tool", `{"model":"m","input":"hi","tools":[{"type":"web_search"}]}`, "unsupported_tool"},
+		{"custom tool", `{"model":"m","input":"hi","tools":[{"type":"custom","name":"code_exec"}]}`, "unsupported_tool"},
+		{"custom_tool_call input", `{"model":"m","input":[{"type":"custom_tool_call","call_id":"c1","name":"code_exec","input":"print(1)"}]}`, "unsupported_responses_feature"},
 		{"file_id-only image", `{"model":"m","input":[{"role":"user","content":[{"type":"input_image","file_id":"file_123"}]}]}`, "unsupported_responses_feature"},
 		{"file_id-only file", `{"model":"m","input":[{"role":"user","content":[{"type":"input_file","file_id":"file_123"}]}]}`, "unsupported_responses_feature"},
 	}
