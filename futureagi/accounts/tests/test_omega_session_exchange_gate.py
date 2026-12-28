@@ -30,6 +30,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.omega_session import AUDIENCE, HostAssertionSigner
 from accounts.omega_throttles import OmegaApiKeyExchangeThrottle
+from accounts.services.sos_service import start_sos_session
 from accounts.services.token_service import issue_tokens
 from accounts.tests.omega_test_support import (
     EPOCH,
@@ -262,6 +263,18 @@ class TestBrowserSession:
             HTTP_AUTHORIZATION=f"Bearer {signed_in.json()['access']}",
         )
         assert response.status_code == 200, response.content
+
+    def test_a_support_session_cannot_renew_itself(
+        self, client, user, workspace, signer, rollout
+    ):
+        access = start_sos_session(user, source="test")["access"]
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {access}"}
+        refused = exchange(client, user.organization, workspace, **headers)
+        assert refused.status_code == 401
+        assert code_of(refused) == "omega_reauthentication_required"
+        how = client.get(STEP_UP_STATUS_URL, **headers)
+        assert how.status_code == 403
+        assert code_of(how) == "support_session"
 
     def test_an_organization_bound_session_is_refused_even_after_a_password_check(
         self, client, user, workspace, signer, rollout
