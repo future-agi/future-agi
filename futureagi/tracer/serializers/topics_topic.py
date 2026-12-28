@@ -390,6 +390,8 @@ class TopicDetailResultSerializer(serializers.Serializer):
     # True on a head read (part=head): the sections below the number strip
     # are empty until the whole page is read.
     partial = serializers.BooleanField(required=False)  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
+    # Additive: as the overview's: the last build, a newer one on its way.
+    refreshing = serializers.BooleanField(required=False)
 
 
 class TopicDetailResponseSerializer(serializers.Serializer):

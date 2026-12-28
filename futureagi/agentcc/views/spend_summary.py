@@ -36,6 +36,7 @@ from agentcc.serializers.contracts import (
     SpendSummaryQuerySerializer,
     SpendSummaryResponseSerializer,
 )
+from agentcc.services.budget_validation import budget_key_identifiers
 from agentcc.services.request_tag_budgets import tag_budget_spend
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
@@ -438,6 +439,43 @@ class SpendSummaryView(APIView):
                     org_keys[row["resolved_key_name"]] = org_keys.get(
                         row["resolved_key_name"], Decimal("0")
                     ) + Decimal(row["total"])
+
+            # Key budgets kept under a gateway key ID read back spend by api_key_id
+            # so restarts without Redis keep pre- and post-rename spend together.
+            if org_totals:
+                budgeted_key_ids: dict[str, set[str]] = {}
+                for oid, cfg_budgets in AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id__in=list(org_totals),
+                    is_active=True,
+                    deleted=False,
+                ).values_list("organization_id", "budgets"):
+                    idents = budget_key_identifiers(cfg_budgets)
+                    if idents:
+                        budgeted_key_ids[str(oid)] = idents
+                if budgeted_key_ids:
+                    per_key_id_totals: dict[str, dict[str, Decimal]] = {}
+                    budgeted_org_ids = list(budgeted_key_ids)
+                    for qs in (logs, buckets, ledger):
+                        for row in (
+                            qs.filter(organization_id__in=budgeted_org_ids)
+                            .exclude(api_key_id__isnull=True)
+                            .exclude(api_key_id="")
+                            .values("organization_id", "api_key_id")
+                            .annotate(total=cost_sum)
+                            .filter(total__gt=0)
+                        ):
+                            org_str = str(row["organization_id"])
+                            key_id = str(row["api_key_id"])
+                            if key_id in budgeted_key_ids.get(org_str, ()):
+                                by_id = per_key_id_totals.setdefault(org_str, {})
+                                by_id[key_id] = by_id.get(
+                                    key_id, Decimal("0")
+                                ) + Decimal(row["total"])
+                    for org_str, by_id in per_key_id_totals.items():
+                        org_keys = per_key_totals.setdefault(org_str, {})
+                        for key_id, total in by_id.items():
+                            if key_id not in org_keys:
+                                org_keys[key_id] = total
 
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).

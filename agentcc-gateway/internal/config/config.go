@@ -2216,6 +2216,17 @@ func (c *Config) SmallAnswerBytes() (small, begun int64) {
 	return smallAnswerBytes(free)
 }
 
+// HeldStreamBytes is what the streams that are held for a check may take together before
+// the gateway packs more of them, 0 for no limit. With a quarter of what is free, as
+// measured, streams of the usual length are not packed, and many long ones fit at once.
+func (c *Config) HeldStreamBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return max(free/4, 16<<20)
+}
+
 // What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each
 // byte of its limit.
 const (

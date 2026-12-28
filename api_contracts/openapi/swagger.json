@@ -144387,18 +144387,36 @@
                 "description": "List project ids for a given project.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "name",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string"
+                    },
+                    {
+                        "name": "project_type",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_by",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "sort_direction",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -144418,6 +144436,7 @@
                 "tags": [
                     "tracer"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -153876,6 +153895,13 @@
                         "required": false,
                         "type": "string",
                         "format": "date-time"
+                    },
+                    {
+                        "name": "retry",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -154961,7 +154987,7 @@
         "/tracer/topics/split/suggest/": {
             "post": {
                 "operationId": "tracer_topics_split_suggest_create",
-                "description": "The properties whose values explain the biggest gaps on the\nmeasure, best first (at most 3). Cached for 10 minutes.",
+                "description": "The properties whose values explain the biggest gaps on the\nmeasure, best first (at most 3). Cached for 10 minutes, or briefly\nwhen the attribute keys could not be read.",
                 "parameters": [
                     {
                         "name": "data",
@@ -191833,6 +191859,18 @@
                     "title": "Budget",
                     "type": "string"
                 },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "server": {
                     "title": "Server",
                     "type": "string"
@@ -192663,6 +192701,18 @@
                 "budget": {
                     "title": "Budget",
                     "type": "string"
+                },
+                "budget_warning": {
+                    "title": "Budget warning",
+                    "description": "The key budgets that no gateway API key matches: not in force.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "period": {
+                    "title": "Period",
+                    "description": "Period that the saved Organization or Hard limit counts over. One that is sent without a period keeps the one that counted before.",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "server": {
                     "title": "Server",
@@ -374877,6 +374927,13 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "suggested_questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true
@@ -376409,6 +376466,11 @@
                     "items": {
                         "$ref": "#/definitions/WidgetAnalysis"
                     }
+                },
+                "rerun": {
+                    "title": "Rerun",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -386142,6 +386204,10 @@
                     "items": {
                         "$ref": "#/definitions/ProjectIdListItem"
                     }
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
                 }
             }
         },
@@ -395532,6 +395598,20 @@
                     "type": "object",
                     "x-nullable": true,
                     "additionalProperties": true
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unread": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true
@@ -395661,6 +395741,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicChangeCard"
                     }
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -398676,6 +398760,10 @@
                 "layout_queued": {
                     "title": "Layout queued",
                     "type": "boolean"
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -400338,6 +400426,10 @@
                 "count": {
                     "title": "Count",
                     "type": "integer"
+                },
+                "approximate": {
+                    "title": "Approximate",
+                    "type": "boolean"
                 }
             }
         },
@@ -400392,6 +400484,15 @@
                     "items": {
                         "$ref": "#/definitions/TopicsOrgFilterField"
                     }
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "as_of": {
+                    "title": "As of",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -400873,6 +400974,10 @@
                     "items": {
                         "$ref": "#/definitions/OrgMover"
                     }
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -401502,6 +401607,10 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "refreshing": {
+                    "title": "Refreshing",
+                    "type": "boolean"
                 }
             }
         },
@@ -402621,8 +402730,8 @@
                 "lens": {
                     "title": "Lens",
                     "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
                     "default": "want",
-                    "maxLength": 64,
                     "minLength": 1
                 },
                 "measure": {
@@ -403087,8 +403196,8 @@
                 "lens": {
                     "title": "Lens",
                     "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
                     "default": "want",
-                    "maxLength": 64,
                     "minLength": 1
                 },
                 "measure": {
@@ -405080,6 +405189,10 @@
                 },
                 "partial": {
                     "title": "Partial",
+                    "type": "boolean"
+                },
+                "refreshing": {
+                    "title": "Refreshing",
                     "type": "boolean"
                 }
             }
@@ -415102,7 +415215,8 @@
                 "moved",
                 "new_since_last_visit",
                 "text",
-                "tooltip"
+                "tooltip",
+                "unchecked"
             ],
             "type": "object",
             "properties": {
@@ -415130,6 +415244,15 @@
                     "title": "Tooltip",
                     "type": "string",
                     "minLength": 1
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
+                    }
                 },
                 "events": {
                     "type": "array",
@@ -416186,7 +416309,8 @@
         "WhyEventsResult": {
             "required": [
                 "sources",
-                "events"
+                "events",
+                "unchecked"
             ],
             "type": "object",
             "properties": {
@@ -416200,6 +416324,15 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/WhyEvent"
+                    }
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
                     }
                 }
             }
@@ -417196,7 +417329,9 @@
                 "direction",
                 "clickable",
                 "create",
-                "fits"
+                "fits",
+                "unchecked",
+                "unread"
             ],
             "type": "object",
             "properties": {
@@ -417245,6 +417380,31 @@
                     "title": "Fits",
                     "type": "integer",
                     "minimum": 0
+                },
+                "unchecked": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "speech"
+                        ]
+                    }
+                },
+                "unread": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "prompt",
+                            "model",
+                            "agent",
+                            "tool",
+                            "kb",
+                            "gateway",
+                            "eval",
+                            "traffic"
+                        ]
+                    }
                 }
             }
         },

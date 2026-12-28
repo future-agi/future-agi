@@ -473,7 +473,7 @@ export function HowMapIsMade({ meta, popover, onSettings }) {
     "Similar summaries sit close. Near means alike; the axes have no units.",
     "The groups are the same as on Topics. The map only draws them.",
     "Refreshed nightly from the last 30 days, starting from yesterday’s layout, so groups stay put.",
-    `New ${unit} are placed next to their group within about 10 minutes and drawn hollow until the nightly refresh.`,
+    `New ${unit} are placed next to their group within about 15 minutes and drawn hollow until the nightly refresh.`,
     `Each dot ≈ ${spp} ${unit}. Small groups get at least ${meta.min_dots ?? 10} dots.`,
   ];
   return (

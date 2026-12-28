@@ -106,7 +106,10 @@ import {
   useSessionsGridStoreShallow,
 } from "./ReplaySessions/store";
 import { REPLAY_ACTION_ID, REPLAY_TYPES } from "./ReplaySessions/constants";
-import { withoutReplayForRestrictedOrgs } from "./ReplaySessions/replayAccess";
+import {
+  withoutReplayForRestrictedOrgs,
+  withReplayLockedForViewers,
+} from "./ReplaySessions/replayAccess";
 import ObserveHandoff from "src/sections/simulate/environments/evidence/ObserveHandoff";
 import {
   EVIDENCE_ACTION_ID,
@@ -1081,30 +1084,34 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const queueDisabledReason =
       !observeId && selectAll ? EVIDENCE_COPY.actionNoProject : null;
     return gateObserveWriteActions(
-      sessionBulkActions.map((one) => {
-        if (one.id === EVIDENCE_ACTION_ID) {
-          return {
-            ...one,
-            disabled: Boolean(evidenceDisabledReason),
-            disabledReason: evidenceDisabledReason,
-          };
-        }
-        if (one.id === REPLAY_ACTION_ID) {
-          return {
-            ...one,
-            disabled: Boolean(replayDisabledReason),
-            disabledReason: replayDisabledReason,
-          };
-        }
-        if (one.id === "annotation-queue") {
-          return {
-            ...one,
-            disabled: Boolean(queueDisabledReason),
-            disabledReason: queueDisabledReason,
-          };
-        }
-        return one;
-      }),
+      withReplayLockedForViewers(sessionBulkActions, canAddScenarios).map(
+        (one) => {
+          if (one.id === EVIDENCE_ACTION_ID) {
+            return {
+              ...one,
+              disabled: Boolean(evidenceDisabledReason),
+              disabledReason: evidenceDisabledReason,
+            };
+          }
+          if (one.id === REPLAY_ACTION_ID) {
+            const disabledReason =
+              replayDisabledReason || one.disabledReason || null;
+            return {
+              ...one,
+              disabled: Boolean(one.disabled || disabledReason),
+              disabledReason,
+            };
+          }
+          if (one.id === "annotation-queue") {
+            return {
+              ...one,
+              disabled: Boolean(queueDisabledReason),
+              disabledReason: queueDisabledReason,
+            };
+          }
+          return one;
+        },
+      ),
       canEditObserve,
     );
   }, [sessionBulkActions, observeId, canAddScenarios, canEditObserve, selectAll]);

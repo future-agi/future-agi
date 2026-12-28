@@ -19,6 +19,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta
+from typing import cast
 
 import structlog
 from django.core.cache import cache
@@ -65,6 +66,29 @@ _FACT_KEYS_FIXED = frozenset(
 # An update of only these is a merge (a new lens on a stored reading), not a
 # new reading, so it does not count as one more read.
 _MERGE_ONLY_KEYS = frozenset({"lens_readings", "embeddings", "embed_model"})
+# The fact window index (tracer 0171, topic_fact_window_cover_idx) includes
+# metrics and signals, and a B-tree index row holds at most 2,704 bytes: a
+# fact over it cannot be written. Its other columns take at most about
+# 1,130 bytes (a 255-character user id of 4-byte characters), so metrics and
+# signals keep within these jsonb bytes (``_within_index_row``); by the same
+# estimate a fact's real numbers take about 420, its signals about 180.
+FACT_JSON_BUDGET = {"metrics": 1200, "signals": 300}
+# A fact's numbers and signals, among them every one the Topics reads use:
+# over the budget, every other key goes before these.
+FACT_READ_KEYS = {
+    "metrics": frozenset(
+        {
+            "cost_usd",
+            "error_count",
+            "duration_ms",
+            "latency_ms",
+            "tokens",
+            "traces",
+            "turns",
+        }
+    ),
+    "signals": frozenset({"reasked", "corrected", "left_mid", "asked_human"}),
+}
 _OUTCOME_ALIASES = {"partial": FactOutcome.PARTIALLY_RESOLVED}
 # Above this many units, a read narrowed to them sends their ids as one
 # value (``unit_id = ANY(...)``, ``_AnyOf``), not one placeholder an id: hub
@@ -137,30 +161,69 @@ def of_units(qs, unit_ids):
     (``unit_id = ANY(...)``), which Postgres checks with a hash while it
     reads the window's rows, so a filter keeping 180,000 sessions narrows
     in one pass. No ids keep nothing."""
+    bound = _bound_ids(unit_ids)
+    if isinstance(bound, list) and len(bound) <= ID_ARRAY_MIN:
+        return qs.filter(unit_id__in=bound)
+    return qs.filter(_AnyOf(F("unit_id"), bound))
+
+
+def _bound_ids(unit_ids) -> list[str] | str:
+    """The ids as a statement binds them (``_AnyOf``): canonical, and past
+    ID_ARRAY_MIN joined in one text, but for ids holding a newline. A hub
+    filter's set (``scope.UnitIds``) keeps its own, with how many ids it
+    was made of: a page narrows some twenty reads to the same 157,000 ids,
+    and checking and joining them for each held its other threads up."""
+    kept = getattr(unit_ids, "bound", None)
+    if isinstance(kept, tuple) and len(kept) == 2 and kept[0] == len(unit_ids):
+        found: list[str] | str = kept[1]
+        return found
     ids = _canonical_ids(unit_ids)
-    if len(ids) <= ID_ARRAY_MIN:
-        return qs.filter(unit_id__in=ids)
-    return qs.filter(_AnyOf(F("unit_id"), ids))
+    bound: list[str] | str = ids
+    if len(ids) > ID_ARRAY_MIN and not any("\n" in unit_id for unit_id in ids):
+        bound = "\n".join(ids)
+    if hasattr(type(unit_ids), "bound"):
+        unit_ids.bound = (len(unit_ids), bound)
+    return bound
 
 
 class _AnyOf(Lookup):
     """``<column> = ANY(...)`` over the ids, used as a filter (``of_units``):
     one newline-joined text split on the server (``string_to_array``), which
-    read 110,000 ids a third faster than the same ids bound as an array; an
-    id holding a newline sends the array. The column is compiled as Django
-    aliases it, so the narrowed queryset reads the same inside a subquery."""
+    read 110,000 ids a third faster than the same ids bound as an array; ids
+    holding a newline come as a list and are sent as the array. The column
+    is compiled as Django aliases it, so the narrowed queryset reads the same
+    inside a subquery."""
 
     lookup_name = "topics_any_of"
     prepare_rhs = False
 
     def as_sql(self, compiler, connection):
         lhs, lhs_params = self.process_lhs(compiler, connection)
-        ids = list(self.rhs)
-        if any("\n" in unit_id for unit_id in ids):
-            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, ids)
+        if not isinstance(self.rhs, str):
+            return f"{lhs} = ANY(%s::varchar[])", (*lhs_params, list(self.rhs))
         return (
             f"{lhs} = ANY(string_to_array(%s, %s))",
-            (*lhs_params, "\n".join(ids), "\n"),
+            (*lhs_params, self.rhs, "\n"),
+        )
+
+
+def of_facts(qs, fact_ids: str):
+    """Facts, or assignments, narrowed to the given facts: their ids joined
+    by a newline ("" keeps nothing)."""
+    column = "id" if qs.model is TopicSessionFact else "fact_id"
+    return qs.filter(_AnyFact(F(column), fact_ids))
+
+
+class _AnyFact(_AnyOf):
+    """``_AnyOf`` over the facts' own ids, which are uuids."""
+
+    lookup_name = "topics_any_fact"
+
+    def as_sql(self, compiler, connection):
+        lhs, lhs_params = self.process_lhs(compiler, connection)
+        return (
+            f"{lhs} = ANY(string_to_array(%s, %s)::uuid[])",
+            (*lhs_params, self.rhs, "\n"),
         )
 
 
@@ -177,12 +240,80 @@ def _outcome(value) -> str:
     return text if text in FactOutcome.values else FactOutcome.UNCLEAR
 
 
-def _fact_values(fields: dict) -> dict:
-    """The fields a fact may take, unknown names left out."""
+def _jsonb_bytes(value) -> int:
+    """An upper bound of ``value``'s size stored as jsonb, uncompressed: the
+    container headers, one 4-byte entry per key and per value, the key and
+    string bytes, up to 3 bytes of alignment per value, and a number's
+    numeric digits."""
+    if isinstance(value, dict):
+        return 4 + sum(
+            8 + len(str(key).encode()) + 3 + _jsonb_bytes(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list | tuple):
+        return 4 + sum(4 + 3 + _jsonb_bytes(item) for item in value)
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, int | float):
+        return max(24, 8 + 2 * (len(str(value)) // 4 + 2))
+    return len(str(value).encode())
+
+
+def _stored_jsonb_bytes(value) -> int:
+    """``_jsonb_bytes`` as a column value: its 4-byte length header, and a
+    lone scalar wrapped in a one-item array."""
+    if isinstance(value, dict | list | tuple):
+        return 4 + _jsonb_bytes(value)
+    return 4 + 4 + 4 + 3 + _jsonb_bytes(value)
+
+
+def _within_index_row(name: str, value, budget: int, **fact_ids):
+    """``value`` (a fact's metrics or signals) cut to ``budget`` jsonb bytes:
+    keys the reads don't use go first (their lists and objects, then the
+    largest), the reads' own keys (``FACT_READ_KEYS``) last, largest first.
+    A non-object over the budget is replaced by ``{}``. Logs the dropped
+    keys' names with ``fact_ids`` (the fact's project and unit)."""
+    size = _stored_jsonb_bytes(value)
+    if size <= budget:
+        return value
+    if not isinstance(value, dict):
+        logger.warning(
+            "topics_fact_json_capped", field=name, bytes=size, dropped="*", **fact_ids
+        )
+        return {}
+    kept = dict(value)
+    readers = FACT_READ_KEYS.get(name, frozenset())
+    order = sorted(
+        kept,
+        key=lambda key: (
+            key in readers,
+            not isinstance(kept[key], dict | list | tuple),
+            -_jsonb_bytes({key: kept[key]}),
+        ),
+    )
+    dropped = []
+    for key in order:
+        if _stored_jsonb_bytes(kept) <= budget:
+            break
+        kept.pop(key)
+        dropped.append(str(key)[:64])
+    logger.warning(
+        "topics_fact_json_capped", field=name, bytes=size, dropped=dropped, **fact_ids
+    )
+    return kept
+
+
+def _fact_values(fields: dict, **fact_ids) -> dict:
+    """The fields a fact may take, unknown names left out, and its metrics
+    and signals kept within the window index's row (``FACT_JSON_BUDGET``);
+    ``fact_ids`` names the fact in that cut's warning."""
     allowed = _fact_field_names()
     values = {name: value for name, value in fields.items() if name in allowed}
     if "outcome" in values:
         values["outcome"] = _outcome(values["outcome"])
+    for name, budget in FACT_JSON_BUDGET.items():
+        if values.get(name) is not None:
+            values[name] = _within_index_row(name, values[name], budget, **fact_ids)
     return values
 
 
@@ -263,18 +394,31 @@ def lock_for_write(project, config):
     return locked
 
 
+def _new_id(model, ids, attempt: int) -> uuid.UUID:
+    """The id of a new row: the first of ``ids`` (``same``) that no row, live
+    or deleted, has, else one of its own."""
+    if ids and not attempt:
+        taken = set(model._base_manager.filter(pk__in=ids).values_list("pk", flat=True))
+        for pk in ids:
+            if pk not in taken:
+                return cast(uuid.UUID, pk)
+    return uuid.uuid4()
+
+
 def upsert_fact(
     project,
     unit: str,
     unit_id: str,
     *,
     replaces: TopicSessionFact | uuid.UUID | None = None,
+    ids=(),
     **fields,
 ) -> TopicSessionFact | None:
     """Writes the unit's reading: updates the live fact (one more read, read
-    now) or creates it. An update of only ``lens_readings``, ``embeddings``
-    and ``embed_model`` merges a new lens into the reading and is not a
-    read. A concurrent first write is retried once as an update.
+    now) or creates it, under the first free one of ``ids`` when given. An
+    update of only ``lens_readings``, ``embeddings`` and ``embed_model``
+    merges a new lens into the reading and is not a read. A concurrent first
+    write is retried once as an update.
 
     ``replaces`` is the fact (or its id) the caller loaded before it read the
     unit. When that fact is no longer the unit's live one, the unit was
@@ -282,7 +426,7 @@ def upsert_fact(
     replaced = getattr(replaces, "pk", replaces)
     pid = _pid(project)
     canonical = canonical_unit_id(unit_id)
-    values = _fact_values(fields)
+    values = _fact_values(fields, project_id=pid, unit=unit, unit_id=canonical)
     for attempt in range(2):
         try:
             with transaction.atomic():
@@ -295,6 +439,7 @@ def upsert_fact(
                     return None
                 now = timezone.now()
                 if fact is not None:
+                    began = fact.started_at
                     for name, value in values.items():
                         setattr(fact, name, value)
                     changed = set(values)
@@ -305,12 +450,23 @@ def upsert_fact(
                             fact.read_at = now
                             changed.add("read_at")
                     fact.save(update_fields=sorted(changed | {"updated_at"}))
+                    if fact.started_at != began:
+                        # Every grouping's row carries its fact's start, also
+                        # one this read does not sort again (a person's, or
+                        # a grouping with no topic of its vector).
+                        TopicAssignment._base_manager.filter(
+                            project_id=pid, fact_id=fact.pk, deleted=False
+                        ).update(started_at=fact.started_at, updated_at=now)
                     return fact
                 create = dict(values)
                 create.setdefault("reads", 1)
                 create.setdefault("read_at", now)
                 return TopicSessionFact._base_manager.create(
-                    project_id=pid, unit=unit, unit_id=canonical, **create
+                    id=_new_id(TopicSessionFact, ids, attempt),
+                    project_id=pid,
+                    unit=unit,
+                    unit_id=canonical,
+                    **create,
                 )
         except IntegrityError:
             if attempt:
@@ -328,10 +484,12 @@ def assign(
     distance: float | None = None,
     assigned_by: str,
     taxonomy_version: int,
+    ids=(),
 ) -> TopicAssignment | None:
     """Places the fact in the lens's topic (None is Other). A person's row is
-    replaced only by another person's (``assigned_by="human"``). A fact
-    removed since the caller loaded it is placed nowhere: None is returned."""
+    replaced only by another person's (``assigned_by="human"``). A new row
+    takes the first free one of ``ids`` when given. A fact removed since the
+    caller loaded it is placed nowhere: None is returned."""
     pid = _pid(project)
     if str(fact.project_id) != pid or fact.deleted:
         raise ValueError("Assignments require a live fact in this project.")
@@ -362,7 +520,11 @@ def assign(
                     row.save(update_fields=[*fields, "updated_at"])
                     return row
                 return TopicAssignment._base_manager.create(
-                    project_id=pid, lens=lens, fact_id=fact.pk, **fields
+                    id=_new_id(TopicAssignment, ids, attempt),
+                    project_id=pid,
+                    lens=lens,
+                    fact_id=fact.pk,
+                    **fields,
                 )
         except IntegrityError:
             if attempt:

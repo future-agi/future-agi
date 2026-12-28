@@ -19,6 +19,7 @@ SPLIT_KINDS = ("enum", "topN", "buckets")
 SPLIT_RULES = ("last_root_span", "most_called", "session")
 BLOCKED_REASONS = ("below_floor", "single_value_filter", "no_values", "ineligible")
 MAX_TOPIC_IDS = 200
+LENS_ID = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 CHOOSE_PROPERTY = "Choose a property to split by."
 CHOOSE_RUN = "Choose a report run."
 START_BEFORE_END = "Start must be before end."
@@ -56,7 +57,9 @@ class SplitPropertySerializer(StrictInputSerializer):
 
 class _SplitScopeSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
-    lens = serializers.CharField(max_length=64, required=False, default="want")
+    # A lens id as Topics names them (the rate's own check), so the key a
+    # live split's copy is kept under holds only these characters.
+    lens = serializers.RegexField(LENS_ID, required=False, default="want")
     measure = serializers.CharField(
         max_length=128, required=False, allow_blank=True, default=""
     )

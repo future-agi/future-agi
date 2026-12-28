@@ -54,7 +54,7 @@ def timed(monkeypatch):
         ref = lookup._ref(
             confidence=explain.TIMING_ONLY, direction="down", clickable=True, fits=1
         )
-        return [(dict(ref), ["event"]) for _ in queries]
+        return [lookup._Found(dict(ref), ["event"]) for _ in queries]
 
     monkeypatch.setattr(lookup, "_by_timing", by_timing)
     return asked

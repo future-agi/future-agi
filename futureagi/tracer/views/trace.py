@@ -95,6 +95,8 @@ from tracer.serializers.topics_assignments import (
     TraceVoiceCallListTopicQuerySerializer,
 )
 from tracer.serializers.trace import (
+    MAX_ATTRIBUTE_KEY_BYTES,
+    MAX_ATTRIBUTE_KEYS,
     TraceAgentGraphQuerySerializer,
     TraceAgentGraphResponseSerializer,
     TraceBookmarkQuerySerializer,
@@ -5971,13 +5973,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if not names_attachment(key)
         )
         if (
-            len(requested_attribute_keys) > 100
-            or sum(len(key.encode("utf-8")) for key in requested_attribute_keys) > 2_048
+            len(requested_attribute_keys) > MAX_ATTRIBUTE_KEYS
+            or sum(len(key.encode("utf-8")) for key in requested_attribute_keys)
+            > MAX_ATTRIBUTE_KEY_BYTES
         ):
             return self._gm.custom_error_response(
                 status.HTTP_400_BAD_REQUEST,
-                "Too many custom attribute keys were requested.",
-                code="invalid",
+                get_error_message("ATTRIBUTE_KEYS_OVER_BUDGET"),
+                code=ApiErrorCode.ATTRIBUTE_KEYS_OVER_BUDGET,
             )
         page_number = validated_data["page_number"]
         page_size = validated_data["page_size"]
@@ -6302,10 +6305,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             query, params = builder.build_usage_sorted_query(
                 list_sort, include_total=True
             )
+            remaining = read_deadline.remaining_ms()
             result = analytics.execute_ch_query(
                 query,
                 params,
-                timeout_ms=read_deadline.remaining_ms(),
+                timeout_ms=remaining,
+                server_execution_cap_ms=remaining,
                 settings=page_read_settings,
             )
             if result.data and "_total_rows" in result.data[0]:
@@ -6318,10 +6323,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 count_query, count_params = builder.build_usage_sorted_query(
                     list_sort, count_only=True
                 )
+                remaining = read_deadline.remaining_ms()
                 count_result = analytics.execute_ch_query(
                     count_query,
                     count_params,
-                    timeout_ms=read_deadline.remaining_ms(),
+                    timeout_ms=remaining,
+                    server_execution_cap_ms=remaining,
                     settings=page_read_settings,
                 )
                 total_count = count_result.data[0]["total"]

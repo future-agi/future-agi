@@ -27,7 +27,7 @@ from datetime import datetime
 
 import structlog
 
-from tracer.services.topics import explore
+from tracer.services.topics import explore, freshness
 
 logger = structlog.get_logger(__name__)
 
@@ -93,10 +93,12 @@ def lenses(config) -> list[str]:
     return sorted(found, key=lambda lens: lens != "want")
 
 
+@freshness.fresh()
 def warm(project, config, now: datetime, *, deadline: float) -> int:
     """Reads the landing's Explore views ahead and keeps them; how many
-    answers were kept. ``deadline`` is a ``time.monotonic()`` value. Never
-    raises."""
+    answers were kept. The rows and cards are read as they are now, never
+    answered with the build before (``freshness.fresh``). ``deadline`` is a
+    ``time.monotonic()`` value. Never raises."""
     from tracer.services.topics.explore import hurt_snapshot
 
     basic = getattr(config, "reading_mode", "") == hurt_snapshot.BASIC_MODE

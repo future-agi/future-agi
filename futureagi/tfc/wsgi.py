@@ -27,6 +27,9 @@ except ImportError as e:
 
 from django.core.wsgi import get_wsgi_application
 
+from tfc.utils.request_redis import this_process_answers_requests
+
+this_process_answers_requests()
 application = get_wsgi_application()
 
 # Django leaves ROOT_URLCONF lazy for WSGI just as it does for ASGI.  Import

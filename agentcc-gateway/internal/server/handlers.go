@@ -71,6 +71,8 @@ type Handlers struct {
 	// see the text. Set when a sink is configured to record bodies.
 	captureStreamContent bool
 
+	held heldMemory // held_buffer.go
+
 	// Streaming guardrail support.
 	guardrailEngine    *guardrails.Engine
 	policyStore        *policy.Store
@@ -2188,12 +2190,13 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			}
 			return result.Provider, model, nil
 		}
-		if rc.Request != nil {
+		if allowsResolutionFallback(rc) {
 			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 				return nil, "", refusal
 			}
 			var hopRefused *models.APIError
-			for _, fbModel := range h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model)) {
+			chain := h.effectiveFallbackPlan(rc, h.provisionalFallbackRoute(rc, model))
+			for idx, fbModel := range chain {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
 				}
@@ -2211,20 +2214,32 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						fbExcluded[id] = true
 						continue
 					}
+					var hopErr *models.APIError
 					if h.engine != nil {
-						if hopErr := h.engine.CheckHop(ctx, rc, id, hopNames(rc, fbModel, upstream)...); hopErr != nil {
-							if hopRefused == nil {
-								hopRefused = hopErr
+						h.withKeyIdentity(rc, func() {
+							if err := h.engine.AdmitProvider(ctx, rc, id); err != nil {
+								hopErr = err
+								if rc.RefusedFallbackProvider == "" {
+									rc.RefusedFallbackProvider = id
+								}
+								return
 							}
-							fbExcluded[id] = true
-							continue
+							hopErr = h.engine.CheckHop(ctx, rc, id, hopNames(rc, fbModel, upstream)...)
+						})
+					}
+					if hopErr != nil {
+						if hopRefused == nil {
+							hopRefused = hopErr
 						}
+						fbExcluded[id] = true
+						continue
 					}
 					rc.Provider = id
 					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
 					rc.Flags.FallbackAccessGroupModel = fbModel
 					rc.FallbackModel = fbModel
 					rc.FallbackRefusal = err
+					rc.FallbackCandidates = h.remainingFallbackCandidates(rc, chain, idx)
 					rc.Flags.FallbackUsed = true
 					rc.Metadata["original_model"] = model
 					rc.Metadata["fallback_model"] = upstream
@@ -2399,6 +2414,19 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 	}
 
 	return nil, "", err
+}
+
+func (h *Handlers) remainingFallbackCandidates(rc *models.RequestContext, chain []string, chosenIdx int) []string {
+	if chosenIdx < 0 || chosenIdx+1 >= len(chain) {
+		return nil
+	}
+	var candidates []string
+	for _, m := range chain[chosenIdx+1:] {
+		if h.keyModelAllowed(rc, m) == nil {
+			candidates = append(candidates, m)
+		}
+	}
+	return candidates
 }
 
 func allowsResolutionFallback(rc *models.RequestContext) bool {

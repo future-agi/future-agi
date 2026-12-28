@@ -132,6 +132,27 @@ func (u ImageUsage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// Split is the usage by kind of token. What the usage does not tell apart is text in the
+// request and picture in the answer. ok is false when it has no made token or cannot be
+// right.
+func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
+	if u == nil || u.OutputTokens <= 0 || u.InputTokens < 0 {
+		return 0, 0, 0, 0, false
+	}
+	var in, out ImageInputDetails
+	if u.InputTokensDetails != nil {
+		in = *u.InputTokensDetails
+	}
+	// Kept as it came: only newer models write it, and nobody else has to.
+	_ = json.Unmarshal(u.Extra["output_tokens_details"], &out)
+	if min(in.TextTokens, in.ImageTokens, out.TextTokens, out.ImageTokens) < 0 {
+		return 0, 0, 0, 0, false
+	}
+	textIn, imageIn = max(in.TextTokens, u.InputTokens-in.ImageTokens), in.ImageTokens
+	textOut, imageOut = out.TextTokens, max(out.ImageTokens, u.OutputTokens-out.TextTokens)
+	return textIn, imageIn, textOut, imageOut, true
+}
+
 // ImageInputDetails splits an image call's input tokens into text and image.
 type ImageInputDetails struct {
 	TextTokens  int `json:"text_tokens"`

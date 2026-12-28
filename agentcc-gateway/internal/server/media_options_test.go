@@ -26,6 +26,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/topic"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/validation"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
@@ -110,10 +111,15 @@ func mediaAtOpenAI(t *testing.T, vendor *mediaVendor) *Server {
 }
 
 func mediaServerAtOpenAI(t *testing.T, vendor *mediaVendor) (*Server, *audioSecondsCapturePlugin) {
+	return mediaServerAtOpenAIFor(t, "internal", vendor)
+}
+
+func mediaServerAtOpenAIFor(t *testing.T, keyType string, vendor *mediaVendor) (*Server, *audioSecondsCapturePlugin) {
 	upstream := httptest.NewTLSServer(vendor)
 	t.Cleanup(upstream.Close)
-	return newOpenAIAudioTestServer(t, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
+	return newOpenAIAudioTestServerFor(t, keyType, vendor.ServeHTTP, func(entry *config.ProviderConfig) {
 		entry.BaseURL, entry.SkipTLS = "https://api.openai.com", true
+		entry.Models = append(entry.Models, "gpt-image-2")
 		entry.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}
@@ -564,6 +570,26 @@ func TestSpeechRecordsTheInstructionsThatWereSent(t *testing.T) {
 	}
 	if got := (&models.SpeechRequest{Input: "hi"}).Characters(); got != 2 {
 		t.Errorf("without instructions: %d characters", got)
+	}
+}
+
+// A picture that is asked for without a size or a quality is recorded at the tokens in the
+// provider's answer, and the client gets them too. With one of the platform's own keys it
+// has no cost, as before.
+func TestAPictureHasACostWithoutASize(t *testing.T) {
+	want, ok := testModelDBPtr().Load().ImageTokenCost("gpt-image-2", modeldb.ImageTokens{TextIn: 14, ImageOut: 1056})
+	if !ok {
+		t.Fatal("gpt-image-2 has no price for its tokens")
+	}
+	for keyType, recorded := range map[string]string{"byok": fmt.Sprintf("%.6f", want), "internal": ""} {
+		vendor := &mediaVendor{answers: `{"created":7,"data":[{"b64_json":"cGlj"}],"usage":{"input_tokens":14,"output_tokens":1056,"total_tokens":1070,"output_tokens_details":{"image_tokens":1056,"text_tokens":0}}}`}
+		srv, seen := mediaServerAtOpenAIFor(t, keyType, vendor)
+		w := sendMedia(t, srv, "/v1/images/generations", map[string]any{"model": "gpt-image-2", "prompt": "a ferry"})
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"output_tokens_details":{"image_tokens":1056,"text_tokens":0}`) {
+			t.Errorf("%s: %d: %s", keyType, w.Code, w.Body)
+		} else if seen.cost != recorded {
+			t.Errorf("%s: recorded at %q, want %q", keyType, seen.cost, recorded)
+		}
 	}
 }
 

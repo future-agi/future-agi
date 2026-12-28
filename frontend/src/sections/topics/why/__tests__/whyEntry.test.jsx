@@ -96,6 +96,28 @@ describe("the cause an entry point names", () => {
     expect(causeTip(timing)).toBe("2 changes fit by timing");
   });
 
+  it("says which changes the count by timing leaves out", () => {
+    const timing = { clickable: true, fits: 1, unchecked: ["speech"] };
+    expect(refLine(timing)).toBe(
+      "1 change fit by timing · speech changes not checked",
+    );
+    expect(refLine({ ...timing, unchecked: [] })).toBe(
+      "1 change fit by timing",
+    );
+    // So does a lane that could not be read, and every one is counted.
+    expect(
+      refLine({ ...timing, fits: 2, unchecked: [], unread: ["prompt"] }),
+    ).toBe("2 changes fit by timing · prompt changes not checked");
+    expect(refLine({ ...timing, unread: ["prompt"] })).toBe(
+      "1 change fit by timing · prompt and speech changes not checked",
+    );
+    expect(refLine({ ...timing, unread: ["prompt", "tool"] })).toBe(
+      "1 change fit by timing · changes from 3 sources not checked",
+    );
+    // A cause named from every change that was read needs no such note.
+    expect(refLine({ ...SAVED, unchecked: [] })).toBe("Prompt v2.4 · Likely");
+  });
+
   it("says Not sure yet for a saved explanation that named no cause", () => {
     const unsure = {
       explanation_id: "e9",

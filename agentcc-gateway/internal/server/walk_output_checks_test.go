@@ -106,7 +106,7 @@ func TestWalkCaptureSupplementalOutputAndHeldSafety(t *testing.T) {
 		defer rc.Release()
 		rc.Response = resp
 		rc.Flags.AnswerBlockers = models.AnswerReadByRules
-		held := newHeldStream(httptest.NewRecorder())
+		held := newHeldStream(rc, httptest.NewRecorder(), new(heldMemory))
 		refuseUnreadHeldChat(rc, held, c)
 		if rc.Flags.AnswerUnavailable != bare {
 			t.Fatalf("held stream AnswerUnavailable = %v for %v, want %v", rc.Flags.AnswerUnavailable, fragments, bare)

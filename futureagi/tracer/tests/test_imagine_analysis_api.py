@@ -885,6 +885,111 @@ def test_imagine_analysis_rerun_replaces_mismatched_prompt_result(
 
 
 @pytest.mark.django_db
+def test_imagine_analysis_rerun_restarts_completed_row(
+    auth_client,
+    observe_project,
+    workspace,
+    user,
+    organization,
+    monkeypatch,
+):
+    saved_prompt = "Summarize errors for this trace."
+    shared_view = SavedView.no_workspace_objects.create(
+        project=observe_project,
+        workspace=workspace,
+        created_by=user,
+        name=f"Shared Explicit Rerun {uuid.uuid4().hex[:8]}",
+        tab_type="imagine",
+        visibility="project",
+        position=0,
+        config={
+            "widgets": [
+                {
+                    "id": "summary",
+                    "dynamicAnalysis": {"prompt": saved_prompt},
+                }
+            ]
+        },
+    )
+    trace_id = str(create_trace(observe_project).id)
+    analysis = ImagineAnalysis.no_workspace_objects.create(
+        saved_view=shared_view,
+        project=observe_project,
+        organization=organization,
+        widget_id="summary",
+        trace_id=trace_id,
+        prompt=saved_prompt,
+        content="Cached completed result",
+        status="completed",
+    )
+    workflow_calls = []
+
+    def fake_start_imagine_analysis(**kwargs):
+        workflow_calls.append(kwargs)
+        return "workflow-imagine-explicit-rerun"
+
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        fake_start_imagine_analysis,
+    )
+
+    # Without rerun=True, completed content matching the prompt is still cached.
+    cached_resp = auth_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
+        },
+        format="json",
+    )
+    assert cached_resp.status_code == status.HTTP_200_OK
+    assert result(cached_resp)["analyses"][0]["status"] == "completed"
+    assert result(cached_resp)["analyses"][0]["content"] == "Cached completed result"
+    assert workflow_calls == []
+
+    # With rerun=True, the completed row resets and starts a new workflow.
+    rerun_resp = auth_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
+            "rerun": True,
+        },
+        format="json",
+    )
+    assert rerun_resp.status_code == status.HTTP_200_OK
+    item = result(rerun_resp)["analyses"][0]
+    assert item["id"] == str(analysis.id)
+    assert item["status"] == "running"
+    assert len(workflow_calls) == 1
+    assert workflow_calls[0]["prompt"] == saved_prompt
+    analysis.refresh_from_db()
+    assert analysis.status == "running"
+    assert analysis.content is None
+    assert analysis.workflow_id == "workflow-imagine-explicit-rerun"
+
+    # A second rerun while the fresh workflow is already running does not spawn another.
+    second_resp = auth_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(shared_view.id),
+            "trace_id": trace_id,
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
+            "rerun": True,
+        },
+        format="json",
+    )
+    assert second_resp.status_code == status.HTTP_200_OK
+    assert result(second_resp)["analyses"][0]["status"] == "running"
+    assert len(workflow_calls) == 1
+
+
+@pytest.mark.django_db
 def test_imagine_analysis_allows_collector_ingested_trace_in_authorized_project(
     auth_client,
     observe_project,

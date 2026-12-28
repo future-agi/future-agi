@@ -103,6 +103,42 @@ def test_assign_writes_one_row_per_lens_and_copies_the_unit(observe_project):
     assert again.taxonomy_version == 4
 
 
+def test_an_earlier_start_moves_every_assignment_of_the_unit(observe_project):
+    """A session whose first spans arrive late begins earlier than was read:
+    its place in every grouping says so too, also one this read does not sort
+    again, so a week holds the same sessions in each."""
+    reading = fact(observe_project, "s1")
+    other = fact(observe_project, "s2")
+    refunds = topic(observe_project, "Refunds")
+    looked = topic(observe_project, "Looked up the order", lens="did")
+    for row, lens, owner, by in (
+        (reading, "want", refunds, "human"),
+        (reading, "did", looked, "centroid"),
+        (other, "want", refunds, "centroid"),
+    ):
+        store.assign(
+            observe_project,
+            lens,
+            row,
+            str(owner.id),
+            assigned_by=by,
+            taxonomy_version=1,
+        )
+    earlier = NOW - timedelta(days=3)
+
+    fact(observe_project, "s1", started=earlier)
+
+    starts = TopicAssignment.objects.values_list("unit_id", "lens", "started_at")
+    assert {(unit, lens): at for unit, lens, at in starts} == {
+        ("s1", "want"): earlier,
+        ("s1", "did"): earlier,
+        ("s2", "want"): other.started_at,
+    }
+    # Who placed it, and where, is as it was.
+    kept = TopicAssignment.objects.get(unit_id="s1", lens="want")
+    assert (kept.assigned_by, str(kept.topic_id)) == ("human", str(refunds.id))
+
+
 def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     reading = fact(observe_project, "s1")
     refunds = topic(observe_project, "Refunds")

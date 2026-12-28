@@ -51,6 +51,26 @@ func TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit(t *testing.T) {
 	}
 }
 
+func TestHeldStreamsArePackedFromAShareOfTheFreeMemory(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(-1))
+	for limit, want := range map[int64]int64{
+		200 << 20:     16 << 20,
+		640 << 20:     100 << 20,
+		math.MaxInt64: 0,
+	} {
+		debug.SetMemoryLimit(limit)
+		if got := DefaultConfig().HeldStreamBytes(); got != want {
+			t.Errorf("memory limit %d: %d, want %d", limit, got, want)
+		}
+	}
+	debug.SetMemoryLimit(640 << 20)
+	cfg := DefaultConfig()
+	cfg.Cache.Enabled, cfg.Cache.MaxSizeBytes = true, 200<<20
+	if got := cfg.HeldStreamBytes(); got != 50<<20 {
+		t.Errorf("beside a cache of 200 MiB: %d, want 50 MiB", got)
+	}
+}
+
 // The caches fill the same memory, so the default leaves room for each one that
 // is on. A limit that is set stays as it is.
 func TestMaxInFlightBodyBytesDefaultLeavesRoomForTheCaches(t *testing.T) {

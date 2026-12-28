@@ -240,9 +240,9 @@ def held(reads, monkeypatch):
 
     real_wait = scope._wait_for
 
-    def wait_for(key):
+    def wait_for(key, deadline):
         state["waits"].append(key)
-        return real_wait(key)
+        return real_wait(key, deadline)
 
     monkeypatch.setattr(rows_service, "pick_rows", pick)
     monkeypatch.setattr(scope, "_wait_for", wait_for)
@@ -313,6 +313,45 @@ def test_a_read_that_keeps_nothing_is_read_again_by_the_one_waiting(
     assert len(reads["picks"]) == 2
 
 
+def test_a_filter_whose_reader_was_killed_is_read_once_by_those_waiting(
+    reads, monkeypatch
+):
+    """Its process takes the mark and is gone: nothing renews it. Every request
+    waited 30 s for it, then all of them read the filter at once."""
+    # A mark nobody renews goes in two seconds, not LOCK_LIFE_S.
+    monkeypatch.setattr(analytics, "LOCK_LIFE_S", 2)
+    monkeypatch.setattr(analytics, "LOCK_RENEW_S", 0.2)
+    monkeypatch.setattr(analytics, "_keeper", analytics._Keeper())
+    with monkeypatch.context() as killed:
+
+        def gone(*args):
+            raise SystemExit
+
+        # Neither the read nor the end of its mark is reached.
+        killed.setattr(analytics, "_held", gone)
+        with pytest.raises(SystemExit):
+            scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert cache.get(f"{_key()}:running") is not None
+    assert reads["picks"] == []
+    fake_pick = rows_service.pick_rows
+
+    def slow(*args, **kwargs):
+        # Past the life of a mark that is not renewed.
+        time.sleep(3)
+        return fake_pick(*args, **kwargs)
+
+    monkeypatch.setattr(rows_service, "pick_rows", slow)
+    answers: dict = {}
+    began = time.monotonic()
+    threads = [_in_thread(answers, name) for name in ("a", "b", "c", "d")]
+    for thread in threads:
+        thread.join(60)
+    assert time.monotonic() - began < scope.READ_WAIT_S / 2
+    assert answers == dict.fromkeys(("a", "b", "c", "d"), {"row-1"})
+    assert len(reads["picks"]) == 1
+    assert cache.get(f"{_key()}:running") is None
+
+
 def test_a_wait_that_runs_out_reads_for_itself(reads, monkeypatch):
     # Marked as under way by a request that never answers.
     monkeypatch.setattr(scope, "READ_WAIT_S", 0.05)
@@ -323,6 +362,8 @@ def test_a_wait_that_runs_out_reads_for_itself(reads, monkeypatch):
 
     assert found == {"row-1"}
     assert len(reads["picks"]) == 1
+    # That request's mark is not this one's to lift.
+    assert cache.get(f"{_key()}:running") == 1
 
 
 def test_a_cache_outage_reads_at_once(reads, monkeypatch):

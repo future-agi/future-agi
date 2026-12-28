@@ -111,6 +111,15 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_s",
         description="Drain newly settled sessions for opted-in Topics projects",
     ),
+    # The Topics pages read an hour from its counts only once this has
+    # recounted it after its last change; until then from its units.
+    ScheduleConfig(
+        schedule_id="roll-topic-hour-counts",
+        activity_name="roll_topic_hour_counts",
+        interval_seconds=60,
+        queue="tasks_xl",
+        description="Recount the Topics hours that writes have changed",
+    ),
     ScheduleConfig(
         schedule_id="layout-topics-place",
         activity_name="topics_layout_place_targets",

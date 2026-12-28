@@ -810,8 +810,9 @@ routing:
 # (a key without org_id), bypasses both tiers with x-agentcc-cache:
 # skip_org_disabled, so with no org configs nothing is cached. Their
 # default_ttl applies to both tiers unless a request overrides it. A semantic
-# backend is configured only by the self-hosted operator; an org's
-# cache.semantic subsection is not applied.
+# backend is configured only by the self-hosted operator. An org uses it once
+# it turns on its own cache.semantic.enabled; the rest of that subsection is
+# not applied.
 # cache:
 #   enabled: true
 #   default_ttl: 5m                        # Default cache entry TTL

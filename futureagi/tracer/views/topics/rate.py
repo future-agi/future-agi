@@ -12,6 +12,9 @@ with a 95% margin:
   sample with its own window, so the window asked for is not applied;
 - otherwise every number is null.
 
+A live rate is kept for 10 minutes, until Topics reads or sorts again
+(``analytics.shared_read`` under the lens's data stamp).
+
 It needs the topics entitlement (TopicsLicenseRequired), answers 404 while
 Topics is off for the caller's organization, and reads only projects in the
 caller's organization and workspace. It writes nothing and calls no model,
@@ -20,9 +23,10 @@ so Viewers can read it.
 
 import math
 import uuid
+from datetime import UTC
 from typing import cast
 
-from django.db.models import F, Q, QuerySet
+from django.db.models import Count, F, Q, QuerySet
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -73,9 +77,14 @@ def _asked_human() -> Q:
     return Q(**{path: 1}) | Q(**{path: True}) | Q(**{path: "1"})
 
 
+def _served() -> Q:
+    """Ask's Yes to "did it resolve?": resolved, or handed to a person the
+    user asked for."""
+    return Q(outcome="resolved") | (Q(outcome="escalated") & _asked_human())
+
+
 def _ask_resolution(facts: QuerySet[TopicSessionFact], n: int) -> float:
-    served = Q(outcome="resolved") | (Q(outcome="escalated") & _asked_human())
-    return facts.filter(served).count() / n
+    return facts.filter(_served()).count() / n
 
 
 PCT = "pct"
@@ -144,8 +153,18 @@ def _measure_value(
     measures = _measures()
     if measures is not None:
         try:
+            measures.parse_id(measure)
+        except ValueError:
+            # No measure of any project: null however often it is asked.
+            return None
+        try:
             return cast(float | None, measures.value(measure, facts))
         except (KeyError, ValueError):
+            # A shared copy of this null (``_shared_live_rate``) is kept
+            # only briefly.
+            from tracer.services.topics import analytics
+
+            analytics.mark_degraded("measure_unavailable")
             return None
     outcomes = RATE_OUTCOMES.get(measure)
     if outcomes is None:
@@ -195,8 +214,41 @@ def _live_rate(store, project, config, lens, measure, topic_id, window) -> dict:
             include_other=False,
         ).values("fact_id")
         facts = facts.filter(id__in=assigned)
+    if measure == ASK_RESOLUTION:
+        # Both counts in one pass over the window's facts.
+        row = facts.order_by().aggregate(
+            n=Count("id"), served=Count("id", filter=_served())
+        )
+        n = int(row["n"] or 0)
+        value = int(row["served"] or 0) / n if n else None
+        return _rate(value, n, PCT, "live")
     n = facts.count()
     return _rate(_measure_value(measure, facts, n), n, _measure_unit(measure), "live")
+
+
+def _shared_live_rate(store, project, config, lens, measure, topic_id, window):
+    """``_live_rate`` kept as the overview keeps its reads (``shared_read``):
+    OVERVIEW_CACHE_S under the request and the lens's data stamp, so a new
+    batch, a finished sorting, a merge or an edit reads again at once."""
+    from tracer.services.topics import analytics
+
+    unit = getattr(config, "unit", "") or "sessions"
+    return analytics.shared_read(
+        "rate",
+        project,
+        lens,
+        {
+            "window": [
+                window[0].astimezone(UTC).isoformat(),
+                window[1].astimezone(UTC).isoformat(),
+            ],
+            "measure": measure,
+            "topic_id": topic_id,
+            "unit": unit,
+        },
+        lambda: _live_rate(store, project, config, lens, measure, topic_id, window),
+        stamp=analytics.lens_stamp(project, lens),
+    )
 
 
 def _report_rows(run, lens: str) -> list[dict]:
@@ -288,7 +340,7 @@ class TopicsRateView(TopicsLicenseRequired, APIView):
             rate = _report_rate(project, lens, measure, topic_id)
         else:
             try:
-                rate = _live_rate(
+                rate = _shared_live_rate(
                     store, project, config, lens, measure, topic_id, (start, end)
                 )
             except TopicNotFound:
