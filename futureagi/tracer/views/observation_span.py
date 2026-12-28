@@ -184,6 +184,9 @@ from tracer.services.clickhouse.list_cursor import (
 from tracer.services.clickhouse.list_page_contract import list_page_exactness
 from tracer.services.clickhouse.list_request_deadline import bounded_list_request
 from tracer.services.clickhouse.page_dedup import paginate_deduped
+from tracer.services.clickhouse.query_builders.eval_status import (
+    NON_TERMINAL_STATUS_RANK,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
@@ -245,7 +248,7 @@ from tracer.services.eval_tasks.recalculate import (
     refuse_unfinished,
     refuse_while_untasked_runs,
 )
-from tracer.services.eval_tiles import count_column_metadata
+from tracer.services.eval_tiles import count_column_metadata, latest_row_per_eval
 from tracer.services.filter_attestation import (
     applied_filter_attestation,
     graph_execution_filters,
@@ -1991,10 +1994,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Keys with a completed score or an error — a terminal result always
             # wins over a non-terminal/skipped marker regardless of CH row order.
             terminal_keys: set[str] = set()
-            # Precedence among non-terminal/skipped rows for the same key.
-            _status_rank = {"pending": 1, "running": 2, "skipped": 3}
 
-            for eval_row in eval_rows:
+            for eval_row in latest_row_per_eval(eval_rows):
                 config_id = str(
                     eval_row.get("eval_config_id") or eval_row.get("config_id") or ""
                 )
@@ -2034,13 +2035,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 # rendered as a real score. Surface the status marker instead
                 # (a completed row for the same key still overrides it below).
                 status = (eval_row.get("status") or "").lower()
-                if status in _status_rank:
+                if status in NON_TERMINAL_STATUS_RANK:
                     if key not in terminal_keys:
                         existing = evals_metrics.get(key)
                         if not (
                             existing
-                            and _status_rank.get(existing.get("status"), 0)
-                            >= _status_rank[status]
+                            and NON_TERMINAL_STATUS_RANK.get(existing.get("status"), 0)
+                            >= NON_TERMINAL_STATUS_RANK[status]
                         ):
                             entry = {
                                 "score": None,
