@@ -366,6 +366,8 @@ export function buildTaskPreviewListParams({ rowType, projectId, apiFilters }) {
     page_size: cursorCapable ? 1 : 50,
     filters: JSON.stringify(apiFilters),
     ...(cursorCapable ? { cursor_mode: true } : {}),
+    // Span rows are read for identity; attributes come from the span detail.
+    ...(rowType === "spans" ? { attribute_keys: "[]" } : {}),
   };
 }
 

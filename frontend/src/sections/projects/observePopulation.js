@@ -73,6 +73,7 @@ const SOURCES = {
       page_number: page,
       page_size: pageSize,
       filters: JSON.stringify(filters || []),
+      attribute_keys: "[]",
     }),
     item: (row) => ({
       id: row.span_id,

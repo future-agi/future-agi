@@ -305,12 +305,15 @@ const normalizeRowType = (value) => {
 export const buildTracingPreviewListParams = ({
   selectedProjectId,
   effectiveFilters,
+  rowType,
 }) => ({
   project_id: selectedProjectId,
   page_number: 0,
   page_size: 50,
   filters: JSON.stringify(effectiveFilters || []),
   cursor_mode: true,
+  // Span attributes come from the span detail, not the list row.
+  ...(rowType === "Span" ? { attribute_keys: "[]" } : {}),
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -1076,6 +1079,7 @@ const TracingTestMode = React.forwardRef(
           const params = buildTracingPreviewListParams({
             selectedProjectId,
             effectiveFilters,
+            rowType,
           });
           const initialParams = startingCursor
             ? listContinuationParams(params, startingCursor)

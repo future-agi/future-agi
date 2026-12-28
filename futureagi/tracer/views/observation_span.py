@@ -4493,8 +4493,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Include span attributes (typed maps + attributes_extra) for custom columns
+            # Omitted attribute_keys keeps every attribute for API clients.
             flatten_span_attributes_into_entry(
-                entry, row, recording_gate.attributes(span_attributes, page_trace)
+                entry,
+                row,
+                recording_gate.attributes(span_attributes, page_trace),
+                keys=validated_data.get("attribute_keys"),
             )
             recording_gate.payload(entry, span_attributes, page_trace)
 

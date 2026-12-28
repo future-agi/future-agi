@@ -6323,6 +6323,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={primarySpanValidatedFilters}
                     extraFilters={extraFilters}
                     ref={primarySpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     hasEvalFilter={hasEvalFilter}
                     cellHeight={cellHeight}
                     metricFilters={metricFilters}
@@ -6364,6 +6365,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     filters={compareSpansValidatedFilters}
                     extraFilters={compareExtraFilters}
                     ref={compareSpanGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setFilters={setCompareSpansFilters}
                     setExtraFilters={setCompareExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}

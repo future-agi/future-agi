@@ -2959,6 +2959,8 @@ function SpanSelector({ onSetSelection, onSelectAll, onProjectChange }) {
       project_id: projectId,
       ...(versionId ? { project_version_id: versionId } : {}),
       filters: JSON.stringify(stripUiFilterKeys(filtersRef.current || [])),
+      // Columns come from the response config; rows need no attributes.
+      attribute_keys: "[]",
     }),
     [projectId, versionId],
   );
