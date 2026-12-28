@@ -347,6 +347,12 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
     evaluation = _held_out_result(lock, key, done, [1.0, 0.0], "futureagi.reward.v3")
     live = _run(lock, key, "live", hours_ago=2, state="running", task=task)
     _make_session(lock, api_key=key, task=task)  # Untagged.
+    # Each train attempt was checked against one rule, met when it passed.
+    for session in RlSession.no_workspace_objects.filter(split="train"):
+        met = {"sub_goals": {"greets": session.reward == 1.0}}
+        RlSession.no_workspace_objects.filter(id=session.id).update(
+            grading={**(session.grading or {}), "observations": met}
+        )
     started_run = _start(trainer, {"checkpoint": "ckpt-a"})
     assert started_run.status_code == 201
     hosted = HostedHarnessJob.no_workspace_objects.get(id=started_run.json()["run_id"])
@@ -397,7 +403,12 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
         row["attempts"] for row in get("scenarios/?page_size=200")["results"]
     )
     assert get("held-out/")["count"] == 1
-    assert get(f"pass-rules/?run=tr_{done.id}") is not None
+
+    def greets():
+        rules = {row["rule"]: row for row in get("pass-rules/")["results"]}
+        return rules["greets"]["checked"], rules["greets"]["passed"]
+
+    assert greets() == (4, 3)  # The run's two attempts, one of them failed.
 
     deleted = signed_in_client.delete(url(f"tr_{done.id}"))
     assert deleted.status_code == 204 and not deleted.content
@@ -430,7 +441,7 @@ def test_delete_hides_a_run_and_its_attempts_everywhere(
         refused(missing, 404, "run_not_found")
     hidden = signed_in_client.get(_ui_url(env.id, f"attempts/?run=hr_{hosted.id}"))
     refused(hidden, 404, "run_not_found")
-    assert get("pass-rules/") is not None
+    assert greets() == (2, 2)  # Only the other two attempts are counted.
     assert get("held-out/")["count"] == 0
     refused(
         signed_in_client.get(_ui_url(env.id, f"held-out/{evaluation.id}/")),
