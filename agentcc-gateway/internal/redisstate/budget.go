@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
@@ -18,6 +19,48 @@ import (
 // BudgetStore provides Redis-backed budget counter operations.
 // All monetary values are stored as integer microdollars (1 USD = 1,000,000)
 // to avoid floating-point drift from HINCRBYFLOAT.
+type reserveHoldWarnKey struct {
+	org   string
+	level string
+}
+
+const (
+	reserveHoldWarnInterval   = 30 * time.Second
+	maxReserveHoldWarnEntries = 1024
+)
+
+type reserveHoldWarnLimiter struct {
+	mu     sync.Mutex
+	lastAt map[reserveHoldWarnKey]time.Time
+}
+
+func (l *reserveHoldWarnLimiter) allow(org, level string, now time.Time) bool {
+	if l == nil {
+		return true
+	}
+	key := reserveHoldWarnKey{org: org, level: level}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lastAt == nil {
+		l.lastAt = make(map[reserveHoldWarnKey]time.Time)
+	}
+	if last, ok := l.lastAt[key]; ok && now.Sub(last) < reserveHoldWarnInterval {
+		return false
+	}
+	if len(l.lastAt) >= maxReserveHoldWarnEntries {
+		for k, ts := range l.lastAt {
+			if now.Sub(ts) >= reserveHoldWarnInterval {
+				delete(l.lastAt, k)
+			}
+		}
+		if len(l.lastAt) >= maxReserveHoldWarnEntries {
+			clear(l.lastAt)
+		}
+	}
+	l.lastAt[key] = now
+	return true
+}
+
 type BudgetStore struct {
 	client               *Client
 	prefix               string
@@ -25,6 +68,11 @@ type BudgetStore struct {
 	at                   time.Time
 	guardKey, guardToken string
 	receiptTTL           time.Duration
+	reserveHoldWarn      *reserveHoldWarnLimiter
+}
+
+func (s *BudgetStore) shouldWarnReserveHold(org, level string, now time.Time) bool {
+	return s.reserveHoldWarn.allow(org, level, now)
 }
 
 const microUnit = 1_000_000 // 1 USD = 1,000,000 microdollars
@@ -39,7 +87,7 @@ func NewBudgetStore(client *Client, prefix string) *BudgetStore {
 	if prefix == "" {
 		prefix = "agentcc:budget:"
 	}
-	return &BudgetStore{client: client, prefix: prefix}
+	return &BudgetStore{client: client, prefix: prefix, reserveHoldWarn: &reserveHoldWarnLimiter{}}
 }
 
 // budgetKey encodes the period start into the key so period resets happen
@@ -625,7 +673,17 @@ func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holds
 // modelAliases name legacy model keys (without the "model:" prefix) whose
 // recorded spend and active holds are summed atomically alongside model.
 func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration, admitLone bool, modelAliases ...string) (float64, bool, bool) {
-	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
+	if s.client == nil || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
+		return -1, false, false
+	}
+	if !s.client.Available() {
+		now := time.Now().UTC()
+		if !s.at.IsZero() {
+			now = s.at.UTC()
+		}
+		if s.shouldWarnReserveHold(org, level, now) {
+			slog.Warn("redis budget reserve-hold unavailable", "org", org, "level", level)
+		}
 		return -1, false, false
 	}
 	if ttl <= 0 {
@@ -678,7 +736,11 @@ func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string,
 		return err
 	})
 	if err != nil {
-		slog.Debug("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		if s.shouldWarnReserveHold(org, level, now) {
+			slog.Warn("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		} else {
+			slog.Debug("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		}
 		return -1, false, false
 	}
 	if result < 0 {

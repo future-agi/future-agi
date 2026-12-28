@@ -58,8 +58,14 @@ class _DiscoveryMemo:
         from agentcc.services import mcp_upstream_oauth as connect
 
         try:
-            found = connect.discover(url, timeout=max(0.1, remaining))
-        except ConnectRefused:
+            found = connect.discover(url, timeout=remaining)
+        except ConnectRefused as exc:
+            logger.warning(
+                "connector_borrowed_sign_in_discovery_refused",
+                url=url,
+                error_code=exc.code,
+                status=exc.status,
+            )
             found = None
         self._cache[url] = found
         return found

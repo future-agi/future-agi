@@ -936,7 +936,9 @@ def is_member(user, org) -> bool:
 def discover(server_url: str, *, timeout: float | None = None) -> Discovery:
     """The server's resource and authorization server metadata, checked.
     Raises ``ConnectRefused`` (``discovery_failed``, 502)."""
-    deadline = time.monotonic() + max(0.0, timeout) if timeout is not None else None
+    if timeout is not None and timeout <= 0:
+        raise _discovery("OAuth metadata discovery exceeded time budget")
+    deadline = time.monotonic() + timeout if timeout is not None else None
     prm, from_root = _protected_resource(server_url, deadline=deadline)
     resource = prm.get("resource")
     if not isinstance(resource, str) or not _resource_covers(
@@ -1079,7 +1081,7 @@ def _metadata(
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise _discovery("OAuth metadata discovery exceeded time budget")
-        timeout = min(timeout, max(0.1, remaining))
+        timeout = min(timeout, remaining)
     try:
         response = mcp_safe_fetch.fetch(url, max_bytes=METADATA_LIMIT, timeout=timeout)
     except mcp_safe_fetch.EgressRefused as refused:

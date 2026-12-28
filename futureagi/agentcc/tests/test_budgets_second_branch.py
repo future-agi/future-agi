@@ -1099,3 +1099,145 @@ class TestKeyBudgetFollowsTheKey:
         body = warn_reply.json()["result"]
         assert body["key"] == "sk-rotated-still-returned"
         assert "budget_warning" in body["rotation"]
+
+
+class TestKeyBudgetMergeDirectionalInvariants:
+    @pytest.mark.unit
+    def test_missing_and_unknown_periods_never_loosen_in_either_direction(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        # Default period (monthly) beats shorter explicit periods in both directions.
+        for period in ("daily", "weekly"):
+            a = _merge_stricter_budget_entry(
+                {"limit": 15},
+                {"limit": 20, "period": period},
+            )
+            b = _merge_stricter_budget_entry(
+                {"limit": 20, "period": period},
+                {"limit": 15},
+            )
+            assert a["limit"] == 15 and a["period"] == "monthly"
+            assert b["limit"] == 15 and b["period"] == "monthly"
+
+        # Lifetime "total" beats omitted default monthly in both directions.
+        for left, right in (
+            ({"limit": 15}, {"limit": 20, "period": "total"}),
+            ({"limit": 20, "period": "total"}, {"limit": 15}),
+        ):
+            merged = _merge_stricter_budget_entry(left, right)
+            assert merged["limit"] == 15
+            assert merged["period"] == "total"
+
+        # Org default_period is honored when an entry omits period.
+        for left, right in (
+            ({"limit": 15}, {"limit": 20, "period": "weekly"}),
+            ({"limit": 20, "period": "weekly"}, {"limit": 15}),
+        ):
+            merged_total = _merge_stricter_budget_entry(
+                left, right, default_period="total"
+            )
+            assert merged_total["period"] == "total"
+            merged_daily = _merge_stricter_budget_entry(
+                left, right, default_period="daily"
+            )
+            assert merged_daily["period"] == "weekly"
+
+        # Gateway maps "hourly" and unknown period strings to monthly.
+        for unknown_period in ("hourly", "quarterly"):
+            for left, right in (
+                (
+                    {"limit": 15, "period": unknown_period},
+                    {"limit": 20, "period": "daily"},
+                ),
+                (
+                    {"limit": 20, "period": "daily"},
+                    {"limit": 15, "period": unknown_period},
+                ),
+            ):
+                merged = _merge_stricter_budget_entry(left, right)
+                assert merged["limit"] == 15
+                assert merged["period"] == "monthly"
+
+    @pytest.mark.unit
+    def test_missing_action_defaults_to_block_in_either_direction(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        for weaker in (
+            {"limit": 20, "on_exceed": "warn"},
+            {"limit": 20, "on_exceed": "throttle", "throttle_rpm": 5},
+            {"limit": 20, "action": "warn"},
+        ):
+            for left, right in (({"limit": 50}, weaker), (weaker, {"limit": 50})):
+                merged = _merge_stricter_budget_entry(left, right)
+                action_val = merged.get("on_exceed") or merged.get("action")
+                assert action_val == "block"
+                assert merged["limit"] == 20
+
+        for left, right in (
+            ({"limit": 50}, {"limit": 20, "hard": False}),
+            ({"limit": 20, "hard": False}, {"limit": 50}),
+        ):
+            merged = _merge_stricter_budget_entry(left, right)
+            assert merged.get("hard") is True
+            assert merged["limit"] == 20
+
+    @pytest.mark.unit
+    def test_zero_negative_none_and_nonnumeric_limit_edges(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        for bad_limit in (0, -10, None, "50", True, False):
+            a = _merge_stricter_budget_entry(
+                {"limit": bad_limit, "period": "daily"},
+                {"limit": 25, "period": "weekly"},
+            )
+            b = _merge_stricter_budget_entry(
+                {"limit": 25, "period": "weekly"},
+                {"limit": bad_limit, "period": "daily"},
+            )
+            assert a["limit"] == 25 and a["period"] == "weekly"
+            assert b["limit"] == 25 and b["period"] == "weekly"
+
+        merged_num = _merge_stricter_budget_entry(
+            50, {"limit": 20, "period": "daily", "on_exceed": "warn"}
+        )
+        assert merged_num["limit"] == 20
+        assert merged_num["period"] == "monthly"
+        assert merged_num["on_exceed"] == "block"
+
+    @pytest.mark.integration
+    def test_rotation_collision_honors_org_default_period_and_implicit_block(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-def", gw_id="gk-def-src")
+        new_key = _make_key(org, user, name="new-def", gw_id="gk-def-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "default_period": "total",
+                "keys": {
+                    "gk-def-src": {"limit": 15},
+                    "gk-def-dst": {
+                        "limit": 20,
+                        "period": "daily",
+                        "hard": False,
+                    },
+                },
+            },
+        )
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-def-src" not in keys_map
+        assert keys_map["gk-def-dst"] == {
+            "limit": 15,
+            "period": "total",
+            "hard": True,
+        }

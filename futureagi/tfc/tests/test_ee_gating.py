@@ -495,7 +495,7 @@ class TestCloudBillingBoundaryPorts:
             Companies=FakeCompanies,
         )
         fake_consumer = SimpleNamespace(
-            _org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
+            org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
                 oid != "org-legacy"
             )
         )
@@ -520,3 +520,57 @@ class TestCloudBillingBoundaryPorts:
             assert org_uses_v2_first("org-v2") is True
             assert org_has_simulation_time_free("org-legacy", "2026-12") is True
             assert org_has_simulation_time_free("org-v2", "2026-12") is False
+
+    def test_falls_back_to_private_port_on_pinned_ee_and_propagates_runtime_errors(
+        self,
+    ):
+        import sys
+        from types import SimpleNamespace
+
+        from simulate.services.harness_usage import _org_uses_v2_pricing
+        from tfc.ee_gating import org_uses_v2_first
+
+        legacy_consumer = SimpleNamespace(
+            _org_uses_v2_first=lambda oid, _cache=None, _companies=None: (
+                oid != "org-legacy"
+            )
+        )
+        legacy_billing = SimpleNamespace(consumer=legacy_consumer)
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=legacy_billing),
+                    "ee.cloud.billing": legacy_billing,
+                    "ee.cloud.billing.consumer": legacy_consumer,
+                },
+            ),
+        ):
+            assert org_uses_v2_first("org-legacy") is False
+            assert _org_uses_v2_pricing("org-legacy") is False
+
+        def _boom(_oid, _cache=None, _companies=None):
+            raise RuntimeError("billing database unavailable")
+
+        broken_consumer = SimpleNamespace(org_uses_v2_first=_boom)
+        broken_billing = SimpleNamespace(consumer=broken_consumer)
+        with (
+            patch("tfc.ee_gating.is_oss", return_value=False),
+            patch.dict(
+                sys.modules,
+                {
+                    "ee.cloud": SimpleNamespace(billing=broken_billing),
+                    "ee.cloud.billing": broken_billing,
+                    "ee.cloud.billing.consumer": broken_consumer,
+                },
+            ),
+        ):
+            with pytest.raises(RuntimeError, match="billing database unavailable"):
+                org_uses_v2_first("org-1")
+            with pytest.raises(RuntimeError, match="billing database unavailable"):
+                _org_uses_v2_pricing("org-1")
+
+        # OSS mode still returns True without importing Cloud billing.
+        with patch("tfc.ee_gating.is_oss", return_value=True):
+            assert _org_uses_v2_pricing("org-1") is True

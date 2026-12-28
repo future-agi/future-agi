@@ -1269,3 +1269,84 @@ def test_upstream_discover_clamps_fetch_timeout_to_remaining_deadline(monkeypatc
         connect.discover("https://mcp.example/mcp", timeout=1.0)
     assert exc_info.value.code == "discovery_failed"
     assert seen_timeouts == [1.0]
+
+
+def test_discovery_sub_100ms_remaining_never_overruns_deadline(monkeypatch):
+    from agentcc.services import mcp_safe_fetch
+
+    now = [500.0]
+    monkeypatch.setattr(borrowed.time, "monotonic", lambda: now[0])
+    memo = borrowed._DiscoveryMemo(budget_seconds=1.0)
+    now[0] = 500.975  # 25ms remaining
+    seen_discover_timeouts: list[float | None] = []
+    with monkeypatch.context() as memo_patch:
+        memo_patch.setattr(
+            connect,
+            "discover",
+            lambda url, *, timeout=None: (seen_discover_timeouts.append(timeout), None)[
+                1
+            ],
+        )
+        memo.discover("https://mcp.tight.vendor.example/mcp")
+    assert len(seen_discover_timeouts) == 1
+    assert seen_discover_timeouts[0] == pytest.approx(0.025)
+    assert seen_discover_timeouts[0] < 0.1
+
+    oauth_now = [600.0]
+    monkeypatch.setattr(connect.time, "monotonic", lambda: oauth_now[0])
+    fetch_timeouts: list[float] = []
+
+    def fake_fetch(url: str, *, max_bytes=None, timeout=None, **_kw):
+        fetch_timeouts.append(timeout)
+        oauth_now[0] += 0.03
+        return _response(
+            200,
+            {
+                "resource": "https://mcp.tight.example/mcp",
+                "authorization_servers": ["https://auth.tight.example"],
+            },
+        )
+
+    monkeypatch.setattr(mcp_safe_fetch, "fetch", fake_fetch)
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        connect.discover("https://mcp.tight.example/mcp", timeout=0.025)
+    assert exc_info.value.code == "discovery_failed"
+    assert len(fetch_timeouts) == 1
+    assert fetch_timeouts[0] == pytest.approx(0.025)
+    assert fetch_timeouts[0] < 0.1
+
+    fetch_timeouts.clear()
+    with pytest.raises(discovery.ConnectRefused) as zero_exc:
+        connect.discover("https://mcp.tight.example/mcp", timeout=0.0)
+    assert zero_exc.value.code == "discovery_failed"
+    assert fetch_timeouts == []
+
+
+def test_discovery_memo_logs_warning_on_connect_refused(monkeypatch):
+    warnings: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        borrowed.logger,
+        "warning",
+        lambda event, **kw: warnings.append((event, kw)),
+    )
+    monkeypatch.setattr(
+        connect,
+        "discover",
+        lambda _url, *, timeout=None: (_ for _ in ()).throw(
+            discovery.ConnectRefused(
+                "discovery_failed",
+                "OAuth metadata discovery exceeded time budget",
+                502,
+            )
+        ),
+    )
+    memo = borrowed._DiscoveryMemo(budget_seconds=1.0)
+    url = "https://mcp.slow.vendor.example/mcp"
+    assert memo.discover(url) is None
+    assert any(
+        ev == "connector_borrowed_sign_in_discovery_refused"
+        and kw.get("url") == url
+        and kw.get("error_code") == "discovery_failed"
+        and kw.get("status") == 502
+        for ev, kw in warnings
+    )

@@ -152,16 +152,19 @@ _V2_RETIRED_SIM_DIMENSIONS = frozenset({"voice_sim_minutes"})
 
 
 def _org_uses_v2_pricing(org_id: str | None) -> bool:
-    """Return False only when Cloud billing confirms ``org_id`` is on a legacy V1 plan."""
+    """Return False when Cloud billing confirms ``org_id`` is on a legacy V1 plan.
+
+    Defaults to True only when ``org_id`` is unset or the Cloud billing package
+    is absent (OSS mode). Runtime lookup errors propagate so callers fail closed
+    rather than misrouting billing.
+    """
     if not org_id:
         return True
-    from tfc.ee_gating import org_uses_v2_first
-
     try:
-        return org_uses_v2_first(str(org_id))
-    except Exception:  # noqa: BLE001 - fall back to V2 catalog if org lookup unavailable
-        logger.warning("v2_pricing_lookup_failed org_id=%s", org_id, exc_info=True)
+        from tfc.ee_gating import org_uses_v2_first
+    except ImportError:
         return True
+    return org_uses_v2_first(str(org_id))
 
 
 def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:

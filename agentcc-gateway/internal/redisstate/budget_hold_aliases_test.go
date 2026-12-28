@@ -3,10 +3,14 @@ package redisstate
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func TestReserveHoldCountsLegacyModelAliases(t *testing.T) {
@@ -115,4 +119,80 @@ func TestReserveHoldCountsLegacyModelAliases(t *testing.T) {
 			}
 		}
 	})
+}
+
+type reserveHoldWarnCapture struct {
+	slog.Handler
+	warns  atomic.Int64
+	debugs atomic.Int64
+}
+
+func (h *reserveHoldWarnCapture) Enabled(_ context.Context, _ slog.Level) bool { return true }
+
+func (h *reserveHoldWarnCapture) Handle(_ context.Context, r slog.Record) error {
+	if r.Message == "redis budget reserve-hold failed" || r.Message == "redis budget reserve-hold unavailable" {
+		switch {
+		case r.Level >= slog.LevelWarn:
+			h.warns.Add(1)
+		case r.Level == slog.LevelDebug:
+			h.debugs.Add(1)
+		}
+	}
+	return nil
+}
+
+func TestReserveHoldFailureLogsRateLimitedWarn(t *testing.T) {
+	capture := &reserveHoldWarnCapture{Handler: slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(capture))
+	defer slog.SetDefault(prev)
+
+	// Closed Redis client exercises the script error path deterministically.
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	_ = rdb.Close()
+	errClient := &Client{
+		rdb:     rdb,
+		breaker: newCircuitBreaker(100, time.Minute),
+		timeout: 50 * time.Millisecond,
+	}
+	bs := NewBudgetStore(errClient, "test:warn:")
+	base := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	bs.at = base
+
+	for i := 0; i < 5; i++ {
+		if _, allowed, ok := bs.ReserveHold("org-w", "org", "", "monthly", "", "h-1", 1.0, 10.0, 0, time.Minute, false); allowed || ok {
+			t.Fatalf("call %d: expected (!allowed, !ok), got (%v, %v)", i, allowed, ok)
+		}
+	}
+	if got := capture.warns.Load(); got != 1 {
+		t.Fatalf("within rate-limit window: warns = %d, want 1", got)
+	}
+	if got := capture.debugs.Load(); got != 4 {
+		t.Fatalf("within rate-limit window: debugs = %d, want 4", got)
+	}
+
+	// Advancing past the rate-limit window allows the next WARN through.
+	bs.at = base.Add(reserveHoldWarnInterval + time.Second)
+	if _, allowed, ok := bs.ReserveHold("org-w", "org", "", "monthly", "", "h-2", 1.0, 10.0, 0, time.Minute, false); allowed || ok {
+		t.Fatalf("after window: expected (!allowed, !ok), got (%v, %v)", allowed, ok)
+	}
+	if got := capture.warns.Load(); got != 2 {
+		t.Fatalf("after rate-limit window: warns = %d, want 2", got)
+	}
+
+	// Open circuit breaker also emits rate-limited WARN.
+	deadBreaker := newCircuitBreaker(1, time.Minute)
+	deadBreaker.failures.Store(1)
+	deadBreaker.openedAt.Store(time.Now().UnixNano())
+	deadClient := &Client{breaker: deadBreaker}
+	bsDead := NewBudgetStore(deadClient, "test:warn-dead:")
+	bsDead.at = base
+	for i := 0; i < 3; i++ {
+		if _, allowed, ok := bsDead.ReserveHold("org-dead", "org", "", "monthly", "", "h-3", 1.0, 10.0, 0, time.Minute, false); allowed || ok {
+			t.Fatalf("dead call %d: expected (!allowed, !ok), got (%v, %v)", i, allowed, ok)
+		}
+	}
+	if got := capture.warns.Load(); got != 3 {
+		t.Fatalf("dead client warns total = %d, want 3", got)
+	}
 }

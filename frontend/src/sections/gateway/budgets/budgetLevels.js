@@ -212,6 +212,7 @@ function fallbackActionEntry(budgets, key, inForce) {
   const own = budgets[key];
   if (inForce !== key || (isMarkedInForce(own) && key === "hard_limit")) {
     if (!isEntry(own)) return topLevelAction(budgets);
+    // The section's action counts before a mere "hard" flag.
     const flat = topLevelAction(budgets);
     const flagOnly = entryAction(own) && !namedAction(own);
     return inForce === key && flagOnly && namedAction(flat) ? flat : own;
@@ -275,6 +276,8 @@ function orgPeriod(budgets, entry) {
   );
 }
 
+// The period the org-level budget counts over (the period the push applies
+// to a Set Budget save): org_period, else default_period, else monthly.
 export function orgBudgetPeriod(budgets) {
   return orgPeriod(normalizeBudgetConfig(budgets), undefined);
 }
@@ -285,6 +288,8 @@ function levelPeriod(budgets, entry) {
   );
 }
 
+// Every budget level as a row: the org-level entries (with which one is in
+// force) and each team, user, key and tag entry.
 export function budgetRows(budgets, { effectiveOrgBudget } = {}) {
   const b = normalizeBudgetConfig(budgets);
   const serverEffective =
@@ -344,6 +349,8 @@ export function budgetRows(budgets, { effectiveOrgBudget } = {}) {
       period,
       action,
       throttleRpm,
+      // A dialog entry stores a percent; the legacy org limit stores its
+      // threshold as a fraction alongside the limit.
       alertThreshold: isEntry(value)
         ? entry.alert_threshold
         : legacyAlertPercent,
@@ -382,6 +389,7 @@ export function budgetRows(budgets, { effectiveOrgBudget } = {}) {
       inForce: useServer ? true : inForce === null,
       overriddenBy: inForce ? ORG_LEVEL_LABELS[inForce] : null,
       laterSave: false,
+      // Set through the API; remove-budget pops the key, as it did before.
       removable: true,
       entry: b[key],
     });
@@ -413,11 +421,16 @@ export function budgetRows(budgets, { effectiveOrgBudget } = {}) {
   return rows;
 }
 
+// The periods whose spend the Budgets page reads, sorted, once each: those of
+// the organization's own levels, and of the tags where they are shown too.
 export function spendPeriods(rows, { withTags = false } = {}) {
   const shown = (r) => r.group === "org" || (withTags && r.group === "tags");
   return [...new Set(rows.filter(shown).map((r) => r.period))].sort();
 }
 
+// What a tag budget that waits for a save (tagBudgetWaits) does until then. It
+// holds the requests it held before the update, those with metadata named
+// "tag:<name>", and counts the others with its tag.
 const HOLDS = {
   block: { holds: "Blocks", hold: "block", held: "blocked" },
   throttle: { holds: "Throttles", hold: "throttle", held: "throttled" },
@@ -426,6 +439,7 @@ export function waitingTagWords(name, action) {
   const { holds, hold, held } = HOLDS[action] || HOLDS.block;
   const form = `tag:${String(name).split(":")[0]}`;
   return {
+    // A long name is cut at its end, so "only" comes before it.
     chip: `${holds} only ${form}`,
     holdsNow: `${holds} only requests with the metadata ${form}. The others with this tag are counted since the update`,
     hold,
@@ -433,6 +447,10 @@ export function waitingTagWords(name, action) {
   };
 }
 
+// Whether the tag budget `name` counts every request with its tag, but blocks or
+// throttles by that only after somebody has saved it again. `waiting` is the
+// config read's waiting_tag_budgets. An entry with request_tags is one that is to
+// be saved so (Org config).
 export function tagBudgetWaits(name, entry, waiting) {
   return (
     Array.isArray(waiting) &&

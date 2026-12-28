@@ -659,3 +659,68 @@ def test_effective_org_budget_reports_enforced_level_period_action_and_rpm():
         "period": "monthly",
         "action": "block",
     }
+
+
+@pytest.mark.integration
+def test_org_config_serializer_effective_org_budget_deduplicated_nullable_single_call(
+    user, monkeypatch
+):
+    from agentcc.serializers import org_config as org_config_serializers
+    from agentcc.serializers.org_config import (
+        AgentccOrgConfigSerializer,
+        EffectiveOrgBudgetSerializer,
+    )
+
+    assert AgentccOrgConfigSerializer.Meta.fields.count("effective_org_budget") == 1
+    swagger_meta = getattr(
+        AgentccOrgConfigSerializer.get_effective_org_budget,
+        "_swagger_serializer",
+        None,
+    )
+    assert isinstance(swagger_meta, EffectiveOrgBudgetSerializer)
+    assert swagger_meta.allow_null is True
+
+    calls: list[object] = []
+    real_fn = org_config_serializers.effective_org_budget
+
+    def spy_effective_org_budget(budgets):
+        calls.append(budgets)
+        return real_fn(budgets)
+
+    monkeypatch.setattr(
+        org_config_serializers, "effective_org_budget", spy_effective_org_budget
+    )
+
+    empty_cfg = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        budgets={"enabled": True, "teams": {"eng": {"limit": 10}}},
+    )
+    empty_data = AgentccOrgConfigSerializer(empty_cfg).data
+    assert empty_data["effective_org_budget"] is None
+    assert len(calls) == 1
+
+    calls.clear()
+    active_cfg = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=2,
+        is_active=False,
+        budgets={
+            "enabled": True,
+            "org_period": "weekly",
+            "hard_limit": {
+                **_dialog(200, "throttle", T2, throttle_rpm=45),
+                "in_force": True,
+            },
+        },
+    )
+    active_data = AgentccOrgConfigSerializer(active_cfg).data
+    assert active_data["effective_org_budget"] == {
+        "level": "hard_limit",
+        "limit": 200.0,
+        "period": "weekly",
+        "action": "throttle",
+        "throttle_rpm": 45,
+    }
+    assert len(calls) == 1

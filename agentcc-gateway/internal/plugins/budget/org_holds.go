@@ -362,7 +362,12 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 		}
 		// A call with no price must fit as a strict one: let through alone and
 		// then booked at the limit, it would close the budget for every other.
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit), h.legacyAliases) {
+		allowed, ledgerOK := p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit), h.legacyAliases)
+		if !ledgerOK && admit {
+			res.Release()
+			return ledgerUnreadableRefusal(h.level, h.key)
+		}
+		if ledgerOK && !allowed {
 			res.Release()
 			if unpriced {
 				return blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
@@ -385,12 +390,12 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 }
 
 // reserveShared makes amount, booked under model, what h holds in the shared
-// ledger, and reports false when it does not fit there. A limit of 0 is not
-// checked. The ledger's silence is not a refusal: the script may still have
-// run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, modelAliases []string) bool {
+// ledger. It reports whether the hold fit and whether the ledger answered. A
+// limit of 0 is not checked. The hold id is always kept on h so release cleans
+// up any hold that may have been written before a timeout.
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, modelAliases []string) (allowed, ok bool) {
 	if res.durable == nil {
-		return true
+		return true, true
 	}
 	if h.id == "" {
 		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
@@ -399,8 +404,8 @@ func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int
 	if model != "" && modelLimit > 0 {
 		aliases = modelAliases
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict, aliases...)
-	return allowed || !ok
+	_, allowed, ok = res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict, aliases...)
+	return allowed, ok
 }
 
 // HoldAttempt implements pipeline.AttemptHold. The call was admitted at the
@@ -465,10 +470,15 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 			limit = 0
 		}
 		err, aliases := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, unpriced || e.strict(res.admit), aliases) {
-			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
-			if unpriced {
-				err = blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
+		if err == nil {
+			allowed, ledgerOK := p.reserveShared(res, h, amount, booked, limit, modelLimit, unpriced || e.strict(res.admit), aliases)
+			if !ledgerOK && res.admit {
+				err = ledgerUnreadableRefusal(h.level, h.key)
+			} else if ledgerOK && !allowed {
+				err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
+				if unpriced {
+					err = blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
+				}
 			}
 		}
 		if err != nil {

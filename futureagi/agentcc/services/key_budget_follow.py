@@ -91,11 +91,10 @@ def owner_budget_refusal(
 
 
 _PERIOD_STRICTNESS: dict[str, int] = {
-    "hourly": 1,
-    "daily": 2,
-    "weekly": 3,
-    "monthly": 4,
-    "total": 5,
+    "daily": 1,
+    "weekly": 2,
+    "monthly": 3,
+    "total": 4,
 }
 _ACTION_STRICTNESS: dict[str, int] = {
     "warn": 1,
@@ -119,16 +118,32 @@ def _stricter_positive(left: Any, right: Any) -> Any:
     return left if left is not None else right
 
 
-def _entry_action(entry: dict[str, Any]) -> str | None:
+def _canonical_period(raw: Any) -> str:
+    """Match gateway CanonicalPeriod: recognized names stay, unknown maps to monthly."""
+    if isinstance(raw, str):
+        period = raw.strip().lower()
+        if period in _PERIOD_STRICTNESS:
+            return period
+    return "monthly"
+
+
+def _entry_period(entry: dict[str, Any], default_period: str) -> str:
+    raw = entry.get("period")
+    if isinstance(raw, str) and raw.strip():
+        return _canonical_period(raw)
+    return default_period
+
+
+def _entry_action(entry: dict[str, Any]) -> str:
     for key in _ACTION_KEYS:
         raw = entry.get(key)
-        if isinstance(raw, str) and raw.strip():
-            return raw.strip().lower()
-    if entry.get("hard") is True:
-        return "block"
+        if isinstance(raw, str):
+            normalized = raw.strip().lower()
+            if normalized in _ACTION_STRICTNESS:
+                return normalized
     if entry.get("hard") is False:
         return "warn"
-    return None
+    return "block"
 
 
 def _as_budget_dict(entry: Any) -> dict[str, Any]:
@@ -139,13 +154,20 @@ def _as_budget_dict(entry: Any) -> dict[str, Any]:
     return {}
 
 
-def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
+def _merge_stricter_budget_entry(
+    target_entry: Any,
+    source_entry: Any,
+    *,
+    default_period: str | None = None,
+) -> Any:
     """Merge two colliding key budget entries without weakening enforcement.
 
-    Pairs the lowest positive limit with the longest reset period (so the cap
-    holds over at least the longest window, with ``total`` longest), the
-    strictest exceed action (block > throttle > warn), the lowest throttle
-    rate, and the tightest per-model limits across both entries.
+    Resolves missing periods against ``default_period`` (or ``monthly``), maps
+    unrecognized periods to ``monthly`` to match the gateway, and resolves
+    missing actions to ``block`` before ranking so omitted fields never loosen
+    an enforced cap. Pairs the lowest positive limit with the longest reset
+    period (``total`` longest), the strictest exceed action (block > throttle >
+    warn), the lowest throttle rate, and the tightest per-model limits.
     """
     target = _as_budget_dict(target_entry)
     source = _as_budget_dict(source_entry)
@@ -158,39 +180,39 @@ def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
     if "limit" in target or "limit" in source:
         merged["limit"] = _stricter_positive(target.get("limit"), source.get("limit"))
 
-    target_period = str(target.get("period") or "").strip().lower()
-    source_period = str(source.get("period") or "").strip().lower()
-    t_rank = _PERIOD_STRICTNESS.get(target_period)
-    s_rank = _PERIOD_STRICTNESS.get(source_period)
-    if s_rank is not None and (t_rank is None or s_rank > t_rank):
-        merged["period"] = source_period
-    elif not target_period and source_period:
-        merged["period"] = source["period"]
+    fallback_period = _canonical_period(default_period or "monthly")
+    target_period = _entry_period(target, fallback_period)
+    source_period = _entry_period(source, fallback_period)
+    merged["period"] = (
+        source_period
+        if _PERIOD_STRICTNESS[source_period] > _PERIOD_STRICTNESS[target_period]
+        else target_period
+    )
 
     t_action = _entry_action(target)
     s_action = _entry_action(source)
-    t_act_rank = _ACTION_STRICTNESS.get(t_action or "", 0)
-    s_act_rank = _ACTION_STRICTNESS.get(s_action or "", 0)
-    effective_action = t_action
-    if s_act_rank > t_act_rank and s_action is not None:
-        effective_action = s_action
-        preferred_key = next((k for k in _ACTION_KEYS if k in merged), None) or next(
-            (k for k in _ACTION_KEYS if k in source), None
-        )
-        for key in _ACTION_KEYS:
-            merged.pop(key, None)
-        if preferred_key is not None:
-            merged[preferred_key] = s_action
-            if "hard" in merged:
-                merged["hard"] = s_action == "block"
-        elif "hard" in merged or "hard" in source:
-            if s_action in ("block", "warn"):
-                merged["hard"] = s_action == "block"
-            else:
-                merged.pop("hard", None)
-                merged["on_exceed"] = s_action
+    effective_action = (
+        s_action
+        if _ACTION_STRICTNESS[s_action] > _ACTION_STRICTNESS[t_action]
+        else t_action
+    )
+    preferred_key = next((k for k in _ACTION_KEYS if k in merged), None) or next(
+        (k for k in _ACTION_KEYS if k in source), None
+    )
+    for key in _ACTION_KEYS:
+        merged.pop(key, None)
+    if preferred_key is not None:
+        merged[preferred_key] = effective_action
+        if "hard" in merged:
+            merged["hard"] = effective_action == "block"
+    elif "hard" in merged or "hard" in source:
+        if effective_action in ("block", "warn"):
+            merged["hard"] = effective_action == "block"
         else:
-            merged["on_exceed"] = s_action
+            merged.pop("hard", None)
+            merged["on_exceed"] = effective_action
+    else:
+        merged["on_exceed"] = effective_action
 
     if effective_action == "throttle":
         rpm = _stricter_positive(target.get("throttle_rpm"), source.get("throttle_rpm"))
@@ -291,7 +313,9 @@ def _rekey_buckets(
         if target_matches:
             target_raw_key, target_entry = target_matches[0]
             new_bucket[target_raw_key] = _merge_stricter_budget_entry(
-                target_entry, source_entry
+                target_entry,
+                source_entry,
+                default_period=updated.get("default_period"),
             )
         else:
             new_bucket[target_ident] = copy.deepcopy(source_entry)

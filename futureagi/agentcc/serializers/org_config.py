@@ -1085,10 +1085,11 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("budgets"),
             self._keys_of,
         )
-        data["effective_org_budget"] = effective_org_budget(data.get("budgets"))
         return data
 
-    @swagger_serializer_method(serializer_or_field=EffectiveOrgBudgetSerializer)
+    @swagger_serializer_method(
+        serializer_or_field=EffectiveOrgBudgetSerializer(allow_null=True)
+    )
     def get_effective_org_budget(self, obj: AgentccOrgConfig) -> dict[str, Any] | None:
         return effective_org_budget(getattr(obj, "budgets", None))
 
@@ -1120,7 +1121,6 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             "is_active",
             "created_by",
             "change_description",
-            "effective_org_budget",
             "created_at",
             "updated_at",
         ]

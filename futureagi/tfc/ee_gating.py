@@ -529,7 +529,8 @@ def org_stores_logs_as_before(org_id: str | None) -> bool:
 def org_uses_v2_first(org_id: str | None) -> bool:
     """Return True unless Cloud billing confirms ``org_id`` uses legacy V1 pricing.
 
-    Returns True in OSS or when the Cloud billing package is absent.
+    Returns True in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
     """
     if not org_id or is_oss():
         return True
@@ -537,6 +538,8 @@ def org_uses_v2_first(org_id: str | None) -> bool:
         from ee.cloud.billing import consumer as billing_consumer
     except ImportError:
         return True
+    # Prefer the public port when the paired EE package exports it; fall back to
+    # the legacy name only while the pinned EE release lacks the public symbol.
     uses_v2_fn = (
         getattr(billing_consumer, "org_uses_v2_first", None)
         or billing_consumer._org_uses_v2_first
@@ -548,7 +551,8 @@ def org_has_simulation_time_free(org_id: str | None, month: str) -> bool:
     """Return True when Cloud billing exempts ``org_id`` from simulation compute
     charges for ``month``.
 
-    Returns False in OSS or when the Cloud billing package is absent.
+    Returns False in OSS or when the Cloud billing package is absent. Runtime
+    lookup errors propagate so callers fail closed.
     """
     if not org_id or is_oss():
         return False

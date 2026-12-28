@@ -426,9 +426,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
-			orgCfg := p.tenantStore.Get(orgID)
+			orgCfg, isProvider, customProviders := p.tenantStore.GetWithProviderIndex(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
-				if err := p.checkOrgHierarchicalBudgets(ctx, orgCfg, orgID, rc); err != nil {
+				if err := p.checkOrgHierarchicalBudgets(ctx, orgCfg, isProvider, customProviders, orgID, rc); err != nil {
 					return pipeline.ResultError(err)
 				}
 			}
@@ -502,9 +502,8 @@ func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 }
 
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
-func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant.OrgConfig, orgID string, rc *models.RequestContext) *models.APIError {
+func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant.OrgConfig, isProvider func(string) bool, customProviders []string, orgID string, rc *models.RequestContext) *models.APIError {
 	budgets := orgCfg.Budgets
-	isProvider, customProviders := p.tenantStore.CustomProviderIndex(orgID)
 	hc := p.getOrgHierarchy(orgID)
 	id := extractIdentity(rc)
 	now := p.clock()
@@ -958,10 +957,11 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	if cost > 0 && p.tenantStore != nil && !rc.Flags.CacheHit {
 		if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
 			var budgets *tenant.BudgetsConfig
-			if orgCfg := p.tenantStore.Get(orgID); orgCfg != nil {
+			orgCfg, isProvider, _ := p.tenantStore.GetWithProviderIndex(orgID)
+			if orgCfg != nil {
 				budgets = orgCfg.Budgets
 			}
-			p.recordOrgHierarchicalSpend(budgets, orgID, rc, cost)
+			p.recordOrgHierarchicalSpendWithMatcher(budgets, isProvider, orgID, rc, cost)
 		}
 	}
 
@@ -996,7 +996,15 @@ func orgBudgetPeriod(budgets *tenant.BudgetsConfig) string {
 // switching budgets on enforces the period's spend so far. Response
 // metadata is written only for an org whose budgets are on.
 func (p *Plugin) recordOrgHierarchicalSpend(budgets *tenant.BudgetsConfig, orgID string, rc *models.RequestContext, cost float64) {
-	p.recordLevels(orgID, spendLevels(budgets, p.orgProviderMatcher(orgID), rc), cost)
+	var isProvider func(string) bool
+	if p.tenantStore != nil && orgID != "" {
+		_, isProvider, _ = p.tenantStore.GetWithProviderIndex(orgID)
+	}
+	p.recordOrgHierarchicalSpendWithMatcher(budgets, isProvider, orgID, rc, cost)
+}
+
+func (p *Plugin) recordOrgHierarchicalSpendWithMatcher(budgets *tenant.BudgetsConfig, isProvider func(string) bool, orgID string, rc *models.RequestContext, cost float64) {
+	p.recordLevels(orgID, spendLevels(budgets, isProvider, rc), cost)
 	if budgets == nil {
 		return
 	}
@@ -1284,13 +1292,6 @@ func (p *Plugin) orgBudgetsOn(rc *models.RequestContext) bool {
 	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
 }
 
-func (p *Plugin) orgProviderMatcher(orgID string) func(string) bool {
-	if p.tenantStore == nil || orgID == "" {
-		return nil
-	}
-	return p.tenantStore.CustomProviderMatcher(orgID)
-}
-
 // matchesCanonicalModel reports whether key canonicalizes to target without
 // allocating or scanning providers when key cannot possibly end with target.
 func matchesCanonicalModel(key, target string, isProvider func(string) bool) bool {
@@ -1300,10 +1301,10 @@ func matchesCanonicalModel(key, target string, isProvider func(string) bool) boo
 	if len(key) <= len(target) {
 		return false
 	}
-	// Every stripped prefix ends in "/", so any matching key must end with
-	// "/"+target (unless the key is a Bedrock ARN, which preserves colons).
-	if !strings.Contains(key, "arn:") &&
-		(key[len(key)-len(target)-1] != '/' || key[len(key)-len(target):] != target) {
+	// CanonicalModelWithProviders either preserves key verbatim (e.g. Bedrock
+	// ARNs) or strips leading "<provider>/" segments, so any key != target can
+	// only match when it ends with "/"+target.
+	if key[len(key)-len(target)-1] != '/' || key[len(key)-len(target):] != target {
 		return false
 	}
 	return budgetpkg.CanonicalModelWithProviders(key, isProvider) == target

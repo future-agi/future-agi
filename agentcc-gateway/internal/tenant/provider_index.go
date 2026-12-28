@@ -67,66 +67,41 @@ func buildOrgProviderIndex(providers map[string]*ProviderConfig) *orgProviderInd
 	}
 }
 
-func (s *Store) providerIndexFor(orgID string) *orgProviderIndex {
+// GetWithProviderIndex returns the org config alongside its cached O(1)
+// case-insensitive custom provider matcher and sorted custom provider prefixes
+// under one store lock acquisition, preventing config and provider index from
+// tearing across concurrent config pushes.
+func (s *Store) GetWithProviderIndex(orgID string) (*OrgConfig, func(string) bool, []string) {
 	if s == nil || orgID == "" {
-		return emptyOrgProviderIndex
+		return nil, nil, nil
 	}
 	s.mu.RLock()
-	cached, hit := s.providerIndexes[orgID]
+	cfg := s.configCopyLocked(orgID)
+	if cfg == nil {
+		s.mu.RUnlock()
+		return nil, nil, nil
+	}
+	idx, hit := s.providerIndexes[orgID]
 	s.mu.RUnlock()
 	if hit {
-		return cached
+		return cfg, idx.matcher, idx.customProviders
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cached, hit := s.providerIndexes[orgID]; hit {
-		return cached
-	}
-	cfg := s.configDataLocked(orgID)
-	var idx *orgProviderIndex
+	cfg = s.configCopyLocked(orgID)
 	if cfg == nil {
-		idx = emptyOrgProviderIndex
-	} else {
-		idx = buildOrgProviderIndex(cfg.Providers)
+		return nil, nil, nil
 	}
-	s.providerIndexes[orgID] = idx
-	return idx
-}
-
-// CustomProviderIndex returns the cached case-insensitive O(1) custom provider
-// matcher and sorted custom provider prefixes for orgID.
-func (s *Store) CustomProviderIndex(orgID string) (func(string) bool, []string) {
-	idx := s.providerIndexFor(orgID)
-	return idx.matcher, idx.customProviders
-}
-
-// CustomProviderMatcher returns the cached case-insensitive O(1) custom
-// provider matcher for orgID, or nil when the org has no custom providers.
-func (s *Store) CustomProviderMatcher(orgID string) func(string) bool {
-	return s.providerIndexFor(orgID).matcher
-}
-
-// CustomProviderPrefixes returns the cached sorted custom provider connection
-// prefixes for orgID.
-func (s *Store) CustomProviderPrefixes(orgID string) []string {
-	return s.providerIndexFor(orgID).customProviders
-}
-
-// CustomProviderMatcher builds a case-insensitive matcher directly from cfg.
-// Hot paths with a tenant.Store should prefer Store.CustomProviderMatcher.
-func (cfg *OrgConfig) CustomProviderMatcher() func(string) bool {
-	if cfg == nil || len(cfg.Providers) == 0 {
-		return nil
+	idx, hit = s.providerIndexes[orgID]
+	if !hit {
+		data := s.configDataLocked(orgID)
+		if data == nil {
+			idx = emptyOrgProviderIndex
+		} else {
+			idx = buildOrgProviderIndex(data.Providers)
+		}
+		s.providerIndexes[orgID] = idx
 	}
-	return buildOrgProviderIndex(cfg.Providers).matcher
-}
-
-// CustomProviderPrefixes returns the sorted custom provider connection names
-// from cfg. Hot paths with a tenant.Store should prefer Store.CustomProviderPrefixes.
-func (cfg *OrgConfig) CustomProviderPrefixes() []string {
-	if cfg == nil || len(cfg.Providers) == 0 {
-		return nil
-	}
-	return buildOrgProviderIndex(cfg.Providers).customProviders
+	return cfg, idx.matcher, idx.customProviders
 }

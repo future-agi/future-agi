@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
@@ -185,4 +186,61 @@ func TestNodeBudgetRefusalLogsTheEstimate(t *testing.T) {
 			}
 		})
 	}
+}
+
+type failingHoldLedger struct {
+	outageLedger
+	reserveCalls int
+}
+
+func (l *failingHoldLedger) ReserveHold(string, string, string, string, string, string, float64, float64, float64, time.Duration, bool, ...string) (float64, bool, bool) {
+	l.mu.Lock()
+	l.reserveCalls++
+	l.mu.Unlock()
+	return -1, false, false
+}
+
+func (l *failingHoldLedger) ExtendHold(string, string, string, string, string, time.Duration) (bool, bool) {
+	return false, false
+}
+
+func (l *failingHoldLedger) ReleaseHold(string, string, string, string, string, string) bool {
+	return false
+}
+
+// TestPerOrg_AdmissionEstimateSharedHoldFailureFailsClosed verifies that strict
+// admission_estimate fails closed with 503 when the shared Redis hold script
+// fails (!ok), while non-strict mode preserves local-hold fallback behavior.
+func TestPerOrg_AdmissionEstimateSharedHoldFailureFailsClosed(t *testing.T) {
+	t.Run("strict admission refuses on shared hold failure", func(t *testing.T) {
+		p := New(nil, testPricing(), false, estimateStore(true))
+		p.SetAdmissionEstimator(fixedEstimate(1.0))
+		ledger := &failingHoldLedger{outageLedger: outageLedger{available: true, readOK: true}}
+		p.SetRedisBudget(ledger)
+
+		rc := makeRC("gpt-4o", "openai", map[string]string{"key_org_id": "org-1"})
+		r := p.ProcessRequest(context.Background(), rc)
+		if r.Error == nil || r.Error.Status != 503 || r.Error.Code != "budget_state_unavailable" {
+			t.Fatalf("got %+v, want 503 budget_state_unavailable", r.Error)
+		}
+		if ledger.reserveCalls == 0 {
+			t.Fatal("expected ReserveHold to be attempted")
+		}
+	})
+
+	t.Run("non-strict admission keeps existing fallback on shared hold failure", func(t *testing.T) {
+		p := New(nil, testPricing(), false, estimateStore(false))
+		p.SetAdmissionEstimator(fixedEstimate(1.0))
+		ledger := &failingHoldLedger{outageLedger: outageLedger{available: true, readOK: true}}
+		p.SetRedisBudget(ledger)
+
+		rc := makeRC("gpt-4o", "openai", map[string]string{"key_org_id": "org-1"})
+		r := p.ProcessRequest(context.Background(), rc)
+		if r.Error != nil {
+			t.Fatalf("non-strict mode should keep allowing on shared hold failure, got %+v", r.Error)
+		}
+		if ledger.reserveCalls == 0 {
+			t.Fatal("expected ReserveHold to be attempted")
+		}
+	})
 }
