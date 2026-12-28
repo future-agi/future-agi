@@ -411,9 +411,8 @@ def _is_of_an_earlier_month(flag: Any) -> bool:
 
 
 # Names under which the monthly spend limit, and that of a contract, are stored.
-_SPEND_LIMIT_NAMES = frozenset(
-    {"Spend limit (hard cap)", "Contract spend limit (hard cap)"}
-)
+_SPEND_LIMIT_NAME = "Spend limit (hard cap)"
+_CONTRACT_LIMIT_NAME = "Contract spend limit (hard cap)"
 
 
 def _reached_spend_limit(org_id: str) -> tuple[str, Decimal] | None:
@@ -481,7 +480,12 @@ def _budget_pause_words(org_id: str, scope: str) -> str:
     except Exception:
         logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
     of_size = f" of {size}" if size else ""
-    if name and not (is_total and name in _SPEND_LIMIT_NAMES):
+    who = "An owner or admin can raise it under Settings > Billing."
+    if is_total and name == _CONTRACT_LIMIT_NAME:
+        because = f"the spend limit{of_size} in your organization's contract is reached"
+        # A higher limit of the organization's own would not end this pause.
+        who = "Contact your account team to raise it."
+    elif name and not (is_total and name == _SPEND_LIMIT_NAME):
         because = f'the budget "{name}"{of_size} is reached'
     elif is_total:
         because = (
@@ -490,10 +494,7 @@ def _budget_pause_words(org_id: str, scope: str) -> str:
     else:
         because = "a budget of your organization is reached"
     paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
-    return (
-        f"{paused}, because {because}. An owner or admin can raise it under "
-        "Settings > Billing."
-    )
+    return f"{paused}, because {because}. {who}"
 
 
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:

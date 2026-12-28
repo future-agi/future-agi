@@ -14,6 +14,7 @@ from ee.usage.services import metering
 pytestmark = pytest.mark.django_db
 
 WHO = " An owner or admin can raise it under Settings > Billing."
+ACCOUNT_TEAM = " Contact your account team to raise it."
 
 
 @pytest.fixture(autouse=True)
@@ -127,19 +128,20 @@ def test_the_monthly_spend_limit_is_not_called_a_budget(organization, refusal):
 
 
 @pytest.mark.parametrize(
-    ("name", "limit", "said"),
+    ("name", "limit", "said", "who"),
     [
-        ("Spend limit (hard cap)", "1200", "the monthly spend limit of $1,200.00"),
+        ("Spend limit (hard cap)", "1200", "the monthly spend limit of $1,200.00", WHO),
         (
             "Contract spend limit (hard cap)",
             "300",
-            "the monthly spend limit of $300.00",
+            "the spend limit of $300.00 in your organization's contract",
+            ACCOUNT_TEAM,
         ),
-        ("Everything", "42.5", 'the budget "Everything" of $42.50'),
+        ("Everything", "42.5", 'the budget "Everything" of $42.50', WHO),
     ],
 )
 def test_of_several_spend_limits_it_gives_the_one_that_pauses(
-    organization, refusal, name, limit, said
+    organization, refusal, name, limit, said, who
 ):
     """A lower limit of the contract marks the organization's own one as reached."""
     _budget(
@@ -152,7 +154,46 @@ def test_of_several_spend_limits_it_gives_the_one_that_pauses(
     noted = {"budget_action": "pause", "name": name, "threshold": limit}
 
     assert refusal("total_spend", noted) == (
-        f"Usage is paused, because {said} is reached." + WHO
+        f"Usage is paused, because {said} is reached." + who
+    )
+
+
+@pytest.mark.parametrize("own_limit", [None, 2000, 50000])
+def test_a_limit_of_the_contract_is_not_one_to_raise_under_billing(
+    organization, monkeypatch, own_limit
+):
+    """As the billing service notes it. A higher limit of one's own does not help."""
+    enforcement = pytest.importorskip("ee.cloud.billing.budget_enforcement")
+    from ee.usage.models.custom_billing import OrganizationBillingContract
+
+    monkeypatch.setattr(enforcement, "_total_spend", lambda *a, **k: (350, 350))
+    monkeypatch.setattr(enforcement, "_fire_budget_action", lambda *a, **k: None)
+    OrganizationBillingContract.objects.create(
+        organization=organization,
+        plan_key="enterprise",
+        plan_display_name="Acme",
+        status="active",
+        hard_spend_cap_usd=300,
+    )
+    if own_limit:
+        _budget(
+            organization,
+            "total_spend",
+            "Spend limit (hard cap)",
+            threshold_value=own_limit,
+        )
+    org_id = str(organization.id)
+    try:
+        enforcement.evaluate_total_spend_budget(org_id, enforcement.current_period())
+        result = metering._budget_pause_refusal(org_id, "total_spend")
+    finally:
+        redis = metering.get_redis()
+        for key in redis.scan_iter(f"*{org_id}*"):
+            redis.delete(key)
+
+    assert result is not None and result.reason == (
+        "Usage is paused, because the spend limit of $300.00 in your organization's "
+        "contract is reached." + ACCOUNT_TEAM
     )
 
 
