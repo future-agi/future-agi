@@ -93,7 +93,7 @@ def estimated_observation_cost(
 def _extract_observation_cost(
     obs: dict[str, Any],
     usage: dict[str, Any],
-    model_name: str,
+    model_name: str | None,
     prompt_tokens: Any,
     completion_tokens: Any,
 ) -> tuple[float | int, bool]:

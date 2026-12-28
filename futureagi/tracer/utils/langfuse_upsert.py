@@ -19,7 +19,7 @@ from integrations.transformers.langfuse_transformer import (
     COST_SOURCES,
     OBS_COLUMN_SOURCES,
     SPAN_ATTRIBUTE_FAMILIES,
-    estimated_observation_cost,
+    _extract_observation_cost,
     explicit_observation_cost,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -264,22 +264,24 @@ def _merged_attributes(
 
 
 def _merged_cost(
-    span: ObservationSpan, raw_obs: dict, stored_kind: object
+    span: ObservationSpan, raw_obs: dict, stored_kind: object, none_keeps_stored: bool
 ) -> tuple[float | int | None, object]:
     """The ``(cost, cost kind)`` of a stored *span* after *raw_obs*, which carries
-    a cost source: the payload's own cost, else a stored explicit cost, else the
-    price of the merged row's model and token counts."""
-    explicit = explicit_observation_cost(raw_obs, raw_obs.get("usageDetails") or {})
-    if explicit is not None:
-        return explicit, None
-    if span.cost and stored_kind != "estimated":
+    a cost source, priced as the transformer prices the merged row. A partial
+    update (*none_keeps_stored*) without a cost of its own keeps a stored
+    explicit cost."""
+    usage = raw_obs.get("usageDetails") or {}
+    if (
+        none_keeps_stored
+        and span.cost
+        and stored_kind != "estimated"
+        and explicit_observation_cost(raw_obs, usage) is None
+    ):
         return span.cost, stored_kind
-    estimated = estimated_observation_cost(
-        span.model, span.prompt_tokens, span.completion_tokens
+    cost, estimated = _extract_observation_cost(
+        raw_obs, usage, span.model, span.prompt_tokens, span.completion_tokens
     )
-    if estimated is None:
-        return 0, None
-    return estimated, "estimated"
+    return cost, ("estimated" if estimated else None)
 
 
 def redact_langfuse_traces(
@@ -1037,7 +1039,9 @@ def upsert_langfuse_trace(
                 )
                 merged_fields = ["span_attributes", "eval_attributes"]
                 if any(_carried(raw_obs, k, none_keeps_stored) for k in COST_SOURCES):
-                    span.cost, cost_kind = _merged_cost(span, raw_obs, stored_kind)
+                    span.cost, cost_kind = _merged_cost(
+                        span, raw_obs, stored_kind, none_keeps_stored
+                    )
                     for attrs in (span.span_attributes, span.eval_attributes):
                         attrs.pop(COST_KIND_KEY, None)
                         if cost_kind is not None:

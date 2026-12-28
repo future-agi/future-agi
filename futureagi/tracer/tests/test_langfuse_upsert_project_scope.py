@@ -1059,6 +1059,52 @@ def test_later_explicit_cost_replaces_estimate(observe_project):
         assert COST_KIND_KEY not in attrs
 
 
+def test_later_usage_update_reprices_stored_estimate(observe_project):
+    create = _create_payload()
+    create["observations"][0]["usageDetails"] = {"input": 5, "output": 3}
+    _upsert(observe_project, create, none_keeps_stored=True)
+    first = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert first.cost > 0
+    assert first.eval_attributes[COST_KIND_KEY] == "estimated"
+
+    usage = {"input": 50, "output": 30}
+    _upsert(
+        observe_project, _update_payload(usageDetails=usage), none_keeps_stored=True
+    )
+
+    expected = _full_span(
+        {"observations": [{**create["observations"][0], "usageDetails": usage}]}
+    )
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.cost == pytest.approx(expected["cost"])
+    assert span.cost != pytest.approx(first.cost)
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert attrs[COST_KIND_KEY] == "estimated"
+
+
+def test_connector_resync_with_null_cost_reprices_as_a_fresh_transform(
+    observe_project,
+):
+    first = _create_payload()
+    first["observations"][0].update(
+        usageDetails={"input": 5, "output": 3}, calculatedTotalCost=0.5
+    )
+    _upsert(observe_project, first)
+    assert ObservationSpan.no_workspace_objects.get(id="lf-g1").cost == 0.5
+
+    second = copy.deepcopy(first)
+    second["observations"][0]["calculatedTotalCost"] = None
+    _upsert(observe_project, second)
+
+    expected = _full_span(second)
+    assert expected["cost"] > 0
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.cost == pytest.approx(expected["cost"])
+    assert span.cost != 0.5
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert attrs[COST_KIND_KEY] == "estimated"
+
+
 def test_connector_resync_without_metadata_rederives_attestation(observe_project):
     _upsert(observe_project, _create_payload())
     _upsert(
