@@ -261,10 +261,10 @@ class TestServiceGrantsAndEnvelopes:
         req.user = user
         req.organization = org
         req.workspace = ws
-        req.credential_provenance = console_run_auth.INTERACTIVE_SESSION
 
         with (
             patch.object(console_run_auth, "console_run_enabled", return_value=True),
+            patch.object(console_run_auth, "signed_in_for_console", return_value=True),
             patch.object(
                 console_run_auth, "registered_deployment", return_value="ee-live-1"
             ),

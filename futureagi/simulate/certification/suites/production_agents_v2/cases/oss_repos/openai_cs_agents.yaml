@@ -1,0 +1,20 @@
+case_key: openai_cs_agents
+name: OpenAI customer service agents demo backend
+tiers:
+- full
+source:
+  kind: github
+  repository: openai/openai-cs-agents-demo
+  commit_sha: bd7bfca0f5abf50529370814c3e7c88542011925
+  subfolder: python-backend
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14910
+  reason: validate_timeout_openai_cs_agents

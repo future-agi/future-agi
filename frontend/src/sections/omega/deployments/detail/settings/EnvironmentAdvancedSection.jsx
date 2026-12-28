@@ -15,10 +15,12 @@ import { parseEnvLines } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
 import { isBusy, liveRevisionOf } from "../../lib/format";
 import {
+  DangerButton,
   FeedbackBanners,
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
@@ -36,6 +38,16 @@ function formatThreadRetention(minutes) {
     return `Threads are kept for ${hours} ${hours === 1 ? "hour" : "hours"}, then removed.`;
   }
   return `Threads are kept for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, then removed.`;
+}
+
+/** What an agent loses with a group; a name it also has from elsewhere stays. */
+function unlinkLoss(agent, names) {
+  if (!names?.length)
+    return `A new revision of ${agent} is deployed without this group. The group itself is kept.`;
+  const shown = names.slice(0, 5).join(", ");
+  const rest = names.length - 5;
+  const list = rest > 0 ? `${shown} and ${rest} more` : shown;
+  return `A new revision of ${agent} is deployed without what it has from this group: ${list}. The group itself is kept.`;
 }
 
 function LiveEnvEditorCard({ deployment, canManage, onUpdated }) {
@@ -271,7 +283,7 @@ function SecretRefsEditorCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Edit bound vault secrets"
-      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the deployment service."
+      description="Attach or detach workspace vault credentials for this deployment. Secret values never leave the deployment service. An app that calls a model needs a model key of its own here, for example OPENAI_API_KEY."
       testId="settings-secret-refs-editor"
     >
       {!live ? (
@@ -280,7 +292,8 @@ function SecretRefsEditorCard({ deployment, canManage, onUpdated }) {
         </Typography>
       ) : allNames.length === 0 ? (
         <Typography typography="s2" color="text.secondary">
-          No active credentials found in the workspace vault.
+          This workspace has no secrets yet. Owners and admins add them under
+          Secrets on the Deployments page.
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -333,9 +346,9 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
   const live = liveRevisionOf(deployment);
   const linkedIds = Array.isArray(live?.envGroupIds) ? live.envGroupIds : [];
-  const [groups, setGroups] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [groups, setGroups] = useState(undefined);
   const [unavailable, setUnavailable] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupLines, setGroupLines] = useState("");
   const [pending, setPending] = useState(false);
@@ -344,19 +357,18 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
 
   const loadGroups = async () => {
     if (typeof api?.listEnvGroups !== "function") return;
-    setLoading(true);
+    setError("");
     try {
       const rows = await api.listEnvGroups();
       setGroups(Array.isArray(rows) ? rows : []);
       setUnavailable(false);
     } catch (err) {
-      if (isFeatureUnavailable(err)) {
+      if (!groups && isFeatureUnavailable(err)) {
         setUnavailable(true);
       } else {
         setError(errorText(err, "Failed to load shared environment groups."));
       }
-    } finally {
-      setLoading(false);
+      setGroups((before) => before ?? null);
     }
   };
 
@@ -429,10 +441,8 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Shared environment groups are not enabled on this server.
         </Typography>
-      ) : loading ? (
-        <Typography typography="s2" color="text.secondary">
-          Loading environment groups…
-        </Typography>
+      ) : !groups ? (
+        <Unread error={error} />
       ) : (
         <>
           {groups.length === 0 ? (
@@ -488,16 +498,28 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
                           : "No keys"}
                       </Typography>
                     </Box>
-                    {canManage && live ? (
+                    {canManage && live && isLinked ? (
+                      <DangerButton
+                        title={`Unlink ${grp.name}?`}
+                        description={unlinkLoss(deployment.name, grp.names)}
+                        color="warning"
+                        disabled={pending || isBusy(deployment.status)}
+                        onConfirm={() => handleToggleLink(grp.id, true)}
+                        testId={`env-group-toggle-${grp.id}`}
+                      >
+                        Unlink
+                      </DangerButton>
+                    ) : null}
+                    {canManage && live && !isLinked ? (
                       <Button
                         size="small"
                         variant="outlined"
-                        color={isLinked ? "warning" : "primary"}
+                        color="primary"
                         disabled={pending || isBusy(deployment.status)}
-                        onClick={() => handleToggleLink(grp.id, isLinked)}
+                        onClick={() => handleToggleLink(grp.id, false)}
                         data-testid={`env-group-toggle-${grp.id}`}
                       >
-                        {isLinked ? "Unlink" : "Link"}
+                        Link
                       </Button>
                     ) : null}
                   </Box>
@@ -559,7 +581,12 @@ function EnvGroupsCard({ deployment, canManage, onUpdated }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="env-groups" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={groups ? undefined : loadGroups}
+        testIdPrefix="env-groups"
+      />
     </SettingsCard>
   );
 }

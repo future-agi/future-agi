@@ -98,6 +98,17 @@ describe("BillingPageV2 when a part can't be read", () => {
     expect(await screen.findByText("$54.35")).toBeInTheDocument();
   });
 
+  it("names a month whose kept data is not in the amounts", async () => {
+    renderPage({
+      "billing-overview": {
+        ...OK["billing-overview"],
+        kept_data_not_measured: ["2026-12"],
+      },
+    });
+    expect(await screen.findByText(/for December 2026: its/)).toBeVisible();
+    expect(screen.getByText("$54.35")).toBeInTheDocument();
+  });
+
   it.each([
     ["the read fails", 500],
     ["the payment provider did not answer", { invoices: [], incomplete: true }],

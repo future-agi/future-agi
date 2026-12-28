@@ -35,6 +35,7 @@ import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
+import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount";
 
 const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 const EmptyContent = lazyWithRetry(
@@ -353,6 +354,9 @@ const ObserverWrapper = lazyWithRetry(
 );
 const TraceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/TraceFullPage"),
+);
+const SessionFullPage = lazyWithRetry(
+  () => import("src/pages/dashboard/observe/SessionFullPage"),
 );
 const VoiceFullPage = lazyWithRetry(
   () => import("src/pages/dashboard/observe/VoiceFullPage"),
@@ -860,6 +864,7 @@ const DashboardRoutes = () => {
             <Outlet />
           </Suspense>
         </DashboardLayout>
+        <AddDataSheetMount />
       </Suspense>
     </AuthGuard>
   );
@@ -1594,6 +1599,10 @@ export const dashboardRoutes = (
     {
       path: "observe/:observeId/trace/:traceId",
       element: <TraceFullPage />,
+    },
+    {
+      path: "observe/:observeId/session/:sessionId",
+      element: <SessionFullPage />,
     },
     {
       path: "observe/:observeId/voice/:callId",

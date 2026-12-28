@@ -17,8 +17,9 @@ export const useDownloadKnowledgeBaseFile = () =>
 
 // The knowledge base list every picker reads. It comes from the picker route,
 // which returns every knowledge base of the organization as {id, name}, with
-// no pages, and accepts search and status (status keeps only the knowledge
-// bases that finished indexing). The table route (endpoints.knowledge.list)
+// no pages, and accepts search and status (true keeps only the knowledge bases
+// that finished indexing, "indexed" every one with at least one indexed file,
+// the rule for synthetic data). The table route (endpoints.knowledge.list)
 // returns 10 rows unless asked for more and refuses status with a 400, so a
 // picker reading it showed only the 10 newest, or nothing at all.
 export const useKnowledgeBaseList = (search_text, options, newPayload = {}) => {
@@ -33,7 +34,7 @@ export const useKnowledgeBaseList = (search_text, options, newPayload = {}) => {
   const addToPayloadAndKey = (key, value) => {
     if (value !== undefined && value !== null) {
       payload[key] = value;
-      queryKey.push(key);
+      queryKey.push(key, value);
     }
   };
 

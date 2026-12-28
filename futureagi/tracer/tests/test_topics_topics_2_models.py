@@ -20,6 +20,7 @@ from tracer.models.topics import (
     TopicEditOp,
     TopicMapLayout,
     TopicMapPoint,
+    TopicReadingVerdict,
     TopicReviewItem,
     TopicSessionFact,
 )
@@ -144,9 +145,17 @@ def test_deleting_a_fact_takes_its_assignments_and_points(observe_project):
     TopicMapPoint.objects.create(
         project=observe_project, lens="want", fact=fact, unit_id="s1"
     )
+    TopicReadingVerdict.objects.create(
+        project=observe_project,
+        lens="want",
+        fact=fact,
+        verdict="right",
+        read_at=fact.read_at,
+    )
     TopicSessionFact.all_objects.filter(pk=fact.pk).delete()
     assert not TopicAssignment.all_objects.exists()
     assert not TopicMapPoint.all_objects.exists()
+    assert not TopicReadingVerdict.objects.exists()
 
 
 def test_one_centroid_per_topic_and_version(observe_project):

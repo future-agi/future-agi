@@ -468,7 +468,7 @@ describe("Trace Bookmarks mounted in TraceGrid", () => {
   });
 });
 
-describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Export", () => {
+describe("LLMTracingView mounts Bookmarked filter, Annotation scores, and Bulk Export", () => {
   const renderTracingView = () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -533,15 +533,16 @@ describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Exp
     expect(screen.getByText("Export schedules")).toBeInTheDocument();
   });
 
-  it("exposes Score Analytics from LLMTracingView Evaluate menu, ObserveTabBar, and dashboard routes", async () => {
+  it("exposes Annotation scores from LLMTracingView Evaluate menu, ObserveTabBar, and dashboard routes", async () => {
     const user = userEvent.setup();
     renderTracingView();
 
     const evalBtn = await screen.findByRole("button", { name: "Evaluate" });
     await user.click(evalBtn);
     const scoreAnalyticsItem = await screen.findByRole("menuitem", {
-      name: /Score analytics/i,
+      name: /^Annotation scores/,
     });
+    expect(screen.queryByText(/score analytics/i)).toBeNull();
     await user.click(scoreAnalyticsItem);
 
     expect(mocks.navigate).toHaveBeenCalledWith(
@@ -559,7 +560,7 @@ describe("LLMTracingView mounts Bookmarked filter, Score Analytics, and Bulk Exp
       />,
       { route: "/dashboard/observe/project-1/llm-tracing" },
     );
-    const tabBtn = screen.getByRole("tab", { name: /^Score Analytics/i });
+    const tabBtn = screen.getByRole("tab", { name: /^Annotation scores/ });
     fireEvent.click(tabBtn);
     expect(onTabChange).toHaveBeenCalledWith("score-analytics");
 

@@ -110,7 +110,7 @@ export default function LiveMap({
   // topics of its own.
   const overview = useLiveRead(
     "overview",
-    { ...scope, lens, sort: "sessions", with_why: onWhy ? 1 : 0 },
+    { ...scope, lens, sort: "sessions", with_why: Boolean(onWhy) },
     !basic && lens !== "did" && Boolean(scope.measure),
   );
   const readings = useMemo(() => {

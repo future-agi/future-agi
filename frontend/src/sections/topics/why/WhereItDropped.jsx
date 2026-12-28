@@ -194,7 +194,10 @@ function Rows({ model, request = null }) {
       {model.rows.map((row) => {
         // The worst row's colour is its own change, read for the metric: the
         // row that moved most can have risen while the whole number dropped.
-        const hot = hotColor(changeIsWorse(request, row.change));
+        // A gap that is no real change has none, and its figures are grey.
+        const hot = model.grey
+          ? "text.secondary"
+          : hotColor(changeIsWorse(request, row.change));
         const color = row.worst ? hot : "text.secondary";
         return (
           <Tooltip
@@ -240,7 +243,7 @@ function Rows({ model, request = null }) {
                   textAlign: "right",
                   fontVariantNumeric: "tabular-nums",
                   fontWeight: row.worst ? 500 : 400,
-                  color: row.worst ? hot : "text.primary",
+                  color: row.worst || model.grey ? hot : "text.primary",
                 }}
               >
                 {row.changeText}
@@ -258,6 +261,7 @@ Rows.propTypes = {
     title: PropTypes.string.isRequired,
     rows: PropTypes.array.isRequired,
     unit: PropTypes.string,
+    grey: PropTypes.bool,
   }).isRequired,
   /** The explanation's request, whose metric says which way is worse. */
   request: PropTypes.object,
@@ -401,14 +405,15 @@ KeptSplitPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-// "3 more splits: even": the other attributes the run scored that split
-// evenly, so the reader knows they were looked at. As the design's line
-// does, it opens to name each one ("channel: even").
-function MoreEven({ count, names = [] }) {
+// "3 more splits: even": the other attributes the run scored with no value
+// that stands out, so the reader knows they were looked at ("no clear gap"
+// where their values did not move alike either). As the design's line does,
+// it opens to name each one ("channel: even").
+function MoreEven({ count, names = [], word = "even" }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
   if (!count) return null;
-  const line = `${count} more split${count === 1 ? "" : "s"}: even`;
+  const line = `${count} more split${count === 1 ? "" : "s"}: ${word}`;
   if (!names.length) {
     return (
       <Typography
@@ -453,7 +458,7 @@ function MoreEven({ count, names = [] }) {
         >
           {names.map((name) => (
             <Typography key={name} component="li" variant="s3">
-              {name}: even
+              {name}: {word}
             </Typography>
           ))}
         </Box>
@@ -465,6 +470,7 @@ function MoreEven({ count, names = [] }) {
 MoreEven.propTypes = {
   count: PropTypes.number,
   names: PropTypes.arrayOf(PropTypes.string),
+  word: PropTypes.string,
 };
 
 // The section once there is a saved split to show. The picker stays in
@@ -588,7 +594,11 @@ function WhereSection({ model, explanation, projectId }) {
             body: (
               <>
                 <Rows model={model} request={explanation?.request} />
-                <MoreEven count={model.moreEven} names={model.evenSplits} />
+                <MoreEven
+                  count={model.moreEven}
+                  names={model.evenSplits}
+                  word={model.evenWord}
+                />
               </>
             ),
           };
