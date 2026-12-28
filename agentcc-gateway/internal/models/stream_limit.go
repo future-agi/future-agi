@@ -316,6 +316,27 @@ func StreamStartDeadline(ctx context.Context) (time.Time, bool) {
 	return l.until, !l.started
 }
 
+// StreamTimeLeft is how long ctx's stream may still wait for its provider before a limit
+// ends the call, and whether it has one: the time by which the whole call is over, and each
+// WithStreamLimit that ctx is under.
+func StreamTimeLeft(ctx context.Context) (left time.Duration, limited bool) {
+	if deadline, ok := ctx.Deadline(); ok {
+		left, limited = time.Until(deadline), true
+	}
+	for l := streamLimitOf(ctx); l != nil; l = l.outer {
+		l.mu.Lock()
+		own := time.Until(l.until)
+		if l.started && l.read && l.waits == 0 {
+			own = l.timeout // the next wait has the whole of it
+		}
+		l.mu.Unlock()
+		if !limited || own < left {
+			left, limited = own, true
+		}
+	}
+	return left, limited
+}
+
 // StreamCutWhileArriving reports whether a limit on the whole call ended ctx
 // while its stream still arrived: the provider had not been silent for the time
 // the gateway gives it (GatewayTimeout, else the stream's own limit), or the

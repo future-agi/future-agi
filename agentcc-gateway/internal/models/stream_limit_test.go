@@ -273,3 +273,36 @@ func TestStreamAgainForgetsThatTheCallBeforeWaited(t *testing.T) {
 		t.Error("the next call counts as one that waits")
 	}
 }
+
+func TestStreamTimeLeft(t *testing.T) {
+	left := func(t *testing.T, ctx context.Context, want time.Duration) {
+		t.Helper()
+		if got, limited := StreamTimeLeft(ctx); !limited || got != want {
+			t.Errorf("%v left (limited %t), want %v", got, limited, want)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		if got, limited := StreamTimeLeft(context.Background()); limited {
+			t.Errorf("a call without a limit has %v left", got)
+		}
+		whole, cancel := context.WithTimeout(context.Background(), 5*limit)
+		defer cancel()
+		left(t, whole, 5*limit)
+		ctx, after := newStream(t, whole)
+		after(10 * time.Second)
+		left(t, ctx, 50*time.Second)
+		StreamStarted(ctx)
+		arrive(ctx, 1, 20*time.Second)
+		after(10 * time.Second)
+		left(t, ctx, limit) // nothing waits, and the next wait has the whole limit
+		StreamWait(ctx)
+		after(25 * time.Second)
+		left(t, ctx, 35*time.Second)
+		StreamGot(ctx, true)
+		inner, end := WithStreamLimit(ctx, 5*time.Second)
+		defer end()
+		left(t, inner, 5*time.Second)
+		after(5*limit - 95*time.Second)
+		left(t, ctx, 30*time.Second) // of the whole call
+	})
+}
