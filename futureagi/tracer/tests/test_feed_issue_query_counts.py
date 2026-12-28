@@ -26,7 +26,9 @@ from tracer.types.feed_types import FeedListResponse, TrendPoint
 
 def _week(now: datetime, *, days_ago: dict[int, int] | None = None) -> list[TrendPoint]:
     """The list's 7 zero-filled UTC days ending on `now`'s date."""
-    today = datetime.combine(now.astimezone(UTC).date(), datetime.min.time(), tzinfo=UTC)
+    today = datetime.combine(
+        now.astimezone(UTC).date(), datetime.min.time(), tzinfo=UTC
+    )
     counts = days_ago or {}
     return [
         TrendPoint(today - timedelta(days=ago), counts.get(ago, 0))
