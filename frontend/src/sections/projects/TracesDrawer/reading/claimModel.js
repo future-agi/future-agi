@@ -1,6 +1,6 @@
 import { count, grouped, letters, same, tidy } from "../reader/readerText";
 import { dot, inWords } from "../reader/words";
-import { readSessionEval } from "../SessionEvalsList";
+import { readSessionEval } from "../sessionEvalRead";
 import {
   endingOf,
   missedOf,

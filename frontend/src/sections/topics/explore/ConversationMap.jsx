@@ -83,7 +83,7 @@ import {
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
 import MapBack from "./live/MapBack";
-import MapTranscript, { SCREEN_WIDTH } from "./live/MapTranscript";
+import MapTranscript from "./live/MapTranscript";
 import MapGroupPanel from "./live/MapGroupPanel";
 import MapSelectionBar from "./live/MapSelectionBar";
 import MapScrubber from "./live/MapScrubber";
@@ -136,6 +136,9 @@ function useFlight(camera, setCamera) {
   );
 }
 
+// How much of the page's right a session opened from the map covers
+// (TracesDrawer's narrow width).
+const SCREEN_WIDTH = 480;
 // A session opened from the map lies over the right of the page: how much of
 // the map's row it covers. Where too little would be left for the map to be
 // drawn whole (it lists its groups under it then), the map stays as it is.

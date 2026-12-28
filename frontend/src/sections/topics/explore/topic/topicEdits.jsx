@@ -1,10 +1,10 @@
-import React, { useState } from "react";
-import PropTypes from "prop-types";
+import React from "react";
 import { Button } from "@mui/material";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { editErrorText, postTopicEdit, undoTopicEdit } from "../api/editsApi";
 import { invalidateTopics, isTopicsKeyOf } from "../api/topicsKeys";
 import { rereadTopics } from "../observe/observeTopicColumn";
+import UndoButton from "./UndoButton";
 
 // A change to a topic applies at once and says so in a message with Undo, as
 // the prototype does; the server keeps each change undoable for 24 hours.
@@ -69,23 +69,6 @@ export async function undoTopicChange({
  * Undo must outlast that; and a session moved out is gone from its topic.
  */
 export const LASTING_MS = 20000;
-
-// Says that the undo is on its way until the server answers, and is pressed
-// once.
-function UndoButton({ onUndo }) {
-  const [busy, setBusy] = useState(false);
-  const undo = async () => {
-    setBusy(true);
-    await onUndo();
-    setBusy(false);
-  };
-  return (
-    <Button color="inherit" size="small" disabled={busy} onClick={undo}>
-      {busy ? "Undoing…" : "Undo"}
-    </Button>
-  );
-}
-UndoButton.propTypes = { onUndo: PropTypes.func.isRequired };
 
 export async function runTopicEdit({
   client,

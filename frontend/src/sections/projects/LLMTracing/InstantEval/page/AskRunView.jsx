@@ -1833,7 +1833,7 @@ export default function AskRunView({
       "instant-eval-live-task",
       projectId,
       unit,
-      configIds,
+      runQuestions,
       liveFilters,
       liveFiltersBound,
       startedBy ?? null,
