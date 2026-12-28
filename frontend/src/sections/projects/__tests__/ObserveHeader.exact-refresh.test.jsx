@@ -906,6 +906,8 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       headerConfig,
       viewConfig = null,
     }) => {
+      // The header button is offered on the Trace page only for a voice project.
+      h.projectDetail = { source: "simulator" };
       axios.get.mockResolvedValueOnce({ data: "id\n1\n" });
       const origCreate = URL.createObjectURL;
       const origRevoke = URL.revokeObjectURL;
