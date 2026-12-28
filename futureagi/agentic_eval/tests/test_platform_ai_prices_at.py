@@ -121,6 +121,9 @@ def test_a_step_moves_every_rate_of_a_model_alike():
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
+        "google/gemini-2.5-pro",
+        "vertex_ai/gemini-2.0-flash",
+        "openrouter/google/gemini-2.5-flash",
     ],
 )
 def test_a_model_that_leaves_per_character_pricing_keeps_its_charge(
