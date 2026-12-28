@@ -24303,6 +24303,11 @@
                 "title": "Custom end",
                 "type": "string",
                 "format": "date-time"
+              },
+              "timezone": {
+                "title": "Timezone",
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false

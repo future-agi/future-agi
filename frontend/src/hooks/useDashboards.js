@@ -11,6 +11,7 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { getFilterValueReadState } from "src/utils/queryReadState";
 import { accumulateUniqueListContinuations } from "src/utils/listCursorPagination";
 import { truncateUtf8String } from "src/api/contracts/filter-contract";
+import { viewerTimeZone } from "src/sections/common/format/fmt";
 import {
   ANALYTICS_REQUEST_TIMEOUT_MS,
   CURSOR_MAX_EMPTY_CONTINUATIONS,
@@ -965,6 +966,23 @@ export function usePreviewQuery() {
   });
 }
 
+const CALENDAR_DAY_PRESETS = new Set(["today", "yesterday"]);
+
+// Today and Yesterday mean the viewer's local day. The zone is sent per
+// request only, so it never enters a saved widget config.
+function withViewerDay(queryConfig) {
+  const timeRange = queryConfig?.time_range;
+  const calendarDay =
+    CALENDAR_DAY_PRESETS.has(timeRange?.preset) &&
+    timeRange.custom_start == null &&
+    timeRange.custom_end == null;
+  if (!calendarDay) return { ...queryConfig };
+  return {
+    ...queryConfig,
+    time_range: { ...timeRange, timezone: viewerTimeZone() },
+  };
+}
+
 export function useDashboardQuery() {
   return useMutation({
     mutationFn: (request) => {
@@ -975,7 +993,7 @@ export function useDashboardQuery() {
       const queryConfig = wrappedRequest ? request.queryConfig : request;
       const refresh = wrappedRequest && request.refresh === true;
       const signal = wrappedRequest ? request.signal : undefined;
-      const body = { ...queryConfig };
+      const body = withViewerDay(queryConfig);
 
       if (refresh) {
         return axios.post(endpoints.dashboard.query, body, {

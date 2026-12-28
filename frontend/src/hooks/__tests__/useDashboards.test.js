@@ -43,6 +43,11 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
+}));
+
 import {
   useDashboardList,
   useCreateWidget,
@@ -2723,6 +2728,78 @@ describe("useDashboardQuery error boundary", () => {
     expect(mocks.post).toHaveBeenCalledWith("/tracer/dashboard/query/", {
       metrics: [{ name: "Latency" }],
     });
+  });
+
+  const renderDashboardQuery = () => {
+    mocks.post.mockResolvedValue({ data: { result: { metrics: [] } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    return renderHook(() => useDashboardQuery(), {
+      wrapper: createQueryWrapper(queryClient),
+    });
+  };
+
+  it.each(["today", "yesterday"])(
+    "sends the viewer zone with a saved %s preset, plain and refreshed",
+    async (preset) => {
+      const config = {
+        metrics: [{ name: "Latency" }],
+        time_range: { preset },
+      };
+      const { result } = renderDashboardQuery();
+
+      await act(async () => {
+        await result.current.mutateAsync(config);
+      });
+      await act(async () => {
+        await result.current.mutateAsync({ queryConfig: config, refresh: true });
+      });
+
+      const sent = {
+        metrics: [{ name: "Latency" }],
+        time_range: { preset, timezone: "America/Los_Angeles" },
+      };
+      expect(mocks.post.mock.calls).toEqual([
+        ["/tracer/dashboard/query/", sent],
+        ["/tracer/dashboard/query/", sent, { params: { refresh: true } }],
+      ]);
+      expect(config).toStrictEqual({
+        metrics: [{ name: "Latency" }],
+        time_range: { preset },
+      });
+    },
+  );
+
+  it.each([
+    ["a rolling preset", { preset: "7D" }],
+    [
+      "custom bounds",
+      {
+        custom_start: "2026-01-14T08:00:00.000Z",
+        custom_end: "2026-01-15T01:00:00.000Z",
+      },
+    ],
+    [
+      "today with custom bounds",
+      {
+        preset: "today",
+        custom_start: "2026-01-14T08:00:00.000Z",
+        custom_end: "2026-01-15T01:00:00.000Z",
+      },
+    ],
+  ])("sends %s unchanged, without a zone", async (_, timeRange) => {
+    const config = { metrics: [{ name: "Latency" }], time_range: timeRange };
+    const { result } = renderDashboardQuery();
+
+    await act(async () => {
+      await result.current.mutateAsync(config);
+    });
+
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    const [, body] = mocks.post.mock.calls[0];
+    expect(body.time_range).toStrictEqual(timeRange);
+    expect(body.time_range).not.toHaveProperty("timezone");
   });
 
   it("forwards saved-widget cancellation to the dashboard transport", async () => {

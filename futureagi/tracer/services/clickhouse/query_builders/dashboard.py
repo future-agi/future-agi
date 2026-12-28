@@ -21,6 +21,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
@@ -565,6 +566,29 @@ PRESET_RANGES: dict[str, timedelta | None] = {
     "12M": timedelta(days=365),
 }
 
+# Presets that cover a calendar day rather than a rolling span.
+CALENDAR_PRESETS: tuple[str, ...] = ("today", "yesterday")
+
+
+def resolve_calendar_preset(
+    preset: str, tz_name: str | None, now: datetime
+) -> tuple[datetime, datetime]:
+    """Return UTC bounds of ``today``/``yesterday`` as a local day in ``tz_name``.
+
+    ``tz_name`` is an IANA zone; ``None`` keeps UTC days. Yesterday ends 1 µs
+    before today's local midnight, so a DST day spans 23 h or 25 h.
+    """
+    local_now = now.astimezone(ZoneInfo(tz_name or "UTC"))
+    today_start = local_now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
+    if preset == "today":
+        return today_start.astimezone(UTC), now
+    yesterday_start = today_start - timedelta(days=1)
+    return (
+        yesterday_start.astimezone(UTC),
+        today_start.astimezone(UTC) - timedelta(microseconds=1),
+    )
+
+
 GRANULARITY_TO_CH: dict[str, str] = {
     "minute": "toStartOfMinute",
     "hour": "toStartOfHour",
@@ -1008,14 +1032,8 @@ class DashboardQueryBuilder:
         if custom_start and custom_end:
             return _parse_dt(custom_start), _parse_dt(custom_end)
 
-        if preset == "today":
-            return now.replace(hour=0, minute=0, second=0, microsecond=0), now
-        if preset == "yesterday":
-            yesterday = now - timedelta(days=1)
-            return (
-                yesterday.replace(hour=0, minute=0, second=0, microsecond=0),
-                yesterday.replace(hour=23, minute=59, second=59, microsecond=999999),
-            )
+        if preset in CALENDAR_PRESETS:
+            return resolve_calendar_preset(preset, tr.get("timezone"), now)
 
         delta = PRESET_RANGES.get(preset)
         if delta:

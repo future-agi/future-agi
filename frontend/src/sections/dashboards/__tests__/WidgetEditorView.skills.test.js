@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SKILL_BREAKDOWN_OPTIONS,
   isSkillLoadAttributeBreakdown,
@@ -147,21 +147,33 @@ describe("skill filter scope, operators and lookup window", () => {
 
   const clippedCases = [
     { preset: "7D", range: null, from: "2026-01-27T04:05:06.000Z" },
-    { preset: "today", range: null, from: "2026-02-03T00:00:00.000Z" },
+    { preset: "today", range: null, from: "2026-02-02T08:00:00.000Z" },
     { preset: "custom", range: [NOW - 3_600_000, NOW + 1000], from: "2026-02-03T03:05:06.000Z" },
   ];
+  afterEach(() => vi.unstubAllEnvs());
+
   it.each(clippedCases)("ends the $preset lookup window a minute before the browser clock", ({ preset, range, from }) => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
     const lookupWindow = resolveDashboardSkillWindow(preset, range, NOW);
     expect(lookupWindow.from).toBe(from);
     expect(Date.parse(lookupWindow.to)).toBe(NOW - 60_000);
     expect(Date.parse(lookupWindow.to)).toBeLessThan(NOW);
   });
 
-  it("keeps UTC day bounds when the clock-skew margin reaches back into yesterday", () => {
-    const tenSecondsPastMidnight = Date.parse("2026-02-03T00:00:10Z");
-    const yesterday = { from: "2026-02-02T00:00:00.000Z", to: "2026-02-02T23:59:10.000Z" };
+  it("keeps local day bounds when the clock-skew margin reaches back into yesterday", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const tenSecondsPastMidnight = Date.parse("2026-02-03T08:00:10Z");
+    const yesterday = { from: "2026-02-02T08:00:00.000Z", to: "2026-02-03T07:59:10.000Z" };
     expect(resolveDashboardSkillWindow("today", null, tenSecondsPastMidnight)).toBeNull();
     expect(resolveDashboardSkillWindow("yesterday", null, tenSecondsPastMidnight)).toEqual(yesterday);
+  });
+
+  it("ends a complete yesterday at its last local millisecond", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    expect(resolveDashboardSkillWindow("yesterday", null, NOW)).toEqual({
+      from: "2026-02-01T08:00:00.000Z",
+      to: "2026-02-02T07:59:59.999Z",
+    });
   });
 });
 
