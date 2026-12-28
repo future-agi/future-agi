@@ -113,10 +113,17 @@ vi.mock("src/hooks/use-local-storage", () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ role: "viewer" }),
 }));
-vi.mock("src/utils/rolePermissionMapping", () => ({
-  PERMISSIONS: { EDIT_CREATE_DELETE_EVALS: "edit" },
-  RolePermission: { EVALS: { edit: { viewer: false } } },
-}));
+vi.mock("src/utils/rolePermissionMapping", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    PERMISSIONS: { ...actual.PERMISSIONS, EDIT_CREATE_DELETE_EVALS: "edit" },
+    RolePermission: {
+      ...actual.RolePermission,
+      EVALS: { edit: { viewer: false } },
+    },
+  };
+});
 
 describe("EvalUsageTab exact read states", () => {
   beforeEach(() => {

@@ -19,7 +19,7 @@ export const useDeleteAnnotationLabel = ({ onSuccess } = {}) => {
       });
       queryClient.invalidateQueries({ queryKey: ["project-compare-runs"] });
       queryClient.invalidateQueries({ queryKey: ["span-annotation"] });
-      enqueueSnackbar("Label has been deleted", { variant: "success" });
+      enqueueSnackbar("Label archived", { variant: "success" });
       onSuccess?.();
     },
   });

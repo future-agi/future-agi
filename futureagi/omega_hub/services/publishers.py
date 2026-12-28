@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlparse
-
+from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from omega_hub import reserved
 from omega_hub.errors import HubError
-from omega_hub.models import Publisher
+from omega_hub.models import AuditEvent, Publisher
 from omega_hub.permissions import can_act_for_publisher, org_level
 from omega_hub.services import audit, cache_keys, email_verification, storage
 from omega_hub.services.refs import handle_used
@@ -21,6 +21,21 @@ PROFILE_FIELDS = {
     "website": "website",
     "githubLogin": "github_login",
 }
+
+
+def _wrong(field: str, message: str) -> HubError:
+    """`field` is the name in the request, so that the page can show the message at its field."""
+    return HubError("OMEGA_HUB_INVALID", 400, message, extra={"field": field})
+
+
+def _is_https(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > 300:
+        return False
+    try:
+        URLValidator(schemes=["https"])(value)
+    except ValidationError:
+        return False
+    return True
 
 
 def check_handle(handle) -> str:
@@ -35,9 +50,15 @@ def check_handle(handle) -> str:
 
 def check_display_name(value, handle: str | None) -> str:
     if not isinstance(value, str) or not 1 <= len(value.strip()) <= 60:
-        raise HubError("OMEGA_HUB_INVALID", 400, "displayName must be 1-60 characters")
-    if reserved.display_name_is_reserved(value, handle):
-        raise HubError("OMEGA_HUB_DISPLAY_NAME_RESERVED", 400)
+        raise _wrong("displayName", "The display name has 1 to 60 characters.")
+    word = reserved.reserved_word_in(value, handle)
+    if word is not None:
+        raise HubError(
+            "OMEGA_HUB_DISPLAY_NAME_RESERVED",
+            400,
+            f'The display name uses the reserved word "{word}".',
+            extra={"field": "displayName"},
+        )
     return value.strip()
 
 
@@ -51,25 +72,25 @@ def _check_profile(updates: dict, handle: str) -> dict:
             clean[field] = check_display_name(value, handle)
         elif field == "bio":
             if not isinstance(value, str) or len(value) > 160:
-                raise HubError(
-                    "OMEGA_HUB_INVALID", 400, "bio is at most 160 characters"
-                )
+                raise _wrong("bio", "The bio has at most 160 characters.")
             clean[field] = value.strip()
         elif field == "website":
-            parsed = urlparse(value or "")
-            if value and (
-                parsed.scheme != "https" or not parsed.netloc or len(value) > 300
-            ):
-                raise HubError("OMEGA_HUB_INVALID", 400, "website must be an https URL")
+            if value and not _is_https(value):
+                raise _wrong(
+                    "website",
+                    "The website is an https address, such as https://example.com.",
+                )
             clean[field] = value or ""
         elif field == "github_login":
             if value and (
                 not isinstance(value, str)
                 or len(value) > 39
+                or not value.isascii()
                 or not value.replace("-", "").isalnum()
             ):
-                raise HubError(
-                    "OMEGA_HUB_INVALID", 400, "githubLogin is a GitHub login"
+                raise _wrong(
+                    "githubLogin",
+                    "A GitHub login has letters, digits and hyphens, at most 39.",
                 )
             clean[field] = value or ""
     return clean
@@ -132,6 +153,10 @@ def update_profile(
     locked = Publisher.objects.select_for_update().get(pk=publisher.pk)
     if not can_act_for_publisher(user, locked, bound_org_id=bound_org_id):
         raise HubError("OMEGA_HUB_NOT_PUBLISHER_OWNER", 403)
+    # The settings send every field. A name that was fine when it was chosen stays, so whoever has it
+    # can still change the others.
+    if updates.get("displayName") == locked.display_name:
+        updates = {key: updates[key] for key in updates if key != "displayName"}
     clean = _check_profile(updates, locked.handle)
     for field, value in clean.items():
         setattr(locked, field, value)
@@ -205,6 +230,36 @@ def request_verification(
         },
     )
     return publisher
+
+
+def declined_requests(publishers: list[Publisher]) -> dict[str, str]:
+    """When the last request for the badge was declined, by the id of the publisher; not for one
+    that has asked again since, or whose badge was decided about later."""
+    asked = {
+        str(p.pk)
+        for p in publishers
+        if p.tier == Publisher.Tier.COMMUNITY and p.verification_request is None
+    }
+    if not asked:
+        return {}
+    newest = (
+        AuditEvent.objects.filter(
+            target_type="publisher",
+            target_id__in=asked,
+            action__in=(
+                "publisher.verified",
+                "publisher.unverified",
+                "publisher.verification_declined",
+            ),
+        )
+        .order_by("target_id", "-at")
+        .distinct("target_id")
+    )
+    return {
+        event.target_id: event.at.isoformat()
+        for event in newest
+        if event.action == "publisher.verification_declined"
+    }
 
 
 def publishers_for(user, *, bound_org_id=None) -> list[Publisher]:

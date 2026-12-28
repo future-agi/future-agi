@@ -3,9 +3,7 @@ import { createTheme, ThemeProvider } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import { palette } from "src/theme/palette";
-import {
-  setSkillTracesOverride,
-} from "src/sections/skills/runtime/skillTracesFlag";
+import { setSkillTracesOverride } from "src/sections/skills/runtime/skillTracesFlag";
 
 const {
   getMock,
@@ -27,6 +25,7 @@ const {
     setTraceDetailDrawerOpen: vi.fn(),
     setSpanDetailDrawerOpen: vi.fn(),
     setVisibleTraces: vi.fn(),
+    setVisibleSpanTraces: vi.fn(),
   },
 }));
 
@@ -159,11 +158,12 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
-import * as listCursorPagination from "../listCursorPagination";
+import * as listCursorPagination from "src/utils/listCursorPagination";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  resetPassiveListRefreshThrottle,
 } from "../../observeEvents";
 
 const listResponse = ({
@@ -319,6 +319,7 @@ describe("row click detail pin", () => {
     drawerStore.setTraceDetailDrawerOpen.mockClear();
     drawerStore.setSpanDetailDrawerOpen.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
   });
 
   it("opens trace detail pinned to the clicked row's project", () => {
@@ -336,6 +337,44 @@ describe("row click detail pin", () => {
       projectId: "project-b",
       filters: props.filters,
     });
+  });
+
+  it("asks once more for a trace page the server refused as unavailable", async () => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    const rows = [{ trace_id: "trace-1", project_id: "project-1" }];
+    getMock
+      .mockRejectedValueOnce({ statusCode: 503 })
+      .mockResolvedValueOnce(listResponse({ rows }));
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(2);
+    expect(params.success).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rowData: [expect.objectContaining({ trace_id: "trace-1" })],
+      }),
+    );
+    expect(params.fail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["any other failure", [500]],
+    ["a second refusal", [503, 503]],
+  ])("says at once that %s left the page unread", async (_, answers) => {
+    getMock.mockReset();
+    render(<TraceGrid {...baseProps()} />);
+    answers.forEach((statusCode) =>
+      getMock.mockRejectedValueOnce({ statusCode }),
+    );
+    const params = makeParams();
+
+    await getRows(params);
+
+    expect(getMock).toHaveBeenCalledTimes(answers.length);
+    expect(params.fail).toHaveBeenCalled();
+    expect(params.success).not.toHaveBeenCalled();
   });
 
   it("publishes each visible trace row with its project for prev/next", async () => {
@@ -420,6 +459,7 @@ describe("user page lists one id held by two projects (real AG Grid)", () => {
     traceGridSetState.mockClear();
     spanGridSetState.mockClear();
     drawerStore.setVisibleTraces.mockClear();
+    drawerStore.setVisibleSpanTraces.mockClear();
     drawerStore.traceDetailDrawerOpen = null;
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -1467,6 +1507,80 @@ describe.each([
       rowCount: 1,
     });
     expect(resumedRound.api.refreshServerSide).not.toHaveBeenCalled();
+  });
+
+  it("keeps a paused search's checkpoint through idle, focus and tab-return refreshes", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+    expect(
+      screen.getByRole("button", { name: "Continue search" }),
+    ).toBeInTheDocument();
+
+    // The 5 s gap between passive refreshes must not be what stops them here.
+    resetPassiveListRefreshThrottle();
+    act(() => {
+      ["interval", "focus", "visibility"].forEach((reason) =>
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: { passive: true, target: "trace", reason },
+          }),
+        ),
+      );
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(pausedRound.api.refreshServerSide).not.toHaveBeenCalled();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Continue search" }),
+    );
+    expect(pausedRound.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).toEqual(
+      expect.objectContaining({ cursor: "checkpoint-12" }),
+    );
+  });
+
+  it("starts a paused search over on an explicit reload", async () => {
+    Array.from({ length: 13 }, (_, index) =>
+      listResponse({
+        hasMore: true,
+        nextCursor: `checkpoint-${index}`,
+        lowerBound: true,
+      }),
+    ).forEach((response) => getMock.mockResolvedValueOnce(response));
+    getMock.mockResolvedValueOnce(listResponse({ rows: [row] }));
+
+    renderGrid(kind);
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const pausedRound = makeParams();
+    await getRows(pausedRound);
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { manual: true },
+        }),
+      );
+    });
+
+    expect(pausedRound.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+    await getRows(makeParams());
+    expect(getMock.mock.calls[13][1].params).not.toHaveProperty("cursor");
   });
 
   it("retries the first page once as numbered against a strict legacy API", async () => {

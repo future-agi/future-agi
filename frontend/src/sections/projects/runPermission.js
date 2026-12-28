@@ -26,3 +26,6 @@ export function useCanStartRuns() {
     RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role],
   );
 }
+
+/** Whether this person's workspace role lets them create alerts. */
+export const useCanCreateAlerts = useCanStartRuns;

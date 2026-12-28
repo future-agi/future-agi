@@ -72,7 +72,9 @@ class AgentccGuardrailPolicyViewSet(
             logger.exception("guardrail_policy_retrieve_error", error=str(e))
             return self._gm.not_found("Guardrail policy not found")
 
-    def _save_and_push(self, org, save, old_scope=None, new_scope=None, instance=None):
+    def _save_and_push(
+        self, org, user, save, old_scope=None, new_scope=None, instance=None
+    ):
         with transaction.atomic():
             lock_org_payload(org)
             before = None
@@ -100,7 +102,7 @@ class AgentccGuardrailPolicyViewSet(
             if global_write:
                 # Never push from inside the transaction. The global sync only
                 # updates the active config; validation may still reject it.
-                sync_guardrail_policies(org, push=False)
+                sync_guardrail_policies(org, user=user, push=False)
                 config.refresh_from_db()
             validate_org_config(config)
         try:
@@ -150,6 +152,7 @@ class AgentccGuardrailPolicyViewSet(
                 check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
+                request.user,
                 lambda: serializer.save(organization=org, runs_on_gateway=True),
                 new_scope=serializer.validated_data.get("scope", "global"),
             )
@@ -182,6 +185,7 @@ class AgentccGuardrailPolicyViewSet(
                 check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
             policy, synced = self._save_and_push(
                 org,
+                request.user,
                 lambda: serializer.save(runs_on_gateway=True),
                 old_scope=instance.scope,
                 new_scope=serializer.validated_data.get("scope", instance.scope),
@@ -214,6 +218,7 @@ class AgentccGuardrailPolicyViewSet(
 
             _, synced = self._save_and_push(
                 instance.organization,
+                request.user,
                 remove,
                 old_scope=instance.scope,
                 instance=instance,
@@ -313,6 +318,7 @@ class AgentccGuardrailPolicyViewSet(
                 new_scope = "project"
             policy, synced = self._save_and_push(
                 org,
+                request.user,
                 save,
                 old_scope=instance.scope,
                 new_scope=new_scope,
@@ -334,7 +340,7 @@ class AgentccGuardrailPolicyViewSet(
             org = getattr(request, "organization", None)
             if org is None:
                 return self._gm.bad_request("Organization context is required")
-            synced = self._sync(org)
+            synced = self._sync(org, request.user)
             data = {"synced": True, "gateway_synced": synced}
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING

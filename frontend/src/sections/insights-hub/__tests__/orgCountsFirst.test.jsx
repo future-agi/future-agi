@@ -6,8 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 
 import axios from "src/utils/axios";
+import { REFRESH_POLL_MS } from "src/sections/topics/explore/api/refreshing";
 import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
-import { heldPlaces, orgPage } from "../orgOverviewModel";
+import { heldPlaces, orgMatchCount, orgPage } from "../orgOverviewModel";
 import { useOrgPage } from "../useOrgPage";
 
 // All projects under a filter: the counts read is sent beside the full
@@ -95,6 +96,85 @@ beforeEach(() => {
   });
 });
 
+describe("All projects served while a newer page is built", () => {
+  it("is asked for again until the newer one is in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.mocked(axios.get)
+        .mockReset()
+        .mockResolvedValueOnce({
+          data: { result: { ...COUNTS, refreshing: true } },
+        })
+        .mockResolvedValue({ data: { result: UNFILTERED } });
+      const { result } = renderPage([]);
+      await waitFor(() =>
+        expect(result.current.data?.total).toEqual(COUNTS.total),
+      );
+      await vi.advanceTimersByTimeAsync(REFRESH_POLL_MS);
+      await waitFor(() => expect(result.current.data).toEqual(UNFILTERED));
+      await vi.advanceTimersByTimeAsync(3 * REFRESH_POLL_MS);
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The Filter panel's footer is read out as it changes: it went back to
+  // "Counting…" on each of those reads.
+  it("keeps its filters' count meanwhile", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const newer = { sessions: 160000, matched_sessions: 58100 };
+      let polls = 0;
+      vi.mocked(axios.get)
+        .mockReset()
+        .mockImplementation(async (_path, config) => {
+          if (config.params.part) return { data: { result: COUNTS } };
+          // Slow enough for the page to be drawn while it is out.
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          polls += 1;
+          return {
+            data: {
+              result:
+                polls < 4
+                  ? { ...FULL, refreshing: true }
+                  : { ...FULL, total: newer },
+            },
+          };
+        });
+      const said = [];
+      const client = new QueryClient();
+      renderHook(
+        () => {
+          const { org, page } = useOrgPage(RANGE, true, MODEL);
+          const count = orgMatchCount(MODEL, org, page);
+          said.push(count.pending ? "Counting…" : count.matched);
+        },
+        {
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={client}>
+              {children}
+            </QueryClientProvider>
+          ),
+        },
+      );
+      for (let poll = 0; poll < 5; poll += 1) {
+        await act(() => vi.advanceTimersByTimeAsync(REFRESH_POLL_MS + 500));
+      }
+      await waitFor(() => expect(said.at(-1)).toBe(58100));
+      expect(polls).toBe(4);
+      // Each count said once, in order.
+      expect(said.filter((count, i) => count !== said[i - 1])).toEqual([
+        "Counting…",
+        58084,
+        58100,
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("All projects' counts first", () => {
   it("asks for no counts without filters", async () => {
     const { result } = renderPage([]);
@@ -166,6 +246,22 @@ describe("All projects' counts first", () => {
     await act(async () => reads.all.resolve({ data: { result: FULL } }));
     await waitFor(() => expect(result.current.data).toEqual(FULL));
     expect(result.current.counting).toBe(false);
+  });
+});
+
+describe("orgMatchCount", () => {
+  it("counts nothing without filters, or once the read failed", () => {
+    const page = { counting: false, data: FULL };
+    expect(orgMatchCount([], {}, page)).toBeNull();
+    expect(orgMatchCount(MODEL, { isError: true }, page)).toBeNull();
+    expect(orgMatchCount(MODEL, {}, { counting: true })).toEqual({
+      pending: true,
+    });
+    expect(orgMatchCount(MODEL, { isFetching: true }, page)).toEqual({
+      matched: 58084,
+      total: 159920,
+      many: "sessions",
+    });
   });
 });
 

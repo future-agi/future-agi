@@ -154,6 +154,10 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 		videoError(w, apiErr)
 		return
 	}
+	if refusal := h.stoppedRunRefusal(r.Context(), r, rc, body, org); refusal != nil {
+		videoError(w, refusal)
+		return
+	}
 	// The org's rules hold at submit: the job's provider is fixed here, and the
 	// worker calls no other. A provider the key may not use keeps its own
 	// refusal, from the pipeline. Video providers are not chat provider
@@ -167,7 +171,7 @@ func (h *Handlers) SubmitVideo(w http.ResponseWriter, r *http.Request) {
 	// The checks on the request read its prompt (rc.PassThrough), as on every
 	// other API, and a check's rewrite of it goes into the job the provider
 	// gets.
-	rc.PassThrough = requestview.VideoPrompt(req.Model, &req.Prompt)
+	rc.PassThrough = requestview.VideoPrompt(&req.Model, &req.Prompt)
 	// A submit has no answer: the job is stored and the provider runs it
 	// later, so no check on the answer runs here (the request's checks do).
 	rc.Flags.NoAnswerToCheck = true

@@ -22,7 +22,7 @@ from django.db.models.functions import Cast, Coalesce
 
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Publisher
-from omega_hub.services import counts
+from omega_hub.services import counts, refs
 
 SORTS = ("trending", "new", "likes", "installs")
 KINDS = ("app", "agent", "team", "skill", "plugin", "mcp", "workflow")
@@ -87,6 +87,11 @@ def _filtered(params: dict):
     q = _words(params)
     if not q:
         return qs.filter(ranked=True)
+    if "\x00" in q:
+        raise HubError("OMEGA_HUB_INVALID", 400, "The search has a zero character.")
+    named = _named(qs, q)
+    if named is not None:
+        return named
     # Each match is its own subquery: joined with `or` on the rows, the text index is not used.
     # Match with @@, never rank > 0 (non-matching phrases can have a tiny positive rank).
     return qs.filter(
@@ -94,6 +99,17 @@ def _filtered(params: dict):
         | Q(name__icontains=q)
         | Q(publisher__in=Publisher.objects.filter(handle__icontains=q).values("pk"))
     )
+
+
+def _named(qs, q: str):
+    """The one entry that a copied reference names (`hub:publisher/name@1.0.0`, also without `hub:`
+    or the version), or None when the words name none of these entries."""
+    try:
+        handle, name, _ = refs.parse_ref(q.removeprefix("hub:"))
+    except HubError:
+        return None
+    found = qs.filter(publisher__handle=handle, name=name)
+    return found if found.exists() else None
 
 
 def _words(params: dict) -> str:

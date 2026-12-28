@@ -1137,6 +1137,11 @@ class BulkRemoveItemsSerializer(StrictInputSerializer):
         child=serializers.UUIDField(),
         min_length=1,
     )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Only count the items and answers a removal takes; remove nothing.",
+    )
 
 
 class EmptyRequestSerializer(StrictInputSerializer):
@@ -1801,6 +1806,12 @@ class QueueAddItemsResponseSerializer(serializers.Serializer):
 
 class QueueBulkRemoveItemsResultSerializer(serializers.Serializer):
     removed = serializers.IntegerField()
+    answers_removed = serializers.IntegerField(
+        help_text="Answers given in this queue, which go with their items."
+    )
+    answers_kept = serializers.IntegerField(
+        help_text="Answers that stay on their trace, session or row."
+    )
 
 
 class QueueBulkRemoveItemsResponseSerializer(serializers.Serializer):
@@ -2821,6 +2832,11 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        disable_only = (
+            self.instance is not None
+            and attrs.get("enabled") is False
+            and set(attrs) <= {"enabled"}
+        )
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
@@ -2861,6 +2877,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"destination": "Dataset mapping requires a dataset destination."}
                 )
+            if disable_only:
+                return attrs
             req_user = getattr(request, "user", None)
             organization = getattr(request, "organization", None) or getattr(
                 req_user, "organization", None
@@ -2883,6 +2901,8 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             return attrs
 
         if destination == "dataset":
+            if disable_only:
+                return attrs
             from django.core.exceptions import ValidationError as DjangoValidationError
 
             from model_hub.services.automation_destinations import (

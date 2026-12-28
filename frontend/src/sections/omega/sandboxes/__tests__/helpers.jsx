@@ -275,6 +275,15 @@ export function fakeApi(overrides = {}) {
       ...sandbox,
       id: "sbx_restored00000000000000000",
     })),
+    // A server that keeps no network policies.
+    networkPolicy: vi.fn(async () => {
+      throw Object.assign(
+        new Error("Sandbox network policy is not available."),
+        {
+          status: 404,
+        },
+      );
+    }),
     activity: vi.fn(async () => []),
     environments: vi.fn(async () => []),
     settings: vi.fn(async () => settingsView()),
@@ -299,11 +308,11 @@ const theme = createTheme({ palette: palette("light"), typography });
 /** Render a page under the real route shapes with a fake Omega client. */
 export function renderSandboxes(
   element,
-  { api = fakeApi(), route = "/dashboard/sandboxes" } = {},
+  { api = fakeApi(), route = "/dashboard/sandboxes", queries = {} } = {},
 ) {
   const queryClient = new QueryClient({
     defaultOptions: {
-      queries: { retry: false, refetchInterval: false },
+      queries: { retry: false, refetchInterval: false, ...queries },
       mutations: { retry: false },
     },
   });

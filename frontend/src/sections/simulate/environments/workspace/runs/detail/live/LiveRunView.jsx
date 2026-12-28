@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Box, IconButton, Skeleton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -19,18 +19,11 @@ import LiveRunBanners from "./LiveRunBanners";
 import LiveRunRightPane from "./LiveRunRightPane";
 import LiveScenarioList from "./LiveScenarioList";
 import useLiveTrialSelection from "./useLiveTrialSelection";
-import {
-  LIVE_CLOCK_TICK_INTERVAL_MS,
-  LIVE_RUN_COPY,
-} from "./liveRunView.constants";
-import {
-  computeElapsedSeconds,
-  computeEstimatedServerNowMs,
-  computePauseCountdownSeconds,
-  computeStalledState,
-  normalizeLiveCounts,
-  parseIsoMs,
-} from "./liveRunTiming";
+import { LIVE_RUN_COPY } from "./liveRunView.constants";
+import { formatElapsedSeconds, normalizeLiveCounts } from "./liveRunTiming";
+import { useLiveRunClock, useLiveRunTime } from "./liveRunClock";
+
+const SCENARIO_LIST_SX = { borderRight: 0 };
 
 function resolveSlot(slot, context) {
   return typeof slot === "function" ? slot(context) : slot;
@@ -143,6 +136,43 @@ LiveRunLoadingShell.propTypes = {
   onBack: PropTypes.func,
 };
 
+function ElapsedTime({ clock }) {
+  return formatElapsedSeconds(useLiveRunTime(clock, "elapsedSeconds"));
+}
+
+ElapsedTime.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
+function TimedHeader({ clock, ...header }) {
+  return (
+    <LiveRunHeader
+      {...header}
+      elapsed={<ElapsedTime clock={clock} />}
+      isStalled={useLiveRunTime(clock, "isStalled")}
+    />
+  );
+}
+
+TimedHeader.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
+function TimedBanners({ clock, ...banners }) {
+  return (
+    <LiveRunBanners
+      {...banners}
+      isStalled={useLiveRunTime(clock, "isStalled")}
+      stalledSeconds={useLiveRunTime(clock, "stalledSeconds")}
+      pauseRetrySeconds={useLiveRunTime(clock, "pauseRetrySeconds")}
+    />
+  );
+}
+
+TimedBanners.propTypes = {
+  clock: PropTypes.object.isRequired,
+};
+
 export default function LiveRunView({
   env,
   executionId,
@@ -168,43 +198,7 @@ export default function LiveRunView({
   const isTerminal = Boolean(liveRun?.isTerminal);
   const isLoading = Boolean(liveRun?.isLoading);
 
-  const [clientNowMs, setClientNowMs] = useState(() => Date.now());
-  const clockAnchorRef = useRef({
-    serverNowKey: null,
-    serverMs: null,
-    clientMs: null,
-  });
-
-  const parsedServerNowMs = parseIsoMs(serverNow);
-  if (
-    serverNow !== clockAnchorRef.current.serverNowKey &&
-    parsedServerNowMs != null
-  ) {
-    clockAnchorRef.current = {
-      serverNowKey: serverNow,
-      serverMs: parsedServerNowMs,
-      clientMs: Date.now(),
-    };
-  }
-
-  const pauseKey = run?.pause
-    ? `${run.pause.provider}:${run.pause.status_code}:${run.pause.retry_after_s}:${run.pause.since ?? ""}`
-    : null;
-  const pauseObservedAtRef = useRef({ key: null, clientMs: null });
-  if (pauseKey !== pauseObservedAtRef.current.key) {
-    pauseObservedAtRef.current = {
-      key: pauseKey,
-      clientMs: pauseKey ? Date.now() : null,
-    };
-  }
-
-  useEffect(() => {
-    if (!run || isTerminal) return undefined;
-    const intervalId = setInterval(() => {
-      setClientNowMs(Date.now());
-    }, LIVE_CLOCK_TICK_INTERVAL_MS);
-    return () => clearInterval(intervalId);
-  }, [run, isTerminal]);
+  const clock = useLiveRunClock({ run, serverNow, isTerminal });
 
   const isControlledSelection = selectedTrialId !== undefined;
   const trialSelection = useLiveTrialSelection({
@@ -212,6 +206,8 @@ export default function LiveRunView({
     loading: isLoading,
     syncUrl: !isControlledSelection,
   });
+
+  const { selectTrial, returnToRunning, runningTrial } = trialSelection;
 
   const activeTrial = useMemo(() => {
     if (isControlledSelection) {
@@ -237,32 +233,31 @@ export default function LiveRunView({
   const handleSelectTrial = useCallback(
     (callExecutionId) => {
       if (!isControlledSelection) {
-        trialSelection.selectTrial(callExecutionId);
+        selectTrial(callExecutionId);
       }
       if (onSelectTrial) {
         onSelectTrial(callExecutionId);
       }
     },
-    [isControlledSelection, onSelectTrial, trialSelection],
+    [isControlledSelection, onSelectTrial, selectTrial],
   );
 
   const handleReturnToRunning = useCallback(() => {
     if (!isControlledSelection) {
-      trialSelection.returnToRunning();
+      returnToRunning();
       return;
     }
-    if (trialSelection.runningTrial && onSelectTrial) {
-      onSelectTrial(trialSelection.runningTrial.call_execution_id);
+    if (runningTrial && onSelectTrial) {
+      onSelectTrial(runningTrial.call_execution_id);
     }
-  }, [isControlledSelection, onSelectTrial, trialSelection]);
+  }, [isControlledSelection, onSelectTrial, returnToRunning, runningTrial]);
 
   const canReturnToRunning = isControlledSelection
     ? Boolean(
-        trialSelection.runningTrial &&
+        runningTrial &&
           activeTrial &&
           activeTrial.state !== LIVE_TRIAL_STATE.RUNNING &&
-          activeTrial.call_execution_id !==
-            trialSelection.runningTrial.call_execution_id &&
+          activeTrial.call_execution_id !== runningTrial.call_execution_id &&
           onSelectTrial,
       )
     : trialSelection.canReturnToRunning;
@@ -323,45 +318,6 @@ export default function LiveRunView({
     return null;
   }
 
-  const effectiveClientNowMs = Math.max(
-    clientNowMs,
-    clockAnchorRef.current.clientMs ?? clientNowMs,
-  );
-  const estimatedServerNowMs = computeEstimatedServerNowMs({
-    serverNow,
-    anchorServerMs: clockAnchorRef.current.serverMs,
-    anchorClientMs: clockAnchorRef.current.clientMs,
-    clientNowMs: effectiveClientNowMs,
-  });
-
-  const elapsedSeconds = computeElapsedSeconds({
-    startedAt: run.started_at,
-    endedAt: run.ended_at,
-    estimatedServerNowMs,
-  });
-
-  const stalledState = computeStalledState({
-    status: run.status,
-    lastEventAt: run.last_event_at,
-    estimatedServerNowMs,
-  });
-
-  const pauseFallbackElapsedSeconds =
-    pauseObservedAtRef.current.clientMs != null
-      ? Math.max(
-          0,
-          Math.floor(
-            (effectiveClientNowMs - pauseObservedAtRef.current.clientMs) / 1000,
-          ),
-        )
-      : 0;
-
-  const pauseRetrySeconds = computePauseCountdownSeconds({
-    pause: run.pause,
-    estimatedServerNowMs,
-    fallbackElapsedSeconds: pauseFallbackElapsedSeconds,
-  });
-
   const normalizedCounts = normalizeLiveCounts(run.counts);
   const resolvedStage = stageFor(run.agent);
   const StageComponent = resolvedStage.Component;
@@ -377,7 +333,7 @@ export default function LiveRunView({
       evidence={trialEvidence.evidence}
       isLive={isActiveTrialLive}
       isLoading={trialEvidence.isLoading}
-      isFetching={trialEvidence.isFetching}
+      isFetching={trialEvidence.isRetrying}
       isEvidenceError={isEvidenceError}
       onRetryEvidence={trialEvidence.refetch}
       serverNow={serverNow}
@@ -429,7 +385,7 @@ export default function LiveRunView({
         onSelectTrial: handleSelectTrial,
         onReturnToRunning: handleReturnToRunning,
         canReturnToRunning,
-        runningTrial: trialSelection.runningTrial,
+        runningTrial,
         run,
       })
     ) : (
@@ -445,12 +401,12 @@ export default function LiveRunView({
             : trialSelection.isPinned
         }
         isFollowing={isControlledSelection ? false : trialSelection.isFollowing}
-        runningTrial={trialSelection.runningTrial}
+        runningTrial={runningTrial}
         canReturnToRunning={canReturnToRunning}
         trialNotFoundNotice={trialSelection.trialNotFoundNotice}
         onDismissTrialNotFound={trialSelection.dismissTrialNotFoundNotice}
         loading={isLoading && trials.length === 0}
-        sx={{ borderRight: 0 }}
+        sx={SCENARIO_LIST_SX}
       />
     );
 
@@ -461,7 +417,7 @@ export default function LiveRunView({
         evidence: trialEvidence.evidence,
         stageType: resolvedStage.stageType,
         isLoading: trialEvidence.isLoading,
-        isFetching: trialEvidence.isFetching,
+        isFetching: trialEvidence.isRetrying,
         isError: isEvidenceError,
         onRetry: trialEvidence.refetch,
       })
@@ -471,7 +427,7 @@ export default function LiveRunView({
         evidence={trialEvidence.evidence}
         stageType={resolvedStage.stageType}
         isLoading={trialEvidence.isLoading}
-        isFetching={trialEvidence.isFetching}
+        isFetching={trialEvidence.isRetrying}
         isError={isEvidenceError}
         onRetry={trialEvidence.refetch}
       />
@@ -488,12 +444,11 @@ export default function LiveRunView({
         bgcolor: "background.paper",
       }}
     >
-      <LiveRunHeader
+      <TimedHeader
+        clock={clock}
         run={run}
         envName={env?.name ?? ""}
         executionId={executionId}
-        elapsedSeconds={elapsedSeconds}
-        isStalled={stalledState.isStalled}
         isPaused={Boolean(run.pause) && !isTerminal}
         onBack={onBack}
         stopControlSlot={stopControlSlot}
@@ -501,11 +456,9 @@ export default function LiveRunView({
         epochBarSlot={epochBarSlot}
       />
 
-      <LiveRunBanners
+      <TimedBanners
+        clock={clock}
         run={run}
-        isStalled={stalledState.isStalled}
-        stalledSeconds={stalledState.silenceSeconds}
-        pauseRetrySeconds={pauseRetrySeconds}
         creditBanner={creditBanner}
         groupBarSlot={groupBarSlot}
         stopBannerSlot={stopBannerSlot}

@@ -10,8 +10,12 @@ export function withLocalEditor(html) {
     throw new Error('Expected one local Vite entry module');
   }
   const [tag, entry] = entries[0];
+  // nginx serves scripts as immutable for a year, so the address names the
+  // entry this file starts: a browser that opened an earlier build reads it anew.
+  const version = entry.slice('/assets/'.length, -'.js'.length);
+  const src = `/e2e-monaco/bootstrap.js?v=${version}`;
   return {
-    html: html.replace(tag, tag.replace(`src="${entry}"`, 'src="/e2e-monaco/bootstrap.js"')),
+    html: html.replace(tag, tag.replace(`src="${entry}"`, `src="${src}"`)),
     bootstrap: `await new Promise((resolve, reject) => {
   const script = document.createElement('script');
   script.src = '/e2e-monaco/vs/loader.js';

@@ -32,6 +32,7 @@ import {
   LAST_ROW_OPEN,
   RL_TABLE_SX,
   pct,
+  runDetail,
   runTitle,
 } from "src/sections/simulate/environments/workspace/rl/rl.constants";
 import {
@@ -224,10 +225,7 @@ const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
     : undefined;
   const name = runTitle(run);
   // As in Training runs: untagged attempts say how to get a curve, not what they train.
-  const kind =
-    run.kind === "untagged"
-      ? RL_RUNS_COPY.untaggedDetail
-      : RL_RUNS_COPY.kinds[run.trains];
+  const detail = runDetail(run);
   // A run with no attempt yet has trained on no lock.
   const lock = run.lock && lockText(run.lock);
   return (
@@ -242,7 +240,7 @@ const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
       sx={{ cursor: "pointer" }}
     >
       <TableCell sx={RUN_COLUMN.sx}>
-        <OverflowTooltip title={kind ? `${name} · ${kind}` : name}>
+        <OverflowTooltip title={detail ? `${name} · ${detail}` : name}>
           <Typography noWrap sx={{ typography: "s2", minWidth: 0, ...INDENT }}>
             <Box
               component="span"
@@ -250,12 +248,12 @@ const RunRow = forwardRef(function RunRow({ run, group, ...fade }, ref) {
             >
               {name}
             </Box>
-            {kind && (
+            {detail && (
               <Box
                 component="span"
                 sx={{ typography: "s3", color: "text.tertiary", ml: 0.75 }}
               >
-                {kind}
+                {detail}
               </Box>
             )}
           </Typography>

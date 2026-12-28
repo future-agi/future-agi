@@ -172,12 +172,12 @@ func (configCredential) Resolve(*CallContext) (*AuthOverride, *Denial) { return 
 
 // ErrSharedCredentialsOff is noSharedCredentials' answer: this gateway has no
 // channel to the control plane for the organization's signed-in account.
-var ErrSharedCredentialsOff = errors.New("mcp: this server signs in the organization's account over OAuth, and the gateway has no channel to fetch its token (mcp.django.base_url)")
+var ErrSharedCredentialsOff error = OwnError("mcp: this server signs in the organization's account over OAuth, and the gateway has no channel to fetch its token (mcp.django.base_url)")
 
 // ErrManagedCredentialsOff is noManagedVendorCredentials' answer: this gateway
 // has no channel to the control plane to fetch Future AGI platform-managed
 // vendor keys.
-var ErrManagedCredentialsOff = errors.New("mcp: this managed connector requires a Future AGI platform key, and the gateway has no channel to fetch it (mcp.django.base_url)")
+var ErrManagedCredentialsOff error = OwnError("mcp: this managed connector requires a Future AGI platform key, and the gateway has no channel to fetch it (mcp.django.base_url)")
 
 // noSharedCredentials is Deps.SharedCredentials' default: no request to a
 // shared OAuth server is sent.

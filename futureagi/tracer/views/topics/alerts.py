@@ -3,6 +3,7 @@ Topic alerts: the Alert me drawer on a topic page and the alerts in Topics
 settings.
 
 GET    /tracer/topics/alerts/                E39: the project's topic alerts
+GET    /tracer/topics/alerts/level/          what a new one would judge now
 POST   /tracer/topics/alerts/                E40: add one (or update the one
                                              already watching that condition)
 PATCH  /tracer/topics/alerts/<alert_id>/     E41: change one
@@ -17,6 +18,7 @@ for the project. Writes need write access to the workspace (Viewers get
 """
 
 import structlog
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -29,7 +31,9 @@ from tracer.models.topics import Topic, TopicConfig, TopicStatus
 from tracer.serializers.topics_alerts import (
     TopicAlertCreateRequestSerializer,
     TopicAlertDeletedResponseSerializer,
+    TopicAlertLevelQuerySerializer,
     TopicAlertListResponseSerializer,
+    TopicAlertNowResponseSerializer,
     TopicAlertResponseSerializer,
     TopicAlertsQuerySerializer,
     TopicAlertUpdateRequestSerializer,
@@ -147,6 +151,61 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
         )
         return self._gm.success_response(
             {"alert": alerts.alert_row(monitor, topic=topic, topic_known=True)}
+        )
+
+
+class TopicAlertLevelView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        query_serializer=TopicAlertLevelQuerySerializer,
+        responses={
+            200: TopicAlertNowResponseSerializer,
+            409: ApiErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
+    )
+    def get(self, request):
+        """What an alert on the topic would judge if it was saved now: the
+        measure as the hourly check reads it, on how many days and how far from
+        its line it must be, or that the topic holds too few sessions to judge.
+        For a count, and for a rate without a line, also the goal to start one
+        from."""
+        data = request.validated_query_data
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        config = TopicConfig.objects.filter(project=project).first()
+        refused = topics_off(self._gm, config, read_only=True)
+        if refused is not None:
+            return refused
+        topic = Topic.objects.filter(project=project, id=data["topic_id"]).first()
+        if topic is None:
+            return self._gm.not_found("Topic not found")
+        now = timezone.now()
+        asked = (project, str(topic.id), topic.lens)
+        level = alerts.judged_now(
+            *asked,
+            kind=data["kind"],
+            measure=data["measure"],
+            threshold=data["threshold"],
+            now=now,
+        )
+        goal: float | None = None
+        behind: bool | None = None
+        if data["kind"] == "volume_below":
+            goal = alerts.count_level_goal(*asked, level, now)
+        elif not data["threshold"]:
+            goal, behind = alerts.level_goal(*asked, data["measure"], level, now)
+        return self._gm.success_response(
+            {
+                "value": level.value,
+                "level": alerts.level_row(level),
+                "goal": goal,
+                "behind": behind,
+            }
         )
 
 

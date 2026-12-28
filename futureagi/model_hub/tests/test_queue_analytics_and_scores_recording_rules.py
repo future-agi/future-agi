@@ -343,8 +343,8 @@ def test_queue_analytics_label_distribution_strips_urls_for_withheld_and_keeps_k
         assert KEY_URL not in dumped
         assert "Reviewed" in dumped
         # Both stripped values collide into one bucket whose count accumulates to 2.
-        assert text_values == {"{'text': 'Reviewed '}": 2}
-        assert key_values == {"{'bucket': 'ok'}": 1}
+        assert text_values == {'{"text": "Reviewed "}': 2}
+        assert key_values == {'{"bucket": "ok"}': 1}
 
 
 @pytest.mark.parametrize(("level", "kept"), [("traces", False), ("full", True)])

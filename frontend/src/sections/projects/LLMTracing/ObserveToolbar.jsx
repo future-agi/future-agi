@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -37,6 +38,7 @@ import DisplayPanel from "./DisplayPanel";
 import TraceFilterPanel from "./TraceFilterPanel";
 import InputOutputSearch from "./InputOutputSearch.jsx";
 import { isInputOutputSearchFilter } from "./inputOutputSearch";
+import { isScoreFilter } from "./scoreFilter";
 import BulkActionsBar from "./BulkActionsBar";
 import BulkExportButton from "./BulkExportButton";
 import EvaluateMenu from "./InstantEval/EvaluateMenu";
@@ -55,6 +57,11 @@ import {
   panelRowsToApiFilters,
   TIMESTAMP_FILTER_FIELD,
 } from "../observeFilterConfig";
+
+// Filters the panel has no row for: the search box edits one, and a score
+// filter (from the Annotation scores page) is read and removed as a chip.
+const hasNoPanelRow = (filter) =>
+  isInputOutputSearchFilter(filter) || isScoreFilter(filter);
 
 const DATE_OPTIONS = [
   { key: "Today", label: "Today" },
@@ -394,7 +401,7 @@ const ObserveToolbar = ({
   const graphPanelFilters = useMemo(
     () =>
       apiFiltersToPanelRows(
-        graphFilters?.filter((filter) => !isInputOutputSearchFilter(filter)),
+        graphFilters?.filter((filter) => !hasNoPanelRow(filter)),
       ),
     [graphFilters],
   );
@@ -413,7 +420,8 @@ const ObserveToolbar = ({
 
   // Find the portal target in the tab bar
   const [portalTarget, setPortalTarget] = useState(null);
-  useEffect(() => {
+  // Before the first paint: the bar would stand in the page and then jump.
+  useLayoutEffect(() => {
     // Wait for the tab bar to render the slot
     const el = document.getElementById("observe-toolbar-slot");
     if (el) setPortalTarget(el);
@@ -749,8 +757,8 @@ const ObserveToolbar = ({
             {onScoreAnalytics && (
               <ListItemButton onClick={actFromSheet(onScoreAnalytics)}>
                 <ListItemText
-                  primary="Score analytics"
-                  secondary="Inspect score distributions, trends, and annotator agreement."
+                  primary="Annotation scores"
+                  secondary="What people, end users and the API scored here."
                 />
               </ListItemButton>
             )}
@@ -1139,7 +1147,7 @@ const ObserveToolbar = ({
             onSetDefaultView={onSetDefaultView}
             setDefaultDisabledReason={setDefaultDisabledReason}
             setDefaultLabel={setDefaultLabel}
-            onSaveAsNewView={onSaveAsNewView}
+            onSaveAsNewView={isViewer ? undefined : onSaveAsNewView}
             isSimulator={isSimulator}
             excludeSimulationCalls={excludeSimulationCalls}
             onToggleSimulationCalls={onToggleSimulationCalls}
@@ -1165,6 +1173,7 @@ const ObserveToolbar = ({
                 filters={bulkExport.filters}
                 attributeKeys={bulkExport.attributeKeys}
                 bookmarkedOnly={bulkExport.bookmarkedOnly}
+                topic={bulkExport.topic}
                 compact
                 onOpenDialog={() => setExportAnchor(null)}
               />
@@ -1249,14 +1258,12 @@ const ObserveToolbar = ({
         onClear={clearPanelFilters}
         onApply={(newFilters) => {
           setAppliedPanelFilters(newFilters);
-          const contentFilters = (graphFilters || []).filter(
-            isInputOutputSearchFilter,
-          );
-          // Removing the last ordinary row must not remove content search.
-          // Explicit Clear all goes through onClear instead.
+          const keptFilters = (graphFilters || []).filter(hasNoPanelRow);
+          // Removing the last ordinary row must not remove content search or
+          // a score a link asked for. Explicit Clear all goes through onClear.
           const apiFilters = [
             ...panelRowsToApiFilters(newFilters || []),
-            ...contentFilters,
+            ...keptFilters,
           ];
           if (apiFilters.length === 0) {
             clearPanelFilters();

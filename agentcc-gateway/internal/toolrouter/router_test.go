@@ -55,8 +55,8 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 		if !found {
 			t.Fatalf("expected connector summary for %q", unservedSlug)
 		}
-		if tools, totalTools := cat.ListTools(unservedSlug, "", false, 0, 10); totalTools != 0 || len(tools) != 0 {
-			t.Fatalf("ListTools(%q) returned %d tools, want 0", unservedSlug, totalTools)
+		if tools, totalTools := cat.ListWithOwn(nil, unservedSlug, "", false, 0, 10); totalTools != 0 || len(tools) != 0 {
+			t.Fatalf("ListWithOwn(%q) returned %d tools, want 0", unservedSlug, totalTools)
 		}
 	}
 
@@ -68,8 +68,8 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 				t.Fatalf("sunset/unvalidated REST app %q leaked ToolCount=%d RestRuntimeServed=%v", sunsetRestSlug, m.ToolCount, m.RestRuntimeServed)
 			}
 		}
-		if tools, totalTools := cat.ListTools(sunsetRestSlug, "", false, 0, 10); totalTools != 0 || len(tools) != 0 {
-			t.Fatalf("ListTools(%q) returned %d tools, want 0", sunsetRestSlug, totalTools)
+		if tools, totalTools := cat.ListWithOwn(nil, sunsetRestSlug, "", false, 0, 10); totalTools != 0 || len(tools) != 0 {
+			t.Fatalf("ListWithOwn(%q) returned %d tools, want 0", sunsetRestSlug, totalTools)
 		}
 	}
 
@@ -151,8 +151,8 @@ func TestEmptyListingsAreNotNil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tools, total := cat.ListTools("nope", "", false, 0, 10); tools == nil || len(tools) != 0 || total != 0 {
-		t.Errorf("ListTools = %v, %d, want an empty list", tools, total)
+	if tools, total := cat.ListWithOwn(nil, "nope", "", false, 0, 10); tools == nil || len(tools) != 0 || total != 0 {
+		t.Errorf("ListWithOwn = %v, %d, want an empty list", tools, total)
 	}
 	if conns, total := cat.ListConnectors("", "", "no such connector", 0, 10); conns == nil || len(conns) != 0 || total != 0 {
 		t.Errorf("ListConnectors = %v, %d, want an empty list", conns, total)

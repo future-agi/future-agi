@@ -64,7 +64,14 @@ vi.mock("src/api/project/project-detail", () => ({
   }),
 }));
 vi.mock("../LLMTracing/common", () => ({
+  PROJECT_SWITCHER_LIMIT: 50,
   useProjectList: () => ({ data: [], isLoading: false }),
+  useProjectSwitcherPage: () => ({
+    data: { projects: [] },
+    isLoading: false,
+    isFetching: false,
+    isPlaceholderData: false,
+  }),
   DOC_LINKS: {
     llmTracing: "https://example.test/tracing",
     sessions: "https://example.test/sessions",
@@ -74,18 +81,30 @@ vi.mock("../LLMTracing/common", () => ({
 vi.mock("../LLMTracing/states", () => ({
   resetTraceGridStore: vi.fn(),
   resetSpanGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {
     project: {
       getTraceForObserveExport: "/tracer/trace/get_trace_export_data/",
+      getSpansForObserveExport:
+        "/tracer/observation-span/get_spans_export_data/",
       projectSessionListExport:
         "/tracer/trace-session/get_trace_session_export_data/",
     },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid={icon} />,
 }));
@@ -758,5 +777,73 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     expect(
       screen.getByRole("link", { name: /Agent:\s*Billing Bot/i }),
     ).toHaveAttribute("href", "/dashboard/agents/connected/agent-42");
+  });
+
+  it("exports spans from get_spans_export_data with span filters and _spans.csv filename on Spans tab", async () => {
+    axios.get.mockResolvedValueOnce({ data: "span_id,name\ns-1,llm\n" });
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:spans");
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    const setAttrSpy = vi.spyOn(HTMLAnchorElement.prototype, "setAttribute");
+
+    try {
+      h.projectDetail = { id: "project-1", name: "billing-prod", source: "traces" };
+      render(
+        <ObserveHeader
+          text="LLM Tracing"
+          selectedTab="spans"
+          filterSpan={[
+            {
+              column_id: "observation_type",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "llm",
+              },
+            },
+          ]}
+          refreshData={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Export CSV (bounded)" }),
+      );
+
+      await waitFor(() =>
+        expect(axios.get).toHaveBeenCalledWith(
+          "/tracer/observation-span/get_spans_export_data/",
+          expect.objectContaining({
+            responseType: "text",
+            params: {
+              project_id: "project-1",
+              filters: JSON.stringify([
+                {
+                  column_id: "observation_type",
+                  filter_config: {
+                    filter_type: "text",
+                    filter_op: "equals",
+                    filter_value: "llm",
+                  },
+                },
+              ]),
+            },
+          }),
+        ),
+      );
+      expect(setAttrSpy).toHaveBeenCalledWith(
+        "download",
+        "billing-prod_spans.csv",
+      );
+    } finally {
+      setAttrSpy.mockRestore();
+      clickSpy.mockRestore();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
   });
 });

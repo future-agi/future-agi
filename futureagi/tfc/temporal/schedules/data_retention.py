@@ -10,8 +10,10 @@ logger = structlog.get_logger(__name__)
 
 @temporal_activity(time_limit=7200, queue="default")
 def enforce_org_data_retention_activity():
-    """Enforce saved org retention windows for eval results and simulation recordings."""
+    """Enforce saved org retention windows for eval results and simulation recordings,
+    or count what they would delete."""
     from ee.usage.services.data_retention_enforcement import enforce_org_data_retention
+    from tfc.retention_switch import retention_deletes
 
     result = enforce_org_data_retention()
     eval_deleted = sum(
@@ -24,6 +26,7 @@ def enforce_org_data_retention_activity():
     )
     logger.info(
         "org_data_retention_activity_completed",
+        only_counted=not retention_deletes(),
         eval_results_deleted=eval_deleted,
         simulation_recordings_scrubbed=rec_scrubbed,
     )

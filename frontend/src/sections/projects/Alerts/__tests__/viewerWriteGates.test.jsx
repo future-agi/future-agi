@@ -1,11 +1,14 @@
 /* eslint-disable react/prop-types */
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import RowActions from "../components/AlertsListView/RowActions";
+import { RowActions as IssueRowActions } from "../components/AlertsSheetView/Issues";
 import { useAlertStore } from "../store/useAlertStore";
+import { useAlertSheetStore } from "../store/useAlertSheetStore";
 import AnnotationLabelEmpty from "src/sections/annotations/labels/annotation-label-empty";
 import TagEditor from "src/sections/project/TagEditor";
 
@@ -33,11 +36,13 @@ const renderWithRole = (ui, role) => {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={{ role, authenticated: true }}>
-        {ui}
-      </AuthContext.Provider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={{ role, authenticated: true }}>
+          {ui}
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 };
 
@@ -103,5 +108,83 @@ describe("Viewer write-action gates", () => {
       "data-disabled-reason",
       "Viewers can't edit project tags. Ask a workspace admin for Member access.",
     );
+  });
+
+  it("disables Resolve issues and omits Change to resolved for Viewer and workspace_viewer, enables for Member", () => {
+    useAlertSheetStore.setState({
+      selectedRows: [{ id: "log-1", resolved: false }],
+      selectedAll: false,
+      excludingIds: new Set(),
+      totalRows: 1,
+      alertRuleDetails: { id: "alert-1" },
+    });
+
+    const { rerender } = renderWithRole(<IssueRowActions />, "Viewer");
+    expect(
+      screen.getByRole("button", { name: "Resolve issues" }),
+    ).toBeDisabled();
+    const viewerActionsCol = useAlertSheetStore
+      .getState()
+      .columnDefs.find((c) => c.field === "actions");
+    const viewerOptions = viewerActionsCol.cellRendererParams({
+      data: { id: "log-1", resolved: false },
+    }).options;
+    expect(viewerOptions.map((o) => o.value)).toEqual(["view_trace"]);
+
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <AuthContext.Provider
+            value={{ role: "workspace_viewer", authenticated: true }}
+          >
+            <IssueRowActions />
+          </AuthContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Resolve issues" }),
+    ).toBeDisabled();
+
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider
+          client={
+            new QueryClient({
+              defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false },
+              },
+            })
+          }
+        >
+          <AuthContext.Provider value={{ role: "Member", authenticated: true }}>
+            <IssueRowActions />
+          </AuthContext.Provider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole("button", { name: "Resolve issues" }),
+    ).toBeEnabled();
+    const memberActionsCol = useAlertSheetStore
+      .getState()
+      .columnDefs.find((c) => c.field === "actions");
+    const memberOptions = memberActionsCol.cellRendererParams({
+      data: { id: "log-1", resolved: false },
+    }).options;
+    expect(memberOptions.map((o) => o.value)).toEqual([
+      "resolve",
+      "view_trace",
+    ]);
   });
 });

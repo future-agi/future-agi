@@ -11,7 +11,7 @@ import (
 // request, and an async job's clone resolves on the same route.
 func TestFallbackRouteFixedOnce(t *testing.T) {
 	declared := []string{"spare"}
-	first := NewFallbackRoute("alias", "first", "first", true, declared)
+	first := NewFallbackRoute("alias", "first", "first", "", true, declared)
 	declared[0] = "changed"
 	if got := first.Declared(); !slices.Equal(got, []string{"spare"}) {
 		t.Fatalf("declared = %v, want the list as built", got)
@@ -32,7 +32,7 @@ func TestFallbackRouteFixedOnce(t *testing.T) {
 	if !rc.FixFallbackRoute(first) {
 		t.Fatal("the first route was refused")
 	}
-	if rc.FixFallbackRoute(NewFallbackRoute("alias", "last", "last", true, []string{"first", "spare"})) {
+	if rc.FixFallbackRoute(NewFallbackRoute("alias", "last", "last", "", true, []string{"first", "spare"})) {
 		t.Fatal("a second route replaced the first")
 	}
 	r := rc.FallbackRoute()
@@ -50,7 +50,7 @@ func TestFallbackRouteFixedOnce(t *testing.T) {
 	}
 
 	// No models[]: Declares is false and the plan comes from a configured chain.
-	undeclared := NewFallbackRoute("alias", "first", "first", false, nil)
+	undeclared := NewFallbackRoute("alias", "first", "first", "", false, nil)
 	if undeclared.Declares() || undeclared.Declared() != nil {
 		t.Fatalf("undeclared route = %+v", undeclared)
 	}

@@ -94,6 +94,7 @@ class FeedListRow:
     status_changed_at: datetime | None = None
     escalation: FeedEscalation | None = None
     escalation_error: str | None = None
+    root_cause_preview: str | None = None
 
 
 @dataclass
@@ -373,8 +374,8 @@ class ScoreTrend:
     """Score sparkline for a single CustomEvalConfig across the window."""
 
     label: str  # CustomEvalConfig.name
-    current: float  # avg over current window
-    prev: float  # avg over previous window
+    current: float | None  # avg over current half (None when no scores)
+    prev: float | None  # avg over previous half (None when no scores)
     sparkline: list[float] = field(default_factory=list)
 
 

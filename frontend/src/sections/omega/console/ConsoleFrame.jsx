@@ -140,11 +140,15 @@ export default function ConsoleFrame({
 
   // The exchange refused a viewer or a member without a workspace seat:
   // swap out the frame so the iframe never sits on a generic "Future AGI is unavailable" error.
-  const viewerRefused = key.mintFailure === MINT_STATE.VIEWER;
+  const viewerRefused =
+    key.mintFailure === MINT_STATE.VIEWER ||
+    key.mintFailure === MINT_STATE.OPERATOR
+      ? key.mintFailure
+      : null;
   const noWorkspaceRefused = key.mintFailure === MINT_STATE.NO_WORKSPACE;
   const [workspaceRetried, setWorkspaceRetried] = useState(false);
   useEffect(() => {
-    if (viewerRefused) onViewerRefused?.();
+    if (viewerRefused) onViewerRefused?.(viewerRefused);
   }, [viewerRefused, onViewerRefused]);
   useEffect(() => {
     if (noWorkspaceRefused) {

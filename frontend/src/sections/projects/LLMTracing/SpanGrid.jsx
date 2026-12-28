@@ -62,7 +62,7 @@ import {
   retryServerSideCursorLoad,
   resumePendingListPage,
   shareInFlightListPage,
-} from "./listCursorPagination";
+} from "src/utils/listCursorPagination";
 import ListCursorContinuationNotice from "./ListCursorContinuationNotice";
 import { createFirstPageTelemetryReporter } from "./firstPageTelemetry";
 import { getListTotalState } from "./listTotalMetadata";
@@ -87,6 +87,7 @@ import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import Iconify from "src/components/iconify";
 import useObserveListScope from "./useObserveListScope";
 import SkillFilterPausedState from "./SkillFilterPausedState";
+import { scoredLabelId, withScoredColumnsInView } from "./scoreFilter";
 import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
 import {
   OBSERVE_SKILL_COPY,
@@ -392,11 +393,15 @@ const SpanGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const { observeId } = useParams();
     const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
-    const { spanDetailDrawerOpen, setSpanDetailDrawerOpen } =
-      useLLMTracingStoreShallow((state) => ({
-        spanDetailDrawerOpen: state.spanDetailDrawerOpen,
-        setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-      }));
+    const {
+      spanDetailDrawerOpen,
+      setSpanDetailDrawerOpen,
+      setVisibleSpanTraces,
+    } = useLLMTracingStoreShallow((state) => ({
+      spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+      setVisibleSpanTraces: state.setVisibleSpanTraces,
+    }));
     // Mount the detail drawer the first time a span opens, then keep it
     // mounted as before so its state survives closing it.
     const [detailDrawerMounted, setDetailDrawerMounted] = useState(
@@ -633,6 +638,7 @@ const SpanGrid = React.forwardRef(
       [canEditTags],
     );
 
+    const scoredId = scoredLabelId(extraFilters);
     const { columnDefs } = useMemo(() => {
       // If no columns yet → return initial columnDefs
       if (!columns || columns.length === 0) {
@@ -668,6 +674,8 @@ const SpanGrid = React.forwardRef(
       const annotationColumns = generateAnnotationColumnsForTracing(
         grouping["Annotation Metrics"] || [],
         showMetricsIds,
+        // A row of this list holds one value of a score, not one per person.
+        { perAnnotator: false },
       );
       delete grouping["Annotation Metrics"];
       const columnDefsResult = Object.entries(grouping).flatMap(
@@ -715,14 +723,14 @@ const SpanGrid = React.forwardRef(
         }
       }
       return {
-        columnDefs: columnDefsResult,
+        columnDefs: withScoredColumnsInView(columnDefsResult, scoredId),
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, showMetricsIds, skillTracesEnabled]);
+    }, [columns, showMetricsIds, skillTracesEnabled, scoredId]);
 
     const dataSource = useMemo(
       () => {
@@ -934,6 +942,23 @@ const SpanGrid = React.forwardRef(
                 rowData: rows,
                 rowCount: discoveredRowCount,
               });
+              // Publish deduplicated (project, trace) rows for the span drawer's
+              // Prev/Next navigation, clearing stale entries on an empty page.
+              setTimeout(() => {
+                if (!isGridApiLive(params.api)) return;
+                const seen = new Set();
+                const traces = [];
+                params.api.forEachNode((node) => {
+                  const traceId = node.data?.trace_id;
+                  if (!traceId) return;
+                  const projectId = node.data.project_id || null;
+                  const key = `${projectId}:${traceId}`;
+                  if (seen.has(key)) return;
+                  seen.add(key);
+                  traces.push({ traceId, projectId });
+                });
+                setVisibleSpanTraces(traces);
+              }, 0);
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
               if (pageNumber === 0 && firstPageStartedAt !== null) {

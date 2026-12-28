@@ -10,7 +10,7 @@ from datetime import datetime
 from ee.agenthub.insights import agent as insight_agent
 from ee.agenthub.insights.facets import clean_attributes, extract, included, lens_for
 from ee.agenthub.insights.llm import THINKING, Spend, chat_json
-from ee.agenthub.insights.units import load_units
+from ee.agenthub.insights.units import load_units, shortened
 
 _SYSTEM = (
     "You help a product team set up an analytics report over their AI agent's "
@@ -40,7 +40,9 @@ def draft_config(
 ) -> dict:
     lens = lens_for(lens_key)
     loaded = _readable_units(load_units(unit, project_id, sample_ids[:5]))
-    examples = "\n\n---\n\n".join(t.content[:2500] for t in list(loaded.values())[:4])
+    examples = "\n\n---\n\n".join(
+        shortened(t.content, 2500) for t in list(loaded.values())[:4]
+    )
     spend = Spend()
     prompt = (
         f"Unit of analysis: {unit}.\nLens: {lens.key} ({lens.title or 'custom'}).\n"

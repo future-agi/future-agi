@@ -81,6 +81,13 @@ func (s *ome1159dRedis) reply(args []string) string {
 		n := s.counts[keys[0]]
 		return fmt.Sprintf("*5\r\n:1\r\n:%d\r\n:120\r\n:0\r\n:%d\r\n", n, n)
 	}
+	if len(argv) == 2 { // rateGiveBackScript: the marker, then the counters; the marker's life, delta
+		delta, _ := strconv.ParseInt(argv[1], 10, 64)
+		for _, key := range keys[1:] {
+			s.counts[key] += delta
+		}
+		return ":1\r\n"
+	}
 	// multiWindowScript: now_ms, then each counter's window_ms, limit, cost, strict.
 	out := "*" + strconv.Itoa(2+numKeys/2) + "\r\n:1\r\n:0\r\n"
 	for i := 0; i < numKeys/2; i++ {
@@ -195,7 +202,7 @@ func TestOME1159DSettleAdjustsTheLocalMirror(t *testing.T) {
 	if !d.Allowed || d.Local {
 		t.Fatalf("reservation: %+v, want admitted by Redis", d)
 	}
-	rl.Settle([]string{"org:a:tpm"}, d.Window, -900, false) // used 100 of 1000
+	rl.Settle([]string{"org:a:tpm"}, d, -900) // used 100 of 1000
 	srv.full.Store(true)
 	if d := rl.AllowN(checks()); !d.Allowed || !d.Local {
 		t.Fatalf("fallback after settling to 100 of 1000: %+v, want admitted locally", d)

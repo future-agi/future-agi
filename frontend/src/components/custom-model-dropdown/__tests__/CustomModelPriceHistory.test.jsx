@@ -85,7 +85,7 @@ describe("CustomModelPriceHistory", () => {
     axios.get.mockResolvedValue(respond([PAST, CURRENT, FUTURE]));
   });
 
-  it("renders history rows ascending with fallback text for blank detail rates", async () => {
+  it("renders history rows ascending with stored-only labels for blank detail rates", async () => {
     axios.get.mockResolvedValue(respond([FUTURE, PAST, CURRENT]));
     renderSection();
     await waitFor(() => expect(bodyRows()).toHaveLength(3));
@@ -94,12 +94,20 @@ describe("CustomModelPriceHistory", () => {
     expect(first).toHaveAttribute("data-price-id", "p1");
     expect(second).toHaveAttribute("data-price-id", "p2");
     expect(third).toHaveAttribute("data-price-id", "p3");
-    expect(within(first).getAllByText("Uses input rate")).toHaveLength(2);
-    expect(within(first).getByText("Uses output rate")).toBeInTheDocument();
-    // An explicit 0 is a real zero rate, not a fallback.
-    expect(within(second).queryByText(/Uses/)).not.toBeInTheDocument();
+    expect(within(first).getAllByText("Not set")).toHaveLength(3);
+    expect(
+      within(first).queryByText(/Uses (input|output) rate/),
+    ).not.toBeInTheDocument();
+    // An explicit 0 is a real zero rate, not blank.
+    expect(within(second).queryByText("Not set")).not.toBeInTheDocument();
     expect(within(second).getByText("0")).toBeInTheDocument();
     expect(within(second).getByText("0.5")).toBeInTheDocument();
+    expect(
+      screen.getAllByText(
+        "Optional · stored only, not applied to span costs yet",
+      ),
+    ).toHaveLength(3);
+    expect(screen.queryByText(/Blank uses/)).not.toBeInTheDocument();
   });
 
   it("marks only the price in effect now", async () => {

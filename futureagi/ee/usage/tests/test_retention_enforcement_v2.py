@@ -8,6 +8,12 @@ from django.core.exceptions import ValidationError
 from ee.usage.services import retention_policy as rp
 
 
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
 def test_stricter_of_org_policy_and_privacy_request_log_days_wins():
     assert rp.effective_gateway_log_retention_days(180, 30) == 30
     assert rp.effective_gateway_log_retention_days(90, 365) == 90

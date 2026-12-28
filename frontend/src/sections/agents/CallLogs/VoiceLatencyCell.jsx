@@ -130,13 +130,20 @@ const VoiceLatencyCell = (params) => {
           }}
         >
           <Box
+            component="button"
+            type="button"
+            aria-label="Show latency breakdown"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             sx={{
+              border: 0,
+              p: 0,
+              background: "transparent",
+              color: "inherit",
               display: "flex",
               cursor: "default",
               opacity: 0.4,
-              "&:hover": { opacity: 1 },
+              "&:hover, &:focus-visible": { opacity: 1 },
             }}
           >
             <Iconify

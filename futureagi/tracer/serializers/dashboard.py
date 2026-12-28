@@ -37,6 +37,7 @@ from tracer.services.clickhouse.v2.property_catalog.codec import (
     validate_text,
 )
 from tracer.services.topics.dashboard_widget import CHART_TYPE as TOPICS_CHART_TYPE
+from tracer.services.topics.dashboard_widget import SOURCE as TOPICS_SOURCE
 from tracer.utils.property_registry import (
     normalize_custom_attribute_source,
     parse_property_registry_id,
@@ -82,6 +83,9 @@ DASHBOARD_QUERY_MODES = ("time_series", "distribution")
 DISTRIBUTION_CHART_NEEDS_QUERY = (
     "chart_type distribution needs a query_config with query_mode distribution."
 )
+TOPICS_CHART_NEEDS_QUERY = (
+    'chart_type topics needs a query_config with source "topics".'
+)
 DASHBOARD_CHART_TYPES = (
     "line",
     "stacked_line",
@@ -98,6 +102,19 @@ DASHBOARD_CHART_TYPES = (
 # Widget heights are grid rows (legacy) or pixels (UI); the bound only keeps
 # them well inside the int4 column.
 DASHBOARD_WIDGET_MAX_HEIGHT = 10_000
+
+
+def chart_query_mismatch(chart_config, query_config) -> str | None:
+    chart = chart_config if isinstance(chart_config, dict) else {}
+    query = query_config if isinstance(query_config, dict) else {}
+    chart_type = chart.get("chart_type")
+    if chart_type == "distribution" and query.get("query_mode") != "distribution":
+        return DISTRIBUTION_CHART_NEEDS_QUERY
+    if chart_type == TOPICS_CHART_TYPE and query.get("source") != TOPICS_SOURCE:
+        return TOPICS_CHART_NEEDS_QUERY
+    return None
+
+
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -443,7 +460,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
                     "table, metric, distribution (a score histogram for a "
-                    "query_config with query_mode distribution), or topics."
+                    "query_config with query_mode distribution), or topics (for a "
+                    "query_config with source topics)."
                 ),
             },
         }
@@ -486,9 +504,8 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # A distribution chart draws the histogram a distribution query
-        # returns; with any other query the card would draw a line of
-        # averages. A partial update is checked against the stored side.
+        # Distribution and topics charts require their matching query shapes.
+        # A partial update is checked against the stored side.
         if "chart_config" not in attrs and "query_config" not in attrs:
             return attrs
         instance = self.instance
@@ -498,16 +515,9 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         query_config = attrs.get(
             "query_config", getattr(instance, "query_config", None)
         )
-        chart_type = (
-            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
-        )
-        query_mode = (
-            query_config.get("query_mode") if isinstance(query_config, dict) else None
-        )
-        if chart_type == "distribution" and query_mode != "distribution":
-            raise serializers.ValidationError(
-                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
-            )
+        message = chart_query_mismatch(chart_config, query_config)
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
         return attrs
 
 
@@ -1672,18 +1682,11 @@ class DashboardWidgetExportSerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        chart_config = attrs.get("chart_config") or {}
-        query_config = attrs.get("query_config") or {}
-        chart_type = (
-            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        message = chart_query_mismatch(
+            attrs.get("chart_config"), attrs.get("query_config")
         )
-        query_mode = (
-            query_config.get("query_mode") if isinstance(query_config, dict) else None
-        )
-        if chart_type == "distribution" and query_mode != "distribution":
-            raise serializers.ValidationError(
-                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
-            )
+        if message is not None:
+            raise serializers.ValidationError({"chart_config": message})
         return attrs
 
 

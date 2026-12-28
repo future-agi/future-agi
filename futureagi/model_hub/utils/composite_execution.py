@@ -272,6 +272,7 @@ def _execute_child(
             agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
             usage_step=usage_step,
+            composite_child=True,
         )
 
         # None: unscoreable children fall through to the exclusion branch below.

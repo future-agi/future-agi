@@ -869,6 +869,8 @@ def build_invite_accept_link(user, *, offer=None, mailbox_only=False):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     if offer is None:
         token = invite_token_generator.make_token(user)
+    elif offer.organization_id != user.organization_id:
+        token = invite_token_generator.make_token_from_elsewhere(user, offer)
     else:
         kind = "mail" if mailbox_only else "offer"
         generator = invite_token_generator.for_offer(offer, mailbox_only=mailbox_only)
@@ -882,6 +884,11 @@ def build_existing_user_invite_accept_link(user, offer):
 
     token = make_existing_user_invite_token(user, offer)
     return f"{settings.APP_BASE_URL}/auth/jwt/invitation/accept-existing/{token}"
+
+
+def _is_offer_for(offer, user):
+    """Whether this pending offer is ``user``'s, its address in any letter case."""
+    return OrganizationInvite.pending_for(user).filter(pk=offer.pk).exists()
 
 
 def build_invite_links(invites):
@@ -944,6 +951,9 @@ def build_invite_links(invites):
                 if (invite.organization_id, invite.target_email) not in named
             ]
             offer = unnamed[0] if len(unnamed) == 1 else None
+            # The rule its link is checked by; the page may not show every offer.
+            if offer is not None and not _is_offer_for(offer, user):
+                offer = None
         if (
             offer is not None
             and offer.pk not in links
@@ -1015,18 +1025,25 @@ def send_invite_email(
     if not existing.is_active:
         template = "invite_user.html"
         if (
-            offer is not None
+            is_oss()
+            and offer is not None
+            and offer.organization_id == organization.pk
+            and _is_offer_for(offer, existing)
+        ):
+            context["invite_link"] = build_invite_accept_link(existing, offer=offer)
+            # Only the account's home organization may see its link.
+            if offer.organization_id == existing.organization_id:
+                link = context["invite_link"]
+        elif (
+            not is_oss()
+            and offer is not None
             and offer.status == InviteStatus.PENDING
             and offer.organization_id == existing.organization_id == organization.pk
             and offer.target_email == existing.email
         ):
-            if is_oss():
-                link = build_invite_accept_link(existing, offer=offer)
-                context["invite_link"] = link
-            else:
-                context["invite_link"] = build_invite_accept_link(
-                    existing, offer=offer, mailbox_only=True
-                )
+            context["invite_link"] = build_invite_accept_link(
+                existing, offer=offer, mailbox_only=True
+            )
         else:
             context["invite_link"] = build_invite_accept_link(existing)
     elif (
@@ -1459,10 +1476,9 @@ def _run_post_registration(
         ensure_demo_seed_intent(org_id, user.id, dispatch=True)
 
 
-def existing_member_access_will_change(
-    existing_user, organization, org_level, workspace_access
-):
-    """Check if re-inviting an existing active member would actually grant new access."""
+def existing_member_access_will_change(existing_user, organization, workspace_access):
+    """Check if re-inviting an existing active member would actually grant new
+    access. Only workspace access counts: an invite keeps their org role."""
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
@@ -1472,9 +1488,6 @@ def existing_member_access_will_change(
         is_active=True,
     ).first()
     if not existing_membership:
-        return True
-
-    if org_level > existing_membership.level_or_legacy:
         return True
 
     for ws_entry in workspace_access:

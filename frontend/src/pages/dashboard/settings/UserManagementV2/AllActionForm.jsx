@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ActionForm from "./ActionForm";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useWorkspacesList } from "src/api/workspaces/list";
 import { Controller, useForm } from "react-hook-form";
@@ -63,6 +63,19 @@ const isExistingOrgMember = (member) => {
 
 const getExistingMemberRoleLabel = (member) =>
   member?.org_role || orgLevelToString[member?.org_level] || "Member";
+
+// The invite keeps an existing member's organization role, so without a
+// workspace in it (Admin and Owner invites) nothing changed for them.
+const existingMembersNotice = (count, workspaceAccess) =>
+  workspaceAccess?.length
+    ? [
+        `Added ${count} existing ${count === 1 ? "member" : "members"} to selected workspace(s)`,
+        { variant: "success" },
+      ]
+    : [
+        `${count} ${count === 1 ? "person is" : "people are"} already in this organization. Their role has not changed.`,
+        { variant: "info" },
+      ];
 
 const areAllExistingOrgMembers = (emails, existingOrgMemberEmails) =>
   Array.isArray(emails) &&
@@ -422,8 +435,10 @@ const AllActionForm = ({
       if (revealInviteLinks && awaitingInviteRef.current) {
         if (alreadyMemberCount > 0) {
           enqueueSnackbar(
-            `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
-            { variant: "success" },
+            ...existingMembersNotice(
+              alreadyMemberCount,
+              variables?.workspace_access,
+            ),
           );
         }
         if (invitedCount > 0) {
@@ -441,8 +456,10 @@ const AllActionForm = ({
       }
       if (alreadyMemberCount > 0) {
         enqueueSnackbar(
-          `Added ${alreadyMemberCount} existing ${alreadyMemberCount === 1 ? "member" : "members"} to selected workspace(s)`,
-          { variant: "success" },
+          ...existingMembersNotice(
+            alreadyMemberCount,
+            variables?.workspace_access,
+          ),
         );
       }
       handleOnClose();
@@ -541,21 +558,54 @@ const AllActionForm = ({
       },
     });
 
+  // Offered after a renewal without a link; the form is closed by then.
+  const sendInviteEmail = async (inviteId) => {
+    try {
+      await axios.post(endpoints.rbac.inviteResend, { invite_id: inviteId });
+      enqueueSnackbar("Email sent.", { variant: "success" });
+    } catch (error) {
+      enqueueSnackbar(
+        (!error?.attr && error?.result) || "The email could not be sent",
+        { variant: "error" },
+      );
+    }
+  };
+
   // Resend invite (new RBAC endpoint)
   const { mutate: resendInviteMutate, isPending: isResendPending } =
     useMutation({
       meta: { errorHandled: true },
       mutationFn: (data) => axios.post(endpoints.rbac.inviteResend, data),
-      onSuccess: (response) => {
-        enqueueSnackbar(
-          response?.data?.result?.message || "Invitation updated",
-          { variant: "success" },
-        );
+      onSuccess: (response, sent) => {
+        const result = response?.data?.result;
+        enqueueSnackbar(result?.message || "Invitation updated", {
+          variant: "success",
+          // Without a link the email is this person's only way in.
+          ...(result?.can_send_email === true && {
+            autoHideDuration: 20000,
+            action: (key) => (
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => {
+                  closeSnackbar(key);
+                  sendInviteEmail(sent.invite_id);
+                }}
+              >
+                Send the email
+              </Button>
+            ),
+          }),
+        });
         refetchData();
         handleOnClose();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.result || "Failed to resend invite", {
+        // With `attr` the server's words are the name of a request field.
+        const message = error?.attr
+          ? "The server did not accept this change of the invitation. It may be older than this page."
+          : error?.result;
+        enqueueSnackbar(message || "Failed to resend invite", {
           variant: "error",
         });
       },
@@ -997,14 +1047,15 @@ const AllActionForm = ({
                     fullWidth
                   />
                 )}
-              {allSelectedAreExistingOrgMembers && (
+              {matchedExistingMembers.length > 0 && (
                 <Typography
                   variant="body2"
                   color="text.secondary"
                   data-testid="existing-org-role-unchanged-note"
                 >
-                  Existing organization members keep their current organization
-                  role and will be added to the selected workspaces.
+                  {showInviteWorkspaceFields
+                    ? "Existing organization members keep their current organization role and will be added to the selected workspaces. A higher workspace role they already have there stays."
+                    : "Existing organization members keep their current organization role. To change it, edit them on the Members page."}
                 </Typography>
               )}
 

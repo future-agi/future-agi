@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   invalidate: vi.fn(),
   snack: vi.fn(),
   close: vi.fn(),
+  reread: vi.fn(),
 }));
 
 vi.mock("notistack", () => ({
@@ -18,6 +19,9 @@ vi.mock("../../api/editsApi", () => ({
   postTopicEdit: (...args) => h.post(...args),
   undoTopicEdit: (...args) => h.undo(...args),
   editErrorText: (error) => error?.message || "Could not save the change.",
+}));
+vi.mock("../../observe/observeTopicColumn", () => ({
+  rereadTopics: (...args) => h.reread(...args),
 }));
 vi.mock("../../api/topicsKeys", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -156,6 +160,42 @@ describe("runTopicEdit", () => {
     });
     expect(h.invalidate).toHaveBeenCalledWith(client, "p1");
     expect(onUndone).toHaveBeenCalled();
+  });
+
+  it("says that the undo is on its way until the server answers, and is pressed once", async () => {
+    let answer;
+    h.undo.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "move_session", unit_ids: ["u1"] },
+      message: "Removed",
+    });
+    clickUndo();
+    const undoing = screen.getByRole("button", { name: "Undoing…" });
+    expect(undoing).toBeDisabled();
+    fireEvent.click(undoing);
+    expect(h.undo).toHaveBeenCalledTimes(1);
+    expect(h.close).not.toHaveBeenCalled();
+    answer({ edit_id: "e2", undo: null });
+    await waitFor(() => expect(h.close).toHaveBeenCalledWith("snack-1"));
+  });
+
+  it("reads the topics of the sessions it moved again, and once more after Undo", async () => {
+    await runTopicEdit({
+      projectId: "p1",
+      lens: "want",
+      body: { op: "move_session", unit_ids: ["u1", "u2"] },
+      message: "Moved out",
+    });
+    expect(h.reread.mock.calls).toEqual([["p1", ["u1", "u2"]]]);
+    clickUndo();
+    await waitFor(() => expect(h.reread).toHaveBeenCalledTimes(2));
+    expect(h.reread).toHaveBeenLastCalledWith("p1", ["u1", "u2"]);
   });
 
   it("draws the change at once, and takes it back on Undo or a failure", async () => {

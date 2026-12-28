@@ -25,6 +25,7 @@ import {
   stillOld,
   wrongNumber,
 } from "../lib/oldSnapshots";
+import { onlyPath, whatTheyHold } from "../lib/snapshotWhat";
 import useStartOnce from "./useStartOnce";
 
 const wasOrWere = (n) => (n === 1 ? "was" : "were");
@@ -89,8 +90,6 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
       return { ...result, gone: result.gone + now.gone, kept: now.kept };
     },
     {
-      // Without a connection it fails now, and doesn't start by itself later.
-      networkMode: "always",
       onSuccess: (result) => {
         if (isUnfinished(result)) {
           setBefore(({ deleted }) => ({
@@ -110,6 +109,7 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
   const unfinished = isUnfinished(remove.data);
   const oldest = targets[targets.length - 1];
   const total = countSnapshots(targets.length);
+  const held = whatTheyHold(targets);
   return (
     <ClosableDialog
       open
@@ -129,6 +129,8 @@ function DeleteOldDialog({ sandbox, chosen, numbers, snapshots, onClose }) {
             {targets.length === 1
               ? `The one from ${formatDateTime(oldest.createdAt)}.`
               : `From ${formatDateTime(oldest.createdAt)} to ${formatDateTime(targets[0].createdAt)}.`}{" "}
+            {held &&
+              (targets.length === 1 ? `It is ${held.slice(2)}. ` : `${held}. `)}
             This can&apos;t be undone.
           </Typography>
         )}
@@ -260,6 +262,9 @@ export default function DeleteOldSnapshots({ sandbox, snapshots }) {
           (filled && old.length === 0
             ? "No snapshot matches this."
             : "This happens once. Snapshots taken later are not deleted by it.")}
+        {!wrong &&
+          snapshots.some(onlyPath) &&
+          " The newest are counted for each folder by itself, and for those of everything."}
       </Typography>
       {asked && (
         <DeleteOldDialog
