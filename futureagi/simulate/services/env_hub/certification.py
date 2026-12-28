@@ -620,6 +620,28 @@ def dispatch_certification_on_commit(
         transaction.on_commit(_dispatch)
 
 
+def _schedule_upstream_pin_reconcile_on_commit(version_id: Any) -> None:
+    """Reconcile any CERTIFYING upstream pin on commit, isolated from sibling hooks."""
+
+    def _reconcile() -> None:
+        try:
+            from simulate.services.env_hub.importers.materialize import (
+                reconcile_certified_version_by_id,
+            )
+
+            reconcile_certified_version_by_id(version_id)
+        except Exception:  # noqa: BLE001 - isolate post-commit reconcile from sibling hooks
+            logger.exception(
+                "env_hub_upstream_post_cert_reconcile_failed",
+                version_id=str(version_id),
+            )
+
+    try:
+        transaction.on_commit(_reconcile, robust=True)
+    except TypeError:
+        transaction.on_commit(_reconcile)
+
+
 def _extract_tar_command(archive_path: str, target_dir: str) -> str:
     quoted_archive = shlex.quote(archive_path)
     quoted_target = shlex.quote(target_dir)
@@ -2134,16 +2156,7 @@ def complete_env_hub_job(
             EnvHubCertification.CERTIFIED.value,
             EnvHubCertification.REJECTED.value,
         ):
-            _reconcile_version_id = locked_version.id
-
-            def _reconcile_upstream_pin_post_cert() -> None:
-                from simulate.services.env_hub.importers.materialize import (
-                    reconcile_certified_version_by_id,
-                )
-
-                reconcile_certified_version_by_id(_reconcile_version_id)
-
-            transaction.on_commit(_reconcile_upstream_pin_post_cert)
+            _schedule_upstream_pin_reconcile_on_commit(locked_version.id)
         publisher_id = (
             locked_version.entry.publisher_id
             if locked_version is not None
@@ -2258,16 +2271,7 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
     locked_version.save(
         update_fields=["certification_status", "certification_report", "updated_at"]
     )
-    _rejected_version_id = locked_version.id
-
-    def _reconcile_rejected_upstream_pin() -> None:
-        from simulate.services.env_hub.importers.materialize import (
-            reconcile_certified_version_by_id,
-        )
-
-        reconcile_certified_version_by_id(_rejected_version_id)
-
-    transaction.on_commit(_reconcile_rejected_upstream_pin)
+    _schedule_upstream_pin_reconcile_on_commit(locked_version.id)
     if publisher_id is not None:
         dispatch_certification_on_commit(
             publisher_id=publisher_id,

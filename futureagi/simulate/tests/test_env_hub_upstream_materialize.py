@@ -674,7 +674,7 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
     assert pin_ok.certifying_version_id is None
     mock_warm.assert_called_once_with(pending_ver)
 
-    # 2. PENDING -> REJECTED -> POINTER (no stuck CERTIFYING)
+    # 2. PENDING -> REJECTED -> REFUSED (no infinite re-materialization / VERSION_EXISTS loop)
     pin_rej = _make_pin(
         repo="FineEnvs/async-cert-rej",
         tier=UpstreamStorageTier.LONG_TAIL,
@@ -685,6 +685,21 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
         name="harbor-async-cert-rej",
         visibility=EnvHubVisibility.PUBLIC,
         title="Async Cert Rejected",
+    )
+    ptr_rej = EnvHubVersion.objects.create(
+        entry=entry_rej,
+        version="0.0.0-ptr",
+        semver_key="000000.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.NONE,
+        published_at=_tz.now(),
     )
     rej_ver = EnvHubVersion.objects.create(
         entry=entry_rej,
@@ -700,15 +715,66 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
         answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
         certification_status=EnvHubCertification.REJECTED,
     )
+    pin_rej.pointer_version = ptr_rej
     pin_rej.certifying_version = rej_ver
-    pin_rej.save(update_fields=["certifying_version", "updated_at"])
+    pin_rej.save(update_fields=["pointer_version", "certifying_version", "updated_at"])
 
     reconcile_certified_version(rej_ver)
     pin_rej.refresh_from_db()
-    assert pin_rej.state == UpstreamPinState.POINTER
+    assert pin_rej.state == UpstreamPinState.REFUSED
     assert pin_rej.certifying_version_id is None
+    assert pin_rej.tombstone_reason == "certification_rejected"
 
-    # 3. Stale CERTIFYING pin past TTL is swept back to POINTER
+    # Subsequent prepare fails fast with 422 NOT_CERTIFIABLE and never dispatches a sandbox.
+    from simulate.services.env_hub.importers.materialize import prepare_upstream_entry
+
+    dispatched: list[str] = []
+
+    class _NoDispatchMat:
+        def request(self, p: EnvHubUpstreamPin) -> str:
+            dispatched.append(str(p.id))
+            return "should-not-run"
+
+    prep_rej = prepare_upstream_entry(
+        "upstream", "harbor-async-cert-rej", materializer=_NoDispatchMat()
+    )
+    assert prep_rej.http_status == 422
+    assert prep_rej.error_code == UpstreamErrorCode.NOT_CERTIFIABLE.value
+    assert dispatched == []
+
+    # 3. Aged CERTIFYING pin whose version is still PENDING or CERTIFYING is NOT reset by sweep!
+    pin_queued = _make_pin(
+        repo="FineEnvs/async-cert-still-pending",
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.CERTIFYING,
+    )
+    entry_q = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-async-cert-still-pending",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Async Cert Queued",
+    )
+    queued_ver = EnvHubVersion.objects.create(
+        entry=entry_q,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.PENDING,
+    )
+    pin_queued.certifying_version = queued_ver
+    pin_queued.save(update_fields=["certifying_version", "updated_at"])
+    EnvHubUpstreamPin.no_workspace_objects.filter(pk=pin_queued.pk).update(
+        updated_at=_tz.now() - timedelta(hours=3)
+    )
+
+    # 4. Stale CERTIFYING pin with null certifying_version IS swept back to POINTER
     pin_stale = _make_pin(
         repo="FineEnvs/async-cert-stale",
         tier=UpstreamStorageTier.LONG_TAIL,
@@ -722,3 +788,108 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
     pin_stale.refresh_from_db()
     assert pin_stale.state == UpstreamPinState.POINTER
     assert pin_stale.certifying_version_id is None
+    pin_queued.refresh_from_db()
+    assert pin_queued.state == UpstreamPinState.CERTIFYING
+    assert pin_queued.certifying_version_id == queued_ver.id
+
+
+@pytest.mark.django_db
+def test_certification_on_commit_hook_isolated_and_prepare_inline_reconcile(
+    django_capture_on_commit_callbacks,
+) -> None:
+    """P1-B + P2: certification on_commit hook runs & isolates sibling hooks; prepare reconciles inline."""
+    from django.db import transaction
+    from django.utils import timezone as _tz
+
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.certification import (
+        _schedule_upstream_pin_reconcile_on_commit,
+    )
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+    )
+    from simulate.services.env_hub.importers.materialize import prepare_upstream_entry
+
+    pub = ensure_upstream_publisher()
+    pin = _make_pin(
+        repo="FineEnvs/on-commit-hook-ok",
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.CERTIFYING,
+    )
+    entry = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-on-commit-hook-ok",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="On Commit Hook OK",
+    )
+    ptr = EnvHubVersion.objects.create(
+        entry=entry,
+        version="0.0.0-ptr",
+        semver_key="000000.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.NONE,
+        published_at=_tz.now(),
+    )
+    ver = EnvHubVersion.objects.create(
+        entry=entry,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.CERTIFIED,
+        certified_at=_tz.now(),
+        published_at=_tz.now(),
+        environment_digest="sha256:" + ("e" * 64),
+        suite_digest="sha256:" + ("s" * 64),
+    )
+    pin.pointer_version = ptr
+    pin.certifying_version = ver
+    pin.save(update_fields=["pointer_version", "certifying_version", "updated_at"])
+
+    # 1. Sibling on_commit hook still runs even if reconcile raises
+    sibling_ran: list[bool] = []
+    with django_capture_on_commit_callbacks(execute=True):
+        with transaction.atomic():
+            with patch(
+                "simulate.services.env_hub.importers.materialize.reconcile_certified_version_by_id",
+                side_effect=RuntimeError("boom"),
+            ):
+                _schedule_upstream_pin_reconcile_on_commit(ver.id)
+                transaction.on_commit(lambda: sibling_ran.append(True))
+    assert sibling_ran == [True]
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.CERTIFYING
+
+    # 2. Inline reconcile in prepare_upstream_entry survives reconcile error without 500
+    with patch(
+        "simulate.services.env_hub.importers.materialize.reconcile_certified_version_by_id",
+        side_effect=RuntimeError("transient-db"),
+    ):
+        res_err = prepare_upstream_entry("upstream", "harbor-on-commit-hook-ok")
+    assert res_err.http_status == 202
+    assert res_err.payload["status"] == "certifying"
+
+    # 3. Inline reconcile promotes CERTIFIED version to SEALED and returns 200
+    with patch(
+        "simulate.services.env_hub.importers.warm.warm_on_certification_success"
+    ):
+        res_ok = prepare_upstream_entry("upstream", "harbor-on-commit-hook-ok")
+    assert res_ok.http_status == 200
+    assert res_ok.payload["status"] == "sealed"
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.SEALED
+    assert pin.sealed_version_id == ver.id
+    assert pin.certifying_version_id is None

@@ -327,6 +327,8 @@ def sweep_stale_materializing_pins(
     cutoff = current_time - timedelta(minutes=stale_after_minutes)
 
     # 1. Reconcile any CERTIFYING pin whose version already reached CERTIFIED or REJECTED.
+    #    Never reset a pin whose certifying_version is still PENDING or CERTIFYING in the
+    #    shared @upstream serial certification queue (queue wait can exceed 60 min).
     certifying_pins = list(
         EnvHubUpstreamPin.no_workspace_objects.select_related("certifying_version")
         .filter(state=UpstreamPinState.CERTIFYING, deleted=False)
@@ -334,12 +336,32 @@ def sweep_stale_materializing_pins(
     stale_cert_reset = 0
     for cpin in certifying_pins:
         cver = cpin.certifying_version
-        if cver is not None and cver.certification_status in (
-            EnvHubCertification.CERTIFIED.value,
-            EnvHubCertification.REJECTED.value,
+        if (
+            cver is not None
+            and not cver.deleted
+            and cver.certification_status
+            in (
+                EnvHubCertification.CERTIFIED.value,
+                EnvHubCertification.REJECTED.value,
+            )
         ):
-            reconcile_certified_version(cver)
-        elif cver is None or cpin.updated_at <= cutoff:
+            try:
+                reconcile_certified_version(cver)
+            except Exception:
+                logger.warning(
+                    "env_hub_upstream_sweep_reconcile_failed",
+                    pin_id=str(cpin.id),
+                    version_id=str(cver.pk),
+                    exc_info=True,
+                )
+        elif (
+            cver is None
+            or cver.deleted
+            or (
+                cver.certification_status == EnvHubCertification.NONE.value
+                and cpin.updated_at <= cutoff
+            )
+        ):
             EnvHubUpstreamPin.no_workspace_objects.filter(
                 pk=cpin.pk,
                 state=UpstreamPinState.CERTIFYING,

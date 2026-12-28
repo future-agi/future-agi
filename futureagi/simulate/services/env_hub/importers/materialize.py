@@ -566,7 +566,7 @@ class SandboxMaterializer(MaterializerPort):
             raise UpstreamIndexError(
                 UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE,
                 "Server-side upstream materialization is unavailable on this deployment; "
-                "use `fi alk env import` locally.",
+                "use `alk env import` locally.",
                 status_code=501,
             )
         return pin_to_upstream_ref(pin)
@@ -749,11 +749,18 @@ class SandboxMaterializer(MaterializerPort):
 
             if version.certification_status == EnvHubCertification.CERTIFIED.value:
                 promote_sealed_version(pin, version)
-                from simulate.services.env_hub.importers.warm import (
-                    warm_on_certification_success,
-                )
+                try:
+                    from simulate.services.env_hub.importers.warm import (
+                        warm_on_certification_success,
+                    )
 
-                warm_on_certification_success(version)
+                    warm_on_certification_success(version)
+                except Exception:
+                    logger.warning(
+                        "env_hub_upstream_sync_cert_warm_failed",
+                        version_id=str(version.pk),
+                        exc_info=True,
+                    )
             else:
                 with transaction.atomic():
                     locked = (
@@ -806,8 +813,9 @@ def reconcile_certified_version(
 
     - ``CERTIFIED`` -> ``promote_sealed_version`` (clears ``certifying_version``, yanks
       superseded pointer, sets ``SEALED``) followed by ``warm_on_certification_success``.
-    - ``REJECTED`` -> clears ``certifying_version`` and resets ``state`` back to ``POINTER``
-      (allowing retry or inspection without leaving the pin stuck forever).
+    - ``REJECTED`` -> clears ``certifying_version`` and marks ``state = REFUSED``
+      (``tombstone_reason = "certification_rejected"``) so subsequent prepares fail fast
+      instead of re-running an E2B sandbox import into ``VERSION_EXISTS`` on every call.
     """
     status = version.certification_status
     if status not in (
@@ -834,8 +842,17 @@ def reconcile_certified_version(
             promoted = promote_sealed_version(pin, version)
         else:
             pin.certifying_version = None
-            pin.state = UpstreamPinState.POINTER
-            pin.save(update_fields=["certifying_version", "state", "updated_at"])
+            pin.state = UpstreamPinState.REFUSED
+            if not pin.tombstone_reason:
+                pin.tombstone_reason = "certification_rejected"
+            pin.save(
+                update_fields=[
+                    "certifying_version",
+                    "state",
+                    "tombstone_reason",
+                    "updated_at",
+                ]
+            )
             return pin
 
     try:
@@ -961,9 +978,17 @@ def prepare_upstream_entry(
         pin.state == UpstreamPinState.CERTIFYING
         and pin.certifying_version_id is not None
     ):
-        reconciled = reconcile_certified_version_by_id(pin.certifying_version_id)
-        if reconciled is not None:
-            pin.refresh_from_db()
+        try:
+            reconciled = reconcile_certified_version_by_id(pin.certifying_version_id)
+            if reconciled is not None:
+                pin.refresh_from_db()
+        except Exception:
+            logger.warning(
+                "env_hub_upstream_prepare_reconcile_failed",
+                pin_id=str(pin.id),
+                version_id=str(pin.certifying_version_id),
+                exc_info=True,
+            )
 
     # Tombstoned pins or yanked/deleted sealed versions ALWAYS return 410 WITHOUT bumping last_used_at.
     if (
@@ -1003,6 +1028,16 @@ def prepare_upstream_entry(
         )
 
     if pin.state == UpstreamPinState.REFUSED:
+        if pin.tombstone_reason == "certification_rejected":
+            return PrepareResult(
+                http_status=422,
+                payload={},
+                error_code=UpstreamErrorCode.NOT_CERTIFIABLE.value,
+                error_message=(
+                    f"Upstream environment '{ref_str}' failed certification and cannot be sealed."
+                ),
+                error_extra={"pin_id": str(pin.id)},
+            )
         return PrepareResult(
             http_status=409,
             payload={},
