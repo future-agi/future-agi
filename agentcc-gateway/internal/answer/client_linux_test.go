@@ -53,7 +53,7 @@ func TestALargeEventBoundsTheConnectionOfItsClient(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			if test.refused {
-				setAhead = func(*net.TCPConn, int) (int, bool) { return 0, false }
+				setAhead = func(syscall.Conn, int) (int, bool) { return 0, false }
 				t.Cleanup(func() { setAhead = real })
 			}
 			m := NewMemory(1)

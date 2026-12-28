@@ -51,7 +51,8 @@ func aheadOfPeer(t *testing.T, client net.Addr) int {
 }
 
 // Each listener that serves the routes for models bounds what a connection takes ahead of a
-// client for a stream with large events, but not for HTTP/2.
+// client for a stream with large events. Over HTTP/2 a connection always takes little ahead
+// (TestTheHTTPSListenerEndsStoppedHTTP2Clients).
 func TestEachListenerBoundsWhatASlowClientLeaves(t *testing.T) {
 	seen := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,18 +88,14 @@ func TestEachListenerBoundsWhatASlowClientLeaves(t *testing.T) {
 	go func() { _ = internal.internalServer.Serve(l) }()
 	t.Cleanup(func() { _ = internal.internalServer.Close() })
 
-	for _, test := range []struct {
-		name, url string
-		h2        bool
-	}{
-		{"plain", "http://" + g.httpAddr, false},
-		{"HTTPS", g.httpsURL, false},
-		{"HTTPS with HTTP/2", g.httpsURL, true},
-		{"before the start has ended", "http://" + early.Addr(), false},
-		{"internal", "http://" + l.Addr().String(), false},
+	for name, url := range map[string]string{
+		"plain":                      "http://" + g.httpAddr,
+		"HTTPS":                      g.httpsURL,
+		"before the start has ended": "http://" + early.Addr(),
+		"internal":                   "http://" + l.Addr().String(),
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			c := g.client(test.h2)
+		t.Run(name, func(t *testing.T) {
+			c := g.client(false)
 			var client net.Addr
 			c.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 				conn, err := new(net.Dialer).DialContext(ctx, network, addr)
@@ -108,20 +105,20 @@ func TestEachListenerBoundsWhatASlowClientLeaves(t *testing.T) {
 				return conn, err
 			}
 			defer c.CloseIdleConnections()
-			resp, err := c.Post(test.url+"/v1/chat/completions", "application/json",
+			resp, err := c.Post(url+"/v1/chat/completions", "application/json",
 				strings.NewReader(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK || (resp.ProtoMajor == 2) != test.h2 {
+			if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 1 {
 				body, _ := io.ReadAll(resp.Body)
 				t.Fatalf("%s %s: %s", resp.Proto, resp.Status, body)
 			}
 			if _, err := io.CopyN(io.Discard, resp.Body, 300_000); err != nil {
 				t.Fatal(err)
 			}
-			if size := aheadOfPeer(t, client); (size == 128<<10) == test.h2 {
+			if size := aheadOfPeer(t, client); size != 128<<10 {
 				t.Errorf("the connection takes %d ahead", size)
 			}
 			select {

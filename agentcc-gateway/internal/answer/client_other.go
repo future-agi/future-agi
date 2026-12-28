@@ -2,7 +2,7 @@
 
 package answer
 
-import "net"
+import "syscall"
 
 // setAhead can set nothing here.
-var setAhead = func(*net.TCPConn, int) (before int, done bool) { return 0, false }
+var setAhead = func(syscall.Conn, int) (before int, done bool) { return 0, false }

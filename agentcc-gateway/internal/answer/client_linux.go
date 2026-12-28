@@ -1,16 +1,13 @@
 package answer
 
-import (
-	"net"
-	"syscall"
-)
+import "syscall"
 
 // tcpNotSentLowat is TCP_NOTSENT_LOWAT, which package syscall does not have.
 const tcpNotSentLowat = 25
 
 // setAhead lets c take no more than about size bytes that it cannot send yet, and returns
 // the size before. It reports whether the system does so: some refuse it.
-var setAhead = func(c *net.TCPConn, size int) (before int, done bool) {
+var setAhead = func(c syscall.Conn, size int) (before int, done bool) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return 0, false

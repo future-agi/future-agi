@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"syscall"
 )
 
 // clientAhead is what the connection to a client takes of a stream with large events before
@@ -50,13 +51,20 @@ func boundAhead(c net.Conn) (unbound func()) {
 		}
 		c = t.NetConn()
 	}
-	t, ok := c.(*net.TCPConn)
+	s, ok := c.(syscall.Conn)
 	if !ok {
 		return nil
 	}
-	before, ok := setAhead(t, clientAhead)
+	before, ok := setAhead(s, clientAhead)
 	if !ok {
 		return nil
 	}
-	return func() { setAhead(t, before) }
+	return func() { setAhead(s, before) }
+}
+
+// TakeLittleAhead lets c take no more than about size bytes that it cannot send yet. It
+// reports whether the system does so.
+func TakeLittleAhead(c syscall.Conn, size int) bool {
+	_, done := setAhead(c, size)
+	return done
 }
