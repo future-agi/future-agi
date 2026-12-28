@@ -22,7 +22,9 @@ const loadMap = () => import("./LiveMap");
 export function useEarlyMapRead(projectId, landing, params) {
   const client = useContext(QueryClientContext);
   const map = Boolean(landing && projectId && params?.get("view") === "map");
-  const plain = map && !params.has("cohort") && !params.has("filters");
+  const plain =
+    map &&
+    !["cohort", "filters", "start", "end"].some((name) => params.has(name));
   const lens = params?.get("map") === "did" ? "did" : params?.get("lens");
   const days = params?.get("days") || null;
   useEffect(() => {

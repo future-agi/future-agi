@@ -70,25 +70,27 @@ export function later(ms) {
   return `${lasted(ms)} later`;
 }
 
+// In the browser's own language, as the lists a session is opened from write
+// their times: "5:01 PM" there is not "17:01" here.
 export const clock = (date) =>
-  date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 /** With its seconds, as every turn says when it began. */
-export const time = (date) => date.toLocaleTimeString("en-GB");
+export const time = (date) => date.toLocaleTimeString();
 export const dayOf = (date) =>
-  date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 export const sameDay = (a, b) => a.toDateString() === b.toDateString();
 
 /** The full moment, to find it again in one's own logs. */
 export function moment(date) {
-  const day = date.toLocaleDateString("en-GB", {
+  const day = date.toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
     year: "numeric",
   });
-  const zone = new Intl.DateTimeFormat("en-GB", { timeZoneName: "short" })
+  const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
     .formatToParts(date)
     .find((part) => part.type === "timeZoneName")?.value;
-  return `${day}, ${date.toLocaleTimeString("en-GB")}, ${zone}`;
+  return `${day}, ${time(date)}, ${zone}`;
 }
 
 /** A Date, or null for a time that isn't there or can't be read. */

@@ -1452,7 +1452,7 @@ describe("InsightsView", () => {
       }),
     );
     expect(
-      await screen.findByRole("button", { name: "Open session's traces" }),
+      await screen.findByRole("button", { name: "Open session" }),
     ).toBeInTheDocument();
   });
 
@@ -1621,7 +1621,7 @@ describe("InsightsView", () => {
     expect(
       await screen.findByRole(
         "button",
-        { name: "Open session's traces" },
+        { name: "Open session" },
         { timeout: 4000 },
       ),
     ).toBeInTheDocument();

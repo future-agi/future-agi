@@ -88,6 +88,7 @@ vi.mock("../ReplaySessions/store", () => {
 import SessionGrid from "../Session-grid";
 import * as listCursorPagination from "src/utils/listCursorPagination";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
+import { rereadTopics } from "../../../topics/explore/observe/observeTopicColumn";
 import { useTopicFilterMeta } from "../../../topics/explore/topicFilterStore";
 
 const sessionResponse = ({
@@ -815,6 +816,38 @@ describe("SessionGrid walked through from an open session", () => {
     gridState.drawer = null;
   });
   afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("reads a topic's list again once the screen is closed after a removal, and after Undo", async () => {
+    const topicGrid = (lens) => (
+      <SessionGrid
+        {...props}
+        filters={lastWeek}
+        topicColumn={{ filterLens: lens }}
+      />
+    );
+    const move = () => act(async () => rereadTopics("project-1", ["u1"]));
+    const { rerender } = render(topicGrid("want"));
+    answer(1, 5, null);
+    const first = await showPage(1);
+    const { refreshServerSide } = first.api;
+    await press(first, 2);
+    refreshServerSide.mockClear();
+    await move();
+    // The open session is walked through the list it was opened from.
+    expect(refreshServerSide).not.toHaveBeenCalled();
+    expect(walk()).toMatchObject({ index: 1, total: 5 });
+    await act(async () => gridState.drawer.onClose());
+    expect(refreshServerSide).toHaveBeenCalledTimes(1);
+    // Undo in the message that is still there.
+    await move();
+    expect(refreshServerSide).toHaveBeenCalledTimes(2);
+
+    // Of a list that names no topic nothing changed.
+    rerender(topicGrid(undefined));
+    refreshServerSide.mockClear();
+    await move();
+    expect(refreshServerSide).not.toHaveBeenCalled();
+  });
 
   it("goes up and down the rows, across the pages, without a request", async () => {
     render(grid());

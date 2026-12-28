@@ -267,6 +267,38 @@ def test_an_open_suggestion_is_updated_not_duplicated(project, namer):
     assert namer == []
 
 
+def test_a_suggestion_named_by_its_words_is_named_once_the_model_can(
+    project, namer, monkeypatch
+):
+    """The night it was found the model could not be used. Later nights only
+    counted it, so "refund · status" stayed on the map until someone decided."""
+    from ee.agenthub.topics import naming
+
+    group(project, REFUND, 40)
+    (item,) = emerging.find_emerging(str(project.id), LENS, model_allowed=False)
+    assert item.proposed_name == "refund · status"
+
+    # Still no answer: the words stay.
+    with monkeypatch.context() as down:
+        down.setattr(
+            naming, "name_group", lambda *_, **__: ("status · refund", "", "keywords")
+        )
+        emerging.find_emerging(str(project.id), LENS)
+    item.refresh_from_db()
+    assert item.proposed_name == "refund · status"
+
+    emerging.find_emerging(str(project.id), LENS)
+    item.refresh_from_db()
+    assert item.proposed_name == "Refund status questions"
+    assert item.description == "Asks where a refund is."
+
+    # Named, it is not asked about again.
+    asked = len(namer)
+    emerging.find_emerging(str(project.id), LENS)
+    assert len(namer) == asked == 1
+    assert TopicReviewItem.objects.filter(project=project).count() == 1
+
+
 def _remove(project, facts):
     """As deleting their sessions does, after the run loaded them."""
     ids = [fact.unit_id for fact in facts]
