@@ -369,6 +369,61 @@ describe("the sign-in gets too old while the Console is open", () => {
     await waitFor(() => expect(keysIn(posted)).toHaveLength(2));
   });
 
+  it("opens no second prompt while the Console's own step-up is open", async () => {
+    server.fresh = true;
+    await openConsole();
+    await askForStepUp();
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Run a command in the Console",
+    );
+    server.fresh = false;
+    await hello();
+
+    expect(
+      await screen.findByTestId("omega-console-reauth-notice"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(callsTo(STATUS)).toHaveLength(1));
+    await act(flush);
+    // `hidden` also finds a dialog that lies below another one.
+    expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Run a command in the Console",
+    );
+
+    // Cancelled there: the line is enough, no other prompt follows.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByTestId("omega-console-reauth-notice"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm it's you" }));
+    await typePassword("right");
+    await waitFor(() =>
+      expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull(),
+    );
+  });
+
+  it("gives way to the step-up that the Console asks for meanwhile", async () => {
+    server.fresh = true;
+    await openConsole();
+    server.fresh = false;
+    await hello();
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Confirm it's you to use Omega Console",
+    );
+
+    await askForStepUp();
+    await waitFor(() =>
+      expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(1),
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "Run a command in the Console",
+    );
+    await typePassword("right");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+  });
+
   it("lets a confirmation go on when the list of methods arrives late", async () => {
     server.fresh = true;
     const status = heldBack();

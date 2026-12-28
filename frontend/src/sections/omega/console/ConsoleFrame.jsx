@@ -100,6 +100,7 @@ export default function ConsoleFrame({
   const { onStatusChange: keyStatusChange, forgetFailure } = key;
   const needsReauth = key.mintFailure === MINT_STATE.REAUTH;
   const [opening, setOpening] = useState(0);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
   // An open Console asks for its next key in place and keeps what the person
   // typed. One that never opened is loaded afresh.
   const onConfirmed = useCallback(() => {
@@ -109,6 +110,7 @@ export default function ConsoleFrame({
   const reauth = useConsoleReauth({
     needed: needsReauth,
     open: connected,
+    stepUpOpen,
     mintAssertion: mintAssertion || fallbackMinter,
     onConfirmed,
   });
@@ -284,6 +286,7 @@ export default function ConsoleFrame({
         onStatusChange={onStatusChange}
         onTelemetry={onTelemetry}
         onBadge={onBadge}
+        onStepUpOpenChange={setStepUpOpen}
         allow={frame.allow}
         sandbox={frame.sandbox}
       />

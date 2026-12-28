@@ -69,11 +69,19 @@ const ANY_METHOD = () => ({
  * @param {object} options
  * @param {boolean} options.needed  the exchange asks for a confirmation
  * @param {boolean} options.open  the Console is open: the prompt comes by itself
+ * @param {boolean} [options.stepUpOpen]  the Console's own step-up dialog is
+ *   open; it renews the same sign-in, so this prompt stays away
  * @param {(options: {count: number}) => Promise<object>} options.mintAssertion
  * @param {() => void} options.onConfirmed  keys can be minted again
  * @returns {{ copy: object, action: object, dialog: React.ReactNode, signIn: () => void }}
  */
-export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
+export function useConsoleReauth({
+  needed,
+  open,
+  stepUpOpen = false,
+  mintAssertion,
+  onConfirmed,
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const { logout } = useSafeAuthContext();
@@ -89,7 +97,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
   const askedFor = useRef(false);
   const latest = useRef({});
   latest.current = {
-    promptsItself: open,
+    promptsItself: open && !stepUpOpen,
     mintAssertion,
     onConfirmed,
   };
@@ -137,6 +145,10 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
       setKnown(null);
     };
   }, [needed, close]);
+
+  useEffect(() => {
+    if (stepUpOpen) close();
+  }, [stepUpOpen, close]);
 
   // The step-up, then one exchange to see that it opens the Console. That key
   // is not used and simply expires.
