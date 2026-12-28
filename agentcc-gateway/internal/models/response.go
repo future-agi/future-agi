@@ -31,6 +31,10 @@ type ChatCompletionResponse struct {
 	// SchemaMissed says that the answer never matched the schema it was asked for,
 	// and that the same request can succeed: it is not cached.
 	SchemaMissed bool `json:"-"`
+
+	// CallsWhole says that the provider went on after the last tool call: it is whole,
+	// also when the answer ended at its limit.
+	CallsWhole bool `json:"-"`
 }
 
 func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {

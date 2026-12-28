@@ -1,5 +1,5 @@
 import { getRandomId, safeParse } from "src/utils/utils";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { AnnotationLabelTypes, PROJECT_SOURCE } from "src/utils/constants";
 import { SpanTypes } from "src/utils/constant";
@@ -484,6 +484,25 @@ export const applyQuickFilters =
       setFilters((prev) => avoidDuplicateFilterSet(prev || [], extraFilter));
     }
   };
+
+export const PROJECT_SWITCHER_LIMIT = 50;
+
+export const useProjectSwitcherPage = (searchText, enabled) =>
+  useQuery({
+    queryKey: ["project-list", "switcher", searchText || ""],
+    queryFn: () =>
+      axios.get(endpoints.project.listProjects(), {
+        params: {
+          project_type: "observe",
+          limit: PROJECT_SWITCHER_LIMIT,
+          ...(searchText ? { name: searchText } : {}),
+        },
+      }),
+    select: (data) => data.data?.result,
+    placeholderData: keepPreviousData,
+    staleTime: 1 * 60 * 1000,
+    enabled,
+  });
 
 export const useProjectList = (search_text, enabled = true) => {
   const payload = {};

@@ -97,6 +97,25 @@ function formatRowStatus(row, modeOptions, canChange) {
   }
 
   if (row.data_type === "gateway_logs") {
+    if (row.mode_from_before) {
+      const [{ label }] = resolveGatewayLogStorageOptions([
+        row.mode_from_before,
+      ]);
+      if (canChange) return `${label} · stored as before`;
+      return (
+        <>
+          {`${label} · stored as before, can be switched off in the `}
+          <Link
+            component={RouterLink}
+            href={logStorageHref()}
+            color="text.link"
+            underline="hover"
+          >
+            gateway config
+          </Link>
+        </>
+      );
+    }
     if (row.mode_of_gateway_config) {
       const [{ label }] = resolveGatewayLogStorageOptions([
         row.mode_of_gateway_config,
@@ -159,6 +178,9 @@ function buildRows(apiData, normalizedPlan) {
   // Logs are stored in this mode while none is saved here.
   const modeOfGatewayConfig =
     apiData?.gateway_log_storage?.mode_of_gateway_config || undefined;
+  // The same, for an organization that was there before storage had a price.
+  const modeFromBefore =
+    apiData?.gateway_log_storage?.mode_from_before || undefined;
   const topLevelAllowCustomDays = Boolean(apiData?.allow_custom_days);
 
   if (serverRows && serverRows.length > 0) {
@@ -174,6 +196,7 @@ function buildRows(apiData, normalizedPlan) {
       const rowLogMode =
         dataType === "gateway_logs"
           ? modeOfGatewayConfig ||
+            modeFromBefore ||
             row.gateway_log_storage_mode ||
             row.log_storage_mode ||
             topLevelLogMode
@@ -192,6 +215,8 @@ function buildRows(apiData, normalizedPlan) {
         log_storage_mode: rowLogMode,
         mode_of_gateway_config:
           dataType === "gateway_logs" ? modeOfGatewayConfig : undefined,
+        mode_from_before:
+          dataType === "gateway_logs" ? modeFromBefore : undefined,
         allow_custom_days: Boolean(
           row.allow_custom_days ?? topLevelAllowCustomDays,
         ),

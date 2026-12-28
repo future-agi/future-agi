@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import types
 import uuid
 
@@ -248,20 +249,27 @@ def test_the_lens_steps_call_refit_and_emerging(
 ):
     live(observe_project)
     calls = []
-    fake_refit = types.SimpleNamespace(
-        refit=lambda project_id, lens: (
-            calls.append(("refit", lens))
-            or {"version": 2, "drifted": False, "topics": 3}
-        )
-    )
+    clock = []
+
+    def refit(project_id, lens):
+        clock.append(time.monotonic())
+        calls.append(("refit", lens))
+        return {"version": 2, "drifted": False, "topics": 3}
+
+    def grow(project_id, lens, *, model_allowed=True, began=None):
+        clock.insert(0, began)
+        calls.append(("grow", lens, model_allowed))
+        return 4
+
+    fake_refit = types.SimpleNamespace(refit=refit)
     fake_emerging = types.SimpleNamespace(
         find_emerging=lambda project_id, lens, *, model_allowed=True: (
             calls.append(("emerging", lens, model_allowed)) or ["a", "b"]
         )
     )
-    monkeypatch.setattr(
-        night, "_ee", lambda module: fake_refit if module == "refit" else fake_emerging
-    )
+    fake_grow = types.SimpleNamespace(grow=grow)
+    modules = {"refit": fake_refit, "grow": fake_grow, "emerging": fake_emerging}
+    monkeypatch.setattr(night, "_ee", modules.__getitem__)
     monkeypatch.setattr(night, "_model_allowed", lambda organization_id: False)
 
     pid = str(observe_project.id)
@@ -269,9 +277,18 @@ def test_the_lens_steps_call_refit_and_emerging(
         "version": 2,
         "drifted": False,
         "topics": 3,
+        "grown": 4,
     }
     assert night.run_emerging_lens(pid, "want") == {"items": 2}
-    assert calls == [("refit", "want"), ("emerging", "want", False)]
+    # The topics a lens lacks come before the suggestions on what is left.
+    assert calls == [
+        ("refit", "want"),
+        ("grow", "want", False),
+        ("emerging", "want", False),
+    ]
+    # Its time counts from before the refit: one activity runs both.
+    began, refitted_at = clock
+    assert began <= refitted_at
 
 
 @pytest.fixture
@@ -337,7 +354,7 @@ def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
     want = night.run_refit_lens(pid, "want")
     night.run_refit_lens(pid, "short")
 
-    assert want == {"version": 2, "drifted": True, "topics": 2}
+    assert want == {"version": 2, "drifted": True, "topics": 2, "grown": 0}
     assert new_model_night.plans == 2
     assert _models(observe_project, "want") == ["m2", "m2"]
     assert _models(observe_project, "short") == ["m2"]
@@ -347,11 +364,17 @@ def test_a_lens_changed_while_it_was_planned_takes_the_new_model_the_same_night(
         observe_project,
         "sessions",
         "s1",
+        lens_readings={
+            lens: {"label": "", "answer": "A late refund"} for lens in ("want", "short")
+        },
+        failure_present=True,
         embeddings={"want": [1.0, 0.0], "short": [1.0, 0.0]},
         embed_model=config.embed_model,
     )
     placed = assign.assign_fact(observe_project, fact, ["want", "short"])
-    assert set(placed) == {"want", "short"} and all(placed.values())
+    # A lens left on the old model would be passed over. The two topics of
+    # "want" are as near as each other, so the unit is in neither.
+    assert set(placed) == {"want", "short"} and placed["short"]
 
 
 @pytest.mark.django_db
