@@ -206,7 +206,8 @@ NOT_INCLUDED = {
         "and a CSV document has the header X-Not-Included. "
     ),
     "InvoicesPage": (
-        "The ledger does not hold invoices yet: not_included names the address that has them. "
+        "Invoices are read at the payment provider. When it does not answer, or an invoice of the "
+        "billing page has no counterpart there, not_included names the address that shows them all. "
     ),
 }
 
@@ -214,7 +215,8 @@ NOT_INCLUDED = {
 def read_contract(name, query=(), *, workspace=False, csv=False):
     description = (
         "Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. "
-        "No payment-provider request is made. Unknown query parameters are rejected. "
+        + ("" if name == "InvoicesPage" else "No payment-provider request is made. ")
+        + "Unknown query parameters are rejected. "
     ) + NOT_INCLUDED.get(name, "")
     if workspace:
         description += "A workspace administrator may read this workspace. A foreign workspace is not found; a conflicting X-Workspace-Id is forbidden. "
