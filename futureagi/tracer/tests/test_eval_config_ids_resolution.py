@@ -1032,8 +1032,8 @@ def test_non_observe_span_list_shows_pass_fail_lists_as_pass_rate(monkeypatch):
         str(pass_fail.id),
         str(choices.id),
     ]
-    analytics.execute_ch_query.side_effect = lambda query, *_a, **_k: (
-        SimpleNamespace(data=eval_rows if query == "EVAL_QUERY" else [])
+    analytics.execute_ch_query.side_effect = lambda query, *_a, **_k: SimpleNamespace(
+        data=eval_rows if query == "EVAL_QUERY" else []
     )
 
     monkeypatch.setattr(observation_span_view, "SpanListQueryBuilderV2", _Builder)
