@@ -8,10 +8,11 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from accounts.key_cache import revoke_keys_on_commit
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import (
     Workspace,
     WorkspaceMembership,
@@ -931,6 +932,12 @@ def _apply_workspace_access(
 
             schedule_virtual_bundle_group_resync(
                 organization.id, workspace_ids=revoked_ws_ids
+            )
+            revoke_keys_on_commit(
+                OrgApiKey.no_workspace_objects.filter(
+                    user_id=target_user_id, workspace_id__in=revoked_ws_ids
+                ),
+                disable=False,
             )
 
 
