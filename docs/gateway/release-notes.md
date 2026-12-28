@@ -349,6 +349,23 @@ Proof: `TestEventsThatArriveTogetherLeaveTogether`,
 `TestATimeLimitSendsTheTextBeforeTheWorkAtTheEnd`, `TestAStreamEndsWithItsClient`,
 `TestStreamsThatNeverWaitLetOtherWorkRun`.
 
+### Calls of a key without a guardrail policy take less processor time
+
+- A guardrail policy for chosen keys needs a record that the whole request and the whole
+  answer were checked. The gateway makes fewer of these records for a key that no policy
+  names. The organization's own checks are the same as before.
+- A key that gets a policy while one of its calls runs is under it from its next call on, as
+  before.
+
+**Who notices:** people who run a gateway. **What to do:** nothing.
+
+Proof: `TestKeyHasNoPolicyOnlyWhenTheHeldSnapshotSaysSo`, `TestKeyHasNoPolicyForTheWholeCall`,
+`TestTheCopyForTheChecksGetsAReceiptOnlyForAKeyWithAPolicy`,
+`TestAnAnswerWithoutAReceiptIsHeldWhenItsCheckBecomesRequired`,
+`TestTheReceiptOfAnEarlierAnswerDoesNotReleaseALaterOne`,
+`TestAKeyGetsAPolicyWhileItsCallRuns`, `TestAStoredResponseIsReadUnderTheKeysPolicy`,
+`TestACachedAnswerIsNotServedPastANewPolicy`.
+
 ### An answer that is cut in the middle of a tool call reaches a Messages client
 
 - A Messages client (`/v1/messages`, not streamed) with a model of a provider in OpenAI's

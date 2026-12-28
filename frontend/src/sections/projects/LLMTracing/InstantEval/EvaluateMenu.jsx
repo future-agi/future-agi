@@ -39,8 +39,8 @@ ActionLock.propTypes = {
  *
  * With the Insights hub on, each item says in one short line what it does
  * and its tooltip says the rest and where the result lands (Insights › Ask,
- * Reports or Topics). `topicsHref` then adds, after a divider, "Sort into
- * topics · Always on", a link to the project's Topics.
+ * the Insights tab or Insights › Topics). `topicsHref` then adds, after a
+ * divider, "Sort into topics · Always on", a link to the project's Topics.
  */
 export default function EvaluateMenu({
   unit,
@@ -75,7 +75,7 @@ export default function EvaluateMenu({
       detail: hub
         ? "New report"
         : `Start an Insights report on these ${meta.plural}.`,
-      tip: `A report on these ${meta.plural}. Result: Insights › Reports`,
+      tip: `A report on these ${meta.plural}. Result: in the Insights tab`,
       feature: CAPABILITY.INSIGHTS,
       onClick: onFindPatterns,
     },

@@ -1975,7 +1975,7 @@ export default function AskComposer({
             {title}
             <HubInfo
               name="About Ask"
-              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use Reports.`}
+              tip={`Scores each ${meta.noun} with your question. Jev, Future AGI's AI reviewer, answers it for a sample or every one; first answers land in seconds. To find the reasons behind a number, use the Insights tab.`}
             />
           </Stack>
         ) : (

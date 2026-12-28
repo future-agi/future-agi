@@ -849,7 +849,8 @@ export const CHIP_LABELS = {
   grew: "Grew",
   fewer: "Fewer",
   worth_a_look: "Worth a look",
-  from_reports: "From Reports",
+  // Not "From Insights": every topic is in Insights, the hub's own name.
+  from_reports: "From a report",
   from_review: "From review",
   from_ask: "From Ask",
   // What to fix first's kinds of fix.

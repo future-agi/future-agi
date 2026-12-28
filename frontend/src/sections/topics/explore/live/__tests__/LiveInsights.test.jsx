@@ -2131,7 +2131,7 @@ describe("Who is hit hardest, row by row", () => {
     );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Explain in Reports: why is Refund status worse on Prompt v2.4",
+        name: "Explain in Insights: why is Refund status worse on Prompt v2.4",
       }),
     );
     expect(onOpen).toHaveBeenCalledWith(

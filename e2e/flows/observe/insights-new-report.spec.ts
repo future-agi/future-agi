@@ -74,7 +74,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       'sign in through the sign-in page',
       'open Tracing from the sidebar and click the project\'s row, which opens its Traces view',
       'hold every sessions check from here on (the real request is delayed, then continued; nothing is stubbed)',
-      'choose Find patterns in the Traces view\'s Evaluate menu (a New report on Traces, in the Insights hub\'s Reports), then the rail\'s New report (a fresh form)',
+      'choose Find patterns in the Traces view\'s Evaluate menu (a New report on Traces, in the hub\'s Insights tab), then the rail\'s New report (a fresh form)',
       'click the already-selected Sessions unit',
       'see the estimate go out for sessions while the check is still held, and Run report kept off with the license reason',
       'release the check: Run report stays off with the same reason',
@@ -197,7 +197,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/llm-tracing`));
     }, { timeout: 2 * UI_READY });
 
-    await test.step('UI: Find patterns opens the hub\'s Reports on Traces, and the rail\'s New report opens a fresh form', async () => {
+    await test.step('UI: Find patterns opens the hub\'s Insights tab on Traces, and the rail\'s New report opens a fresh form', async () => {
       await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
       // Hold the check from here on; only the one-row whole-project check is held. The form that Find
       // patterns opens sends it too, and an answer to that one is an answer for the fresh form as well
@@ -214,7 +214,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
         && (res.request().postDataJSON() as { unit: string }).unit === 'traces', { timeout: UI_READY });
       await page.getByRole('menu').getByRole('menuitem').filter({ hasText: FIND_PATTERNS }).click();
       // With the Insights hub on (the E2E frontend's build), the hub is the
-      // only home of Reports: observeHandoff.js insightsReportLink.
+      // only home of reports: observeHandoff.js insightsReportLink.
       await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports\\?(.*&)?new=1`));
       await ui(page.getByRole('group', { name: UNIT_GROUP }).getByRole('button', { name: 'Traces', exact: true }))
         .toHaveAttribute('aria-pressed', 'true');
