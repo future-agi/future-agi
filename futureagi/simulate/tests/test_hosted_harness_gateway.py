@@ -16427,6 +16427,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
         self.created_calls: list[dict] = []
+        self.updated_calls: list[tuple[str, dict]] = []
         self._seq = 0
 
     def create_key(self, **kwargs):
@@ -16436,6 +16437,10 @@ class _FakeEphemeralGatewayAdminClient:
         self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
+    def update_key(self, key_id: str, **kwargs) -> dict:
+        self.updated_calls.append((key_id, kwargs))
+        return {"id": key_id}
+
     def revoke_key(self, key_id: str) -> None:
         self.revoked_ids.append(key_id)
 
@@ -16443,6 +16448,7 @@ class _FakeEphemeralGatewayAdminClient:
         self.minted_ids.clear()
         self.revoked_ids.clear()
         self.created_calls.clear()
+        self.updated_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -18460,3 +18466,65 @@ def test_renew_chat_idle_window_fences_expired_and_reclaimed_leases(
     assert lease.state == HostedHarnessConversationLease.State.ACTIVE
     assert lease.provider_ref == "sbx-successor-ref"
     assert slot_renewals == []
+
+
+@pytest.mark.django_db
+def test_renew_chat_idle_window_extends_ephemeral_sandbox_key_expiry(
+    organization, monkeypatch
+):
+    from django.core.cache import cache
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+    from simulate.services.sandbox_ephemeral_key import (
+        _ACTIVE_KEY_IDS,
+        remember_ephemeral_sandbox_key_alias,
+    )
+
+    _ACTIVE_KEY_IDS.clear()
+    cache.clear()
+
+    job, _ = create_hosted_job(
+        organization,
+        _remote_launch_payload(),
+        idempotency_key="chat-renew-extends-key-expiry",
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    lease = HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=conversation,
+        provider_ref="sbx-chat-key-extend",
+        state=HostedHarnessConversationLease.State.ACTIVE,
+        token_hash="t" * 64,
+        fence_hash="f" * 64,
+        expires_at=timezone.now() + timedelta(minutes=5),
+        heartbeat_at=timezone.now(),
+    )
+
+    admin = _FakeEphemeralGatewayAdminClient()
+    remember_ephemeral_sandbox_key_alias(lease.provider_ref, "ek-chat-renew", 600)
+    monkeypatch.setattr(f"{_GATEWAY}.renew_slot_lease", lambda _ref, _ttl: 1)
+
+    client = _Daytona()
+    gateway = _make_gateway_with_client(client)
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=admin,
+    ):
+        before = timezone.now()
+        assert gateway._renew_chat_idle_window(lease) is True
+        assert len(admin.updated_calls) == 1
+        key_id, kwargs = admin.updated_calls[0]
+        assert key_id == "ek-chat-renew"
+        assert kwargs["expires_at"] > before
+
+        # Once released, a late renewal does not extend the gateway key expiry.
+        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
+            state=HostedHarnessConversationLease.State.RELEASED
+        )
+        assert gateway._renew_chat_idle_window(lease) is False
+        assert len(admin.updated_calls) == 1

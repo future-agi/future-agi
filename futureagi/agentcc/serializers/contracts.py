@@ -380,6 +380,21 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
     catalog = serializers.BooleanField(required=False)
     credential_vault = serializers.BooleanField(required=False)
     client_oauth = serializers.BooleanField(required=False)
+    upstream_oauth = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether people can sign in to connector apps and MCP servers with "
+            "an account at the vendor."
+        ),
+    )
+    k2_apps = serializers.BooleanField(
+        required=False,
+        help_text="Whether the Google and Microsoft sign-in apps are offered.",
+    )
+    connector_oauth_callback_v2 = serializers.BooleanField(
+        required=False,
+        help_text="Whether a finished sign-in leads back to the app it was for.",
+    )
     tool_call_explorer = serializers.BooleanField(
         required=False,
         help_text="Whether this deployment lists MCP tool calls in the Call log.",
@@ -518,6 +533,17 @@ class GatewayMutationResultSerializer(serializers.Serializer):
         help_text="Saved checks with a mistake, and what each does all the same.",
     )
     budget = serializers.CharField(required=False, allow_blank=True)
+    budget_warning = serializers.CharField(
+        required=False,
+        help_text="The key budgets that no gateway API key matches: not in force.",
+    )
+    period = serializers.CharField(
+        required=False,
+        help_text=(
+            "Period that the saved Organization or Hard limit counts over. One that "
+            "is sent without a period keeps the one that counted before."
+        ),
+    )
     server = serializers.CharField(required=False, allow_blank=True)
     enabled = serializers.BooleanField(required=False)
 

@@ -281,6 +281,38 @@ func TestSpendPaused(t *testing.T) {
 	}
 }
 
+func TestTotalSpendPauses(t *testing.T) {
+	pauses := TotalSpendPauses(context.Background(), newFakeRedis(t, fakeRedisHook{
+		"pause:org-1:total_spend":      "2026-12",
+		"pause:org-2:managed_spend":    "2026-12",
+		"pause:org-3:gateway_requests": "2026-12",
+		"pause:org-4:total_spend":      "1",
+	}), []string{"org-1", "org-2", "org-3", "org-4", "org-5"})
+	for i, want := range []string{"2026-12", "", "", "1", ""} {
+		if pauses[i].Month != want || pauses[i].Err != nil {
+			t.Errorf("org-%d: %+v, want %q", i+1, pauses[i], want)
+		}
+	}
+
+	one := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	one.AddHook(brokenAt("pause:org-2:total_spend"))
+	none := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _, _ = one.Close(), none.Close() })
+	for name, tc := range map[string]struct {
+		client *redis.Client
+		failed []bool
+	}{
+		"one was not read": {one, []bool{false, true, false}},
+		"no server":        {none, []bool{true, true, true}},
+	} {
+		for i, pause := range TotalSpendPauses(context.Background(), tc.client, []string{"org-1", "org-2", "org-3"}) {
+			if pause.Month != "" || (pause.Err != nil) != tc.failed[i] {
+				t.Errorf("%s: org-%d: %+v, want an error: %t", name, i+1, pause, tc.failed[i])
+			}
+		}
+	}
+}
+
 // "Not paused" is only said after both pauses were read.
 func TestSpendPausedFailsWhenAPauseWasNotRead(t *testing.T) {
 	for _, lost := range []string{"pause:org-1:managed_spend", "pause:org-1:total_spend"} {

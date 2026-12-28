@@ -36,6 +36,7 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import FilterErrorBoundary from "src/components/ComplexFilter/FilterErrorBoundary";
 import { getRandomId, getUniqueColorPalette } from "src/utils/utils";
 import {
+  ATTRIBUTE_KEY_BUDGET,
   buildApiFilterFromPanelRow,
   hydrateStoredFilterList,
 } from "src/api/contracts/filter-contract";
@@ -217,6 +218,7 @@ import {
 } from "./inputOutputSearch";
 import {
   combineGraphFilters,
+  createAgentNodeClickHandler,
   resolveAgentGraphProjectScopes,
   selectPanelGraphFilters,
   singleProjectIdFromFilters,
@@ -315,7 +317,11 @@ import {
   REPLAY_ACTION_ID,
   REPLAY_TYPES,
 } from "../SessionsView/ReplaySessions/constants";
-import { withoutReplayForRestrictedOrgs } from "../SessionsView/ReplaySessions/replayAccess";
+import {
+  REPLAY_VIEWER_REASON,
+  withoutReplayForRestrictedOrgs,
+  withReplayLockedForViewers,
+} from "../SessionsView/ReplaySessions/replayAccess";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import loadCallLogsGrid from "./loadCallLogsGrid";
 import {
@@ -406,15 +412,21 @@ const AgentVisualizationProjectScopePrompt = () => (
  * The query remains disabled and the empty graph stays hidden until that
  * project resolves.
  */
-export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
+export const CompareAgentGraph = ({
+  projectId,
+  filters,
+  topic,
+  onNodeClick,
+}) => {
   const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
   const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
-  const { data, isLoading, isError, pollingPaused } = useAgentGraph(
+  const { data, isLoading, isError, refusal, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
       enabled: hasProjectScope && !skillFilterBlocked,
+      topic,
     },
   );
 
@@ -432,6 +444,7 @@ export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
         data={data}
         isLoading={isLoading}
         isError={isError}
+        refusal={refusal}
         pollingPaused={pollingPaused}
         onNodeClick={onNodeClick}
       />
@@ -442,6 +455,7 @@ export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
 CompareAgentGraph.propTypes = {
   projectId: PropTypes.string,
   filters: PropTypes.arrayOf(PropTypes.object),
+  topic: PropTypes.string,
   onNodeClick: PropTypes.func,
 };
 
@@ -1823,6 +1837,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     ],
   );
 
+  // The Trace tab's list, opened from a topic, holds the topic's traces (a
+  // voice project's, its calls): so do the chart and the graphs over it. The
+  // Spans list takes no topic.
+  const listTopic =
+    !isUserMode && selectedTab === "trace"
+      ? topicParamOf(globalThis.location?.search) ?? undefined
+      : undefined;
+
   // Agent Graph and Agent Path share one exact aggregate payload.
   // Cross-project user detail has no single topology identity. A Project
   // filter supplies that identity; until then the Display panel keeps this
@@ -1831,12 +1853,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: agentGraphData,
     isLoading: isAgentGraphLoading,
     isError: isAgentGraphError,
+    refusal: agentGraphRefusal,
     pollingPaused: isAgentGraphPollingPaused,
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
       Boolean(primaryAgentGraphProjectId) &&
       !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
+    topic: listTopic,
   });
 
   // Agent Path keeps its existing compare request lifecycle. Agent Graph uses
@@ -1845,12 +1869,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: compareAgentPathData,
     isLoading: isCompareAgentPathLoading,
     isError: isCompareAgentPathError,
+    refusal: compareAgentPathRefusal,
+    pollingPaused: isCompareAgentPathPollingPaused,
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
       Boolean(compareAgentGraphProjectId) &&
       !(hasSkillFilter(compareAgentGraphFilters) && !skillTracesEnabled) &&
       showCompare &&
       effectiveViewMode === "agentPath",
+    topic: listTopic,
   });
 
   const [customAttributeSearch, setCustomAttributeSearch] = useState("");
@@ -1875,34 +1902,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       Boolean(observeId || (isUserMode && currentWorkspaceId)),
   });
 
-  const handleAgentNodeClick = useCallback(
-    (nodeData) => {
-      if (!nodeData?.type) return;
-      const isSame = extraFilters.some(
-        (f) =>
-          f.column_id === "node_type" &&
-          (Array.isArray(f.filter_config?.filter_value)
-            ? f.filter_config.filter_value.includes(nodeData.type)
-            : f.filter_config?.filter_value === nodeData.type),
-      );
-      const others = extraFilters.filter((f) => f.column_id !== "node_type");
-      setExtraFilters(
-        isSame
-          ? others
-          : [
-              ...others,
-              {
-                column_id: "node_type",
-                filter_config: {
-                  filter_type: "text",
-                  filter_op: "in",
-                  filter_value: [nodeData.type],
-                },
-              },
-            ],
-      );
-    },
-    [extraFilters, setExtraFilters],
+  const handleAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setExtraFilters),
+    [setExtraFilters],
+  );
+
+  const handleCompareAgentNodeClick = useMemo(
+    () => createAgentNodeClickHandler(setCompareExtraFilters),
+    [setCompareExtraFilters],
   );
 
   const handleSimulatorConfigLoaded = useCallback(
@@ -4215,56 +4222,70 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               <Box sx={{ display: "flex", alignItems: "center", gap: "12px" }}>
                 {projectSource === PROJECT_SOURCE.SIMULATOR &&
                   !restrictSimulateToEnvironments && (
-                    <LoadingButton
-                      color={selectedCallIds.length > 0 ? "primary" : "inherit"}
-                      loading={isCreatingReplaySessions}
-                      startIcon={
-                        <SvgColor
-                          src="/assets/icons/navbar/ic_get_started.svg"
-                          width={14}
-                        />
-                      }
-                      onClick={() => {
-                        if (openReplaySessionDrawer[REPLAY_MODULES.TRACES]) {
-                          setIsReplayDrawerCollapsed(
-                            REPLAY_MODULES.TRACES,
-                            false,
-                          );
-                          return;
-                        }
-                        createReplaySessions(
-                          {
-                            project_id: observeId,
-                            replay_type: REPLAY_MODULES.TRACES,
-                            ids: selectedCallIds,
-                            select_all: false,
-                          },
-                          {
-                            onSuccess: (data) => {
-                              useSessionsGridStore
-                                .getState()
-                                .setToggledNodes(selectedCallIds);
-                              setCreatedReplay(data?.data?.result);
-                              setReplayType(REPLAY_TYPES.NEW_GROUP);
-                              setOpenReplaySessionDrawer(
-                                REPLAY_MODULES.TRACES,
-                                true,
-                              );
-                            },
-                          },
-                        );
-                      }}
+                    <CustomTooltip
+                      show={!canAddScenarios}
+                      title={REPLAY_VIEWER_REASON}
+                      placement="bottom"
+                      arrow
                       size="small"
-                      variant="outlined"
-                      disabled={
-                        selectedCallIds.length === 0 ||
-                        Object.values(openReplaySessionDrawer).some(
-                          (open) => open,
-                        )
-                      }
+                      type="black"
                     >
-                      {`Replay Call${selectedCallIds.length !== 1 ? "s" : ""} (${selectedCallIds.length})`}
-                    </LoadingButton>
+                      <span>
+                        <LoadingButton
+                          color={
+                            selectedCallIds.length > 0 ? "primary" : "inherit"
+                          }
+                          loading={isCreatingReplaySessions}
+                          startIcon={
+                            <SvgColor
+                              src="/assets/icons/navbar/ic_get_started.svg"
+                              width={14}
+                            />
+                          }
+                          onClick={() => {
+                            if (openReplaySessionDrawer[REPLAY_MODULES.TRACES]) {
+                              setIsReplayDrawerCollapsed(
+                                REPLAY_MODULES.TRACES,
+                                false,
+                              );
+                              return;
+                            }
+                            createReplaySessions(
+                              {
+                                project_id: observeId,
+                                replay_type: REPLAY_MODULES.TRACES,
+                                ids: selectedCallIds,
+                                select_all: false,
+                              },
+                              {
+                                onSuccess: (data) => {
+                                  useSessionsGridStore
+                                    .getState()
+                                    .setToggledNodes(selectedCallIds);
+                                  setCreatedReplay(data?.data?.result);
+                                  setReplayType(REPLAY_TYPES.NEW_GROUP);
+                                  setOpenReplaySessionDrawer(
+                                    REPLAY_MODULES.TRACES,
+                                    true,
+                                  );
+                                },
+                              },
+                            );
+                          }}
+                          size="small"
+                          variant="outlined"
+                          disabled={
+                            !canAddScenarios ||
+                            selectedCallIds.length === 0 ||
+                            Object.values(openReplaySessionDrawer).some(
+                              (open) => open,
+                            )
+                          }
+                        >
+                          {`Replay Call${selectedCallIds.length !== 1 ? "s" : ""} (${selectedCallIds.length})`}
+                        </LoadingButton>
+                      </span>
+                    </CustomTooltip>
                   )}
                 <Button
                   sx={{
@@ -4735,6 +4756,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }
                 observeType={traceGraphObserveType}
                 removeSimulationCalls={!!excludeSimulationCalls}
+                topic={listTopic}
                 onFilterToggle={
                   showCompare
                     ? (e) => handleCompareFilterToggle(e, "primary")
@@ -4779,6 +4801,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   }
                   observeType={traceGraphObserveType}
                   removeSimulationCalls={!!excludeSimulationCalls}
+                  topic={listTopic}
                   onFilterToggle={(e) =>
                     handleCompareFilterToggle(e, "compare")
                   }
@@ -4831,6 +4854,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={agentGraphData}
                     isLoading={isAgentGraphLoading}
                     isError={isAgentGraphError}
+                    refusal={agentGraphRefusal}
                     pollingPaused={isAgentGraphPollingPaused}
                     onNodeClick={handleAgentNodeClick}
                   />
@@ -4866,7 +4890,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   <CompareAgentGraph
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
-                    onNodeClick={handleAgentNodeClick}
+                    topic={listTopic}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
@@ -4910,6 +4935,8 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   data={agentGraphData}
                   isLoading={isAgentGraphLoading}
                   isError={isAgentGraphError}
+                  refusal={agentGraphRefusal}
+                  pollingPaused={isAgentGraphPollingPaused}
                   onNodeClick={handleAgentNodeClick}
                 />
               </Box>
@@ -4946,7 +4973,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
-                    onNodeClick={handleAgentNodeClick}
+                    refusal={compareAgentPathRefusal}
+                    pollingPaused={isCompareAgentPathPollingPaused}
+                    onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
               )}
@@ -5152,38 +5181,41 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 if (projectSource === PROJECT_SOURCE.SIMULATOR) {
                   return withoutReplayForRestrictedOrgs(
                     gateObserveWriteActions(
-                      [
-                        // First, and shown to every organization,
-                        // environment-only ones included.
-                        evidenceAction,
-                        {
-                          id: REPLAY_ACTION_ID,
-                          label: "Replay Calls",
-                          icon: "solar:play-linear",
-                        },
-                        {
-                          id: "dataset",
-                          label: "Move to dataset",
-                          icon: "solar:move-to-folder-linear",
-                        },
-                        {
-                          id: "tags",
-                          label: "Add tags",
-                          icon: "solar:tag-linear",
-                        },
-                        {
-                          id: "annotation-queue",
-                          label: "Add to annotation queue",
-                          icon: "solar:clipboard-list-linear",
-                          disabled:
-                            !simCallFilterSelectionMode &&
-                            (selectedCallIds?.length || 0) > 0 &&
-                            (simCallMeta.unavailableSelectedCount || 0) >=
-                              (selectedCallIds?.length || 0),
-                          disabledReason:
-                            "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
-                        },
-                      ],
+                      withReplayLockedForViewers(
+                        [
+                          // First, and shown to every organization,
+                          // environment-only ones included.
+                          evidenceAction,
+                          {
+                            id: REPLAY_ACTION_ID,
+                            label: "Replay Calls",
+                            icon: "solar:play-linear",
+                          },
+                          {
+                            id: "dataset",
+                            label: "Move to dataset",
+                            icon: "solar:move-to-folder-linear",
+                          },
+                          {
+                            id: "tags",
+                            label: "Add tags",
+                            icon: "solar:tag-linear",
+                          },
+                          {
+                            id: "annotation-queue",
+                            label: "Add to annotation queue",
+                            icon: "solar:clipboard-list-linear",
+                            disabled:
+                              !simCallFilterSelectionMode &&
+                              (selectedCallIds?.length || 0) > 0 &&
+                              (simCallMeta.unavailableSelectedCount || 0) >=
+                                (selectedCallIds?.length || 0),
+                            disabledReason:
+                              "Selected calls are still in progress. Wait for traces to finish before adding them to an annotation queue.",
+                          },
+                        ],
+                        canAddScenarios,
+                      ),
                       canEditObserve,
                     ),
                     restrictSimulateToEnvironments,
@@ -6119,6 +6151,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               onRemoveColumns={handleRemoveCustomColumns}
               onAttributeSearchChange={setCustomAttributeSearch}
               inventoryControlProps={inventoryControlProps}
+              attributeKeyBudget={
+                selectedTab === "trace" ? ATTRIBUTE_KEY_BUDGET : null
+              }
               skillColumns={skillColumnChoices}
               skillColumnsTitle={OBSERVE_SKILL_COPY.group}
             />
@@ -6168,6 +6203,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     runtimeLatencySort={runtimeLatencySort}
                     extraFilters={extraFilters}
                     ref={primaryTraceGridRef}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setFilters={setPrimaryTraceFilters}
                     setExtraFilters={setExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}
@@ -6210,6 +6246,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     extraFilters={compareExtraFilters}
                     ref={compareTraceGridRef}
                     setFilters={setCompareTraceFilters}
+                    onEditCustomColumns={() => setOpenCustomColumn(true)}
                     setExtraFilters={setCompareExtraFilters}
                     setFilterOpen={setIsPrimaryFilterOpen}
                     setLoading={setLoadingEnhanced}

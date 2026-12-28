@@ -19,6 +19,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read-only deployment summary (mode, Stripe key mode, webhook signing
         # secret status); reads settings and the environment, writes nothing.
         "deployment_status",
+        # What the nightly retention jobs would delete, for each organization. Reads
+        # rows and counts them; changes no data.
+        "retention_report",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -181,6 +184,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "purge_sql_results",
         "erase_metric_data",
         "topics_erase",
+        # Recounts the Topics hours at once instead of on their schedule, and
+        # checks them; resumable, a day of a lens per transaction.
+        "backfill_topic_hour_counts",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
         # Trajectory store operations on the collectors' Redis: the gate sets or

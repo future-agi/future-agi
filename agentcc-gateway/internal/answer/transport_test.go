@@ -50,7 +50,7 @@ func TestAnUnreadAnswerHoldsWhatSuitsTheMemory(t *testing.T) {
 	s.StartTLS()
 	defer s.Close()
 	c := s.Client()
-	Transport(c.Transport.(*http.Transport))
+	c.Transport = Transport(c.Transport.(*http.Transport))
 
 	r, err := c.Get(s.URL)
 	if err != nil {

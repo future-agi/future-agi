@@ -4,6 +4,7 @@ import { Controller, useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import {
   AlertConfigValidationSchema,
+  criticalMustExceedWarning,
   getDefaultAlertConfigValues,
   getThresholdValueDefaults,
   previewThresholdValues,
@@ -399,11 +400,13 @@ export default function AlertSettingsForm({
         : true);
 
     const isThresholdValid = (() => {
-      if (debouncedOperator === "less_than") {
-        return debouncedCritical < debouncedWarning;
-      }
-      if (debouncedOperator === "greater_than") {
-        return debouncedCritical > debouncedWarning;
+      if (
+        debouncedOperator === "less_than" ||
+        debouncedOperator === "greater_than"
+      ) {
+        return criticalMustExceedWarning(debouncedOperator, debouncedType)
+          ? debouncedCritical > debouncedWarning
+          : debouncedCritical < debouncedWarning;
       }
       return true;
     })();
@@ -507,10 +510,11 @@ export default function AlertSettingsForm({
     },
   });
 
+  const isUpdate = Boolean(openSheetView && !duplicateAlertName);
+
   const buildMonitorPayload = (data) => {
     const { observation_type, span_attributes_filters } =
       convertFiltersToPayload(data?.filters);
-    const isUpdate = Boolean(openSheetView && !duplicateAlertName);
     const notificationFields = notificationPayload(
       data?.notification,
       defaultValues?.notification,
@@ -579,18 +583,21 @@ export default function AlertSettingsForm({
   };
 
   const handleThresholdSwapIfNeeded = useCallback(
-    (operatorInput) => {
+    (operatorInput, thresholdTypeInput) => {
       const warningValue = parseFloat(watch("warning_threshold_value"));
       const criticalValue = parseFloat(watch("critical_threshold_value"));
 
-      if (!isNaN(warningValue) && !isNaN(criticalValue)) {
-        let shouldSwap = false;
-
-        if (operatorInput === "less_than") {
-          shouldSwap = criticalValue >= warningValue;
-        } else if (operatorInput === "greater_than") {
-          shouldSwap = criticalValue <= warningValue;
-        }
+      if (
+        !isNaN(warningValue) &&
+        !isNaN(criticalValue) &&
+        (operatorInput === "less_than" || operatorInput === "greater_than")
+      ) {
+        const shouldSwap = criticalMustExceedWarning(
+          operatorInput,
+          thresholdTypeInput,
+        )
+          ? criticalValue <= warningValue
+          : criticalValue >= warningValue;
 
         if (shouldSwap) {
           setValue("warning_threshold_value", criticalValue);
@@ -723,10 +730,18 @@ export default function AlertSettingsForm({
                     value: `__group_${group.category}`,
                     isGroup: true,
                   },
-                  ...group.options.map((opt) => ({
-                    label: opt.label,
-                    value: opt.value,
-                  })),
+                  ...group.options
+                    .filter(
+                      (opt) =>
+                        !opt.unsupported ||
+                        (isUpdate &&
+                          (alertRuleDetails?.metricType ??
+                            alertRuleDetails?.metric_type) === opt.value),
+                    )
+                    .map((opt) => ({
+                      label: opt.label,
+                      value: opt.value,
+                    })),
                   {
                     isDivider: true,
                     component:
@@ -825,6 +840,10 @@ export default function AlertSettingsForm({
                       setValue("critical_threshold_value", next.critical);
                       setValue("warning_threshold_value", next.warning);
                     }
+                    handleThresholdSwapIfNeeded(
+                      watch("threshold_operator"),
+                      e?.target?.value,
+                    );
                     if (
                       debouncedWarning !== undefined ||
                       debouncedCritical !== undefined ||
@@ -924,7 +943,10 @@ export default function AlertSettingsForm({
                         control={control}
                         fieldName={"threshold_operator"}
                         onChange={(e) => {
-                          handleThresholdSwapIfNeeded(e?.target?.value);
+                          handleThresholdSwapIfNeeded(
+                            e?.target?.value,
+                            watch("threshold_type"),
+                          );
                           if (
                             debouncedWarning !== undefined ||
                             debouncedCritical !== undefined ||
@@ -1040,7 +1062,10 @@ export default function AlertSettingsForm({
                         control={control}
                         fieldName={"threshold_operator"}
                         onChange={(e) => {
-                          handleThresholdSwapIfNeeded(e?.target?.value);
+                          handleThresholdSwapIfNeeded(
+                            e?.target?.value,
+                            watch("threshold_type"),
+                          );
                           if (
                             debouncedWarning !== undefined ||
                             debouncedCritical !== undefined ||

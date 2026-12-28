@@ -24,6 +24,9 @@ type carriage struct {
 	Tools    bool         `json:"tools_before,omitempty"`
 	Messages bool         `json:"messages_before,omitempty"`
 	Settings models.Added `json:"settings_before,omitempty"`
+
+	// models.ChatCompletionResponse.CallsWhole, of an answer that ended at its limit.
+	CallsWhole bool `json:"calls_whole,omitempty"`
 }
 
 // withCarriage returns the copy of resp to store, marked when the attempt
@@ -51,8 +54,9 @@ func withCarriage(resp *models.ChatCompletionResponse, route models.ChatRoute, s
 			mark = carriage{Route: route, Before: true, LeftOut: sent.LeftOut}
 		}
 	}
+	mark.CallsWhole = resp.CallsWhole && len(resp.Choices) > 0 && resp.Choices[0].FinishReason == "length"
 	switch {
-	case mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
+	case mark.CallsWhole || mark.Before || mark.Schema || mark.Tools || mark.Messages || mark.Settings != 0 || len(mark.LeftOut) > 0:
 		extra[carriageField], _ = json.Marshal(mark)
 	case route == models.RouteResponses:
 		extra[carriageField] = json.RawMessage(`true`)
@@ -76,7 +80,7 @@ func readCarriage(raw json.RawMessage) (mark carriage, ok bool) {
 		return carriage{}, false
 	}
 	switch mark.Route {
-	case "", models.RouteResponses, models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere, models.RouteChat:
+	case "", models.RouteResponses, models.RouteGemini, models.RouteMessages, models.RouteMiniMax, models.RouteBedrock, models.RouteCohere, models.RouteChat, models.RouteAccount:
 		return mark, true
 	}
 	return carriage{}, false
@@ -109,6 +113,7 @@ func restoreCarriage(rc *models.RequestContext, resp *models.ChatCompletionRespo
 	served.Extra = extra
 
 	mark, ok := readCarriage(raw)
+	served.CallsWhole = mark.CallsWhole
 	if !ok || rc.Request == nil {
 		return &served
 	}

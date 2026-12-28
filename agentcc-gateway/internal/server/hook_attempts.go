@@ -449,6 +449,9 @@ func (r *attemptRun) finish(resp any, usage *models.Usage, err error) {
 					charge := *usage.Cost
 					copyUsage.Cost = &charge
 				}
+				if copyUsage.ServiceTier == "" {
+					copyUsage.ServiceTier = models.AnsweredTierOf(resp)
+				}
 				a.Usage = &copyUsage
 			}
 		})

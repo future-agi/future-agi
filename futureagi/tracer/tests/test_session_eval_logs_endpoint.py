@@ -20,6 +20,7 @@ Pin four things:
      ``total`` reflects the unpaginated count.
 """
 
+import threading
 import uuid
 
 import pytest
@@ -479,6 +480,7 @@ class TestSessionEvalLogsLifecycle:
             assert item["result"] == "Passed"
             assert item["eval_status"] is None
             assert item["skipped_reason"] is None
+            assert item["created_at"].endswith("Z")
         finally:
             truncate_ch_eval_logger()
 
@@ -503,3 +505,187 @@ class TestSessionEvalLogsLifecycle:
         assert item["status"] == "success"
         assert item["eval_status"] is None
         assert item["skipped_reason"] is None
+        assert item["created_at"].endswith("Z")
+
+    def test_eval_logs_created_at_is_utc_iso_for_naive_and_aware_datetimes(
+        self, auth_client, observe_project, custom_eval_config, monkeypatch
+    ):
+        from datetime import UTC, datetime, timedelta, timezone
+        from types import SimpleNamespace
+
+        from tracer.utils.helper import format_datetime_to_iso
+
+        # Verify helper handles naive UTC, aware UTC, aware non-UTC, and None.
+        naive_dt = datetime(2026, 12, 27, 10, 15, 30, 123456)
+        aware_utc = datetime(2026, 12, 27, 10, 15, 30, 123456, tzinfo=UTC)
+        aware_plus_5 = datetime(
+            2026, 12, 27, 15, 15, 30, 123456, tzinfo=timezone(timedelta(hours=5))
+        )
+        assert format_datetime_to_iso(naive_dt) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_utc) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(aware_plus_5) == "2026-12-27T10:15:30.123456Z"
+        assert format_datetime_to_iso(None) is None
+
+        session = _make_session(observe_project, name="TzSession")
+        fake_rows = [
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "legacy naive utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": naive_dt,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "v2 aware utc",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": aware_utc,
+            },
+            {
+                "id": str(uuid.uuid4()),
+                "custom_eval_config_id": str(custom_eval_config.id),
+                "output_bool": 1,
+                "output_float": None,
+                "output_str": None,
+                "error": False,
+                "error_message": None,
+                "eval_explanation": "missing timestamp",
+                "results_explanation": None,
+                "status": "completed",
+                "skipped_reason": None,
+                "target_type": "session",
+                "created_at": None,
+            },
+        ]
+
+        class _FakeAnalytics:
+            def execute_ch_query(self, query, params, **kwargs):
+                if "count()" in query:
+                    return SimpleNamespace(data=[{"cnt": len(fake_rows)}])
+                return SimpleNamespace(data=fake_rows)
+
+        monkeypatch.setattr(
+            "tracer.views.trace_session.V2AnalyticsQueryService",
+            lambda: _FakeAnalytics(),
+        )
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        assert response.status_code == status.HTTP_200_OK
+        items = _result(response)["items"]
+        assert [item["created_at"] for item in items] == [
+            "2026-12-27T10:15:30.123456Z",
+            "2026-12-27T10:15:30.123456Z",
+            "",
+        ]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSessionEvalCountInTheWords:
+    """The first page of a session's words says how many results this endpoint
+    lists, so that a reader asks for them only to read them."""
+
+    def _words(self, auth_client, session, **params):
+        response = auth_client.post(
+            f"/tracer/trace-session/{session.id}/query/",
+            {"page_number": 0, "page_size": 10, "navigation": "none", **params},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        return _result(response)["session_metadata"]
+
+    def test_the_words_and_the_list_say_the_same_number(
+        self, auth_client, observe_project, custom_eval_config
+    ):
+        session = _make_session(observe_project, name="S1")
+        other = _make_session(observe_project, name="S2")
+        deleted = _make_session_eval(session, custom_eval_config)
+        EvalLogger.objects.filter(id=deleted.id).update(deleted=True)
+        deleted.refresh_from_db()
+        _seed(
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(session, custom_eval_config),
+            _make_session_eval(other, custom_eval_config),
+            deleted,
+        )
+        listed = _result(
+            auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+        )
+        assert listed["total"] == 2
+        assert self._words(auth_client, session)["total_evals"] == 2
+        assert self._words(auth_client, other)["total_evals"] == 1
+
+    @pytest.mark.parametrize(
+        "params", [{"page_number": 1}, {"navigation": "list"}, {"navigation": "only"}]
+    )
+    def test_nobody_else_is_told_or_waits_for_it(
+        self, auth_client, trace_session, params, monkeypatch
+    ):
+        counted = []
+        monkeypatch.setattr(
+            "tracer.views.trace_session._count_session_evals",
+            lambda *args, **limits: counted.append((args, limits)),
+        )
+        assert "total_evals" not in self._words(auth_client, trace_session, **params)
+        assert counted == []
+
+    def test_the_words_come_without_a_number_that_could_not_be_read(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        tried = []
+
+        def count(*args, **limits):
+            tried.append((args, limits))
+            raise RuntimeError("the eval table can't be read")
+
+        monkeypatch.setattr("tracer.views.trace_session._count_session_evals", count)
+        metadata = self._words(auth_client, trace_session)
+        assert len(tried) == 1
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None
+
+    def test_clickhouse_itself_ends_a_count_that_takes_too_long(
+        self, auth_client, trace_session, monkeypatch
+    ):
+        from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        execute = V2AnalyticsQueryService.execute_ch_query
+        ended = threading.Event()
+
+        def slow(self, query, params=None, *args, **kwargs):
+            if "eval_scan" not in query or "count()" not in query:
+                return execute(self, query, params, *args, **kwargs)
+            assert 0 < kwargs["server_execution_cap_ms"] <= 1_000
+            # Hours of work: only the end the server puts to it is an end.
+            query = "SELECT sum(sipHash64(number)) AS cnt FROM numbers(1000000000000)"
+            try:
+                return execute(self, query, {}, *args, **kwargs)
+            except ReadDeadlineExceeded:
+                ended.set()
+                raise
+
+        monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", slow)
+        metadata = self._words(auth_client, trace_session)
+        assert metadata["session_id"] == str(trace_session.id)
+        assert metadata["total_evals"] is None
+        assert ended.wait(10)

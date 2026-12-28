@@ -34,9 +34,12 @@ type InspectionContract struct {
 	Reason    string
 }
 
+// InspectionDigest names the content that a receipt was made for.
+type InspectionDigest [sha256.Size]byte
+
 type inspectionReceipt struct {
 	payload  any
-	digest   [sha256.Size]byte
+	digest   InspectionDigest
 	complete bool
 	decided  bool
 	required bool
@@ -169,6 +172,33 @@ func (s *InspectionState) Complete(stage InspectionStage, payload any) {
 	r.digest, r.complete = s.fingerprint(stage, payload)
 }
 
+// RefreshComplete re-attests shape completeness in a single fingerprint pass.
+// When the payload still matches the current complete receipt, any existing
+// decision is preserved; otherwise the receipt is updated and the decision is
+// cleared so the rewritten payload must be decided again.
+func (s *InspectionState) RefreshComplete(stage InspectionStage, payload any) {
+	if s == nil || stage > InspectionOutput {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := &s.receipts[stage]
+	if s.support(stage) != InspectionSupported {
+		r.decided = false
+		r.complete = false
+		r.payload = payload
+		return
+	}
+	digest, ok := s.fingerprint(stage, payload)
+	if r.complete && ok && digest == r.digest {
+		return
+	}
+	r.decided = false
+	r.payload = payload
+	r.digest = digest
+	r.complete = ok
+}
+
 func (s *InspectionState) complete(stage InspectionStage, payload any) bool {
 	r := &s.receipts[stage]
 	if !r.complete || s.support(stage) != InspectionSupported {
@@ -275,17 +305,32 @@ func (s *InspectionState) Required(stage InspectionStage) bool {
 // complete and the retained payload still matches what was inspected. Exact N/A
 // requires a named operation and an explicit reason; unknown is never N/A.
 func (s *InspectionState) ReleaseError() *APIError {
+	_, err := s.ReleaseErrorAfter(InspectionDigest{})
+	return err
+}
+
+// ReleaseErrorAfter is ReleaseError for a caller that may have compared the request
+// before. compared is the digest that the call before returned, and only a receipt for
+// that content is not compared again. No complete receipt has the empty digest, so the
+// empty one always compares. Whether the receipt is complete and decided is read each
+// time, and so is all of the answer's. inspectionWriter.permit says why that is enough.
+func (s *InspectionState) ReleaseErrorAfter(compared InspectionDigest) (InspectionDigest, *APIError) {
 	if s == nil {
-		return nil // no selected policy has required a decision
+		return InspectionDigest{}, nil // no selected policy has required a decision
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for stage := InspectionInput; stage <= InspectionOutput; stage++ {
-		if err := s.releaseError(stage); err != nil {
-			return err
+	r := &s.receipts[InspectionInput]
+	attested := r.required && r.decided && r.complete // all that releaseError wants but the content
+	if !attested || r.digest != compared {
+		if err := s.releaseError(InspectionInput); err != nil {
+			return InspectionDigest{}, err
 		}
 	}
-	return nil
+	if err := s.releaseError(InspectionOutput); err != nil || !attested {
+		return InspectionDigest{}, err
+	}
+	return r.digest, nil
 }
 
 // InputReleaseError is ReleaseError for the request alone. It is known as soon as

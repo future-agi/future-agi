@@ -65,10 +65,10 @@ func TestAnAnswerCutInAToolCallReachesTheClient(t *testing.T) {
 				`"input":{"path":"notes/a.txt","mode":420}}]`, `"stop_reason":"max_tokens"`}},
 			{"messages, streamed", "/v1/messages", fmt.Sprintf(messages, `"stream":true,`), []string{
 				`"text":"I write it."`, `"partial_json":` + string(arguments), `"stop_reason":"max_tokens"`, `"type":"message_stop"`}},
-			{"generateContent", "/v1beta/models/cut:generateContent", contents, []string{
-				`"text":"I write it."`, `"name":"write_file","args":{}`, `"finishReason":"MAX_TOKENS"`}},
+			{"generateContent", "/v1beta/models/cut:generateContent", contents, []string{ // without the call
+				`"parts":[{"text":"I write it."}]`, `"finishReason":"MAX_TOKENS"`}},
 			{"streamGenerateContent", "/v1beta/models/cut:streamGenerateContent?alt=sse", contents, []string{
-				`"text":"I write it."`, `"name":"write_file","args":{}`, `"finishReason":"MAX_TOKENS"`}},
+				`"parts":[{"text":"I write it."}]`, `"parts":[{"text":""}]`, `"finishReason":"MAX_TOKENS"`}},
 			{"chat", "/v1/chat/completions", `{"model":"cut","max_tokens":30,"messages":[{"role":"user","content":"write"}]}`, []string{
 				`"content":"I write it."`, `"arguments":` + string(arguments), `"finish_reason":"length"`}},
 			{"responses", "/v1/responses", `{"model":"cut","max_output_tokens":30,"input":"write"}`, []string{
@@ -90,6 +90,9 @@ func TestAnAnswerCutInAToolCallReachesTheClient(t *testing.T) {
 					if !strings.Contains(w.Body.String(), want) {
 						t.Errorf("no %s in %s", want, w.Body)
 					}
+				}
+				if strings.Contains(w.Body.String(), "functionCall") {
+					t.Errorf("a client in Google's format got the call: %s", w.Body)
 				}
 			})
 		}

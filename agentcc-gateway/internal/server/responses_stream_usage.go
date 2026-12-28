@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -78,9 +79,17 @@ func (o *responsesStreamOutput) Write(p []byte) {
 		if !o.skip {
 			o.readLine(o.line)
 		}
-		o.line, o.skip = o.line[:0], false
+		o.line, o.skip = emptied(o.line), false
 		p = p[end+1:]
 	}
+}
+
+// emptied is line for the next one, without the memory of a large line.
+func emptied(line []byte) []byte {
+	if !answer.Small(cap(line)) {
+		return nil
+	}
+	return line[:0]
 }
 
 func (o *responsesStreamOutput) hold(p []byte) {

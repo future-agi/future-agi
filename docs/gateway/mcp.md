@@ -293,6 +293,47 @@ before its name, `/agentcc/mcp/runs/~<budget scope>/resume/`. Otherwise the API 
 of the Assistants API read the run from a header only. The stop of a run is for the whole
 organization, also when it is asked for with a key that is bound to one workspace.
 
+### Apps that people sign in to
+
+Some catalogue apps take a sign-in at the vendor instead of a key. An Owner or Admin
+sets such an app up once, in one of two ways:
+
+- **With your organization's own OAuth app.** You create it at the vendor and paste
+  its Client ID and client secret.
+- **By letting the vendor register Future AGI.** Nothing is created by hand. The page
+  names the address that Future AGI registers at and asks first.
+
+The second way is off on every deployment, Cloud and self-hosted, until an operator
+turns it on. The backend reads the switch, not the gateway:
+
+| Environment variable                   | Default | What `true` does                                                                                     |
+| -------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `AGENTCC_MCP_APP_REGISTRATION_ENABLED` | off     | An Owner or Admin can set up an app whose vendor registers Future AGI, or reads its client document. |
+
+It also needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Turned off again, no new sign-in
+starts for an app that was set up this way; accounts that are connected go on working
+until they are disconnected. Set it where you set the Call log switches above.
+
+A sign-in works only when the deployment can finish it and use the account. If
+something is missing, the sign-in does not start and says so:
+
+- **An https address.** The vendor sends people back to `BASE_URL`, so that must be
+  `https://`, or `http://localhost` on your own machine.
+- **The gateway's way to the accounts.** Set `AGENTCC_MCP_DJANGO_SECRET` for the
+  backend and the gateway, and `AGENTCC_MCP_DJANGO_BASE_URL` for the gateway.
+
+If a proxy lets only some paths through, let through everything below
+`/agentcc/mcp/connect/callback/`, and `/agentcc/mcp/connect/client.json` with everything
+below `/agentcc/mcp/connect/client/`. A vendor that does not name itself in its answer
+has an address of its own there, so that no other vendor's answer is taken for its own.
+
+Not every vendor works with every install:
+
+- Some send people back to public https addresses only.
+- Some read Future AGI's client document, so they must reach your `BASE_URL` from the
+  internet.
+- Some admit only apps they have approved. The page says so before the set-up.
+
 ### Known issues when a gate ships OFF
 
 - **W08:** Upstream OAuth app connections are not available in this deployment;

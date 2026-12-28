@@ -784,6 +784,9 @@ it("retains a legacy landing binding for exactly one explicit Connect after cons
   await waitFor(() => expect(connect).toBeEnabled());
   expect(api.openSignIn).not.toHaveBeenCalled();
   await userEvent.click(connect);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Continue" }),
+  );
   await waitFor(() => expect(api.openSignIn).toHaveBeenCalledTimes(1));
   expect(api.post.mock.calls.map(([, body]) => body?.binding)).toEqual([
     BINDING,

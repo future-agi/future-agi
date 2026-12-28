@@ -2,18 +2,27 @@
 
 import json
 import threading
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 import requests
 
 from accounts.models import OrgApiKey
+from agentic_eval.core_evals.run_prompt import model_pricing
 from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
 from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset, Row
 
 # A catalog chat row priced per 1k characters on both sides.
 CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+
+
+@pytest.fixture(autouse=True)
+def _before_the_token_prices(monkeypatch):
+    """The model is priced per 1k characters until its token prices start."""
+    before = model_pricing.TOKEN_PRICES_FROM - timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: before)
 
 
 @pytest.fixture

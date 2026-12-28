@@ -179,6 +179,27 @@ class TestTraceSessionRetrieveAPI:
         data = get_result(response)
         assert "session_metadata" in data
         assert data["session_metadata"]["session_id"] == str(trace_session.id)
+        assert data["session_metadata"]["session_name"] == trace_session.name
+
+    @pytest.mark.parametrize(
+        ("renamed", "name"), [(None, "wc-604d983dc769"), ("Refund talk", "Refund talk")]
+    )
+    def test_retrieve_names_a_collected_session_as_the_list_does(
+        self, auth_client, observe_project, monkeypatch, renamed, name
+    ):
+        """The ID the customer's app sent, or what a person renamed it to, from
+        the read that finds the session: nothing more is asked for it."""
+        monkeypatch.setattr(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            lambda *args: {
+                "project_id": observe_project.id,
+                "display_name": renamed,
+                "external_session_id": "wc-604d983dc769",
+            },
+        )
+        response = auth_client.get(f"/tracer/trace-session/{uuid.uuid4()}/")
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response)["session_metadata"]["session_name"] == name
 
     def test_query_reads_session_aliases_once(
         self, auth_client, session_detail_aliases, monkeypatch
@@ -365,6 +386,81 @@ class TestTraceSessionRetrieveAPI:
         metadata = get_result(response)["session_metadata"]
         assert metadata["previous_session_id"] == str(s2.id)
         assert metadata["next_session_id"] is None
+
+    def test_a_reader_with_neighbours_of_its_own_gets_the_words_alone(
+        self, auth_client, trace_session
+    ):
+        """'none' neither looks for the neighbours nor says there are none."""
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"page_number": 0, "page_size": 10, "navigation": "none"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        search.assert_not_called()
+        metadata = get_result(response)["session_metadata"]
+        assert metadata["session_id"] == str(trace_session.id)
+        assert "total_traces" in metadata
+        assert "next_session_id" not in metadata
+        assert "previous_session_id" not in metadata
+
+    def test_the_neighbours_alone_read_no_words(self, auth_client, trace_session):
+        """'only' looks for the neighbours in the same context and reads no trace."""
+        before, after = str(uuid.uuid4()), str(uuid.uuid4())
+        context = {"project_id": None, "filters": []}
+        with (
+            mock.patch(
+                "tracer.views.trace_session.get_session_navigation",
+                return_value=(after, before),
+            ) as search,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_aggregate_query"
+            ) as totals,
+            mock.patch(
+                "tracer.views.trace_session.build_session_detail_traces_query"
+            ) as words,
+        ):
+            response = auth_client.post(
+                f"/tracer/trace-session/{trace_session.id}/query/",
+                {"navigation": "only", "navigation_context": json.dumps(context)},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_200_OK
+        assert get_result(response) == {
+            "session_metadata": {
+                "session_id": str(trace_session.id),
+                "next_session_id": after,
+                "previous_session_id": before,
+            },
+            "response": [],
+            "next": False,
+        }
+        totals.assert_not_called()
+        words.assert_not_called()
+        assert search.call_args.args[3]["navigation_context"] == context
+
+    def test_a_session_of_another_organization_has_no_neighbours(
+        self, auth_client, trace_session
+    ):
+        with mock.patch("tracer.views.trace_session.get_session_navigation") as search:
+            response = auth_client.post(
+                f"/tracer/trace-session/{uuid.uuid4()}/query/",
+                {"navigation": "only"},
+                format="json",
+            )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        search.assert_not_called()
+
+    def test_retrieve_session_rejects_an_unknown_navigation(
+        self, auth_client, trace_session
+    ):
+        response = auth_client.post(
+            f"/tracer/trace-session/{trace_session.id}/query/",
+            {"navigation": "all"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_session_rejects_legacy_navigation_aliases(
         self, auth_client, trace_session
@@ -866,6 +962,10 @@ class TestTraceSessionGraphAPI:
         assert graph["query_exact"] is False
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
+        assert analytics.execute_ch_query.call_count == 2
+        candidate_call = analytics.execute_ch_query.call_args_list[0]
+        assert "FROM spans" in candidate_call.args[0]
+        assert "is_deleted = 1" in candidate_call.args[0]
         query_call = analytics.execute_ch_query.call_args
         assert "FROM spans_per_session AS sps" in query_call.args[0]
         assert "FROM spans\n" not in query_call.args[0]
@@ -1231,7 +1331,12 @@ class TestTraceSessionGraphAPI:
         assert graph["query_provenance"] == "materialized_rollup"
         exact_read.assert_not_called()
         candidate_read.assert_not_called()
-        analytics.execute_ch_query.assert_called_once()
+        assert analytics.execute_ch_query.call_count == 2
+        exclusion_sql = analytics.execute_ch_query.call_args_list[0].args[0]
+        rollup_sql = analytics.execute_ch_query.call_args_list[1].args[0]
+        assert "FROM spans" in exclusion_sql
+        assert "is_deleted = 1" in exclusion_sql
+        assert "FROM spans_per_session" in rollup_sql
 
     def test_session_system_graph_forwards_explicit_refresh(self):
         analytics = mock.Mock()

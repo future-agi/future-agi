@@ -25,6 +25,8 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
+	"github.com/futureagi/agentcc-gateway/internal/translation"
+	_ "github.com/futureagi/agentcc-gateway/internal/translation/responses"
 )
 
 // CreateResponse handles POST /v1/responses.
@@ -169,9 +171,14 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			rc.SelectedGuardrailRequest.Model = rc.Model
 		}
 	}
-	if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
-		models.WriteError(w, refusal)
-		return
+	// An accepted native-only computer-use restriction binds before selection.
+	// Unrestricted Responses requests bind native entry only on the native
+	// ResponsesProvider branch below (matching handlers_anthropic.go).
+	if h.nativeCaps != nil && rc.Routing.ComputerUse.Required {
+		if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
+			models.WriteError(w, refusal)
+			return
+		}
 	}
 
 	// Resolve provider. When previous_response_id is present, pin to the
@@ -266,6 +273,10 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Preserve the pre-passThroughModel routed model for canonical execution
+	// and eligibility while keeping passThroughModel + admitRoute unchanged for
+	// the native ResponsesProvider branch.
+	routedModel := sentModel
 	// The body is passed through as written: one the org's own provider took
 	// under the id it registered names that id.
 	if sent := passThroughModel(rc, req.Model); sent != req.Model {
@@ -291,16 +302,79 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Type-assert to ResponsesProvider.
+	// Type-assert to ResponsesProvider. Non-native providers (Vertex AI / Gemini,
+	// Anthropic, Bedrock, etc.) run through canonical inbound translation instead
+	// of returning 501.
 	rp, ok := provider.(providers.ResponsesProvider)
 	if !ok {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusNotImplemented,
-			Type:    models.ErrTypeServer,
-			Code:    "not_supported",
-			Message: fmt.Sprintf("Provider %q does not support the Responses API", rc.Provider),
-		})
+		if rc.Routing.ComputerUse.Required {
+			models.WriteError(w, computerUseUnavailable())
+			return
+		}
+		// Refuse gateway routing controls (provider, models, fallbacks,
+		// plugins, route, transforms, preset, caching, extra_body) before
+		// translation would silently drop them (matching handlers_anthropic.go).
+		if apiErr := h.managedResponsesRouting(rc, body); apiErr != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+			return
+		}
+		// Clear the native Responses guardrail view so canonical input guardrails
+		// and key-policy rewrites operate directly on rc.Request.
+		rc.SelectedGuardrailRequest = nil
+		rc.GuardrailInputUnsupported = ""
+
+		translator, hasTranslator := translation.InboundFor("responses")
+		if !hasTranslator {
+			models.WriteError(w, models.ErrInternal("responses translator not registered"))
+			return
+		}
+		canonicalReq, drops, transErr := translator.RequestToCanonical(body)
+		if transErr != nil {
+			var apiErr *models.APIError
+			if !errors.As(transErr, &apiErr) {
+				apiErr = models.ErrBadRequest("invalid_request", transErr.Error())
+			}
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+			return
+		}
+		canonicalReq.TranslatedFrom = "responses"
+		canonicalReq.Model = routedModel
+		canonicalReq.Stream = req.Stream
+		rc.TranslationDrops = drops
+		if len(drops) > 0 {
+			joined := strings.Join(drops, ",")
+			rc.Metadata["translation_drops"] = joined
+			w.Header().Set("x-agentcc-translation-drops", joined)
+		}
+		rc.Request = canonicalReq
+		rc.PassThrough = nil
+
+		h.fixFallbackRoute(rc)
+		if v := h.checkEligibility(rc, orgCfg, rc.Provider, routedModel, provider); v != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
+			return
+		}
+		// Keep callCapGate here: agentbudget.counted does not count canonical
+		// "responses" spend in a run, so capGateRoutes["responses"]=false is
+		// what stops run budgets from being bypassed.
+		if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+			return
+		}
+
+		wantsStore := req.Store == nil || *req.Store
+		if req.Stream {
+			h.handleResponseStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)
+		} else {
+			h.handleResponseNonStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq, ownerOrgID, wantsStore, orgCfg)
+		}
 		return
+	}
+	if !rc.Routing.ComputerUse.Required {
+		if refusal := h.bindNativeEntry(r, rc, orgCfg, models.NativeResponses); refusal != nil {
+			models.WriteError(w, refusal)
+			return
+		}
 	}
 	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
@@ -330,7 +404,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refuse background:true upfront when the routed provider does not support
-	// asynchronous background Responses execution (OpenRouter, Groq), rather
+	// asynchronous background Responses execution (OpenRouter), rather
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
 	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
@@ -350,19 +424,48 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 }
 
 // responsesBackgroundUnsupported reports whether a provider is known to answer
-// a background request synchronously: OpenRouter and Groq echo background
-// false after they have run, and charged for, the whole request.
+// a background request synchronously and is not asked for one: OpenRouter echoes
+// background false after it has run, and charged for, the whole request.
 func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
 	if strings.EqualFold(providerID, "openrouter") {
 		return true
 	}
 	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
 		host := strings.ToLower(hoster.BaseURLHost())
-		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") || host == "api.groq.com" {
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
 			return true
 		}
 	}
 	return false
+}
+
+// backgroundFallbackHeader says that a background request was answered at once: the
+// whole answer is in this response, and there is nothing to wait for.
+const backgroundFallbackHeader = "X-AgentCC-Background-Fallback"
+
+// runsBackgroundAtOnce reports whether p is Groq, which has no work in the background
+// and answers such a request like any other. A client that polls finds the answer
+// completed. A stream has to say so before its first event.
+func runsBackgroundAtOnce(p any) bool {
+	hoster, ok := p.(interface{ BaseURLHost() string })
+	return ok && strings.EqualFold(hoster.BaseURLHost(), "api.groq.com")
+}
+
+// ranAtOnce reports whether body, the answer to a background request, is the whole
+// answer: it says background false, or says nothing of it and is neither queued nor in
+// progress.
+func ranAtOnce(body []byte) bool {
+	var answer struct {
+		Background *bool  `json:"background"`
+		Status     string `json:"status"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	if answer.Background != nil {
+		return !*answer.Background
+	}
+	return answer.Status != "" && answer.Status != "queued" && answer.Status != "in_progress"
 }
 
 // lacksResponses reports whether p has shown that it has no Responses API for model
@@ -686,14 +789,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// completed and will be billed: deliver the completed response with a
 		// fallback header instead of withholding it behind a 400.
 		if background {
-			var bgCheck struct {
-				Background *bool `json:"background"`
-			}
-			var err error
-			answerInTurn(ctx, respBody, func() { err = json.Unmarshal(respBody, &bgCheck) })
-			if err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				backgroundFallback = true
-			}
+			answerInTurn(ctx, respBody, func() { backgroundFallback = ranAtOnce(respBody) })
 			continuation.payer = backgroundPayer(rc, orgCfg)
 		}
 		// A failed response's error is the upstream's text, and a 200 body
@@ -746,7 +842,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
 	}
 	if backgroundFallback {
-		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
@@ -786,6 +882,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// event of model output the relay reads.
 	ttft := newFirstTokenWatch(rc, responsesFirstToken)
 	unserved := false // the latest target cannot serve the Responses API at all
+	atOnce := false   // the target that streams has no work in the background
 	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
 		unserved = false
 		// The body after the checks on the request, with any rewrite of
@@ -837,6 +934,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
 		streamCallCtx = dispatchCtx
+		atOnce = background && runsBackgroundAtOnce(targetRP)
 		stream = gate.wrap(dispatchCtx, s)
 		opened = true
 		callRC.IsStream = true
@@ -939,7 +1037,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			w = held
 		}
 	}
@@ -947,6 +1045,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	if !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
+	}
+	if atOnce {
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -986,11 +1087,12 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
 	errs := newPassedOnErrors(w, flusher, rc)
 	defer errs.ended()
-	w, flusher = errs, errs
+	flushes := streaming.NewFlusher(errs)
+	w, flusher = errs, flushes
+	events := streaming.NewEventReader(flushes.Before(stream))
 	var terminal *streaming.Event   // the terminal event the metadata waits on
 	terminalFailed := false         // it is response.failed
 	var afterTerminal waitingEvents // what the upstream sent after it
@@ -1067,7 +1169,7 @@ relay:
 					cancelUpstream()
 					break relay
 				}
-				flusher.Flush()
+				flushes.Sent()
 			}
 			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
@@ -1091,6 +1193,7 @@ relay:
 			break relay
 		}
 	}
+	flushes.Rest()
 	if !ended {
 		cancelUpstream()
 	}
@@ -1131,6 +1234,7 @@ relay:
 			// too: the provider bills the output it generated, though the
 			// stream was cut before its last event reported it.
 			estimateBudgetedResponsesStream(ctx, rc, &output)
+			rc.Response.Usage.ServiceTier = usage.namedTier()
 			slog.Warn("responses stream reported no usage the gateway could read; it is priced on an estimate",
 				"request_id", rc.RequestID, "model", rc.ResolvedModel, "stream_ended", ended,
 				"budgeted", budgeted, "line_over_limit", usage.skipped, "last_event_over_limit", usage.finalSkipped,

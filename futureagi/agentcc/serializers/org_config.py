@@ -51,6 +51,7 @@ from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerialize
 from agentcc.services import guardrail_urls
 from agentcc.services.budget_validation import (
     active_org_keys,
+    budget_hard_limit_error,
     budget_keys_validation_error,
     budget_limits_error,
     match_budget_keys,
@@ -1331,9 +1332,13 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                             ) from None
         if reason := budget_limits_error(value):
             raise serializers.ValidationError(reason)
+        if reason := budget_hard_limit_error(value, self.context.get("stored_budgets")):
+            raise serializers.ValidationError(reason)
         org = self.context.get("organization")
         if org is not None:
-            key_error = budget_keys_validation_error(org, value)
+            key_error = budget_keys_validation_error(
+                org, value, self.context.get("stored_budgets")
+            )
             if key_error:
                 raise serializers.ValidationError({"keys": key_error})
         return value

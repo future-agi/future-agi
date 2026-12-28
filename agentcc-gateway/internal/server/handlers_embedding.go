@@ -95,7 +95,6 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
-	h.applyOrgRateLimitOverrides(orgCfg, rc)
 	h.applyOrgModelMapOverrides(orgCfg, rc)
 	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

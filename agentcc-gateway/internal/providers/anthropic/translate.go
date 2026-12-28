@@ -106,6 +106,9 @@ type anthropicUsage struct {
 	CacheCreation json.RawMessage      `json:"cache_creation,omitempty"`
 	OutputTokens  *int                 `json:"output_tokens"`
 	ServerToolUse *anthropicServerTool `json:"server_tool_use,omitempty"`
+	// Speed and InferenceGeo have prices of their own (models.AnthropicServiceTier).
+	Speed        json.RawMessage `json:"speed,omitempty"`
+	InferenceGeo json.RawMessage `json:"inference_geo,omitempty"`
 }
 
 // cacheSplit is the split of u's cache writes by lifetime: a 1-hour write
@@ -133,6 +136,7 @@ func (u *anthropicUsage) toUsage() *models.Usage {
 	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
 	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
 	usage.CacheCreation = u.cacheSplit()
+	usage.ServiceTier = models.AnthropicServiceTier(u.Speed, u.InferenceGeo)
 	usage.MergeDetails()
 	return usage
 }
@@ -263,7 +267,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
 				Description:    t.Function.Description,
-				InputSchema:    t.Function.Parameters,
+				InputSchema:    models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				AllowedCallers: t.AllowedCallers,
 				Strict:         t.Function.Strict,
 				CacheControl:   mark,
@@ -800,6 +804,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 		},
 		Usage:        resp.Usage.toUsage(),
 		SchemaMissed: resp.StopReason == schemaMissed,
+		CallsWhole:   len(toolCalls) > 0 && resp.Content[len(resp.Content)-1].Type != "tool_use",
 	}
 }
 

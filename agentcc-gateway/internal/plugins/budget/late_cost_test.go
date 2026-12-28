@@ -37,12 +37,15 @@ func TestWaitingCallIsCountedByAnotherGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	rdb := crossReplicaRedisClient(t).Redis()
-	expiries, _, _ := rdb.Scan(context.Background(), 0, "*"+holdRulesOrg+":key:"+holdRulesKey+":*:holdexp", 1000).Result()
+	expiries := rdb.Scan(context.Background(), 0, "*"+holdRulesOrg+":key:"+holdRulesKey+":*:holdexp", 1000).Iterator()
 	longest := 0.0
-	for _, key := range expiries {
-		for _, h := range rdb.ZRangeWithScores(context.Background(), key, 0, -1).Val() {
+	for expiries.Next(context.Background()) {
+		for _, h := range rdb.ZRangeWithScores(context.Background(), expiries.Val(), 0, -1).Val() {
 			longest = max(longest, h.Score)
 		}
+	}
+	if err := expiries.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if left := time.Until(time.UnixMilli(int64(longest))); left < 59*time.Minute {
 		t.Errorf("the hold lives for %v, want an hour", left)

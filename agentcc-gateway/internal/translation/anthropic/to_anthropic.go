@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
@@ -87,6 +88,9 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 	}
 
 	// 3. Tool calls → tool_use blocks.
+	if slices.ContainsFunc(msg.ToolCalls, models.ToolCall.IsCustom) {
+		return nil, errCustomCall()
+	}
 	calls, cut := toolUseBlocks(msg.ToolCalls, reverseNames, choice.FinishReason)
 	contentBlocks = append(contentBlocks, calls...)
 
@@ -158,6 +162,9 @@ func (t *Translator) ResponseFromCanonicalWithMapping(
 	}
 
 	// Tool calls → tool_use blocks.
+	if slices.ContainsFunc(msg.ToolCalls, models.ToolCall.IsCustom) {
+		return nil, errCustomCall()
+	}
 	calls, cut := toolUseBlocks(msg.ToolCalls, reverseNames, choice.FinishReason)
 	contentBlocks = append(contentBlocks, calls...)
 
@@ -418,4 +425,10 @@ func dialectUsage(u *models.Usage) ResponseUsage {
 		CacheReadInputTokens:     cacheRead,
 		CacheCreationInputTokens: cacheWrite,
 	}
+}
+
+// errCustomCall is for a provider that answers with a call of a custom tool, which has free
+// text: the input of a tool_use is JSON. A client of this API cannot offer such a tool.
+func errCustomCall() *models.APIError {
+	return models.ErrUpstreamProvider(http.StatusBadGateway, "the provider answered with a call of a custom tool, which the Messages API cannot carry")
 }

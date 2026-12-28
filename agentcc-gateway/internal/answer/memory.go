@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/room"
@@ -37,6 +38,8 @@ type Memory struct {
 	texts *room.Texts
 	work  *room.Room
 	most  int64 // that one answer gets of work
+
+	small, begun *room.Room // see KeepSmall, nil without it
 }
 
 // NewMemory divides size bytes, nil without a limit.
@@ -79,6 +82,9 @@ type holder struct {
 	waits   []wait
 	done    providerDoneStamp // when the last answer was here
 	places  []place           // of the provider calls that have not ended
+
+	passes atomic.Bool  // a large event of a stream has gone into a channel (Taken)
+	passed map[any]bool // by channel: whether the last event in it was large
 
 	late     time.Duration // the waits of the answers that were here
 	lateNow  int           // answers that are here and wait
@@ -171,6 +177,20 @@ func Elapsed(ctx context.Context, start time.Time) time.Duration {
 	return max(elapsed, 0) // two answers can wait at once
 }
 
+// Waited is how long the answers to the request of ctx have waited for memory in the waits
+// that began after start and have ended.
+func Waited(ctx context.Context, start time.Time) (sum time.Duration) {
+	h := holderOf(ctx)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, w := range h.waits {
+		if !w.from.Before(start) {
+			sum += w.time
+		}
+	}
+	return sum
+}
+
 // waitedError is the error of an answer that has waited for memory before it ended.
 type waitedError struct{ error }
 
@@ -218,11 +238,13 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 	var sent int64
 	defer func() { h.end(share, sent) }()
 
-	a := arrival{holder: h}
+	length := lengthOf(resp)
+	a := arrival{holder: h, start: h.newStart(mostSmall(resp, length))}
+	defer a.start.close()
 	if h.memory != nil {
 		most := max
-		if resp.ContentLength >= 0 && !resp.Uncompressed {
-			most = min(resp.ContentLength, max)
+		if length >= 0 {
+			most = min(length, max)
 		}
 		a.text = h.memory.texts.Text(h.caller, most)
 		defer a.text.Close()
@@ -262,7 +284,9 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 		return nil, err
 	}
 	if work := weight.Work*a.size + count.memory; h.memory != nil && (a.size > SmallText || work > smallWork) {
-		share, work = h.memory.work.Share(h.caller), min(work, h.memory.most)
+		if share = a.start.work(work); share == nil {
+			share, work = h.memory.work.Share(h.caller), min(work, h.memory.most)
+		}
 		if !share.Grow(work) {
 			h.leaveProvider()
 			h.isLate(1, 0)
@@ -382,6 +406,7 @@ func (h *holder) isLate(answers int, more time.Duration) {
 type arrival struct {
 	holder *holder
 	text   *room.Text // nil without a limit
+	start  start
 	pieces [][]byte
 	size   int64
 	waited time.Duration
@@ -396,7 +421,7 @@ func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) err
 	if length := min(resp.ContentLength, most); length >= 0 && !resp.Uncompressed {
 		next = length + 1 // one more finds the end
 		if length > SmallText {
-			if err := a.take(ctx, length); err != nil {
+			if err := a.take(ctx, length, length); err != nil {
 				return err
 			}
 			taken = length
@@ -404,7 +429,7 @@ func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) err
 	}
 	for {
 		if more := a.size + next - 1 - taken; more > 0 {
-			if err := a.take(ctx, more); err != nil {
+			if err := a.take(ctx, more, a.size+next-1); err != nil {
 				return err
 			}
 			taken += more
@@ -427,12 +452,15 @@ func (a *arrival) read(ctx context.Context, resp *http.Response, most int64) err
 	}
 }
 
-func (a *arrival) take(ctx context.Context, n int64) error {
-	if a.text == nil {
+// take gets the text n bytes more. It has at most size bytes then.
+func (a *arrival) take(ctx context.Context, n, size int64) error {
+	if a.text == nil || size <= a.start.most && a.start.grow(a.start.held()+n) {
 		return nil
 	}
+	a.start.leave()
 	start := time.Now()
-	waited, err := a.text.Take(ctx, n)
+	waited, err := a.text.Take(ctx, a.start.held()+n)
+	a.start.close()
 	if waited {
 		a.waited += a.holder.wait(start)
 	}

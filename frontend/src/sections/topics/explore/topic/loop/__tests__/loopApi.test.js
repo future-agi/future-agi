@@ -1,3 +1,6 @@
+import React from "react";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const http = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }));
@@ -8,8 +11,21 @@ vi.mock("src/utils/axios", async () => {
   const actual = await vi.importActual("src/utils/axios");
   return { ...actual, default: { post: http.post, get: http.get } };
 });
+vi.mock("../../../api/topicSessionsApi", () => ({
+  fetchTopicSessions: vi.fn(),
+}));
 
-import { cancelEvalRuns, deleteEvalTask } from "../loopApi";
+import { apiPath } from "src/api/contracts/api-surface";
+import { fetchTopicSessions } from "../../../api/topicSessionsApi";
+import {
+  cancelEvalRun,
+  createTopicDataset,
+  deleteEvalTask,
+  fetchCases,
+  loopPoll,
+  replaceEvalTask,
+  useTopicLoop,
+} from "../loopApi";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const PAUSE = `/tracer/eval-task/pause_eval_task/?eval_task_id=${ID}`;
@@ -20,6 +36,181 @@ beforeEach(() => {
   http.post.mockReset();
   http.get.mockReset();
   http.post.mockResolvedValue({ data: { status: true } });
+  vi.mocked(fetchTopicSessions).mockReset();
+});
+
+describe("what the loop made", () => {
+  it("is read at a path the contract serves", () => {
+    expect(apiPath("/tracer/topics/{topic_id}/loop/", { topic_id: ID })).toBe(
+      `/tracer/topics/${ID}/loop/`,
+    );
+  });
+
+  it("is read again while rows or drafts come in, never after a failure", () => {
+    const filling = (minutes) =>
+      loopPoll({
+        data: {
+          dataset: {
+            filling: true,
+            created_at: new Date(Date.now() - minutes * 60_000).toISOString(),
+          },
+        },
+      });
+    // Rows come in within seconds; late ones are looked for less often.
+    expect([filling(0), filling(1), filling(3)]).toEqual([2500, 2500, 20000]);
+    expect(loopPoll({ data: { tests: [{ drafting: 3 }] } })).toBe(20000);
+    expect(
+      loopPoll({ data: { tests: [{ epoch: { state: "running" } }] } }),
+    ).toBe(60000);
+    expect(
+      loopPoll({ data: { tests: [{ epoch: { state: "no_fix" } }] } }),
+    ).toBe(false);
+    expect(loopPoll({ data: { dataset: { filling: false }, tests: [] } })).toBe(
+      false,
+    );
+    expect(
+      loopPoll({ error: new Error("x"), data: { dataset: { filling: true } } }),
+    ).toBe(false);
+  });
+
+  it("is read again whenever somebody comes back to the page", async () => {
+    // The steps lead to pages where it is changed: sessions become tests in
+    // an environment, an eval is paused in Tasks.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const open = () =>
+      renderHook(() => useTopicLoop({ projectId: "p1", topicId: ID }), {
+        wrapper: ({ children }) =>
+          React.createElement(QueryClientProvider, { client }, children),
+      });
+    http.get.mockResolvedValueOnce({ data: { result: { tests: [] } } });
+    const before = open();
+    await waitFor(() => expect(before.result.current.data?.tests).toEqual([]));
+    before.unmount();
+
+    const sent = [{ drafting: 3 }];
+    http.get.mockResolvedValueOnce({ data: { result: { tests: sent } } });
+    const after = open();
+    // What was there shows until the new answer is in.
+    expect(after.result.current.data.tests).toEqual([]);
+    await waitFor(() => expect(after.result.current.data.tests).toEqual(sent));
+    after.unmount();
+  });
+});
+
+describe("the topic's cases", () => {
+  const window = { start: "a", end: "b", cohort: "c1" };
+  const read = (outcome) =>
+    vi
+      .mocked(fetchTopicSessions)
+      .mock.calls.find(([, , params]) => params.outcome === outcome)?.[2];
+
+  it("are those that went wrong, worst first, and some that went right", async () => {
+    vi.mocked(fetchTopicSessions).mockImplementation((_, __, { outcome }) =>
+      Promise.resolve({ ids: [`${outcome}-1`] }),
+    );
+    const cases = await fetchCases({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "want",
+      window,
+    });
+    expect(cases.wrong).toEqual(["unresolved-1", "escalated-1", "partial-1"]);
+    expect(cases.right).toEqual(["resolved-1"]);
+    // The page's filter goes along.
+    expect(read("unresolved")).toMatchObject({ cohort: "c1", kind: "ids" });
+  });
+
+  it("are all of a topic of what goes wrong, however they ended", async () => {
+    vi.mocked(fetchTopicSessions).mockResolvedValue({ ids: ["a", "b"] });
+    const cases = await fetchCases({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "short",
+      window,
+    });
+    expect(cases).toMatchObject({ wrong: ["a", "b"], right: [] });
+    expect(fetchTopicSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("go on past those an environment has, for the next ones", async () => {
+    vi.mocked(fetchTopicSessions).mockResolvedValue({ ids: [] });
+    await fetchCases({
+      projectId: "p1",
+      topicId: "t1",
+      lens: "want",
+      window,
+      beyond: 250,
+    });
+    expect(read("unresolved").limit).toBe(450);
+    expect(read("resolved").limit).toBe(50);
+  });
+});
+
+describe("Build dataset", () => {
+  it("names the topic, so its page finds the dataset by it", async () => {
+    http.post.mockResolvedValue({
+      data: { result: { dataset_id: "d1", dataset_name: "Refunds (2)" } },
+    });
+    const made = await createTopicDataset({
+      projectId: "p1",
+      topicId: "t1",
+      filters: "Status is ERROR",
+      name: "Refunds",
+      ids: ["s1"],
+      unit: "sessions",
+      columns: [],
+    });
+    expect(made).toEqual({ id: "d1", name: "Refunds (2)", existing: false });
+    expect(http.post.mock.calls[0][1]).toMatchObject({
+      project: "p1",
+      topic: { topic_id: "t1", filters: "Status is ERROR" },
+      session_ids: ["s1"],
+    });
+  });
+
+  it("says when somebody else just built it", async () => {
+    http.post.mockResolvedValue({
+      data: { result: { dataset_id: "d1", status: "existing" } },
+    });
+    const made = await createTopicDataset({ name: "Refunds", ids: ["t"] });
+    expect(made).toMatchObject({ id: "d1", existing: true });
+  });
+});
+
+describe("An eval that another takes the place of", () => {
+  it("is paused, and keeps its answers", async () => {
+    await replaceEvalTask({ id: ID, status: "running" });
+    expect(urls()).toEqual([PAUSE]);
+    await replaceEvalTask({ id: ID, status: "paused" });
+    expect(urls()).toEqual([PAUSE]);
+  });
+
+  it("goes only while it has not started, and has no answer to keep", async () => {
+    http.post
+      .mockRejectedValueOnce(new Error("Only running tasks can be paused."))
+      .mockResolvedValue({ data: { status: true } });
+    await replaceEvalTask({ id: ID, status: "pending", answers: 0 });
+    expect(urls()).toEqual([PAUSE, DELETE]);
+
+    http.post.mockReset().mockRejectedValue(new Error("offline"));
+    await expect(
+      replaceEvalTask({ id: ID, status: "running" }),
+    ).rejects.toThrow("offline");
+    expect(urls()).toEqual([PAUSE]);
+  });
+
+  it("stays with its answers while it waits to start again", async () => {
+    // Resumed: pending until a worker takes it.
+    http.post.mockRejectedValueOnce(
+      new Error("Only running tasks can be paused."),
+    );
+    await expect(
+      replaceEvalTask({ id: ID, status: "pending", answers: 485 }),
+    ).rejects.toThrow("Only running tasks can be paused.");
+    expect(urls()).toEqual([PAUSE]);
+  });
 });
 
 describe("Undo for Create eval", () => {
@@ -42,24 +233,8 @@ describe("Undo for Create eval", () => {
     expect(urls()).toEqual([DELETE, PAUSE, DELETE]);
   });
 
-  it("cancels the run it started that still answers, found by its question", async () => {
-    const question = "Did the agent get this right for “Refund status”?";
-    http.get.mockResolvedValue({
-      data: {
-        result: {
-          runs: [
-            { task_id: "run-1", status: "running", questions: [question] },
-            { task_id: "run-2", status: "done", questions: [question] },
-            { task_id: "run-3", status: "running", questions: ["Other?"] },
-          ],
-        },
-      },
-    });
-    const task = { id: ID, name: `Instant eval (live) · ${question}` };
-    expect(await cancelEvalRuns("p1", task)).toBe(1);
-    expect(http.get).toHaveBeenCalledWith("/tracer/instant-eval/runs/", {
-      params: { project_id: "p1", search: question, page_size: 20 },
-    });
+  it("stops the run it was made with, and no other", async () => {
+    expect(await cancelEvalRun("p1", "run-1")).toBe(true);
     expect(http.post).toHaveBeenCalledTimes(1);
     expect(http.post).toHaveBeenCalledWith("/tracer/instant-eval/control/", {
       project_id: "p1",
@@ -68,11 +243,10 @@ describe("Undo for Create eval", () => {
     });
   });
 
-  it("leaves the runs alone when they can't be read", async () => {
-    http.get.mockRejectedValue(new Error("offline"));
-    const task = { id: ID, name: "Instant eval (live) · Q?" };
-    expect(await cancelEvalRuns("p1", task)).toBe(0);
-    expect(await cancelEvalRuns("p1", { id: ID, name: "Other" })).toBe(0);
+  it("leaves a run that has ended, or can't be stopped, as it is", async () => {
+    expect(await cancelEvalRun("p1", null)).toBe(false);
     expect(http.post).not.toHaveBeenCalled();
+    http.post.mockRejectedValue(new Error("offline"));
+    expect(await cancelEvalRun("p1", "run-1")).toBe(false);
   });
 });

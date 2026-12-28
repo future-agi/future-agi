@@ -226,6 +226,11 @@ func (m *Manager) sync(p *Pool) (applied bool, err error) {
 			specs[id] = bound
 		}
 	}
+	var changed map[string]string
+	if m.opts.MCP.CatalogEnabled {
+		changed = cfg.MCPServersOfChangedApps(m.opts.Catalog)
+	}
+	p.changedApps.Store(&changed)
 	err = p.apply(specs, errs, cfg, nil)
 	p.seen.Store(cfg)
 	return err == nil, err

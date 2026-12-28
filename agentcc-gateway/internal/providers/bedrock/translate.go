@@ -293,7 +293,7 @@ func (f *namedFiles) translateRequest(req *models.ChatCompletionRequest) (*bedro
 			br.Tools = append(br.Tools, bedrockTool{
 				Name:        t.Function.Name,
 				Description: t.Function.Description,
-				InputSchema: t.Function.Parameters,
+				InputSchema: models.FunctionSchema(t.Function.Parameters, t.Function.Strict),
 				Strict:      t.Function.Strict,
 			})
 			br.Tools[len(br.Tools)-1].CacheControl = models.BedrockToolMark(req, t)
@@ -814,7 +814,8 @@ func translateResponse(resp *bedrockResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.toUsage(),
+		Usage:      resp.Usage.toUsage(),
+		CallsWhole: len(toolCalls) > 0 && resp.Content[len(resp.Content)-1].Type != "tool_use",
 	}
 }
 

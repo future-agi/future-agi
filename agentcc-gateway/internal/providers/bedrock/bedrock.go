@@ -1,6 +1,7 @@
 package bedrock
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -103,14 +104,31 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// LackedTool is the refusal of a request for its custom tools, which Bedrock does not have:
+// a call of one in the history, or a choice that needs one.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	_, err := prepareToolPolicy(req)
+	return common.LackedTool(err)
+}
+
 func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("bedrock", req), common.RefuseCustomChoice("bedrock", req)); err != nil {
+		return nil, err
+	}
 	normalized, err := normalizeToolChoice(req)
 	if err != nil {
 		return nil, err
 	}
-	converse := usesConverse(askedModelID(req.Model))
+	modelID := askedModelID(req.Model)
+	converse := usesConverse(modelID)
+	claudesNone := converse && takesClaudesNone(modelID, normalized)
+	if claudesNone && normalized.ParallelToolCalls != nil { // no call at all is not two at once
+		alone := *normalized
+		alone.ParallelToolCalls = nil
+		normalized = &alone
+	}
 	prepared, err := common.PrepareDirectToolPolicy(normalized, common.ToolPolicySupport{
-		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true,
+		Provider: "bedrock", ParallelCalls: !converse, RequiredChoice: true, NamedChoice: true, NoneChoice: claudesNone, NoCustomTools: true,
 	})
 	if err != nil || !converse {
 		return prepared, err
@@ -238,35 +256,19 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		if body == nil {
 			ch, er := p.streamChatCompletionConverse(ctx, req)
-			for {
+			// All that came goes out before the error: the server ends the stream at an
+			// error, with what it has by then.
+			for chunk := range ch {
 				select {
+				case chunks <- chunk:
 				case <-ctx.Done():
-					return
-				case chunk, ok := <-ch:
-					if !ok {
-						ch = nil
-					} else {
-						select {
-						case chunks <- chunk:
-						case <-ctx.Done():
-							return
-						}
-					}
-				case err, ok := <-er:
-					if !ok {
-						er = nil
-					} else {
-						select {
-						case errs <- err:
-						case <-ctx.Done():
-							return
-						}
-					}
-				}
-				if ch == nil && er == nil {
 					return
 				}
 			}
+			if err := <-er; err != nil {
+				errs <- err
+			}
+			return
 		}
 
 		reqURL := fmt.Sprintf("%s/model/%s/invoke-with-response-stream", p.baseURL, url.PathEscape(modelID))
@@ -309,6 +311,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		models.MarkStreamAccepted(ctx)
 
 		state := newBedrockStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 
 		for {
 			select {
@@ -324,11 +327,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				}
 				return
 			}
-			if msg == nil {
-				return // EOF.
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
+				return
 			}
 
-			chunk, done, err := state.parseStreamPayload(msg)
+			var chunk *models.StreamChunk
+			var done bool
+			answer.EventInTurn(ctx, len(msg.Payload), func() { chunk, done, err = state.parseStreamPayload(msg) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -346,6 +354,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -356,6 +365,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(msg.Payload))
 		}
 	}()
 

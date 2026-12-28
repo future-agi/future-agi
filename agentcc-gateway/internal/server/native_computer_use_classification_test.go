@@ -29,7 +29,7 @@ func cuaC26R2Routes() []cuaC26R2Route {
 		routes = append(routes,
 			cuaC26R2Route{
 				name: "messages", path: "/v1/messages", model: postBlockClaude, provider: "anthropic", endpoint: "anthropic_messages", protocol: models.NativeMessages, stream: stream,
-				body: messagesBody(postBlockClaude, stream), ordinaryTools: `[{"name":"computer","input_schema":{}}]`,
+				body: messagesBody(postBlockClaude, stream), ordinaryTools: `[{"name":"computer","input_schema":{"type":"object"}}]`,
 				declarations: []string{`[{"type":"computer_20251124","name":"computer","display_width_px":1024,"display_height_px":768}]`, `[{"type":"computer_20990101","name":"computer"}]`},
 			},
 			cuaC26R2Route{

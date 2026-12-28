@@ -375,7 +375,7 @@
     {
       "pattern": "fi-collector/pkg/auth/allowances_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): the two CREATE TABLE statements run in the disposable per-test PostgreSQL database named by OBS_TEST_PG_DSN, standing in for usage_organizationsubscription and usage_planentitlement; they are never sent to ClickHouse. The database is dropped with FORCE during t.Cleanup.",
-      "sha256": "48d73c94afbefb032d6b5b276936a52de2e07c1da84dbe290ae43156e9fd4351"
+      "sha256": "809fd56ed14948dc4f281d8dd16f9d650ca6eb99ea62e785343c15f7a634f42c"
     },
     {
       "pattern": "fi-collector/pkg/auth/billingmode_pg_test.go",
@@ -576,6 +576,11 @@
       "pattern": "scripts/omega-hub/dev-down.sh",
       "reason": "Inspected local Omega Hub dev-stack teardown script: DROP DATABASE IF EXISTS ... WITH (FORCE) runs only via psycopg against the disposable local PostgreSQL test stack on localhost:${PG_PORT:-15432} (dbname test_tfc), never ClickHouse or production.",
       "sha256": "851bf679aa37f0da7748e88beb08b6e8c201275f667d07846eb3bf0de979de78"
+    },
+    {
+      "pattern": "futureagi/tracer/management/commands/backfill_topic_hour_counts.py",
+      "reason": "Inspected added blob: PostgreSQL only. The one matched text, ALTER TABLE ... ENABLE TRIGGER, is a line the command prints for the operator to run in PostgreSQL; the command does not run it. Everything it runs goes through django.db.connection on the default alias (tracer.services.topics.hour_counts), whose ENGINE tfc.settings.settings._pg_config fixes to django.db.backends.postgresql. No ClickHouse client is imported or called.",
+      "sha256": "17b7ca02f3b62ef17f4e9448fdec493ca7a8d2c87bb6ab79d4029a827ac6b00c"
     }
   ]
 }

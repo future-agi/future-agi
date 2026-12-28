@@ -5,7 +5,6 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { Navigate } from "react-router-dom";
 
-import { useAuthContext } from "src/auth/hooks";
 import FeatureOffState from "src/components/feature-off-state";
 import { LoadingScreen } from "src/components/loading-screen";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
@@ -13,6 +12,10 @@ import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import OmegaEmptyState from "./OmegaEmptyState";
 import { OMEGA_GATEWAY_GUIDE } from "./OmegaNotEnabledPage";
 import { PausedProductContext } from "./pausedProduct";
+import ProductNotEnabledYetView, {
+  PLURAL_PRODUCTS,
+  useIsAdmin,
+} from "./ProductNotEnabledYet";
 import {
   OMEGA_PRODUCT,
   OMEGA_PRODUCTS,
@@ -46,12 +49,6 @@ import { useOmegaProducts } from "./useOmegaProducts";
 // route that is not drawn inside the app itself (Omega Console) passes the
 // layout as `refusalFrame`.
 
-const ADMIN_ROLES = ["Owner", "Admin", "workspace_admin"];
-const PLURAL_PRODUCTS = new Set([
-  OMEGA_PRODUCT.DEPLOYMENTS,
-  OMEGA_PRODUCT.SANDBOXES,
-]);
-
 const OPEN_WHILE_PAUSED = new Set([OMEGA_PRODUCT.HUB]);
 
 const ICONS = {
@@ -61,15 +58,6 @@ const ICONS = {
   studio_tab: "studio",
   hub: "hub",
 };
-
-function useIsAdmin() {
-  const { user, role } = useAuthContext() || {};
-  const orgRole = user?.organization_role;
-  return Boolean(
-    (orgRole && ADMIN_ROLES.includes(orgRole)) ||
-      (role && ADMIN_ROLES.includes(role)),
-  );
-}
 
 function ProductNotAdmittedView({ product }) {
   const isAdmin = useIsAdmin();
@@ -118,36 +106,6 @@ function ProductNotAdmittedView({ product }) {
 }
 
 ProductNotAdmittedView.propTypes = {
-  product: PropTypes.oneOf(OMEGA_PRODUCTS).isRequired,
-};
-
-// Hosted, not admitted, publicly listed product: say it is not on for this
-// workspace yet and offer one real step (request access). No operator
-// details: on hosted only Future AGI staff admit an organization. An admin is
-// not offered a link to send to their admin.
-function ProductNotEnabledYetView({ product }) {
-  const isAdmin = useIsAdmin();
-  const label = PRODUCT_LABEL[product] || product;
-  const verb = PLURAL_PRODUCTS.has(product) ? "aren't" : "isn't";
-  return (
-    <>
-      <Helmet>
-        <title>{label}</title>
-      </Helmet>
-      <FeatureOffState
-        testId={`product-not-enabled-yet-${product}`}
-        title={label}
-        status={`${label} ${verb} enabled for this workspace yet`}
-        adminLine={`${label} is opening to workspaces in stages. Request access and Future AGI will let you know when it is turned on for your organization.`}
-        docsHref={REQUEST_ACCESS_HREF[product]}
-        docsLabel="Request access"
-        copyLink={!isAdmin}
-      />
-    </>
-  );
-}
-
-ProductNotEnabledYetView.propTypes = {
   product: PropTypes.oneOf(OMEGA_PRODUCTS).isRequired,
 };
 

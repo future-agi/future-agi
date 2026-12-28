@@ -127,10 +127,10 @@ func ForCatalogServer(rawURL string, sec Secret, cat Catalog, catalogRef string,
 	}
 	version, declared, ok := cat.CredentialParts(ref.App, ref.Provider)
 	if !ok {
-		return nil, refuse("catalog_ref", "names %s/%s, which the loaded connector catalog does not have", ref.App, ref.Provider)
+		return nil, appChanged("names %s/%s, which the loaded connector catalog does not have", ref.App, ref.Provider)
 	}
 	if major(version) != major(ref.Version) {
-		return nil, refuse("catalog_ref", "is version %s, and the loaded catalog has %s, another major version", ref.Version, version)
+		return nil, appChanged("is version %s, and the loaded catalog has %s, another major version", ref.Version, version)
 	}
 	if err := checkDeclarations(declared, ref); err != nil {
 		return nil, err

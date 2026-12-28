@@ -32,7 +32,7 @@ import {
   clientSecretProblem,
   urlVariableProblems,
 } from "../connect-request";
-import { useMCPOAuthApp } from "../hooks/useMCPOAuthApp";
+import { useMCPOAuthApp, vendorBusy } from "../hooks/useMCPOAuthApp";
 import { useReportConnectorDraft } from "../hooks/useConnectorNavigationGuard";
 import {
   REGISTER_AND_TURN_ON,
@@ -55,6 +55,19 @@ const HOST_MISSING =
   "The vendor didn't report a registration address. Check again or use your organization's own OAuth app.";
 const HOST_CHANGED =
   "The vendor's registration address changed. Review the new address before registering.";
+const REGISTRATION_OFF =
+  "Some vendors can register Future AGI by themselves. That is off on this deployment; your operator can turn it on.";
+// Refusals of an automatic registration, the vendor's and this deployment's,
+// by the API's code.
+const REGISTRATION_REFUSALS = {
+  app_registration_off: () => REGISTRATION_OFF,
+  oauth_client_unavailable: (vendor) =>
+    `${vendor} didn't register Future AGI. It may admit only apps that it has approved. Use your organization's own OAuth app.`,
+  redirect_not_accepted: (vendor) =>
+    `${vendor} doesn't send people back to this deployment's address, so nobody could finish signing in. Vendors often accept public https addresses only. Ask whoever runs this deployment to give it one.`,
+  vendor_busy: (vendor) =>
+    `${vendor} isn't answering right now. Try again in a few minutes.`,
+};
 const MODE_HELP = {
   per_user: "Each person signs in with their own account.",
   shared: "An admin signs in one account for everyone allowed to use this app.",
@@ -108,6 +121,16 @@ function httpsLink(value) {
   } catch {
     return null;
   }
+}
+
+// Where a vendor says how it approves apps, for a vendor that lets people
+// sign in only through approved ones; null for any other vendor, and once
+// Future AGI is approved there.
+function pendingApproval(provider) {
+  const approval = provider.auth?.clientApproval;
+  return approval?.required === true && !approval.approvedAt
+    ? { url: httpsLink(approval.url) }
+    : null;
 }
 
 function loopback(value) {
@@ -482,10 +505,15 @@ function OAuthSetup({
         activeReview.current = next;
         setReview(next);
       }
-    } catch {
+    } catch (error) {
       if (!current()) return;
-      setAdvanced(true);
-      setNotice({ text: DISCOVERY_FAILED });
+      const busy = vendorBusy(error);
+      if (!busy) setAdvanced(true);
+      setNotice({
+        text: busy
+          ? REGISTRATION_REFUSALS.vendor_busy(vendor)
+          : DISCOVERY_FAILED,
+      });
       setFocus("notice");
     } finally {
       if (current()) {
@@ -544,6 +572,12 @@ function OAuthSetup({
       } else if (outcome === "discovery_failed") {
         setNotice({ title: "OAuth app not saved.", text: DISCOVERY_FAILED });
         setFocus("notice");
+      } else if (Object.hasOwn(REGISTRATION_REFUSALS, outcome)) {
+        setNotice({
+          title: "OAuth app not saved.",
+          text: REGISTRATION_REFUSALS[outcome](vendor),
+        });
+        setFocus("notice");
       } else if (outcome !== "busy") {
         const authority = turnOnRefusal({ code: outcome });
         const text =
@@ -594,6 +628,7 @@ function OAuthSetup({
   const createApp =
     canManage && !configured && !automatic && helpUrl !== docs ? helpUrl : null;
   const help = showProviderHelp ? provider.credential?.help : null;
+  const approval = pendingApproval(provider);
   const switchDisclosure = !automatic ? switchNote(mcp) : null;
   const saveDescription = [switchDisclosure && switchId, problem && saveGuideId]
     .filter(Boolean)
@@ -759,6 +794,18 @@ function OAuthSetup({
           canManage &&
           !setup.forbidden && (
             <>
+              {approval && (
+                <Alert severity="info">
+                  {vendor} lets people sign in only through apps that it has
+                  approved. Setting up sign-in here doesn&apos;t ask for that
+                  approval.{" "}
+                  {approval.url && (
+                    <PageLink color="text.link" href={approval.url}>
+                      How {vendor} approves apps
+                    </PageLink>
+                  )}
+                </Alert>
+              )}
               <Box component="section" aria-labelledby={registrationLabelId}>
                 <Typography
                   component="h4"
@@ -811,6 +858,11 @@ function OAuthSetup({
                       ? `${vendor} doesn't offer automatic registration for this connector. Use your organization's own OAuth app.`
                       : `Use the Client ID and client secret from the OAuth app your organization creates with ${vendor}.`}
                 </Typography>
+                {ownAppOnly && data.app_registration_off && (
+                  <Typography typography="s2" color="text.secondary">
+                    {REGISTRATION_OFF}
+                  </Typography>
+                )}
               </Box>
               {help && (
                 <Typography typography="s2" color="text.secondary">

@@ -42,6 +42,12 @@ from tracer.models.trace import Trace
 
 
 @pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
+
+@pytest.fixture(autouse=True)
 def _saved_windows_are_enforced():
     """As on Cloud: a build without ``ee.cloud`` deletes by no saved window."""
     with patch.object(rp, "saved_retention_is_enforced", return_value=True):
@@ -301,6 +307,7 @@ def test_purge_expired_simulation_recordings_fail_safe_preserves_url_on_storage_
         organization=org,
         data_type=RetentionDataTypeChoices.SIMULATION_RECORDINGS,
         retention_days=7,
+        days_saved_at=now,
     )
 
     failing_call, _ = _make_sim_call_and_snapshot(
@@ -481,6 +488,18 @@ def _grandfathered_row(org: Organization, feature: str, days: int) -> None:
     )
 
 
+@pytest.fixture
+def cloud():
+    """Only Cloud counts the rows of migration 0044."""
+    is_installed = rp.apps.is_installed
+    with patch.object(
+        rp.apps,
+        "is_installed",
+        side_effect=lambda name: name == "ee.cloud.control_plane" or is_installed(name),
+    ):
+        yield
+
+
 def _business_plan():
     return patch.object(
         rp,
@@ -584,7 +603,7 @@ def test_explicit_longer_override_beats_grandfathered_row_for_both_streams():
 
 
 @pytest.mark.django_db
-def test_grandfathered_row_longer_than_included_days_is_the_window():
+def test_grandfathered_row_longer_than_included_days_is_the_window(cloud):
     """A grandfathered 365-day row on a Business org (90 included days) is the
     window: 200-day-old data is kept, 400-day-old data is purged."""
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
@@ -676,7 +695,7 @@ def test_contract_lookup_error_aborts_retention_purge_without_deleting_data():
 
 
 @pytest.mark.django_db
-def test_plan_lookup_error_aborts_retention_purge_without_deleting_data():
+def test_plan_lookup_error_aborts_retention_purge_without_deleting_data(cloud):
     """A failing subscription or Cloud V2 plan lookup must fail closed during
     retention enforcement rather than falling back to developer (14d) and turning
     a grandfathered 30-day row into a deletion window."""

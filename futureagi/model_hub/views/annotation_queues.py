@@ -176,8 +176,8 @@ from model_hub.utils.annotation_queue_helpers import (
     automation_rule_entitlement_check,
     calculate_agreement,
     canonical_score_value,
+    create_default_queue_atomic,
     dataset_cells_by_row,
-    default_queue_name,
     eval_metrics_from_call_execution,
     eval_output_value,
     evaluate_rule,
@@ -1748,7 +1748,9 @@ def _other_project_note_author_ids(
     )
 
 
-def _span_note_rows(span, *, organization=None, workspace=None):
+def _span_note_rows(
+    span, *, organization=None, workspace=None, pinned_project_ids=None
+):
     """Return proven-tenant SpanNotes for the given span.
 
     *span* is a ``CHSpan`` resolved from CH via
@@ -1759,7 +1761,12 @@ def _span_note_rows(span, *, organization=None, workspace=None):
     if span is None or organization is None:
         return []
     return list(
-        _proven_org_span_notes(span.id, organization, workspace=workspace)
+        _proven_org_span_notes(
+            span.id,
+            organization,
+            workspace=workspace,
+            pinned_project_ids=pinned_project_ids,
+        )
         .select_related("created_by_user")
         .order_by("-created_at")
     )
@@ -1794,6 +1801,9 @@ def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
         span_notes_target,
         organization=reading_org_id,
         workspace=reading_workspace,
+        pinned_project_ids={target_project_id}
+        if target_project_id is not None
+        else None,
     ):
         if span_note.created_by_user_id in seen_user_ids:
             continue
@@ -5393,20 +5403,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
-                queue = AnnotationQueue.objects.create(
-                    is_default=True,
-                    name=default_queue_name(
-                        getattr(entity, "name", None)
-                        or getattr(entity, "agent_name", str(entity))
-                    ),
-                    description=f"Default annotation queue for {getattr(entity, 'name', None) or getattr(entity, 'agent_name', str(entity))}",
-                    status=AnnotationQueueStatusChoices.ACTIVE.value,
-                    organization=org,
-                    created_by=request.user,
-                    **lookup,
-                    **defaults_extra,
+                scope_name = getattr(entity, "name", None) or getattr(
+                    entity, "agent_name", str(entity)
                 )
-                action = "created"
+                queue, created = create_default_queue_atomic(
+                    lookup=lookup,
+                    organization=org,
+                    workspace=defaults_extra.get("workspace"),
+                    scope_name=scope_name,
+                    created_by=request.user,
+                )
+                action = "created" if created else "fetched"
 
         if action == "created":
             _ensure_default_queue_member_can_manage(queue, request.user)
@@ -7866,29 +7873,47 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             # Write the soft id directly; the try/except stays defensive.
             from django.db import IntegrityError
 
-            from tracer.models.observation_span import ObservationSpan
-
             target_id = span_notes_target.id
-            target_project = (
-                span_notes_target.project
-                if isinstance(span_notes_target, ObservationSpan)
-                and span_notes_target.project_id is not None
-                else None
+            target_project_id = (
+                getattr(span_notes_target, "project_id", None)
+                or item.project_id
+                or item.queue.project_id
             )
+            existing_qs = SpanNotes.objects.filter(
+                Q(organization=request.organization) | Q(organization__isnull=True),
+                span_id=target_id,
+                created_by_user=request.user,
+            )
+            if target_project_id is not None:
+                existing_qs = existing_qs.filter(
+                    Q(project_id=target_project_id) | Q(project_id__isnull=True)
+                )
             if item_notes:
                 try:
-                    note_defaults = {
-                        "notes": item_notes,
-                        "created_by_annotator": request.user.email,
-                        "organization": request.organization,
-                    }
-                    if target_project is not None:
-                        note_defaults["project"] = target_project
-                    SpanNotes.objects.update_or_create(
-                        span_id=target_id,
-                        created_by_user=request.user,
-                        defaults=note_defaults,
-                    )
+                    span_note = existing_qs.first()
+                    if span_note is not None:
+                        span_note.notes = item_notes
+                        span_note.created_by_annotator = request.user.email
+                        update_fields = ["notes", "created_by_annotator"]
+                        if span_note.organization_id is None:
+                            span_note.organization = request.organization
+                            update_fields.append("organization")
+                        if (
+                            span_note.project_id is None
+                            and target_project_id is not None
+                        ):
+                            span_note.project_id = target_project_id
+                            update_fields.append("project")
+                        span_note.save(update_fields=update_fields)
+                    else:
+                        SpanNotes.objects.create(
+                            span_id=target_id,
+                            created_by_user=request.user,
+                            organization=request.organization,
+                            project_id=target_project_id,
+                            notes=item_notes,
+                            created_by_annotator=request.user.email,
+                        )
                 except IntegrityError as e:
                     logger.warning(
                         "span_notes_integrity_error",
@@ -7897,10 +7922,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                         error=str(e),
                     )
             else:
-                SpanNotes.objects.filter(
-                    span_id=target_id,
-                    created_by_user=request.user,
-                ).delete()
+                existing_qs.delete()
 
         # Update item status to in_progress if pending
         if item.status == QueueItemStatus.PENDING.value:
@@ -10409,7 +10431,8 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        if serializer.validated_data.get("enabled", instance.enabled):
+        # The limit applies when a rule is switched on, not to edits of one already on.
+        if not instance.enabled and serializer.validated_data.get("enabled", False):
             check = automation_rule_entitlement_check(instance)
             if check is not None and not check.allowed:
                 return self._gm.forbidden_response(check.reason)

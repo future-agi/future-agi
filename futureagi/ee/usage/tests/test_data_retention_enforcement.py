@@ -6,10 +6,18 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from ee.usage.services import data_retention_enforcement as dre
 from tfc.temporal.common import registry
 from tfc.temporal.schedules import ALL_SCHEDULES
 from tfc.temporal.schedules import data_retention as data_retention_sched
+
+
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
 
 
 def test_storage_target_from_recording_url_matches_only_managed_bucket():
