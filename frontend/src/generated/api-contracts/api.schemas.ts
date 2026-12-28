@@ -90853,6 +90853,17 @@ export interface TraceAgentGraphResponseApi {
   result: TraceAgentGraphResultApi;
 }
 
+/**
+ * Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)
+ */
+export type TraceAgentGraphQueryApiObserveType =
+  (typeof TraceAgentGraphQueryApiObserveType)[keyof typeof TraceAgentGraphQueryApiObserveType];
+
+export const TraceAgentGraphQueryApiObserveType = {
+  trace: "trace",
+  span: "span",
+} as const;
+
 export interface TraceAgentGraphQueryApi {
   project_id: string;
   /**
@@ -90867,6 +90878,8 @@ export interface TraceAgentGraphQueryApi {
    * @maxLength 128
    */
   topic?: string;
+  /** Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab) */
+  observe_type?: TraceAgentGraphQueryApiObserveType;
 }
 
 export type TraceEvalOptionApiOutputType =
@@ -110562,7 +110575,19 @@ export type TracerTraceAgentGraphParams = {
    * @maxLength 128
    */
   topic?: string;
+  /**
+   * Grain of the grid the filters come from: trace (Traces tab) or span (Spans tab)
+   */
+  observe_type?: TracerTraceAgentGraphObserveType;
 };
+
+export type TracerTraceAgentGraphObserveType =
+  (typeof TracerTraceAgentGraphObserveType)[keyof typeof TracerTraceAgentGraphObserveType];
+
+export const TracerTraceAgentGraphObserveType = {
+  trace: "trace",
+  span: "span",
+} as const;
 
 export type TracerTraceGetEvalNamesParams = {
   project_id: string;

@@ -2132,6 +2132,7 @@ def read_exact_agent_graph(
     analytics: Any,
     project_id: str,
     filters: list[dict[str, Any]],
+    observe_type: str = "trace",
 ) -> dict[str, Any]:
     """Compute exact node, parent-topology and sibling-sequence projections.
 
@@ -2155,6 +2156,7 @@ def read_exact_agent_graph(
         filters=filters,
         annotation_label_ids=_annotation_label_ids_for_filters(project_id, filters),
         topic_units=topic_units,
+        observe_type=observe_type,
     )
     if builder.empty_window:
         return _finalize_exact_graph_payload(

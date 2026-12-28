@@ -1204,6 +1204,28 @@ class TraceAgentGraphQuerySerializer(StrictInputSerializer):
             "every trace of that topic in the window."
         ),
     )
+    observe_type = serializers.ChoiceField(
+        choices=["trace", "span"],
+        required=False,
+        default="trace",
+        help_text=(
+            "Grain of the grid the filters come from: trace (Traces tab) or "
+            "span (Spans tab)"
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A topic unit can be a session id only the root carries, so it is
+        # never conjoined per span.
+        if (
+            attrs.get("observe_type") == "span"
+            and str(attrs.get("topic") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"topic": "Requires observe_type 'trace'."}
+            )
+        return attrs
 
 
 class TraceAgentGraphNodeSerializer(serializers.Serializer):

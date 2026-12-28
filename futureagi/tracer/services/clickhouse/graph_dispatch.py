@@ -1196,6 +1196,42 @@ def _without_exact_bucket_interval(payload: Any) -> Any:
     return payload
 
 
+# Grain of a span-grain Agent Graph snapshot. An older worker ignores the
+# identity's ``observe_type`` and would cache a trace-grain graph under the span
+# key; without this field its snapshot is a miss. Removed before it is served.
+GRAPH_OBSERVE_TYPE_FIELD = "graph_observe_type"
+
+
+def stamp_graph_observe_type(namespace: str, observe_type: Any, payload: Any) -> Any:
+    """Mark a span-grain Agent Graph payload with the grain it was computed in."""
+
+    if namespace != "observe-agent-graph" or observe_type != "span":
+        return payload
+    if isinstance(payload, dict):
+        return {**payload, GRAPH_OBSERVE_TYPE_FIELD: "span"}
+    return payload
+
+
+def _snapshot_matches_observe_type(
+    namespace: str, identity: dict[str, Any], payload: Any
+) -> bool:
+    """Reject an unstamped span-grain Agent Graph snapshot."""
+
+    if namespace != "observe-agent-graph" or identity.get("observe_type") != "span":
+        return True
+    return isinstance(payload, dict) and payload.get(GRAPH_OBSERVE_TYPE_FIELD) == "span"
+
+
+def _without_graph_observe_type(payload: Any) -> Any:
+    if isinstance(payload, dict) and GRAPH_OBSERVE_TYPE_FIELD in payload:
+        return {
+            key: value
+            for key, value in payload.items()
+            if key != GRAPH_OBSERVE_TYPE_FIELD
+        }
+    return payload
+
+
 # Payload field in which a refresh worker writes the version of the graphs it
 # computes. An older worker ignores the ``payload_version`` of the job it takes
 # and writes no field, or its own version, so its snapshot is a miss and a
@@ -1352,12 +1388,15 @@ def _read_or_refresh_exact_graph(
             and _snapshot_reads_exact_window_bounds(namespace, payload)
             and _snapshot_counts_completed_choices(namespace, payload)
             and _snapshot_keeps_coarse_interval(namespace, identity, payload)
+            and _snapshot_matches_observe_type(namespace, identity, payload)
             and _snapshot_has_current_version(namespace, payload)
         ),
     )
-    return _without_graph_payload_version(
-        _without_exact_bucket_interval(
-            _without_eval_choice_denominator(_without_exact_window_bounds(served))
+    return _without_graph_observe_type(
+        _without_graph_payload_version(
+            _without_exact_bucket_interval(
+                _without_eval_choice_denominator(_without_exact_window_bounds(served))
+            )
         )
     )
 
@@ -2799,23 +2838,29 @@ def fetch_agent_graph_ch(
     refresh: bool = False,
     organization_id: str | None = None,
     workspace_id: str | None = None,
+    observe_type: str = "trace",
 ) -> dict[str, Any]:
     """Read or schedule one exact Agent Graph snapshot.
 
     Agent topology is an aggregation, not a list.  A cold request therefore
     returns an explicit non-renderable pending envelope; a manual refresh keeps
     the last fully exact snapshot visible until its atomic replacement lands.
+    ``observe_type`` is the grain of the grid the filters come from.
     """
 
     project_id = _validated_project_id(project_id)
     normalized_filters = list(filters or [])
+    identity: dict[str, Any] = {
+        "project_id": project_id,
+        "filters": normalized_filters,
+        "payload_version": AGENT_GRAPH_PAYLOAD_VERSION,
+    }
+    # Only span grain is keyed, so every Traces-tab identity stays unchanged.
+    if observe_type == "span":
+        identity["observe_type"] = "span"
     return _read_or_refresh_exact_graph(
         namespace="observe-agent-graph",
-        identity={
-            "project_id": project_id,
-            "filters": normalized_filters,
-            "payload_version": AGENT_GRAPH_PAYLOAD_VERSION,
-        },
+        identity=identity,
         refresh=bool(refresh),
         pending_payload={
             "nodes": [],
