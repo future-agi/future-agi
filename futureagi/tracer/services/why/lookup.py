@@ -12,7 +12,7 @@ with no analytics cluster: the ref is then not clickable. Callers import this
 module lazily and make one batched call per request, never one per row.
 
 A ref (``WhyRef``) is ``{explanation_id, cause, confidence, direction,
-clickable, create, fits}``:
+clickable, create, fits, unchecked, unread}``:
 
 - a saved explanation that covers the number: its id, its cause in a few
   words and how sure it is;
@@ -20,6 +20,9 @@ clickable, create, fits}``:
   ``confidence`` ``timing_only``, ``fits`` changes, and ``create``, the body
   that starts an explanation of it (E51);
 - else nothing to open: ``clickable`` false.
+
+``unchecked`` and ``unread`` name what those changes were read without: a
+part of a lane, and whole lanes.
 """
 
 from __future__ import annotations
@@ -27,9 +30,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import uuid
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from itertools import chain
+from typing import Any, NamedTuple
 
 import structlog
 from django.core.cache import cache
@@ -44,7 +50,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.why import change_points, events, explain, lanes, series
+from tracer.services.why import change_points, events, explain, groups, lanes, series
 from tracer.utils.helper import eval_output_type_for_config
 
 logger = structlog.get_logger(__name__)
@@ -55,6 +61,14 @@ MAX_QUERIES = 50
 MAX_SERIES = 6
 LOOKUP_CACHE_S = 600
 SUMMARY_CACHE_S = 300
+# An answer whose events read left a lane, or a part of one, unchecked may
+# hold too few changes, so it is kept only this long before the part is tried
+# again (``_kept_s``).
+UNCHECKED_CACHE_S = 60
+# When that try leaves the same part unchecked, as every one does for a
+# project whose voice spans are past the read's size cap, its answers are
+# kept as long as whole ones until this long after the first miss.
+UNCHECKED_SEEN_S = 3600
 # Changes whenever the project's saved explanations change what a lookup
 # would answer; a kept answer written under another value is not served.
 SAVED_GEN = "why-lookup:gen:{}"
@@ -75,8 +89,11 @@ def saved_changed(project_id) -> None:
 # Saved explanations a lookup reads: the newest of the last 30 days.
 SAVED_SINCE = timedelta(days=30)
 SAVED_LIMIT = 200
-# The longest window the explainer reads.
+# The longest window the explainer reads, and the longest a topic's two
+# stretches of days set against each other may reach (the explain view's
+# MAX_STRETCHES_WINDOW).
 MAX_WINDOW = timedelta(days=42)
+STRETCHES = timedelta(days=60)
 # A move is looked for in at least the two weeks before the window's end.
 FIT_SPAN = timedelta(days=14)
 # Onsets this close together share one events read.
@@ -88,10 +105,10 @@ MIN_RATE_EFFECT = 0.02
 # A saved change may sit this far outside the window and still be its move.
 ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
-# What changed this week lists, under "Moved your numbers", the numbers that
+# What changed lists, under "Moved your numbers", the numbers that
 # moved in the days its line names (the last two weeks, as All changes
-# reads them); "M moved your numbers" counts those cards. Without a window
-# the count reads this far back.
+# reads them); ``moved`` counts those cards. Without a window the count reads
+# this far back.
 MOVED_SINCE = timedelta(days=14)
 # How far past the moment it starts a run's days may end (the explain
 # view's LATEST_END_AHEAD).
@@ -194,6 +211,8 @@ def _ref(
     clickable: bool = False,
     create: dict | None = None,
     fits: int = 0,
+    unchecked: Iterable[str] = (),
+    unread: Iterable[str] = (),
 ) -> dict:
     return {
         "explanation_id": explanation_id,
@@ -203,6 +222,8 @@ def _ref(
         "clickable": clickable,
         "create": create,
         "fits": fits,
+        "unchecked": list(unchecked),
+        "unread": list(unread),
     }
 
 
@@ -230,6 +251,9 @@ def cause_word(result: dict) -> str | None:
     kind = verdict.get("kind")
     family = result.get("family")
     headline = str(verdict.get("headline") or "").strip()
+    if headline == explain.TOO_FEW_TO_TELL:
+        # Not told from chance, which is not the same as found to be it.
+        return headline
     if kind == explain.NOISE or family == explain.NOISE:
         return NOISE_WORD
     if kind == explain.OVERLAP:
@@ -242,9 +266,12 @@ def cause_word(result: dict) -> str | None:
     if family == explain.USERS:
         return NEW_REQUEST if NEW_REQUEST.lower() in headline.lower() else USERS_WORD
     if kind in (explain.CAUSE, explain.PARTIAL):
-        word = _event_label(result, result.get("cause_event_id"))
+        cause = str(result.get("cause_event_id") or "")
+        word = _event_label(result, cause)
         if not word:
             word = headline.split(" · ")[0].strip()
+        elif explain.ran_less((result.get("comparisons") or {}).get(cause)):
+            word = f"{word}{explain.LESS}"
         return _clip(word) or None
     return None
 
@@ -313,6 +340,17 @@ def _matches(explanation, query: dict, topic_ids: set[str]) -> bool:
             return False
     elif scoped:
         return False
+    # The caller's number moved, up or down: a run that found it held, that
+    # explains a move the other way, or that set two groups of sessions
+    # against each other says nothing of that move.
+    moved = query.get("moved")
+    direction = _direction_of(explanation.result or {})
+    if moved and (groups.is_groups(asked) or direction != moved):
+        return False
+    # The caller's number held: a run that found it moving, over other days,
+    # would answer a grey change with "Why did it drop?".
+    if query.get("saved_only") and direction and not groups.is_groups(asked):
+        return False
     start, end = _window_of(explanation)
     if start is None or end is None:
         return False
@@ -364,10 +402,11 @@ def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
         return _saved_ref(min(found, key=_strength))
     if query["new_topic"]:
         # A new topic with no explanation of its own: the overall one of new
-        # kinds of requests coming in names it.
+        # kinds of requests coming in names it, whichever way it moved.
+        overall = {**query, "moved": None}
         for explanation in saved:
             family = (explanation.result or {}).get("family")
-            if family == explain.USERS and _matches(explanation, query, set()):
+            if family == explain.USERS and _matches(explanation, overall, set()):
                 return _saved_ref(explanation, cause=NEW_REQUEST)
     return None
 
@@ -437,7 +476,8 @@ def _point(at, value, n) -> dict | None:
 
 
 def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str):
-    """{topic id: points} from Topics' daily rows; {} where Topics can't say."""
+    """{topic id: points} from Topics' daily rows, each with the sessions its
+    value was read from; {} where Topics can't say."""
     try:
         from tracer.services.topics import analytics
     except ImportError:
@@ -460,7 +500,7 @@ def _daily(project, lens: str, topic_ids: list[str], plan: dict, measure_id: str
             for row in rows or []
             if (
                 point := _point(
-                    row.get("date"), row.get("measure"), row.get("sessions")
+                    row.get("date"), row.get("measure"), row.get("readings")
                 )
             )
         ]
@@ -600,14 +640,23 @@ def _series(project, queries: list[dict], plans: list[dict], topics: dict) -> li
 # ─── Timing ──────────────────────────────────────────────────────────────────
 def _onset(points, query: dict, plan: dict) -> dict | None:
     """The move inside the query's window: ``{t, direction, bucket}``, or
-    None when nothing moved there."""
+    None when nothing moved there. A rate moves by the same rule as in its
+    explanation: days (or hours) of a few readings count only together."""
     if not points or len(points) < MIN_POINTS:
         return None
-    min_effect = 0.0
-    if query["metric"]["type"] == TOPIC_MEASURE:
-        if _measure_unit(query["metric"]["id"]) == "pct":
-            min_effect = MIN_RATE_EFFECT
-    found = change_points.detect(points, min_effect=min_effect)
+    min_effect, fewest, by_order = 0.0, 0, False
+    metric = query["metric"]
+    if metric["type"] == TOPIC_MEASURE:
+        if _measure_unit(metric["id"]) == "pct":
+            # A topic's rates are shares of 1, a series' are in percent.
+            points = [{**point, "value": 100 * point["value"]} for point in points]
+            min_effect, fewest = 100 * MIN_RATE_EFFECT, change_points.FEW_ROWS
+    elif series.unit_of(metric) == "%":
+        fewest, by_order = change_points.FEW_ROWS, True
+    # The shift the explanation this row starts will start from.
+    found = change_points.detect(
+        points, min_effect=min_effect, largest=True, fewest=fewest, by_order=by_order
+    )
     onset = found.get("onset") or {}
     if found.get("is_noise") or not onset.get("delta"):
         return None
@@ -621,17 +670,81 @@ def _onset(points, query: dict, plan: dict) -> dict | None:
     return {"t": at, "direction": onset.get("direction"), "bucket": bucket}
 
 
-def _collect(project, start: datetime, end: datetime) -> list[dict]:
-    """The change events in a window; none when they can't be read."""
+class _Read(NamedTuple):
+    """What an events read left out: the parts of a lane it left unchecked
+    (``events.collect``) and the lanes it could not read; and how long a
+    window it read, None when the answer rests on no read."""
+
+    unchecked: tuple[str, ...] = ()
+    unread: tuple[str, ...] = ()
+    span: timedelta | None = None
+
+
+class _Changes(NamedTuple):
+    """Change events, and the read they are from."""
+
+    events: list[dict]
+    read: _Read = _Read()
+
+
+def _unread_lanes(found: dict) -> tuple[str, ...]:
+    """The lanes an events read could not read."""
+    return tuple(
+        str(row.get("source"))
+        for row in _rows(found, "sources")
+        if row.get("state") == lanes.UNAVAILABLE
+    )
+
+
+def _collect(project, start: datetime, end: datetime) -> _Changes:
+    """The change events in a window; none, and every lane unread, when they
+    can't be read."""
     try:
-        return list(events.collect(project, start, end).get("events") or [])
+        found = events.collect(project, start, end)
     except events.NotConnected:
-        return []
+        return _Changes([])
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
         logger.info("why_lookup_events_unavailable", project_id=str(project.pk))
-        return []
+        return _Changes([], _Read((), tuple(events.COLLECTORS), end - start))
+    unchecked = tuple(found.get("unchecked") or ())
+    read = _Read(unchecked, _unread_lanes(found), end - start)
+    return _Changes(list(found.get("events") or []), read)
+
+
+def _kept_s(project, read: _Read, whole_s: int, now: datetime) -> int:
+    """How long an answer that rests on an events read is kept: ``whole_s``,
+    or UNCHECKED_CACHE_S when the read left something out.
+
+    A lane that could not be read may be readable in a minute, however often
+    that happens. A part left unchecked twice, with no read of as long a
+    window checking it in between, is over its read's size cap, and reading
+    everything again every minute is not what will change it: until
+    UNCHECKED_SEEN_S after the first miss, answers without it are kept
+    ``whole_s`` as well."""
+    if read.unread:
+        return UNCHECKED_CACHE_S
+    if read.span is None:
+        return whole_s
+    key = f"why-unchecked:v1:{project.pk}"
+    at, span = now.timestamp(), read.span.total_seconds()
+    noted = cache.get(key)
+    noted = noted if isinstance(noted, dict) else {}
+    # {part: (when it was first missed, how long a window that read)}. A
+    # shorter window can fit the cap where a longer one never does, so only
+    # a read of as long a window says the miss was a passing one.
+    missed = {
+        part: miss
+        for part, miss in noted.items()
+        if part in read.unchecked or miss[1] > span
+    }
+    for part in read.unchecked:
+        missed.setdefault(part, (at, span))
+    if missed != noted:
+        cache.set(key, missed, UNCHECKED_SEEN_S)
+    again = all(at - missed[part][0] >= UNCHECKED_CACHE_S for part in read.unchecked)
+    return whole_s if again else UNCHECKED_CACHE_S
 
 
 def _fit_window(onset: dict) -> tuple[datetime, datetime]:
@@ -642,10 +755,10 @@ def _fit_window(onset: dict) -> tuple[datetime, datetime]:
     )
 
 
-def _fits(project, onsets: list) -> list[list[dict]]:
+def _fits(project, onsets: list) -> list[_Changes]:
     """For each onset, the changes that fit it, with one events read per
     group of onsets within EVENTS_GROUP."""
-    out: list[list[dict]] = [[] for _ in onsets]
+    out = [_Changes([]) for _ in onsets]
     order = sorted((onset["t"], i) for i, onset in enumerate(onsets) if onset)
     groups: list[list[int]] = []
     first: datetime | None = None
@@ -661,17 +774,20 @@ def _fits(project, onsets: list) -> list[list[dict]]:
         found = _collect(project, start, end)
         for i in group:
             early, late = _fit_window(onsets[i])
-            out[i] = [
+            fit = [
                 event
-                for event in found
+                for event in found.events
                 if event.get("id") and early <= lanes.utc(event["at"]) < late
             ]
+            out[i] = found._replace(events=fit)
     return out
 
 
 def _create(project, query: dict, plan: dict, topics: dict) -> dict:
     """The E51 body that starts an explanation of this move. Optional
-    members the explanation does not need are left out."""
+    members the explanation does not need are left out. A topic's move from
+    the days before its window (``against``) is asked about across the two,
+    as its page asks, so the answer is about the change shown."""
     body: dict = {
         "project_id": str(project.pk),
         "metric": dict(query["metric"]),
@@ -680,6 +796,20 @@ def _create(project, query: dict, plan: dict, topics: dict) -> dict:
         "bucket": plan["bucket"],
         "compare": "auto",
     }
+    against = query["against"]
+    if against is not None:
+        del body["compare"]
+        length, whole = query["end"] - query["start"], query["end"] - against
+        # A day or two is read by the hour, as its page asks it.
+        by_hour = length < 3 * DAY and whole <= FIT_SPAN
+        body.update(
+            start=_iso(against),
+            split_at=_iso(query["start"]),
+            end=_iso(query["end"]),
+            bucket="hour" if by_hour else "day",
+        )
+        if query["against_end"] is not None:
+            body["before_end"] = _iso(query["against_end"])
     topic = topics.get(query["topic_id"]) if query["topic_id"] else None
     if topic is not None:
         body["metric"].update(
@@ -689,11 +819,20 @@ def _create(project, query: dict, plan: dict, topics: dict) -> dict:
     return body
 
 
-def _by_timing(
-    project, queries: list[dict], topics: dict
-) -> list[tuple[dict, list[str]]]:
-    """``(ref, ids of the changes that fit)`` per query, from the move in
-    its series and the changes around it."""
+class _Found(NamedTuple):
+    """A query's answer: its ref, the ids of the changes that fit its move,
+    and what the read of the changes it rests on left out."""
+
+    ref: dict
+    fit_ids: Sequence[str] = ()
+    read: _Read = _Read()
+
+
+def _by_timing(project, queries: list[dict], topics: dict) -> list[_Found]:
+    """An answer per query, from the move in its series and the changes
+    around it. A move whose changes were not all read says which were not
+    (the ref's ``unchecked`` and ``unread``), whether or not a change fits
+    it."""
     plans = [_plan(query) for query in queries]
     points = _series(project, queries, plans, topics)
     onsets = [
@@ -701,21 +840,25 @@ def _by_timing(
         for found, query, plan in zip(points, queries, plans, strict=True)
     ]
     fits = _fits(project, onsets)
-    out: list[tuple[dict, list[str]]] = []
+    out: list[_Found] = []
     for query, plan, onset, fit in zip(queries, plans, onsets, fits, strict=True):
         if onset is None:
-            out.append((_ref(), []))
-        elif not fit:
-            out.append((_ref(direction=onset["direction"]), []))
-        else:
-            ref = _ref(
+            out.append(_Found(_ref()))
+            continue
+        ref = _ref(
+            direction=onset["direction"],
+            unchecked=fit.read.unchecked,
+            unread=fit.read.unread,
+        )
+        if fit.events:
+            ref.update(
                 confidence=explain.TIMING_ONLY,
-                direction=onset["direction"],
                 clickable=True,
                 create=_create(project, query, plan, topics),
-                fits=len(fit),
+                fits=len(fit.events),
             )
-            out.append((ref, [str(event["id"]) for event in fit]))
+        ids = [str(event["id"]) for event in fit.events]
+        out.append(_Found(ref, ids, fit.read))
     return out
 
 
@@ -733,8 +876,18 @@ def _query(raw: object) -> dict | None:
         return None
     if end <= start:
         return None
+    # The days a topic's number moved from, where one question can hold them
+    # and the window.
+    against = _utc(raw.get("against")) if kind == TOPIC_MEASURE else None
+    if against is not None and not end - STRETCHES <= against < start:
+        against = None
+    # Where those days end, when that is before the window starts.
+    against_end = _utc(raw.get("against_end"))
+    if against is None or (against_end and not against < against_end < start):
+        against_end = None
     start = max(start, end - MAX_WINDOW)
     topic_id = raw.get("topic_id")
+    moved = raw.get("moved")
     return {
         "key": str(raw.get("key")),
         "metric": {"type": kind, "id": metric_id},
@@ -743,6 +896,10 @@ def _query(raw: object) -> dict | None:
         "start": start,
         "end": end,
         "new_topic": bool(raw.get("new_topic")),
+        # Which way the caller says the number moved, when it does.
+        "moved": moved if moved in DIRECTIONS else None,
+        "against": against,
+        "against_end": against_end,
         # Answered from the saved explanations alone: a number that held
         # can still have one (normal ups and downs), but no move to time.
         "saved_only": raw.get("saved_only") is True,
@@ -757,19 +914,21 @@ def _cache_key(project, query: dict) -> str:
         "start": _iso(_hour_floor(query["start"])),
         "end": _iso(_hour_floor(query["end"])),
         "new_topic": query["new_topic"],
+        "moved": query["moved"],
+        "against": _iso(_hour_floor(query["against"])) if query["against"] else None,
     }
+    if query["against_end"]:
+        asked["against_end"] = _iso(_hour_floor(query["against_end"]))
     # A saved-only miss is not the timed answer of the same number.
     if query.get("saved_only"):
         asked["saved_only"] = True
     digest = hashlib.sha256(
         json.dumps(asked, sort_keys=True).encode("utf-8")
     ).hexdigest()
-    return f"why-lookup:v2:{project.pk}:{digest}"
+    return f"why-lookup:v3:{project.pk}:{digest}"
 
 
-def _answer(
-    project, queries: list[dict], now: datetime
-) -> list[tuple[dict, list[str]]]:
+def _answer(project, queries: list[dict], now: datetime) -> list[_Found]:
     """Uncached answers, in order: a saved explanation first, else a fit by
     timing (never for a saved-only query, which reads no series). A topic
     id that is not one of the project's topics is never clickable."""
@@ -777,28 +936,28 @@ def _answer(
     topics = _topics(
         project, [query["topic_id"] for query in queries if query["topic_id"]]
     )
-    answers: list[tuple[dict, list[str]] | None] = [None] * len(queries)
+    answers: list[_Found | None] = [None] * len(queries)
     timed: list[int] = []
     for index, query in enumerate(queries):
         topic_ids: set[str] = set()
         if query["topic_id"]:
             topic = topics.get(query["topic_id"])
             if topic is None or (query["lens"] and query["lens"] != topic.lens):
-                answers[index] = (_ref(), [])
+                answers[index] = _Found(_ref())
                 continue
             topic_ids = {query["topic_id"], str(topic.pk)}
         found = _from_saved(query, saved, topic_ids)
         if found is not None:
-            answers[index] = (found, [])
+            answers[index] = _Found(found)
         elif query.get("saved_only"):
-            answers[index] = (_ref(), [])
+            answers[index] = _Found(_ref())
         else:
             timed.append(index)
     if timed:
         by_timing = _by_timing(project, [queries[i] for i in timed], topics)
         for index, answer in zip(timed, by_timing, strict=True):
             answers[index] = answer
-    return [answer or (_ref(), []) for answer in answers]
+    return [answer or _Found(_ref()) for answer in answers]
 
 
 def lookup(
@@ -811,7 +970,11 @@ def lookup(
     "saved_only"}]``, times as datetimes or ISO strings; ``saved_only`` True
     answers from saved explanations alone. More than MAX_QUERIES raise
     ValueError. Never calls a model; a read out of budget, or no analytics
-    cluster, leaves a ref not clickable.
+    cluster, leaves a ref not clickable. A ref whose changes were read
+    without a part of a lane, or without a whole one, names it
+    (``unchecked``, ``unread``; every lane when none could be read), so
+    "nothing fits" or "2 changes fit" is not read as every change checked,
+    and is kept for less time (``_kept_s``).
     """
     queries = list(queries or [])
     if len(queries) > MAX_QUERIES:
@@ -828,8 +991,9 @@ def lookup(
             out[key] = _ref()
             continue
         asked.append((query, _cache_key(project, query)))
-    # One cache read for every number asked and one write for the answers:
-    # the Topics list asks for up to MAX_QUERIES rows at once.
+    # One cache read for every number asked and one write for the answers
+    # (one more for those not read whole): the Topics list asks for up to
+    # MAX_QUERIES rows at once.
     gen_key = SAVED_GEN.format(project.pk)
     kept = (
         cache.get_many([*(cache_key for _, cache_key in asked), gen_key])
@@ -851,11 +1015,17 @@ def lookup(
     if not pending:
         return out
     answers = _answer(project, [query for query, _ in pending], now)
-    fresh: dict[str, dict] = {}
-    for (query, cache_key), (ref, _fit_ids) in zip(pending, answers, strict=True):
-        fresh[cache_key] = {"gen": gen, "ref": ref}
-        out[query["key"]] = dict(ref)
-    cache.set_many(fresh, LOOKUP_CACHE_S)
+    kept_s = {
+        read: _kept_s(project, read, LOOKUP_CACHE_S, now)
+        for read in dict.fromkeys(answer.read for answer in answers)
+    }
+    fresh: dict[int, dict[str, dict]] = {}
+    for (query, cache_key), answer in zip(pending, answers, strict=True):
+        kept_ref = {"gen": gen, "ref": answer.ref}
+        fresh.setdefault(kept_s[answer.read], {})[cache_key] = kept_ref
+        out[query["key"]] = dict(answer.ref)
+    for seconds, refs in fresh.items():
+        cache.set_many(refs, seconds)
     return out
 
 
@@ -868,6 +1038,7 @@ def _listed(found: list[dict], start: datetime, end: datetime) -> list[dict]:
         at = _utc(event.get("at"))
         if at is None or not start <= at < end:
             continue
+        diff = event.get("diff")
         listed.append(
             {
                 "id": str(event["id"]),
@@ -875,6 +1046,11 @@ def _listed(found: list[dict], start: datetime, end: datetime) -> list[dict]:
                 "label": str(event.get("label") or ""),
                 "at": _iso(at),
                 "origin": str(event.get("origin") or ""),
+                # The model a new one took the place of, for the charts that
+                # mark the day (``collectors.model``).
+                "replaces": str(diff.get("replaces") or "")
+                if isinstance(diff, dict)
+                else "",
             }
         )
     return listed
@@ -916,11 +1092,26 @@ def _moved(
             }
         )
         if query is not None:
-            timed = _by_timing(project, [query], {})
-            fit_ids = timed[0][1] if timed else []
-            for event_id in fit_ids:
-                if event_id in ids:
-                    moved.setdefault(event_id, None)
+            for found in _by_timing(project, [query], {}):
+                for event_id in found.fit_ids:
+                    if event_id in ids:
+                        moved.setdefault(event_id, None)
+    return moved
+
+
+def _listed_moved(
+    project, start: datetime, end: datetime, listed: list[dict], now: datetime, key: str
+) -> dict:
+    """``_moved`` for the changes listed, cached for SUMMARY_CACHE_S under the
+    summary's ``key`` and those changes, so a new list never reads an older
+    list's moves."""
+    ids = {event["id"] for event in listed}
+    digest = hashlib.sha256(json.dumps(sorted(ids)).encode()).hexdigest()
+    key = f"{key}:moved:{digest}"
+    moved = cache.get(key)
+    if not isinstance(moved, dict):
+        moved = _moved(project, start, end, ids, now)
+        cache.set(key, moved, SUMMARY_CACHE_S)
     return moved
 
 
@@ -962,7 +1153,7 @@ NUMBER_FIELDS = ("type", "id", "topic_id", "lens", "run_id")
 
 
 def _number_key(row: dict) -> str:
-    """Which number a run explained, as What changed this week shows one
+    """Which number a run explained, as What changed shows one
     card a number: its measure and its scope, as the page reads it (a
     topic's filters by their count: the explanation's detail never serves
     their values). Runs of one number are one move when their onsets are
@@ -990,15 +1181,21 @@ def _move_day(at: datetime) -> date:
 
 
 def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
-    """How many moves ``(number key, onset, cause event id)`` runs hold, as
-    What changed this week shows one card a move: one number's runs whose
+    """How many moves ``(number key, onset, cause)`` runs hold (``_moves``)."""
+    return len(_moves(found))
+
+
+def _moves(found: list[tuple[str, datetime | None, str | None]]) -> list[list[int]]:
+    """The moves ``(number key, onset, cause)`` runs hold, each as the places
+    of its runs in ``found``, in order. As What changed shows one card a move:
+    one number's runs whose
     onsets are SAME_MOVE_DAYS or fewer days apart (by nearest midnight), or
     that name the same change as the cause, are one move, so one drop found
     at Dec 13 by one run and at Dec 14 by another counts once. A run that
     joins two moves (one by its day, one by its cause) makes them one. A run
     with no time joins only by its cause."""
-    moves: dict[str, list[tuple[set[date], set[str]]]] = {}
-    for key, at, cause in found:
+    moves: dict[str, list[tuple[set[date], set[str], list[int]]]] = {}
+    for place, (key, at, cause) in enumerate(found):
         day = _move_day(at) if at is not None else None
         held = moves.get(key, [])
         joined = [
@@ -1012,15 +1209,46 @@ def count_moves(found: list[tuple[str, datetime | None, str | None]]) -> int:
         ]
         days = {day} if day is not None else set()
         causes = {cause} if cause else set()
-        for move_days, move_causes in joined:
+        places = [place]
+        for move_days, move_causes, move_places in joined:
             days |= move_days
             causes |= move_causes
-        moves[key] = [move for move in held if move not in joined] + [(days, causes)]
-    return sum(len(held) for held in moves.values())
+            places += move_places
+        rest = [move for move in held if move not in joined]
+        moves[key] = [*rest, (days, causes, sorted(places))]
+    return [places for held in moves.values() for _, _, places in held]
+
+
+def _finished_runs(project, since: datetime) -> list[dict]:
+    """The few fields the counts read of the project's completed
+    explanations, newest first, in one read. A run's days may end up to
+    END_AHEAD past when it was made, so runs made that much before ``since``
+    are read too."""
+    fields = (
+        "id",
+        "result__family",
+        "result__change",
+        "result__cause_event_id",
+        "result__sources",
+        "result__waterfall",
+        "request__window__start",
+        "request__window__end",
+        "request__metric",
+        "request__scope",
+        "saved_at",
+        "snapshot_at",
+    )
+    return list(
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
+        )
+        .order_by("-created_at")
+        .values(*fields)[:SAVED_LIMIT]
+    )
 
 
 def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
-    """How many numbers moved in the window, as What changed this week's
+    """How many numbers moved in the window, as What changed's
     "Moved your numbers" counts its cards (``groupExplanations`` in the
     list): the project's completed explanations of a change that started at
     or after ``since`` (the window's start; MOVED_SINCE before ``now``
@@ -1028,28 +1256,26 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
     it read, that is not normal ups and downs and that read a number moving
     (a change with a size and a level before it) or named a cause, each
     number's move once however many runs explained it (``count_moves``). A
-    run with no time is a move of its own. A run's days may end up to
-    END_AHEAD past when it was made, so runs made that much before ``since``
-    are read too. One read of those few fields."""
+    run with no time is a move of its own."""
     since = since if since is not None else now - MOVED_SINCE
-    fields = (
-        "id",
-        "result__family",
-        "result__change",
-        "result__cause_event_id",
-        "result__sources",
-        "request__window__end",
-        "request__metric",
-        "request__scope",
-    )
-    rows = (
-        WhyExplanation.no_workspace_objects.filter(
-            project=project, status=COMPLETED, created_at__gte=since - END_AHEAD
-        )
-        .order_by("-created_at")
-        .values(*fields)[:SAVED_LIMIT]
-    )
-    found: list[tuple[str, datetime | None, str | None]] = []
+    return _numbers_moved(_finished_runs(project, since), since)
+
+
+def _numbers_moved(rows: list[dict], since: datetime) -> int:
+    """``moved_numbers`` over runs already read (``_finished_runs``)."""
+    return len(_cards(rows, since)[0])
+
+
+def _cards(
+    rows: list[dict], since: datetime
+) -> tuple[list[list[dict]], list[list[dict]]]:
+    """``(moved, earlier)``: the runs of each move What changed has a card
+    for, newest first, the moves from ``since`` on and the ones before it,
+    which the page keeps apart as saved history. A run of normal ups and
+    downs, or that read no number moving, has none."""
+    moved: list[dict] = []
+    earlier: list[dict] = []
+    found: dict[str, tuple[str, datetime | None, str | None]] = {}
     for row in rows:
         change = row.get("result__change")
         if row.get("result__family") == explain.NOISE:
@@ -1061,13 +1287,99 @@ def moved_numbers(project, now: datetime, since: datetime | None = None) -> int:
         onset = change.get("onset") if isinstance(change, dict) else None
         onset = onset if isinstance(onset, dict) else {}
         at = _utc(onset.get("t")) or _utc(row.get("request__window__end"))
-        if at is not None and at < since:
-            continue
-        cause = row.get("result__cause_event_id")
+        (earlier if at is not None and at < since else moved).append(row)
+        cause = str(row.get("result__cause_event_id") or "")
         # A run with no time is a card, and a move, of its own.
         key = _number_key(row) if at is not None else f"run:{row['id']}"
-        found.append((key, at, str(cause) if cause else None))
-    return count_moves(found)
+        # The change itself, as the page joins two runs by the cause's name:
+        # its id also says at what minute each of them saw it.
+        found[str(row["id"])] = (key, at, _occurrence(cause) or cause or None)
+
+    def cards(runs: list[dict]) -> list[list[dict]]:
+        places = _moves([found[str(row["id"])] for row in runs])
+        return [[runs[place] for place in move] for move in places]
+
+    return cards(moved), cards(earlier)
+
+
+def _behind(rows: list[dict], since: datetime) -> set[str]:
+    """The ids of the runs whose move What changed shows by another run's
+    card (``hiddenRuns`` on the page): of one move's runs the card is the one
+    saved to the project's changes if any, else the newest that named a cause
+    or a part of one, else the newest. What a run behind it named stands no
+    longer: the newer answer for that move says what moved the number."""
+
+    def rank(row: dict) -> int:
+        named = row.get("result__cause_event_id") or row.get("result__family")
+        return (2 if row.get("saved_at") else 0) + (1 if named else 0)
+
+    behind: set[str] = set()
+    for card in chain(*_cards(rows, since)):
+        # Of equals the first, and a card's runs are newest first.
+        shown = max(card, key=rank)
+        behind |= {str(row["id"]) for row in card if row is not shown}
+    return behind
+
+
+# An event id ends in the minute the change was seen; the rest names the
+# change itself, so the same one read over other days keeps that name.
+SEEN_AT = re.compile(r"(.+:.+):\d{8}T\d{4}")
+
+
+def _occurrence(event_id: str) -> str:
+    """The change an event id names, whatever minute it was seen at; "" when
+    the id does not say (What changed's ``occurrenceOf``)."""
+    found = SEEN_AT.fullmatch(event_id)
+    return found.group(1) if found else ""
+
+
+def _moving(row: dict) -> set[str]:
+    """The ids of the changes a run named as the cause of its number's move,
+    or as a part of it: its cause, the lanes' rows and the measured parts."""
+    named = {row.get("result__cause_event_id")}
+    sources = row.get("result__sources")
+    for source in sources if isinstance(sources, list) else []:
+        if isinstance(source, dict) and source.get("state") in NAMING_STATES:
+            named.add(source.get("event_id"))
+    parts = row.get("result__waterfall")
+    for part in parts if isinstance(parts, list) else []:
+        if not isinstance(part, dict) or not _number(part.get("d")):
+            continue
+        if part.get("kind") == "step":
+            named.add(part.get("event_id"))
+        elif part.get("kind") == "joint":
+            named.update(part.get("event_ids") or [])
+    return {str(event_id) for event_id in named if event_id}
+
+
+def _changes_that_moved(rows: list[dict], listed: list[dict]) -> list[dict]:
+    """The changes ``listed`` that moved a number: named as the cause or a
+    part cause by a run in ``rows``, by the change's own id, or by the change
+    the id names when the run read the day it landed (What changed's
+    ``movedCount``). A change that only came near a move, was ruled out, or
+    that nobody asked about, moved none."""
+    ids: set[str] = set()
+    seen: dict[str, list[tuple[datetime, datetime]]] = {}
+    for row in rows:
+        if row.get("result__family") == explain.NOISE:
+            continue
+        named = _moving(row)
+        ids |= named
+        first = _utc(row.get("request__window__start"))
+        last = _utc(row.get("request__window__end"))
+        if first is None or last is None:
+            continue
+        for occurrence in {_occurrence(event_id) for event_id in named} - {""}:
+            seen.setdefault(occurrence, []).append((first, last))
+
+    def moved(event: dict) -> bool:
+        if event["id"] in ids:
+            return True
+        at = _utc(event["at"])
+        days = seen.get(_occurrence(event["id"]), [])
+        return at is not None and any(first <= at < last for first, last in days)
+
+    return [event for event in listed if moved(event)]
 
 
 def changes_summary(
@@ -1079,67 +1391,98 @@ def changes_summary(
     include_events: bool = False,
     now: datetime | None = None,
 ) -> dict:
-    """``{changes, moved, new_since_last_visit, text, tooltip}`` for the
-    change events in ``[start, end)``, plus ``events`` (newest first, at most
-    MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``) with
-    ``include_events``. Without ``seen_at`` every change is new.
+    """``{changes, moved, new_since_last_visit, text, tooltip, unchecked,
+    events}`` for the change events in ``[start, end)``.
 
-    ``moved`` is the count What changed this week shows beside the changes:
-    the numbers that moved this week (``moved_numbers``), the cards its
-    "Moved your numbers" group holds, so the pill, the list's line and that
-    group say one number. Each listed event's ``moved`` says whether an
-    explanation named it, or it fits the overall move by timing.
+    ``changes`` counts only those that moved a number: a saved explanation
+    names each as the cause or a part cause (``_changes_that_moved``), and of
+    several of one move only the one What changed shows (``_behind``).
+    ``new_since_last_visit`` counts, of those, the ones a visit at ``seen_at``
+    could not show: landed since, or first named by a run that finished
+    since; all of them without it. So a badge never announces a change that
+    moved nothing. ``events`` are all the changes detected (newest first, at most
+    MAX_EVENTS_LISTED), for the charts that mark a model's switch, each with
+    ``moved`` and ``explanation_id`` too with ``include_events``.
+    ``unchecked`` names the parts of a lane they leave out, and the tooltip
+    says so.
 
-    The events read is cached for SUMMARY_CACHE_S by the window's hours;
-    ``seen_at`` and ``include_events`` apply after. A read out of budget, or
-    no analytics cluster at all, raises as ``events.collect`` does."""
+    ``moved`` is how many numbers moved in those days (``moved_numbers``),
+    the cards What changed's "Moved your numbers" group holds. Each listed
+    event's ``moved`` says whether an explanation named it, or it fits the
+    overall move by timing.
+
+    The events read is cached by the window's hours for SUMMARY_CACHE_S, or
+    for less when it left a part of a lane unchecked (``_kept_s``);
+    ``seen_at`` and ``include_events`` apply after. Which listed events moved
+    a number is read only with ``include_events`` (``_listed_moved``): the
+    counts do not use it. A read out of budget, or no analytics cluster at
+    all, raises as ``events.collect`` does."""
     start, end = _utc(start), _utc(end)
     if start is None or end is None:
         raise ValueError("A window needs a start and an end.")
     now = lanes.utc(now) if now is not None else datetime.now(UTC)
-    key = f"why-changes:v1:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
-    kept = cache.get(key)
-    if not isinstance(kept, dict):
+    key = f"why-changes:v4:{project.pk}:{_iso(_hour_floor(start))}:{_iso(_hour_floor(end))}"
+    week = cache.get(key)
+    if not isinstance(week, dict):
         read = events.collect(project, start, end)
-        if any(row.get("state") == lanes.UNAVAILABLE for row in _rows(read, "sources")):
+        if _unread_lanes(read):
             # A lane that could not be read would make the count too low: it
             # answers as a read out of budget, and nothing is cached.
             raise ReadDeadlineExceeded("A change lane could not be read.")
-        listed = _listed(read.get("events") or [], start, end)
-        moved = _moved(project, start, end, {event["id"] for event in listed}, now)
-        kept = {"events": listed, "moved": moved}
-        cache.set(key, kept, SUMMARY_CACHE_S)
-    listed = kept.get("events") or []
-    moved = kept.get("moved") or {}
-    changes = len(listed)
+        week = {
+            "events": _listed(read.get("events") or [], start, end),
+            "unchecked": list(read.get("unchecked") or []),
+        }
+        left_out = _Read(tuple(week["unchecked"]), (), end - start)
+        cache.set(key, week, _kept_s(project, left_out, SUMMARY_CACHE_S, now))
+    listed, unchecked = week["events"], week["unchecked"]
     # Read apart from the cached events, so a run that just finished counts.
-    # The numbers that moved in the same days as the changes counted.
-    moved_count = moved_numbers(project, now, since=start)
+    runs = _finished_runs(project, start)
+    behind = _behind(runs, start)
+    standing = [row for row in runs if str(row["id"]) not in behind]
+    counted = _changes_that_moved(standing, listed)
+    changes = len(counted)
+    # The numbers that moved in the same days.
+    moved_count = _numbers_moved(runs, start)
     seen = _utc(seen_at)
-    fresh = changes
+    fresh = counted
     if seen is not None:
-        fresh = 0
-        for event in listed:
-            at = _utc(event["at"])
-            if at is not None and at > seen:
-                fresh += 1
+        # What the visit could show: the changes landed by then that a run
+        # finished by then named. A run that does not say when is one of them.
+        finished = [(_utc(row["snapshot_at"]), row) for row in runs]
+        told = [row for at, row in finished if at is None or at <= seen]
+        known = {event["id"] for event in _changes_that_moved(told, listed)}
+        landed = [(_utc(event["at"]), event) for event in counted]
+        fresh = [
+            event
+            for at, event in landed
+            if event["id"] not in known or (at is not None and at > seen)
+        ]
     text = f"{changes} change" if changes == 1 else f"{changes} changes"
+    tooltip = f"{text} moved a number · {len(listed)} detected"
+    if unchecked:
+        tooltip += f" · {' and '.join(unchecked)} changes not checked"
     summary: dict = {
         "changes": changes,
         "moved": moved_count,
-        "new_since_last_visit": fresh,
+        "new_since_last_visit": len(fresh),
         "text": text,
-        "tooltip": f"{text} detected · {moved_count} moved your numbers",
+        "tooltip": tooltip,
+        "unchecked": unchecked,
     }
+    # Every change detected, from the same kept read, the ones counted among
+    # them.
+    newest = sorted(listed, key=lambda event: event["at"], reverse=True)
+    summary["events"] = newest[:MAX_EVENTS_LISTED]
     if include_events:
-        newest = sorted(listed, key=lambda event: event["at"], reverse=True)
+        moved = _listed_moved(project, start, end, listed, now, key)
         summary["events"] = [
             {
                 **event,
                 "moved": event["id"] in moved,
                 "explanation_id": moved.get(event["id"]),
             }
-            for event in newest[:MAX_EVENTS_LISTED]
+            for event in summary["events"]
         ]
     return summary
 

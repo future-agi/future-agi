@@ -111,9 +111,9 @@ def test_a_slice_keeps_the_topics_units_in_it(observe_project):
     assert listed("attr.prompt_version=v2.4")[0] == ["r-0", "r-2"]
     assert listed("outcome=resolved;attr.prompt_version=v2.4")[0] == ["r-2"]
     assert listed("attr.in=yes")[0] == ["r-0"]
-    # Logged an error: a failed step or an error count, as the page counts.
+    # Logged an error, as the page counts: not one that only fell short.
     ids, meta = listed("errors=yes")
-    assert ids == ["r-0", "r-2"]
+    assert ids == ["r-2"]
     assert meta["slice"] == {"errors": True}
     assert listed("errors=yes;outcome=resolved")[0] == ["r-2"]
     # A slice nothing is in matches nothing.

@@ -21,6 +21,11 @@ from typing import Any
 
 # Frontend column aliases that target the session identity.
 SESSION_ID_FILTER_COLS = frozenset({"session", "session_id", "trace_session_id"})
+# A topic of Insights › Topics as one filter (``topics.observe_filter``): its
+# value is the topic, and the read that draws it puts the topic's units in its
+# place. A chart's filters are kept with its snapshot and sent to a worker,
+# where a list of ids has no room.
+TOPIC_FILTER_COL = "insights_topic"
 
 _NEGATED_OPS = ("not_equals", "not_in")
 
@@ -78,4 +83,8 @@ def build_session_id_filter_clause(
     return " AND ".join(clauses)
 
 
-__all__ = ["SESSION_ID_FILTER_COLS", "build_session_id_filter_clause"]
+__all__ = [
+    "SESSION_ID_FILTER_COLS",
+    "TOPIC_FILTER_COL",
+    "build_session_id_filter_clause",
+]

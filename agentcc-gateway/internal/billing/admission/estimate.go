@@ -1,6 +1,7 @@
 // Package admission computes a hop's worst-case hold without mutating the
 // request or ledger. Credits and the spend guard must use the same estimate
-// (credits may then hold for a larger output limit that it also sends).
+// (credits may then hold for a larger output limit that it also sends, and for
+// the most the call can cost at that limit: CreditBound).
 package admission
 
 import (
@@ -15,7 +16,8 @@ import (
 // Card is the selected reserve card, not a write to rc.Billing.ReservePrice.
 // Unpriced distinguishes a missing model price from a refused admission shape.
 // UnansweredMicros is billing.UnansweredMicros, or the same for an inclusive
-// card; nil when Micros is the charge.
+// card; nil when Micros is the charge. Once credits hold for a larger output
+// limit or for the most the call can cost, only Micros is raised.
 // LongPrompt reports that a price for long prompts raises Micros, for the text
 // of a refusal.
 type Estimate struct {
@@ -26,6 +28,7 @@ type Estimate struct {
 	Inclusive        bool
 	Unpriced         bool
 	LongPrompt       bool
+	FeeMicros        int64 // the part of CreditBound for searches and for reading files
 }
 
 // WorstCase estimates the exact hop using its pinned inclusive card, its
@@ -33,7 +36,7 @@ type Estimate struct {
 // Token-only endpoint selection, arithmetic and rounding remain billing's
 // existing HighestCard/EstimateWorstCaseMicros path.
 func WorstCase(rc *models.RequestContext, providerID, model string, prices models.PriceLookup, markupBps, defaultMaxOut int) Estimate {
-	return WorstCaseOf(rc, rc.Request, providerID, model, prices, markupBps, defaultMaxOut)
+	return WorstCaseOf(rc, rc.FirstForm(providerID, model), providerID, model, prices, markupBps, defaultMaxOut)
 }
 
 // WorstCaseOf is WorstCase for req in place of rc.Request: the chat shape of a

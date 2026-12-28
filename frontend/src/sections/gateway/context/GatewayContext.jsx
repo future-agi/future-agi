@@ -26,6 +26,9 @@ export function normalizeGateway(gateway) {
     // Whether Submit Batch Job can run in this release; the same rule.
     delegatedBatchAvailable:
       gateway.delegatedBatchAvailable ?? gateway.delegated_batch_available,
+    // Whether the gateway skipped the org's active config, and why
+    // ({ skipped, error }); undefined when the server does not say.
+    configDelivery: gateway.configDelivery ?? gateway.config_delivery,
   };
 }
 

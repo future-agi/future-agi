@@ -11,6 +11,7 @@ import { createSandboxesApi } from "../api/sandboxesApi";
 import CreateSandboxDrawer from "../create/CreateSandboxDrawer";
 import DetailActions from "../detail/DetailActions";
 import SnapshotsTab from "../detail/SnapshotsTab";
+import { leftBefore } from "../lib/notSent";
 import { PLACE_CHANGED } from "../lib/requestPlace";
 import { CAPS_V2, fakeApi, renderSandboxes, sandboxView } from "./helpers";
 
@@ -87,9 +88,27 @@ const stillWorking = () =>
     message: "A request with this Idempotency-Key is already in progress.",
   });
 
-/** It was made at the first send, and the server started anew since then. */
-const noLongerKept = () =>
-  Object.assign(stillWorking(), { detail: { reason: "answer_not_kept" } });
+/**
+ * It was made at the first send, and the server started anew since then: the
+ * server's own answer, as the page's client passes it on.
+ */
+const readNoLongerKept = () =>
+  createOmegaClient({
+    mintAssertion: async () => ({ token: "omega_delegate_x" }),
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          error: "idempotency_conflict",
+          message:
+            "A request with this Idempotency-Key was already carried out, and its answer is not available to you any more. Nothing ran again. Look up what it made or changed, or send a new key to do it once more.",
+          reason: "answer_not_kept",
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      ),
+  })
+    .omegaJson("/workspace/sandboxes/sbx_1/fork", { method: "POST" })
+    .catch((error) => error);
+const noLongerKept = await readNoLongerKept();
 
 /**
  * A server that remembers keys, as the real one does: a key it has seen gets
@@ -107,7 +126,7 @@ function server(answers, make) {
     const { idempotencyKey } = args[args.length - 1];
     const next = answers.shift() ?? "ok";
     if (next === "busy") throw stillWorking();
-    if (next === "not kept") throw noLongerKept();
+    if (next === "not kept") throw noLongerKept;
     if (next === "full") throw full();
     if (next === "no key") throw noSignInKey();
     if (next === "restarts") throw gatewayRestarts();
@@ -274,7 +293,7 @@ describe("one click makes one thing", () => {
     expect(call).toHaveBeenCalledTimes(2);
     expect(made).toHaveLength(1);
     expect(
-      makeErrorText(noLongerKept(), {
+      makeErrorText(noLongerKept, {
         what: "The snapshot",
         where: "this list",
       }),
@@ -413,6 +432,249 @@ describe("one click makes one thing", () => {
     );
     fireEvent.click(screen.getByTestId("sandbox-quick-snapshot"));
     await waitFor(() => expect(made).toHaveLength(2));
+  });
+});
+
+describe("pressing a button again after no answer came", () => {
+  const taken = (n) => ({ ...SNAPSHOT, id: `snap_${n}` });
+  const header = <DetailActions sandbox={sandbox} />;
+  const tab = <SnapshotsTab sandbox={sandbox} />;
+  const press = async (id) => {
+    await waitFor(() => expect(screen.getByTestId(id)).toBeEnabled());
+    fireEvent.click(screen.getByTestId(id));
+  };
+  const keys = (call) => [
+    ...new Set(call.mock.calls.map((args) => args.at(-1).idempotencyKey)),
+  ];
+  /** Presses `id` and gets no answer, however often the page asks. */
+  const pressWithoutAnswer = async (page, id, api) => {
+    renderSandboxes(page, { api: fakeApi(api) });
+    await screen.findByTestId(id);
+    await press(id);
+    await giveUp();
+    expect(
+      await screen.findByText(/may have been made all the same/),
+    ).toBeInTheDocument();
+  };
+
+  it("Fork says from when the copy is that was made, and then makes a newer one", async () => {
+    const { call, made } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    // Work goes on in the sandbox meanwhile: the copy does not have it.
+    await press("sandbox-fork");
+    expect(
+      await screen.findByText(
+        /^The copy is there, made .*20\d\d.*\. What you changed since is not in it\. Press Fork again for a new one\.$/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/^Forked/)).toBeNull();
+    expect(screen.getByTestId("location")).not.toHaveTextContent(copy(1).id);
+    expect(made).toHaveLength(1);
+    expect(keys(call)).toHaveLength(1);
+
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(await screen.findByText(/^Forked/)).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+  });
+
+  it("Fork leads to the copy that was made", async () => {
+    const { call } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    await press("sandbox-fork");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the copy" }),
+    );
+    expect(screen.getByTestId("location")).toHaveTextContent(copy(1).id);
+  });
+
+  it.each([
+    ["is marked as deleted", async () => ({ ...copy(1), state: "destroyed" })],
+    [
+      "is not found any more",
+      async () => {
+        throw new OmegaError({ state: OMEGA_STATE.NOT_FOUND, status: 404 });
+      },
+    ],
+  ])("Fork makes a new copy when the first one %s", async (_, get) => {
+    const { call, made } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call, get });
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(await screen.findByText(/^Forked/)).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork of another sandbox is a request of its own", async () => {
+    const { call, made } = server([...AWAY], copy);
+    const other = sandboxView({ id: copy(9).id, name: "other" });
+    function Page() {
+      const [shown, setShown] = useState(sandbox);
+      return (
+        <>
+          <DetailActions sandbox={shown} />
+          <button type="button" onClick={() => setShown(other)}>
+            other sandbox
+          </button>
+        </>
+      );
+    }
+    await pressWithoutAnswer(<Page />, "sandbox-fork", { fork: call });
+    fireEvent.click(screen.getByText("other sandbox"));
+    await press("sandbox-fork");
+    await waitFor(() => expect(made).toHaveLength(2));
+    expect(call.mock.lastCall[0]).toBe(other.id);
+    expect(call.mock.lastCall[1]).toEqual({ name: "other-fork" });
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork asks for the same copy when the sandbox got another name", async () => {
+    const { call, made } = server([...AWAY], copy);
+    function Page() {
+      const [name, setName] = useState("first");
+      return (
+        <>
+          <DetailActions sandbox={{ ...sandbox, name }} />
+          <button type="button" onClick={() => setName("second")}>
+            rename
+          </button>
+        </>
+      );
+    }
+    await pressWithoutAnswer(<Page />, "sandbox-fork", { fork: call });
+    fireEvent.click(screen.getByText("rename"));
+    await press("sandbox-fork");
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(7));
+    expect(call.mock.lastCall[1]).toEqual({ name: "first-fork" });
+    expect(made).toHaveLength(1);
+  });
+
+  it.each([
+    ["Snapshot in the header", header, "sandbox-quick-snapshot"],
+    ["Take snapshot", tab, "snapshot-take"],
+  ])(
+    "%s shows the one that was taken and from when it is, and then takes another",
+    async (_, page, id) => {
+      const { call, made } = server([...AWAY], taken);
+      // The list has it, but the page has not read it anew yet.
+      const isAsked = () => call.mock.calls.length > AWAY.length;
+      const snapshots = async () =>
+        isAsked() ? made.map((_key, n) => taken(n + 1)) : [];
+      await pressWithoutAnswer(page, id, { snapshot: call, snapshots });
+      await press(id);
+      expect(
+        await screen.findByText(
+          /^The snapshot is there, taken .*2026.*\. Press again if you need a newer one\.$/,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Snapshot taken")).toBeNull();
+      expect(made).toHaveLength(1);
+      expect(keys(call)).toHaveLength(1);
+      await press(id);
+      expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+      expect(made).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    ["Snapshot in the header", header, "sandbox-quick-snapshot"],
+    ["Take snapshot", tab, "snapshot-take"],
+  ])(
+    "%s takes a new one when the first was deleted meanwhile",
+    async (_, page, id) => {
+      const { call, made } = server([...AWAY], taken);
+      await pressWithoutAnswer(page, id, {
+        snapshot: call,
+        snapshots: async () => [],
+      });
+      await press(id);
+      expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+      expect(screen.queryByText(/The snapshot is there/)).toBeNull();
+      expect(made).toHaveLength(2);
+      expect(keys(call)).toHaveLength(2);
+    },
+  );
+
+  it("Take snapshot takes a new one when the list has shown the first", async () => {
+    const { call, made } = server([...AWAY], taken);
+    await pressWithoutAnswer(tab, "snapshot-take", {
+      snapshot: call,
+      snapshots: async () => made.map((_key, n) => taken(n + 1)),
+    });
+    expect(await screen.findByTestId("snapshot-restore")).toBeInTheDocument();
+    await press("snapshot-take");
+    expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork makes a new copy after two minutes", async () => {
+    const { call, made } = server([...AWAY], copy);
+    await pressWithoutAnswer(header, "sandbox-fork", { fork: call });
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork still asks for the first copy after two minutes when the server may be at work", async () => {
+    const { call, made } = server(["slow", "busy"], copy);
+    renderSandboxes(header, { api: fakeApi({ fork: call }) });
+    await press("sandbox-fork");
+    await screen.findByText(/taking longer than usual/);
+    await act(() => vi.advanceTimersByTimeAsync(121_000));
+    await press("sandbox-fork");
+    await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+    expect(keys(call)).toHaveLength(1);
+    expect(made).toHaveLength(1);
+  });
+
+  it("Snapshot in the header takes a new one after a look at the Snapshots tab", async () => {
+    const { call, made } = server([...AWAY], taken);
+    await pressWithoutAnswer(header, "sandbox-quick-snapshot", {
+      snapshot: call,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open the tab" }));
+    await press("sandbox-quick-snapshot");
+    expect(await screen.findByText("Snapshot taken")).toBeInTheDocument();
+    expect(made).toHaveLength(2);
+  });
+
+  it("Fork makes another copy once the page has said that the first was made", async () => {
+    const { call, made } = server(["lost", "not kept"], copy);
+    renderSandboxes(header, { api: fakeApi({ fork: call }) });
+    await press("sandbox-fork");
+    await screen.findByText(/^The copy was made/, {}, { timeout: 3000 });
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(copy(2).id),
+    );
+    expect(made).toHaveLength(2);
+    expect(keys(call)).toHaveLength(2);
+  });
+
+  it("Fork goes on saying that it may still come while the server works", async () => {
+    const { call, made } = server(["slow", "busy"], copy);
+    renderSandboxes(header, { api: fakeApi({ fork: call }) });
+    await press("sandbox-fork");
+    await screen.findByText(/taking longer than usual/);
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 40_000);
+    await press("sandbox-fork");
+    await waitFor(() =>
+      expect(screen.getAllByText(/may still come/)).toHaveLength(2),
+    );
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(keys(call)).toHaveLength(1);
+    expect(made).toHaveLength(1);
   });
 });
 
@@ -690,6 +952,23 @@ describe("a create that was pressed in one workspace", () => {
 });
 
 describe("when a request may be sent again", () => {
+  it("goes on asking when only the repeat got no key, but not when too many were asked for", () => {
+    const [none, tooManyKeys] = [
+      "session_exchange_unavailable",
+      "session_exchange_throttled",
+    ].map((code) =>
+      leftBefore(new OmegaError({ state: OMEGA_STATE.UNAVAILABLE, code })),
+    );
+    expect(maySendAgain(3, none, 5_000)).toBe(true);
+    expect(maySendAgain(3, tooManyKeys, 5_000)).toBe(false);
+    expect([none, tooManyKeys].map(isUnanswered)).toEqual([true, true]);
+  });
+
+  it("asks for another sign-in key only when the first one failed soon", () => {
+    expect(maySendAgain(0, noSignInKey(), 500)).toBe(true);
+    expect(maySendAgain(0, noSignInKey(), 20_000)).toBe(false);
+  });
+
   const failure = (facts) => new OmegaError({ message: "x", ...facts });
   const { UNAVAILABLE, ERROR, REFUSED } = OMEGA_STATE;
   const machineOut = failure({
@@ -732,7 +1011,7 @@ describe("when a request may be sent again", () => {
     ],
     ["a sandbox machine that is out", machineOut, false, true],
     ["work that still goes on", stillWorking(), true, true],
-    ["work that is done, without its answer", noLongerKept(), false, true],
+    ["work that is done, without its answer", noLongerKept, false, true],
     ["a server without room", full(), true, false],
     [
       "a refusal",

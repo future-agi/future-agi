@@ -335,6 +335,27 @@ def test_organization_reader_lists_only_the_entitled_orgs_events():
     assert [row["id"] for row in payload["results"]] == [str(own_event.pk)]
 
 
+def test_organization_reader_needs_no_licence_on_a_self_hosted_install():
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    _unrecorded_default_workspace(organization, admin)
+    event = AuditLog.objects.create(
+        organization=organization,
+        action=AuditAction.INVITE_RESENT,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+    service.configure(
+        flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
+    )
+
+    response = _session(admin).get(ORGANIZATION_READER_URL)
+
+    assert response.status_code == 200
+    payload = response.json()["result"]
+    assert [row["id"] for row in payload["results"]] == [str(event.pk)]
+
+
 def test_organization_reader_checks_the_admin_level_before_the_plan():
     organization = make_organization()
     member = add_user(organization, level=Level.MEMBER)

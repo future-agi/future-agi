@@ -68,6 +68,7 @@ type Server struct {
 	clientsMu             sync.RWMutex
 	depth                 *DepthTracker
 	toolTimeout           time.Duration
+	longestCall           time.Duration
 	serverInfo            Implementation
 	sseClients            map[string]chan []byte // session ID → SSE channel
 	sseMu                 sync.RWMutex
@@ -96,6 +97,7 @@ type ServerConfig struct {
 	VirtualServersEnabled bool
 	MaxAgentDepth         int
 	ToolCallTimeout       time.Duration
+	MaxRequestTimeout     time.Duration // the longest a call may last (CallOptions.Longest)
 	SessionTTL            time.Duration
 	Separator             string
 	RedisClient           *redisstate.Client
@@ -143,6 +145,7 @@ func NewServer(cfg ServerConfig) *Server {
 		clients:               make(map[string]*Client),
 		depth:                 NewDepthTracker(cfg.MaxAgentDepth),
 		toolTimeout:           cfg.ToolCallTimeout,
+		longestCall:           cfg.MaxRequestTimeout,
 		serverInfo: Implementation{
 			Name:    "agentcc-gateway",
 			Version: "1.0.0",

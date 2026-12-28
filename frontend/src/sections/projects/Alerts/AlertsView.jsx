@@ -15,6 +15,11 @@ import AlertsListView from "./components/AlertsListView/AlertsListView";
 import EmptyAlerts from "./components/EmptyAlerts";
 import PageHeader from "src/components/page-header";
 import { AllowedEvalSpanTypes } from "src/utils/constant";
+import { enqueueSnackbar } from "notistack";
+import {
+  VIEWER_CANT_CREATE_ALERTS,
+  useCanCreateAlerts,
+} from "src/sections/projects/runPermission";
 
 // Lazy load modals/drawers (opened on demand)
 const ConfirmAlertsDialog = lazy(
@@ -178,6 +183,7 @@ export default function AlertsView({ isMainPage = false }) {
   }, [initializeWithObserveId, observeId, selectedProject, setHasData]);
 
   const effectiveMainPage = isMainPage || mainPage;
+  const canCreateAlerts = useCanCreateAlerts();
 
   useEffect(() => {
     if (searchParams.get("create") !== "1") return;
@@ -190,6 +196,24 @@ export default function AlertsView({ isMainPage = false }) {
     const signature = `${metricTypeParam}|${metricParam}|${projectParam}|${nameParam}|${filtersParam}|${noticesParam}`;
     if (handledPrefillRef.current === signature) return;
     handledPrefillRef.current = signature;
+
+    const clearPrefillParams = () => {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("create");
+      nextParams.delete("metric_type");
+      nextParams.delete("metric");
+      nextParams.delete("project");
+      nextParams.delete("name");
+      nextParams.delete("filters");
+      nextParams.delete("prefill_notice");
+      setSearchParams(nextParams, { replace: true });
+    };
+
+    if (!canCreateAlerts) {
+      enqueueSnackbar(VIEWER_CANT_CREATE_ALERTS, { variant: "info" });
+      clearPrefillParams();
+      return;
+    }
 
     if (projectParam) {
       handleProjectChange(projectParam);
@@ -220,18 +244,11 @@ export default function AlertsView({ isMainPage = false }) {
       handleStartCreatingAlerts();
     }
 
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("create");
-    nextParams.delete("metric_type");
-    nextParams.delete("metric");
-    nextParams.delete("project");
-    nextParams.delete("name");
-    nextParams.delete("filters");
-    nextParams.delete("prefill_notice");
-    setSearchParams(nextParams, { replace: true });
+    clearPrefillParams();
   }, [
     searchParams,
     setSearchParams,
+    canCreateAlerts,
     handleProjectChange,
     handleChangeAlertType,
     setPrefillMetricType,

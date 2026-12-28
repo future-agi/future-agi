@@ -247,27 +247,28 @@ def _adopt_legacy_token(
     another concurrent request already adopted and rotated it, return that
     existing record so the caller treats this duplicate presentation as reuse.
     """
-    connection = (
-        MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
-        .filter(
-            user_id=user_id,
-            organization_id=org_id,
-            oauth_refresh_token_encrypted=token,
-            is_active=True,
-            deleted=False,
-        )
-        .first()
-    )
-    if connection is None:
-        return (
-            MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS)
-            .select_related("family")
-            .filter(token_hash=token_hash)
-            .first()
-        )
     record_expiry = _normalize_utc(expires_at) or refresh_token_expiry()
     try:
         with transaction.atomic():
+            connection = (
+                MCPConnection.no_workspace_objects.using(DEFAULT_DB_ALIAS)
+                .select_for_update(of=("self",))
+                .filter(
+                    user_id=user_id,
+                    organization_id=org_id,
+                    oauth_refresh_token_encrypted=token,
+                    is_active=True,
+                    deleted=False,
+                )
+                .first()
+            )
+            if connection is None:
+                return (
+                    MCPOAuthRefreshToken.objects.using(DEFAULT_DB_ALIAS)
+                    .select_related("family")
+                    .filter(token_hash=token_hash)
+                    .first()
+                )
             family = MCPOAuthRefreshFamily.objects.using(DEFAULT_DB_ALIAS).create(
                 connection=connection,
                 client_id=client_id,

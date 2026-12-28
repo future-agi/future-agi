@@ -39,6 +39,7 @@ import Section from "src/components/section";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { FAB_CLEARANCE_PB } from "src/sections/common/ux/useFabGutter";
 import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
@@ -74,7 +75,8 @@ import { replayAction } from "./whyReplay";
 import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
-import { useReleaseMarkers } from "./releaseMarkers";
+import { modelSwitches, useModelSwitches, withSwitches } from "./modelSwitches";
+import { markersInWindow, useReleaseMarkers } from "./releaseMarkers";
 import {
   MONITOR_TYPE,
   alertOnOffer,
@@ -82,6 +84,7 @@ import {
   useAlertEvals,
 } from "./whyAlerts";
 import { unfilteredChipTip } from "./whyEntry";
+import { CHANGES_TITLE } from "./whatChanged";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { rescoreOffer, rescoreToggle, withOriginalScores } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
@@ -103,14 +106,16 @@ import {
   expectedReach,
   causeRows,
   changeIsWorse,
+  chanceChangeOf,
+  changeChip,
   changeOf,
+  changePair,
+  untestedChange,
   compareGroups,
-  deltaChip,
   deltaTip,
   asksAboutChange,
   eventById,
   filterText,
-  formatPair,
   gridMeasure,
   guardNextVersion,
   guardOffer,
@@ -133,7 +138,6 @@ import {
   useWhyExplanation,
   waterfallModel,
   whereModel,
-  wholePoints,
 } from "./whyApi";
 
 // /dashboard/insights/:observeId/reports/why/:explanationId: one saved
@@ -152,9 +156,6 @@ const PREVIEWS = ["loading", "error", "empty", "notfound"];
 
 const NOT_LICENSED = "Insights is not in your organization's plan or license";
 
-// The project's list of saved changes, as its page is titled.
-const CHANGES_TITLE = "What changed this week";
-
 // The ⋯ menu's way to record a change the lanes can't see.
 const MARK_CHANGE = "Mark a change";
 
@@ -168,7 +169,7 @@ const isTopic = (explanation) =>
 const FROM_CHANGES = "weekly-changes";
 
 // The first crumb: the screen that opened the page, and the way back to it.
-// With no known origin it is Reports, the tab the page sits under. Opened
+// With no known origin it is Insights, the tab the page sits under. Opened
 // from Ask, it goes back to the Ask page that opened it when the link names
 // one of this project's (location.state.back), else to the Ask tab. It
 // never depends on the explanation, so it does not change once that is
@@ -208,7 +209,7 @@ function rootCrumb(from, observeId, back = null) {
   }
   return {
     key: "reports",
-    label: "Reports",
+    label: "Insights",
     to: paths.dashboard.insightsHub.tab(observeId, "reports"),
   };
 }
@@ -238,15 +239,17 @@ function lensCrumb(lensId, lensName, projectId) {
 // The crumbs after the first: what the explanation is about. A topic's
 // explanation names the topic and opens its page as "Inside this topic"
 // does: on the saved run it was read from, or live over the same measure
-// and days; under Topics its lens comes first, as on the topic's own page.
+// and days (one no longer in the project has no page, and is named alone);
+// under Topics its lens comes first, as on the topic's own page.
 // Any other one names its number when opened from the project's changes,
 // and else goes to them.
 function subjectCrumbs(explanation, observeId, { root, lens = null }) {
   if (isTopic(explanation)) {
     const metric = explanation.request.metric;
     const projectId = explanation.project_id ?? observeId;
+    const named = isText(metric.lens) && isText(metric.topic_id);
     const topicPath =
-      projectId && isText(metric.lens) && isText(metric.topic_id)
+      projectId && named && !explanation.topic_gone
         ? paths.dashboard.insightsHub.topic(
             projectId,
             metric.lens,
@@ -445,7 +448,7 @@ function Frame({
       sx={{
         px: { xs: 2, md: 3 },
         pt: 2,
-        pb: 5,
+        pb: FAB_CLEARANCE_PB,
         maxWidth: 2400,
         mx: "auto",
         containerType: "inline-size",
@@ -825,7 +828,7 @@ function NotInProject({ observeId, projectName }) {
             color="inherit"
             size="small"
           >
-            See what changed this week
+            See what changed
           </Button>
         }
       />
@@ -1081,11 +1084,13 @@ ScopeRow.propTypes = {
 
 // The change once, as numbers: "61% ↓31 points". Colour on the change only.
 // Hovering or focusing it shows the level before and after, and the days
-// either side.
+// either side. Two stretches whose gap is no real change keep their numbers,
+// in grey.
 function DeltaBadge({ explanation, worse }) {
   const [params] = useSearchParams();
   const result = explanation?.result ?? null;
-  const found = changeOf(result);
+  const chance = chanceChangeOf(result);
+  const found = changeOf(result) ?? chance;
   if (!found) return null;
   const unit = unitOf(result);
   // Compare's "Previous 7 days" reads the numbers over the last 7 days
@@ -1098,7 +1103,7 @@ function DeltaBadge({ explanation, worse }) {
   const change = lastWeek ?? found;
   const tip = lastWeek
     ? [
-        formatPair(lastWeek.before, lastWeek.after, unit).join(" → "),
+        changePair(lastWeek.before, lastWeek.after, unit).join(" → "),
         `Before ${lastWeek.windows.before}`,
         `After ${lastWeek.windows.after}`,
       ].join(" · ")
@@ -1117,20 +1122,18 @@ function DeltaBadge({ explanation, worse }) {
       >
         <Typography
           variant="s1"
-          sx={{ fontVariantNumeric: "tabular-nums", fontWeight: 600 }}
+          sx={{
+            fontVariantNumeric: "tabular-nums",
+            fontWeight: 600,
+            ...(chance && { color: "text.secondary" }),
+          }}
         >
           {/* The after level as the title and the hover write it. */}
-          {formatPair(change.before, change.after, unit)[1]}
+          {changePair(change.before, change.after, unit)[1]}
         </Typography>
         {/* A rate's points as its levels write them, so "61%" reads "↓31"
             beside "92%" on the title, the waterfall and "overall". */}
-        <WhyDelta
-          worse={tone}
-          change={deltaChip(
-            wholePoints(change.before, change.after, unit) ?? change.delta,
-            unit,
-          )}
-        />
+        <WhyDelta worse={tone} change={changeChip(change, unit)} />
       </Stack>
     </Tooltip>
   );
@@ -1317,6 +1320,8 @@ export default function WhyPage() {
   const result = explanation?.result ?? null;
   const sources = useMemo(() => stripSources(result), [result]);
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
+  // The colour of the change: none where nothing tested it.
+  const tone = untestedChange(result) ? null : worse;
   const completed =
     !refused && explanation?.status === "completed" && hasContent(result);
   // A link that names another project than the explanation's: the page
@@ -1329,10 +1334,26 @@ export default function WhyPage() {
       ownProject.toLowerCase() !== String(observeId).toLowerCase(),
   );
   const projectId = ownProject ?? observeId ?? null;
-  // The project's releases in the explanation's window, drawn on its chart.
-  const releases = useReleaseMarkers(projectId, explanation?.request?.window, {
-    enabled: completed && !preview && !elsewhere,
+  // The project's releases in the explanation's window, drawn on its chart,
+  // and the model switches in it: those the run saved, and those of the last
+  // two weeks for one saved before a switch was named.
+  const drawsMarks = completed && !preview && !elsewhere;
+  const askedDays = explanation?.request?.window;
+  const recorded = useReleaseMarkers(projectId, askedDays, {
+    enabled: drawsMarks,
   });
+  const recentSwitches = useModelSwitches(
+    drawsMarks ? projectId : null,
+    askedDays,
+  );
+  const releases = useMemo(
+    () =>
+      withSwitches(recorded, [
+        ...markersInWindow(modelSwitches(result?.events), askedDays),
+        ...recentSwitches,
+      ]),
+    [recorded, recentSwitches, result, askedDays],
+  );
   // The open popover and drawer belong to the project and explanation they
   // were opened on; moving to another one closes them.
   const shown = shownKey;
@@ -1795,6 +1816,7 @@ export default function WhyPage() {
           explanation={explanation}
           sources={sources}
           worse={worse}
+          tone={tone}
           // A change marked as expected says so on the chart, whatever the
           // page offers now.
           marked={marked}
@@ -1805,7 +1827,7 @@ export default function WhyPage() {
           onFocusLead={focusLead}
           releases={releases}
           // The project's changes of the last two weeks: "All changes (N)"
-          // lists the same changes What changed this week counts.
+          // lists the same changes What changed counts.
           changesOf={elsewhere ? null : projectId}
           actions={heroActions}
           voice={workspace?.project?.source === SIMULATOR_SOURCE}
@@ -1844,7 +1866,7 @@ export default function WhyPage() {
         result={result}
         explanation={explanation}
         sources={sources}
-        worse={worse}
+        worse={tone}
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
@@ -1931,6 +1953,6 @@ export default function WhyPage() {
         />
       )}
     </>,
-    <DeltaBadge explanation={explanation} worse={worse} />,
+    <DeltaBadge explanation={explanation} worse={tone} />,
   );
 }

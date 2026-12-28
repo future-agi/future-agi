@@ -308,12 +308,17 @@ class ExperimentsTableSerializer(
                     )
 
                     model = next(
-                        model
-                        for model in model_manager.models
-                        if _model_name.lower() == model["model_name"].lower()
+                        (
+                            model
+                            for model in model_manager.models
+                            if _model_name.lower() == model["model_name"].lower()
+                        ),
+                        None,
                     )
+                    if model is None:
+                        model = model_manager.find_hidden_model(_model_name)
 
-                    provider = model.get("providers")
+                    provider = model.get("providers") if model else None
 
                 if not provider:
                     continue
@@ -1714,6 +1719,8 @@ class ExperimentPromptConfigOutputSerializer(serializers.ModelSerializer):
                         ),
                         None,
                     )
+                    if matched is None:
+                        matched = model_manager.find_hidden_model(model_name)
                     if matched:
                         provider = matched.get("providers")
                 except Exception:

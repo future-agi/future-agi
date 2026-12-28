@@ -43,7 +43,7 @@ export default function ConflictDialog({
       </DialogContent>
       <DialogActions>
         <Button onClick={close}>Cancel</Button>
-        {!confirmDiscard && (
+        {!confirmDiscard && onSaveCopy && (
           <Button
             onClick={() => {
               setConfirmDiscard(false);
@@ -75,5 +75,5 @@ ConflictDialog.propTypes = {
   viewName: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   onReload: PropTypes.func.isRequired,
-  onSaveCopy: PropTypes.func.isRequired,
+  onSaveCopy: PropTypes.func,
 };

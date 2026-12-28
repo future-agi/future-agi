@@ -488,7 +488,10 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
         from agentcc.models.mcp_credential import AgentccMCPCredential
         from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
-        from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+        from agentcc.models.mcp_upstream_oauth import (
+            AgentccMCPConnectState,
+            AgentccMCPUpstreamClient,
+        )
         from agentcc.models.mcp_vendor import (
             AgentccMCPVendorBinding,
             AgentccMCPVendorCleanup,
@@ -529,6 +532,7 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
             (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
             (AgentccMCPConnectState, ("encrypted_verifier",)),
+            (AgentccMCPUpstreamClient, ("encrypted_secret",)),
             (AgentccMCPVendorBinding, ("encrypted_bearer",)),
             (
                 AgentccMCPVendorConnection,

@@ -5,11 +5,14 @@ Mirrors trace_scanner.cluster_issues() — orchestrates the embed → match → 
 pipeline for failing eval results.
 """
 
+from collections.abc import Collection
 from typing import List
 
 import structlog
+from django.db import DataError
 
 from agentic_eval.core.embeddings.serving_client import serving_available
+from tracer.ee_boundary import distill_eval_failure_phrases
 from tracer.queries.eval_clustering import (
     assign_to_cluster,
     create_cluster,
@@ -18,8 +21,6 @@ from tracer.queries.eval_clustering import (
     get_unclustered_eval_results,
 )
 from tracer.types.eval_cluster_types import EvalClusteringSummary
-
-from tracer.ee_boundary import distill_eval_failure_phrases
 
 logger = structlog.get_logger(__name__)
 
@@ -31,16 +32,21 @@ logger = structlog.get_logger(__name__)
 _CLUSTER_BATCH_LIMIT = 500
 
 
-def cluster_eval_results(project_id: str) -> EvalClusteringSummary:
+def cluster_eval_results(
+    project_id: str, skip: Collection[str] = ()
+) -> EvalClusteringSummary:
     """
-    Cluster a bounded batch of unclustered failing eval results for a project.
+    Cluster a bounded batch of unclustered failing eval results for a project,
+    leaving out ``skip``: those an earlier batch of the same drain could not store.
 
     Online incremental: embed each explanation → cosine match against
     centroids (partitioned by eval name) → assign or create. If the batch
     cap is hit, more rows remain, so a follow-up run is scheduled to keep
     draining — bounded O(total / cap) runs instead of one unbounded one.
     """
-    results = get_unclustered_eval_results(project_id, limit=_CLUSTER_BATCH_LIMIT)
+    results = get_unclustered_eval_results(
+        project_id, limit=_CLUSTER_BATCH_LIMIT, skip=skip
+    )
     if not results:
         logger.info("no_unclustered_eval_results", project_id=project_id)
         return EvalClusteringSummary()
@@ -86,7 +92,9 @@ def cluster_eval_results(project_id: str) -> EvalClusteringSummary:
             else:
                 if create_cluster(project_id, result, embedding) is not None:
                     summary.new_clusters += 1
-        except Exception:
+        except Exception as failure:
+            if isinstance(failure, DataError):
+                summary.refused.append(result.eval_logger_id)
             logger.exception(
                 "cluster_eval_result_failed",
                 eval_logger_id=result.eval_logger_id,
@@ -100,6 +108,7 @@ def cluster_eval_results(project_id: str) -> EvalClusteringSummary:
         clustered=summary.clustered,
         new_clusters=summary.new_clusters,
         assigned=summary.assigned,
+        refused=len(summary.refused),
     )
 
     # Draining past this batch is handled by the caller

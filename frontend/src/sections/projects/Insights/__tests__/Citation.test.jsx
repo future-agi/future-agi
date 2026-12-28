@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -54,6 +54,26 @@ describe("citations in the Insights hub", () => {
     fireEvent.focus(screen.getByRole("button", { name: "Open example 1" }));
     expect(screen.getByTestId("citation-unit-id")).toHaveTextContent("u1");
     expect(screen.getByText("Refund looped.")).toBeInTheDocument();
+  });
+
+  it("keeps the card shut when closing the example gives the focus back", () => {
+    const report = citedReport();
+    renderCited(<CitedText text="Refund loops (#1)." />, {
+      inHub: true,
+      report,
+    });
+    const chip = screen.getByRole("button", { name: "Open example 1" });
+    act(() => chip.focus());
+    fireEvent.click(chip);
+    expect(report.openExample).toHaveBeenCalledWith("u1");
+    // The panel takes the focus and returns it as it closes.
+    act(() => chip.blur());
+    act(() => chip.focus());
+    expect(screen.queryByTestId("citation-unit-id")).toBeNull();
+    // Coming to the chip again opens its card.
+    act(() => chip.blur());
+    act(() => chip.focus());
+    expect(screen.getByTestId("citation-unit-id")).toHaveTextContent("u1");
   });
 
   it("leaves the id out of the card outside the hub", () => {

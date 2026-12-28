@@ -11,7 +11,7 @@ import (
 
 // A price step or a dear kind of output raises the hold of a call, because it
 // may apply. A call that was sent and never answered shows no such use, so it
-// is charged what the same call is held for at the base text prices.
+// is charged the estimate of the same call at the base text prices.
 func TestUnansweredCallIsNotChargedForAPriceThatMayNotHaveApplied(t *testing.T) {
 	base := models.PriceCard{Prompt: 1e-6, Completion: 2e-6, Source: models.PriceSourceCatalog}
 	dear := models.PriceCard{Prompt: 5e-6, Completion: 9e-6}
@@ -71,8 +71,8 @@ func TestUnansweredCallIsNotChargedForAPriceThatMayNotHaveApplied(t *testing.T) 
 	} {
 		for _, maxTokens := range []int{0, 1000} {
 			held, charged := send(t, tc.set, tc.content, maxTokens)
-			_, want := send(t, tc.plain, tc.content, maxTokens)
-			if want == 0 || charged != want || held > charged != tc.raised {
+			plain, want := send(t, tc.plain, tc.content, maxTokens)
+			if want == 0 || charged != want || held <= charged || held > plain != tc.raised {
 				t.Errorf("%s, max_tokens %d: held %d and charged %d, want a charge of %d", tc.name, maxTokens, held, charged, want)
 			}
 		}
@@ -112,5 +112,27 @@ func TestUnansweredFailoverIsChargedPerHop(t *testing.T) {
 	}
 	if a := g.account(t); a.SpentMicros != first.BilledCostMicros+in || a.HeldMicros != 0 {
 		t.Errorf("spent %d, held %d, want %d and %d together", a.SpentMicros, a.HeldMicros, first.BilledCostMicros, in)
+	}
+}
+
+// What the caller is told of a call that was charged at its hold is what the ledger has.
+// The amount is not told as known when another attempt's charge is not.
+func TestWhatIsToldOfAChargeAtTheHold(t *testing.T) {
+	for _, otherUnknown := range []bool{false, true} {
+		g := newManagedGateway(t, 1_000_000)
+		rc := managedRequest("req-told", 100)
+		defer rc.Release()
+		if res := g.plugin.ProcessRequest(context.Background(), rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Outcome: models.OutcomeTimeout, ChargeUnknown: otherUnknown})
+		rc.AddAttempt(models.Attempt{Provider: rc.Provider, Model: rc.Request.Model, CredentialType: models.CredentialManaged, ChargeUnknown: true,
+			Outcome: models.OutcomeTimeout, DispatchedWithoutUsage: true, Pricing: models.NewAttemptPricing(&rc.Billing)})
+		rc.Billing.Charge = models.ChargeEvidence{Finalized: true}
+		g.plugin.ProcessResponse(context.Background(), rc)
+		want := models.ChargeEvidence{Finalized: true, Known: !otherUnknown, Billable: true, Micros: g.account(t).SpentMicros}
+		if rc.Billing.Charge != want || want.Micros == 0 {
+			t.Errorf("another attempt unknown %v: told %+v, want %+v", otherUnknown, rc.Billing.Charge, want)
+		}
 	}
 }

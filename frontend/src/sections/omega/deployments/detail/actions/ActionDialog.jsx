@@ -9,6 +9,8 @@ import { useSnackbar } from "notistack";
 
 import { ClosableDialog } from "src/components/custom-dialog";
 
+import { deleteFailureOf } from "../../lib/holdState";
+import { runsWhileStopped } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
 
 import ActionError from "./ActionError";
@@ -17,11 +19,15 @@ import { useDeploymentAction } from "./useDeploymentAction";
 function describe(kind, deployment) {
   const name = deployment.name;
   const n = deployment.liveRevision;
+  // After a delete that failed nobody knows that.
+  const kept = deleteFailureOf(deployment)
+    ? ""
+    : " Its settings, revisions, address and stored runs are kept.";
   switch (kind) {
     case "pause":
       return {
         title: `Pause ${name}?`,
-        body: `${name} shuts down and answers no calls until you ${deployment.stopped ? "resume it and start it again" : "start it again"}. Work that is running now may be cut off. Its settings, revisions, address and stored runs are kept.`,
+        body: `${name} shuts down and answers no calls until you ${deployment.stopped ? "resume it and start it again" : "start it again"}. Work that is running now may be cut off.${kept}`,
         label: "Pause",
         pending: "Pausing…",
         done: `${name} is being paused`,
@@ -37,7 +43,8 @@ function describe(kind, deployment) {
         color: "primary",
       };
     case "resume": {
-      const lifted = isHostOnly(deployment)
+      const lifted =
+        isHostOnly(deployment) && runsWhileStopped(deployment)
         ? `The stop is lifted: the schedules of ${name} run again and it can be changed.`
         : `The stop is lifted and ${name} answers calls again.`;
       return {

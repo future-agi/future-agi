@@ -105,11 +105,13 @@ export default function FixGroups({
   const fixUnknown = fixQuery.isError && fixQuery.data === undefined;
   const active = fixIsActive(fixRun);
   const start = useStartGroupFix(envId);
-  // A refusal belongs to the run state it met; once the run moves on, drop it.
+  const sending = useRef(false);
+  // A refusal belongs to the run state it met; once the run moves on, drop it. Not while a fix is being sent: the
+  // reset would drop its answer, and `sending` would stay on.
   const fixState = fixRun?.state;
   const resetStart = start.reset;
   useEffect(() => {
-    resetStart();
+    if (!sending.current) resetStart();
   }, [fixState, resetStart]);
   // Ticks the user changed, by row id. Before a fix every line starts ticked; while one runs, lines are added on
   // purpose.
@@ -129,7 +131,6 @@ export default function FixGroups({
     heldText = COPY.fixFinishing;
   else if (held) heldText = COPY.fixRefused[held] ?? COPY.fixRefused.default;
 
-  const sending = useRef(false);
   // Which button sent the fix in flight: "group", or the row id of a line's own button. It shows the spinner.
   const [sentBy, setSentBy] = useState(null);
   const send = (lines, from) => {

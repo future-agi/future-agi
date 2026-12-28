@@ -93,7 +93,9 @@ export const webhookErrors = (data) => {
   const condition = data.webhook_condition;
   if (
     !condition?.eval_config_id ||
-    !data.evalsDetails?.includes(condition.eval_config_id)
+    !data.evalsDetails
+      ?.map((item) => item?.id ?? item)
+      .includes(condition.eval_config_id)
   ) {
     errors["webhook_condition.eval_config_id"] =
       "Choose an evaluation on this task.";
