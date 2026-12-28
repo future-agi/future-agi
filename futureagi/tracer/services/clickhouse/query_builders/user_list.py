@@ -1965,7 +1965,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM searched_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
@@ -3153,7 +3153,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 xu.last_active AS last_active,
                 eu.project_id AS project_id,
                 eu.user_id_type AS user_id_type,
-                eu.user_id_hash AS user_id_hash,
+                nullIf(eu.user_id_hash, '') AS user_id_hash,
                 eu.end_user_id AS end_user_id
             FROM filtered_end_users AS eu
             INNER JOIN exact_usage AS xu ON xu.end_user_id = eu.end_user_id
@@ -3611,6 +3611,13 @@ class UserListQueryBuilder(BaseQueryBuilder):
                     # None`). `user_id_type` is Nullable end-to-end (no
                     # coercion) so it is NOT normalized: a genuine '' must stay
                     # '' to match the old FK value.
+                    # TODO: one owner for "'' hash means no hash": move the
+                    # nullIf from base_rows (both builders) and graph user_rows
+                    # onto the argMax collapse (filtered_end_users here and in
+                    # _build_candidate_first, graph user_dimensions), so the
+                    # activity slice gets it too, then drop this `or None`.
+                    # Needs the pinned oracle/digest helpers in
+                    # tests/_users_seeded_remap.py moved to that region.
                     "user_id_hash": row.get("user_id_hash") or None,
                     "end_user_id": UserListQueryBuilder._json_value(
                         row.get("end_user_id")
