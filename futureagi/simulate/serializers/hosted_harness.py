@@ -360,6 +360,7 @@ class HarnessProvisionPersonaSerializer(serializers.Serializer):
     role = serializers.CharField(required=False, allow_blank=True, max_length=255)
     situation = serializers.CharField(required=False, allow_blank=True)
     outcome = serializers.CharField(required=False, allow_blank=True)
+    split = serializers.CharField(required=False, allow_blank=True, max_length=64)
     persona = serializers.JSONField(required=False)
 
 

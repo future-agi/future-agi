@@ -969,5 +969,123 @@ describe("stepGroups pure helpers", () => {
     expect(failedTurn.failedStep).toBeNull();
     expect(failedTurn.failedDetail).toBe("");
     expect(failedTurn.summary).toBe("Ran 2 steps · 1 retried · turn failed");
+
+    // Round-3 P1-1: Default-deny recovery allowlist — multi-target write tools &
+    // MCP-namespaced write tools without matching targets NEVER turn green.
+    for (const stepSpec of [
+      { tool: "edit_scenario", label: "edit_scenario" },
+      { tool: "define_tool", label: "define_tool" },
+      { tool: "change_data", label: "change_data" },
+      { tool: "import_rows", label: "import_rows" },
+      { tool: "mcp__fi__submit_scenario", label: "mcp__fi__submit_scenario" },
+      { label: "Edit" },
+    ]) {
+      const res = summarizeStepGroup([
+        { id: "s1", kind: "tool", ...stepSpec, state: "failed", result: "err" },
+        { id: "s2", kind: "tool", ...stepSpec, state: "completed", result: "ok" },
+      ]);
+      expect(res.status).toBe("failed");
+      expect(res.failedCount).toBe(1);
+    }
+
+    // MCP-prefixed singleton tool (mcp__fi__check_design) still recovers cleanly.
+    const mcpSingleton = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        tool: "mcp__fi__check_design",
+        label: "check design",
+        state: "failed",
+        result: "design_suite_incomplete",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        tool: "mcp__fi__check_design",
+        label: "check design",
+        state: "completed",
+        result: "ok",
+      },
+    ]);
+    expect(mcpSingleton.status).toBe("completed");
+    expect(mcpSingleton.retriedCount).toBe(1);
+
+    // Explicit matching target allows recovery for write tools; mismatched targets stay failed.
+    const editSameTarget = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        tool: "edit_scenario",
+        target: "scn_1",
+        state: "failed",
+        result: "invalid rubric",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        tool: "edit_scenario",
+        target: "scn_1",
+        state: "completed",
+        result: "saved",
+      },
+    ]);
+    expect(editSameTarget.status).toBe("completed");
+    expect(editSameTarget.retriedCount).toBe(1);
+
+    const editDiffTarget = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        tool: "edit_scenario",
+        target: "scn_1",
+        state: "failed",
+        result: "invalid rubric",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        tool: "edit_scenario",
+        target: "scn_2",
+        state: "completed",
+        result: "saved",
+      },
+    ]);
+    expect(editDiffTarget.status).toBe("failed");
+  });
+
+  it("keeps an earlier recovered group calm when a standalone ungrouped failed step precedes the turn error (R3 P2-7)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "validate_env",
+            state: "failed",
+            result: "transient hiccup",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "validate_env",
+            state: "completed",
+            result: "ok",
+          },
+          { id: "n1", kind: "note", text: "Deploying now." },
+          {
+            id: "s3",
+            kind: "tool",
+            label: "deploy",
+            state: "failed",
+            result: "timeout",
+          },
+          { id: "e1", kind: "error", text: "The turn failed." },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "completed");
+    expect(group).not.toHaveAttribute("data-has-failures");
   });
 });

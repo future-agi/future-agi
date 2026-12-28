@@ -303,12 +303,16 @@ def _validate_start_url(
     return None
 
 
+_UNSAFE_MEDIA_URL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f\\]")
+_SAFE_RELATIVE_MEDIA_URL_RE = re.compile(r"^/[^/\\\x00-\x20\x7f]")
+
+
 def _is_safe_media_url(url: str) -> bool:
     raw = str(url or "").strip()
-    if not raw or "\\" in raw:
+    if not raw or _UNSAFE_MEDIA_URL_CHARS_RE.search(raw):
         return False
-    if raw.startswith("/") and not raw.startswith("//"):
-        return True
+    if raw.startswith("/"):
+        return bool(_SAFE_RELATIVE_MEDIA_URL_RE.match(raw))
     parsed = urlsplit(raw)
     return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
 
@@ -1548,6 +1552,103 @@ def surface_summary_from_metadata(
     }
 
 
+def _strip_untrusted_object_keys(value: Any) -> Any:
+    """Recursively strip any ``object_key`` / ``*_object_key`` fields from untrusted guest JSON."""
+    if isinstance(value, Mapping):
+        return {
+            k: _strip_untrusted_object_keys(v)
+            for k, v in value.items()
+            if not (
+                isinstance(k, str)
+                and (k.lower() == "object_key" or k.lower().endswith("_object_key"))
+            )
+        }
+    if isinstance(value, list):
+        return [_strip_untrusted_object_keys(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_untrusted_object_keys(item) for item in value)
+    return value
+
+
+def _allowed_private_prefixes_for_call(
+    call_execution: Any,
+) -> tuple[str, ...] | None:
+    """Return allowed private-storage object-key prefixes for ``call_execution``.
+
+    Returns ``None`` only when ``call_execution`` carries neither organization nor
+    hosted job identifiers (e.g. minimal unit-test stubs). When identifiers exist,
+    private presigning is restricted to this call's org + job (or parent environment).
+    """
+    from simulate.services.harness_storage import TRIAL_MEDIA_PREFIX
+
+    org_id: Any = None
+    try:
+        test_exec = getattr(call_execution, "test_execution", None)
+        run_test = (
+            getattr(test_exec, "run_test", None) if test_exec is not None else None
+        )
+        if run_test is not None:
+            org_id = getattr(run_test, "organization_id", None)
+    except (ObjectDoesNotExist, AttributeError):
+        org_id = None
+
+    job_id = _resolve_hosted_job_id_for_call(call_execution)
+    candidate_job_ids: list[Any] = []
+    if job_id is not None:
+        candidate_job_ids.append(job_id)
+        try:
+            from simulate.models.hosted_harness import HostedHarnessJob
+
+            row = (
+                HostedHarnessJob._base_manager.filter(id=job_id)
+                .values_list("organization_id", "environment_id")
+                .first()
+            )
+            if row is not None:
+                job_org_id, parent_env_id = row
+                if org_id is None and job_org_id is not None:
+                    org_id = job_org_id
+                if parent_env_id is not None and parent_env_id != job_id:
+                    candidate_job_ids.append(parent_env_id)
+        except Exception:
+            pass
+
+    if org_id is None and not candidate_job_ids:
+        return None
+    if org_id is None or not candidate_job_ids:
+        # Partial scope without both org and job: fail closed for private prefixes.
+        return ()
+
+    prefixes: list[str] = []
+    for jid in candidate_job_ids:
+        prefixes.append(f"{TRIAL_MEDIA_PREFIX}{org_id}/{jid}/")
+        prefixes.append(f"{TRIAL_MEDIA_PREFIX}{org_id}/scenarios/{jid}/")
+    return tuple(prefixes)
+
+
+def _filter_object_key_for_call(
+    object_key: Any,
+    allowed_private_prefixes: tuple[str, ...] | None = None,
+    *,
+    require_private_scope: bool = False,
+) -> str | None:
+    """Validate an object key before presigning, blocking cross-tenant private keys."""
+    if not isinstance(object_key, str):
+        return None
+    cleaned = object_key.strip()
+    if not cleaned or "\\" in cleaned or ".." in cleaned.split("/"):
+        return None
+
+    from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+    if cleaned.startswith(PRIVATE_PREFIXES):
+        if allowed_private_prefixes is not None:
+            return cleaned if cleaned.startswith(allowed_private_prefixes) else None
+        if require_private_scope:
+            return None
+    return cleaned
+
+
 def _resolve_media_url(raw_url: str, object_key: str | None = None) -> str:
     """Resolve a safe browser-reachable URL for trial visual media.
 
@@ -1926,7 +2027,11 @@ def _pin_mentions_truth(pin: Mapping[str, Any]) -> bool:
     return False
 
 
-def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
+def _sanitize_geo_replay(
+    raw: Any,
+    *,
+    allowed_private_prefixes: tuple[str, ...] | None = None,
+) -> dict[str, Any] | None:
     """Sanitize GeoGuesser ``geo_replay`` payload with fail-closed terminal-only truth and mandatory attribution."""
     if not isinstance(raw, Mapping):
         return None
@@ -1947,10 +2052,14 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
             # Minimap image itself was rendered with truth markers; withhold while non-terminal.
             minimap = None
         else:
-            mm_key = raw_minimap.get("object_key")
+            mm_key = _filter_object_key_for_call(
+                raw_minimap.get("object_key"),
+                allowed_private_prefixes,
+                require_private_scope=True,
+            )
             mm_url = _resolve_media_url(
                 str(raw_minimap.get("url") or raw_minimap.get("render_url") or ""),
-                mm_key if isinstance(mm_key, str) else None,
+                mm_key,
             )
             minimap = {}
             if mm_url:
@@ -1976,10 +2085,14 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
     elif isinstance(raw.get("minimap_url"), str) or isinstance(
         raw.get("minimap_object_key"), str
     ):
-        mm_key = raw.get("minimap_object_key")
+        mm_key = _filter_object_key_for_call(
+            raw.get("minimap_object_key"),
+            allowed_private_prefixes,
+            require_private_scope=True,
+        )
         mm_url = _resolve_media_url(
             str(raw.get("minimap_url") or ""),
-            mm_key if isinstance(mm_key, str) else None,
+            mm_key,
         )
         if mm_url:
             minimap = {"url": mm_url}
@@ -2160,7 +2273,11 @@ def _sanitize_proof_trace(raw: Any) -> dict[str, Any] | None:
     return out
 
 
-def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
+def _sanitize_aesthetic_verdict(
+    raw: Any,
+    *,
+    allowed_private_prefixes: tuple[str, ...] | None = None,
+) -> dict[str, Any] | None:
     """Sanitize Watercolour ``aesthetic_verdict`` payload and resolve render URL."""
     if not isinstance(raw, Mapping):
         return None
@@ -2168,20 +2285,28 @@ def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
     render_url: str | None = None
     raw_ref = raw.get("render_ref") or raw.get("render")
     if isinstance(raw_ref, Mapping):
-        ref_key = raw_ref.get("object_key")
+        ref_key = _filter_object_key_for_call(
+            raw_ref.get("object_key"),
+            allowed_private_prefixes,
+            require_private_scope=True,
+        )
         render_url = _resolve_media_url(
             str(raw_ref.get("url") or raw_ref.get("render_url") or ""),
-            ref_key if isinstance(ref_key, str) else None,
+            ref_key,
         )
     elif isinstance(raw_ref, str) and raw_ref.strip():
         render_url = _resolve_media_url(raw_ref.strip(), None)
     elif isinstance(raw.get("render_url"), str) or isinstance(
         raw.get("render_object_key"), str
     ):
-        ref_key = raw.get("render_object_key")
+        ref_key = _filter_object_key_for_call(
+            raw.get("render_object_key"),
+            allowed_private_prefixes,
+            require_private_scope=True,
+        )
         render_url = _resolve_media_url(
             str(raw.get("render_url") or ""),
-            ref_key if isinstance(ref_key, str) else None,
+            ref_key,
         )
 
     raw_admissible = raw.get("admissible")
@@ -2545,8 +2670,6 @@ def _enrich_corpus_episode_media(
     if job_id is None:
         return base_payload
 
-    from django.db.models import Q
-
     from simulate.models.hosted_harness import HostedHarnessArtifact, HostedHarnessJob
     from simulate.services.hosted_harness_ingestion import artifact_read_url
 
@@ -2575,9 +2698,11 @@ def _enrich_corpus_episode_media(
         kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
         job__deleted=False,
     )
+    # P2-1: Do NOT filter the queryset on scenario_key. HostedHarnessArtifact.scenario_key
+    # is nullable (None) and unique on (job, sha256), so NULL-key and shared-digest rows
+    # belong to the same tenant/workspace/job with identical bytes. Exact scenario_key
+    # preference is applied in _pick_artifact below.
     call_scenario_key = _resolve_call_scenario_key(call_execution)
-    if call_scenario_key:
-        qs = qs.filter(Q(scenario_key=call_scenario_key) | Q(scenario_key=""))
     try:
         test_exec = getattr(call_execution, "test_execution", None)
         run_test = (
@@ -2647,8 +2772,6 @@ def _enrich_corpus_episode_media(
             inferred_played_kind = _infer_media_kind(played_artifact)
             if inferred_played_kind:
                 enriched["played_media_kind"] = inferred_played_kind
-                if not _non_empty_text(enriched.get("media_kind")):
-                    enriched["media_kind"] = inferred_played_kind
             if not _non_empty_text(
                 enriched.get("played_media_mime")
             ) and _non_empty_text(played_artifact.content_type):
@@ -2676,8 +2799,21 @@ def _enrich_corpus_episode_media(
     return enriched
 
 
+def _infer_media_kind_from_url(url: str) -> str | None:
+    if not url:
+        return None
+    path = urlsplit(url).path.lower()
+    if path.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg")):
+        return "image"
+    if path.endswith((".wav", ".mp3", ".mpeg", ".ogg", ".m4a", ".flac", ".aac")):
+        return "audio"
+    return None
+
+
 def sanitize_corpus_episode_evidence(
     episode_payload: Any,
+    *,
+    allowed_private_prefixes: tuple[str, ...] | None = None,
 ) -> dict[str, Any] | None:
     """Sanitize a synthetic corpus episode payload for browser replay.
 
@@ -2729,9 +2865,14 @@ def sanitize_corpus_episode_evidence(
         or media_map.get("object_key")
         or episode_payload.get("object_key")
     )
+    filtered_object_key = _filter_object_key_for_call(
+        raw_object_key,
+        allowed_private_prefixes,
+        require_private_scope=False,
+    )
     media_url = _resolve_media_url(
         str(raw_url or ""),
-        raw_object_key if isinstance(raw_object_key, str) else None,
+        filtered_object_key,
     )
     raw_played_url = (
         episode_payload.get("played_media_url") or media_map.get("played_url") or ""
@@ -2763,6 +2904,14 @@ def sanitize_corpus_episode_evidence(
     media_mime = _clean_mime(
         episode_payload.get("media_mime") or media_map.get("mime_type")
     )
+    if media_kind is None and media_mime:
+        if media_mime.startswith("image/"):
+            media_kind = "image"
+        elif media_mime.startswith("audio/"):
+            media_kind = "audio"
+    if media_kind is None and media_url:
+        media_kind = _infer_media_kind_from_url(media_url)
+
     played_media_mime = _clean_mime(
         episode_payload.get("played_media_mime") or media_map.get("played_mime_type")
     )
@@ -2778,8 +2927,8 @@ def sanitize_corpus_episode_evidence(
             played_media_kind = "image"
         elif played_media_mime.startswith("audio/"):
             played_media_kind = "audio"
-    if media_kind is None and played_media_kind is not None:
-        media_kind = played_media_kind
+    if played_media_kind is None and played_media_url:
+        played_media_kind = _infer_media_kind_from_url(played_media_url)
 
     raw_prediction = episode_payload.get("prediction")
     prediction: Any = None
@@ -2856,11 +3005,16 @@ def sanitize_corpus_episode_evidence(
     serving_played = bool(played_media_url)
     effective_media_url = played_media_url or media_url or None
     effective_media_kind = (
-        played_media_kind or media_kind if serving_played else media_kind
+        (
+            played_media_kind
+            if played_media_kind is not None
+            else (media_kind if played_media_mime is None else None)
+        )
+        if serving_played
+        else media_kind
     )
-    effective_media_mime = (
-        played_media_mime or media_mime if serving_played else media_mime
-    )
+    # P2-7: Never inherit a mismatched initial media_mime when serving played media.
+    effective_media_mime = played_media_mime if serving_played else media_mime
     effective_media_artifact_id = (
         played_media_artifact_id or media_artifact_id
         if serving_played
@@ -2993,6 +3147,8 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     visual_map = dict(visual) if isinstance(visual, Mapping) else {}
     rec_map = dict(rec_artifacts) if isinstance(rec_artifacts, Mapping) else {}
 
+    allowed_private_prefixes = _allowed_private_prefixes_for_call(call_execution)
+
     video_entry = visual_map.get("recording_video") or rec_map.get("recording_video")
     raw_video_url = ""
     video_object_key: str | None = None
@@ -3000,9 +3156,11 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         raw_video_url = str(
             video_entry.get("recording_url") or video_entry.get("url") or ""
         )
-        raw_key = video_entry.get("object_key")
-        if isinstance(raw_key, str) and raw_key.strip():
-            video_object_key = raw_key.strip()
+        video_object_key = _filter_object_key_for_call(
+            video_entry.get("object_key"),
+            allowed_private_prefixes,
+            require_private_scope=False,
+        )
     elif isinstance(visual_map.get("video_url"), str):
         raw_video_url = visual_map["video_url"]
     video_url = _resolve_media_url(raw_video_url, video_object_key)
@@ -3030,23 +3188,34 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
 
     def _pick_panel(key: str) -> Any:
         val = visual_map.get(key)
-        if val is None and isinstance(timeline, Mapping):
-            val = timeline.get(key)
-        if val is None and isinstance(episode_ws, Mapping):
-            val = episode_ws.get(key)
-        return val
+        if val is not None:
+            return val
+        if isinstance(timeline, Mapping) and timeline.get(key) is not None:
+            # P1-2: Guest-uploaded visual_timeline JSON must never supply private object keys.
+            return _strip_untrusted_object_keys(timeline.get(key))
+        if isinstance(episode_ws, Mapping) and episode_ws.get(key) is not None:
+            return _strip_untrusted_object_keys(episode_ws.get(key))
+        return None
 
     document_grade = _sanitize_document_grade(_pick_panel("document_grade"))
-    geo_replay = _sanitize_geo_replay(_pick_panel("geo_replay"))
+    geo_replay = _sanitize_geo_replay(
+        _pick_panel("geo_replay"),
+        allowed_private_prefixes=allowed_private_prefixes,
+    )
     proof_trace = _sanitize_proof_trace(_pick_panel("proof_trace"))
-    aesthetic_verdict = _sanitize_aesthetic_verdict(_pick_panel("aesthetic_verdict"))
+    aesthetic_verdict = _sanitize_aesthetic_verdict(
+        _pick_panel("aesthetic_verdict"),
+        allowed_private_prefixes=allowed_private_prefixes,
+    )
     raw_corpus_episode = _pick_panel("corpus_episode")
     if raw_corpus_episode is None:
         raw_corpus_episode = _pick_panel("corpus_evidence")
     if raw_corpus_episode is None and isinstance(world_state, Mapping):
-        raw_corpus_episode = world_state.get("corpus_episode") or world_state.get(
+        raw_ws_corpus = world_state.get("corpus_episode") or world_state.get(
             "corpus_evidence"
         )
+        if raw_ws_corpus is not None:
+            raw_corpus_episode = _strip_untrusted_object_keys(raw_ws_corpus)
     if raw_corpus_episode is None:
         raw_corpus_episode = _resolve_materialized_scenario_corpus_episode(
             call_execution, meta
@@ -3054,7 +3223,10 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     raw_corpus_episode = _enrich_corpus_episode_media(
         call_execution, raw_corpus_episode
     )
-    corpus_episode = sanitize_corpus_episode_evidence(raw_corpus_episode)
+    corpus_episode = sanitize_corpus_episode_evidence(
+        raw_corpus_episode,
+        allowed_private_prefixes=allowed_private_prefixes,
+    )
     surface = visual_map.get("surface")
 
     screenshots: list[dict[str, Any]] = []
@@ -3062,12 +3234,15 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         for shot in raw_screenshots:
             if not isinstance(shot, Mapping):
                 continue
-            shot_key = shot.get("object_key")
-            raw_shot_url = str(shot.get("url") or "")
-            resolved_shot_url = _resolve_media_url(
-                raw_shot_url, shot_key if isinstance(shot_key, str) else None
+            raw_shot_key = shot.get("object_key")
+            shot_key = _filter_object_key_for_call(
+                raw_shot_key,
+                allowed_private_prefixes,
+                require_private_scope=False,
             )
-            if (raw_shot_url or shot_key) and not resolved_shot_url:
+            raw_shot_url = str(shot.get("url") or "")
+            resolved_shot_url = _resolve_media_url(raw_shot_url, shot_key)
+            if (raw_shot_url or raw_shot_key) and not resolved_shot_url:
                 continue
             shot_out = dict(shot)
             if resolved_shot_url:
@@ -3077,18 +3252,26 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     final_render_url: str | None = None
     raw_final_render = visual_map.get("final_render")
     if isinstance(raw_final_render, Mapping):
-        fr_key = raw_final_render.get("object_key")
+        fr_key = _filter_object_key_for_call(
+            raw_final_render.get("object_key"),
+            allowed_private_prefixes,
+            require_private_scope=False,
+        )
         final_render_url = _resolve_media_url(
             str(raw_final_render.get("url") or ""),
-            fr_key if isinstance(fr_key, str) else None,
+            fr_key,
         )
     elif isinstance(visual_map.get("final_render_url"), str) or isinstance(
         visual_map.get("final_render_object_key"), str
     ):
-        fr_key = visual_map.get("final_render_object_key")
+        fr_key = _filter_object_key_for_call(
+            visual_map.get("final_render_object_key"),
+            allowed_private_prefixes,
+            require_private_scope=False,
+        )
         final_render_url = _resolve_media_url(
             str(visual_map.get("final_render_url") or ""),
-            fr_key if isinstance(fr_key, str) else None,
+            fr_key,
         )
     if not final_render_url:
         for shot in reversed(screenshots):

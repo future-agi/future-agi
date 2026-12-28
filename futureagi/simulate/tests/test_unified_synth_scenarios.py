@@ -2454,3 +2454,111 @@ def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
     assert train_ctx["expected_outcome"] == "TRAIN_PASS_CONDITION"
 
 
+def test_r3_fail_closed_split_writer_stage_outputs_and_serializer_alignment() -> None:
+    """R3 P2-4, P2-5, P2-6, P2-7 regressions."""
+    from simulate.serializers.harness_benchmark import (
+        HarnessBenchmarkTrialArtifactsSerializer,
+    )
+    from simulate.serializers.hosted_harness import HarnessProvisionPersonaSerializer
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+    from simulate.services.hosted_harness import (
+        _held_out_keys_for_provision,
+        _sanitize_provisioned_persona,
+    )
+
+    # P2-4: Unknown non-empty split tokens persist as "held_out" (fail closed),
+    # and conflicting doc/materialization_spec splits persist the held-out split.
+    for unknown_split in ("eval", "dev", "val", "custom_blind"):
+        fields = harness_scenarios.scenario_fields(
+            {
+                "scenario_key": f"scn_{unknown_split}",
+                "name": "Test",
+                "split": unknown_split,
+                "tests": "SECRET",
+            },
+            f"scn_{unknown_split}",
+        )
+        assert fields["split"] == "held_out"
+
+    conflicting_fields = harness_scenarios.scenario_fields(
+        {
+            "scenario_key": "scn_conflict",
+            "name": "Conflict",
+            "split": "train",
+            "materialization_spec": {"type": "document", "split": "test"},
+            "tests": "SECRET",
+        },
+        "scn_conflict",
+    )
+    assert conflicting_fields["split"] == "test"
+
+    # Empty split remains "" for legacy chat/voice scenarios.
+    legacy_fields = harness_scenarios.scenario_fields(
+        {"scenario_key": "legacy_chat", "name": "Chat", "tests": "Greet caller"},
+        "legacy_chat",
+    )
+    assert legacy_fields["split"] == ""
+
+    # P2-7: Serializer accepts uppercase SHA256: prefix and "validation" split.
+    upper_ser = HarnessBenchmarkTrialArtifactsSerializer(
+        data={
+            "corpus_episode": {
+                "split": "validation",
+                "played_media_artifact_id": "SHA256:" + "A" * 64,
+                "played_media_mime": "image/png",
+            }
+        }
+    )
+    assert upper_ser.is_valid(), upper_ser.errors
+
+    # P2-6: List-shaped job.stage_outputs and HarnessProvisionPersonaSerializer.split both work.
+    fake_job = SimpleNamespace(
+        id="00000000-0000-0000-0000-000000000001",
+        environment_id=None,
+        environment=None,
+        stage_outputs=[
+            {
+                "kind": "scenarios",
+                "data": [
+                    {"scenario_key": "held_from_stage", "split": "test"},
+                    {"scenario_key": "train_from_stage", "split": "train"},
+                ],
+            }
+        ],
+    )
+    held_keys = _held_out_keys_for_provision(fake_job, registrations=[])
+    assert "held_from_stage" in held_keys
+    assert "train_from_stage" not in held_keys
+
+    p_ser = HarnessProvisionPersonaSerializer(
+        data={
+            "scenario_key": "scn_from_split",
+            "name": "Player",
+            "outcome": "SECRET_OUTCOME",
+            "split": "test",
+        }
+    )
+    assert p_ser.is_valid(), p_ser.errors
+    sanitized_p = _sanitize_provisioned_persona(p_ser.validated_data, held_out_keys=set())
+    assert sanitized_p["outcome"] == ""
+    assert "split" not in sanitized_p
+
+    # P2-5: CallExecutionDetailSerializer.get_scenario_columns blanks outcome on held-out calls.
+    ser = CallExecutionDetailSerializer()
+    cols = ser.get_scenario_columns(
+        {
+            "call_metadata": {
+                "persona_attribution": "mapped",
+                "row_data": {
+                    "situation": "Solve puzzle",
+                    "ideal_outcome": "SECRET_PASS_CONDITION",
+                },
+                "alk_visual_artifacts": {"corpus_episode": {"split": "test"}},
+            }
+        }
+    )
+    assert cols["ideal_outcome"]["value"] == ""
+    assert cols["situation"]["value"] == "Solve puzzle"
+
+
+

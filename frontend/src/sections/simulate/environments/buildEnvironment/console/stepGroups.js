@@ -189,32 +189,43 @@ function isCompletedWorkStep(step) {
 
 const GENERIC_STEP_IDENTITIES = new Set(["", "tool", "step"]);
 
-// Tools that routinely operate on distinct targets/commands/scenarios per call:
-// never match them as a "retry" unless both calls carry an identical explicit target.
-const MULTI_TARGET_TOOL_KEYS = new Set([
-  "run_command",
-  "bash",
-  "shell",
-  "exec",
-  "submit_scenario",
-  "materialize_scenario",
-  "update_scenario",
-  "write_file",
-  "edit_file",
-  "read_file",
-  "read_source",
-  "delete_file",
-  "patch_file",
-  "create_file",
-  "run_tool",
-  "call_tool",
-  "http_request",
-  "fetch",
+// Default-deny allowlist of single-target idempotent builder validation/seal tools.
+// Any tool NOT on this list can only count as recovered when BOTH the failed step
+// and a later completed step carry the same non-empty normalized target/args, so
+// multi-target write tools (edit_scenario, define_tool, change_data, import_rows,
+// submit_scenario, run_command, label-only "Edit", etc.) never hide failures.
+const SINGLETON_RECOVERY_TOOL_KEYS = new Set([
+  "check_design",
+  "seal_design",
+  "finish_design",
+  "finish_build",
+  "validate_env",
+  "validate_design",
+  "validate_world",
+  "validate_suite",
+  "save_world",
+  "check_world",
+  "verify_world",
+  "check_suite",
+  "verify_suite",
+  "prove_suite",
+  "verify_scenarios",
+  "preview_materialization",
+  "configure_materialization",
+  "finalize_materialized_suite",
+  "seal_suite",
+  "seal_environment",
+  "seal_env",
+  "check_environment",
+  "check_env",
 ]);
+
+const MCP_TOOL_PREFIX_RE = /^mcp__.+?__/i;
 
 function normalizeToken(value) {
   return String(value || "")
     .trim()
+    .replace(MCP_TOOL_PREFIX_RE, "")
     .toLowerCase()
     .replace(/[\s-]+/g, "_");
 }
@@ -263,10 +274,10 @@ function normalizedStepIdentity(step) {
   if (target) {
     return `${toolKey}::${target}`;
   }
-  if (MULTI_TARGET_TOOL_KEYS.has(toolKey)) {
-    return "";
+  if (SINGLETON_RECOVERY_TOOL_KEYS.has(toolKey)) {
+    return toolKey;
   }
-  return toolKey;
+  return "";
 }
 
 /**

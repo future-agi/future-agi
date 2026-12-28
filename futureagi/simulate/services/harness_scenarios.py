@@ -730,8 +730,15 @@ def _normalize_split(raw: Any) -> str:
     if not isinstance(raw, str):
         return ""
     cleaned = raw.strip().lower()
+    if not cleaned:
+        return ""
     cleaned = _SPLIT_ALIASES.get(cleaned, cleaned)
-    return cleaned if cleaned in _VALID_SPLITS else ""
+    if cleaned in _VALID_SPLITS:
+        return cleaned
+    # P2-4: Fail closed (INV-2) — any unrecognized non-empty split token
+    # (e.g. "eval", "dev", "val") is stored as "held_out" so row-only readers
+    # never treat it as an unsplit/revealable scenario.
+    return "held_out"
 
 
 def _collect_raw_splits(
@@ -1094,14 +1101,18 @@ def scenario_fields(
     media_artifact_id = str(doc.get("media_artifact_id") or "").strip()[:255]
     media_kind = _normalize_media_kind(doc.get("media_kind"), doc.get("media_mime"))
     ground_truth_digest = str(doc.get("ground_truth_digest") or "").strip()[:128]
-    split = _normalize_split(
-        doc.get("split")
-        or (
-            materialization_spec.get("split")
-            if isinstance(materialization_spec, Mapping)
-            else None
-        )
+    raw_splits = _collect_raw_splits(
+        doc=doc, materialization_spec=materialization_spec
     )
+    if not raw_splits:
+        split = ""
+    else:
+        normalized_splits = [_normalize_split(token) for token in raw_splits]
+        held_out_match = next(
+            (token for token in normalized_splits if is_held_out_split(token)),
+            None,
+        )
+        split = held_out_match if held_out_match is not None else normalized_splits[0]
     # Unified materialized scenarios carry both a human-readable scenario `brief`
     # (describing the edge case for the Scenarios tab) and a model `instruction`
     # (the generic extraction/transcription prompt). Prefer the human `brief` for

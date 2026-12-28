@@ -81,12 +81,24 @@ describe("scenarioMaterialization INV-2 mutation chip safety", () => {
     expect(isHeldOutTestSplit({ split: "train" })).toBe(false);
   });
 
-  it("rejects backslash protocol-relative URLs like /\\evil.com (P2-8)", () => {
+  it("rejects backslash and whitespace/control-char relative URLs like /\\evil.com and /\\t/evil.com (P2-8 / R3 P2-3)", () => {
     expect(isSafeScenarioMediaUrl("/media/invoice.png", "image")).toBe(true);
     expect(isSafeScenarioMediaUrl("//evil.com/invoice.png", "image")).toBe(
       false,
     );
     expect(isSafeScenarioMediaUrl("/\\evil.com/invoice.png", "image")).toBe(
+      false,
+    );
+    expect(isSafeScenarioMediaUrl("/\t/evil.com/invoice.png", "image")).toBe(
+      false,
+    );
+    expect(isSafeScenarioMediaUrl("/\n/evil.com/invoice.png", "image")).toBe(
+      false,
+    );
+    expect(isSafeScenarioMediaUrl("/\r/evil.com/invoice.png", "image")).toBe(
+      false,
+    );
+    expect(isSafeScenarioMediaUrl("/ /evil.com/invoice.png", "image")).toBe(
       false,
     );
   });

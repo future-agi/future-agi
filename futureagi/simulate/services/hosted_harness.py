@@ -5854,9 +5854,22 @@ def _held_out_keys_for_provision(
     registrations: list[HostedHarnessScenario] | None = None,
 ) -> set[str]:
     """Return scenario_keys known to be held-out on ``job`` or its parent environment."""
+    from simulate.services.harness_environment import (
+        registration_key,
+        scenario_stage_docs_by_key,
+    )
     from simulate.services.harness_scenarios import is_held_out_scenario
 
     held_out: set[str] = set()
+
+    def _add_key(raw_key: Any) -> None:
+        text = str(raw_key or "").strip()
+        if text:
+            held_out.add(text)
+            normalized = registration_key(text)
+            if normalized:
+                held_out.add(normalized)
+
     rows = list(registrations or [])
     candidate_jobs = [job.id]
     if getattr(job, "environment_id", None) and job.environment_id != job.id:
@@ -5875,28 +5888,46 @@ def _held_out_keys_for_provision(
         )
     for row in rows:
         if row.scenario_key and is_held_out_scenario(row):
-            held_out.add(row.scenario_key)
+            _add_key(row.scenario_key)
 
-    stage_outputs = job.stage_outputs if isinstance(job.stage_outputs, dict) else {}
-    raw_docs = stage_outputs.get("scenarios")
-    if isinstance(raw_docs, list):
-        for doc in raw_docs:
-            if not isinstance(doc, dict):
-                continue
-            key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
-            if key and is_held_out_scenario(doc=doc):
-                held_out.add(key)
+    # P2-6: job.stage_outputs is a list of {"kind": "scenarios", "data": [...]} entries
+    # (plus normalized HostedHarnessStageOutput rows). Check both job and parent env.
+    jobs_to_scan: list[HostedHarnessJob] = [job]
+    parent_env = getattr(job, "environment", None)
+    if parent_env is not None and getattr(parent_env, "id", None) != job.id:
+        jobs_to_scan.append(parent_env)
+    for target_job in jobs_to_scan:
+        raw_so = getattr(target_job, "stage_outputs", None)
+        if isinstance(raw_so, dict):
+            raw_docs = raw_so.get("scenarios")
+            if isinstance(raw_docs, list):
+                for doc in raw_docs:
+                    if isinstance(doc, dict) and is_held_out_scenario(doc=doc):
+                        _add_key(doc.get("scenario_key") or doc.get("key"))
+        else:
+            for norm_key, doc in scenario_stage_docs_by_key(target_job).items():
+                if is_held_out_scenario(doc=doc):
+                    _add_key(norm_key)
+                    _add_key(doc.get("scenario_key") or doc.get("key"))
     return held_out
 
 
 def _sanitize_provisioned_persona(
     persona: dict[str, Any], held_out_keys: set[str]
 ) -> dict[str, Any]:
+    from simulate.services.harness_environment import registration_key
     from simulate.services.harness_scenarios import is_held_out_scenario
 
     key = str(persona.get("scenario_key") or "").strip()
-    cleaned = {k: v for k, v in persona.items() if k != "scenario_key"}
-    if key in held_out_keys or is_held_out_scenario(doc=persona):
+    norm_key = registration_key(key) if key else ""
+    cleaned = {
+        k: v for k, v in persona.items() if k not in {"scenario_key", "split"}
+    }
+    if (
+        key in held_out_keys
+        or (norm_key and norm_key in held_out_keys)
+        or is_held_out_scenario(doc=persona)
+    ):
         cleaned["outcome"] = ""
     return cleaned
 

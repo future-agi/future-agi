@@ -2855,6 +2855,32 @@ def _reconcile_template_row_attribution(
         or incoming_meta.get("expected_outcome")
         or incoming_meta.get("outcome")
     )
+    from simulate.services.browser_surface import resolve_source_scenario
+    from simulate.services.harness_scenarios import is_held_out_scenario
+
+    _source_scenario = resolve_source_scenario(call_execution)
+    _visual_meta = (
+        incoming_meta.get("alk_visual_artifacts")
+        if isinstance(incoming_meta.get("alk_visual_artifacts"), dict)
+        else merged.get("alk_visual_artifacts")
+    )
+    _corpus_meta = (
+        _visual_meta.get("corpus_episode")
+        if isinstance(_visual_meta, dict)
+        and isinstance(_visual_meta.get("corpus_episode"), dict)
+        else None
+    )
+    _call_is_held_out = is_held_out_scenario(
+        row=_source_scenario,
+        doc=incoming_meta if isinstance(incoming_meta, dict) else None,
+        split=(
+            payload.get("split")
+            or (_corpus_meta.get("split") if isinstance(_corpus_meta, dict) else None)
+            or (row_data.get("split") if isinstance(row_data, dict) else None)
+        ),
+    )
+    if _call_is_held_out:
+        submitted_outcome = None
     allow_positional = bool(
         payload.get("allow_positional_mapping")
         or incoming_meta.get("allow_positional_mapping")
@@ -2889,7 +2915,10 @@ def _reconcile_template_row_attribution(
                 row_data["persona"] = submitted_persona
             if submitted_scenario:
                 row_data["situation"] = str(submitted_scenario).strip()
-            if submitted_outcome:
+            if _call_is_held_out:
+                row_data["outcome"] = ""
+                row_data["ideal_outcome"] = ""
+            elif submitted_outcome:
                 row_data["outcome"] = str(submitted_outcome).strip()
                 row_data["ideal_outcome"] = str(submitted_outcome).strip()
             merged["row_data"] = row_data

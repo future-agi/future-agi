@@ -243,6 +243,60 @@ describe("ChatMarkdown", () => {
     expect(c3.querySelector("h2")).toBeNull();
   });
 
+  it("handles multiline blockquotes, indented REPL code, quoted fences inside fences, heading stray backticks, and piped multiline code (R3 P2-2)", () => {
+    // 1. Multiline blockquote with escaped dollar must not leak literal "> " on line 2.
+    const { container: c1 } = render(
+      <ChatMarkdown
+        text={"> line one \\$x\\$\n> line two"}
+        normalizeBuilderMarkdown
+      />,
+    );
+    expect(c1.querySelector("blockquote")?.textContent).toContain("line one $x$");
+    expect(c1.querySelector("blockquote")?.textContent).not.toContain("> line two");
+
+    // 2. 4-space indented REPL code starting with >>> stays <pre><code>, never promoted to h2.
+    const { container: c2 } = render(
+      <ChatMarkdown
+        text={'    >>> print("done. ## Results")'}
+        normalizeBuilderMarkdown
+      />,
+    );
+    expect(c2.querySelector("h2")).toBeNull();
+    expect(c2.querySelector("pre code")).toHaveTextContent(
+      '>>> print("done. ## Results")',
+    );
+
+    // 3. A quoted fence line inside a non-blockquoted fence must not prematurely close the fence.
+    const { container: c3 } = render(
+      <ChatMarkdown
+        text={"```\n> ```\n> x. ## y\n```"}
+        normalizeBuilderMarkdown
+      />,
+    );
+    expect(c3.querySelector("h2")).toBeNull();
+    expect(c3.querySelector("pre code")).toHaveTextContent("> x. ## y");
+
+    // 4. Stray backtick on an ATX heading line cannot pair with prose backticks on the next line.
+    const { container: c4 } = render(
+      <ChatMarkdown
+        text={"## Title ` stray\nSome text `code. ## bad` more"}
+        normalizeBuilderMarkdown
+      />,
+    );
+    expect(c4.querySelectorAll("h2")).toHaveLength(1);
+    expect(c4.querySelector("code")).toHaveTextContent("code. ## bad");
+
+    // 5. Multiline inline code ending a line with a pipe must not be split as a GFM table row.
+    const { container: c5 } = render(
+      <ChatMarkdown
+        text={"Use `foo |\nbar. ## baz` here"}
+        normalizeBuilderMarkdown
+      />,
+    );
+    expect(c5.querySelector("h2")).toBeNull();
+    expect(c5.querySelector("code")?.textContent).toContain("bar. ## baz");
+  });
+
   it("never executes scripts or javascript links mixed with markdown and LaTeX", () => {
     const text = `Done ($\\text{WER} \\le 0.10$). <script>alert(1)</script> [run](${SCRIPT_URL})`;
     const { container } = render(

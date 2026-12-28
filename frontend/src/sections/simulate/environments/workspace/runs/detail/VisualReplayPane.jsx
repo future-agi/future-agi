@@ -88,11 +88,26 @@ function siteChangeChipMeta(rawResult) {
   return { label: text, color: "default" };
 }
 
+function hasUnsafeUrlChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
 export function isSafeMediaUrl(url) {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
-  if (!trimmed || trimmed.includes("\\")) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (!trimmed || hasUnsafeUrlChars(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return (
+      trimmed.length > 1 &&
+      trimmed.charCodeAt(1) > 0x20 &&
+      trimmed[1] !== "/" &&
+      trimmed[1] !== "\\"
+    );
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "http:" || parsed.protocol === "https:";

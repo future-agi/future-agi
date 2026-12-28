@@ -27,7 +27,7 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
     """
 
     split = serializers.ChoiceField(
-        choices=("train", "test", "val", "blind", "held_out", ""),
+        choices=("train", "validation", "test", "val", "blind", "held_out", ""),
         required=False,
         allow_blank=True,
     )
@@ -36,7 +36,7 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
         required=False,
         allow_blank=True,
     )
-    _CORPUS_ARTIFACT_ID_REGEX = r"^(?:sha256:[0-9a-fA-F]{64})?$"
+    _CORPUS_ARTIFACT_ID_REGEX = r"^(?:[sS][hH][aA]256:[0-9a-fA-F]{64})?$"
     _CORPUS_MIME_REGEX = (
         r"^(?:[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63}/[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63})?$"
     )

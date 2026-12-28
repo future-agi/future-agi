@@ -5189,7 +5189,11 @@ def _ingest_hosted_visual_artifacts(
                     )
                     if bounded_layers is not None:
                         visual["document_layers"] = bounded_layers
-            visual["timeline"] = parsed_tl
+            from simulate.services.browser_surface import (
+                _strip_untrusted_object_keys,
+            )
+
+            visual["timeline"] = _strip_untrusted_object_keys(parsed_tl)
             if isinstance(parsed_tl, dict):
                 if parsed_tl.get("surface"):
                     visual["surface"] = str(parsed_tl["surface"])

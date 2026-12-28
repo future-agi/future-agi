@@ -1263,6 +1263,24 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         return metrics
 
+    def _is_held_out_call_for_columns(self, obj, call_metadata) -> bool:
+        from simulate.services.harness_scenarios import is_held_out_scenario
+
+        owned = self._get_owned_scenario(obj) if not isinstance(obj, dict) else None
+        row_data = call_metadata.get("row_data") if isinstance(call_metadata, dict) else None
+        visual = (
+            call_metadata.get("alk_visual_artifacts")
+            if isinstance(call_metadata, dict)
+            else None
+        )
+        corpus = visual.get("corpus_episode") if isinstance(visual, dict) else None
+        corpus_split = corpus.get("split") if isinstance(corpus, dict) else None
+        return is_held_out_scenario(
+            row=owned,
+            doc=row_data if isinstance(row_data, dict) else None,
+            split=corpus_split,
+        )
+
     def get_scenario_columns(self, obj):
         """Get scenario columns data based on scenario type"""
         # Handle both model instances and dictionaries (from grouping)
@@ -1275,6 +1293,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         if isinstance(obj, dict) and "count" in obj:
             return {}
 
+        is_held_out = self._is_held_out_call_for_columns(obj, call_metadata)
+
         # Reconciled external calls must never leak unrelated template row cells.
         if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
             row_data = call_metadata.get("row_data")
@@ -1285,6 +1305,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                 if raw_key == "outcome" and "ideal_outcome" in row_data:
                     continue
                 col_name = canonical_scenario_column_name(str(raw_key))
+                if is_held_out and col_name in ("outcome", "ideal_outcome"):
+                    value = ""
                 if col_name == "persona":
                     data_type = "persona"
                 elif isinstance(value, (dict, list)):
@@ -1377,6 +1399,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                     cell_value = persona_data
 
                 canonical_name = canonical_scenario_column_name(dataset_column.name)
+                if is_held_out and canonical_name in ("outcome", "ideal_outcome"):
+                    cell_value = ""
                 scenario_data[canonical_name] = {
                     "value": cell_value,
                     "visible": True,

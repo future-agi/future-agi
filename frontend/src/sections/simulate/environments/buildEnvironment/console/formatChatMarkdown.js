@@ -385,6 +385,21 @@ export function normalizeLatexInText(text, { unescapeNonMath = false } = {}) {
   return out;
 }
 
+function stripBlockquoteContinuations(raw, bqDepth) {
+  if (bqDepth <= 0 || !raw.includes("\n")) return raw;
+  const lines = raw.split("\n");
+  for (let i = 1; i < lines.length; i += 1) {
+    let line = lines[i];
+    for (let d = 0; d < bqDepth; d += 1) {
+      const m = /^ {0,3}> ?/.exec(line);
+      if (!m) break;
+      line = line.slice(m[0].length);
+    }
+    lines[i] = line;
+  }
+  return lines.join("\n");
+}
+
 /**
  * Remark plugin that normalizes inline LaTeX only inside AST `text` nodes.
  * Uses source offsets from `file.value` when escaped delimiters (`\$`, `\(`, `\[`)
@@ -393,19 +408,26 @@ export function normalizeLatexInText(text, { unescapeNonMath = false } = {}) {
 export const remarkNormalizeLatex = () => (tree, file) => {
   const source = typeof file?.value === "string" ? file.value : null;
 
-  const walk = (node) => {
+  const walk = (node, bqDepth = 0) => {
     if (!node || typeof node !== "object") return;
     if (node.type === "text" && typeof node.value === "string") {
       const startOffset = node.position?.start?.offset;
       const endOffset = node.position?.end?.offset;
+      const startLine = node.position?.start?.line;
+      const endLine = node.position?.end?.line;
       if (
         source !== null &&
         typeof startOffset === "number" &&
         typeof endOffset === "number" &&
         startOffset >= 0 &&
-        endOffset <= source.length
+        endOffset <= source.length &&
+        (startLine === endLine || bqDepth >= 0)
       ) {
-        const raw = source.slice(startOffset, endOffset);
+        const sliced = source.slice(startOffset, endOffset);
+        const raw =
+          startLine === endLine
+            ? sliced
+            : stripBlockquoteContinuations(sliced, bqDepth);
         if (
           !raw.includes("&") &&
           (raw.includes("\\$") || raw.includes("\\(") || raw.includes("\\["))
@@ -417,13 +439,14 @@ export const remarkNormalizeLatex = () => (tree, file) => {
       node.value = normalizeLatexInText(node.value);
       return;
     }
+    const nextDepth = node.type === "blockquote" ? bqDepth + 1 : bqDepth;
     if (Array.isArray(node.children)) {
       for (let i = 0; i < node.children.length; i += 1) {
-        walk(node.children[i]);
+        walk(node.children[i], nextDepth);
       }
     }
   };
-  walk(tree);
+  walk(tree, 0);
 };
 
 // ── Linear block-level normalizer for flattened builder prose ────────────────
@@ -502,28 +525,41 @@ function splitParagraphInlineCode(paragraph) {
   return segments;
 }
 
-const BLOCKQUOTE_PREFIX_RE = /^(?:[ \t]*>[ \t]?)+/;
+const SINGLE_BLOCKQUOTE_RE = /^ {0,3}> ?/;
 const FENCE_OPEN_RE = /^[\t ]*(?:(?:[-*+]|\d+[.)])[\t ]+)?(`{3,}|~{3,})/;
+const ATX_HEADING_LINE_RE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const LIST_ITEM_START_RE = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]/;
 
-function stripBlockquotePrefix(line) {
-  return line.replace(BLOCKQUOTE_PREFIX_RE, "");
+function peelBlockquotePrefix(line) {
+  let rest = line;
+  let depth = 0;
+  // CommonMark blockquote markers allow at most 3 leading spaces.
+  let match = SINGLE_BLOCKQUOTE_RE.exec(rest);
+  while (match) {
+    depth += 1;
+    rest = rest.slice(match[0].length);
+    match = SINGLE_BLOCKQUOTE_RE.exec(rest);
+  }
+  return { depth, rest };
 }
 
 function detectFenceOpen(line) {
-  const inner = stripBlockquotePrefix(line);
-  const match = FENCE_OPEN_RE.exec(inner);
+  const { depth, rest } = peelBlockquotePrefix(line);
+  const match = FENCE_OPEN_RE.exec(rest);
   if (!match) return null;
   const marker = match[1];
   const ch = marker[0];
   // CommonMark: backtick info strings cannot contain backticks.
-  if (ch === "`" && inner.slice(match.index + match[0].length).includes("`")) {
+  if (ch === "`" && rest.slice(match.index + match[0].length).includes("`")) {
     return null;
   }
-  return { ch, len: marker.length };
+  return { ch, len: marker.length, bqDepth: depth };
 }
 
 function isFenceClose(line, fence) {
-  const trimmed = stripBlockquotePrefix(line).trim();
+  const { depth, rest } = peelBlockquotePrefix(line);
+  if (depth !== fence.bqDepth) return false;
+  const trimmed = rest.trim();
   if (trimmed.length < fence.len) return false;
   for (let i = 0; i < trimmed.length; i += 1) {
     if (trimmed[i] !== fence.ch) return false;
@@ -532,15 +568,51 @@ function isFenceClose(line, fence) {
 }
 
 function isIndentedCodeLine(line) {
-  const inner = stripBlockquotePrefix(line);
-  return inner.startsWith("    ") || inner.startsWith("\t");
+  // Check top-level 4-space/tab indentation BEFORE peeling `>` so `    >>> code` stays code.
+  if (line.startsWith("    ") || line.startsWith("\t")) return true;
+  const { depth, rest } = peelBlockquotePrefix(line);
+  if (depth === 0) return false;
+  return rest.startsWith("    ") || rest.startsWith("\t");
+}
+
+function isAtxHeadingLine(line) {
+  if (line.startsWith("    ") || line.startsWith("\t")) return false;
+  const { rest } = peelBlockquotePrefix(line);
+  return ATX_HEADING_LINE_RE.test(rest);
+}
+
+function isListItemStart(line) {
+  if (line.startsWith("    ") || line.startsWith("\t")) return false;
+  const { rest } = peelBlockquotePrefix(line);
+  return LIST_ITEM_START_RE.test(rest);
 }
 
 function isGfmTableRow(line) {
-  const trimmed = stripBlockquotePrefix(line).trim();
+  const { rest } = peelBlockquotePrefix(line);
+  const trimmed = rest.trim();
   if (!trimmed.includes("|")) return false;
   if (trimmed.startsWith("|") || trimmed.endsWith("|")) return true;
   return /\S[ \t]+\|[ \t]+\S/.test(trimmed);
+}
+
+function advanceBacktickState(line, openLen) {
+  let cur = openLen;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      const start = i;
+      while (i < line.length && line[i] === "`") i += 1;
+      const runLen = i - start;
+      if (cur === 0) {
+        cur = runLen;
+      } else if (cur === runLen) {
+        cur = 0;
+      }
+    } else {
+      i += 1;
+    }
+  }
+  return cur;
 }
 
 function normalizeProseChunk(chunk, isLineStart) {
@@ -603,12 +675,14 @@ export function normalizeBuilderBlocks(text) {
   const lines = text.split("\n");
   const out = [];
   let paragraphBuf = [];
+  let openBacktickLen = 0;
   let activeFence = null;
 
   const flushParagraph = () => {
     if (paragraphBuf.length > 0) {
       out.push(...normalizeParagraph(paragraphBuf));
       paragraphBuf = [];
+      openBacktickLen = 0;
     }
   };
 
@@ -616,9 +690,15 @@ export function normalizeBuilderBlocks(text) {
     const line = lines[i];
 
     if (activeFence) {
-      out.push(line);
-      if (isFenceClose(line, activeFence)) activeFence = null;
-      continue;
+      // Leaving a blockquote terminates any fenced block opened inside it.
+      const { depth } = peelBlockquotePrefix(line);
+      if (activeFence.bqDepth > 0 && depth < activeFence.bqDepth) {
+        activeFence = null;
+      } else {
+        out.push(line);
+        if (isFenceClose(line, activeFence)) activeFence = null;
+        continue;
+      }
     }
 
     const opened = detectFenceOpen(line);
@@ -629,13 +709,49 @@ export function normalizeBuilderBlocks(text) {
       continue;
     }
 
-    if (line.trim() === "" || isIndentedCodeLine(line) || isGfmTableRow(line)) {
+    if (line.trim() === "") {
       flushParagraph();
       out.push(line);
       continue;
     }
 
+    // ATX headings always end any preceding paragraph and stay standalone so a
+    // stray backtick on a heading line cannot pair with prose on the next line.
+    if (isAtxHeadingLine(line)) {
+      flushParagraph();
+      out.push(...normalizeParagraph([line]));
+      continue;
+    }
+
+    if (openBacktickLen === 0 && isIndentedCodeLine(line)) {
+      flushParagraph();
+      out.push(line);
+      continue;
+    }
+
+    // Do not flush on table-looking lines while an inline backtick span is open
+    // (or opened on this line), e.g. "Use `foo |\nbar. ## baz` here".
+    const nextBacktickLen = advanceBacktickState(line, openBacktickLen);
+    if (
+      openBacktickLen === 0 &&
+      nextBacktickLen === 0 &&
+      isGfmTableRow(line)
+    ) {
+      flushParagraph();
+      out.push(line);
+      continue;
+    }
+
+    // A new list item ends any preceding paragraph block.
+    if (paragraphBuf.length > 0 && isListItemStart(line)) {
+      flushParagraph();
+      paragraphBuf.push(line);
+      openBacktickLen = advanceBacktickState(line, 0);
+      continue;
+    }
+
     paragraphBuf.push(line);
+    openBacktickLen = nextBacktickLen;
   }
 
   flushParagraph();

@@ -1275,4 +1275,26 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(onOpenProviderReplay).toHaveBeenCalledTimes(1);
     expect(onOpenProviderReplay).toHaveBeenCalledWith("sess-123");
   });
+
+  it("rejects control-char and backslash protocol-relative URLs in both replay URL validators (R3 P2-3)", async () => {
+    const [{ isSafeMediaUrl: isSafeCorpusUrl }, { isSafeMediaUrl: isSafeReplayUrl }] =
+      await Promise.all([
+        import("../workspace/runs/detail/CorpusEpisodeMedia"),
+        import("../workspace/runs/detail/VisualReplayPane"),
+      ]);
+
+    for (const badUrl of [
+      "//evil.com/x.png",
+      "/\\evil.com/x.png",
+      "/\t/evil.com/x.png",
+      "/\n/evil.com/x.png",
+      "/\r/evil.com/x.png",
+      "/ /evil.com/x.png",
+    ]) {
+      expect(isSafeCorpusUrl(badUrl, "image")).toBe(false);
+      expect(isSafeReplayUrl(badUrl)).toBe(false);
+    }
+    expect(isSafeCorpusUrl("/api/media/board.png", "image")).toBe(true);
+    expect(isSafeReplayUrl("/api/media/board.png")).toBe(true);
+  });
 });

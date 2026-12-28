@@ -7,11 +7,26 @@ export function isPlainRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function hasUnsafeUrlChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f || code === 0x5c) return true;
+  }
+  return false;
+}
+
 export function isSafeMediaUrl(url, mediaKind) {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
-  if (!trimmed || trimmed.includes("\\")) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (!trimmed || hasUnsafeUrlChars(trimmed)) return false;
+  if (trimmed.startsWith("/")) {
+    return (
+      trimmed.length > 1 &&
+      trimmed.charCodeAt(1) > 0x20 &&
+      trimmed[1] !== "/" &&
+      trimmed[1] !== "\\"
+    );
+  }
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     return true;
   }
