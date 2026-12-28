@@ -482,18 +482,23 @@ func (b *bodyBudgetTracker) countNoLoans(w *waitingBody) {
 
 // heldBack reports whether w has to leave the room to an older body that has waited
 // at least bodyBudgetPriorityAfter: one of the same org, or one that waits for the
-// total. One that waits for the limit of its own org gains nothing from room that
-// another org leaves. A body that holds a part of the budget already is not held back:
-// it gives that part back when it is done. b.mu is held.
+// total. One that waits for the limit of its own org cannot use the room that another
+// org leaves, and nor can the later ones of that org, which are held back by it. A body
+// that holds a part of the budget already is not held back: it gives that part back
+// when it is done. b.mu is held.
 func (b *bodyBudgetTracker) heldBack(w *waitingBody, now time.Time) bool {
 	if w.own > 0 || bodyBudgetPriorityAfter <= 0 {
 		return false
 	}
-	for _, o := range b.waiting {
+	for i, o := range b.waiting {
 		if o == w || now.Sub(o.since) < bodyBudgetPriorityAfter {
 			return false // the rest is not older, or has not waited long enough
 		}
-		if o.org.key == w.org.key || b.orgHasRoom(o) {
+		if o.org.key == w.org.key {
+			return true
+		}
+		behindItsOrg := o.own <= 0 && slices.ContainsFunc(b.waiting[:i], func(e *waitingBody) bool { return e.org.key == o.org.key })
+		if !behindItsOrg && b.orgHasRoom(o) {
 			return true
 		}
 	}

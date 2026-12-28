@@ -82,6 +82,20 @@ func TestWaitingBodyHoldsBackOnlyWhatWaitsForTheSameRoom(t *testing.T) {
 		}
 	})
 
+	testRoom(t, "and so do the later ones of its organization", func(r roomTest) {
+		r.in("a", 20)
+		r.in("a", 20)
+		first := r.waits("a", 30)
+		r.waits("a", 10)
+		time.Sleep(old)
+		r.done("a", 20) // now the second one fits, but the first does not
+		r.in("b", 10)
+		r.done("a", 20)
+		if !first() {
+			r.t.Error("the older body is not in")
+		}
+	})
+
 	testRoom(t, "it still goes before the later ones of its organization", func(r roomTest) {
 		r.in("a", 10)
 		r.in("a", 10)
