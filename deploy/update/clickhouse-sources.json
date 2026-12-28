@@ -484,8 +484,8 @@
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
-      "reason": "Inspected old and new blobs: PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL. Re-pinned after updating the PostgreSQL SELECT CTEs in get_cells_pass_fail_rates to filter deleted rows/columns/cells and count error and unknown states; both existing PL/pgSQL CREATE FUNCTION definitions are unchanged and no ClickHouse statement was added or removed.",
-      "sha256": "cbcd3a12860d2733c15d1e03f645060899fc9491440745682b583507a391ea26"
+      "reason": "Inspected old and new blobs: PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL. Re-pinned after updating the PostgreSQL SELECT CTEs in get_cells_pass_fail_rates to filter deleted rows/columns/cells and count error and unknown states. Re-pinned again after removing the per-search CREATE OR REPLACE FUNCTION get_substring_positions DDL from search_cells_by_text (replaced with inline PostgreSQL generate_series); only the remaining PostgreSQL PL/pgSQL CREATE FUNCTION definition stays, and no ClickHouse statement was added or removed.",
+      "sha256": "003fd3fb6831d4a7db56d7eaff810a6630cd6d324a212b8596fb3cacb2d90880"
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",

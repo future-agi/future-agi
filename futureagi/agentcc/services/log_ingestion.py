@@ -1045,6 +1045,7 @@ def ingest_request_logs(logs):
     # batch here; tool-call and MCP usage entries keep their own ingestion paths.
     request_logs, claimed_count = claim_logs(request_logs)
     ingested = claimed_count
+    failure: Exception | None = None
     if request_logs:
         # Process request logs first so a failure on the tool-call path cannot
         # drop request logs delivered in the same mixed webhook batch.
@@ -1057,17 +1058,18 @@ def ingest_request_logs(logs):
             logger.warning("log_ingestion_quarantined", log_count=quarantined)
         if key_only:
             logger.warning("log_ingestion_key_only_batch", log_count=key_only)
-        # One org's failure must not abandon the orgs after it. The batch still
-        # fails afterwards so the gateway resends it; saved rows are skipped.
-        failure = None
+        # One org's failure must not abandon other orgs, tool calls, or MCP usage
+        # in the same batch. Re-raised at the end; 5xx triggers a resend (saved
+        # rows are skipped), whereas ValueError maps to 400 in the webhook view.
         for org, entries in batches:
             try:
                 ingested += _ingest_org_logs(org, entries)
-            except Exception as exc:  # noqa: BLE001 - re-raised after the other orgs
+            except Exception as exc:  # noqa: BLE001 - re-raised after the rest of the batch
                 logger.exception("org_log_ingestion_failed", org_id=str(org.id))
-                failure = failure or exc
-        if failure:
-            raise failure
+                if failure is None or (
+                    isinstance(failure, ValueError) and not isinstance(exc, ValueError)
+                ):
+                    failure = exc
 
     if tool_calls:
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
@@ -1086,6 +1088,9 @@ def ingest_request_logs(logs):
             logger.exception(
                 "outcome_event_ingestion_failed", event_count=len(outcome_events)
             )
+
+    if failure is not None:
+        raise failure
 
     return ingested
 

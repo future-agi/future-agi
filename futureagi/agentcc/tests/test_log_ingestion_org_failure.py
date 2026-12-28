@@ -50,3 +50,38 @@ def test_one_orgs_failure_does_not_abandon_the_orgs_after_it(organization):
     # The gateway resends the whole batch: only the missing row is added.
     assert log_ingestion.ingest_request_logs(batch) == 1
     assert _stored_request_ids() == ["failing-1", "other-1"]
+
+
+@pytest.mark.integration
+def test_failing_org_does_not_block_tool_calls_or_mcp_usage_in_same_batch(organization):
+    other_org = Organization.objects.create(name="Other Organization Mixed")
+    batch = [
+        _entry("bad-payload-org", organization),
+        _entry("transient-fail-org", other_org),
+        {"kind": "tool_call", "event_id": "tc-1"},
+        {"kind": "mcp_call", "event_id": "mcp-1"},
+    ]
+    seen_tool_calls = []
+    seen_mcp_calls = []
+
+    def fail_by_org(org, objects):
+        if org.id == organization.id:
+            raise ValueError("bad field")
+        raise OperationalError("temporary db error")
+
+    with (
+        patch.object(log_ingestion, "_save_request_logs", fail_by_org),
+        patch(
+            "agentcc.services.mcp_tool_call_ingestion.ingest",
+            side_effect=lambda items: seen_tool_calls.extend(items) or len(items),
+        ),
+        patch(
+            "agentcc.services.mcp_usage_ingestion.ingest_mcp_call_usage",
+            side_effect=lambda items: seen_mcp_calls.extend(items) or len(items),
+        ),
+        pytest.raises(OperationalError, match="temporary db error"),
+    ):
+        log_ingestion.ingest_request_logs(batch)
+
+    assert seen_tool_calls == [{"kind": "tool_call", "event_id": "tc-1"}]
+    assert seen_mcp_calls == [{"kind": "mcp_call", "event_id": "mcp-1"}]
