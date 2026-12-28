@@ -1,4 +1,4 @@
-"""Temporal activities for Env Hub upstream pin discovery, health, warming, and eviction."""
+"""Temporal activities for Env Hub upstream pin discovery, health, warming, eviction, and materialization."""
 
 from __future__ import annotations
 
@@ -7,14 +7,17 @@ from collections.abc import Sequence
 from typing import Any
 
 from django.db import close_old_connections
+from django.utils import timezone
 
 from simulate.services.env_hub.importers.contracts import UpstreamSource
+from simulate.services.env_hub.importers.tiers import upstream_import_enabled
 from tfc.temporal.drop_in import temporal_activity
 
 DISCOVER_UPSTREAM = "env_hub.upstream.discover"
 HEALTH_CHECK_UPSTREAM = "env_hub.upstream.health"
 WARM_TIER1_UPSTREAM = "env_hub.upstream.warm"
 EVICT_UPSTREAM = "env_hub.upstream.evict"
+MATERIALIZE_UPSTREAM = "env_hub.upstream.materialize"
 
 _SOURCES_MODULE = "simulate.services.env_hub.importers.sources"
 
@@ -46,6 +49,9 @@ def discover_upstream_pins(
     sources: Sequence[UpstreamSource] | None = None,
 ) -> dict[str, Any]:
     """Run upstream discovery across all configured sources."""
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
     from simulate.services.env_hub.importers.indexer import run_discovery
 
     close_old_connections()
@@ -96,18 +102,29 @@ def health_check_upstream_pins(
     *,
     max_tombstone_ratio: float = 0.10,
     limit: int = 100,
+    stale_after_minutes: int = 60,
 ) -> dict[str, Any]:
     """Probe due upstream pins for moves, removals, and relicenses with blast-radius guard."""
-    from simulate.services.env_hub.importers.refresh import run_health_checks
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
+    from simulate.services.env_hub.importers.refresh import (
+        run_health_checks,
+        sweep_stale_materializing_pins,
+    )
 
     close_old_connections()
     try:
+        stale_reset = sweep_stale_materializing_pins(
+            stale_after_minutes=stale_after_minutes
+        )
         resolved = _resolve_upstream_sources(sources)
         if not resolved:
             return {
                 "status": "skipped",
                 "reason": "no_sources_configured",
                 "checked": 0,
+                "stale_reset": stale_reset,
                 "guard_tripped": False,
             }
 
@@ -121,6 +138,7 @@ def health_check_upstream_pins(
             "tombstoned": 0,
             "tier1_noticed": 0,
             "transient_errors": 0,
+            "stale_reset": stale_reset,
             "guard_tripped": False,
             "errors": [],
         }
@@ -154,6 +172,9 @@ def health_check_upstream_pins(
 )
 def warm_tier1_upstream_pins(limit: int = 50) -> dict[str, Any]:
     """Request materialization for unsealed Tier 1 (featured) upstream pins."""
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
     from simulate.selectors.env_hub_upstream import tier1_unsealed_pins
     from simulate.services.env_hub.importers.contracts import UpstreamIndexError
     from simulate.services.env_hub.importers.state import request_materialization
@@ -176,14 +197,17 @@ def warm_tier1_upstream_pins(limit: int = 50) -> dict[str, Any]:
                 errors.append(f"{pin}: {exc.code.value}: {exc.message}")
 
         warm_summary = reconcile_tier1_warm_cache()
-        errors.extend(warm_summary.errors)
+        errors.extend(
+            f"{failure.pin_id}: {failure.code}: {failure.message}"
+            for failure in warm_summary.failed
+        )
 
         return {
             "status": "ok",
             "checked": len(pins),
             "requested": requested,
             "workflow_ids": workflow_ids,
-            "warmed_sealed": warm_summary.warmed,
+            "warmed_sealed": [item.to_dict() for item in warm_summary.warmed],
             "errors": errors,
         }
     finally:
@@ -202,6 +226,9 @@ def evict_upstream_pins(
     limit: int = 100,
 ) -> dict[str, Any]:
     """Identify cold Tier 2 pins and hard-delete tombstoned Tier 2 pins past retention."""
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
     from simulate.models.env_hub_upstream import EnvHubUpstreamPin
     from simulate.services.env_hub.importers.refresh import run_eviction
     from simulate.services.env_hub.importers.warm import evict_hot_cache_entry
@@ -231,13 +258,61 @@ def evict_upstream_pins(
         close_old_connections()
 
 
+@temporal_activity(
+    name=MATERIALIZE_UPSTREAM,
+    time_limit=1800,
+    queue="tasks_s",
+    max_retries=0,
+)
+def materialize_upstream_pin(pin_id: str) -> dict[str, Any]:
+    """Execute isolated E2B materialization for one upstream pin, resetting state on error."""
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
+    from simulate.models.env_hub_upstream import EnvHubUpstreamPin, UpstreamPinState
+    from simulate.services.env_hub.importers import get_materializer
+
+    close_old_connections()
+    try:
+        pin = EnvHubUpstreamPin.no_workspace_objects.filter(
+            pk=pin_id, deleted=False
+        ).first()
+        if pin is None:
+            return {
+                "status": "skipped",
+                "reason": "pin_not_found",
+                "pin_id": str(pin_id),
+            }
+
+        materializer = get_materializer()
+        try:
+            version = materializer.execute_materialization(pin)
+        except Exception:
+            EnvHubUpstreamPin.no_workspace_objects.filter(
+                pk=pin.pk,
+                state=UpstreamPinState.MATERIALIZING,
+            ).update(state=UpstreamPinState.POINTER, updated_at=timezone.now())
+            raise
+
+        return {
+            "status": "ok",
+            "pin_id": str(pin.id),
+            "version_id": str(version.id),
+            "state": str(pin.state),
+        }
+    finally:
+        close_old_connections()
+
+
 __all__ = [
     "DISCOVER_UPSTREAM",
     "EVICT_UPSTREAM",
     "HEALTH_CHECK_UPSTREAM",
+    "MATERIALIZE_UPSTREAM",
     "WARM_TIER1_UPSTREAM",
     "discover_upstream_pins",
     "evict_upstream_pins",
     "health_check_upstream_pins",
+    "materialize_upstream_pin",
     "warm_tier1_upstream_pins",
 ]

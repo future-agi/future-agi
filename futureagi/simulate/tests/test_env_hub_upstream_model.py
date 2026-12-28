@@ -120,6 +120,33 @@ def test_upstream_pin_unique_constraint() -> None:
             )
 
 
+@pytest.mark.django_db
+def test_upstream_pin_soft_delete_sets_deleted_at_and_allows_recreate() -> None:
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="FineEnvs/soft-del-sample",
+        subpath="",
+        revision=VALID_SHA,
+        tier=UpstreamStorageTier.LONG_TAIL,
+    )
+    pin.delete()
+    pin.refresh_from_db()
+    assert pin.deleted is True
+    assert pin.deleted_at is not None
+
+    recreated = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="FineEnvs/soft-del-sample",
+        subpath="",
+        revision=VALID_SHA,
+        tier=UpstreamStorageTier.LONG_TAIL,
+    )
+    assert recreated.pk != pin.pk
+    assert recreated.deleted is False
+
+
 def test_platform_upstream_ref_fail_closed() -> None:
     with pytest.raises(UpstreamIndexError) as exc_info:
         UpstreamRef(

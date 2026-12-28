@@ -103,6 +103,7 @@ class EnvHubUpstreamPin(BaseModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["ecosystem", "repo", "subpath", "revision"],
+                condition=Q(deleted=False),
                 name="uniq_envhub_upstream_pin",
             ),
             models.CheckConstraint(

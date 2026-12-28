@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+
+from django.conf import settings as django_settings
 from temporalio.client import ScheduleOverlapPolicy
 
 from tfc.temporal.schedules.config import ScheduleConfig
@@ -14,6 +17,20 @@ HEALTH_CHECK_UPSTREAM = "env_hub.upstream.health"
 WARM_TIER1_UPSTREAM = "env_hub.upstream.warm"
 EVICT_UPSTREAM = "env_hub.upstream.evict"
 
+_TRUTHY_STRINGS: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+
+
+def _upstream_import_enabled() -> bool:
+    if django_settings.configured and hasattr(django_settings, "ENV_HUB_UPSTREAM_IMPORT"):
+        return bool(getattr(django_settings, "ENV_HUB_UPSTREAM_IMPORT"))
+    raw_env = os.environ.get("ENV_HUB_UPSTREAM_IMPORT")
+    if raw_env is not None and raw_env.strip():
+        return raw_env.strip().lower() in _TRUTHY_STRINGS
+    return False
+
+
+_SCHEDULES_PAUSED = not _upstream_import_enabled()
+
 ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
         schedule_id="env-hub-upstream-discover",
@@ -22,6 +39,7 @@ ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
         jitter_seconds=120,
         queue="tasks_s",
         overlap_policy=ScheduleOverlapPolicy.SKIP,
+        paused=_SCHEDULES_PAUSED,
         description="Hourly discovery of pinned upstream RL environments across configured sources",
     ),
     ScheduleConfig(
@@ -31,6 +49,7 @@ ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
         jitter_seconds=300,
         queue="tasks_s",
         overlap_policy=ScheduleOverlapPolicy.SKIP,
+        paused=_SCHEDULES_PAUSED,
         description="Probe due upstream pins every 6 hours with 10% blast-radius guard",
     ),
     ScheduleConfig(
@@ -40,6 +59,7 @@ ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
         catchup_window_seconds=3600,
         queue="tasks_s",
         overlap_policy=ScheduleOverlapPolicy.SKIP,
+        paused=_SCHEDULES_PAUSED,
         description="Nightly warm pass requesting materialization for unsealed Tier 1 pins",
     ),
     ScheduleConfig(
@@ -49,6 +69,7 @@ ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
         catchup_window_seconds=3600,
         queue="tasks_s",
         overlap_policy=ScheduleOverlapPolicy.SKIP,
+        paused=_SCHEDULES_PAUSED,
         description="Daily cold Tier 2 identification and aged tombstone hard-deletion",
     ),
 ]

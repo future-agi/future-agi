@@ -7,7 +7,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from unittest.mock import patch
+
 import pytest
+from django.test import override_settings
 from temporalio.client import ScheduleOverlapPolicy
 
 from simulate.models.env_hub_upstream import (
@@ -33,10 +36,12 @@ from simulate.tasks.env_hub_upstream import (
     DISCOVER_UPSTREAM,
     EVICT_UPSTREAM,
     HEALTH_CHECK_UPSTREAM,
+    MATERIALIZE_UPSTREAM,
     WARM_TIER1_UPSTREAM,
     discover_upstream_pins,
     evict_upstream_pins,
     health_check_upstream_pins,
+    materialize_upstream_pin,
     warm_tier1_upstream_pins,
 )
 from tfc.temporal.schedules import env_hub_upstream as upstream_schedules
@@ -83,6 +88,9 @@ def test_schedules_config_matches_activities_and_overlap_policy() -> None:
         assert cfg.overlap_policy == ScheduleOverlapPolicy.SKIP
         assert cfg.queue == "tasks_s"
         assert cfg.description
+        assert cfg.paused is True
+
+    assert MATERIALIZE_UPSTREAM == "env_hub.upstream.materialize"
 
 
 def test_schedules_module_does_not_import_simulate() -> None:
@@ -97,6 +105,7 @@ def test_schedules_module_does_not_import_simulate() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_temporal_activities_execute_end_to_end() -> None:
     # No sources configured -> clean skipped response.
     skipped_discover = discover_upstream_pins(sources=[])
@@ -145,3 +154,68 @@ def test_temporal_activities_execute_end_to_end() -> None:
     evict_res = evict_upstream_pins()
     assert evict_res["status"] == "ok"
     assert evict_res["hard_deleted"] == 0
+
+
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=False)
+def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off() -> None:
+    class _ExplodingSource:
+        def discover(self):
+            raise AssertionError("Must not call discover when flag is off")
+
+        def head(self, ref):
+            raise AssertionError("Must not call head when flag is off")
+
+    with patch(
+        "simulate.tasks.env_hub_upstream.close_old_connections",
+        side_effect=AssertionError("Must not touch DB when flag is off"),
+    ):
+        assert discover_upstream_pins(sources=[_ExplodingSource()]) == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
+        assert health_check_upstream_pins(sources=[_ExplodingSource()]) == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
+        assert warm_tier1_upstream_pins() == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
+        assert evict_upstream_pins() == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
+        assert materialize_upstream_pin("00000000-0000-0000-0000-000000000000") == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
+def test_materialize_upstream_pin_activity_resets_state_on_failure() -> None:
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="SchedOrg/fail-mat",
+        revision=SHA_A,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+
+    class _CrashMat:
+        def request(self, p: EnvHubUpstreamPin) -> str:
+            return "wf"
+
+        def execute_materialization(self, p: EnvHubUpstreamPin) -> object:
+            raise RuntimeError("boom")
+
+    register_materializer(_CrashMat())
+    try:
+        with pytest.raises(RuntimeError, match="boom"):
+            materialize_upstream_pin(str(pin.id))
+    finally:
+        register_materializer(None)
+
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.POINTER

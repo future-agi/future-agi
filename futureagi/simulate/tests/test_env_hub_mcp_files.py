@@ -10,6 +10,8 @@ import uuid
 from collections.abc import Iterator
 from datetime import timedelta
 
+from types import SimpleNamespace
+
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
@@ -42,8 +44,11 @@ from simulate.services.env_hub_mcp.contracts import (
     ToolError,
     ToolErrorCode,
 )
+from simulate.services.env_hub_mcp import files as hub_files
 from simulate.services.env_hub_mcp.files import (
     FILE_INDEX_CACHE_KEY_PREFIX,
+    FILE_PAYLOAD_CACHE_KEY_PREFIX,
+    MAX_RELEASE_ARCHIVE_BYTES,
     is_denied_path,
     list_environment_files,
     read_environment_file,
@@ -175,8 +180,24 @@ def test_is_denied_path_defense_in_depth() -> None:
         "held/secret.json",
         "reference_solution.py",
         "tasks/reference_data.json",
+        "answer.json",
+        "answer_key.txt",
         "answers.json",
         "tasks/answers_v2.txt",
+        "answer/solution.txt",
+        "expected.json",
+        "expected_output.txt",
+        "tasks/expected/out.json",
+        "gold.diff",
+        "gold_patch.py",
+        "tasks/gold/solution.py",
+        "oracle.sh",
+        "oracle_solution.py",
+        "tasks/oracle/run.sh",
+        "ground_truth.json",
+        "ground_truth_labels.csv",
+        "tasks/ground_truth/gt.txt",
+        "ground-truth.csv",
         "../outside.py",
         "/etc/passwd",
         "foo\\bar.py",
@@ -334,6 +355,11 @@ def test_list_and_read_files_filtering_caching_binary_and_size_limits(
             "assets/logo.png": binary_bytes,
             "solution/solve.py": b"SECRET_SOLUTION",
             "tests/test_a.py": b"SECRET_TEST",
+            "expected_output.json": b"SECRET_EXPECTED",
+            "gold_patch.diff": b"SECRET_GOLD",
+            "oracle_solution.py": b"SECRET_ORACLE",
+            "ground_truth.json": b"SECRET_GT",
+            "answer_key.txt": b"SECRET_ANSWER",
             "private_notes/secret.md": b"SECRET_GLOB",
             "../traversal.txt": b"SECRET_TRAV",
             "/abs.txt": b"SECRET_ABS",
@@ -350,6 +376,11 @@ def test_list_and_read_files_filtering_caching_binary_and_size_limits(
         return archive
 
     monkeypatch.setattr(harness_releases, "download_release_archive", _download)
+    monkeypatch.setattr(
+        hub_files,
+        "stat_private_object",
+        lambda object_key: SimpleNamespace(size=len(archive)),
+    )
 
     # First list builds and caches index by environment_digest
     first_list = list_environment_files("@futureagi/inspect-env", offset=0, limit=2)
@@ -378,9 +409,32 @@ def test_list_and_read_files_filtering_caching_binary_and_size_limits(
     ]
     assert second_list["next_offset"] is None
 
-    # Read UTF-8 text file
+    # Read UTF-8 text file -> populates per-file digest cache
     readme = read_environment_file("@futureagi/inspect-env", path="README.md")
     assert readme == {"path": "README.md", "size": 12, "text": "hello world\n"}
+
+    readme_hash = hashlib.sha256(b"README.md").hexdigest()
+    per_file_cache_key = (
+        f"{FILE_PAYLOAD_CACHE_KEY_PREFIX}{version.environment_digest}:{readme_hash}"
+    )
+    assert cache.get(per_file_cache_key) == readme
+
+    # Repeated read_environment_file hits per-file cache with ZERO additional downloads
+    calls_before_repeat = len(download_calls)
+    readme_again = read_environment_file("@futureagi/inspect-env", path="README.md")
+    assert readme_again == readme
+    assert len(download_calls) == calls_before_repeat
+
+    # Cold cache read populates both index & per-file cache in ONE download,
+    # and a second read does ZERO downloads
+    cache.clear()
+    download_calls.clear()
+    cold_first = read_environment_file("@futureagi/inspect-env", path="src/app.py")
+    assert cold_first == {"path": "src/app.py", "size": 12, "text": "print('ok')\n"}
+    assert len(download_calls) == 1
+    cold_second = read_environment_file("@futureagi/inspect-env", path="src/app.py")
+    assert cold_second == cold_first
+    assert len(download_calls) == 1
 
     # Exact 256 KiB allowed
     exact = read_environment_file("@futureagi/inspect-env", path="src/exact.txt")
@@ -394,18 +448,29 @@ def test_list_and_read_files_filtering_caching_binary_and_size_limits(
     assert exc_large.value.code is ToolErrorCode.TOO_LARGE
     assert len(download_calls) == calls_before_huge
 
-    # Binary file -> {path, size, binary: True}
+    # Binary file -> {path, size, binary: True} (and cached on repeat)
     binary = read_environment_file("@futureagi/inspect-env", path="assets/logo.png")
     assert binary == {
         "path": "assets/logo.png",
         "size": len(binary_bytes),
         "binary": True,
     }
+    calls_before_binary_repeat = len(download_calls)
+    assert (
+        read_environment_file("@futureagi/inspect-env", path="assets/logo.png")
+        == binary
+    )
+    assert len(download_calls) == calls_before_binary_repeat
 
     # Denied / withheld / traversal paths -> FILE_NOT_PUBLIC
     for forbidden in (
         "solution/solve.py",
         "tests/test_a.py",
+        "expected_output.json",
+        "gold_patch.diff",
+        "oracle_solution.py",
+        "ground_truth.json",
+        "answer_key.txt",
         "private_notes/secret.md",
         "../traversal.txt",
         "/abs.txt",
@@ -419,3 +484,82 @@ def test_list_and_read_files_filtering_caching_binary_and_size_limits(
         with pytest.raises(ToolError) as exc_missing:
             read_environment_file("@futureagi/inspect-env", path=missing)
         assert exc_missing.value.code is ToolErrorCode.NOT_FOUND
+
+
+def test_archive_size_cap_and_lazy_tar_member_limit(
+    org: Organization,
+    monkeypatch,
+) -> None:
+    pub = _create_publisher(org)
+    _create_certified_version(pub, name="oversized-env")
+
+    # 1. Pre-flight stat_private_object rejects archive > MAX_RELEASE_ARCHIVE_BYTES
+    #    with ToolError(TOO_LARGE) WITHOUT calling download_release_archive.
+    download_calls: list[str] = []
+
+    def _should_not_download(object_key: str) -> bytes:
+        download_calls.append(object_key)
+        return b""
+
+    monkeypatch.setattr(
+        hub_files,
+        "stat_private_object",
+        lambda object_key: SimpleNamespace(size=MAX_RELEASE_ARCHIVE_BYTES + 1),
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "download_release_archive",
+        _should_not_download,
+    )
+
+    with pytest.raises(ToolError) as exc_stat:
+        list_environment_files("@futureagi/oversized-env")
+    assert exc_stat.value.code is ToolErrorCode.TOO_LARGE
+    assert download_calls == []
+
+    with pytest.raises(ToolError) as exc_stat_read:
+        read_environment_file("@futureagi/oversized-env", path="README.md")
+    assert exc_stat_read.value.code is ToolErrorCode.TOO_LARGE
+    assert download_calls == []
+
+    # 2. Post-download hard cap when stat_private_object is unavailable
+    def _stat_unavailable(object_key: str):
+        raise RuntimeError("stat unavailable")
+
+    monkeypatch.setattr(hub_files, "stat_private_object", _stat_unavailable)
+    monkeypatch.setattr(hub_files, "MAX_RELEASE_ARCHIVE_BYTES", 64)
+    monkeypatch.setattr(
+        harness_releases,
+        "download_release_archive",
+        lambda object_key: b"z" * 65,
+    )
+
+    with pytest.raises(ToolError) as exc_downloaded:
+        list_environment_files("@futureagi/oversized-env")
+    assert exc_downloaded.value.code is ToolErrorCode.TOO_LARGE
+
+    # 3. Lazy tar iteration aborts immediately when MAX_TAR_MEMBERS is exceeded
+    cache.clear()
+    many_files_archive = _build_tar(
+        {f"f{i}.txt": b"ok" for i in range(5)}
+    )
+    monkeypatch.setattr(
+        hub_files,
+        "MAX_RELEASE_ARCHIVE_BYTES",
+        MAX_RELEASE_ARCHIVE_BYTES,
+    )
+    monkeypatch.setattr(hub_files, "MAX_TAR_MEMBERS", 2)
+    monkeypatch.setattr(
+        hub_files,
+        "stat_private_object",
+        lambda object_key: SimpleNamespace(size=len(many_files_archive)),
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "download_release_archive",
+        lambda object_key: many_files_archive,
+    )
+
+    with pytest.raises(ToolError) as exc_members:
+        list_environment_files("@futureagi/oversized-env")
+    assert exc_members.value.code is ToolErrorCode.INTERNAL_ERROR

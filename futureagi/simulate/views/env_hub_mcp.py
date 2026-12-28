@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.core.exceptions import DisallowedHost
 from django.http import HttpResponse
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
@@ -63,6 +62,14 @@ MCP_SERVER_INSTRUCTIONS: Final[str] = (
 _DEFAULT_ALLOWED_ORIGINS: Final[frozenset[str]] = frozenset(
     {
         "https://futureagi.com",
+        "https://www.futureagi.com",
+        "https://app.futureagi.com",
+    }
+)
+_DEBUG_LOCAL_HOSTNAMES: Final[frozenset[str]] = frozenset(
+    {
+        "localhost",
+        "127.0.0.1",
     }
 )
 _CACHE_CONTROL_NO_STORE: Final[str] = "no-store"
@@ -72,10 +79,15 @@ def _normalize_origin(raw_origin: str) -> str | None:
     cleaned = raw_origin.strip()
     if not cleaned:
         return None
-    parsed = urlsplit(cleaned)
+    try:
+        parsed = urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError:
+        return None
     if (
         parsed.scheme.lower() not in ("http", "https")
         or not parsed.netloc
+        or not parsed.hostname
         or parsed.path not in ("", "/")
         or parsed.query
         or parsed.fragment
@@ -86,17 +98,8 @@ def _normalize_origin(raw_origin: str) -> str | None:
     return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
-def _allowed_origins_for_request(request: Request) -> frozenset[str]:
+def _allowed_origins() -> frozenset[str]:
     allowed = set(_DEFAULT_ALLOWED_ORIGINS)
-    try:
-        host = request.get_host()
-    except DisallowedHost:
-        host = ""
-    if host:
-        scheme = "https" if request.is_secure() else "http"
-        lowered_host = host.lower()
-        allowed.add(f"{scheme}://{lowered_host}")
-        allowed.add(f"https://{lowered_host}")
 
     configured = getattr(settings, "ENV_HUB_MCP_ALLOWED_ORIGINS", ())
     if isinstance(configured, str):
@@ -112,6 +115,20 @@ def _allowed_origins_for_request(request: Request) -> frozenset[str]:
     return frozenset(allowed)
 
 
+def _is_debug_local_origin(normalized_origin: str) -> bool:
+    if not getattr(settings, "DEBUG", False):
+        return False
+    try:
+        parsed = urlsplit(normalized_origin)
+        _ = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in _DEBUG_LOCAL_HOSTNAMES
+    )
+
+
 def _is_origin_allowed(request: Request) -> bool:
     raw_origin = request.headers.get("Origin")
     if raw_origin is None:
@@ -119,7 +136,9 @@ def _is_origin_allowed(request: Request) -> bool:
     normalized = _normalize_origin(raw_origin)
     if normalized is None:
         return False
-    return normalized in _allowed_origins_for_request(request)
+    if normalized in _allowed_origins():
+        return True
+    return _is_debug_local_origin(normalized)
 
 
 def _accept_header_allows_json(raw_accept: str | None) -> bool:

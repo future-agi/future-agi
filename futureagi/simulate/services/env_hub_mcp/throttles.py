@@ -16,4 +16,4 @@ class HubMcpAnonThrottle(HubAnonReadThrottle):
     """
 
     scope = "omega_hub_mcp_anon"
-    rate = "240/min"
+    rate = "120/min"

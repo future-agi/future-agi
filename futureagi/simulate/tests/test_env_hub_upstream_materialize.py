@@ -45,12 +45,16 @@ from simulate.services.env_hub.importers.contracts import (
 )
 from simulate.services.env_hub.importers.materialize import (
     SandboxMaterializer,
+    build_sandbox_import_command,
+    canonical_cli_ref,
     deterministic_workflow_id,
     get_default_materializer,
     materialization_available,
     materialization_egress_domains,
+    pin_to_upstream_ref,
     verify_upstream_lock,
 )
+from simulate.services.env_hub.importers.state import request_materialization
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -277,11 +281,11 @@ def test_request_dedupes_concurrent_callers_and_increments_attempts_once() -> No
 
 
 @pytest.mark.django_db
-def test_request_enqueues_once_when_caller_pre_transitions_to_materializing() -> None:
+def test_request_enqueues_once_via_state_request_materialization() -> None:
     pin = _make_pin(
         repo="FineEnvs/w6-pretransition",
         tier=UpstreamStorageTier.FEATURED,
-        state=UpstreamPinState.MATERIALIZING,
+        state=UpstreamPinState.POINTER,
     )
     started: list[str] = []
     materializer = SandboxMaterializer(
@@ -293,11 +297,61 @@ def test_request_enqueues_once_when_caller_pre_transitions_to_materializing() ->
             "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
             return_value=False,
         ):
-            wf_1 = materializer.request(pin)
-            wf_2 = materializer.request(pin)
+            updated_1, wf_1 = request_materialization(pin, materializer=materializer)
+            updated_2, wf_2 = request_materialization(
+                updated_1, materializer=materializer
+            )
 
     assert wf_1 == wf_2 == deterministic_workflow_id(pin)
+    assert updated_2.state == UpstreamPinState.MATERIALIZING
     assert len(started) == 1
+
+
+@pytest.mark.django_db
+def test_sandbox_import_command_exact_cli_string() -> None:
+    pin = _make_pin(
+        repo="FineEnvs/cli-cmd-check",
+        subpath="tasks/v1",
+        revision=VALID_SHA,
+    )
+    cli_ref = canonical_cli_ref(pin_to_upstream_ref(pin))
+    cmd = build_sandbox_import_command(pin)
+    expected_segment = (
+        f"alk env import '{cli_ref}' --ecosystem harbor --dest /work/import --json"
+    )
+    # shlex.quote omits quotes when safe (no shell metacharacters) or quotes when '#' is present.
+    assert expected_segment in cmd or (
+        f"alk env import {cli_ref} --ecosystem harbor --dest /work/import --json" in cmd
+    )
+    assert "python -m fi.alk.envkit.cli" not in cmd
+
+
+@pytest.mark.django_db
+def test_dispatch_live_workflow_invokes_temporal_with_use_existing() -> None:
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    pin = _make_pin(repo="FineEnvs/live-temporal", tier=UpstreamStorageTier.LONG_TAIL)
+    materializer = SandboxMaterializer()
+
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with (
+            patch(
+                "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+                return_value=False,
+            ),
+            patch(
+                "simulate.tasks.env_hub_upstream.materialize_upstream_pin.apply_async"
+            ) as mock_apply,
+        ):
+            wf_id = materializer.request(pin)
+
+    assert wf_id == deterministic_workflow_id(pin)
+    mock_apply.assert_called_once_with(
+        args=(str(pin.id),),
+        queue="tasks_s",
+        task_id=wf_id,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+    )
 
 
 @pytest.mark.django_db
@@ -341,6 +395,32 @@ def test_verify_upstream_lock_detects_revision_and_oci_mismatch() -> None:
     with pytest.raises(UpstreamIndexError) as missing_exc:
         verify_upstream_lock(missing_lock_archive, pin)
     assert missing_exc.value.code is UpstreamErrorCode.FORMAT_UNRECOGNIZED
+
+    # Subset + normalized un-mirrored OCI repo key succeeds when ENV_HUB_REGISTRY_MIRROR is set.
+    mirrored_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        revision=VALID_SHA,
+        oci_digests={
+            "mirror.internal.futureagi.com/v2/ghcr.io/fineenvs/base": VALID_OCI_DIGEST,
+            "mirror.internal.futureagi.com/v2/ghcr.io/fineenvs/extra": OTHER_OCI_DIGEST,
+        },
+    )
+    with override_settings(
+        ENV_HUB_REGISTRY_MIRROR="https://mirror.internal.futureagi.com/v2"
+    ):
+        mirrored_doc = verify_upstream_lock(mirrored_archive, pin)
+    assert mirrored_doc["revision"] == VALID_SHA
+
+    # Tier 3 lock is hard-rejected with LICENSE_REFUSED.
+    tier3_archive = _build_valid_harbor_archive(
+        repo="FineEnvs/lock-check",
+        revision=VALID_SHA,
+        oci_digests={"ghcr.io/fineenvs/base": VALID_OCI_DIGEST},
+        tier=int(StorageTier.BYO),
+    )
+    with pytest.raises(UpstreamIndexError) as tier3_exc:
+        verify_upstream_lock(tier3_archive, pin)
+    assert tier3_exc.value.code is UpstreamErrorCode.LICENSE_REFUSED
 
 
 @pytest.mark.django_db
@@ -408,7 +488,82 @@ def test_execute_materialization_submits_public_via_submit_package() -> None:
 
     pin.refresh_from_db()
     assert pin.state == UpstreamPinState.CERTIFYING
-    assert pin.sealed_version_id == version.id
+    # Never set sealed_version while still CERTIFYING!
+    assert pin.sealed_version_id is None
+
+
+@pytest.mark.django_db
+def test_execute_materialization_promotes_certified_and_resets_state_on_error() -> None:
+    pin = _make_pin(
+        repo="FineEnvs/promote-certified",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+    archive_bytes = _build_valid_harbor_archive(
+        repo="FineEnvs/promote-certified",
+        handle="upstream",
+        env_name="harbor-promote-certified",
+    )
+
+    # 1. Error resets MATERIALIZING -> POINTER.
+    failing_mat = SandboxMaterializer(
+        sandbox_runner=lambda _p, _domains: (_ for _ in ()).throw(
+            RuntimeError("sandbox crash")
+        )
+    )
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            with pytest.raises(RuntimeError, match="sandbox crash"):
+                failing_mat.execute_materialization(pin)
+
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.POINTER
+
+    # 2. Certified version promotes to SEALED via promote_sealed_version().
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+    )
+
+    pub = ensure_upstream_publisher()
+    entry = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-promote-certified",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Certified",
+    )
+    certified_ver = EnvHubVersion.objects.create(
+        entry=entry,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.CERTIFIED,
+    )
+    ok_mat = SandboxMaterializer(submit_fn=lambda **_kw: (certified_ver, None))
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            returned = ok_mat.execute_materialization(
+                pin,
+                archive_bytes_provider=lambda _p: archive_bytes,
+            )
+
+    assert returned.pk == certified_ver.pk
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.SEALED
+    assert pin.sealed_version_id == certified_ver.id
 
 
 def test_lazy_default_materializer_registration() -> None:

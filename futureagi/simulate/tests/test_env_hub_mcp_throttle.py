@@ -63,7 +63,16 @@ def org() -> Organization:
 def test_throttle_contract_and_oss_only() -> None:
     assert issubclass(HubMcpAnonThrottle, HubAnonReadThrottle)
     assert HubMcpAnonThrottle.scope == "omega_hub_mcp_anon"
-    assert HubMcpAnonThrottle.rate == "240/min"
+    assert HubMcpAnonThrottle.rate == "120/min"
+
+    mcp_num, mcp_duration = HubMcpAnonThrottle().parse_rate(HubMcpAnonThrottle.rate)
+    rest_num, rest_duration = HubAnonReadThrottle().parse_rate(HubAnonReadThrottle.rate)
+    assert mcp_num is not None and mcp_duration is not None
+    assert rest_num is not None and rest_duration is not None
+    # MCP anonymous rate must never exceed 120/min or the public REST read rate.
+    assert (mcp_num / mcp_duration) <= (120 / 60)
+    assert (mcp_num / mcp_duration) <= (rest_num / rest_duration)
+
     source = inspect.getsource(mcp_throttles)
     assert "from ee" not in source
     assert "import ee" not in source

@@ -19,6 +19,7 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamIndexError,
 )
 from simulate.services.env_hub.importers.state import (
+    deterministic_workflow_id,
     record_pin_use,
     request_materialization,
 )
@@ -63,7 +64,7 @@ def test_request_materialization_transitions_and_is_idempotent() -> None:
     assert updated.state == UpstreamPinState.MATERIALIZING
     assert updated.materialize_attempts == 1
     assert updated.last_used_at is not None
-    assert wf_id is not None
+    assert wf_id == deterministic_workflow_id(pin)
     assert len(mat.calls) == 1
 
     # Second call while MATERIALIZING returns same workflow id without re-requesting.
@@ -114,6 +115,7 @@ def test_request_materialization_hard_forbids_tier3() -> None:
         (UpstreamPinState.REFUSED, False),
         (UpstreamPinState.TOMBSTONED, False),
         (UpstreamPinState.POINTER, True),
+        (UpstreamPinState.SEALED, True),
     ],
 )
 def test_request_materialization_forbids_terminal_or_tombstoned_pins(
@@ -132,6 +134,26 @@ def test_request_materialization_forbids_terminal_or_tombstoned_pins(
     assert exc_info.value.code is UpstreamErrorCode.UPSTREAM_GONE
     assert exc_info.value.status_code == 410
     assert mat.calls == []
+    pin.refresh_from_db()
+    assert pin.last_used_at is None
+
+
+@pytest.mark.django_db
+def test_request_materialization_resets_state_to_pointer_on_dispatch_error() -> None:
+    class _FailingMaterializer:
+        def request(self, pin: EnvHubUpstreamPin) -> str:
+            raise RuntimeError("temporal unreachable")
+
+    pin = _make_pin(
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.POINTER,
+        repo="FineEnvs/dispatch-error",
+    )
+    with pytest.raises(RuntimeError, match="temporal unreachable"):
+        request_materialization(pin, materializer=_FailingMaterializer())
+
+    pin.refresh_from_db()
+    assert pin.state == UpstreamPinState.POINTER
 
 
 @pytest.mark.django_db

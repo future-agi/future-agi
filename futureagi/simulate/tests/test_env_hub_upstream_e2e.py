@@ -7,6 +7,7 @@ import json
 import pytest
 from django.test import Client, override_settings
 
+from accounts.models.user import User
 from simulate.models.env_hub import EnvHubEntryStatus
 from simulate.models.env_hub_upstream import (
     EnvHubUpstreamPin,
@@ -145,7 +146,18 @@ def test_track_e_full_lifecycle_tiers_and_mcp_over_mounted_urls() -> None:
     assert t3_ref in by_ref
     assert by_ref[t3_ref]["hosting"] == "byo_only"
 
-    # 3. Prepare endpoint refuses Tier 3 with 409 BYO_ONLY (zero server bytes)
+    # 3. Prepare endpoint requires auth and refuses Tier 3 with 409 BYO_ONLY (zero server bytes)
+    anon_prep_t3 = client.post(
+        f"/simulate/api/hub/environments/upstream/{pin_t3.pointer_version.entry.name}/prepare/",
+        data=json.dumps({}),
+        content_type="application/json",
+    )
+    assert anon_prep_t3.status_code in (401, 403)
+
+    e2e_user = User.objects.create(
+        email="e2e-prepare@example.com", name="E2E User", is_active=True
+    )
+    client.force_login(e2e_user)
     prep_t3 = client.post(
         f"/simulate/api/hub/environments/upstream/{pin_t3.pointer_version.entry.name}/prepare/",
         data=json.dumps({}),

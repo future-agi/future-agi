@@ -43,11 +43,11 @@ from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
 from tfc.temporal.schedules.deployment_telemetry import (
     DEPLOYMENT_TELEMETRY_SCHEDULES,
 )
-from tfc.temporal.schedules.env_hub_upstream import (
-    ENV_HUB_UPSTREAM_SCHEDULES,
-)
 from tfc.temporal.schedules.enterprise_heartbeat import (
     ENTERPRISE_HEARTBEAT_SCHEDULES,
+)
+from tfc.temporal.schedules.env_hub_upstream import (
+    ENV_HUB_UPSTREAM_SCHEDULES,
 )
 from tfc.temporal.schedules.integrations import INTEGRATION_SCHEDULES
 from tfc.temporal.schedules.managed_tool_pricing import (

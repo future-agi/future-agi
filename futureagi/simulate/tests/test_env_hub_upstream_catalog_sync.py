@@ -5,7 +5,11 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from django.test import override_settings
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from omega_hub.models import Publisher
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
@@ -24,8 +28,10 @@ from simulate.models.env_hub_upstream import (
 )
 from simulate.serializers.env_hub import _derive_licenses, _derive_upstream_link
 from simulate.services.env_hub.importers.catalog_sync import (
+    UPSTREAM_IMPORTER_USER_EMAIL,
     UPSTREAM_PUBLISHER_HANDLE,
     ensure_upstream_publisher,
+    ensure_upstream_service_actor,
     make_upstream_slug,
     promote_sealed_version,
     upsert_pointer_version,
@@ -41,6 +47,9 @@ from simulate.services.env_hub.importers.contracts import (
 )
 from simulate.services.env_hub.importers.tiers import classify_tier, normalize_spdx
 from simulate.services.env_hub.licenses import LicenseHosting
+from simulate.services.env_hub.publishing import EnvHubPublishError, publish_version
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40
@@ -138,6 +147,7 @@ def test_ensure_upstream_publisher_idempotent_and_verified() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_upsert_pointer_version_open_and_upstream_link() -> None:
     ref = UpstreamRef(
         ecosystem=Ecosystem.HARBOR,
@@ -210,6 +220,7 @@ def test_upsert_pointer_version_open_and_upstream_link() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_upsert_pointer_version_tier3_byo_zero_bytes_guaranteed() -> None:
     ref = UpstreamRef(
         ecosystem=Ecosystem.VERIFIERS,
@@ -249,6 +260,7 @@ def test_upsert_pointer_version_tier3_byo_zero_bytes_guaranteed() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 @pytest.mark.parametrize("gated,private", [(True, False), (False, True)])
 def test_upsert_pointer_version_refuses_gated_or_private(
     gated: bool, private: bool
@@ -281,6 +293,7 @@ def test_upsert_pointer_version_refuses_gated_or_private(
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_promote_sealed_version_yanks_pointer_and_updates_pin() -> None:
     ref = UpstreamRef(
         ecosystem=Ecosystem.HARBOR,
@@ -362,3 +375,155 @@ def test_promote_sealed_version_forbids_tier3() -> None:
         promote_sealed_version(pin, sealed)
     assert exc_info.value.code is UpstreamErrorCode.LICENSE_REFUSED
     assert exc_info.value.status_code == 409
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
+def test_proprietary_license_never_published_publicly() -> None:
+    ref = UpstreamRef(
+        ecosystem=Ecosystem.HARBOR,
+        source_kind=SourceKind.HF_DATASET,
+        repo="PropOrg/proprietary-env",
+        revision=SHA_A,
+    )
+    probe = UpstreamProbe(ref=ref, card_license="LicenseRef-Proprietary")
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo=ref.repo,
+        revision=ref.revision,
+        tier=UpstreamStorageTier.BYO,
+        state=UpstreamPinState.DISCOVERED,
+        upstream_license_spdx="LicenseRef-Proprietary",
+    )
+
+    with pytest.raises(UpstreamIndexError) as exc_info:
+        upsert_pointer_version(pin, probe)
+    assert exc_info.value.code is UpstreamErrorCode.LICENSE_REFUSED
+    assert (
+        EnvHubEntry.no_workspace_objects.filter(name__contains="proprietary-env").count()
+        == 0
+    )
+
+    # Also verify publish_version() directly blocks proprietary and non-@upstream BYO pointers.
+    pub = ensure_upstream_publisher()
+    prop_entry = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-prop-direct-guard",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Prop Guard",
+        status=EnvHubEntryStatus.LISTED,
+    )
+    prop_ver = EnvHubVersion.objects.create(
+        entry=prop_entry,
+        version="0.1.0",
+        semver_key="000000.000001.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="LicenseRef-Proprietary",
+        commercial_safe=False,
+        byo_only=True,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        object_key="",
+        package_digest="",
+    )
+    with pytest.raises(EnvHubPublishError):
+        publish_version(prop_ver)
+
+    other_org = Organization.objects.create(name="Random Community Org")
+    other_pub = Publisher.objects.create(
+        handle="notupstream",
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=other_org,
+        display_name="Other Pub",
+        tier=Publisher.Tier.VERIFIED,
+    )
+    other_entry = EnvHubEntry.objects.create(
+        publisher=other_pub,
+        name="harbor-other-byo-guard",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Other BYO Guard",
+        status=EnvHubEntryStatus.LISTED,
+    )
+    other_ver = EnvHubVersion.objects.create(
+        entry=other_entry,
+        version="0.1.0",
+        semver_key="000000.000001.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="CC-BY-NC-4.0",
+        commercial_safe=False,
+        byo_only=True,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        object_key="",
+        package_digest="",
+    )
+    with pytest.raises(EnvHubPublishError):
+        publish_version(other_ver)
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=False)
+def test_upsert_pointer_version_raises_503_when_flag_off() -> None:
+    ref = UpstreamRef(
+        ecosystem=Ecosystem.HARBOR,
+        source_kind=SourceKind.HF_DATASET,
+        repo="FlagOffOrg/sample",
+        revision=SHA_A,
+    )
+    probe = UpstreamProbe(ref=ref, card_license="Apache-2.0")
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo=ref.repo,
+        revision=ref.revision,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.DISCOVERED,
+    )
+    with pytest.raises(UpstreamIndexError) as exc_info:
+        upsert_pointer_version(pin, probe)
+    assert exc_info.value.code is UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE
+    assert exc_info.value.status_code == 503
+
+
+@pytest.mark.django_db
+def test_ensure_upstream_service_actor_with_org_having_zero_admins() -> None:
+    zero_admin_org = Organization.objects.create(name="Zero Admin Upstream Org")
+    pub = ensure_upstream_publisher(owner_org=zero_admin_org)
+    assert (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization=zero_admin_org
+        ).count()
+        == 0
+    )
+
+    actor = ensure_upstream_service_actor(pub)
+    assert actor.email == UPSTREAM_IMPORTER_USER_EMAIL
+    assert actor.name == "Upstream Importer"
+    assert actor.is_active is True
+    assert OrganizationMembership.no_workspace_objects.filter(
+        user=actor,
+        organization=zero_admin_org,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    ).exists()
+
+    # Even if a human org admin exists, service actor never returns the human user.
+    human = User.objects.create(
+        email="human-admin@example.com", name="Human Admin", is_active=True
+    )
+    OrganizationMembership.objects.create(
+        user=human,
+        organization=zero_admin_org,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    actor_again = ensure_upstream_service_actor(pub)
+    assert actor_again.pk == actor.pk
+    assert actor_again.pk != human.pk

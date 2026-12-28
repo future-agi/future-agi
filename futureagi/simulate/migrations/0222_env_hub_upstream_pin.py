@@ -16,7 +16,8 @@ class Migration(migrations.Migration):
             fields=[
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
-                ("deleted", models.BooleanField(default=False)),
+                ("deleted", models.BooleanField(db_index=True, default=False)),
+                ("deleted_at", models.DateTimeField(blank=True, null=True)),
                 (
                     "id",
                     models.UUIDField(
@@ -135,6 +136,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="envhubupstreampin",
             constraint=models.UniqueConstraint(
+                condition=Q(deleted=False),
                 fields=("ecosystem", "repo", "subpath", "revision"),
                 name="uniq_envhub_upstream_pin",
             ),

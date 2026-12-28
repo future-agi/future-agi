@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -70,7 +72,7 @@ def _derive_upstream_uri(
                 return f"hf://datasets/{repo}@{revision}{suffix}"
             if source_kind == "hf_space":
                 return f"hf://spaces/{repo}@{revision}{suffix}"
-            return f"https://github.com/{repo}@{revision}{suffix}"
+            return f"gh://{repo}@{revision}{suffix}"
 
     links = entry.get("links")
     upstream_url = links.get("upstream") if isinstance(links, Mapping) else None
@@ -89,7 +91,7 @@ def _derive_upstream_uri(
         if match:
             repo, sha, subpath = match.groups()
             suffix = f"#{subpath}" if subpath else ""
-            return f"https://github.com/{repo}@{sha}{suffix}"
+            return f"gh://{repo}@{sha}{suffix}"
 
     return "hf://<org>/<repo>@<40-char-sha>"
 
@@ -126,14 +128,18 @@ def _trainer_snippet(
     tier: str,
     fetch_command: str,
 ) -> tuple[str, str]:
-    target = ors_name or f"{ref}@{version}"
+    ref_ver = f"{ref}@{version}" if version else ref
+    target = ors_name or ref_ver
+    serve_ref = ref_ver if tier == "hosted" else ref
+    quoted_serve_ref = shlex.quote(serve_ref)
+    quoted_target = shlex.quote(target)
+    quoted_verl_env_arg = shlex.quote(f"env.name={target}")
     if trainer == "alk":
         install_cmd = 'pip install "ai-learning-kit[env]"'
-        serve_ref = f"{ref}@{version}" if tier == "hosted" else ref
         snippet = (
             f"{install_cmd}\n"
             f"{fetch_command}\n"
-            f"alk env serve {serve_ref}\n"
+            f"alk env serve {quoted_serve_ref}\n"
         )
         return install_cmd, snippet
 
@@ -143,9 +149,9 @@ def _trainer_snippet(
             f"{install_cmd}\n"
             f"{fetch_command}\n"
             f"# Serve the environment over Open Reward Standard (ORS) for verl:\n"
-            f"alk env serve {ref}@{version} --port 8080 &\n"
+            f"alk env serve {quoted_serve_ref} --port 8080 &\n"
             f"python -m verl.trainer.main_ppo \\\n"
-            f"  env.name={target} \\\n"
+            f"  {quoted_verl_env_arg} \\\n"
             f"  env.ors_base_url=http://127.0.0.1:8080\n"
         )
         return install_cmd, snippet
@@ -156,9 +162,9 @@ def _trainer_snippet(
             f"{install_cmd}\n"
             f"{fetch_command}\n"
             f"# Serve the environment over Open Reward Standard (ORS) for SkyRL:\n"
-            f"alk env serve {ref}@{version} --port 8080 &\n"
+            f"alk env serve {quoted_serve_ref} --port 8080 &\n"
             f"skyrl train \\\n"
-            f"  --env-name {target} \\\n"
+            f"  --env-name {quoted_target} \\\n"
             f"  --env-url http://127.0.0.1:8080\n"
         )
         return install_cmd, snippet
@@ -169,11 +175,11 @@ def _trainer_snippet(
         f"{install_cmd}\n"
         f"{fetch_command}\n"
         f"# Connect TRL GRPOTrainer to the local ORS server:\n"
-        f"# alk env serve {ref}@{version} --port 8080\n"
+        f"# alk env serve {quoted_serve_ref} --port 8080\n"
         f"from alk.env.ors import ORSEnvironmentClient\n"
         f"client = ORSEnvironmentClient(\n"
         f'    base_url="http://127.0.0.1:8080",\n'
-        f'    env_name="{target}",\n'
+        f"    env_name={json.dumps(target)},\n"
         f")\n"
     )
     return install_cmd, snippet
@@ -200,24 +206,32 @@ def build_quickstart(
     hosting = str(entry.get("hosting") or "hosted")
     spdx = _derive_spdx(entry, upstream_pin)
     tier = _detect_tier(entry, upstream_pin)
+    ref_ver = f"{ref}@{version}" if version else ref
 
     notes: list[str] = []
     if tier == "byo":
         upstream_uri = _derive_upstream_uri(entry, upstream_pin)
-        fetch_command = (
-            f"export HF_TOKEN=<your-hf-token> && "
-            f"alk env import {upstream_uri} --accept-license {spdx}"
-        )
+        quoted_uri = shlex.quote(upstream_uri)
+        quoted_spdx = shlex.quote(spdx)
+        if upstream_uri.startswith("gh://"):
+            fetch_command = (
+                f"alk env import {quoted_uri} --accept-license {quoted_spdx}"
+            )
+        else:
+            fetch_command = (
+                f"export HF_TOKEN=<your-hf-token> && "
+                f"alk env import {quoted_uri} --accept-license {quoted_spdx}"
+            )
         notes.append(
             "Bring-your-own environment: upstream bytes are not hosted by Future AGI and must be imported directly with explicit license acknowledgment."
         )
     elif tier == "pointer":
-        fetch_command = f"alk env fetch {ref}"
+        fetch_command = f"alk env fetch {shlex.quote(ref)}"
         notes.append(
             "Tier 2 pointer: environment artifacts will be fetched and materialized on first use."
         )
     else:
-        fetch_command = f"alk env pull {ref}@{version}"
+        fetch_command = f"alk env pull {shlex.quote(ref_ver)}"
 
     install_cmd, snippet = _trainer_snippet(
         trainer=trainer,

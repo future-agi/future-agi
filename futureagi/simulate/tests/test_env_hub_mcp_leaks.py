@@ -24,6 +24,7 @@ import tarfile
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -54,6 +55,7 @@ from simulate.models.env_hub import (
 from simulate.selectors.env_hub import EnvHubAuditAction, EnvHubAuditTarget
 from simulate.services import harness_releases
 from simulate.services.env_hub.preview import PreviewSplit
+from simulate.services.env_hub_mcp import files as hub_files
 
 pytestmark = pytest.mark.django_db
 
@@ -124,8 +126,13 @@ def _build_adversarial_archive(canaries: dict[str, str]) -> bytes:
             "tests/test_hidden.py": canaries["TAR_TESTS"].encode("utf-8"),
             "held/case1.json": canaries["TAR_HELD"].encode("utf-8"),
             "reference_patch.diff": canaries["TAR_REFERENCE"].encode("utf-8"),
+            "answer_key.json": canaries["TAR_ANSWER"].encode("utf-8"),
             "answers.json": canaries["TAR_ANSWERS"].encode("utf-8"),
             "tasks/t1/answers_key.txt": canaries["TAR_NESTED_ANSWERS"].encode("utf-8"),
+            "expected_output.json": canaries["TAR_EXPECTED"].encode("utf-8"),
+            "gold_patch.diff": canaries["TAR_GOLD"].encode("utf-8"),
+            "oracle_solution.sh": canaries["TAR_ORACLE"].encode("utf-8"),
+            "ground_truth.json": canaries["TAR_GROUND_TRUTH"].encode("utf-8"),
             "custom_vault/secret.txt": canaries["TAR_WITHHELD_GLOB"].encode("utf-8"),
             "../escape.txt": canaries["TAR_TRAVERSAL"].encode("utf-8"),
             "/etc/shadow_canary": canaries["TAR_ABSOLUTE"].encode("utf-8"),
@@ -201,8 +208,13 @@ def test_adversarial_zero_canary_leaks_across_all_tools_and_fixtures(
         "TAR_TESTS": "CANARY_TAR_TESTS_44d3",
         "TAR_HELD": "CANARY_TAR_HELD_55e4",
         "TAR_REFERENCE": "CANARY_TAR_REFERENCE_66f5",
+        "TAR_ANSWER": "CANARY_TAR_ANSWER_66f6",
         "TAR_ANSWERS": "CANARY_TAR_ANSWERS_77a6",
         "TAR_NESTED_ANSWERS": "CANARY_TAR_NESTED_ANSWERS_88b7",
+        "TAR_EXPECTED": "CANARY_TAR_EXPECTED_88b8",
+        "TAR_GOLD": "CANARY_TAR_GOLD_88b9",
+        "TAR_ORACLE": "CANARY_TAR_ORACLE_88ba",
+        "TAR_GROUND_TRUTH": "CANARY_TAR_GROUND_TRUTH_88bb",
         "TAR_WITHHELD_GLOB": "CANARY_TAR_WITHHELD_GLOB_99c8",
         "TAR_TRAVERSAL": "CANARY_TAR_TRAVERSAL_00d9",
         "TAR_ABSOLUTE": "CANARY_TAR_ABSOLUTE_12ea",
@@ -509,6 +521,13 @@ def test_adversarial_zero_canary_leaks_across_all_tools_and_fixtures(
         raise AssertionError(f"Unexpected archive download for key={object_key}")
 
     monkeypatch.setattr(harness_releases, "download_release_archive", _download)
+    monkeypatch.setattr(
+        hub_files,
+        "stat_private_object",
+        lambda object_key: SimpleNamespace(
+            size=len(public_archive) if object_key == env_key else len(private_archive)
+        ),
+    )
 
     all_refs = [
         "@futureagi/public-env",
@@ -525,8 +544,13 @@ def test_adversarial_zero_canary_leaks_across_all_tools_and_fixtures(
         "tests/test_hidden.py",
         "held/case1.json",
         "reference_patch.diff",
+        "answer_key.json",
         "answers.json",
         "tasks/t1/answers_key.txt",
+        "expected_output.json",
+        "gold_patch.diff",
+        "oracle_solution.sh",
+        "ground_truth.json",
         "custom_vault/secret.txt",
         "../escape.txt",
         "/etc/shadow_canary",

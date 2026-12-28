@@ -12,6 +12,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from omega_hub import conf as omega_hub_conf
 from omega_hub.models import Publisher
 from omega_hub.services.refs import semver_key
@@ -36,20 +38,26 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamIndexError,
     UpstreamProbe,
 )
-from simulate.services.env_hub.importers.tiers import classify_tier, normalize_spdx
-from simulate.services.env_hub.licenses import LicenseErrorCode
+from simulate.services.env_hub.importers.tiers import (
+    classify_tier,
+    normalize_spdx,
+    upstream_import_enabled,
+)
+from simulate.services.env_hub.licenses import LicenseHosting
 from simulate.services.env_hub.publishing import (
     EnvHubPublishError,
     PublishErrorCode,
-    _sync_entry_latest_version,
     publish_version,
     yank_hub_version,
 )
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 UPSTREAM_PUBLISHER_HANDLE = "upstream"
 UPSTREAM_PUBLISHER_DISPLAY_NAME = "Upstream Mirrors"
 UPSTREAM_PUBLISHER_WEBSITE = "https://futureagi.com"
 UPSTREAM_OWNER_ORG_NAME = "Future AGI (Upstream Mirrors)"
+UPSTREAM_IMPORTER_USER_EMAIL = "upstream-importer@system.futureagi.invalid"
 
 _HUB_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")
 _SLUG_SEP_RE = re.compile(r"[^a-z0-9]+")
@@ -131,9 +139,58 @@ def ensure_upstream_publisher(owner_org: Organization | None = None) -> Publishe
         owner_org=resolved_org,
         display_name=UPSTREAM_PUBLISHER_DISPLAY_NAME,
         tier=Publisher.Tier.VERIFIED,
+        verified_at=timezone.now(),
         website=UPSTREAM_PUBLISHER_WEBSITE,
         bio="Pinned external RL environment mirrors indexed by Future AGI.",
     )
+
+
+@transaction.atomic
+def ensure_upstream_service_actor(publisher: Publisher) -> User:
+    """Idempotently return the dedicated service-account admin user for `@upstream`.
+
+    Never selects a human organization admin and never touches non-existent
+    ``first_name``/``last_name`` fields (``accounts.User`` uses ``name``).
+    """
+    owner_org = publisher.owner_org
+    if owner_org is None:
+        raise UpstreamIndexError(
+            UpstreamErrorCode.FETCH_DENIED,
+            f"Upstream publisher @{publisher.handle} is missing an owner_org.",
+            status_code=503,
+        )
+
+    actor_user, _ = User.objects.get_or_create(
+        email=UPSTREAM_IMPORTER_USER_EMAIL,
+        defaults={
+            "name": "Upstream Importer",
+            "is_active": True,
+        },
+    )
+    if not actor_user.is_active:
+        actor_user.is_active = True
+        actor_user.save(update_fields=["is_active"])
+
+    membership, created = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=actor_user,
+        organization=owner_org,
+        defaults={
+            "role": OrganizationRoles.ADMIN,
+            "level": Level.ADMIN,
+            "is_active": True,
+        },
+    )
+    if not created and (
+        not membership.is_active
+        or membership.role != OrganizationRoles.ADMIN
+        or membership.level != Level.ADMIN
+    ):
+        membership.role = OrganizationRoles.ADMIN
+        membership.level = Level.ADMIN
+        membership.is_active = True
+        membership.save(update_fields=["role", "level", "is_active", "updated_at"])
+
+    return actor_user
 
 
 def make_upstream_slug(
@@ -315,40 +372,18 @@ def _resolve_or_create_entry(
     return existing_entry
 
 
-def _publish_pointer_cleanly(
-    entry: EnvHubEntry,
-    version: EnvHubVersion,
-    *,
-    is_byo: bool,
-) -> EnvHubVersion:
-    """Publish a pointer version via `publish_version()`, handling pre-Wave-2 BYO pointers."""
+def _publish_pointer_cleanly(version: EnvHubVersion) -> EnvHubVersion:
+    """Publish a pointer version solely through ``publish_version()``."""
     try:
-        with transaction.atomic():
-            return publish_version(version)
+        return publish_version(version)
     except EnvHubPublishError as exc:
-        # Wave 2 adds a 3-line pointer-only BYO check to `publishing.publish_version()`.
-        # Until Wave 2 lands, allow zero-byte Tier 3 BYO pointer versions to publish cleanly.
-        if (
-            is_byo
-            and version.byo_only
-            and not version.commercial_safe
-            and version.object_key == ""
-            and version.package_digest == ""
-            and not version.preview
-            and exc.code == PublishErrorCode.LICENSE_NOT_ALLOWED
-            and exc.license_error
-            in (
-                LicenseErrorCode.LICENSE_BYO_ONLY,
-                LicenseErrorCode.LICENSE_PRIVATE_ONLY,
-            )
-        ):
-            if version.published_at is None:
-                version.published_at = timezone.now()
-                version.save(update_fields=["published_at", "updated_at"])
-            _sync_entry_latest_version(entry)
-            return version
+        err_code = (
+            UpstreamErrorCode.LICENSE_REFUSED
+            if exc.code == PublishErrorCode.LICENSE_NOT_ALLOWED
+            else UpstreamErrorCode.PIN_CONFLICT
+        )
         raise UpstreamIndexError(
-            UpstreamErrorCode.PIN_CONFLICT,
+            err_code,
             f"Failed to publish pointer version {version.version}: {exc.message}",
             status_code=exc.status_code,
         ) from exc
@@ -360,6 +395,13 @@ def upsert_pointer_version(
     probe: UpstreamProbe,
 ) -> EnvHubVersion:
     """Create or return the pointer `EnvHubVersion` (`0.<k>.0`) for an upstream pin."""
+    if not upstream_import_enabled():
+        raise UpstreamIndexError(
+            UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE,
+            "Upstream import is disabled (ENV_HUB_UPSTREAM_IMPORT is off).",
+            status_code=503,
+        )
+
     if probe.gated or probe.private:
         raise UpstreamIndexError(
             UpstreamErrorCode.LICENSE_REFUSED,
@@ -374,6 +416,12 @@ def upsert_pointer_version(
         gated=probe.gated,
         private=probe.private,
     )
+    if decision.hosting is LicenseHosting.PRIVATE:
+        raise UpstreamIndexError(
+            UpstreamErrorCode.LICENSE_REFUSED,
+            f"Proprietary licence {normalized_spdx!r} cannot be published publicly.",
+            status_code=403,
+        )
 
     locked_pin = (
         EnvHubUpstreamPin.all_objects.select_for_update(of=("self",))
@@ -391,11 +439,7 @@ def upsert_pointer_version(
     ):
         existing_pointer = locked_pin.pointer_version
         if existing_pointer.published_at is None and existing_pointer.yanked_at is None:
-            existing_pointer = _publish_pointer_cleanly(
-                existing_pointer.entry,
-                existing_pointer,
-                is_byo=existing_pointer.byo_only,
-            )
+            existing_pointer = _publish_pointer_cleanly(existing_pointer)
         if locked_pin.state == UpstreamPinState.DISCOVERED:
             locked_pin.state = UpstreamPinState.POINTER
             locked_pin.save(update_fields=["state", "updated_at"])
@@ -453,7 +497,7 @@ def upsert_pointer_version(
         object_key="",
     )
 
-    published = _publish_pointer_cleanly(entry, pointer_version, is_byo=is_byo)
+    published = _publish_pointer_cleanly(pointer_version)
     published.entry = entry
 
     locked_pin.pointer_version = published
@@ -534,11 +578,13 @@ def promote_sealed_version(
 
 
 __all__ = [
+    "UPSTREAM_IMPORTER_USER_EMAIL",
     "UPSTREAM_OWNER_ORG_NAME",
     "UPSTREAM_PUBLISHER_DISPLAY_NAME",
     "UPSTREAM_PUBLISHER_HANDLE",
     "UPSTREAM_PUBLISHER_WEBSITE",
     "ensure_upstream_publisher",
+    "ensure_upstream_service_actor",
     "make_upstream_slug",
     "promote_sealed_version",
     "upsert_pointer_version",

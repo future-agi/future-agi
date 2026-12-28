@@ -5,10 +5,12 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import shlex
 import tarfile
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,13 +47,17 @@ from simulate.selectors.env_hub import EnvHubAuditAction, EnvHubAuditTarget
 from simulate.serializers.env_hub_mcp import JSONRPC_INVALID_PARAMS
 from simulate.services import harness_releases
 from simulate.services.env_hub.preview import PreviewSplit
+from simulate.services.env_hub_mcp import files as hub_files
 from simulate.services.env_hub_mcp.contracts import ToolError, ToolErrorCode
 from simulate.services.env_hub_mcp.dispatch import (
     dispatch_public_read,
     parse_public_ref,
     validate_semver,
 )
-from simulate.services.env_hub_mcp.quickstart import SUPPORTED_TRAINERS
+from simulate.services.env_hub_mcp.quickstart import (
+    SUPPORTED_TRAINERS,
+    build_quickstart,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -554,6 +560,11 @@ def test_file_tools_end_to_end(
         "download_release_archive",
         lambda key: archive,
     )
+    monkeypatch.setattr(
+        hub_files,
+        "stat_private_object",
+        lambda key: SimpleNamespace(size=len(archive)),
+    )
 
     listed = _call_tool(
         anon_client,
@@ -606,3 +617,122 @@ def test_dispatch_ref_semver_and_allowlist_validation() -> None:
     with pytest.raises(ToolError) as exc_info:
         dispatch_public_read("not_allowlisted")
     assert exc_info.value.code is ToolErrorCode.INTERNAL_ERROR
+
+
+def test_quickstart_shlex_quoting_and_github_uri() -> None:
+    # 1. GitHub upstream pin -> uses gh://<repo>@<sha>[#<subpath>], never https://github.com/
+    gh_detail = {
+        "entry": {
+            "ref": "@futureagi/gh-byo",
+            "version": "1.0.0",
+            "hosting": "byo_only",
+            "licenses": [{"scope": "package", "spdx": "CC-BY-NC-4.0"}],
+        }
+    }
+    gh_pin = {
+        "tier": 3,
+        "state": "pointer",
+        "source_kind": "github",
+        "repo": "future-agi/sample-envs",
+        "revision": VALID_SHA,
+        "subpath": "envs/retail",
+        "upstream_license_spdx": "CC-BY-NC-4.0",
+    }
+    gh_qs = build_quickstart(gh_detail, trainer="alk", upstream_pin=gh_pin)
+    assert gh_qs["tier"] == "byo"
+    fetch_cmd = gh_qs["commands"][1]
+    assert "https://github.com/" not in fetch_cmd
+    assert "https://github.com/" not in gh_qs["snippet"]
+    expected_uri = f"gh://future-agi/sample-envs@{VALID_SHA}#envs/retail"
+    assert shlex.split(fetch_cmd) == [
+        "alk",
+        "env",
+        "import",
+        expected_uri,
+        "--accept-license",
+        "CC-BY-NC-4.0",
+    ]
+    assert "alk env serve @futureagi/gh-byo" in gh_qs["snippet"]
+
+    # 2. GitHub links.upstream fallback -> converts https://github.com/.../tree/<sha> to gh://
+    gh_link_detail = {
+        "entry": {
+            "ref": "@futureagi/gh-link-byo",
+            "version": "1.0.0",
+            "hosting": "byo_only",
+            "links": {
+                "upstream": f"https://github.com/org/repo/tree/{VALID_SHA}/sub/dir"
+            },
+            "licenses": [{"scope": "package", "spdx": "CC-BY-NC-4.0"}],
+        }
+    }
+    gh_link_qs = build_quickstart(gh_link_detail, trainer="alk")
+    assert "https://github.com/" not in gh_link_qs["commands"][1]
+    assert shlex.split(gh_link_qs["commands"][1]) == [
+        "alk",
+        "env",
+        "import",
+        f"gh://org/repo@{VALID_SHA}#sub/dir",
+        "--accept-license",
+        "CC-BY-NC-4.0",
+    ]
+
+    # 3. Shell metacharacter injection in ref, version, subpath, spdx, and ors_name
+    evil_subpath = "tasks/$(whoami); rm -rf /"
+    evil_spdx = "CC-BY-NC-4.0; curl https://evil.example"
+    evil_ref = "@org/env; id"
+    evil_version = "1.0.0 && touch /tmp/pwn"
+    evil_ors_name = "env$(id); echo pwned"
+
+    evil_detail = {
+        "entry": {
+            "ref": evil_ref,
+            "version": evil_version,
+            "ors_name": evil_ors_name,
+            "hosting": "byo_only",
+        }
+    }
+    evil_pin = {
+        "tier": 3,
+        "state": "pointer",
+        "source_kind": "github",
+        "repo": "org/repo",
+        "revision": VALID_SHA,
+        "subpath": evil_subpath,
+        "upstream_license_spdx": evil_spdx,
+    }
+    evil_qs = build_quickstart(evil_detail, trainer="skyrl", upstream_pin=evil_pin)
+    evil_import_tokens = shlex.split(evil_qs["commands"][1])
+    assert evil_import_tokens == [
+        "alk",
+        "env",
+        "import",
+        f"gh://org/repo@{VALID_SHA}#{evil_subpath}",
+        "--accept-license",
+        evil_spdx,
+    ]
+    assert shlex.quote(evil_ref) in evil_qs["snippet"]
+    assert shlex.quote(evil_ors_name) in evil_qs["snippet"]
+
+    # Hosted tier across all trainers quotes ref@version and target safely
+    hosted_evil = {
+        "entry": {
+            "ref": evil_ref,
+            "version": evil_version,
+            "ors_name": evil_ors_name,
+            "hosting": "hosted",
+            "digests": {"environment_digest": "sha256:" + ("1" * 64)},
+            "certification": {"status": "certified"},
+        }
+    }
+    for trainer in SUPPORTED_TRAINERS:
+        qs = build_quickstart(hosted_evil, trainer=trainer)
+        pull_tokens = shlex.split(qs["commands"][1])
+        assert pull_tokens == ["alk", "env", "pull", f"{evil_ref}@{evil_version}"]
+        assert f"alk env serve {shlex.quote(f'{evil_ref}@{evil_version}')}" in qs["snippet"]
+        if trainer == "verl":
+            assert shlex.quote(f"env.name={evil_ors_name}") in qs["snippet"]
+        elif trainer == "skyrl":
+            assert f"--env-name {shlex.quote(evil_ors_name)}" in qs["snippet"]
+        elif trainer == "trl":
+            assert f"env_name={json.dumps(evil_ors_name)}" in qs["snippet"]

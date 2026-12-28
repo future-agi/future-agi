@@ -5,24 +5,26 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import AllowAny
-from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from omega_hub.throttles import HubAnonReadThrottle
+from omega_hub.throttles import HubUserReadThrottle
 from simulate.serializers.env_hub_upstream import (
+    UpstreamPrepareErrorResponseSerializer,
     UpstreamPrepareRequestSerializer,
     UpstreamPrepareResponseSerializer,
+    normalize_and_validate_handle,
+    validate_environment_name,
 )
 from simulate.services.env_hub.importers.materialize import (
     prepare_upstream_entry,
     public_api_enabled,
     upstream_import_enabled,
 )
+from simulate.views.env_hub import EnvHubPrivateAPIView
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
@@ -30,23 +32,30 @@ from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 _NOT_FOUND_DETAIL = "Not found."
 
 
-class EnvHubUpstreamPrepareView(APIView):
+class HubUpstreamPrepareThrottle(HubUserReadThrottle):
+    """Per-account write throttle guarding pull-through E2B materialization."""
+
+    scope = "env_hub_upstream_prepare"
+    rate = "30/min"
+
+    def allow_request(self, request: Request, view: Any) -> bool:
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return True
+        return super().allow_request(request, view)
+
+
+class EnvHubUpstreamPrepareView(EnvHubPrivateAPIView):
     """POST /simulate/api/hub/environments/{handle}/{name}/prepare/."""
 
-    versioning_class = None
-    authentication_classes: list[Any] = []
-    permission_classes = [AllowAny]
-    throttle_classes = [HubAnonReadThrottle]
-    renderer_classes = [JSONRenderer]
+    throttle_classes = [HubUpstreamPrepareThrottle]
     http_method_names = ["post", "options"]
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if not (public_api_enabled() and upstream_import_enabled()):
             raise NotFound(detail=_NOT_FOUND_DETAIL)
-        super().initial(request, *args, **kwargs)
+        APIView.initial(self, request, *args, **kwargs)
 
     @validated_request(
-        security=[],
         request_serializer=UpstreamPrepareRequestSerializer,
         request_methods=["POST"],
         strict_request_validation=False,
@@ -54,13 +63,38 @@ class EnvHubUpstreamPrepareView(APIView):
             200: UpstreamPrepareResponseSerializer,
             202: UpstreamPrepareResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            401: ApiTextErrorResponseSerializer,
+            403: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
-            409: ApiTextErrorResponseSerializer,
-            410: ApiTextErrorResponseSerializer,
+            409: UpstreamPrepareErrorResponseSerializer,
+            410: UpstreamPrepareErrorResponseSerializer,
+            429: ApiTextErrorResponseSerializer,
             501: ApiTextErrorResponseSerializer,
         },
     )
     def post(self, request: Request, handle: str, name: str) -> Response:
+        try:
+            normalized_handle = normalize_and_validate_handle(handle)
+        except serializers.ValidationError as exc:
+            return Response(
+                build_error_envelope(
+                    {"handle": exc.detail},
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validated_name = validate_environment_name(name)
+        except serializers.ValidationError as exc:
+            return Response(
+                build_error_envelope(
+                    {"name": exc.detail},
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         raw_body = request.data if request.data is not None else {}
         if not isinstance(raw_body, Mapping):
             return Response(
@@ -71,27 +105,7 @@ class EnvHubUpstreamPrepareView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        merged_input: dict[str, Any] = dict(raw_body)
-        if "handle" in merged_input and str(merged_input["handle"]).lstrip("@") != handle.lstrip("@"):
-            return Response(
-                build_error_envelope(
-                    {"handle": "Body handle does not match URL path handle."},
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                ),
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if "name" in merged_input and str(merged_input["name"]) != name:
-            return Response(
-                build_error_envelope(
-                    {"name": "Body name does not match URL path name."},
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                ),
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        merged_input["handle"] = handle
-        merged_input["name"] = name
-
-        serializer = UpstreamPrepareRequestSerializer(data=merged_input)
+        serializer = UpstreamPrepareRequestSerializer(data=dict(raw_body))
         if not serializer.is_valid():
             return Response(
                 build_error_envelope(
@@ -103,8 +117,8 @@ class EnvHubUpstreamPrepareView(APIView):
 
         validated = serializer.validated_data
         result = prepare_upstream_entry(
-            validated["handle"],
-            validated["name"],
+            normalized_handle,
+            validated_name,
             requested_version=validated.get("version"),
         )
         if result.error_code is not None:
@@ -123,4 +137,5 @@ class EnvHubUpstreamPrepareView(APIView):
 
 __all__ = [
     "EnvHubUpstreamPrepareView",
+    "HubUpstreamPrepareThrottle",
 ]

@@ -5,8 +5,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
+from email.message import Message
+import io
+import json
+import urllib.error
+from unittest.mock import patch
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 
 from simulate.models.env_hub import (
@@ -23,7 +29,10 @@ from simulate.models.env_hub_upstream import (
     UpstreamSourceKind,
     UpstreamStorageTier,
 )
-from simulate.selectors.env_hub_upstream import pin_for_ref
+from simulate.selectors.env_hub_upstream import (
+    pin_for_ref,
+    tombstoned_evictable_pins,
+)
 from simulate.services.env_hub.importers.catalog_sync import (
     promote_sealed_version,
     upsert_pointer_version,
@@ -39,7 +48,15 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamRef,
 )
 from simulate.services.env_hub.importers.indexer import index_probe
-from simulate.services.env_hub.importers.refresh import run_eviction, run_health_checks
+from simulate.services.env_hub.importers.refresh import (
+    run_eviction,
+    run_health_checks,
+    sweep_stale_materializing_pins,
+)
+from simulate.services.env_hub.importers.sources import (
+    HfUpstreamSource,
+    _fetch_json_metadata,
+)
 from simulate.services.env_hub.publishing import is_version_blocked
 
 SHA_1 = "1" * 40
@@ -105,6 +122,7 @@ def _create_indexed_pin(
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_health_checks_healthy_moved_and_transient_failsafe() -> None:
     p_healthy = _create_indexed_pin("Org/healthy-env")
     p_moved = _create_indexed_pin("Org/moved-env")
@@ -149,6 +167,7 @@ def test_health_checks_healthy_moved_and_transient_failsafe() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_health_checks_10_percent_blast_radius_guard_aborts_tombstones() -> None:
     pins = [_create_indexed_pin(f"GuardOrg/env-{i}") for i in range(6)]
     source = MapHeadSource(
@@ -177,6 +196,7 @@ def test_health_checks_10_percent_blast_radius_guard_aborts_tombstones() -> None
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_health_checks_tier_specific_tombstones_and_relicense_block() -> None:
     t1 = _create_indexed_pin("TierOrg/tier1-featured", spdx="Apache-2.0", featured=True)
     t2 = _create_indexed_pin("TierOrg/tier2-longtail", spdx="MIT", featured=False)
@@ -238,6 +258,7 @@ def test_health_checks_tier_specific_tombstones_and_relicense_block() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_run_eviction_cold_tier2_keeps_bytes_and_aged_tombstone_blocks_digests() -> None:
     now = timezone.now()
 
@@ -310,3 +331,189 @@ def test_run_eviction_cold_tier2_keeps_bytes_and_aged_tombstone_blocks_digests()
     assert aged_pin.state == UpstreamPinState.TOMBSTONED
     assert aged_sealed.object_key == ""
     assert is_version_blocked(aged_sealed) is True
+
+
+@pytest.mark.django_db
+def test_sweep_stale_materializing_pins_resets_stuck_pins_only() -> None:
+    now = timezone.now()
+    stale_pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="StaleOrg/stuck",
+        revision=SHA_1,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+    fresh_pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="StaleOrg/fresh",
+        revision=SHA_2,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+    EnvHubUpstreamPin.objects.filter(pk=stale_pin.pk).update(
+        updated_at=now - timedelta(minutes=90)
+    )
+    EnvHubUpstreamPin.objects.filter(pk=fresh_pin.pk).update(
+        updated_at=now - timedelta(minutes=10)
+    )
+
+    reset_count = sweep_stale_materializing_pins(stale_after_minutes=60, now=now)
+    assert reset_count == 1
+    stale_pin.refresh_from_db()
+    fresh_pin.refresh_from_db()
+    assert stale_pin.state == UpstreamPinState.POINTER
+    assert fresh_pin.state == UpstreamPinState.MATERIALIZING
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
+def test_moved_pin_reclassifies_license_and_refuses_proprietary() -> None:
+    p_byo_move = _create_indexed_pin("MoveLicOrg/to-byo", spdx="Apache-2.0", featured=True)
+    p_prop_move = _create_indexed_pin("MoveLicOrg/to-prop", spdx="Apache-2.0")
+
+    source = MapHeadSource(
+        outcomes={
+            "MoveLicOrg/to-byo": HeadResult(
+                status=HeadStatus.MOVED,
+                current_revision=SHA_2,
+                current_license_spdx="CC-BY-NC-4.0",
+            ),
+            "MoveLicOrg/to-prop": HeadResult(
+                status=HeadStatus.MOVED,
+                current_revision=SHA_3,
+                current_license_spdx="LicenseRef-Proprietary",
+            ),
+        }
+    )
+    summary = run_health_checks(source)
+    assert summary.moved == 2
+    assert summary.new_pins_created == 1
+
+    byo_new = pin_for_ref(Ecosystem.HARBOR, "MoveLicOrg/to-byo", "", SHA_2)
+    assert byo_new is not None
+    assert byo_new.tier == UpstreamStorageTier.BYO
+    assert byo_new.featured is False
+    assert byo_new.upstream_license_spdx == "CC-BY-NC-4.0"
+
+    assert pin_for_ref(Ecosystem.HARBOR, "MoveLicOrg/to-prop", "", SHA_3) is None
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
+def test_blast_radius_guard_trips_on_transient_storm_and_recent_use_does_not_delay_eviction() -> None:
+    pins = [_create_indexed_pin(f"StormOrg/env-{i}") for i in range(4)]
+    source = MapHeadSource(
+        outcomes={
+            "StormOrg/env-0": HeadResult(status=HeadStatus.TRANSIENT_ERROR),
+            "StormOrg/env-1": HeadResult(status=HeadStatus.TRANSIENT_ERROR),
+            "StormOrg/env-2": HeadResult(status=HeadStatus.TRANSIENT_ERROR),
+            "StormOrg/env-3": HeadResult(status=HeadStatus.GONE),
+        }
+    )
+    summary = run_health_checks(source)
+    assert summary.guard_tripped is True
+    assert summary.tombstoned == 0
+    for pin in pins:
+        pin.refresh_from_db()
+        assert pin.tombstoned_at is None
+
+    # Tombstoned pin with recent last_used_at MUST STILL be evictable once tombstoned_at <= cutoff.
+    now = timezone.now()
+    tomb_pin = pins[0]
+    EnvHubUpstreamPin.objects.filter(pk=tomb_pin.pk).update(
+        tombstoned_at=now - timedelta(days=35),
+        last_used_at=now - timedelta(hours=1),
+    )
+    evictable_ids = [
+        p.id for p in tombstoned_evictable_pins(now - timedelta(days=30), limit=50)
+    ]
+    assert tomb_pin.id in evictable_ids
+
+
+def test_sources_redirect_rejection_and_relicense_detection() -> None:
+    def _redirect_err(url: str, location: str) -> urllib.error.HTTPError:
+        hdrs = Message()
+        hdrs["Location"] = location
+        return urllib.error.HTTPError(
+            url, 302, "Found", hdrs, io.BytesIO(b"")
+        )
+
+    # 1. Redirect to disallowed external host or metadata IP is hard-rejected.
+    with (
+        patch(
+            "simulate.services.env_hub.importers.sources.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ),
+        patch(
+            "simulate.services.env_hub.importers.sources.urllib.request.OpenerDirector.open",
+            side_effect=_redirect_err(
+                "https://huggingface.co/api/datasets/org/repo",
+                "https://evil.example.com/steal",
+            ),
+        ),
+    ):
+        with pytest.raises(UpstreamIndexError) as exc_info:
+            _fetch_json_metadata("https://huggingface.co/api/datasets/org/repo")
+        assert exc_info.value.code is UpstreamErrorCode.FETCH_DENIED
+
+    # 2. Cross-host redirect to another allowlisted host drops Authorization header.
+    seen_auth_headers: list[str | None] = []
+
+    class _FakeResp:
+        status = 200
+
+        def read(self, _n: int = -1) -> bytes:
+            return json.dumps({"ok": True}).encode("utf-8")
+
+        def __enter__(self) -> _FakeResp:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    def _fake_open(req: object, timeout: float = 15.0) -> _FakeResp:
+        url = getattr(req, "full_url", "")
+        headers = getattr(req, "headers", {})
+        seen_auth_headers.append(headers.get("Authorization"))
+        if url.startswith("https://huggingface.co/"):
+            raise _redirect_err(url, "https://api.github.com/repos/org/repo")
+        return _FakeResp()
+
+    with (
+        patch.dict("os.environ", {"HF_TOKEN": "hf_secret_token"}),
+        patch(
+            "simulate.services.env_hub.importers.sources.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ),
+        patch(
+            "simulate.services.env_hub.importers.sources.urllib.request.OpenerDirector.open",
+            side_effect=_fake_open,
+        ),
+    ):
+        status_code, payload = _fetch_json_metadata(
+            "https://huggingface.co/api/datasets/org/repo"
+        )
+    assert status_code == 200
+    assert payload == {"ok": True}
+    assert seen_auth_headers == ["Bearer hf_secret_token", None]
+
+    # 3. HfUpstreamSource.head emits RELICENSED when repo HEAD card license differs from pinned revision.
+    ref = UpstreamRef(
+        ecosystem=Ecosystem.HARBOR,
+        source_kind=SourceKind.HF_DATASET,
+        repo="RelicOrg/demo",
+        revision=SHA_1,
+    )
+    src = HfUpstreamSource(seeds=())
+    with patch(
+        "simulate.services.env_hub.importers.sources._fetch_json_metadata",
+        side_effect=[
+            (200, {"sha": SHA_1, "cardData": {"license": "apache-2.0"}}),
+            (200, {"sha": SHA_2, "cardData": {"license": "cc-by-nd-4.0"}}),
+        ],
+    ):
+        head_res = src.head(ref)
+    assert head_res.status is HeadStatus.RELICENSED
+    assert head_res.current_license_spdx == "CC-BY-ND-4.0"

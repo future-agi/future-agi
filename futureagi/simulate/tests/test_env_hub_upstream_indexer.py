@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import pytest
+from django.test import override_settings
 
 from simulate.models.env_hub import EnvHubEntry
 from simulate.models.env_hub_upstream import (
@@ -28,6 +29,8 @@ from simulate.services.env_hub.importers.contracts import (
     HeadResult,
     HeadStatus,
     SourceKind,
+    UpstreamErrorCode,
+    UpstreamIndexError,
     UpstreamProbe,
     UpstreamRef,
 )
@@ -59,6 +62,7 @@ class FakeSource:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_index_probe_tier1_eagerly_requests_materialization() -> None:
     mat = FakeMaterializer()
     ref = UpstreamRef(
@@ -93,6 +97,7 @@ def test_index_probe_tier1_eagerly_requests_materialization() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_index_probe_tier2_leaves_pointer_without_materializing() -> None:
     mat = FakeMaterializer()
     ref = UpstreamRef(
@@ -112,6 +117,7 @@ def test_index_probe_tier2_leaves_pointer_without_materializing() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_index_probe_tier3_byo_never_materializes_and_stores_zero_bytes() -> None:
     mat = FakeMaterializer()
     ref = UpstreamRef(
@@ -134,11 +140,13 @@ def test_index_probe_tier3_byo_never_materializes_and_stores_zero_bytes() -> Non
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 @pytest.mark.parametrize(
     "card_license,gated,private",
     [
         ("CC-BY-ND-4.0", False, False),
         ("GPL-3.0", False, False),
+        ("LicenseRef-Proprietary", False, False),
         (None, False, False),
         ("Apache-2.0", True, False),
         ("MIT", False, True),
@@ -173,6 +181,7 @@ def test_index_probe_refused_or_gated_never_lists_or_materializes(
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_index_probe_blocks_future_pins_after_relicense_to_refused() -> None:
     mat = FakeMaterializer()
     EnvHubUpstreamPin.objects.create(
@@ -202,6 +211,7 @@ def test_index_probe_blocks_future_pins_after_relicense_to_refused() -> None:
 
 
 @pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_run_discovery_collects_counts_and_isolates_bad_probe() -> None:
     mat = FakeMaterializer()
     probes: list[object] = [
@@ -280,3 +290,18 @@ def test_tier1_unsealed_pins_selector() -> None:
 
     pins = list(tier1_unsealed_pins(limit=10))
     assert [p.id for p in pins] == [unsealed.id]
+
+
+@pytest.mark.django_db
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=False)
+def test_index_probe_raises_503_when_flag_disabled() -> None:
+    ref = UpstreamRef(
+        ecosystem=Ecosystem.HARBOR,
+        source_kind=SourceKind.HF_DATASET,
+        repo="FlagOff/sample",
+        revision=SHA_1,
+    )
+    with pytest.raises(UpstreamIndexError) as exc_info:
+        index_probe(UpstreamProbe(ref=ref, card_license="Apache-2.0"))
+    assert exc_info.value.code is UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE
+    assert exc_info.value.status_code == 503

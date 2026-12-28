@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
+
+from django.conf import settings as django_settings
 
 from simulate.services.env_hub.importers.contracts import (
     StorageTier,
@@ -20,6 +23,17 @@ from simulate.services.env_hub.licenses import (
 )
 
 _WS_RE = re.compile(r"\s+")
+_TRUTHY_STRINGS: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+
+
+def upstream_import_enabled() -> bool:
+    """Return True when ``ENV_HUB_UPSTREAM_IMPORT`` is enabled."""
+    if django_settings.configured and hasattr(django_settings, "ENV_HUB_UPSTREAM_IMPORT"):
+        return bool(getattr(django_settings, "ENV_HUB_UPSTREAM_IMPORT"))
+    raw_env = os.environ.get("ENV_HUB_UPSTREAM_IMPORT")
+    if raw_env is not None and raw_env.strip():
+        return raw_env.strip().lower() in _TRUTHY_STRINGS
+    return False
 
 _UNKNOWN_TOKENS: frozenset[str] = frozenset(
     {"", "unknown", "unverified", "noassertion", "none", "null", "n/a"}
@@ -155,4 +169,5 @@ def classify_tier(
 __all__ = [
     "classify_tier",
     "normalize_spdx",
+    "upstream_import_enabled",
 ]

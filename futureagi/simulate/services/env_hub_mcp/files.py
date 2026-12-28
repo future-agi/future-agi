@@ -8,9 +8,15 @@ Reads ONLY the C4-certified sealed `environment_release` archive via
 - In-memory tar inspection of regular files only (no symlinks, hardlinks,
   devices, FIFOs, `..`, backslashes, control chars, or leading `/`).
 - Defense-in-depth denylist rejecting paths under `solution/`, `solutions/`,
-  `verifier/`, `tests/`, `held/`, names starting with `reference` or `answers`,
-  and any path matching `version.withheld_globs`.
-- Immutable Django cache index keyed by `env_hub_mcp:files:{environment_digest}`.
+  `verifier/`, `verifiers/`, `tests/`, `held/`, `answer/`, `answers/`,
+  `expected/`, `gold/`, `oracle/`, `ground_truth/`, names starting with
+  `reference`, `answer`, `expected`, `gold`, `oracle`, `ground_truth`,
+  `ground-truth`, and any path matching `version.withheld_globs`.
+- Hard compressed release-archive size cap (`MAX_RELEASE_ARCHIVE_BYTES`) via
+  `stat_private_object()` pre-flight check and post-download guard.
+- Immutable Django cache entries keyed by `env_hub_mcp:files:{environment_digest}`
+  (directory index) and `env_hub_mcp:file:{environment_digest}:{sha256(path)}`
+  (individual file payloads).
 """
 
 from __future__ import annotations
@@ -47,11 +53,14 @@ from simulate.services.env_hub_mcp.dispatch import (
     validate_semver,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from tfc.utils.private_storage import stat_private_object
 
 __all__ = [
     "FILE_INDEX_CACHE_KEY_PREFIX",
     "FILE_INDEX_CACHE_TTL_SECONDS",
+    "FILE_PAYLOAD_CACHE_KEY_PREFIX",
     "MAX_FILE_LIST_LIMIT",
+    "MAX_RELEASE_ARCHIVE_BYTES",
     "is_denied_path",
     "is_tier2_pointer_version",
     "list_environment_files",
@@ -59,8 +68,10 @@ __all__ = [
 ]
 
 FILE_INDEX_CACHE_KEY_PREFIX: Final[str] = "env_hub_mcp:files:"
+FILE_PAYLOAD_CACHE_KEY_PREFIX: Final[str] = "env_hub_mcp:file:"
 FILE_INDEX_CACHE_TTL_SECONDS: Final[int] = 3600
 MAX_FILE_LIST_LIMIT: Final[int] = 200
+MAX_RELEASE_ARCHIVE_BYTES: Final[int] = 32 * 1024 * 1024
 MAX_TAR_MEMBERS: Final[int] = 50_000
 MAX_TAR_TOTAL_BYTES: Final[int] = 128 * 1024 * 1024
 
@@ -72,11 +83,23 @@ _DENIED_SEGMENTS: Final[frozenset[str]] = frozenset(
         "verifiers",
         "tests",
         "held",
+        "answer",
+        "answers",
+        "expected",
+        "gold",
+        "oracle",
+        "ground_truth",
+        "ground-truth",
     }
 )
 _DENIED_NAME_PREFIXES: Final[tuple[str, ...]] = (
     "reference",
-    "answers",
+    "answer",
+    "expected",
+    "gold",
+    "oracle",
+    "ground_truth",
+    "ground-truth",
 )
 
 
@@ -243,16 +266,51 @@ def _resolve_inspectable_version(
     return resolved, env_release.object_key
 
 
-def _cache_key_for_version(version: EnvHubVersion) -> str:
+def _version_digest(version: EnvHubVersion) -> str:
     digest = version.environment_digest
     if not digest and version.environment_release is not None:
         digest = version.environment_release.digest
-    return f"{FILE_INDEX_CACHE_KEY_PREFIX}{digest}"
+    return digest
+
+
+def _cache_key_for_version(version: EnvHubVersion) -> str:
+    return f"{FILE_INDEX_CACHE_KEY_PREFIX}{_version_digest(version)}"
+
+
+def _file_cache_key(version: EnvHubVersion, clean_path: str) -> str:
+    path_hash = hashlib.sha256(clean_path.encode("utf-8")).hexdigest()
+    return f"{FILE_PAYLOAD_CACHE_KEY_PREFIX}{_version_digest(version)}:{path_hash}"
+
+
+def _stat_archive_size(object_key: str) -> int | None:
+    """Return compressed release archive size via `stat_private_object` when available."""
+    try:
+        stat = stat_private_object(object_key)
+    except Exception:  # noqa: BLE001 - fall back to download path if stat is unavailable
+        return None
+    raw_size = getattr(stat, "size", None)
+    if (
+        isinstance(raw_size, int)
+        and not isinstance(raw_size, bool)
+        and raw_size >= 0
+    ):
+        return raw_size
+    return None
 
 
 def _download_archive_bytes(object_key: str) -> bytes:
+    archive_size = _stat_archive_size(object_key)
+    if archive_size is not None and archive_size > MAX_RELEASE_ARCHIVE_BYTES:
+        raise ToolError(
+            ToolErrorCode.TOO_LARGE,
+            f"Sealed environment archive exceeds the {MAX_RELEASE_ARCHIVE_BYTES}-byte limit.",
+            details={
+                "size": archive_size,
+                "max_bytes": MAX_RELEASE_ARCHIVE_BYTES,
+            },
+        )
     try:
-        return harness_releases.download_release_archive(object_key)
+        archive_bytes = harness_releases.download_release_archive(object_key)
     except HostedHarnessError as exc:
         if exc.code == "release_archive_missing":
             raise ToolError(
@@ -269,6 +327,17 @@ def _download_archive_bytes(object_key: str) -> bytes:
             "Failed to retrieve sealed environment archive.",
         ) from exc
 
+    if len(archive_bytes) > MAX_RELEASE_ARCHIVE_BYTES:
+        raise ToolError(
+            ToolErrorCode.TOO_LARGE,
+            f"Sealed environment archive exceeds the {MAX_RELEASE_ARCHIVE_BYTES}-byte limit.",
+            details={
+                "size": len(archive_bytes),
+                "max_bytes": MAX_RELEASE_ARCHIVE_BYTES,
+            },
+        )
+    return archive_bytes
+
 
 def _index_archive_bytes(archive_bytes: bytes) -> list[dict[str, Any]]:
     """Build a sorted, immutable index of safe regular files in a tar archive."""
@@ -278,7 +347,7 @@ def _index_archive_bytes(archive_bytes: bytes) -> list[dict[str, Any]]:
 
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:*") as tar:
-            for member in tar.getmembers():
+            for member in tar:
                 member_count += 1
                 if member_count > MAX_TAR_MEMBERS:
                     raise ToolError(
@@ -292,6 +361,11 @@ def _index_archive_bytes(archive_bytes: bytes) -> list[dict[str, Any]]:
                 normalized = _normalize_relative_path(member.name)
                 if normalized is None or is_denied_path(normalized):
                     continue
+                if member.size > MAX_TAR_TOTAL_BYTES:
+                    raise ToolError(
+                        ToolErrorCode.INTERNAL_ERROR,
+                        "Environment archive exceeds maximum unpacked size limit.",
+                    )
                 extracted = tar.extractfile(member)
                 if extracted is None:
                     continue
@@ -350,7 +424,7 @@ def _extract_single_file(
 
     try:
         with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:*") as tar:
-            for member in tar.getmembers():
+            for member in tar:
                 member_count += 1
                 if member_count > MAX_TAR_MEMBERS:
                     raise ToolError(
@@ -488,6 +562,11 @@ def read_environment_file(
             "Requested file is not publicly accessible.",
         )
 
+    file_cache_key = _file_cache_key(resolved, normalized_path)
+    cached_file = cache.get(file_cache_key)
+    if isinstance(cached_file, Mapping) and cached_file.get("path") == normalized_path:
+        return dict(cached_file)
+
     cache_key = _cache_key_for_version(resolved)
     cached_index = cache.get(cache_key)
     archive_bytes: bytes | None = None
@@ -528,22 +607,28 @@ def read_environment_file(
             "File not found in environment archive.",
         )
 
+    payload: dict[str, Any]
     if b"\x00" in raw_bytes:
-        return {
+        payload = {
             "path": normalized_path,
             "size": len(raw_bytes),
             "binary": True,
         }
-    try:
-        text = raw_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        return {
-            "path": normalized_path,
-            "size": len(raw_bytes),
-            "binary": True,
-        }
-    return {
-        "path": normalized_path,
-        "size": len(raw_bytes),
-        "text": text,
-    }
+    else:
+        try:
+            text = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            payload = {
+                "path": normalized_path,
+                "size": len(raw_bytes),
+                "binary": True,
+            }
+        else:
+            payload = {
+                "path": normalized_path,
+                "size": len(raw_bytes),
+                "text": text,
+            }
+
+    cache.set(file_cache_key, payload, timeout=FILE_INDEX_CACHE_TTL_SECONDS)
+    return payload

@@ -402,16 +402,44 @@ def test_jsonrpc_malformed_batch_unknown_method_and_invalid_params(
     assert json.loads(bad_type.content)["error"]["code"] == JSONRPC_INVALID_PARAMS
 
 
-@override_settings(ROOT_URLCONF=__name__, ENV_HUB_PUBLIC_API=True)
+@override_settings(
+    ROOT_URLCONF=__name__,
+    ENV_HUB_PUBLIC_API=True,
+    DEBUG=False,
+    ALLOWED_HOSTS=["*"],
+)
 def test_origin_header_dns_rebinding_defense(anon_client: APIClient) -> None:
     ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
 
-    # Foreign origins rejected with 403 JSON-RPC -32600
+    # Requests with NO Origin header (non-browser MCP CLI/agent clients) remain allowed
+    ok_no_origin = _post_rpc(anon_client, ping)
+    assert ok_no_origin.status_code == 200
+
+    # DNS-rebinding attack: Origin matching attacker HTTP_HOST MUST be rejected with 403 -32600
+    dns_rebind = _post_rpc(
+        anon_client,
+        ping,
+        HTTP_HOST="evil.attacker",
+        HTTP_ORIGIN="http://evil.attacker",
+    )
+    assert dns_rebind.status_code == 403
+    assert json.loads(dns_rebind.content)["error"]["code"] == JSONRPC_INVALID_REQUEST
+    assert dns_rebind["Cache-Control"] == "no-store"
+
+    # Same-host origin (testserver) is NOT auto-allowed
+    same_host_resp = _post_rpc(anon_client, ping, HTTP_ORIGIN="http://testserver")
+    assert same_host_resp.status_code == 403
+    assert json.loads(same_host_resp.content)["error"]["code"] == JSONRPC_INVALID_REQUEST
+
+    # Foreign origins and localhost when DEBUG=False rejected with 403 JSON-RPC -32600
     for evil_origin in (
         "https://evil.example",
         "https://futureagi.com.evil.example",
         "null",
         "http://attacker.local:8080",
+        "http://localhost:3000",
+        "http://127.0.0.1:8080",
+        "http://localhost:99999",
     ):
         resp = _post_rpc(anon_client, ping, HTTP_ORIGIN=evil_origin)
         assert resp.status_code == 403, f"Expected 403 for {evil_origin}"
@@ -419,24 +447,50 @@ def test_origin_header_dns_rebinding_defense(anon_client: APIClient) -> None:
         assert body["error"]["code"] == JSONRPC_INVALID_REQUEST
         assert resp["Cache-Control"] == "no-store"
 
-    # Default allowlisted origin allowed
-    ok_futureagi = _post_rpc(
-        anon_client, ping, HTTP_ORIGIN="https://futureagi.com"
-    )
-    assert ok_futureagi.status_code == 200
+    # Default allowlisted Future AGI origins allowed
+    for allowed_origin in (
+        "https://futureagi.com",
+        "https://www.futureagi.com",
+        "https://app.futureagi.com",
+    ):
+        ok_resp = _post_rpc(anon_client, ping, HTTP_ORIGIN=allowed_origin)
+        assert ok_resp.status_code == 200, f"Expected 200 for {allowed_origin}"
 
-    # Same-host origin allowed (APIClient uses testserver)
-    ok_host = _post_rpc(anon_client, ping, HTTP_ORIGIN="http://testserver")
-    assert ok_host.status_code == 200
+    # Localhost / 127.0.0.1 allowed ONLY when DEBUG=True (attacker host still rejected)
+    with override_settings(DEBUG=True):
+        for local_origin in (
+            "http://localhost",
+            "http://localhost:3000",
+            "http://127.0.0.1",
+            "http://127.0.0.1:8080",
+        ):
+            ok_local = _post_rpc(anon_client, ping, HTTP_ORIGIN=local_origin)
+            assert ok_local.status_code == 200, f"Expected 200 for {local_origin}"
 
-    # Custom ENV_HUB_MCP_ALLOWED_ORIGINS setting allowed
+        still_blocked = _post_rpc(
+            anon_client,
+            ping,
+            HTTP_HOST="evil.attacker",
+            HTTP_ORIGIN="http://evil.attacker",
+        )
+        assert still_blocked.status_code == 403
+        assert (
+            json.loads(still_blocked.content)["error"]["code"]
+            == JSONRPC_INVALID_REQUEST
+        )
+
+    # Custom ENV_HUB_MCP_ALLOWED_ORIGINS setting allowed even with DEBUG=False
     with override_settings(
-        ENV_HUB_MCP_ALLOWED_ORIGINS=["https://docs.futureagi.com"]
+        ENV_HUB_MCP_ALLOWED_ORIGINS=["https://docs.futureagi.com", "http://localhost:5173"]
     ):
         ok_custom = _post_rpc(
             anon_client, ping, HTTP_ORIGIN="https://docs.futureagi.com"
         )
         assert ok_custom.status_code == 200
+        ok_custom_local = _post_rpc(
+            anon_client, ping, HTTP_ORIGIN="http://localhost:5173"
+        )
+        assert ok_custom_local.status_code == 200
 
 
 @override_settings(ROOT_URLCONF=__name__, ENV_HUB_PUBLIC_API=True)

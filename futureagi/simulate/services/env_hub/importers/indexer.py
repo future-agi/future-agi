@@ -31,7 +31,12 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamSource,
 )
 from simulate.services.env_hub.importers.state import request_materialization
-from simulate.services.env_hub.importers.tiers import classify_tier, normalize_spdx
+from simulate.services.env_hub.importers.tiers import (
+    classify_tier,
+    normalize_spdx,
+    upstream_import_enabled,
+)
+from simulate.services.env_hub.licenses import LicenseHosting
 
 logger = structlog.get_logger(__name__)
 
@@ -84,7 +89,7 @@ def _acquire_or_create_pin(
     """Acquire an existing pin row with `select_for_update` or create it idempotently."""
     now = timezone.now()
     existing = (
-        EnvHubUpstreamPin.all_objects.select_for_update(of=("self",))
+        EnvHubUpstreamPin.no_workspace_objects.select_for_update(of=("self",))
         .filter(
             ecosystem=ref.ecosystem.value,
             repo=ref.repo,
@@ -115,7 +120,9 @@ def _acquire_or_create_pin(
             )
         return created, True
     except IntegrityError:
-        concurrent = EnvHubUpstreamPin.all_objects.select_for_update(of=("self",)).get(
+        concurrent = EnvHubUpstreamPin.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(
             ecosystem=ref.ecosystem.value,
             repo=ref.repo,
             subpath=ref.subpath,
@@ -166,16 +173,26 @@ def index_probe(
     probe: UpstreamProbe,
     *,
     materializer: MaterializerPort | None = None,
+    eager_materialize: bool = True,
 ) -> EnvHubUpstreamPin:
     """Validate, classify, persist, and catalog-sync one immutable upstream probe.
 
-    - Refused SPDX, gated/private repos, or repos previously relicensed to REFUSED
-      are recorded with `state=REFUSED` and are never listed or materialized.
-    - Tier 1 (`FEATURED`): upserts pointer and eagerly requests materialization.
+    - Requires ``ENV_HUB_UPSTREAM_IMPORT`` enabled (fail-closed 503 when off).
+    - Refused/proprietary SPDX, gated/private repos, or repos previously relicensed
+      to REFUSED are recorded with `state=REFUSED` and are never listed or materialized.
+    - Tier 1 (`FEATURED`): upserts pointer and (when `eager_materialize=True`) eagerly
+      requests materialization.
     - Tier 2 (`LONG_TAIL`): upserts pointer and remains in `POINTER` until first use.
     - Tier 3 (`BYO`): upserts zero-byte BYO pointer (`sealed_version=None`) and NEVER
       calls the materializer.
     """
+    if not upstream_import_enabled():
+        raise UpstreamIndexError(
+            UpstreamErrorCode.MATERIALIZATION_UNAVAILABLE,
+            "Upstream import is disabled (ENV_HUB_UPSTREAM_IMPORT is off).",
+            status_code=503,
+        )
+
     ref = _validate_immutable_ref(probe.ref)
     normalized_spdx = normalize_spdx(probe.card_license)
 
@@ -198,7 +215,7 @@ def index_probe(
         )
 
     try:
-        tier, _decision = classify_tier(
+        tier, decision = classify_tier(
             normalized_spdx,
             featured=probe.featured,
             gated=probe.gated,
@@ -215,6 +232,15 @@ def index_probe(
             )
         raise
 
+    if decision.hosting is LicenseHosting.PRIVATE:
+        return _record_refused_pin(
+            ref,
+            normalized_spdx=normalized_spdx,
+            featured=probe.featured,
+            health=UpstreamPinHealth.UNKNOWN,
+            reason=f"license_private_refused:{normalized_spdx or 'proprietary'}",
+        )
+
     with transaction.atomic():
         pin, created = _acquire_or_create_pin(
             ref,
@@ -222,7 +248,7 @@ def index_probe(
             state=UpstreamPinState.DISCOVERED,
             health=UpstreamPinHealth.HEALTHY,
             upstream_license_spdx=normalized_spdx,
-            featured=probe.featured,
+            featured=probe.featured and tier is StorageTier.FEATURED,
         )
         if not created:
             if pin.state in (UpstreamPinState.REFUSED, UpstreamPinState.TOMBSTONED):
@@ -230,8 +256,9 @@ def index_probe(
             now = timezone.now()
             changed_fields: list[str] = ["last_checked_at"]
             pin.last_checked_at = now
-            if pin.featured != probe.featured:
-                pin.featured = probe.featured
+            desired_featured = probe.featured and tier is StorageTier.FEATURED
+            if pin.featured != desired_featured:
+                pin.featured = desired_featured
                 changed_fields.append("featured")
             if pin.upstream_license_spdx != normalized_spdx:
                 pin.upstream_license_spdx = normalized_spdx[:64]
@@ -246,9 +273,14 @@ def index_probe(
 
         upsert_pointer_version(pin, probe)
 
-    if pin.tier == UpstreamStorageTier.FEATURED and pin.state in (
-        UpstreamPinState.DISCOVERED,
-        UpstreamPinState.POINTER,
+    if (
+        eager_materialize
+        and pin.tier == UpstreamStorageTier.FEATURED
+        and pin.state
+        in (
+            UpstreamPinState.DISCOVERED,
+            UpstreamPinState.POINTER,
+        )
     ):
         pin, _workflow_id = request_materialization(pin, materializer=materializer)
 

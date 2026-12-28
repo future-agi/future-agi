@@ -12,8 +12,12 @@ from django.urls import include, path, resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from datetime import timedelta
+
 from accounts.models.organization import Organization
+from accounts.models.user import User
 from omega_hub.models import Publisher
+from rest_framework import serializers as drf_serializers
 from simulate import urls_env_hub_upstream
 from simulate.models.env_hub import (
     EnvHubAnswerExposure,
@@ -32,8 +36,11 @@ from simulate.models.env_hub_upstream import (
     UpstreamStorageTier,
 )
 from simulate.serializers.env_hub_upstream import (
+    UpstreamPrepareErrorResponseSerializer,
     UpstreamPrepareRequestSerializer,
     UpstreamPrepareResponseSerializer,
+    normalize_and_validate_handle,
+    validate_environment_name,
 )
 from simulate.services.env_hub.importers import register_materializer
 from simulate.services.env_hub.importers.materialize import (
@@ -57,6 +64,16 @@ def _prepare_url(handle: str, name: str) -> str:
 
 def _digest(label: str) -> str:
     return "sha256:" + hashlib.sha256(label.encode("utf-8")).hexdigest()
+
+
+def _auth_client() -> APIClient:
+    user, _ = User.objects.get_or_create(
+        email="prepare-caller@example.com",
+        defaults={"name": "Prepare Caller", "is_active": True},
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return client
 
 
 def _make_publisher(handle: str = "upstream") -> tuple[Organization, Publisher]:
@@ -127,39 +144,45 @@ def _make_entry_and_version(
 
 
 def test_prepare_request_serializer_strict_validation() -> None:
-    ok = UpstreamPrepareRequestSerializer(
-        data={"handle": "@upstream", "name": "harbor-demo", "version": "1.2.3"}
-    )
+    ok = UpstreamPrepareRequestSerializer(data={"version": "1.2.3"})
     assert ok.is_valid(), ok.errors
-    assert ok.validated_data == {
-        "handle": "upstream",
-        "name": "harbor-demo",
-        "version": "1.2.3",
-    }
+    assert ok.validated_data == {"version": "1.2.3"}
 
-    bad_handle = UpstreamPrepareRequestSerializer(
-        data={"handle": "UPPER_BAD", "name": "harbor-demo"}
-    )
-    assert not bad_handle.is_valid()
-    assert "handle" in bad_handle.errors
+    empty_ok = UpstreamPrepareRequestSerializer(data={})
+    assert empty_ok.is_valid(), empty_ok.errors
 
-    bad_name = UpstreamPrepareRequestSerializer(
-        data={"handle": "upstream", "name": "ab"}
-    )
-    assert not bad_name.is_valid()
-    assert "name" in bad_name.errors
+    assert normalize_and_validate_handle("@upstream") == "upstream"
+    with pytest.raises(drf_serializers.ValidationError):
+        normalize_and_validate_handle("UPPER_BAD")
 
-    bad_version = UpstreamPrepareRequestSerializer(
-        data={"handle": "upstream", "name": "harbor-demo", "version": "v1.0"}
-    )
+    assert validate_environment_name("harbor-demo") == "harbor-demo"
+    with pytest.raises(drf_serializers.ValidationError):
+        validate_environment_name("ab")
+
+    bad_version = UpstreamPrepareRequestSerializer(data={"version": "v1.0"})
     assert not bad_version.is_valid()
     assert "version" in bad_version.errors
 
-    unknown_field = UpstreamPrepareRequestSerializer(
-        data={"handle": "upstream", "name": "harbor-demo", "unexpected": "x"}
-    )
+    # Duplicate path params or unknown fields in body are rejected.
+    dup_field = UpstreamPrepareRequestSerializer(data={"handle": "upstream"})
+    assert not dup_field.is_valid()
+    assert "handle" in dup_field.errors
+
+    unknown_field = UpstreamPrepareRequestSerializer(data={"unexpected": "x"})
     assert not unknown_field.is_valid()
     assert "unexpected" in unknown_field.errors
+
+    err_ser = UpstreamPrepareErrorResponseSerializer(
+        data={
+            "message": "BYO only",
+            "code": "BYO_ONLY",
+            "statusCode": 409,
+            "hint": "Import locally",
+            "cli_command": "fi alk env import hf://datasets/a/b@" + VALID_SHA,
+            "license_spdx": "CC-BY-NC-4.0",
+        }
+    )
+    assert err_ser.is_valid(), err_ser.errors
 
 
 @override_settings(ROOT_URLCONF=__name__)
@@ -184,6 +207,30 @@ def test_prepare_returns_404_when_feature_flags_disabled() -> None:
     ENV_HUB_PUBLIC_API=True,
     ENV_HUB_UPSTREAM_IMPORT=True,
 )
+def test_prepare_requires_authentication() -> None:
+    _entry, version = _make_entry_and_version(name="harbor-auth-check", certified=False)
+    EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="FineEnvs/harbor-auth-check",
+        revision=VALID_SHA,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.POINTER,
+        pointer_version=version,
+        upstream_license_spdx="Apache-2.0",
+    )
+    anon_client = APIClient()
+    resp = anon_client.post(
+        _prepare_url("upstream", "harbor-auth-check"), {}, format="json"
+    )
+    assert resp.status_code in (401, 403)
+
+
+@override_settings(
+    ROOT_URLCONF=__name__,
+    ENV_HUB_PUBLIC_API=True,
+    ENV_HUB_UPSTREAM_IMPORT=True,
+)
 def test_prepare_returns_200_idempotently_when_already_sealed() -> None:
     _entry, version = _make_entry_and_version(
         name="harbor-sealed",
@@ -199,7 +246,7 @@ def test_prepare_returns_200_idempotently_when_already_sealed() -> None:
         sealed_version=version,
         upstream_license_spdx="Apache-2.0",
     )
-    client = APIClient()
+    client = _auth_client()
     resp1 = client.post(_prepare_url("upstream", "harbor-sealed"), {}, format="json")
     resp2 = client.post(_prepare_url("upstream", "harbor-sealed"), {}, format="json")
 
@@ -237,7 +284,7 @@ def test_prepare_returns_202_and_triggers_tier2_pull_through_materialization() -
     )
     register_materializer(fake_materializer)
     try:
-        client = APIClient()
+        client = _auth_client()
         with patch(
             "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
             return_value=False,
@@ -294,7 +341,7 @@ def test_prepare_returns_409_byo_only_for_tier3_with_zero_server_fetch() -> None
 
     register_materializer(_BoomMaterializer())
     try:
-        client = APIClient()
+        client = _auth_client()
         resp = client.post(_prepare_url("upstream", "harbor-byo-nc"), {}, format="json")
     finally:
         register_materializer(None)
@@ -329,13 +376,48 @@ def test_prepare_returns_410_for_tombstoned_and_removed() -> None:
         certified=False,
     )
 
-    client = APIClient()
+    client = _auth_client()
     tomb_resp = client.post(_prepare_url("upstream", "harbor-tomb"), {}, format="json")
     removed_resp = client.post(
         _prepare_url("upstream", "harbor-removed"), {}, format="json"
     )
     assert tomb_resp.status_code == 410
     assert removed_resp.status_code == 410
+
+
+@override_settings(
+    ROOT_URLCONF=__name__,
+    ENV_HUB_PUBLIC_API=True,
+    ENV_HUB_UPSTREAM_IMPORT=True,
+)
+def test_prepare_tombstoned_tier2_sealed_returns_410_without_bumping_last_used_at() -> None:
+    _entry, version = _make_entry_and_version(
+        name="harbor-t2-tomb-sealed", certified=True
+    )
+    old_used = timezone.now() - timedelta(days=20)
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="FineEnvs/harbor-t2-tomb-sealed",
+        revision=VALID_SHA,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.SEALED,
+        sealed_version=version,
+        tombstoned_at=timezone.now() - timedelta(days=5),
+        tombstone_reason="upstream_gone",
+        last_used_at=old_used,
+        upstream_license_spdx="Apache-2.0",
+    )
+
+    client = _auth_client()
+    resp = client.post(
+        _prepare_url("upstream", "harbor-t2-tomb-sealed"), {}, format="json"
+    )
+    assert resp.status_code == 410
+    assert resp.json()["code"] == "UPSTREAM_GONE"
+
+    pin.refresh_from_db()
+    assert pin.last_used_at == old_used
 
 
 @override_settings(
@@ -357,7 +439,7 @@ def test_prepare_returns_501_on_oss_for_unsealed_tier2() -> None:
     )
 
     register_materializer(None)
-    client = APIClient()
+    client = _auth_client()
     with patch(
         "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
         return_value=True,
@@ -380,7 +462,7 @@ def test_prepare_returns_404_for_unknown_and_private_entries() -> None:
         visibility=EnvHubVisibility.PRIVATE,
         certified=True,
     )
-    client = APIClient()
+    client = _auth_client()
 
     unknown_resp = client.post(
         _prepare_url("upstream", "does-not-exist"), {}, format="json"

@@ -7,13 +7,14 @@ from enum import Enum
 
 from django.db.models import F, Q, QuerySet
 
-from simulate.models.env_hub import EnvHubEntry
+from simulate.models.env_hub import EnvHubEntry, EnvHubVersion
 from simulate.models.env_hub_upstream import (
     EnvHubUpstreamPin,
     UpstreamPinHealth,
     UpstreamPinState,
     UpstreamStorageTier,
 )
+from simulate.selectors.env_hub import public_notice_entry, public_versions_for_ref
 from simulate.services.env_hub.importers.contracts import Ecosystem
 
 RELICENSE_REFUSED_REASON_PREFIX = "upstream_relicensed_refused"
@@ -157,7 +158,7 @@ def tombstoned_evictable_pins(
     cutoff: datetime,
     limit: int = 100,
 ) -> QuerySet[EnvHubUpstreamPin]:
-    """Return tombstoned Tier 2 pins unused since at/before `cutoff` ready for hard deletion."""
+    """Return tombstoned Tier 2 pins tombstoned at/before `cutoff` ready for hard deletion."""
     return (
         _base_pin_queryset()
         .filter(
@@ -166,9 +167,60 @@ def tombstoned_evictable_pins(
             tombstoned_at__lte=cutoff,
         )
         .exclude(state=UpstreamPinState.TOMBSTONED)
-        .filter(Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff))
         .order_by("tombstoned_at", "id")[:limit]
     )
+
+
+def resolve_public_prepare_target(
+    handle: str,
+    name: str,
+    *,
+    requested_version: str | None = None,
+) -> tuple[EnvHubEntry | None, EnvHubVersion | None, str | None]:
+    """Resolve a public entry + version for prepare using canonical Hub visibility selectors.
+
+    Returns ``(entry, version, failure_kind)`` where ``failure_kind`` is one of
+    ``None``, ``"not_found"``, or ``"gone"``. Never discloses private or unlisted entries.
+    """
+    notice = public_notice_entry(handle, name)
+    if notice is not None:
+        return notice, None, "gone"
+
+    versions = public_versions_for_ref(handle, name, include_preview=False)
+    if requested_version is not None:
+        version = versions.filter(version=requested_version).first()
+    else:
+        version = (
+            versions.filter(entry__latest_version_id=F("id")).first()
+            or versions.first()
+        )
+    if version is None:
+        return None, None, "not_found"
+    return version.entry, version, None
+
+
+def pin_for_prepare(
+    entry: EnvHubEntry,
+    version: EnvHubVersion,
+    *,
+    requested_version: str | None = None,
+) -> EnvHubUpstreamPin | None:
+    """Return the upstream pin backing ``version`` (or ``entry`` when version is unspecified)."""
+    base = _base_pin_queryset()
+    pin = (
+        base.filter(Q(sealed_version=version) | Q(pointer_version=version))
+        .order_by("-updated_at", "id")
+        .first()
+    )
+    if pin is None and requested_version is None:
+        pin = (
+            base.filter(
+                Q(sealed_version__entry=entry) | Q(pointer_version__entry=entry)
+            )
+            .order_by("-updated_at", "id")
+            .first()
+        )
+    return pin
 
 
 def tier1_unsealed_pins(limit: int = 50) -> QuerySet[EnvHubUpstreamPin]:
@@ -191,8 +243,10 @@ __all__ = [
     "has_refused_relicense_pin",
     "latest_pin_for_repo",
     "pin_for_entry",
+    "pin_for_prepare",
     "pin_for_ref",
     "pins_due_for_health",
+    "resolve_public_prepare_target",
     "tier1_unsealed_pins",
     "tombstoned_evictable_pins",
 ]

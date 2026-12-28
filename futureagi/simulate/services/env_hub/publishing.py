@@ -54,7 +54,11 @@ from simulate.serializers.env_hub import (
     derive_suite_data_source,
 )
 from simulate.services import harness_releases, harness_storage
-from simulate.services.env_hub.licenses import LicenseErrorCode, evaluate_licenses
+from simulate.services.env_hub.licenses import (
+    LicenseErrorCode,
+    LicenseHosting,
+    evaluate_licenses,
+)
 from simulate.services.harness_releases import register_release
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -907,11 +911,16 @@ def publish_version(
     )
     is_public_byo_pointer = (
         visibility is EnvHubVisibility.PUBLIC
+        and entry.publisher.handle == "upstream"
+        and decision.hosting is LicenseHosting.BYO_ONLY
         and decision.byo_only
         and locked_version.byo_only
         and not locked_version.commercial_safe
         and locked_version.object_key == ""
         and locked_version.package_digest == ""
+        and locked_version.answer_exposure == EnvHubAnswerExposure.PUBLIC_UPSTREAM.value
+        and locked_version.environment_release_id is None
+        and locked_version.suite_release_id is None
     )
     if not decision.allows_visibility(visibility) and not is_public_byo_pointer:
         raise EnvHubPublishError(

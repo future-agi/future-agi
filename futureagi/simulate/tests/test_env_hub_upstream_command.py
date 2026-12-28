@@ -72,6 +72,7 @@ def test_command_requires_at_least_one_action() -> None:
         call_command("import_upstream_env")
 
 
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_command_pin_dry_run_and_live_json() -> None:
     ref_str = f"hf://datasets/FineEnvs/cmd-sample@{VALID_SHA}"
 
@@ -113,8 +114,42 @@ def test_command_pin_dry_run_and_live_json() -> None:
     pin = EnvHubUpstreamPin.objects.get(repo="FineEnvs/cmd-sample", revision=VALID_SHA)
     assert pin.featured is True
     assert pin.state == UpstreamPinState.POINTER
+    assert pin.pointer_version is not None
+
+    # Reclassifies pin.tier when --license changes on an existing pin.
+    reclass_out = io.StringIO()
+    call_command(
+        "import_upstream_env",
+        "--pin",
+        ref_str,
+        "--ecosystem",
+        "harbor",
+        "--featured",
+        "--license",
+        "CC-BY-NC-4.0",
+        "--json",
+        stdout=reclass_out,
+    )
+    reclass_payload = json.loads(reclass_out.getvalue())
+    assert reclass_payload["pin"]["created"] is False
+    assert reclass_payload["pin"]["tier"] == int(UpstreamStorageTier.BYO)
+    pin.refresh_from_db()
+    assert pin.tier == UpstreamStorageTier.BYO
+    assert pin.featured is False
 
 
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
+def test_command_pin_rejects_empty_unknown_and_proprietary_licenses() -> None:
+    ref_str = f"hf://datasets/FineEnvs/bad-lic@{VALID_SHA}"
+    for bad_license in ("", "GPL-3.0", "LicenseRef-Proprietary", "proprietary"):
+        args = ["import_upstream_env", "--pin", ref_str, "--ecosystem", "harbor"]
+        if bad_license:
+            args.extend(["--license", bad_license])
+        with pytest.raises(CommandError, match="LICENSE_REFUSED"):
+            call_command(*args)
+
+
+@override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_command_pin_non_commercial_license_forces_tier3_byo() -> None:
     out = io.StringIO()
     call_command(

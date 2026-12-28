@@ -29,12 +29,13 @@ from simulate.services.env_hub.importers.contracts import (
     HeadResult,
     HeadStatus,
     SourceKind,
+    StorageTier,
     UpstreamErrorCode,
     UpstreamIndexError,
     UpstreamRef,
     UpstreamSource,
 )
-from simulate.services.env_hub.importers.tiers import normalize_spdx
+from simulate.services.env_hub.importers.tiers import classify_tier, normalize_spdx
 from simulate.services.env_hub.licenses import LicenseHosting, evaluate_licenses
 from simulate.services.env_hub.publishing import (
     EnvHubPublishError,
@@ -48,7 +49,10 @@ logger = structlog.get_logger(__name__)
 
 DEFAULT_HEALTH_STALE_HOURS = 6
 DEFAULT_MAX_TOMBSTONE_RATIO = 0.10
+DEFAULT_MAX_TRANSIENT_ERROR_RATIO = 0.50
 MIN_PINS_FOR_BLAST_RADIUS_GUARD = 5
+MIN_PINS_FOR_TRANSIENT_GUARD = 3
+DEFAULT_STALE_MATERIALIZING_MINUTES = 60
 
 
 @dataclass
@@ -252,6 +256,39 @@ def _record_moved_pin(
         ):
             return False
 
+        raw_license = (
+            head_result.current_license_spdx
+            if head_result.current_license_spdx is not None
+            else locked_pin.upstream_license_spdx
+        )
+        normalized_spdx = normalize_spdx(raw_license)
+        try:
+            new_tier, new_decision = classify_tier(
+                normalized_spdx,
+                featured=locked_pin.featured,
+            )
+        except UpstreamIndexError as exc:
+            if exc.code is UpstreamErrorCode.LICENSE_REFUSED:
+                logger.warning(
+                    "env_hub_upstream_moved_pin_license_refused",
+                    pin_id=str(locked_pin.id),
+                    repo=locked_pin.repo,
+                    new_revision=new_rev,
+                    license_spdx=normalized_spdx,
+                )
+                return False
+            raise
+
+        if new_decision.hosting is LicenseHosting.PRIVATE:
+            logger.warning(
+                "env_hub_upstream_moved_pin_private_license_refused",
+                pin_id=str(locked_pin.id),
+                repo=locked_pin.repo,
+                new_revision=new_rev,
+                license_spdx=normalized_spdx,
+            )
+            return False
+
         try:
             with transaction.atomic():
                 _, created = EnvHubUpstreamPin.objects.get_or_create(
@@ -262,16 +299,41 @@ def _record_moved_pin(
                     defaults={
                         "source_kind": locked_pin.source_kind,
                         "oci_digests": dict(locked_pin.oci_digests or {}),
-                        "tier": locked_pin.tier,
+                        "tier": int(new_tier),
                         "state": UpstreamPinState.DISCOVERED,
                         "health": UpstreamPinHealth.UNKNOWN,
-                        "upstream_license_spdx": locked_pin.upstream_license_spdx,
-                        "featured": locked_pin.featured,
+                        "upstream_license_spdx": normalized_spdx[:64],
+                        "featured": locked_pin.featured
+                        and new_tier is StorageTier.FEATURED,
                     },
                 )
             return created
         except IntegrityError:
             return False
+
+
+def sweep_stale_materializing_pins(
+    stale_after_minutes: int = DEFAULT_STALE_MATERIALIZING_MINUTES,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Reset pins stuck in ``MATERIALIZING`` past ``stale_after_minutes`` back to ``POINTER``."""
+    current_time = now if now is not None else timezone.now()
+    cutoff = current_time - timedelta(minutes=stale_after_minutes)
+    reset_count = EnvHubUpstreamPin.no_workspace_objects.filter(
+        state=UpstreamPinState.MATERIALIZING,
+        updated_at__lte=cutoff,
+    ).update(
+        state=UpstreamPinState.POINTER,
+        updated_at=current_time,
+    )
+    if reset_count:
+        logger.warning(
+            "env_hub_upstream_stale_materializing_reset",
+            count=reset_count,
+            stale_after_minutes=stale_after_minutes,
+        )
+    return int(reset_count)
 
 
 def run_health_checks(
@@ -318,31 +380,63 @@ def run_health_checks(
         elif head_result.status is HeadStatus.TRANSIENT_ERROR:
             summary.transient_errors += 1
 
-    # 10% Blast-Radius Guard: abort tombstoning before applying any tombstone mutations.
+    # Tightened Blast-Radius Guard:
+    # 1) Abort if transient probe error ratio > 50% (when checked >= 3).
+    # 2) Compute tombstone ratio against definitive results ONLY, AND also check
+    #    against total active pins so partial failures cannot hide a mass outage.
+    definitive_count = len(healthy_pins) + len(moved_items) + len(to_tombstone)
+    transient_ratio = summary.transient_errors / max(summary.checked, 1)
+    total_active_pins = (
+        EnvHubUpstreamPin.no_workspace_objects.filter(tombstoned_at__isnull=True)
+        .exclude(state__in=(UpstreamPinState.REFUSED, UpstreamPinState.TOMBSTONED))
+        .count()
+    )
+
+    guard_reason: str | None = None
     if (
-        to_tombstone
-        and summary.checked >= MIN_PINS_FOR_BLAST_RADIUS_GUARD
-        and (len(to_tombstone) / max(summary.checked, 1)) > max_tombstone_ratio
+        summary.checked >= MIN_PINS_FOR_TRANSIENT_GUARD
+        and transient_ratio > DEFAULT_MAX_TRANSIENT_ERROR_RATIO
     ):
-        ratio = len(to_tombstone) / max(summary.checked, 1)
-        message = (
-            f"GUARD_TRIPPED: {len(to_tombstone)}/{summary.checked} "
-            f"({ratio:.1%}) pins flagged for tombstone exceeds limit {max_tombstone_ratio:.1%}."
+        guard_reason = (
+            f"GUARD_TRIPPED: {summary.transient_errors}/{summary.checked} "
+            f"({transient_ratio:.1%}) transient probe errors exceeds limit "
+            f"{DEFAULT_MAX_TRANSIENT_ERROR_RATIO:.1%}."
         )
+    elif to_tombstone and (
+        (
+            definitive_count >= MIN_PINS_FOR_BLAST_RADIUS_GUARD
+            and (len(to_tombstone) / max(definitive_count, 1)) > max_tombstone_ratio
+        )
+        or (
+            total_active_pins >= MIN_PINS_FOR_BLAST_RADIUS_GUARD
+            and (len(to_tombstone) / max(total_active_pins, 1)) > max_tombstone_ratio
+        )
+    ):
+        def_ratio = len(to_tombstone) / max(definitive_count, 1)
+        active_ratio = len(to_tombstone) / max(total_active_pins, 1)
+        guard_reason = (
+            f"GUARD_TRIPPED: {len(to_tombstone)}/{definitive_count} definitive "
+            f"({def_ratio:.1%}) and {len(to_tombstone)}/{total_active_pins} active "
+            f"({active_ratio:.1%}) pins flagged for tombstone exceeds limit {max_tombstone_ratio:.1%}."
+        )
+
+    if guard_reason is not None:
         summary.guard_tripped = True
         summary.error_code = UpstreamErrorCode.GUARD_TRIPPED
-        summary.errors.append(message)
+        summary.errors.append(guard_reason)
         logger.error(
             "env_hub_upstream_health_guard_tripped",
             checked=summary.checked,
+            definitive=definitive_count,
+            total_active=total_active_pins,
+            transient_errors=summary.transient_errors,
             candidates=len(to_tombstone),
-            ratio=ratio,
             max_ratio=max_tombstone_ratio,
         )
         if raise_on_guard:
             raise UpstreamIndexError(
                 UpstreamErrorCode.GUARD_TRIPPED,
-                message,
+                guard_reason,
                 status_code=503,
             )
         return summary
@@ -476,9 +570,13 @@ def run_eviction(
 __all__ = [
     "DEFAULT_HEALTH_STALE_HOURS",
     "DEFAULT_MAX_TOMBSTONE_RATIO",
+    "DEFAULT_MAX_TRANSIENT_ERROR_RATIO",
+    "DEFAULT_STALE_MATERIALIZING_MINUTES",
     "MIN_PINS_FOR_BLAST_RADIUS_GUARD",
+    "MIN_PINS_FOR_TRANSIENT_GUARD",
     "EvictionSummary",
     "HealthCheckSummary",
     "run_eviction",
     "run_health_checks",
+    "sweep_stale_materializing_pins",
 ]

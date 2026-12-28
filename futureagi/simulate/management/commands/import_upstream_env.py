@@ -9,30 +9,32 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
-from django.utils import timezone
 
 from simulate.models.env_hub_upstream import (
     EnvHubUpstreamPin,
     UpstreamEcosystem,
     UpstreamPinState,
-    UpstreamSourceKind,
     UpstreamStorageTier,
 )
+from simulate.selectors.env_hub_upstream import pin_for_ref
 from simulate.services.env_hub.importers import get_materializer
 from simulate.services.env_hub.importers.contracts import (
     Ecosystem,
     SourceKind,
     UpstreamErrorCode,
     UpstreamIndexError,
+    UpstreamProbe,
     UpstreamRef,
 )
+from simulate.services.env_hub.importers.indexer import index_probe
 from simulate.services.env_hub.importers.materialize import (
     canonical_cli_ref,
     deterministic_workflow_id,
     materialization_available,
 )
+from simulate.services.env_hub.importers.tiers import classify_tier, normalize_spdx
 from simulate.services.env_hub.importers.warm import reconcile_tier1_warm_cache
-from simulate.services.env_hub.licenses import LicenseHosting, evaluate_licenses
+from simulate.services.env_hub.licenses import LicenseHosting
 
 DiscoverCallable = Callable[..., Mapping[str, Any]]
 
@@ -126,18 +128,17 @@ def _tier_for_pin(
     *,
     featured: bool,
     license_spdx: str,
-) -> UpstreamStorageTier:
-    if license_spdx:
-        decision = evaluate_licenses(license_spdx)
-        if decision.hosting is LicenseHosting.BYO_ONLY:
-            return UpstreamStorageTier.BYO
-        if decision.hosting is LicenseHosting.REFUSED:
-            raise UpstreamIndexError(
-                UpstreamErrorCode.LICENSE_REFUSED,
-                f"License {license_spdx!r} is refused by Env Hub policy.",
-                status_code=409,
-            )
-    return UpstreamStorageTier.FEATURED if featured else UpstreamStorageTier.LONG_TAIL
+) -> tuple[UpstreamStorageTier, str]:
+    """Fail-closed SPDX classification via ``tiers.classify_tier`` (rejects empty/unknown/PRIVATE)."""
+    normalized = normalize_spdx(license_spdx)
+    tier, decision = classify_tier(normalized, featured=featured)
+    if decision.hosting is LicenseHosting.PRIVATE:
+        raise UpstreamIndexError(
+            UpstreamErrorCode.LICENSE_REFUSED,
+            f"Proprietary license {normalized!r} cannot be indexed publicly.",
+            status_code=403,
+        )
+    return UpstreamStorageTier(int(tier)), normalized
 
 
 def _resolve_pin_for_materialize(
@@ -411,7 +412,10 @@ class Command(BaseCommand):
         dry_run: bool,
     ) -> dict[str, Any]:
         ref = parse_upstream_ref(raw_ref, ecosystem=ecosystem)
-        tier = _tier_for_pin(featured=featured, license_spdx=license_spdx)
+        tier, normalized_spdx = _tier_for_pin(
+            featured=featured,
+            license_spdx=license_spdx,
+        )
         cli_ref = canonical_cli_ref(ref)
 
         if dry_run:
@@ -425,38 +429,21 @@ class Command(BaseCommand):
                 "revision": ref.revision,
                 "tier": int(tier),
                 "featured": featured and tier is UpstreamStorageTier.FEATURED,
-                "upstream_license_spdx": license_spdx,
+                "upstream_license_spdx": normalized_spdx,
                 "canonical_ref": cli_ref,
                 "dry_run": True,
             }
 
-        defaults: dict[str, Any] = {
-            "source_kind": UpstreamSourceKind(ref.source_kind.value),
-            "tier": tier,
-            "featured": featured and tier is UpstreamStorageTier.FEATURED,
-            "upstream_license_spdx": license_spdx,
-            "state": UpstreamPinState.POINTER,
-            "last_checked_at": timezone.now(),
-        }
-        pin, created = EnvHubUpstreamPin.objects.get_or_create(
-            ecosystem=UpstreamEcosystem(ref.ecosystem.value),
-            repo=ref.repo,
-            subpath=ref.subpath,
-            revision=ref.revision,
-            defaults=defaults,
+        existed = (
+            pin_for_ref(ref.ecosystem, ref.repo, ref.subpath, ref.revision) is not None
         )
-        if not created:
-            updated_fields: list[str] = []
-            if featured and int(pin.tier) != int(UpstreamStorageTier.BYO) and not pin.featured:
-                pin.featured = True
-                pin.tier = UpstreamStorageTier.FEATURED
-                updated_fields.extend(["featured", "tier"])
-            if license_spdx and pin.upstream_license_spdx != license_spdx:
-                pin.upstream_license_spdx = license_spdx
-                updated_fields.append("upstream_license_spdx")
-            if updated_fields:
-                updated_fields.append("updated_at")
-                pin.save(update_fields=updated_fields)
+        probe = UpstreamProbe(
+            ref=ref,
+            card_license=normalized_spdx,
+            featured=featured,
+        )
+        pin = index_probe(probe, eager_materialize=False)
+        created = not existed
 
         return {
             "pin_id": str(pin.id),
@@ -470,6 +457,9 @@ class Command(BaseCommand):
             "featured": bool(pin.featured),
             "upstream_license_spdx": pin.upstream_license_spdx,
             "state": str(pin.state),
+            "pointer_version_id": (
+                str(pin.pointer_version_id) if pin.pointer_version_id else None
+            ),
             "canonical_ref": cli_ref,
             "dry_run": False,
         }

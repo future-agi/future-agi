@@ -43,20 +43,12 @@ def validate_environment_name(raw_name: Any) -> str:
 
 
 class UpstreamPrepareRequestSerializer(serializers.Serializer):
-    """Strict validator for ``POST /simulate/api/hub/environments/{handle}/{name}/prepare/``."""
+    """Strict body validator for ``POST /simulate/api/hub/environments/{handle}/{name}/prepare/``.
 
-    handle = serializers.CharField(
-        required=False,
-        allow_blank=False,
-        trim_whitespace=False,
-        max_length=41,
-    )
-    name = serializers.CharField(
-        required=False,
-        allow_blank=False,
-        trim_whitespace=False,
-        max_length=40,
-    )
+    Path parameters ``handle`` and ``name`` come solely from the URL route; the
+    JSON body accepts only an optional strict semver ``version``.
+    """
+
     version = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -64,12 +56,6 @@ class UpstreamPrepareRequestSerializer(serializers.Serializer):
         trim_whitespace=False,
         max_length=32,
     )
-
-    def validate_handle(self, value: str) -> str:
-        return normalize_and_validate_handle(value)
-
-    def validate_name(self, value: str) -> str:
-        return validate_environment_name(value)
 
     def validate_version(self, value: str | None) -> str | None:
         if value is None:
@@ -123,9 +109,23 @@ class UpstreamPrepareResponseSerializer(serializers.Serializer):
     pin_id = serializers.UUIDField(required=False, allow_null=True)
 
 
+class UpstreamPrepareErrorResponseSerializer(serializers.Serializer):
+    """Error envelope for 409/410 prepare responses including BYO hints and pin metadata."""
+
+    message = serializers.CharField(required=False, allow_blank=True)
+    code = serializers.CharField(required=False, allow_blank=True)
+    statusCode = serializers.IntegerField(required=False)
+    hint = serializers.CharField(required=False, allow_blank=True)
+    cli_command = serializers.CharField(required=False, allow_blank=True)
+    upstream_url = serializers.CharField(required=False, allow_blank=True)
+    license_spdx = serializers.CharField(required=False, allow_blank=True)
+    pin_id = serializers.UUIDField(required=False, allow_null=True)
+
+
 __all__ = [
     "HANDLE_RE",
     "NAME_RE",
+    "UpstreamPrepareErrorResponseSerializer",
     "UpstreamPrepareRequestSerializer",
     "UpstreamPrepareResponseSerializer",
     "UpstreamPrepareStatus",

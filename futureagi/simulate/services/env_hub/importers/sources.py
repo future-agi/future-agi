@@ -13,6 +13,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+import structlog
+
 from simulate.services.env_hub.importers.contracts import (
     SHA40_RE,
     Ecosystem,
@@ -25,6 +27,8 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamRef,
 )
 from simulate.services.env_hub.importers.tiers import normalize_spdx
+
+logger = structlog.get_logger(__name__)
 
 __all__ = [
     "ALLOWED_METADATA_HOSTS",
@@ -42,6 +46,17 @@ ALLOWED_METADATA_HOSTS: Final[frozenset[str]] = frozenset(
 )
 _MAX_METADATA_BYTES: Final[int] = 2 * 1024 * 1024
 _DEFAULT_TIMEOUT_S: Final[float] = 15.0
+_MAX_REDIRECT_HOPS: Final[int] = 5
+_REDIRECT_STATUS_CODES: Final[frozenset[int]] = frozenset({301, 302, 303, 307, 308})
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Disable automatic urllib redirect following so every hop is manually validated."""
+
+    def redirect_request(  # type: ignore[override]
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        return None
 
 
 @dataclass(frozen=True)
@@ -140,35 +155,62 @@ def _validate_metadata_url(url: str) -> str:
     return url
 
 
-def _fetch_json_metadata(url: str, *, timeout: float = _DEFAULT_TIMEOUT_S) -> tuple[int, Any]:
-    _validate_metadata_url(url)
+def _fetch_json_metadata(
+    url: str, *, timeout: float = _DEFAULT_TIMEOUT_S
+) -> tuple[int, Any]:
+    current_url = _validate_metadata_url(url)
+    initial_host = (urllib.parse.urlsplit(current_url).hostname or "").lower()
     headers = {
         "Accept": "application/json",
         "User-Agent": "futureagi-env-hub-indexer/1.0",
     }
     token = os.environ.get("HF_TOKEN") or os.environ.get("ALK_UPSTREAM_TOKEN")
-    if token and urllib.parse.urlsplit(url).hostname == "huggingface.co":
+    if token and initial_host == "huggingface.co":
         headers["Authorization"] = f"Bearer {token}"
 
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            raw = resp.read(_MAX_METADATA_BYTES + 1)
-            if len(raw) > _MAX_METADATA_BYTES:
-                raise UpstreamIndexError(
-                    UpstreamErrorCode.SIZE_LIMIT,
-                    "Upstream metadata payload exceeded size cap.",
-                    status_code=502,
-                )
-            return int(resp.status), json.loads(raw.decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return int(exc.code), None
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise UpstreamIndexError(
-            UpstreamErrorCode.FETCH_DENIED,
-            f"Metadata request failed: {exc}",
-            status_code=502,
-        ) from exc
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    for _hop in range(_MAX_REDIRECT_HOPS + 1):
+        req = urllib.request.Request(current_url, headers=dict(headers), method="GET")
+        try:
+            with opener.open(req, timeout=timeout) as resp:  # noqa: S310
+                raw = resp.read(_MAX_METADATA_BYTES + 1)
+                if len(raw) > _MAX_METADATA_BYTES:
+                    raise UpstreamIndexError(
+                        UpstreamErrorCode.SIZE_LIMIT,
+                        "Upstream metadata payload exceeded size cap.",
+                        status_code=502,
+                    )
+                return int(resp.status), json.loads(raw.decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            status_code = int(exc.code)
+            if status_code in _REDIRECT_STATUS_CODES:
+                location = exc.headers.get("Location") if exc.headers else None
+                if not location:
+                    raise UpstreamIndexError(
+                        UpstreamErrorCode.FETCH_DENIED,
+                        f"Metadata redirect ({status_code}) missing Location header.",
+                        status_code=502,
+                    ) from exc
+                next_url = urllib.parse.urljoin(current_url, location)
+                _validate_metadata_url(next_url)
+                next_host = (urllib.parse.urlsplit(next_url).hostname or "").lower()
+                if next_host != initial_host:
+                    headers.pop("Authorization", None)
+                current_url = next_url
+                continue
+            return status_code, None
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            raise UpstreamIndexError(
+                UpstreamErrorCode.FETCH_DENIED,
+                f"Metadata request failed: {exc}",
+                status_code=502,
+            ) from exc
+
+    raise UpstreamIndexError(
+        UpstreamErrorCode.FETCH_DENIED,
+        f"Metadata fetch exceeded maximum redirect hops ({_MAX_REDIRECT_HOPS}).",
+        status_code=502,
+    )
 
 
 def _extract_card_license(payload: dict[str, Any]) -> str | None:
@@ -203,12 +245,30 @@ class HfUpstreamSource:
             url = f"https://huggingface.co/api/datasets/{seed.repo}"
             try:
                 status, data = _fetch_json_metadata(url, timeout=self._timeout)
-            except UpstreamIndexError:
+            except UpstreamIndexError as exc:
+                logger.warning(
+                    "env_hub_upstream_discover_fetch_failed",
+                    repo=seed.repo,
+                    ecosystem=seed.ecosystem.value,
+                    error=exc.message,
+                )
                 continue
             if status != 200 or not isinstance(data, dict):
+                logger.warning(
+                    "env_hub_upstream_discover_unexpected_status",
+                    repo=seed.repo,
+                    ecosystem=seed.ecosystem.value,
+                    status=status,
+                )
                 continue
             sha = str(data.get("sha") or "").strip().lower()
             if not SHA40_RE.fullmatch(sha):
+                logger.warning(
+                    "env_hub_upstream_discover_invalid_sha",
+                    repo=seed.repo,
+                    ecosystem=seed.ecosystem.value,
+                    sha=sha,
+                )
                 continue
             ref = UpstreamRef(
                 ecosystem=seed.ecosystem,
@@ -225,13 +285,16 @@ class HfUpstreamSource:
                 private=bool(data.get("private")),
                 featured=seed.featured,
                 title=seed.title or seed.repo.split("/")[-1],
-                summary=seed.summary or f"External {seed.ecosystem.value} environment from {seed.repo}.",
+                summary=seed.summary
+                or f"External {seed.ecosystem.value} environment from {seed.repo}.",
                 domain=seed.domain,
             )
 
     def head(self, ref: UpstreamRef) -> HeadResult:
         if ref.source_kind is not SourceKind.HF_DATASET:
-            return HeadResult(status=HeadStatus.TRANSIENT_ERROR, detail="unsupported_source_kind")
+            return HeadResult(
+                status=HeadStatus.TRANSIENT_ERROR, detail="unsupported_source_kind"
+            )
         rev_url = f"https://huggingface.co/api/datasets/{ref.repo}/revision/{ref.revision}"
         try:
             rev_status, rev_data = _fetch_json_metadata(rev_url, timeout=self._timeout)
@@ -239,16 +302,42 @@ class HfUpstreamSource:
             return HeadResult(status=HeadStatus.TRANSIENT_ERROR, detail=exc.message)
 
         if rev_status == 200 and isinstance(rev_data, dict):
-            current_license = _extract_card_license(rev_data)
+            pinned_license = _extract_card_license(rev_data)
+            repo_url = f"https://huggingface.co/api/datasets/{ref.repo}"
+            try:
+                repo_status, repo_data = _fetch_json_metadata(
+                    repo_url, timeout=self._timeout
+                )
+            except UpstreamIndexError as exc:
+                return HeadResult(status=HeadStatus.TRANSIENT_ERROR, detail=exc.message)
+            if repo_status == 404:
+                return HeadResult(status=HeadStatus.GONE, detail="repo_404")
+            if repo_status != 200 or not isinstance(repo_data, dict):
+                return HeadResult(
+                    status=HeadStatus.TRANSIENT_ERROR,
+                    detail=f"head_http_{repo_status}",
+                )
+            head_license = _extract_card_license(repo_data)
+            if head_license != pinned_license:
+                return HeadResult(
+                    status=HeadStatus.RELICENSED,
+                    current_revision=str(
+                        repo_data.get("sha") or rev_data.get("sha") or ref.revision
+                    ).lower(),
+                    current_license_spdx=head_license,
+                    detail=f"license_changed:{pinned_license or 'unknown'}->{head_license or 'unknown'}",
+                )
             return HeadResult(
                 status=HeadStatus.HEALTHY,
                 current_revision=str(rev_data.get("sha") or ref.revision).lower(),
-                current_license_spdx=current_license,
+                current_license_spdx=head_license,
             )
         if rev_status == 404:
             repo_url = f"https://huggingface.co/api/datasets/{ref.repo}"
             try:
-                repo_status, repo_data = _fetch_json_metadata(repo_url, timeout=self._timeout)
+                repo_status, repo_data = _fetch_json_metadata(
+                    repo_url, timeout=self._timeout
+                )
             except UpstreamIndexError as exc:
                 return HeadResult(status=HeadStatus.TRANSIENT_ERROR, detail=exc.message)
             if repo_status == 404:
