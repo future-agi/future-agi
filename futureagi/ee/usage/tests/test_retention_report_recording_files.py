@@ -234,7 +234,66 @@ def _with_provider_tracks(org, call_id) -> dict:
     return {**saved, "provider_call_data": {"vapi": {"recording": recording}}}
 
 
-@pytest.mark.parametrize("saved", [_with_four_tracks, _with_provider_tracks])
+def _with_nested_provider_tracks(org, call_id) -> dict:
+    """The shape in which Vapi sends them."""
+    saved = _with_provider_tracks(org, call_id)
+    recording = saved["provider_call_data"]["vapi"]["recording"]
+    artifact = {
+        "recording": {
+            "stereoUrl": recording["stereo"],
+            "mono": {
+                "combinedUrl": recording["combined"],
+                "customerUrl": recording["customer"],
+                "assistantUrl": recording["assistant"],
+                "seconds": 12,
+            },
+            "note": "no address",
+        }
+    }
+    return {**saved, "provider_call_data": {"vapi": {"artifact": artifact}}}
+
+
+def _with_nested_tracks_beside(org, call_id) -> dict:
+    saved = _with_nested_provider_tracks(org, call_id)
+    vapi = saved["provider_call_data"]["vapi"]
+    return {
+        **saved,
+        "provider_call_data": {"vapi": {"id": "x", **vapi["artifact"]}},
+    }
+
+
+def _with_hosted_tracks(org, _call_id) -> dict:
+    """A run that we host keeps its files under the organization and the job."""
+    artifacts = {
+        f"recording_{kind}": {
+            "sha256": "0",
+            "object_key": f"alk-harness/{org.pk}/job/{kind}.wav",
+            "content_type": "audio/wav",
+        }
+        for kind in ("combined", "stereo", "assistant", "customer")
+    }
+    urls = {
+        kind: f"https://storage.googleapis.com/fi-uploads/{artifact['object_key']}"
+        for kind, artifact in artifacts.items()
+    }
+    artifacts["transcript"] = {"object_key": f"alk-harness/{org.pk}/job/transcript"}
+    return {
+        "recording_url": urls["recording_combined"],
+        "stereo_recording_url": urls["recording_stereo"],
+        "call_metadata": {"hosted_harness_artifacts": artifacts},
+    }
+
+
+@pytest.mark.parametrize(
+    "saved",
+    [
+        _with_four_tracks,
+        _with_provider_tracks,
+        _with_nested_provider_tracks,
+        _with_nested_tracks_beside,
+        _with_hosted_tracks,
+    ],
+)
 def test_the_separate_tracks_of_a_call_count_too(storage, saved):
     org, call = _company("tracks")
     row = call(400)
@@ -255,6 +314,30 @@ def test_the_separate_tracks_of_a_call_count_too(storage, saved):
     other = call(5, hidden=False)
     calls.filter(pk=other.pk).update(**saved(org, row.pk))
     assert _without_org(_files(org)) == _is(still_used=4)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"provider_call_data": ["odd"], "call_metadata": ["odd"]},
+        {"provider_call_data": {"vapi": {"recording": {"mono": None, "urls": [{}]}}}},
+        {"provider_call_data": {"vapi": "x"}, "call_metadata": {}},
+        {"call_metadata": {"hosted_harness_artifacts": ["odd"]}},
+        {"call_metadata": {"hosted_harness_artifacts": {"recording_stereo": "odd"}}},
+        {
+            "call_metadata": {
+                "hosted_harness_artifacts": {"recording_stereo": {"object_key": {}}}
+            }
+        },
+    ],
+)
+@pytest.mark.parametrize("hidden", [True, False])
+def test_odd_data_of_one_call_does_not_stop_the_count(storage, stored, hidden):
+    org, call = _company("odd")
+    call(400, "a.wav")
+    CallExecution._base_manager.filter(pk=call(400, hidden=hidden).pk).update(**stored)
+
+    assert _without_org(_files(org)) == _is(files=1, size_bytes=3 * GB // 2)
 
 
 @pytest.mark.parametrize(

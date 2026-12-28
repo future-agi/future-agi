@@ -158,11 +158,31 @@ class _Storage:
 
 
 class _ProviderTracks(Func):
-    """The addresses under ``recording`` in what the voice provider sent about a call."""
+    """The addresses at any depth under ``recording`` in what the voice provider sent
+    about a call, such as ``vapi.artifact.recording.mono.combinedUrl``."""
 
     function = "jsonb_path_query_array"
-    template = "%(function)s(%(expressions)s, '$.*.recording.*')"
+    template = (
+        "%(function)s(%(expressions)s, "
+        """'$.**{0 to 2}.recording.** ? (@ like_regex "^[a-z0-9]+://" flag "i")')"""
+    )
     output_field = JSONField()
+
+
+def _hosted_track_keys(metadata: Any) -> set[str]:
+    """The files of the recording of a hosted run, with its separate tracks."""
+    from simulate.services.hosted_harness_ingestion import (
+        _AUDIO_RECORDING_ARTIFACT_KINDS,
+    )
+
+    artifacts = (
+        metadata.get("hosted_harness_artifacts") if isinstance(metadata, dict) else None
+    )
+    if not isinstance(artifacts, dict):
+        return set()
+    entries = (artifacts.get(kind) for kind in _AUDIO_RECORDING_ARTIFACT_KINDS)
+    keys = (entry.get("object_key") for entry in entries if isinstance(entry, dict))
+    return {key for key in keys if isinstance(key, str) and key}
 
 
 def _hidden_recording_files(
@@ -204,6 +224,7 @@ def _hidden_recording_files(
                     named |= {
                         f"s3://{UPLOAD_BUCKET_NAME}/{key}"
                         for key in _recorded_alk_artifact_keys(metadata)
+                        | _hosted_track_keys(metadata)
                     }
                 yield call_id, metadata, {url for url in named if isinstance(url, str)}
 
@@ -289,7 +310,8 @@ class Command(BaseCommand):
                 "Stored files of recordings that are hidden and older than the days. No "
                 "job takes them, and nothing was deleted now. Traces, evaluations and "
                 "exports that name such a file were not looked at, nor were files that "
-                "only an earlier attempt of a call names."
+                "only an earlier attempt of a call names. Videos and screenshots are "
+                "left out."
             )
             self._line(
                 columns.format(
