@@ -3559,6 +3559,13 @@ class UserListQueryBuilder(BaseQueryBuilder):
                     # None`). `user_id_type` is Nullable end-to-end (no
                     # coercion) so it is NOT normalized: a genuine '' must stay
                     # '' to match the old FK value.
+                    # TODO: one owner for "'' hash means no hash": move the
+                    # nullIf from base_rows (both builders) and graph user_rows
+                    # onto the argMax collapse (filtered_end_users here and in
+                    # _build_candidate_first, graph user_dimensions), so the
+                    # activity slice gets it too, then drop this `or None`.
+                    # Needs the pinned oracle/digest helpers in
+                    # tests/_users_seeded_remap.py moved to that region.
                     "user_id_hash": row.get("user_id_hash") or None,
                     "end_user_id": UserListQueryBuilder._json_value(
                         row.get("end_user_id")
