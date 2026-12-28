@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -78,7 +79,7 @@ func TestOnlyANearConnectionIsBounded(t *testing.T) {
 		{"far", 128 << 10, nearTrip, false},
 		{"not known", 0, math.MaxInt64, false},
 		{"not measured", 128 << 10, 0, false},
-		{"near, with that size already", 2 * nearBuffer, time.Microsecond, false},
+		{"near, with that size already", 2 * nearBuffer, time.Microsecond, true},
 		{"near, with a larger one", 3 << 20, time.Microsecond, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,6 +148,45 @@ func TestTheBufferOfANearConnectionDoesNotGrow(t *testing.T) {
 				t.Errorf("%d bytes after large answers, want %d", got, size)
 			}
 		})
+	}
+}
+
+// A connection can start with the size of a bounded one, when that is the default of the
+// host. The kernel raises such a buffer until somebody sets it.
+func TestANearConnectionThatStartsWithTheSizeDoesNotGrow(t *testing.T) {
+	const bufferLock = 72 // SO_BUF_LOCK
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, 9<<20))
+	}))
+	defer s.Close()
+	c, real := s.Client(), measure
+	conns, _ := dialed(t, c)
+	transport := c.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		n, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := n.(*net.TCPConn).SetReadBuffer(nearBuffer); err != nil {
+			return nil, err
+		}
+		raw, err := n.(*net.TCPConn).SyscallConn()
+		if err != nil {
+			return nil, err
+		}
+		_ = raw.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, bufferLock, 0) })
+		return n, err
+	}
+	c.Transport = Near(transport)
+	for range 4 {
+		call(t, c, s.URL)
+	}
+	if len(*conns) != 1 {
+		t.Fatalf("%d connections", len(*conns))
+	}
+	if got, _ := real((*conns)[0]); got != 2*nearBuffer {
+		t.Errorf("%d bytes after large answers, want %d", got, 2*nearBuffer)
 	}
 }
 

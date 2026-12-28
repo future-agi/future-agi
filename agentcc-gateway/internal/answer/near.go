@@ -56,9 +56,10 @@ func (n near) CloseIdleConnections() {
 func (n near) Unwrap() http.RoundTripper { return n.next }
 
 // boundNear runs for every call, because net/http can report a connection as reused before
-// its first use. A buffer of the wanted size or above stays as it is: a smaller one would
-// lose what is on its way. A round trip of 0 is one that the system did not measure. It
-// reports whether the connection has that size now.
+// its first use. A larger buffer stays as it is: a smaller one would lose what is on its
+// way. One that has the size already is set too, because the kernel can raise it until then.
+// A round trip of 0 is one that the system did not measure. It reports whether the buffer
+// can no longer grow.
 func boundNear(c net.Conn) bool {
 	if t, ok := c.(*tls.Conn); ok {
 		if t.ConnectionState().NegotiatedProtocol == "h2" {
@@ -74,5 +75,5 @@ func boundNear(c net.Conn) bool {
 	if trip <= 0 || trip >= nearTrip || buffer > 2*nearBuffer {
 		return false
 	}
-	return buffer == 2*nearBuffer || t.SetReadBuffer(nearBuffer) == nil
+	return t.SetReadBuffer(nearBuffer) == nil
 }
