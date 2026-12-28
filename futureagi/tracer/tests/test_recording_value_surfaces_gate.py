@@ -39,6 +39,7 @@ from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
 from tracer.services.clickhouse.value_recording_gate import (
+    _URL_SOURCE_MAX_SLICES,
     _micros,
     _window_slices,
     decide_url_values,
@@ -1809,6 +1810,7 @@ def _decide_in_window(
     slice_window: bool,
     widen_on_miss: bool = False,
     deadline: ReadDeadline | None = None,
+    window_start: datetime = SLICE_START,
 ):
     return decide_url_values(
         values,
@@ -1816,7 +1818,7 @@ def _decide_in_window(
         value_sql="attrs_string[%(sv_key)s]",
         held_sql="mapContains(attrs_string, %(sv_key)s)",
         attribute_key="http.url",
-        window_start=SLICE_START,
+        window_start=window_start,
         window_end=SLICE_END,
         widen_on_miss=widen_on_miss,
         organization=SimpleNamespace(id=ORG_ID),
@@ -1867,6 +1869,8 @@ def _source_params(store: _FakeTraceStore) -> list[dict[str, Any]]:
     [
         (SLICE_START, SLICE_END, 7),
         (SLICE_END - timedelta(days=30), SLICE_END, 30),
+        (SLICE_END - timedelta(days=31), SLICE_END, 30),
+        (SLICE_END - timedelta(days=365), SLICE_END, 30),
         (SLICE_END - timedelta(hours=6), SLICE_END, 1),
         (SLICE_END - timedelta(hours=24), SLICE_END, 1),
         (
@@ -1875,17 +1879,22 @@ def _source_params(store: _FakeTraceStore) -> list[dict[str, Any]]:
             7,
         ),
     ],
-    ids=["7d", "30d", "6h", "exact-24h", "ends-00-05"],
+    ids=["7d", "30d", "31d", "12m", "6h", "exact-24h", "ends-00-05"],
 )
 def test_url_window_slices_cover_window_newest_first(start, end, count):
     slices = _window_slices(start, end)
 
     assert len(slices) == count
+    assert len(slices) <= _URL_SOURCE_MAX_SLICES
     assert slices[0][1] == end
     assert slices[-1][0] == start
     for low, high in slices:
         assert low <= high
+    # Every slice is at most 24 h; past the cap only the oldest takes the rest.
+    for low, high in slices[:-1]:
         assert high - low <= timedelta(hours=24)
+    if end - start <= timedelta(hours=24 * _URL_SOURCE_MAX_SLICES):
+        assert slices[-1][1] - slices[-1][0] <= timedelta(hours=24)
     # Newest first, disjoint and gap-free under inclusive µs bounds.
     for (newer_low, _), (_, older_high) in zip(slices, slices[1:], strict=False):
         assert _micros(newer_low) - _micros(older_high) == 1
@@ -2035,6 +2044,62 @@ def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
     # One shared deadline: no statement gets more time than the one before.
     assert store.source_timeouts == sorted(store.source_timeouts, reverse=True)
     assert all(0 < timeout <= 60_000 for timeout in store.source_timeouts)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("widen_on_miss", [False, True])
+def test_decide_url_values_long_window_caps_slice_statements(
+    monkeypatch, widen_on_miss
+):
+    # 12M window: values that never decide early (fewer withheld traces than
+    # the limit, or no source at all) run a bounded number of statements.
+    _stub_recording_visibility(monkeypatch)
+    year_start = SLICE_END - timedelta(days=365)
+    spec: _SliceSpec = {
+        URL_A: {
+            "a-1": (False, [_in_slice(1)]),
+            "a-10": (False, [_in_slice(10)]),
+            "a-300": (False, [_in_slice(300)]),
+        },
+        URL_B: {
+            "b-2": (False, [_in_slice(2)]),
+            "b-keep-200": (True, [_in_slice(200)]),
+        },
+        URL_C: {},
+    }
+    values = [URL_A, URL_B, URL_C]
+
+    whole = _decide_in_window(
+        values,
+        _sliced_store(spec),
+        slice_window=False,
+        widen_on_miss=widen_on_miss,
+        window_start=year_start,
+    )
+    store = _sliced_store(spec)
+    sliced = _decide_in_window(
+        values,
+        store,
+        slice_window=True,
+        widen_on_miss=widen_on_miss,
+        window_start=year_start,
+    )
+
+    assert sliced.served == {URL_B}
+    assert sliced.withheld == {URL_A}
+    assert sliced.omitted == {URL_C}
+    assert sliced.errored is False
+    assert (sliced.served, sliced.withheld, sliced.omitted) == (
+        whole.served,
+        whole.withheld,
+        whole.omitted,
+    )
+    source_calls = _source_params(store)
+    windowed = [p for p in source_calls if "sv_from" in p]
+    assert len(windowed) == _URL_SOURCE_MAX_SLICES
+    assert len(source_calls) == _URL_SOURCE_MAX_SLICES + (1 if widen_on_miss else 0)
+    assert windowed[0]["sv_to"] == _micros(SLICE_END)
+    assert windowed[-1]["sv_from"] == _micros(year_start)
 
 
 @pytest.mark.unit

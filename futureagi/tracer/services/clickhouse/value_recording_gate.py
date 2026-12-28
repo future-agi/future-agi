@@ -56,6 +56,8 @@ DEFAULT_URL_SOURCE_TRACES: int = 16
 DEFAULT_URL_VERDICT_WALL_MS: int = 5_000
 # Widest time slice one source lookup scans when a caller walks its window.
 _URL_SOURCE_SLICE: timedelta = timedelta(hours=24)
+# Most slices one walk runs; the oldest slice takes whatever window remains.
+_URL_SOURCE_MAX_SLICES: int = 30
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Source trace lookup for scalar/expression span values. ``{value}`` and
@@ -149,8 +151,9 @@ def _micros(moment: datetime) -> int:
 
 
 def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
-    """Newest-first slices of at most ``_URL_SOURCE_SLICE`` covering
-    ``[start, end]``.
+    """Newest-first slices covering ``[start, end]``: at most
+    ``_URL_SOURCE_MAX_SLICES`` of them, each at most ``_URL_SOURCE_SLICE``
+    except the oldest, which takes the rest of the window once the cap is hit.
 
     Bounds are inclusive at microsecond precision (as ``_source_traces`` binds
     them), so each slice ends 1 µs before the newer one starts: the slices are
@@ -160,6 +163,9 @@ def _window_slices(start: datetime, end: datetime) -> list[tuple[datetime, datet
     lower_bound, upper = _aware(start), _aware(end)
     slices: list[tuple[datetime, datetime]] = []
     while True:
+        if len(slices) == _URL_SOURCE_MAX_SLICES - 1:
+            slices.append((lower_bound, upper))
+            return slices
         lower = max(lower_bound, upper - _URL_SOURCE_SLICE)
         slices.append((lower, upper))
         if lower <= lower_bound:
@@ -356,8 +362,9 @@ def decide_url_values(
     standing setting and leaves it False.
 
     With ``slice_window`` and both window bounds, the window is looked up in
-    newest-first slices of at most ``_URL_SOURCE_SLICE`` instead of one
-    statement, so each statement scans a smaller range under the same read
+    newest-first slices (``_window_slices``: at most ``_URL_SOURCE_MAX_SLICES``
+    statements, each but the oldest at most ``_URL_SOURCE_SLICE``) instead of
+    one statement, so each statement scans a smaller range under the same read
     caps. A value's source traces build up across slices in whole-window
     order, up to ``source_trace_limit``, and a value stops being looked up
     once decided. A slice that fails omits only the values still undecided.
