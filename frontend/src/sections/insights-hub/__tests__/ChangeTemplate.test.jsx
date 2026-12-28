@@ -46,7 +46,7 @@ afterEach(() => {
 });
 
 describe("ChangeTemplate", () => {
-  it("is a template row that opens What changed this week, written as the others are", () => {
+  it("is a template row that opens What changed, written as the others are", () => {
     renderTemplate();
     const row = screen.getByRole("link", { name: "Why did a number change?" });
     // The explainer list itself, as the design's template opens it.
@@ -57,7 +57,7 @@ describe("ChangeTemplate", () => {
     // What it opens, in its tooltip, as the design's template row says it.
     expect(row).toHaveAttribute(
       "title",
-      "Each number that moved this week and what led to it",
+      "Each number that moved in the last 14 days and what led to it",
     );
     // The template rows' text style, not a size of its own.
     const text = screen.getByText("Why did a number change?");

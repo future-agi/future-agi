@@ -625,6 +625,7 @@ def _exchange(
     allowed_content_encodings: Collection[str | None] | Collection[str] | None,
     deadline: float | None,
     truncate_at_max_bytes: bool = False,
+    read_error_body_max_bytes: int = 0,
 ) -> SsrfResponse:
     pool_factories: Sequence[Callable[[], Any]] = (
         (open_pool,) if callable(open_pool) else tuple(open_pool)
@@ -688,6 +689,25 @@ def _exchange(
                     if len(buffer) > max_bytes:
                         raise BodyTooLarge(f"URL body exceeds {max_bytes} byte limit.")
             content = bytes(buffer)
+        elif (
+            method != "HEAD"
+            and response.status >= 400
+            and read_error_body_max_bytes > 0
+        ):
+            # Diagnostic error-body reads are best-effort so a truncated/corrupt error
+            # stream never masks the HTTP status code that was already received.
+            buffer = bytearray()
+            try:
+                for chunk in response.stream(min(64 * 1024, read_error_body_max_bytes)):
+                    if deadline is not None:
+                        _remaining(deadline)
+                    buffer.extend(chunk)
+                    if len(buffer) >= read_error_body_max_bytes:
+                        del buffer[read_error_body_max_bytes:]
+                        break
+                content = bytes(buffer)
+            except urllib3.exceptions.HTTPError:
+                content = b""
 
         if deadline is not None:
             _remaining(deadline)
@@ -725,6 +745,7 @@ def safe_fetch(
     ca_cert_data: str | None = None,
     refuse_address: Callable[[str, int], bool] | None = None,
     truncate_at_max_bytes: bool = False,
+    read_error_body_max_bytes: int = 0,
 ) -> SsrfResponse:
     """Fetch `url` with SSRF protection.
 
@@ -745,6 +766,8 @@ def safe_fetch(
     None preserves the existing per-operation inactivity timeout. A deadline
     raises TimeoutError and closes the active response/pool.
     """
+    if read_error_body_max_bytes < 0:
+        raise ValueError("read_error_body_max_bytes must be non-negative.")
     if deadline is not None and not math.isfinite(deadline):
         raise ValueError("deadline must be finite.")
     if total_timeout is not None:
@@ -865,6 +888,7 @@ def safe_fetch(
                 allowed_content_encodings,
                 deadline,
                 truncate_at_max_bytes=truncate_at_max_bytes,
+                read_error_body_max_bytes=read_error_body_max_bytes,
             )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")

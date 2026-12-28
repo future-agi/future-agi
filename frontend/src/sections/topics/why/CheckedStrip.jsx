@@ -11,13 +11,13 @@ import {
 import Iconify from "src/components/iconify";
 import {
   CONNECT_WORD,
-  GROUP_LABEL,
   LANE_WORD,
   STATE,
   STATE_ORDER,
   STATE_WORD,
   chipName,
   groupSources,
+  stateWord,
 } from "./whyApi";
 
 // The "Checked" strip: every place the change could come from, one chip per
@@ -119,7 +119,7 @@ StateGlyph.propTypes = {
 };
 
 // The one-line legend in the strip's ⓘ: a mark and one word per state.
-function Legend({ worse }) {
+function Legend({ worse, unreal = false }) {
   return (
     <Box>
       <Typography variant="s1" component="p" sx={{ mb: 0.75 }}>
@@ -133,7 +133,11 @@ function Legend({ worse }) {
         {STATE_ORDER.map((state) => (
           <Stack key={state} direction="row" alignItems="center" gap={0.5}>
             <StateGlyph state={state} worse={worse} />
-            <Typography variant="s3">{STATE_WORD[state]}</Typography>
+            <Typography variant="s3">
+              {state === STATE.NOT_TESTED
+                ? `${stateWord(state, true, unreal)}, or not checked`
+                : STATE_WORD[state]}
+            </Typography>
           </Stack>
         ))}
       </Stack>
@@ -141,7 +145,7 @@ function Legend({ worse }) {
   );
 }
 
-Legend.propTypes = { worse: PropTypes.bool };
+Legend.propTypes = { worse: PropTypes.bool, unreal: PropTypes.bool };
 
 // A chip's words: its lane, then "Connect" in the link colour when the lane
 // has no data source.
@@ -190,14 +194,24 @@ export default function CheckedStrip({
         flexWrap="wrap"
         sx={{ columnGap: 1.75, rowGap: 0.75, minWidth: 0 }}
       >
-        {groups.map((group) => (
+        {groups.map((group, index) => (
           <Stack
-            key={group.state}
+            key={`${group.state}-${group.label}`}
             data-state={group.state}
             direction="row"
             alignItems="center"
             flexWrap="wrap"
-            sx={{ minWidth: 0 }}
+            // A group with no word of its own starts after a rule, so its
+            // chips never read as part of the group before it.
+            sx={{
+              minWidth: 0,
+              ...(!group.label &&
+                groups[index - 1]?.label && {
+                  borderLeft: "1px solid",
+                  borderColor: "divider",
+                  pl: 1.75,
+                }),
+            }}
             gap={0.5}
           >
             {group.label && (
@@ -209,7 +223,7 @@ export default function CheckedStrip({
                 data-testid="why-group-label"
                 sx={{ color: "text.tertiary", mr: 0.25 }}
               >
-                {GROUP_LABEL[group.state]}
+                {group.label}
               </Typography>
             )}
             {group.sources.map((source) => {
@@ -222,7 +236,13 @@ export default function CheckedStrip({
                     variant={unconnected ? "outlined" : "filled"}
                     data-lane={source.lane}
                     data-state={source.state}
-                    aria-label={chipName(source.lane, source.state, voice)}
+                    aria-label={chipName(
+                      source.lane,
+                      source.state,
+                      voice,
+                      Boolean(source.eventId),
+                      source.unreal,
+                    )}
                     aria-haspopup="dialog"
                     aria-expanded={openLane === source.lane}
                     icon={<StateGlyph state={source.state} worse={worse} />}
@@ -251,7 +271,11 @@ export default function CheckedStrip({
           </Stack>
         ))}
       </Stack>
-      <Tooltip title={<Legend worse={worse} />} describeChild arrow>
+      <Tooltip
+        title={<Legend worse={worse} unreal={sources[0]?.unreal} />}
+        describeChild
+        arrow
+      >
         <IconButton
           size="small"
           aria-label="What the marks mean"
@@ -270,6 +294,7 @@ CheckedStrip.propTypes = {
     PropTypes.shape({
       lane: PropTypes.string.isRequired,
       state: PropTypes.oneOf(STATE_ORDER).isRequired,
+      unreal: PropTypes.bool,
     }),
   ).isRequired,
   /**

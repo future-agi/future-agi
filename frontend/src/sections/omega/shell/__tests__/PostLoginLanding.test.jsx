@@ -69,6 +69,16 @@ describe("PostLoginLanding Viewer redirect (OME-1986)", () => {
     ).toBe(paths.dashboard.observe);
   });
 
+  it("sends Operators to Observe too, on cloud and self-hosted", () => {
+    for (const isOSS of [false, true]) {
+      expect(
+        landingTarget(PRODUCT_STATUS.ADMITTED, isOSS, {
+          consoleAccess: CONSOLE_ACCESS.OPERATOR,
+        }),
+      ).toBe(paths.dashboard.observe);
+    }
+  });
+
   it("keeps Workspace Members / Admins on Omega Console Chat when admitted", () => {
     expect(
       landingTarget(PRODUCT_STATUS.ADMITTED, false, {

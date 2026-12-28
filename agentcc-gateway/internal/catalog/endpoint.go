@@ -36,14 +36,32 @@ type Prices struct {
 	Image      float64 `json:"image,omitempty"`
 	WebSearch  float64 `json:"web_search,omitempty"`
 	Reasoning  float64 `json:"reasoning,omitempty"`
+	// CacheWrite1h is a cache write kept for one hour; Audio and AudioCache
+	// are input audio tokens, ImageToken an input image token, and ImageOutput
+	// and AudioOutput generated tokens. All are USD per token.
+	CacheWrite1h float64 `json:"cache_write_1h,omitempty"`
+	Audio        float64 `json:"audio,omitempty"`
+	AudioCache   float64 `json:"audio_cache,omitempty"`
+	ImageToken   float64 `json:"image_token,omitempty"`
+	ImageOutput  float64 `json:"image_output,omitempty"`
+	AudioOutput  float64 `json:"audio_output,omitempty"`
+	// UnknownPrice says the source also lists a price that the gateway cannot
+	// read: a line it does not know, other than zero, or a step with a
+	// condition it does not know. Such an offer is never free.
+	UnknownPrice bool `json:"unknown_price,omitempty"`
 }
 
 // PriceTier is the price card that replaces the base one for a request whose
-// prompt has at least MinPromptTokens tokens (OpenRouter's pricing overrides,
-// for example long-context pricing).
+// prompt has at least MinPromptTokens tokens, sent in the time window
+// (OpenRouter's pricing overrides, for example long-context pricing). The
+// conditions are those of models.PriceStep.
 type PriceTier struct {
-	MinPromptTokens int    `json:"min_prompt_tokens"`
-	Prices          Prices `json:"prices"`
+	MinPromptTokens  int    `json:"min_prompt_tokens"`
+	UTCStart         int    `json:"utc_start,omitempty"`
+	UTCEnd           int    `json:"utc_end,omitempty"`
+	UTCDays          uint8  `json:"utc_days,omitempty"`
+	UnknownCondition bool   `json:"unknown_condition,omitempty"`
+	Prices           Prices `json:"prices"`
 }
 
 // Endpoint is one way to reach a model: one upstream provider (and variant)

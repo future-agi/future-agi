@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import DeploymentDetailPage from "../DeploymentDetailPage";
 import { readInput } from "../detail/TestAgent";
-import { pendingTracingText, tracingStateOf } from "../lib/observeState";
+import {
+  TRACING,
+  pendingTracingText,
+  tracingStateOf,
+} from "../lib/observeState";
 // Answers recorded from a real server (see engineAnswers.test.jsx), and what
 // it answered to test calls and to a change of the tracing setting.
 import answers from "./fixtures/engineAnswers.json";
@@ -14,8 +18,9 @@ import { useTestRuns } from "../lib/testRuns";
 import { fakeApi, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
+const person = vi.hoisted(() => ({ role: "Owner" }));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
-  useSafeAuthContext: () => ({ role: "Owner" }),
+  useSafeAuthContext: () => person,
 }));
 
 vi.mock("src/contexts/WorkspaceContext", () => ({
@@ -56,6 +61,7 @@ async function openPage(detail, tab, api = {}) {
 
 beforeEach(() => {
   Object.assign(session, { state: "ready", code: null, message: null });
+  person.role = "Owner";
   useTestRuns.setState(useTestRuns.getInitialState(), true);
 });
 
@@ -135,6 +141,11 @@ describe("Logs", () => {
   it.each([
     ["asleep", asleep, "The agent is asleep."],
     ["not running", live, "Nothing is running"],
+    [
+      "paused",
+      { ...live, suspended: { at: live.updatedAt } },
+      "This deployment is paused, so there is no output to read.",
+    ],
   ])("says why an agent that is %s has no output", async (_, detail, text) => {
     await openPage(detail, "logs", {
       logs: logsOf({ end: "nothing is running" }),
@@ -284,11 +295,10 @@ describe("Tracing", () => {
   it("does not call tracing off while the live revision still traces", () => {
     const changed = { ...live, liveRevision: 3, observe: calls.tracingOff };
     expect(calls.tracingOff.appliesFromRevision).toBe(4);
-    expect(tracingStateOf(changed).label).toBe("Tracing off from revision 4");
     expect(pendingTracingText(changed)).toMatch(/revision 4.*Revision 3/s);
     // Revision 4 came up: the change is the state now.
     const deployed = { ...changed, liveRevision: 4 };
-    expect(tracingStateOf(deployed).label).toBe("Tracing off");
+    expect(tracingStateOf(deployed).state).toBe(TRACING.OFF);
     expect(pendingTracingText(deployed)).toBeNull();
   });
 
@@ -302,6 +312,99 @@ describe("Tracing", () => {
     const observe = { ...live.observe, link, linkError, projectId };
     await openPage({ ...live, observe }, "settings");
     expect(await screen.findByTestId("tracing-card")).toHaveTextContent(text);
+  });
+
+  const CONTENT = "Keep what was asked and answered in the traces";
+  const ruled = (contentRule, observe = {}) => ({
+    ...live,
+    observe: { ...live.observe, ...observe, contentRule },
+  });
+
+  const ASK = "Whoever runs this server can change this for your workspace.";
+
+  it("says that texts are kept out of the traces and whom to ask, and keeps the stored choice", async () => {
+    const deployment = ruled({ content: false, masked: true, change: ASK });
+    expect(deployment.observe.captureContent).toBe(true);
+    const client = await openPage(deployment, "settings", {
+      updateTracing: vi.fn(async () => deployment),
+    });
+    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
+      `What was asked and answered is kept out of this workspace's traces, whatever you choose here. They show the steps, their names, times and token counts. ${ASK}`,
+    );
+    const content = screen.getByRole("checkbox", { name: CONTENT });
+    expect(content).not.toBeChecked();
+    expect(content).toBeDisabled();
+    // Nothing was chosen, so there is nothing to save.
+    expect(screen.getByTestId("tracing-save")).toBeDisabled();
+    await change("Trace runs");
+    await userEvent.click(screen.getByTestId("tracing-save"));
+    expect(client.updateTracing).toHaveBeenCalledWith(live.id, {
+      enabled: false,
+      captureContent: false,
+      expectedRevision: 1,
+    });
+  });
+
+  it.each([
+    [ASK, ASK],
+    [
+      "To change this for your workspace, contact Future AGI support.",
+      "To change this for your workspace, contact Future AGI support.",
+    ],
+    // Words that are not for a customer are left out.
+    ["Edit OMEGA_OBSERVE_TARGETS_FILE and restart the daemon.", ""],
+  ])(
+    "says that personal data in the traces is replaced, and whom to ask: %s",
+    async (change, shown) => {
+      const kinds = ["email", "phone", "card", "api-key"];
+      await openPage(
+        ruled({ content: true, masked: true, kinds, change }),
+        "settings",
+      );
+      expect(screen.getByTestId("tracing-rule").textContent).toBe(
+        `In traces, email addresses, phone numbers, card numbers and API keys are replaced before they are sent, for example with [email].${shown && ` ${shown}`}`,
+      );
+      expect(screen.getByRole("checkbox", { name: CONTENT })).toBeEnabled();
+    },
+  );
+
+  it.each([
+    [["card"], "In traces, card numbers are replaced", "with [card]."],
+    [
+      ["phone", "own"],
+      "In traces, phone numbers and what this server's own rules find are replaced",
+      "with [phone].",
+    ],
+    [["own"], "what this server's own rules find is replaced", "[masked]."],
+    [undefined, "Personal data that the server finds in traces", "are sent."],
+  ])("names only what is replaced: %s", async (kinds, begins, ends) => {
+    await openPage(ruled({ content: true, masked: true, kinds }), "settings");
+    const text = screen.getByTestId("tracing-rule").textContent;
+    expect(text).toContain(begins);
+    expect(text.endsWith(ends)).toBe(true);
+  });
+
+  it.each([
+    [
+      "the server leaves the texts as they are",
+      { content: true, masked: false, change: null },
+    ],
+    ["nothing is sent anywhere", null],
+    ["an older server does not say it", undefined],
+  ])("names no rule when %s", async (_, contentRule) => {
+    await openPage(ruled(contentRule), "settings");
+    expect(screen.getByTestId("tracing-card")).toBeInTheDocument();
+    expect(screen.queryByTestId("tracing-rule")).toBeNull();
+    expect(screen.getByRole("checkbox", { name: CONTENT })).toBeChecked();
+  });
+
+  it("tells a member before the change that it is not theirs to make", async () => {
+    person.role = "Member";
+    await openPage(live, "settings");
+    expect(screen.getByRole("checkbox", { name: "Trace runs" })).toBeDisabled();
+    expect(screen.getByTestId("tracing-card")).toHaveTextContent(
+      "Only owners and admins of the organization can change this.",
+    );
   });
 
   it("shows the server's reason when a change is refused", async () => {

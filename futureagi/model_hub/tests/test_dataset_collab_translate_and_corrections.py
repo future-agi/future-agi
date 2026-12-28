@@ -11,6 +11,8 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -103,6 +105,32 @@ def _make_dataset(org, workspace, owner):
         value="Hola, donde esta mi pedido por favor gracias",
     )
     return dataset, col, row, cell
+
+
+@pytest.mark.django_db
+def test_the_translation_model_is_found_without_asking_for_every_model(
+    django_assert_max_num_queries,
+):
+    """The catalog has thousands of models, and every open dataset asks this."""
+    org, workspace, owner, _ = _make_tenant("TranslateModel")
+    dataset, _, row, _ = _make_dataset(org, workspace, owner)
+    client = _auth_client(owner, workspace)
+    url = reverse("dataset-collab-translate", kwargs={"dataset_id": dataset.id})
+    managed = "model_hub.services.model_route.managed_model_names"
+
+    with patch(managed, return_value=frozenset()), django_assert_max_num_queries(60):
+        without_key = client.get(url, {"row_id": str(row.id)})
+    assert without_key.status_code == status.HTTP_200_OK, without_key.content
+    assert without_key.json()["result"]["model"] is None
+
+    ApiKey.objects.create(
+        organization=org, workspace=workspace, provider="anthropic", key="sk-own-key"
+    )
+    with patch(managed, return_value=frozenset()), django_assert_max_num_queries(80):
+        with_key = client.get(url, {"row_id": str(row.id)})
+    assert with_key.status_code == status.HTTP_200_OK, with_key.content
+    name = with_key.json()["result"]["model"]
+    assert LiteLLMModelManager(model_name=name).get_provider(name) == "anthropic"
 
 
 @pytest.mark.django_db

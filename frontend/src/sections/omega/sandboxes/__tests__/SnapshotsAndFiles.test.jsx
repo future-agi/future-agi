@@ -116,6 +116,7 @@ describe("Files tab", () => {
         "sbx_0123456789abcdef01234567",
         "notes.txt",
         "second\n",
+        expect.objectContaining({ content: "first\n" }),
       ),
     );
     expect(await screen.findByTestId("file-saved")).toHaveTextContent(

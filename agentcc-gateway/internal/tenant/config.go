@@ -138,6 +138,8 @@ type ProviderConfig struct {
 	Enabled       bool     `json:"enabled"`
 	MaxConcurrent int      `json:"max_concurrent,omitempty"`
 	ConnPoolSize  int      `json:"conn_pool_size,omitempty"`
+	// PassUnknownOptions is config.ProviderConfig's; nil leaves the node's.
+	PassUnknownOptions *bool `json:"pass_unknown_options,omitempty"`
 
 	// AWS Bedrock credentials (per-org, pushed from Django).
 	AWSAccessKeyID     string `json:"aws_access_key_id,omitempty"`
@@ -839,6 +841,56 @@ func (c *RateLimitConfig) EffectiveDefaultOutputTokens() int {
 	return 0
 }
 
+// AdmitsByEstimate reports whether a call has to fit under each limit of tokens per minute
+// before it goes out. The organization has chosen so with default_output_tokens. Without it
+// such a limit acts on what was used, as it did before that setting existed.
+func (c *RateLimitConfig) AdmitsByEstimate() bool {
+	return c != nil && c.Enabled && c.DefaultOutputTokens > 0
+}
+
+// ForEmbeddings is the limits that count /v1/embeddings: those that came when it was first
+// counted (of a team, a key, a user, a model or a provider by name or by default, requests
+// per second, and requests at the same time). The ones from before were set when embeddings
+// did not count toward them, and still do not.
+func (c *RateLimitConfig) ForEmbeddings() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	own := *c
+	own.GlobalRPM, own.GlobalTPM, own.PerModelRPM, own.PerUserRPM = 0, 0, 0, 0
+	own.PerKeyRPM, own.PerKeyTPM, own.PerKeyMaxParallel = 0, 0, 0
+	return &own
+}
+
+// ForRoutesNotCounted is the limits that count a route which the section does not name: none.
+// It keeps the names of the keys, by which the limits of a key itself are counted, so that
+// one count holds whatever the key calls.
+func (c *RateLimitConfig) ForRoutesNotCounted() *RateLimitConfig {
+	if c == nil {
+		return nil
+	}
+	none := &RateLimitConfig{Enabled: c.Enabled, DefaultOutputTokens: c.DefaultOutputTokens}
+	if len(c.Keys) > 0 {
+		none.Keys = make(map[string]*RateLimitBucket, len(c.Keys))
+		for name := range c.Keys {
+			none.Keys[name] = &RateLimitBucket{}
+		}
+	}
+	return none
+}
+
+// LimitsModelsByName reports whether a limit of a model is set beside per_model_rpm. Then the
+// names of one model have one count (gpt-4o and openai/gpt-4o).
+func (c *RateLimitConfig) LimitsModelsByName() bool {
+	return c != nil && (len(c.Models) > 0 || c.Defaults != nil && c.Defaults.Model != nil)
+}
+
+// LimitsUsersByName reports whether a limit of a user is set beside per_user_rpm. Then each
+// route reads the user from the request's headers too.
+func (c *RateLimitConfig) LimitsUsersByName() bool {
+	return c != nil && (len(c.Users) > 0 || c.Defaults != nil && c.Defaults.User != nil)
+}
+
 // HasAnyLimits reports whether the org has rate limiting enabled with at least
 // one positive limit configured across any scope or entity.
 func (c *RateLimitConfig) HasAnyLimits() bool {
@@ -923,6 +975,7 @@ type BudgetsConfig struct {
 	OrgLimit             float64                        `json:"org_limit,omitempty"`      // org-wide spend limit in USD (flat, backward compat)
 	OrgPeriod            string                         `json:"org_period,omitempty"`     // overrides default_period for org
 	HardLimit            bool                           `json:"hard_limit,omitempty"`     // block when exceeded vs warn
+	AlertThresholds      []float64                      `json:"alert_thresholds,omitempty"`
 	// Action "throttle" holds the org budget past its limit to ThrottleRPM
 	// requests a minute (read through OrgBudgetAction, OrgThrottleRPM).
 	Action      string `json:"action,omitempty"`
@@ -960,6 +1013,12 @@ type BudgetLevelConfig struct {
 	// requests a minute (read through LevelAction, LevelThrottleRPM).
 	Action      string `json:"action,omitempty"`
 	ThrottleRPM int    `json:"throttle_rpm,omitempty"`
+
+	// RequestTags, on a tag budget: it holds every request that carries the
+	// tag, in x-agentcc-tags or in its metadata (HoldsRequestTags). A tag
+	// budget from before tags were counted that way does not have it, and
+	// holds only requests with a metadata entry "tag:<name>", as it did.
+	RequestTags bool `json:"request_tags,omitempty"`
 }
 
 // CostTrackingConfig holds per-org cost tracking settings.

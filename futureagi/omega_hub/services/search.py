@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db.models import (
     CharField,
     Count,
@@ -22,16 +22,15 @@ from django.db.models.functions import Cast, Coalesce
 
 from omega_hub.errors import HubError
 from omega_hub.models import Entry, Publisher
-from omega_hub.services import counts
+from omega_hub.services import counts, refs
 
 SORTS = ("trending", "new", "likes", "installs")
 KINDS = ("app", "agent", "team", "skill", "plugin", "mcp", "workflow")
 
-# The same expression as the stored index `omega_hub_entry_fts`, so a text match can use it.
-TEXT = SearchVector("search_text", config="english")
-NEWEST = ("-latest_version__approved_at", "pk")
+PUBLISHED = (F("first_published_at").desc(nulls_last=True), "pk")
+NEWEST = ("-latest_version__approved_at", *PUBLISHED)
 ORDERS = {
-    "new": (F("first_published_at").desc(nulls_last=True), "pk"),
+    "new": PUBLISHED,
     "likes": ("-like_count", *NEWEST),
     "installs": ("-score", *NEWEST),
     "trending": ("-score", *NEWEST),
@@ -88,14 +87,29 @@ def _filtered(params: dict):
     q = _words(params)
     if not q:
         return qs.filter(ranked=True)
-    # Each match is its own subquery: joined with `or` on the rows, the text index is not used and the
-    # vector of every entry is built again. Match with @@, never rank > 0 (non-matching phrases can
-    # have a tiny positive rank).
+    if "\x00" in q:
+        raise HubError("OMEGA_HUB_INVALID", 400, "The search has a zero character.")
+    named = _named(qs, q)
+    if named is not None:
+        return named
+    # Each match is its own subquery: joined with `or` on the rows, the text index is not used.
+    # Match with @@, never rank > 0 (non-matching phrases can have a tiny positive rank).
     return qs.filter(
-        Q(pk__in=Entry.objects.alias(text=TEXT).filter(text=_query(q)).values("pk"))
+        Q(pk__in=Entry.objects.filter(search_vector=_query(q)).values("pk"))
         | Q(name__icontains=q)
         | Q(publisher__in=Publisher.objects.filter(handle__icontains=q).values("pk"))
     )
+
+
+def _named(qs, q: str):
+    """The one entry that a copied reference names (`hub:publisher/name@1.0.0`, also without `hub:`
+    or the version), or None when the words name none of these entries."""
+    try:
+        handle, name, _ = refs.parse_ref(q.removeprefix("hub:"))
+    except HubError:
+        return None
+    found = qs.filter(publisher__handle=handle, name=name)
+    return found if found.exists() else None
 
 
 def _words(params: dict) -> str:
@@ -121,7 +135,7 @@ def browse(params: dict) -> tuple[Listing, str, dict]:
     sort: str = wanted or "trending"
     if q:
         sort = "relevance"
-        entries = entries.alias(rank=SearchRank(TEXT, _query(q)))
+        entries = entries.alias(rank=SearchRank(F("search_vector"), _query(q)))
     elif sort == "installs":
         entries = entries.alias(score=_score(counts.downloads_by_entry(30)))
     elif sort == "trending":

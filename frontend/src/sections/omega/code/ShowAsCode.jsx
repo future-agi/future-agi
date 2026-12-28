@@ -17,6 +17,7 @@ import CodePanel from "./CodePanel";
  * carries the whole bundle in base64): it runs only while the panel is open,
  * and again only when the function changes (memoize it on the form's inputs).
  * `idempotencyKey` is the form's own key for that request, when it has one.
+ * `lead` is a shorter way to the same end, shown before the request.
  */
 export default function ShowAsCode({
   request,
@@ -24,6 +25,7 @@ export default function ShowAsCode({
   idempotencyKey,
   blockedText,
   testId,
+  lead = null,
 }) {
   const [open, setOpen] = useState(false);
   const built = useMemo(
@@ -47,6 +49,7 @@ export default function ShowAsCode({
       >
         {open ? "Hide code" : "Show as code"}
       </Button>
+      {open && lead}
       {open &&
         (shown ? (
           <CodePanel
@@ -73,4 +76,5 @@ ShowAsCode.propTypes = {
   idempotencyKey: PropTypes.string,
   blockedText: PropTypes.string.isRequired,
   testId: PropTypes.string,
+  lead: PropTypes.node,
 };

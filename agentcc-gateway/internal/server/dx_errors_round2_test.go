@@ -23,10 +23,13 @@ func dxNativeGateway(t *testing.T, format string, status int) *Server {
 	return dxNativeGatewayReply(t, format, status, `{"error":{"message":"synthetic upstream refusal"}}`)
 }
 
-func dxNativeGatewayReply(t *testing.T, format string, status int, body string) *Server {
+func dxNativeGatewayReply(t *testing.T, format string, status int, body string, header ...string) *Server {
 	t.Helper()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(header); i += 2 {
+			w.Header().Set(header[i], header[i+1])
+		}
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	}))

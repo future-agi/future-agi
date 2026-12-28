@@ -27,9 +27,9 @@ func (s *r7SpyLimiter) AllowN(c []redisstate.LimitCheck) redisstate.LimitDecisio
 	return s.RateLimiter.AllowN(c)
 }
 
-func (s *r7SpyLimiter) Settle(keys []string, window, delta int64, local bool) {
+func (s *r7SpyLimiter) Settle(keys []string, d redisstate.LimitDecision, delta int64) {
 	s.settle.Add(1)
-	s.RateLimiter.Settle(keys, window, delta, local)
+	s.RateLimiter.Settle(keys, d, delta)
 }
 
 func newR7Spy(t *testing.T) *r7SpyLimiter {

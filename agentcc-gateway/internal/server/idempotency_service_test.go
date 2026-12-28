@@ -153,6 +153,23 @@ func TestServiceIdempotencyPreDispatchReleaseAndUpstreamErrorReplay(t *testing.T
 			if replay.Code != failed.Code || replay.Body.String() != failed.Body.String() || replay.Header().Get(models.HeaderDispatched) == "false" || replay.Header().Get("x-agentcc-idempotent-replay") != "true" || g.managed.calls() != calls || len(g.outbox("org-named")) != settlements {
 				t.Fatal("dispatched failure was re-executed or lost its outcome")
 			}
+			// The repeat of a call that got no answer says what the first answer said of
+			// its charge, not that this request is free.
+			drop := upstreamStream(noAnswer)
+			g.managed.status.Store(0)
+			g.managed.responseWith.Store(&drop)
+			before := g.account(t, "org-named").SpentMicros
+			lost := idemServiceCall(g, tc.path, tc.body, "dsx:no-answer", "org-named")
+			spent := g.account(t, "org-named").SpentMicros
+			again := idemServiceCall(g, tc.path, tc.body, "dsx:no-answer", "org-named")
+			if spent == before || again.Header().Get("x-agentcc-idempotent-replay") != "true" || g.account(t, "org-named").SpentMicros != spent {
+				t.Fatalf("spent %d, then %d, then %d; the repeat is %v", before, spent, g.account(t, "org-named").SpentMicros, again.Header())
+			}
+			for _, name := range []string{"x-agentcc-charge", "x-agentcc-charge-known", "x-agentcc-charge-billable", "x-agentcc-cost-source"} {
+				if lost.Header().Get(name) != again.Header().Get(name) || lost.Header().Get(name) == "" {
+					t.Errorf("%s: %q, and for the repeat %q", name, lost.Header().Get(name), again.Header().Get(name))
+				}
+			}
 		})
 	}
 }

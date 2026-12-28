@@ -85,6 +85,43 @@ class TestAgentRunList:
         ]
         assert {page["count"] for page in pages} == {7}
 
+    @pytest.mark.parametrize("by", ["link", "page"])
+    def test_a_run_that_goes_on_working_moves_no_run_between_the_pages(
+        self, auth_client, organization, by
+    ):
+        for number in range(6):
+            _logs(organization, f"run-{number}", seconds=number)
+
+        first = _runs(auth_client, limit=2)
+        # run-1 was at work while the first page was read: this call started
+        # before that and is stored after it.
+        _logs(organization, "run-1", seconds=30)
+        if by == "link":
+            second = auth_client.get(first["next"]).json()
+        else:
+            second = _runs(auth_client, limit=2, page=2, as_of=first["as_of"])
+        _logs(organization, "run-0", 2, seconds=60)
+        third = auth_client.get(second["next"]).json()
+
+        assert [_ids(page) for page in (first, second, third)] == [
+            ["run-5", "run-4"],
+            ["run-3", "run-2"],
+            ["run-1", "run-0"],
+        ]
+        assert {page["count"] for page in (first, second, third)} == {6}
+        assert first["as_of"] == second["as_of"] == third["as_of"]
+        assert third["results"][0]["request_count"] == 1
+        assert _ids(auth_client.get(third["previous"]).json()) == _ids(second)
+        # A list that is opened now begins with the runs that worked last.
+        assert _ids(_runs(auth_client, limit=2)) == ["run-0", "run-1"]
+
+    def test_a_list_is_never_of_a_later_time(self, auth_client, organization):
+        _logs(organization, "run-1")
+        tomorrow = timezone.now() + timedelta(days=1)
+        for page in (1, 9):
+            body = _runs(auth_client, as_of=tomorrow.isoformat(), page=page)
+            assert datetime.fromisoformat(body["as_of"]) <= timezone.now()
+
     def test_a_page_past_the_end_is_empty_and_keeps_the_count(
         self, auth_client, organization
     ):
@@ -186,6 +223,18 @@ class TestAgentRunList:
         _logs(organization, "old", started_at=now - timedelta(days=8))
         response = auth_client.get(RUNS)
         assert _ids(response.json()) == ["recent"]
+        response = auth_client.get(RUNS, {"days": 9})
+        assert _ids(response.json()) == ["recent", "old"]
+
+    def test_the_default_period_ends_when_the_list_was_read(
+        self, auth_client, organization
+    ):
+        _logs(organization, "run-1", started_at=timezone.now() - timedelta(days=8))
+        logs = AgentccRequestLog.no_workspace_objects
+        logs.update(created_at=timezone.now() - timedelta(days=8))
+        two_days_ago = (timezone.now() - timedelta(days=2)).isoformat()
+        assert _ids(auth_client.get(RUNS, {"as_of": two_days_ago}).json()) == ["run-1"]
+        assert _ids(auth_client.get(RUNS).json()) == []
 
     @pytest.mark.parametrize(
         "text", ["RUN-7", "checkout", "nightly", "summar", "gemini"]
@@ -252,8 +301,38 @@ class TestAgentRunList:
         ]
         assert _ids(pages[0]) + _ids(pages[1]) == expected
 
+    def test_the_agent_order_goes_by_the_agent_that_is_shown(
+        self, auth_client, organization
+    ):
+        _logs(organization, "a", agent_id="zeta")
+        _logs(organization, "a", seconds=1, agent_id="alpha")
+        _logs(organization, "b", agent_id="beta")
+        _logs(organization, "c", agent_id="beta")
+        _logs(organization, "c", seconds=1, agent_id="alpha")
+        _logs(organization, "d", agent_id="")
+
+        up = _runs(auth_client, ordering="agent_id")
+        down = _runs(auth_client, ordering="-agent_id")
+
+        assert [(r["run_id"], r["agent_id"]) for r in up["results"]] == [
+            ("b", "beta"),
+            ("c", "beta"),
+            ("a", "zeta"),
+            ("d", ""),
+        ]
+        assert _ids(down) == ["a", "b", "c", "d"]
+
     @pytest.mark.parametrize(
-        "params", [{"ordering": "secret"}, {"page": 0}, {"started_after": "soon"}]
+        "params",
+        [
+            {"ordering": "secret"},
+            {"page": 0},
+            {"started_after": "soon"},
+            {"started_before": "0001-01-02T00:00:00Z"},
+            {"as_of": "0001-01-02T00:00:00Z"},
+            {"days": 0},
+            {"days": 10**9},
+        ],
     )
     def test_a_wrong_parameter_is_refused(self, auth_client, params):
         assert auth_client.get(RUNS, params).status_code == 400
@@ -344,6 +423,24 @@ class TestAgentRunSummary:
         ]
         assert [(m["key"], m["request_count"]) for m in run["by_model"]] == [("", 2)]
         assert run["error_count"] == 1
+
+    def test_a_run_whose_first_call_is_stored_meanwhile_is_no_server_error(
+        self, auth_client, organization
+    ):
+        def store_after_the_totals(execute, sql, params, many, context):
+            answer = execute(sql, params, many, context)
+            if "duration" in sql and not stored:
+                stored.append(True)
+                _logs(organization, "run-1")
+            return answer
+
+        stored: list[bool] = []
+        with connection.execute_wrapper(store_after_the_totals):
+            meanwhile = auth_client.get(SUMMARY, {"run_id": "run-1"})
+
+        assert stored
+        assert meanwhile.status_code == 404
+        assert auth_client.get(SUMMARY, {"run_id": "run-1"}).status_code == 200
 
     def test_an_unknown_run_is_not_found(self, auth_client):
         assert auth_client.get(SUMMARY, {"run_id": "nope"}).status_code == 404

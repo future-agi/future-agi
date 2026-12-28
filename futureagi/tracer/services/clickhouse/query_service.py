@@ -33,6 +33,7 @@ from tracer.services.clickhouse.client import (
     is_clickhouse_enabled,
 )
 from tracer.services.clickhouse.eval_logger_table import (
+    eval_logger_lifecycle_projection,
     eval_logger_live_state_columns,
     eval_logger_source,
     eval_logger_version_column,
@@ -71,14 +72,6 @@ def _eval_live_projection(table: str, alias: str = "eval_scan") -> str:
     return ", ".join(
         f"{alias}.{column}" for column in eval_logger_live_state_columns(table)
     )
-
-
-def _eval_lifecycle_projection(table: str, alias: str = "eval_scan") -> str:
-    """Project lifecycle fields without assuming optional v2 columns exist."""
-
-    if table.endswith("_v2"):
-        return "'completed' AS status, CAST(NULL, 'Nullable(String)') AS skipped_reason"
-    return f"{alias}.status, {alias}.skipped_reason"
 
 
 class QueryType(StrEnum):
@@ -823,7 +816,7 @@ class AnalyticsQueryService:
         )
         eval_version = eval_logger_version_column(eval_table)
         live_projection = _eval_live_projection(eval_table)
-        lifecycle_projection = _eval_lifecycle_projection(eval_table)
+        lifecycle_projection = eval_logger_lifecycle_projection(eval_table)
         query = f"""
             SELECT
                 toString(observation_span_id) AS span_id,
@@ -1017,7 +1010,7 @@ class AnalyticsQueryService:
         )
         eval_version = eval_logger_version_column(eval_table)
         live_projection = _eval_live_projection(eval_table)
-        lifecycle_projection = _eval_lifecycle_projection(eval_table)
+        lifecycle_projection = eval_logger_lifecycle_projection(eval_table)
         query = f"""
             SELECT
                 toString(trace_id) AS trace_id,

@@ -8,6 +8,11 @@ from django.db.models import Q
 
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import AnnotationTypeChoices, CellStatus, StatusType
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
@@ -411,6 +416,15 @@ class AutoAnnotation:
                                         "raw_cost_usd": str(actual_cost),
                                         **llm_usage_properties(agent),
                                     },
+                                    **usage_event_id_kwargs(
+                                        activity_event_id(
+                                            scheduled_activity(),
+                                            "auto_annotate",
+                                            self.annotation.id,
+                                            self.annotation_label.id,
+                                            row.id,
+                                        )
+                                    ),
                                 )
                             )
                     except Exception:

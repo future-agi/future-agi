@@ -64,3 +64,27 @@ func TestRevocationCredentialPublishContract(t *testing.T) {
 		})
 	}
 }
+
+func TestRevocationCredentialVersionedPublishContract(t *testing.T) {
+	b, r := newRevocationFloorFixture()
+	hash := strings.Repeat("b", 64)
+
+	if err := b.PublishCredentialVersionedWithError(context.Background(), "key_1", hash, 7); err != nil {
+		t.Fatalf("PublishCredentialVersionedWithError: %v", err)
+	}
+	if !r.revoked[hash] || len(r.revoked) != 1 {
+		t.Fatalf("durable tombstone set = %v, want only raw hash %q", r.revoked, hash)
+	}
+	wantPayload := "sha256:" + hash + "@7"
+	if r.published != wantPayload {
+		t.Fatalf("published = %v, want %q", r.published, wantPayload)
+	}
+
+	b2, r2 := newRevocationFloorFixture()
+	if err := b2.PublishVersionedWithError(context.Background(), "key_1", 7); err != nil {
+		t.Fatalf("PublishVersionedWithError: %v", err)
+	}
+	if r2.published != "key_1@7" {
+		t.Fatalf("published = %v, want %q", r2.published, "key_1@7")
+	}
+}

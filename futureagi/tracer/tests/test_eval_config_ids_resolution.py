@@ -261,6 +261,7 @@ class TestEvalReadFailurePropagates:
 @pytest.mark.unit
 def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     """A shared customer trace ID cannot import another project's eval config."""
+    from tracer.models.why import NOT_A_RESCORE_COPY
     from tracer.views.trace_session import TraceSessionView
 
     project_id = "00000000-0000-4000-8000-000000000001"
@@ -280,7 +281,8 @@ def test_session_detail_same_trace_across_projects_hydrates_only_owned_eval():
     metadata_qs.select_related.return_value = [own_config]
     config_manager = mock.Mock()
 
-    def scoped_configs(**filters):
+    def scoped_configs(*args, **filters):
+        assert args == (NOT_A_RESCORE_COPY,)
         assert filters["project_id"] == project_id
         assert filters["deleted"] is False
         if "id__in" in filters:
@@ -420,7 +422,7 @@ def _session_detail_eval_metrics(
     metadata_qs = mock.Mock()
     metadata_qs.select_related.return_value = [config]
     config_manager = mock.Mock()
-    config_manager.filter.side_effect = lambda **f: (
+    config_manager.filter.side_effect = lambda *_, **f: (
         metadata_qs if "id__in" in f else candidate_qs
     )
 
@@ -644,6 +646,136 @@ def test_pass_fail_list_output_is_not_read_as_choices(monkeypatch):
 
     assert session["cfg-pf"]["score"] == 100.0
     assert drawer["output"] == "Pass"
+
+
+@pytest.mark.django_db
+def test_session_detail_eval_candidates_leave_out_a_rescore_copy(
+    organization, workspace
+):
+    """Session detail eval discovery and metadata exclude pinned rescore copies."""
+    import uuid
+
+    from model_hub.models.ai_model import AIModel
+    from model_hub.models.evals_metric import EvalTemplate
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.project import Project
+    from tracer.models.why import RESCORE_CONFIG_KEY
+    from tracer.views.trace_session import TraceSessionView
+
+    project = Project.objects.create(
+        name=f"SessRescore-{uuid.uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+        config=[],
+    )
+    template = EvalTemplate.objects.create(
+        name=f"sess-tmpl-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        config={"type": "score"},
+    )
+    normal_cfg = CustomEvalConfig.objects.create(
+        name="Project eval",
+        project=project,
+        eval_template=template,
+        config={},
+        mapping={},
+        filters={},
+    )
+    rescore_cfg = CustomEvalConfig.objects.create(
+        name="Pinned rescore copy",
+        project=project,
+        eval_template=template,
+        config={RESCORE_CONFIG_KEY: True},
+        mapping={},
+        filters={},
+    )
+
+    trace_id = str(uuid.uuid4())
+    captured_candidates: list[str] = []
+
+    class _FakeAnalytics:
+        def execute_ch_query(self, query, params=None, timeout_ms=None, settings=None):
+            if "count(DISTINCT trace_id)" in query:
+                return _Result(
+                    [
+                        {
+                            "session_start": None,
+                            "session_end": None,
+                            "total_cost": 0,
+                            "total_tokens": 0,
+                            "total_traces": 1,
+                            "end_user_id": "",
+                        }
+                    ]
+                )
+            if "GROUP BY trace_id" in query:
+                return _Result(
+                    [
+                        {
+                            "trace_id": trace_id,
+                            "input": None,
+                            "output": None,
+                            "root_latency_ms": 0,
+                            "total_cost": 0,
+                            "trace_min_start_time": None,
+                            "total_tokens": 0,
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                        }
+                    ]
+                )
+            raise AssertionError(f"unexpected ClickHouse query: {query}")
+
+        def get_eval_config_ids_for_traces_ch(
+            self,
+            trace_ids,
+            candidate_config_ids,
+            timeout_ms=3000,
+        ):
+            captured_candidates.extend(candidate_config_ids)
+            return [str(normal_cfg.id), str(rescore_cfg.id)]
+
+        def get_trace_eval_scores_ch(self, trace_ids, config_ids, timeout_ms=5000):
+            return [
+                {
+                    "trace_id": trace_id,
+                    "config_id": str(normal_cfg.id),
+                    "float_count": 1,
+                    "float_score": 88.0,
+                }
+            ]
+
+    with (
+        mock.patch(
+            "tracer.views.trace_session._resolve_session_ids_to_canonical",
+            return_value={"session-1": "session-1"},
+        ),
+        mock.patch(
+            "tracer.views.trace_session._expand_session_group",
+            return_value=("session-1",),
+        ),
+        mock.patch(
+            "tracer.views.trace_session.get_session_navigation",
+            return_value=(None, None),
+        ),
+    ):
+        response = TraceSessionView()._retrieve_clickhouse(
+            request=mock.Mock(),
+            trace_session_id="session-1",
+            project_id=str(project.id),
+            analytics=_FakeAnalytics(),
+            query_data={"page_number": 0, "page_size": 25},
+        )
+
+    assert response.status_code == 200
+    assert captured_candidates == [str(normal_cfg.id)]
+    metrics = response.data["result"]["response"][0]["evals_metrics"]
+    assert str(normal_cfg.id) in metrics
+    assert str(rescore_cfg.id) not in metrics
 
 
 @pytest.mark.unit

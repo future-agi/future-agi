@@ -5,6 +5,7 @@ import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 import SkillEditorDialog from "./SkillEditorDialog";
 
 export default function SkillPicker({ onSkillsChanged }) {
@@ -120,7 +121,7 @@ export default function SkillPicker({ onSkillsChanged }) {
             }}
           >
             <Iconify
-              icon={skill.icon || "solar:star-linear"}
+              icon={skillIcon(skill.icon, "solar:star-linear")}
               width={13}
               sx={{ color: "text.disabled" }}
             />
