@@ -316,6 +316,10 @@ class _Card:
         return str(self.entry["outcome"])
 
     @property
+    def failure_present(self) -> bool:
+        return bool(self.entry["failed"])
+
+    @property
     def broke_turn(self) -> int | None:
         turn = self.entry["broke_turn"]
         return None if turn is None else int(turn)

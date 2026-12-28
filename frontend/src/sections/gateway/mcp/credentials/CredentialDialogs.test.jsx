@@ -71,6 +71,7 @@ describe("credential dialogs enforce the gateway role before submission", () => 
         initialServer="crm-tools"
       />,
     );
+    expect(screen.getByLabelText(/^Token/)).toBeRequired();
     fireEvent.change(screen.getByLabelText(/^Token/), {
       target: { value: "fixture-only" },
     });

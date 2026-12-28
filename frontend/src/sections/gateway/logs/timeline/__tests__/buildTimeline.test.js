@@ -140,7 +140,7 @@ describe("buildTimeline", () => {
       "Primary · Future AGI / deepseek/deepseek-v4.1-flash",
     );
     expect(attempt("byok").label).toBe(
-      "Primary · openrouter / deepseek/deepseek-v4.1-flash",
+      "Primary · OpenRouter / deepseek/deepseek-v4.1-flash",
     );
   });
 
@@ -266,5 +266,95 @@ describe("buildTimeline", () => {
 
   it("is empty for a log with no start time", () => {
     expect(buildTimeline({})).toEqual({ events: [], totalMs: 0 });
+  });
+
+  it("distinguishes billable capability from billed on stopped calls with unknown or zero cost", () => {
+    const { events: unpricedEvents } = buildTimeline({
+      started_at: T0,
+      latency_ms: 1200,
+      status_code: 499,
+      cost: null,
+      cost_source: "unpriced",
+      metadata: {
+        billing_mode: "managed",
+        call_end: "client_cancelled",
+        cost_source: "unpriced",
+      },
+      attempts: [
+        {
+          index: 1,
+          kind: "primary",
+          provider: "openrouter",
+          model: "openai/gpt-4o-mini",
+          credential_type: "managed",
+          outcome: "cancelled",
+          started_at: T0,
+          latency_ms: 1200,
+          billable: true,
+          billed_cost_micros: 0,
+          cost_source: "unpriced",
+        },
+      ],
+    });
+    const unpricedAttempt = unpricedEvents.find((e) => e.kind === "attempt");
+    expect(unpricedAttempt).toMatchObject({ billable: true, billed: false });
+
+    const { events: noChargeEvents } = buildTimeline({
+      started_at: T0,
+      latency_ms: 800,
+      status_code: 504,
+      cost: "0",
+      metadata: {
+        billing_mode: "byok",
+        call_end: "gateway_timeout",
+      },
+      attempts: [
+        {
+          index: 1,
+          kind: "primary",
+          provider: "openai",
+          model: "gpt-4o-mini",
+          credential_type: "byok",
+          outcome: "timeout",
+          started_at: T0,
+          latency_ms: 800,
+          billable: true,
+          billed_cost_micros: 0,
+          upstream_cost_micros: 0,
+        },
+      ],
+    });
+    const noChargeAttempt = noChargeEvents.find((e) => e.kind === "attempt");
+    expect(noChargeAttempt).toMatchObject({ billable: true, billed: false });
+
+    const { events: holdEvents } = buildTimeline({
+      started_at: T0,
+      latency_ms: 2990,
+      status_code: 502,
+      cost: "0.003364",
+      cost_source: "catalog_max",
+      metadata: {
+        billing_mode: "managed",
+        cost_source: "catalog_max",
+        usage_unreadable: "dispatched_without_usage",
+      },
+      attempts: [
+        {
+          index: 1,
+          kind: "primary",
+          provider: "openrouter",
+          model: "liquid/lfm-3-1.7b",
+          credential_type: "managed",
+          outcome: "error",
+          started_at: T0,
+          latency_ms: 2980,
+          billable: true,
+          billed_cost_micros: 3364,
+          cost_source: "catalog_max",
+        },
+      ],
+    });
+    const holdAttempt = holdEvents.find((e) => e.kind === "attempt");
+    expect(holdAttempt).toMatchObject({ billable: true, billed: true });
   });
 });

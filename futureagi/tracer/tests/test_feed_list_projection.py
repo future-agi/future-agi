@@ -118,6 +118,7 @@ def _load_feed_module():
     ):
         setattr(stubs["django.db.models"], attr, lambda *a, **kw: None)
     stubs["django.db.models.functions"].Coalesce = lambda *a, **kw: None
+    stubs["django.db.models.functions"].Left = lambda *a, **kw: ("Left", a)
     stubs["django.db.models.functions"].TruncDate = lambda *a, **kw: None
     stubs["django.utils"].timezone = types.SimpleNamespace(
         now=lambda: datetime.now(UTC)
@@ -156,11 +157,15 @@ def _load_feed_module():
     stubs["tracer.services.clickhouse.v2.trajectory_hydration"].unavailable_sides = None
     for attr in (
         "TraceEvidenceUnavailable",
-        "strict_text",
         "traces_require_strict",
         "withheld_trace_keys",
     ):
         setattr(stubs["tracer.services.feed_recording_gate"], attr, None)
+    import re
+
+    stubs["tracer.services.feed_recording_gate"].strict_text = lambda text: (
+        re.sub(r"https?://\S+", "", text) if isinstance(text, str) else None
+    )
     for attr in (
         "GroupingHumanEditUnavailable",
         "edit_grouping_issue",
@@ -265,12 +270,14 @@ class _FakeCluster:
     assignee: _FakeUser | None
     external_issue_url: str | None
     external_issue_id: str | None
+    rca_preview_head: str | None = None
 
 
 class _FakeListQuerySet:
     def __init__(self, rows):
         self._rows = rows
         self.only_fields: tuple[str, ...] | None = None
+        self.annotations: dict = {}
 
     def order_by(self, *args):
         return self
@@ -280,6 +287,10 @@ class _FakeListQuerySet:
 
     def only(self, *fields):
         self.only_fields = fields
+        return self
+
+    def annotate(self, **kwargs):
+        self.annotations.update(kwargs)
         return self
 
     def __getitem__(self, item):
@@ -371,6 +382,32 @@ def test_list_clusters_projects_only_required_fields():
         "error_ids",
     ):
         assert heavy_col not in qs.only_fields
+    assert "rca_preview_head" in qs.annotations
+
+
+def test_list_clusters_builds_sanitized_root_cause_preview():
+    feed = _load_feed_module()
+    with_rca = _sample_cluster("c1", "p1")
+    with_rca.rca_preview_head = "Upstream times out.\n See https://x.example/a"
+    url_only = _sample_cluster("c2", "p1")
+    url_only.rca_preview_head = "https://x.example/only"
+    empty = _sample_cluster("c3", "p1")
+    empty.rca_preview_head = ""
+
+    qs = _FakeListQuerySet([with_rca, url_only, empty])
+    with (
+        patch.object(feed, "_base_qs", return_value=qs),
+        patch.object(feed, "_apply_filters", return_value=qs),
+        patch.object(feed, "_fetch_trends_batch", return_value={}),
+        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
+        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
+        patch.object(feed, "voice_project_ids", return_value=set()),
+    ):
+        resp = feed.list_clusters(["p1"])
+
+    assert resp.data[0].root_cause_preview == "Upstream times out. See"
+    assert resp.data[1].root_cause_preview is None
+    assert resp.data[2].root_cause_preview is None
 
 
 def test_list_clusters_deduplicates_voice_project_ids():

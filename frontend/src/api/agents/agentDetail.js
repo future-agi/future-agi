@@ -8,6 +8,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { refreshAgentLinks } from "./agentLinks";
 
 // Agent detail page data (agent pages contract, sections 2-6).
 
@@ -232,19 +233,28 @@ export async function fetchAgentDetailRaw(agentId) {
   );
 }
 
-export function useAgentDetail(agentId, { enabled = true } = {}) {
+// `pollCheck` looks again while the agent's first version is still being
+// checked, for a caller that waits for it (`initialCheckStep`).
+export function useAgentDetail(
+  agentId,
+  { enabled = true, pollCheck = false } = {},
+) {
   return useQuery({
     queryKey: agentDetailQueryKey(agentId),
     queryFn: () => fetchAgentDetailRaw(agentId),
     select: mapAgentDetail,
     enabled: !!agentId && enabled,
+    refetchInterval: pollCheck
+      ? (query) =>
+          initialCheckStepOf(query.state.data?.versions) ? CHECK_POLL_MS : false
+      : false,
   });
 }
 
-// The connection's last recorded setup problem (`configuration_health` on the
-// observability provider), or null when imports are healthy or the field is not
-// served. Shape: { status, reason_code, first_failed_at, last_failed_at,
-// failure_count, next_retry_at }.
+// The connection's last recorded import problem (`sync_health` on the
+// observability provider when `status === "error"`), or null when imports are
+// healthy or the field is not served. Shape: { status, last_error_code,
+// last_error_at, consecutive_failures, next_retry_at }.
 export function useProviderConfigurationHealth(providerId) {
   return useQuery({
     queryKey: ["agents", "provider-health", providerId],
@@ -256,7 +266,16 @@ export function useProviderConfigurationHealth(providerId) {
           )
         ).data,
       ),
-    select: (d) => d?.configuration_health ?? null,
+    select: (d) => {
+      if (d?.sync_health?.status === "error") {
+        return {
+          ...d.sync_health,
+          reason_code: d.sync_health.last_error_code ?? null,
+        };
+      }
+      if (d?.configuration_health) return d.configuration_health;
+      return null;
+    },
     enabled: !!providerId,
     // A link to a deleted provider answers 400; the warning is optional, so
     // that is not worth an error toast on the agent page.
@@ -567,7 +586,7 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
         queryClient.invalidateQueries({
           queryKey: ["agents", "build-preflight", agentId],
         }),
-        queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+        refreshAgentLinks(queryClient),
         queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
       ]),
   });
@@ -618,7 +637,7 @@ export function useEnvironmentObservability(
                 queryKey: ["agents", "build-preflight", agentId],
               })
             : null,
-          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          refreshAgentLinks(queryClient),
           queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
         ].filter(Boolean),
       ),

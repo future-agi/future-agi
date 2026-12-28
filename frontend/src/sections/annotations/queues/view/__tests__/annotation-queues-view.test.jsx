@@ -36,9 +36,15 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
 
 // The real table renders through AG Grid; this stand-in shows each queue
 // name and, in the archived view, the Restore action the row menu offers.
-function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
+function MockAnnotationQueueTable({
+  data,
+  archivedView,
+  onRestore,
+  page,
+  onPageChange,
+}) {
   return (
-    <div data-testid="queue-table">
+    <div data-testid="queue-table" data-page={page}>
       {data.map((queue) => (
         <div key={queue.id}>
           <span>{queue.name}</span>
@@ -49,6 +55,11 @@ function MockAnnotationQueueTable({ data, archivedView, onRestore }) {
           ) : null}
         </div>
       ))}
+      {onPageChange ? (
+        <button type="button" onClick={() => onPageChange(1)}>
+          Next Page
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -57,6 +68,8 @@ MockAnnotationQueueTable.propTypes = {
   data: PropTypes.array.isRequired,
   archivedView: PropTypes.bool,
   onRestore: PropTypes.func,
+  page: PropTypes.number,
+  onPageChange: PropTypes.func,
 };
 
 vi.mock("../../annotation-queue-table", () => ({
@@ -118,6 +131,28 @@ describe("AnnotationQueuesView: archiving the last active queue", () => {
     expect(mocks.restoreQueue).toHaveBeenCalledWith(
       "queue-archived-1",
       expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
+  it("syncs page state when the backend clamps a stale out-of-range page", async () => {
+    const user = userEvent.setup();
+    mocks.useAnnotationQueuesList.mockImplementation((params) => ({
+      data: {
+        results: [ARCHIVED_QUEUE],
+        count: 1,
+        current_page: 1,
+        total_pages: 1,
+      },
+      isLoading: false,
+      params,
+    }));
+
+    render(<AnnotationQueuesView />);
+    await user.click(screen.getByRole("button", { name: "Next Page" }));
+
+    expect(screen.getByTestId("queue-table")).toHaveAttribute("data-page", "0");
+    expect(mocks.useAnnotationQueuesList).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1 }),
     );
   });
 });

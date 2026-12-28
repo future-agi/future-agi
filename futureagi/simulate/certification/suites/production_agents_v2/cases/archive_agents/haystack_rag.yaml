@@ -1,0 +1,20 @@
+case_key: haystack_rag
+name: Haystack RAG archive agent
+tiers:
+- full
+source:
+  kind: archive
+  fixture: haystack-rag-agentcc
+  source_fingerprint: e10226550125985f09fc58f7cae860add158b16304dc03abb0d1ab3fe19366df
+  origin:
+    repository: future-agi/certification-agents
+    commit_sha: b1644fa9c1190b7f4f61c7871de3ad556f5ea69f
+    path: archive_agents/haystack-rag-agentcc
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+authorization: futureagi
+expect:
+  outcome: completed

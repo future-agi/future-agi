@@ -147,7 +147,10 @@ describe("RequestLoggingOffBanner", () => {
     expect(banner).not.toHaveTextContent("full");
 
     const link = screen.getByRole("link", { name: "Gateway settings" });
-    expect(link).toHaveAttribute("href", "/dashboard/gateway/settings");
+    expect(link).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/settings?section=logging",
+    );
   });
 
   it("renders when storage_mode is off even if request_logging is omitted", () => {

@@ -28,7 +28,7 @@ type RedisRunner interface {
 // Every key of one batch carries the hash tag {id}, so the batch's scripts
 // stay on one slot in cluster mode. Keys, under the configured prefix:
 //
-//	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash, key_id, caller
+//	{id}:meta     hash   owner, status, total, max_conc, created_ns, completed_ns, cancel, fence, accepted, request_hash, key_id, key_print, caller
 //	{id}:req      string the requests (deleted when the batch is terminal)
 //	{id}:res      hash   item index -> result JSON (first write wins)
 //	{id}:started  hash   item index -> fence that sent it upstream
@@ -120,7 +120,8 @@ elseif redis.call('EXISTS', KEYS[3]) == 1 then
   return -1
 end
 redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', ARGV[2], 'total', ARGV[3], 'max_conc', ARGV[4],
-  'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8], 'key_id', ARGV[9], 'caller', ARGV[10])
+  'created_ns', ARGV[5], 'cancel', '0', 'fence', 0, 'request_hash', ARGV[8], 'key_id', ARGV[9], 'caller', ARGV[10],
+  'key_print', ARGV[11])
 redis.call('PEXPIREAT', KEYS[1], ARGV[7])
 redis.call('SET', KEYS[2], ARGV[6])
 redis.call('PEXPIREAT', KEYS[2], ARGV[7])
@@ -241,14 +242,6 @@ func decodeRequests(body string) ([]*models.ChatCompletionRequest, error) {
 	return requests, nil
 }
 
-func decodeResult(body string) (*Result, error) {
-	var r Result
-	if err := json.Unmarshal([]byte(body), &r); err != nil {
-		return nil, errDecodeResult
-	}
-	return &r, nil
-}
-
 func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.ChatCompletionRequest, maxAge time.Duration) error {
 	body, err := json.Marshal(requests)
 	if err != nil {
@@ -260,7 +253,7 @@ func (s *RedisStore) Create(ctx context.Context, m Meta, requests []*models.Chat
 		keys := []string{s.key(m.ID, "meta"), s.key(m.ID, "req"), s.key(m.ID, "used")}
 		created, err = createScript.Run(ctx, rdb, keys,
 			m.Owner, m.Status, m.Total, m.MaxConc, m.CreatedAt.UnixNano(), body,
-			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash, m.KeyID, m.CallerKind).Int64()
+			m.CreatedAt.Add(maxAge).UnixMilli(), m.RequestHash, m.KeyID, m.CallerKind, m.KeyPrint).Int64()
 		return err
 	})
 	if err != nil {
@@ -394,7 +387,7 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	if len(fields) == 0 {
 		return nil, ErrNotFound
 	}
-	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"]}
+	m := &Meta{ID: id, Owner: fields["owner"], Status: fields["status"], CancelRequested: fields["cancel"] == "1", Accepted: fields["accepted"] == "1", RequestHash: fields["request_hash"], KeyID: fields["key_id"], CallerKind: fields["caller"], KeyPrint: fields["key_print"], Counts: listRowFromMetaFields(id, fields).Counts}
 	m.Total, _ = strconv.Atoi(fields["total"])
 	m.MaxConc, _ = strconv.Atoi(fields["max_conc"])
 	if ns, err := strconv.ParseInt(fields["created_ns"], 10, 64); err == nil {
@@ -407,29 +400,13 @@ func (s *RedisStore) Meta(ctx context.Context, id string) (*Meta, error) {
 	return m, nil
 }
 
-func (s *RedisStore) Results(ctx context.Context, id string) (map[int]*Result, error) {
-	var fields map[string]string
-	err := s.do("results", func(rdb redis.UniversalClient) error {
+func (s *RedisStore) Results(ctx context.Context, id string, from, total int) (results map[int][]byte, next int, err error) {
+	err = s.do("results", func(rdb redis.UniversalClient) error {
 		var err error
-		fields, err = rdb.HGetAll(ctx, s.key(id, "res")).Result()
+		results, next, err = ReadResults(ctx, rdb, s.key(id, "meta"), s.key(id, "res"), from, total)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int]*Result, len(fields))
-	for k, v := range fields {
-		idx, err := strconv.Atoi(k)
-		if err != nil {
-			continue
-		}
-		r, err := decodeResult(v)
-		if err != nil {
-			return nil, err
-		}
-		out[idx] = r
-	}
-	return out, nil
+	return results, next, err
 }
 
 func (s *RedisStore) Started(ctx context.Context, id string) (map[int]bool, error) {
@@ -770,6 +747,8 @@ func listRowFromMetaFields(id string, fields map[string]string) ListRow {
 		Status: fields["status"],
 		OrgID:  fields["owner"],
 		KeyID:  fields["key_id"],
+
+		keyPrint: fields["key_print"],
 	}
 	row.Total, _ = strconv.Atoi(fields["total"])
 	row.Counts.Completed, _ = strconv.Atoi(fields["count_completed"])

@@ -7,6 +7,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -158,7 +159,7 @@ func (registration RouteInspection) contractFor(r *http.Request) models.Inspecti
 	contract := registration.Contract
 	if registration.Discriminator == "genai-action" {
 		modelAction := r.URL.Query().Get("model_action") // router-owned path parameter
-		_, action, _ := strings.Cut(modelAction, ":")
+		_, action, _ := genaifmt.SplitModelAction(modelAction)
 		contract.Operation += "#" + action
 		contract.Reason = "native action does not have complete input and output inspection"
 		for _, variant := range registration.Variants {

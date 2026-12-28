@@ -383,6 +383,43 @@ describe("hooks", () => {
     expect(a.name).toBe("Northwind Pharmacy");
   });
 
+  it.each([
+    [true, null],
+    [false, "reading"],
+  ])(
+    "useAgentDetail looks again while its first version is checked, when asked (%s)",
+    async (pollCheck, after) => {
+      const read = (check) => ({
+        data: {
+          ...CODE_AGENT_DETAIL,
+          versions: [
+            { id: "v1", version_number: 1, check_step: "reading", ...check },
+          ],
+        },
+      });
+      axios.get.mockReset();
+      axios.get
+        .mockResolvedValueOnce(read({ preflight_status: "pending" }))
+        .mockResolvedValue(read({ preflight_status: "passed" }));
+      vi.useFakeTimers();
+      try {
+        const { result, unmount } = renderHook(
+          () => useAgentDetail("a1", { pollCheck }),
+          { wrapper: makeWrapper().Wrapper },
+        );
+        await act(() => vi.advanceTimersByTimeAsync(10));
+        expect(result.current.data.initialCheckStep).toBe("reading");
+        // Once it is ready there is nothing more to wait for.
+        await act(() => vi.advanceTimersByTimeAsync(4 * CHECK_POLL_MS));
+        expect(result.current.data.initialCheckStep).toBe(after);
+        expect(axios.get).toHaveBeenCalledTimes(pollCheck ? 2 : 1);
+        unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("useAgentRuns reads the agent's recent runs with the limit", async () => {
     axios.get.mockResolvedValue({
       data: { results: [ENVIRONMENT_RUN, SIMULATE_RUN] },

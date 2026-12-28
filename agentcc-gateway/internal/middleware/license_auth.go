@@ -28,6 +28,11 @@ import (
 type licenseAuthContextKey struct{}
 type licenseClaimsContextKey struct{}
 
+// withLicenseClaims returns ctx for a request of the license claims.
+func withLicenseClaims(ctx context.Context, claims *licenseClaims) context.Context {
+	return withProviderCaller(context.WithValue(ctx, licenseClaimsContextKey{}, claims))
+}
+
 type licenseClaims struct {
 	Type                 string   `json:"typ"`
 	Issuer               string   `json:"iss"`
@@ -148,8 +153,8 @@ func LicenseAuth(cfg config.LicenseAuthConfig, store *redisstate.LicenseStore, k
 				}
 			}()
 
-			ctx := context.WithValue(r.Context(), licenseAuthContextKey{}, true)
-			ctx = context.WithValue(ctx, licenseClaimsContextKey{}, claims)
+			ctx := context.WithValue(WithBodyAlreadyRead(r.Context()), licenseAuthContextKey{}, true)
+			ctx = withLicenseClaims(ctx, claims)
 
 			meter := &usageMeterResponseWriter{ResponseWriter: w}
 			next.ServeHTTP(meter, r.WithContext(ctx))
@@ -259,9 +264,11 @@ func (w *usageMeterResponseWriter) Write(b []byte) (int, error) {
 }
 
 func (w *usageMeterResponseWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
-	}
+	_ = w.FlushError()
+}
+
+func (w *usageMeterResponseWriter) FlushError() error {
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func IsLicenseAuthorized(ctx context.Context) bool {

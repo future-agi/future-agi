@@ -18,12 +18,48 @@ on:
         default: 'main'
         type: choice
         options: [main, dev]
+      commit:
+        description: 'Full SHA of a commit of that branch, to build it instead of the tip (optional)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  # The branch can move on between a commit's tests and its build.
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.source.outputs.ref }}
+    steps:
+      - id: source
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.branch }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$COMMIT" ]; then
+            echo "ref=$BRANCH" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::commit must be a full 40-character SHA"
+            exit 1
+          fi
+          # A checkout by SHA would also find a commit of a fork or of an open
+          # pull request: build only what the branch already holds.
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BRANCH}...${COMMIT}" --jq .status)
+          case "$status" in
+            identical | behind) echo "ref=$COMMIT" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::$COMMIT is not a commit of $BRANCH ($status)"; exit 1 ;;
+          esac
   release:
+    needs: source
     permissions:
       contents: read
       packages: write # ghcr build cache
@@ -33,7 +69,7 @@ jobs:
       context: ./agentcc-gateway
       dockerfile: ./agentcc-gateway/Dockerfile
       version: ${{ inputs.version }}
-      ref: ${{ inputs.branch }}
+      ref: ${{ needs.source.outputs.ref }}
       push-latest: false
       size-budget: report
       free-disk: false

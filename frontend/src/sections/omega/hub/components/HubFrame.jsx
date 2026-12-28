@@ -6,6 +6,9 @@ import Typography from "@mui/material/Typography";
 import { Helmet } from "react-helmet-async";
 
 import OmegaBackLink from "../../shell/OmegaBackLink";
+import { useIsProductPaused } from "../../shell/pausedProduct";
+
+import HubPausedNotice from "./HubPausedNotice";
 
 // Every Hub page is a size container, so a part of a page lays itself out by
 // the page's own width (the app's sidebar open or closed), not the window's:
@@ -16,7 +19,8 @@ export const hubPageQuery = (condition) =>
   `@container ${HUB_PAGE_CONTAINER} ${condition}`;
 
 // The frame every Hub page uses: an optional back link, a title with one line
-// of description, at most one action group, then the content. It matches the
+// of description, at most one action group, then the content; above them, while
+// the Hub is paused, what waits and what still works. It matches the
 // other Omega tabs (p: 2, m2 title, s1 description). A page may pass a wider
 // `maxWidth` (the Hub home uses 1400 px for four columns of cards).
 export default function HubFrame({
@@ -30,6 +34,7 @@ export default function HubFrame({
   testId,
   maxWidth = 1280,
 }) {
+  const isPaused = useIsProductPaused();
   const pageTitle =
     documentTitle || (typeof title === "string" ? title : "Hub");
   return (
@@ -53,6 +58,7 @@ export default function HubFrame({
         <title>{`${pageTitle} · Omega Hub`}</title>
       </Helmet>
       {nav}
+      {isPaused && <HubPausedNotice />}
       {(title || back) && (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
           {back && <OmegaBackLink href={back.href} label={back.label} />}

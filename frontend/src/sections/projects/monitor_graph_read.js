@@ -20,10 +20,18 @@ export const MONITOR_GRAPH_BUCKET_STEPS = [
   7 * 24 * 60 * 60, // 7d
 ];
 
+const SPACE_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/;
+
 const parseDateMs = (value) => {
   if (value == null || value === "") return null;
+  const normalized =
+    typeof value === "string"
+      ? value.trim().replace(SPACE_DATE_TIME, "$1T$2")
+      : value;
   const ms =
-    value instanceof Date ? value.getTime() : new Date(String(value)).getTime();
+    normalized instanceof Date
+      ? normalized.getTime()
+      : new Date(String(normalized)).getTime();
   return Number.isFinite(ms) ? ms : null;
 };
 
@@ -41,9 +49,14 @@ export function selectMonitorGraphBucketSeconds(startDate, endDate) {
   return Math.ceil(minBucket / day) * day;
 }
 
+export const toUtcIso = (value) => {
+  const ms = parseDateMs(value);
+  return ms === null ? undefined : new Date(ms).toISOString();
+};
+
 export function monitorGraphRequestConfig({ signal, dateFilter } = {}) {
-  const startDate = dateFilter?.dateFilter?.[0];
-  const endDate = dateFilter?.dateFilter?.[1];
+  const startDate = toUtcIso(dateFilter?.dateFilter?.[0]);
+  const endDate = toUtcIso(dateFilter?.dateFilter?.[1]);
   const bucketSeconds = selectMonitorGraphBucketSeconds(startDate, endDate);
 
   return {
@@ -59,6 +72,13 @@ export function monitorGraphRequestConfig({ signal, dateFilter } = {}) {
 
 export function keepPreviousMonitorGraphData(previousData) {
   return previousData;
+}
+
+export function keepPreviousGraphDataForMonitor(monitorId) {
+  return (previousData, previousQuery) =>
+    monitorId != null && previousQuery?.queryKey?.[1] === monitorId
+      ? previousData
+      : undefined;
 }
 
 export function monitorGraphDisplayState({

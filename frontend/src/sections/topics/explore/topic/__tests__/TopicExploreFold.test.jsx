@@ -145,6 +145,21 @@ describe("Explore this topic", () => {
     });
   });
 
+  it("says how many of a hatched cell's sessions have a value", async () => {
+    const cells = GRID.cells.map((cell) =>
+      cell.too_few ? { ...cell, sessions: 300, measured: 12 } : cell,
+    );
+    h.post.mockResolvedValue({ data: { result: { ...GRID, cells } } });
+    mount({ focus: "explore" });
+    const grid = await screen.findByRole("region", {
+      name: "One group, or two together?",
+    });
+    fireEvent.mouseOver(await within(grid).findByText("–"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "300 sessions, 12 with a value: too few to compare",
+    );
+  });
+
   // explore.js:393-394: each view can be added to a dashboard.
   it("offers Add to dashboard on each view", async () => {
     mount({ focus: "explore" });

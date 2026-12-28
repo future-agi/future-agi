@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -110,7 +111,7 @@ func (w *WeaviateBackend) Search(scope, text, model string) *models.ChatCompleti
 			Get map[string][]map[string]interface{} `json:"Get"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, maxSemanticResponseBytes, &result); err != nil {
 		return nil
 	}
 
@@ -211,7 +212,7 @@ func (w *WeaviateBackend) Len() int {
 			} `json:"Aggregate"`
 		} `json:"data"`
 	}
-	json.NewDecoder(resp.Body).Decode(&result)
+	_ = answer.Decode(resp.Body, maxSemanticResponseBytes, &result)
 	items := result.Data.Aggregate[w.className]
 	if len(items) > 0 {
 		return items[0].Meta.Count

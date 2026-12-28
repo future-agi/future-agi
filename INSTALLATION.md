@@ -246,9 +246,11 @@ Team invites work without email too: the invite dialog returns a link for each
 invitee for you to share. To have them emailed, see [Email](#email).
 
 Public sign-up closes once the first account exists, so everyone else comes in
-by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`, opens
-the sign-up API again to anyone who can reach it. The sign-up page still leads to
-the sign-in page, so invite people also then.
+by invite. `SIGNUP_MODE=open` in `.env`, followed by `docker compose up -d`
+(Helm: `config.extraEnv.SIGNUP_MODE`), opens sign-up again, the page and the API,
+to anyone who can reach it. "Create an account" on the sign-in page leads there.
+Everyone who signs up there gets an organization of their own; to work together
+in yours, invite them.
 
 ### Stop, start and remove
 
@@ -472,11 +474,11 @@ Eval code can import any module installed in the `code-executor` image; there is
 no separate import allowlist, and the jail described below is the boundary. To
 make sure the modules your evals depend on are present, set
 `CODE_EVAL_EXTRA_MODULES` (comma-separated module names, for example
-`yaml,bs4`) in the `code-executor` service's environment. It does not add or
+`numpy,nltk`) in the `code-executor` service's environment. It does not add or
 allow anything: at start the server checks each listed module, logs any that are
 missing, and `/health` returns `503` until they are installed in the image, which
-also marks the container unhealthy (and fails the Helm readiness and liveness
-probes).
+also marks the container unhealthy. Evals that do not need them run all the same;
+the Helm chart's pod gets ready and is not started again for it.
 
 `code-executor` runs **without** `privileged: true`: it starts as UID/GID
 `65534` with a read-only root filesystem, `cap_drop: [ALL]`, only init-time
@@ -491,6 +493,11 @@ namespaces, plus an empty network namespace (`network: "none"`) by default unles
 nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
 `CODE_EXECUTOR_INTERNAL_CIDRS`.
+
+When the log of `code-executor` says at its start that it was started by the files of
+a release up to v1.68, the images are newer than the Compose files or the chart: run
+`git pull`, then `./bin/install`, or upgrade the chart. Until then code evals fail on
+a host that restricts user namespaces, such as Ubuntu 23.10 and later.
 
 Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
 dedicated `executor` network alongside only the backend and worker services
@@ -893,16 +900,20 @@ them only after you registered the public half. Until then such a chat answers
 
    (macOS ships LibreSSL, which may not know `ed25519`: use OpenSSL 1.1.1 or newer.)
 
-2. In the Future AGI checkout, register the public key. Choose a deployment id
-   and a key id, up to 64 letters, digits, `.`, `_` or `-`. Use `app` for
-   Standalone and `backend` for Distributed:
+2. Copy `key.pub.pem` (never `key.pem`) to the Future AGI machine and register
+   it there, in the checkout. Choose a deployment id and a key id, each up to 64
+   letters, digits, `.`, `_` or `-`. The service in this command is `app` on
+   Standalone and `backend` on Distributed:
 
    ```bash
    docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
      -e NO_STARTUP_DB_MUTATIONS=false app python manage.py agentcc_console_run_signer_keys \
      --add --deployment selfhost-1 --kid run-key-1 --operator you@example.com \
-     --public-key="$(cat ~/omega-run-key/key.pub.pem)"
+     --public-key="$(cat key.pub.pem)"
    ```
+
+   Keep one deployment id. When keys of two deployments are active, Future AGI
+   does not know which Omega EE it works with, and these chats stop for everyone.
 
 3. List the keys. This changes nothing and needs no extra settings:
 
@@ -910,8 +921,9 @@ them only after you registered the public half. Until then such a chat answers
    docker compose exec -T app python manage.py agentcc_console_run_signer_keys
    ```
 
-4. Set all five settings on Omega EE and restart it. With only some of them it
-   does not start and names the missing ones:
+4. Set all five settings on Omega EE and restart it. When the key path or the key
+   id is set and another one is missing, it does not start and names the missing
+   ones:
 
    | Setting on Omega EE | Set it to |
    | --- | --- |
@@ -919,14 +931,29 @@ them only after you registered the public half. Until then such a chat answers
    | `OMEGA_CONSOLE_RUN_SIGNER_KID` | the key id, `run-key-1` above |
    | `OMEGA_EE_DEPLOYMENT_ID` | the deployment id, `selfhost-1` above |
    | `OMEGA_FA_API_ORIGIN` | the address of the Future AGI API, without a path |
-   | `OMEGA_FA_GATEWAY_ORIGIN` | the address of the LLM gateway, without a path |
+   | `OMEGA_FA_GATEWAY_ORIGIN` | the address that leads to the LLM gateway's run route (below), without a path |
 
    Omega EE accepts `https://` addresses, and `http://` only for its own
-   machine (`localhost`). If Omega EE runs in a container, Future AGI therefore
-   needs [HTTPS](deploy/README.md#reverse-proxy--tls).
+   machine (`localhost`). So the API (port 8000) and the gateway's run route
+   each need a name with [HTTPS](deploy/README.md#reverse-proxy--tls), as in the
+   split-domain layout there. An API under `/api` of another address does not fit.
 
-To change a key, register the new one first (two may be active for a
-deployment), switch Omega EE over, then revoke the old one:
+   The published port of the LLM gateway does not serve the run route,
+   `/-/delegated/v1/chat/completions`. It is on the gateway's internal listener,
+   which an HTTPS proxy reaches when it runs on the Compose network:
+
+   - Distributed: `agentcc-gateway:8081`.
+   - Standalone: `app:8081`, after you set `AGENTCC_ADMIN_LISTEN_ADDR=:8081` in
+     `.env` and ran `docker compose up -d`.
+
+   Pass on this one path and nothing else, and do not publish port 8081: the
+   gateway's admin routes are there too.
+
+Such a model answers as a Quick answer, without the agent's tools.
+
+To change a key, register the new one first, under the same deployment id (two may
+be active for a deployment) and a new key id, switch Omega EE over, then revoke
+the old one. The id of a revoked key cannot be used again:
 
 ```bash
 docker compose exec -T -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
@@ -1066,11 +1093,13 @@ dictionaries only with a password, so they would keep the old one. No `<`,
 
 #### Rotating the gateway admin token
 
-**Before step 1:** If the gateway stores batches in memory rather than Redis,
-pause batch submissions, finish outstanding work and collect results before
-recreating the gateway. Recreation discards both the batches and their
-idempotency records, even with an explicit owner. A retry can submit the work
-again. Keep submissions paused until rotation is complete.
+**Before step 1:** If the gateway does not store batches in Redis, pause batch
+submissions and finish outstanding work before recreating the gateway:
+recreation ends the batches that still run. With a state folder
+(`AGENTCC_STATE_DIR`, set on Standalone) finished batches and their idempotency
+records stay. In memory both are discarded, even with an explicit owner, so
+collect the results first; a retry can submit the work again. Keep submissions
+paused until rotation is complete.
 
 Apply each step to both the backend and the gateway. Recreate the affected
 containers after each step's edits; a restart keeps the old environment.
@@ -1389,7 +1418,8 @@ organization can create a sandbox only when both of these are on:
      sandbox env (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
      `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`), and
      [connect it to Future AGI](deploy/CONNECT-OMEGA.md). No
-     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there. The
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed there, unless
+     sandboxes are to have [internet access](#internet-access-for-sandboxes). The
      Compose `--profile omega-ee` service next to Future AGI serves the Console
      and leaves these three settings at `0`: sandboxes need a Docker engine, and
      whoever controls that engine controls the machine it runs on.
@@ -1402,6 +1432,60 @@ organization can create a sandbox only when both of these are on:
      key (`OMEGA_WORKSPACE_SANDBOX_REMOTE_KEY_FILE`).
 
 `futureagi/omega_rollout/readiness.py` states the same rule.
+
+### Internet access for sandboxes
+
+A sandbox has no network unless somebody asks for one. On an Omega EE that is
+connected to Future AGI nobody can ask for one until you switch it on, also with
+the `selfhost` profile: such a request is refused with `sandboxes_unavailable`
+and the reason `hosted_network_off`.
+
+With one machine for Omega EE:
+
+1. On that machine, in the Omega EE checkout, install gVisor and build the image
+   that sets the network rules of each sandbox:
+
+   ```bash
+   sudo sh deploy/selfhost/install-runtime.sh
+   sh deploy/sandbox-egress/build.sh
+   ```
+
+   The first command reloads Docker; containers that run go on. When its last
+   line names a value for `OMEGA_WORKSPACE_SANDBOX_DISK_QUOTA`, add that to Omega
+   EE's settings.
+2. Add these to Omega EE's settings too, and restart it. If
+   `OMEGA_RELEASED_PARTS` is set already, add the two names to it, separated by
+   commas:
+
+   ```bash
+   OMEGA_RELEASED_PARTS=hosted_sandboxes,sandbox_network_on
+   OMEGA_WORKSPACE_SANDBOX_NETWORK_CEILING=allow-all-public
+   OMEGA_WORKSPACE_SANDBOX_ALLOW_NETWORK=1
+   ```
+
+3. In Future AGI, an owner or admin of each workspace that may use it turns on
+   **Settings > Sandboxes > Network > Allow sandboxes with outbound network** and
+   saves. An API key cannot change this setting.
+4. Turn on **Outbound network** for a new sandbox, or send `"network": "full"`
+   when you make one through the API. Without it a sandbox still has no network.
+
+What this means:
+
+- A sandbox with a network can reach every public IPv4 address on every port as
+  soon as it runs, and Omega EE sets no limit on its traffic. Whoever may make
+  sandboxes in such a workspace can send data out, and other sites see your
+  machine's address.
+- To limit a sandbox to certain addresses, choose **Only listed addresses** in the
+  form and list them, or send the list through the API:
+  `"networkPolicy": {"mode": "allow-list", "allow": [{"cidr": "192.0.2.10/32"}]}`
+  next to `"network": "full"`. It then reaches nothing else; a name works only
+  when its own address and those of the sandbox's name servers are listed.
+- Private addresses, the machine itself, the metadata address of cloud providers
+  and all of IPv6 stay blocked.
+- The computer an agent works on in a Console chat has no internet access, with
+  or without these settings.
+
+### Omega EE's address and token in Future AGI
 
 For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in the gateway's env file):
 
@@ -1484,6 +1568,58 @@ does not evict it. The gateway logs a warning when it can read a policy other
 than `noeviction`; managed Redis may deny that check. The default Standalone
 in-memory Redis is insufficient for durable video state. See the
 [video configuration](agentcc-gateway/docs/video-generation/configuration.md).
+
+### Tool approvals on Standalone
+
+With **Require approval** on a virtual server (**AI Gateway > Connectors & MCP**),
+an agent's tool call waits until a person approves it. The gateway keeps these
+requests in Redis, and the gateway of Standalone has none: it refuses every call
+that needs approval with `policy_unavailable`, and the Approvals page says that
+approvals need Redis.
+
+Give the gateway a Redis of its own that saves to disk. Do not point it at the
+Redis inside the `app` container: that one keeps nothing over a restart, and the
+gateway would keep uploaded files there too.
+
+1. Add the service to `docker-compose.override.yml`; if you have that file
+   already, add these parts to it. If `.env` sets `COMPOSE_FILE`, as it does with
+   Omega, [the file has to be named there](deploy/README.md#add-omega-with-the-installer).
+
+   ```yaml
+   services:
+     gateway-redis:
+       image: redis:7-alpine
+       command: redis-server --appendonly yes --requirepass ${AGENTCC_REDIS_PASSWORD}
+       volumes:
+         - gateway-redis-data:/data
+       restart: unless-stopped
+   volumes:
+     gateway-redis-data:
+   ```
+
+2. Add to `.env`:
+
+   ```bash
+   AGENTCC_REDIS_ADDRESS=gateway-redis:6379
+   AGENTCC_REDIS_PASSWORD=<a long random value: openssl rand -hex 32>
+   ```
+
+3. Run `docker compose up -d`.
+
+A request then waits on the Approvals page for five minutes. After the approval
+the agent has to make the same call again, with the approval's id from the answer
+to its first call. Requests and approvals outlast a restart.
+
+The gateway then uses this Redis for more than approvals:
+
+- **Uploaded files** from before are not copied. They answer 404 until you take
+  the service and the two lines out again, so download what you still need first.
+  New files expire after seven days. What else changes, for stored responses for
+  example, is in
+  [State without Redis](agentcc-gateway/README.md#state-without-redis).
+- **When this Redis does not run**, the gateway refuses every call with 503
+  `auth_store_unavailable`. It recovers by itself once Redis is back.
+- **Backups:** add the volume `gateway-redis-data`.
 
 ### Vertex AI
 
@@ -1841,9 +1977,9 @@ deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
 ./bin/update apply        # or ./bin/install, as for any upgrade
 ```
 
-The script stops the `app` container, and the app stays stopped until the
-migration is done (or until you go back, below); Postgres and ClickHouse keep
-running. It runs the MinIO that wrote your files with the keys it was created
+The script stops the `app` container. After the migration the app stays stopped
+until you start the new release with the last command above; Postgres and
+ClickHouse keep running. It runs the MinIO that wrote your files with the keys it was created
 with, and lists every object, then runs this release's VersityGW next to it,
 copies every object with its content type and metadata, reads each copy back
 to check its size and sha256, lists the old store again to check that nothing
@@ -1869,20 +2005,22 @@ the app container. If you started the old release with other keys (a Compose
 override file, say), put them in `.env` as `MINIO_ROOT_USER` and
 `MINIO_ROOT_PASSWORD` for the migration.
 
-If a run stops before the rename (an error, a full disk, a reboot, Ctrl-C),
-keep the app stopped and run the same command again: it checks every object
-of the old store again, copies what is new or changed, drops what was deleted,
-and continues. A full disk stops the copy with a message, never with a swap:
-make room on the volume, then run the command again. To give up instead,
-start the release you came from again (`docker compose start app`):
-`/data/objects` is as MinIO left it, and a later run starts by checking every
-object again. Run after the migration, the script reports that the migration
+If a run stops before the rename (an error, a full disk, Ctrl-C), the script
+starts the app container again if it had stopped it, so the release you came
+from goes on. After a reboot, or after Ctrl-C while the app was still stopping,
+look a minute later with `docker compose ps`: if `app` is not running, start it
+with `docker compose start app`.
+`/data/objects` is as MinIO left it. To finish the migration, run the same
+command again: it checks every object of the old store again, copies what is new
+or changed, drops what was deleted, and continues. A full disk stops the copy
+with a message, never with a swap: make room on the volume, then run the command
+again. Run after the migration, the script reports that the migration
 is done and changes nothing.
 
 When it refuses (exit code 3), `/data/objects` is as MinIO left it and nothing
 is swapped in. Depending on how far the run got, the message says what did
-change: the app container is stopped (`docker compose start app` starts the
-release you came from again), and once the copy has started, `/data` belongs
+change: the app container was stopped (if it is not running again,
+`docker compose start app` starts the release you came from), and once the copy has started, `/data` belongs
 to the group of the new store's user (18061) with mode 0710, which the release
 you came from sets back to 0700 when it starts. The copy in `/data/objects-v2`
 and the records in `/data/objects-migration` stay for the next run.
@@ -2014,6 +2152,75 @@ busy the first time, and respects an explicit versioning-off setting. See the
 [configuration reference](https://docs.futureagi.com/docs/self-hosting/configuration/reference)
 for the two flags that follow it.
 
+**Topics hour counts.** The Topics pages now add up counts kept per hour
+instead of reading every session of a period. Nothing needs doing: after the
+upgrade the workers count the hours you already have, newest first, on the
+`roll-topic-hour-counts` schedule. Until an hour is counted, and again after
+anything in it changes, the pages read it from its sessions, so their numbers
+are the same throughout; only a project with a lot of history is as slow as
+before for the first minutes. The upgrade itself holds writes to the two Topics
+tables, one table after the other, for the moment it takes to add its triggers;
+workers may go on running. While a long write keeps it from a table it lets go
+after 2 seconds and tries again, for about 4 minutes; if it gives up, run it
+again. After a rollback the triggers go on noting which hours change, a few
+small rows per batch of sessions, and the hours are counted when you upgrade
+again. To take the migration out as well, put the app back to the earlier
+version first, and only then reverse `0175_topic_hour_counts` with this
+release's image: while this release runs without the migration's tables, its
+Topics pages fail. The schedule looks for those triggers on each pass, once a
+minute. From the pass that finds one missing or switched off, no hour is
+counted, the pages read every session as before, and the workers log
+`topics_hours_unmarked` with the triggers' names; until that pass the pages may
+still use the counts. To repair that, run the command below with
+`--install-triggers` in place of `--check`: it puts the missing triggers back
+while everything runs, counts the hours again, and prints the
+`ALTER TABLE … ENABLE TRIGGER` line for any that was switched off. Do not
+reverse the migration for it: the running app reads its tables.
+
+Sessions written while a trigger is off leave no note of it. If it is on again
+before the next pass, nothing in the log says so, and the pages keep the old
+counts of those hours. After any time with one of these triggers off, however
+short (`ALTER TABLE … DISABLE TRIGGER`, or a restore or load with
+`session_replication_role = replica`), run the command below with `--check`
+once they are on again.
+
+To count everything at once, or to check the counts against the sessions (in
+Standalone, use `app` in place of `backend`):
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py backfill_topic_hour_counts --check
+```
+
+A day that differs is reported, read from its sessions from then on and counted
+again, and the command exits with an error. On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py backfill_topic_hour_counts --check`.
+
+**Reading a project's sessions again for Topics.** Topics reads a session once.
+Sessions read before an upgrade keep the reading they have, and turning Topics
+off and on keeps the readings and the topics. To have a project read from the
+start, turn Topics off for it, run the command below, and turn Topics on again
+(in Standalone, use `app` in place of `backend`). It removes every reading and
+every topic of that project for good, the topics people added or renamed and
+what they said of a reading included; its Topics settings stay, and so do its sessions and traces. The new
+topics are other topics even where a name is the same: a link, an alert or a
+saved explanation about an old one no longer finds it. Reading the last 30 days
+again uses AI credits as the first time did.
+
+Turning Topics on reads at most 20,000 sessions of the last 30 days, the newest
+week first, and nothing older. A project that took in more than that day by day
+gets only those back, and a start whose AI credits run out does not read the
+rest later. So the command counts the readings of the last 30 days first, and
+checks that the credits left cover them, and 500 sessions at least: with more
+than 20,000 readings, or too few credits to read them again, it says so and
+erases nothing. Add `--accept-loss` to erase all the same.
+
+```bash
+docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator -e NO_STARTUP_DB_MUTATIONS=false backend python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project
+```
+
+On Helm:
+`kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py topics_erase --organization <organization-id> --project <project-id> --scope project`.
+
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or
 Bland API key encrypted with `INTEGRATION_ENCRYPTION_KEY`. Keys saved before
 this release stay readable as they are. Once every service runs the new
@@ -2085,6 +2292,22 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
   AI Gateway at 0% default markup), newly created organizations start with
   managed models enabled while existing organizations keep their current
   setting.
+- **Omega Hub search.** The migration `omega_hub.0003_entry_search_vector`
+  rewrites the table of Hub entries. Until it ends, every page and command that
+  reads an entry waits: one to two and a half milliseconds per entry, so about a
+  minute with 50,000 entries. Upgrade a large Hub in quiet hours.
+  - A long query or a running `pg_dump` that holds this table for more than 20
+    seconds stops the migration with `canceling statement due to lock timeout`.
+    Nothing is changed then. Let the query or the dump end and start the upgrade
+    again. `PG_MIGRATION_LOCK_TIMEOUT_MS` (default `20000`) sets the limit.
+  - The migration drops the index that earlier releases (v1.68.1 and older)
+    search with. On the migrated database they still find the right entries, but
+    a search takes seconds instead of milliseconds in a Hub with several
+    thousand entries. This concerns servers of the earlier release that go on
+    answering while the upgrade runs, and every rollback that leaves the
+    database as it is. To have the old index back, reverse the migration before
+    you roll back: see
+    [Omega Hub search after a rollback](deploy/update/README.md#omega-hub-search-after-a-rollback).
 
 Changing only the image version (keeping an earlier `docker-compose.yml` and
 bumping `FUTURE_AGI_VERSION` alone, or using a retained-layout automatic update)
@@ -2258,7 +2481,8 @@ the updater can measure: Docker Desktop and other VM-backed or remote contexts
 are refused. The checkout, its `.env` and Compose files, their parent
 directories and your home directory must be owned by you (or root) and must not
 be group- or world-writable: a clone made with umask `0002` is, so run
-`chmod -R go-w` on the checkout first. Setup installs nothing and
+`chmod -R go-w` on the checkout first, and `umask 022` before a later `git pull`,
+which writes files with your umask again. Setup installs nothing and
 changes no global Docker or host setting. When something is missing it prints
 `Setup incomplete` with the reason, then, where it can, a `Failing check:` line
 naming the prerequisite, and exits `3`; `./bin/install` still finishes and

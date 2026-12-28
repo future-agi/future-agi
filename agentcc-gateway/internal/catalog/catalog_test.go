@@ -179,8 +179,8 @@ func TestParsePricingDynamicAndTiers(t *testing.T) {
 	models := fixtureModels(t)
 
 	tiers := models["anthropic/claude-sonnet-5.5"].PriceTiers
-	if len(tiers) != 1 || tiers[0].MinPromptTokens != 200000 {
-		t.Fatalf("tiers = %+v, want one from 200000 prompt tokens", tiers)
+	if len(tiers) != 1 || tiers[0].MinPromptTokens != 200001 {
+		t.Fatalf("tiers = %+v, want one above 200000 prompt tokens", tiers)
 	}
 	if p := tiers[0].Prices; p.Prompt != 6e-6 || p.Completion != 22.5e-6 || p.CacheWrite != 3.75e-6 {
 		t.Errorf("a tier must overlay the lines it lists on the base card, got %+v", p)

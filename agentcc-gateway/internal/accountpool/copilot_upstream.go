@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
@@ -450,7 +451,7 @@ func (p *CopilotUpstreamProvider) ChatCompletion(ctx context.Context, req *model
 	defer resp.Body.Close()
 
 	var out models.ChatCompletionResponse
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+	if err := answer.Decode(resp.Body, 4<<20, &out); err != nil {
 		return nil, &models.APIError{
 			Status:  http.StatusBadGateway,
 			Code:    "copilot_invalid_response",
@@ -498,8 +499,15 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 			if data == "" || data == "[DONE]" {
 				continue
 			}
+			if err := answer.Check(data); err != nil {
+				select {
+				case errCh <- common.ReadError(err, 0, "GitHub Copilot upstream"):
+				case <-ctx.Done():
+				}
+				return
+			}
 			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err := answer.UnmarshalEvent(ctx, data, &chunk); err != nil {
 				continue
 			}
 			select {
@@ -507,10 +515,11 @@ func (p *CopilotUpstreamProvider) StreamChatCompletion(ctx context.Context, req 
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 		if err := scanner.Err(); err != nil && ctx.Err() == nil {
 			select {
-			case errCh <- err:
+			case errCh <- readError(err):
 			case <-ctx.Done():
 			}
 		}
