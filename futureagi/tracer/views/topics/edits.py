@@ -65,7 +65,9 @@ from tracer.serializers.topics_edit_tools import (
     TopicEditV2ResponseSerializer,
 )
 from tracer.services.topics import alerts as topic_alerts
+from tracer.services.topics import night
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -140,7 +142,7 @@ def _list_versions(project, lens: str, current: int) -> dict:
     topic list (the setup version the current list grew from): when Topics
     made it and how many topics it found, for the history's first entry.
     A topic first seen within a day of the setup was found by it; one the
-    nightly run found later was not."""
+    nightly run found later was not, also where its sessions are older."""
     versions = TopicTaxonomyVersion.objects.filter(project=project, lens=lens)
     newest = versions.filter(version=current).first() if current else None
     setups = versions.filter(source=TopicTaxonomySource.SETUP)
@@ -148,12 +150,15 @@ def _list_versions(project, lens: str, current: int) -> dict:
     first = None
     if setup is not None:
         at = _version_at(setup)
-        found = Topic.objects.filter(
-            project=project,
-            lens=lens,
-            parent__isnull=True,
-            origin=TopicOrigin.DISCOVERED,
+        found = night.in_sight(
+            Topic.objects.filter(
+                project=project,
+                lens=lens,
+                parent__isnull=True,
+                origin=TopicOrigin.DISCOVERED,
+            )
         ).exclude(name__iexact=OTHER_TOPIC)
+        found = found.exclude(created_version__gt=setup.version)
         if at is not None:
             found = found.filter(
                 Q(first_seen_at__isnull=True)
@@ -322,6 +327,28 @@ class _Change:
         self.lens = data["lens"]
         self.now = timezone.now()
         self._next = None
+        self._moved_ids: list[str] = []
+
+    def read_first(self) -> None:
+        """What a change reads before its transaction locks the project: the
+        units a move names. Dots picked on the map (``map_end``, the end of
+        the map's window) each move every unit they stand for, not only their
+        own, and finding those can build the whole map."""
+        if self.data["op"] != "move_session":
+            return
+        raw = (
+            [self.data["session_id"]]
+            if (self.data.get("session_id") or "").strip()
+            else self.data.get("unit_ids") or []
+        )
+        self._moved_ids = _unique(_canonical(u) for u in raw)
+        map_end = self.data.get("map_end")
+        if map_end is not None and self._moved_ids:
+            from tracer.services.topics import map_read
+
+            self._moved_ids = map_read.represented_units(
+                self.project, self.lens, self._moved_ids, end=map_end
+            )
 
     # ── shared ────────────────────────────────────────────────────────────
     def next_version(self) -> int:
@@ -397,10 +424,14 @@ class _Change:
         }
 
     def facts(self, unit_ids) -> list:
+        """The units' readings, with only what placing them needs: they are
+        read while the project is locked, and a move from the map can carry
+        thousands, each reading with its text and a vector per lens."""
         from tracer.services.topics import store
 
         unit = getattr(self.config, "unit", None) or "sessions"
-        return list(store.facts(self.project, unit=unit, unit_ids=set(unit_ids)))
+        rows = store.facts(self.project, unit=unit, unit_ids=set(unit_ids))
+        return list(rows.only("project_id", "unit_id", "started_at", "deleted"))
 
     def place(self, facts, topic_id, version: int) -> None:
         """A person's placement of ``facts`` in a topic (None for Other), in
@@ -508,6 +539,7 @@ class _Change:
         topic.human_locked = True
         topic.named_by = "human"
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return _Done(payload, [str(topic.id)], self.next_version())
 
     def hide(self) -> _Done:
@@ -755,25 +787,12 @@ class _Change:
         return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
 
     def move_session(self) -> _Done:
-        raw = (
-            [self.data["session_id"]]
-            if (self.data.get("session_id") or "").strip()
-            else self.data.get("unit_ids") or []
-        )
-        unit_ids = _unique(_canonical(u) for u in raw)
+        unit_ids = self._moved_ids
         into = self.data.get("into")
         target = None
         if into:
             target = self.open_target(into, "Choose a topic of this grouping.")
-        # Dots picked on the map (the end of the map's window): each moves
-        # every unit it stands for, not only its own.
-        map_end = self.data.get("map_end")
-        if map_end is not None and unit_ids:
-            from tracer.services.topics import map_read
-
-            unit_ids = map_read.represented_units(
-                self.project, self.lens, unit_ids, end=map_end
-            )
+        # Read again under the lock: a unit removed since is left out.
         facts = self.facts(unit_ids)
         if not facts:
             raise _Refused(self.gm.not_found("These sessions aren't sorted yet."))
@@ -783,12 +802,13 @@ class _Change:
         found = list(was)
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
+        placed = set(found)
         payload: dict[str, Any] = {
             "unit_ids": found,
             "into": str(target.id) if target else None,
             "into_name": target.name if target else None,
             "from": {unit_id: was[unit_id][0] for unit_id in found},
-            "skipped": [u for u in unit_ids if u not in set(found)],
+            "skipped": [u for u in unit_ids if u not in placed],
             # Where each session was, exactly, so the undo puts it back.
             "was": store.note_took({}, was, self.now, capped=False)[store.TOOK],
         }
@@ -941,6 +961,7 @@ class _Change:
             topic.description = payload.get("description_from") or ""
             fields.append("description")
         self._save(topic, *fields)
+        topic_alerts.rename_for_topic(self.project, topic)
         return {"topic_ids": [str(topic.id)], "name": topic.name}, []
 
     def _undo_hide(self, payload):
@@ -1194,8 +1215,10 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         if op in ("add", "split") and start_resort is None:
             return self._needs_sorting()
         change = _Change(self._gm, request, project, config, data)
+        change.read_first()
         try:
             with transaction.atomic():
+                lock_project(project)
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:
                     raise _Refused(self._needs_sorting())

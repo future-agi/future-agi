@@ -187,3 +187,52 @@ func TestGuardrail_ResponseToolCallsAreMatchedExactly(t *testing.T) {
 		})
 	}
 }
+
+// A custom tool with two names says two things. Which one the provider reads is not known, so
+// no list lets it through.
+func TestGuardrail_AnEntryThatContradictsItsTypeIsRefused(t *testing.T) {
+	for _, tools := range []string{
+		`[{"type":"custom","custom":{"name":"delete_all"},"function":{"name":"get_weather"}}]`,
+		`[{"type":"custom","custom":{"name":"delete_all"},"Function":{"name":"get_weather"}}]`,
+		`[{"type":"custom","custom":{"name":"delete_all"},"name":"get_weather"}]`,
+		`[{"type":"custom","function":{"name":"get_weather"}}]`,
+	} {
+		for mode, passes := range map[string]bool{"allowlist": false, "denylist": false, "audit": true} {
+			list := map[string]string{"allowlist": "get_weather", "denylist": "send_mail", "audit": "get_weather"}[mode]
+			g := New("toolperm", map[string]interface{}{"mode": mode, "apply_to": "request", "tools": list})
+			if res := g.Check(context.Background(), &guardrails.CheckInput{Request: requestWithTools(t, tools)}); res.Pass != passes {
+				t.Errorf("%s, %s: passed %v", mode, tools, res.Pass)
+			}
+		}
+	}
+}
+
+// An entry of another type that names a function is held to a list by that name. One of type
+// builtin_function has its name there, and passes when the list lets it. A capability beside
+// a function's name is let through by its own name only.
+func TestGuardrail_AnEntryOfAnotherTypeIsHeldByItsFunctionsName(t *testing.T) {
+	const search = `[{"type":"builtin_function","function":{"name":"$web_search"}}]`
+	const run = `[{"type":"code_execution","function":{"name":"get_weather"}}]`
+	for _, tc := range []struct {
+		tools, mode, list string
+		passes            bool
+	}{
+		{search, "allowlist", "*", true},
+		{search, "allowlist", "$web_search", true},
+		{search, "allowlist", "builtin_function", true},
+		{search, "allowlist", "get_weather", false},
+		{search, "denylist", "send_mail", true},
+		{search, "denylist", "$web_search", false},
+		{search, "denylist", "builtin_function", false},
+		{run, "allowlist", "get_weather", false},
+		{run, "allowlist", "code_execution", true},
+		{run, "denylist", "send_mail", true},
+		{run, "denylist", "get_weather", false},
+		{run, "denylist", "code_execution", false},
+	} {
+		g := New("toolperm", map[string]interface{}{"mode": tc.mode, "apply_to": "request", "tools": tc.list})
+		if res := g.Check(context.Background(), &guardrails.CheckInput{Request: requestWithTools(t, tc.tools)}); res.Pass != tc.passes {
+			t.Errorf("%s of %s, %s: passed %v", tc.mode, tc.list, tc.tools, res.Pass)
+		}
+	}
+}

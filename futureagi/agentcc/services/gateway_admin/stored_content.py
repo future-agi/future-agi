@@ -24,7 +24,7 @@ def remove(org_id: str) -> dict[str, Any]:
     the damaged records that do not say whose they are.
 
     Raises ``GatewayClientError`` unless the gateway confirms that none of the
-    organization's files and responses is left. Calling it again is safe."""
+    organization's files, responses and batches is left. Calling it again is safe."""
     try:
         answer = GatewayAdminClient().request(
             "DELETE",

@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, executor_token, gateway_tokens, host_binds, mcp_state_keys, pepper
+from . import envfile, executor_token, gateway_pool_key, gateway_tokens, host_binds, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1796,6 +1796,25 @@ class Updater:
         self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
         return True
 
+    def _set_gateway_pool_key(self) -> bool:
+        """One manual env commit after the backup, including production: a vault key for the gateway that has none."""
+
+        if self.automation_guard is not None or not gateway_pool_key.missing(
+                self.installation.env, self.installation.environ):
+            return False
+        path = self._env_path()
+        literal = {gateway_pool_key.NAME: envfile.Literal(gateway_pool_key.new_key())}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {gateway_pool_key.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {gateway_pool_key.NAME} in its own env commit before the rollout")
+        return True
+
     def _gateway_tokens_pending(self) -> List[str]:
         """The gateway credentials gateway_tokens' rule replaces here (GatewayTokensRefused on a shell export)."""
 
@@ -2719,6 +2738,7 @@ class Updater:
             if not stage and self.automation_guard is None:
                 self._set_pepper()
                 self._set_executor_token()
+                self._set_gateway_pool_key()
                 self._set_gateway_tokens()
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}

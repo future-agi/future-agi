@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,8 +28,8 @@ const (
 )
 
 // openAIUpstream fakes OpenAI for tool calls: chat completions refuse function
-// tools on gpt-5.6 unless reasoning_effort is "none", and serve them on other
-// models; /v1/responses serves them. Both stream and both report bridge usage.
+// tools as each model does (chatToolsError), and /v1/responses serves them. Both
+// stream and both report bridge usage.
 type openAIUpstream struct {
 	mu     sync.Mutex
 	hits   map[string]int
@@ -37,6 +38,8 @@ type openAIUpstream struct {
 	failResponses bool
 	// failChatModel answers /v1/chat/completions for this model with a 502.
 	failChatModel string
+	// twoCalls answers /v1/responses with a second tool call, for Rome.
+	twoCalls bool
 }
 
 func (u *openAIUpstream) count(path string) int {
@@ -61,6 +64,7 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	u.bodies[r.URL.Path] = raw
 	failResponses := u.failResponses
 	failChatModel := u.failChatModel
+	twoCalls := u.twoCalls
 	u.mu.Unlock()
 
 	var req struct {
@@ -80,14 +84,13 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"error":{"message":"synthetic chat failure","type":"server_error"}}`)
 			return
 		}
-		reasons := req.ReasoningEffort == nil || *req.ReasoningEffort != "none"
 		functionTools := false
 		for _, tool := range req.Tools {
 			functionTools = functionTools || tool.Type == "function"
 		}
-		if strings.HasPrefix(req.Model, "gpt-5.6") && functionTools && reasons {
+		if msg := chatToolsError(req.Model, req.ReasoningEffort); msg != "" && functionTools {
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprintf(w, `{"error":{"message":"Function tools with reasoning_effort are not supported for %s in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.","type":"invalid_request_error","param":"tools","code":null}}`, req.Model)
+			fmt.Fprintf(w, `{"error":{"message":%q,"type":"invalid_request_error","param":"tools","code":null}}`, msg)
 			return
 		}
 		if !req.Stream {
@@ -117,13 +120,17 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"error":{"message":"The server is overloaded.","type":"server_error","param":null,"code":null}}`)
 			return
 		}
-		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"` + req.Model + `","output":[{"id":"rs_1","type":"reasoning","summary":[]},{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_2","name":"get_weather","arguments":"{\"city\":\"Paris\"}"}],"usage":` + bridgeResponsesUsage + `}`
+		second := ""
+		if twoCalls {
+			second = `,{"id":"fc_2","type":"function_call","status":"completed","call_id":"call_3","name":"get_weather","arguments":"{\"city\":\"Rome\"}"}`
+		}
+		final := `{"id":"resp_1","object":"response","created_at":1761580000,"status":"completed","model":"` + req.Model + `","output":[{"id":"rs_1","type":"reasoning","summary":[]},{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_2","name":"get_weather","arguments":"{\"city\":\"Paris\"}"}` + second + `],"usage":` + bridgeResponsesUsage + `}`
 		if !req.Stream {
 			io.WriteString(w, final)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, data := range []string{
+		events := []string{
 			`{"type":"response.created","response":{"id":"resp_1","status":"in_progress","model":"` + req.Model + `","output":[]}}`,
 			`{"type":"response.output_item.added","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`,
 			`{"type":"response.output_item.done","output_index":0,"item":{"id":"rs_1","type":"reasoning","summary":[]}}`,
@@ -131,8 +138,14 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":1,"delta":"{\"city\":"}`,
 			`{"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":1,"delta":"\"Paris\"}"}`,
 			`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_1","type":"function_call","status":"completed","arguments":"{\"city\":\"Paris\"}","call_id":"call_2","name":"get_weather"}}`,
-			`{"type":"response.completed","response":` + final + `}`,
-		} {
+		}
+		if twoCalls {
+			events = append(events,
+				`{"type":"response.output_item.added","output_index":2,"item":{"id":"fc_2","type":"function_call","status":"in_progress","arguments":"","call_id":"call_3","name":"get_weather"}}`,
+				`{"type":"response.function_call_arguments.delta","item_id":"fc_2","output_index":2,"delta":"{\"city\":\"Rome\"}"}`,
+				`{"type":"response.output_item.done","output_index":2,"item":{"id":"fc_2","type":"function_call","status":"completed","arguments":"{\"city\":\"Rome\"}","call_id":"call_3","name":"get_weather"}}`)
+		}
+		for _, data := range append(events, `{"type":"response.completed","response":`+final+`}`) {
 			var ev struct {
 				Type string `json:"type"`
 			}
@@ -142,6 +155,32 @@ func (u *openAIUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// refusesNone are the models that take no reasoning effort "none" on either
+// endpoint.
+var refusesNone = []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"}
+
+// chatToolsError is what OpenAI's chat completions say to function tools for model
+// beside effort (nil when none is sent), or "" when they take them.
+func chatToolsError(model string, effort *string) string {
+	none := effort != nil && *effort == "none"
+	if none && slices.Contains(refusesNone, model) {
+		return "Unsupported value: 'reasoning_effort' does not support 'none' with this model."
+	}
+	refused := false
+	switch {
+	case strings.HasPrefix(model, "gpt-5.6"), model == "gpt-6-sol", model == "gpt-6-luna":
+		refused = !none
+	case strings.HasPrefix(model, "gpt-6"):
+		refused = true
+	case strings.HasPrefix(model, "gpt-5.4"), strings.HasPrefix(model, "gpt-5.5"):
+		refused = effort != nil && !none
+	}
+	if !refused {
+		return ""
+	}
+	return fmt.Sprintf("Function tools with reasoning_effort are not supported for %s in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.", model)
 }
 
 // responsesShapeError checks a /v1/responses request the way the Responses API
@@ -174,10 +213,16 @@ func responsesShapeError(raw []byte) string {
 				Schema json.RawMessage `json:"schema"`
 			} `json:"format"`
 		} `json:"text"`
-		Messages json.RawMessage `json:"messages"`
+		Messages  json.RawMessage `json:"messages"`
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return "invalid JSON: " + err.Error()
+	}
+	if req.Reasoning.Effort == "none" && slices.Contains(refusesNone, req.Model) {
+		return "Unsupported value: 'reasoning.effort' does not support 'none' with this model."
 	}
 	if req.Model == "" {
 		return "Missing required parameter: 'model'."
@@ -251,7 +296,10 @@ func responsesShapeError(raw []byte) string {
 }
 
 // bridgeModels are the models the bridge test server registers.
-var bridgeModels = []string{"gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5"}
+var bridgeModels = append([]string{"gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4"}, gpt6Models...)
+
+// gpt6Models are the GPT-6 models that OpenAI lists, and one that is not out yet.
+var gpt6Models = []string{"gpt-6-sol", "gpt-6-luna", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.9-nova"}
 
 // bridgeServerOptions vary the bridge test server.
 type bridgeServerOptions struct {

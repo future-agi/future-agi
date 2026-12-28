@@ -38,28 +38,32 @@ export function useCustomPropertyDetail(id) {
   });
 }
 
-export function useCreateCustomProperty() {
+const leaveNameErrorToForm = (formIsOpen) => (error) => {
+  if (!error?.details?.name || !formIsOpen()) return Promise.reject(error);
+  const { result: _toastedByApp, ...nameError } = error;
+  return Promise.reject(nameError);
+};
+
+export function useCreateCustomProperty({ formIsOpen = () => false } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const { data } = await axios.post(
-        endpoints.gateway.customProperties.create,
-        payload,
-      );
+      const { data } = await axios
+        .post(endpoints.gateway.customProperties.create, payload)
+        .catch(leaveNameErrorToForm(formIsOpen));
       return data.result;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: [CP_KEY] }),
   });
 }
 
-export function useUpdateCustomProperty() {
+export function useUpdateCustomProperty({ formIsOpen = () => false } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, ...payload }) => {
-      const { data } = await axios.patch(
-        endpoints.gateway.customProperties.update(id),
-        payload,
-      );
+      const { data } = await axios
+        .patch(endpoints.gateway.customProperties.update(id), payload)
+        .catch(leaveNameErrorToForm(formIsOpen));
       return data.result;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: [CP_KEY] }),

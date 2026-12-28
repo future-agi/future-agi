@@ -334,6 +334,19 @@ it("explains unknown permissions before consent without inventing named access",
   expect(api.post).not.toHaveBeenCalled();
 });
 
+it("names the server's host where the sign-in starts", async () => {
+  setup(
+    slateServer({
+      start_url: START,
+      server_host: "mcp.slate-mail.example.com",
+    }),
+  );
+  const { drawer } = await returnFrom();
+  expect(within(drawer).getByText(/^The server at/)).toHaveTextContent(
+    "The server at mcp.slate-mail.example.com gets the access. If the page that opens asks for access to something else, close it.",
+  );
+});
+
 it("reports an approved but unusable own grant separately from this unverified attempt", async () => {
   setup(slateServer({ connected: true, start_url: START }), [
     connected(SLATE, {

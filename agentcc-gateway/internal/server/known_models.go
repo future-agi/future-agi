@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -51,8 +53,9 @@ func (h *Handlers) resolveRegistryModelExcluding(model string, excluded map[stri
 // sticky provider, among the providers of model that the org's rules allow.
 // The refused ones leave before the routing strategy runs, so the others keep
 // their turns and their weights. When the rules refuse every provider, or the
-// one the caller named ("<provider>/<model>"), nothing leaves: the caller's own
-// check then refuses the call with the rule as the reason.
+// one the caller named ("<provider>/<model>"), or when no allowed one serves
+// model, nothing leaves: the caller's own check then refuses the call with the
+// rule as the reason.
 func (h *Handlers) resolveAllowedRegistryModel(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (*providers.ResolveResult, error) {
 	sticky := h.stickyPromptCacheProvider(rc, model)
 	if !orgCfg.RestrictsProviders() {
@@ -79,7 +82,12 @@ func (h *Handlers) resolveAllowedRegistryModel(rc *models.RequestContext, orgCfg
 			return result, nil
 		}
 	}
-	return h.resolveRegistryModelExcluding(model, refused)
+	result, err := h.resolveRegistryModelExcluding(model, refused)
+	if errors.Is(err, providers.ErrOnlyExcludedServe) {
+		// An allowed one is configured and cannot serve model under its name.
+		return h.resolveRegistryModelPreferred(model, sticky)
+	}
+	return result, err
 }
 
 // resolveRegistryProvider is resolveRegistryModel's provider.

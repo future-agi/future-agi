@@ -416,6 +416,204 @@ class TestExistingActiveMemberReinvite:
         assert response.data["result"]["already_members"] == [existing_user.email]
         mail.assert_not_called()
 
+    def test_org_role_above_theirs_changes_nothing_and_sends_no_email(
+        self, owner_client, org, owner, ws_default
+    ):
+        existing_user = _create_invited_user(
+            org,
+            "existing-viewer@futureagi.com",
+            Level.VIEWER,
+            [{"workspace": ws_default, "level": Level.WORKSPACE_MEMBER}],
+            owner,
+        )
+        response, mail = self._invite(owner_client, existing_user.email, ws_default)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["already_members"] == [existing_user.email]
+        membership = OrganizationMembership.no_workspace_objects.get(
+            user=existing_user, organization=org
+        )
+        assert (membership.role, membership.level) == ("Viewer", Level.VIEWER)
+        mail.assert_not_called()
+
+    def test_adding_a_workspace_keeps_a_higher_role_in_another(
+        self, owner_client, org, owner, ws_default, ws_second
+    ):
+        """The dialog sends one workspace role for every selected workspace,
+        the current one included: a Workspace Admin there stays one."""
+        existing_user = _create_invited_user(
+            org,
+            "existing-ws-admin@futureagi.com",
+            Level.MEMBER,
+            [{"workspace": ws_default, "level": Level.WORKSPACE_ADMIN}],
+            owner,
+        )
+        response = owner_client.post(
+            INVITE_URL,
+            {
+                "emails": [existing_user.email],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+                    for ws in (ws_default, ws_second)
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["already_members"] == [existing_user.email]
+        seats = {
+            seat.workspace_id: (seat.role, seat.level, seat.is_active)
+            for seat in WorkspaceMembership.no_workspace_objects.filter(
+                user=existing_user
+            )
+        }
+        assert seats == {
+            ws_default.id: ("workspace_admin", Level.WORKSPACE_ADMIN, True),
+            ws_second.id: ("workspace_member", Level.WORKSPACE_MEMBER, True),
+        }
+
+    @pytest.mark.parametrize(
+        ("held", "invited", "expected"),
+        [
+            # An organization role text admits only as Workspace Member, so a
+            # Workspace Admin invite still raises the seat.
+            (
+                ("Admin", Level.WORKSPACE_ADMIN),
+                Level.WORKSPACE_ADMIN,
+                ("workspace_admin", Level.WORKSPACE_ADMIN),
+            ),
+            (
+                ("workspace_viewer", Level.WORKSPACE_VIEWER),
+                Level.WORKSPACE_MEMBER,
+                ("workspace_member", Level.WORKSPACE_MEMBER),
+            ),
+            (
+                ("workspace_operator", Level.WORKSPACE_OPERATOR),
+                Level.WORKSPACE_VIEWER,
+                ("workspace_operator", Level.WORKSPACE_OPERATOR),
+            ),
+        ],
+    )
+    def test_workspace_role_is_raised_but_never_lowered(
+        self, owner_client, org, owner, ws_default, held, invited, expected
+    ):
+        existing_user = _create_invited_user(
+            org,
+            "existing-seat@futureagi.com",
+            Level.MEMBER,
+            [{"workspace": ws_default}],
+            owner,
+        )
+        seats = WorkspaceMembership.no_workspace_objects.filter(
+            user=existing_user, workspace=ws_default
+        )
+        seats.update(role=held[0], level=held[1])
+
+        response = owner_client.post(
+            INVITE_URL,
+            {
+                "emails": [existing_user.email],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {"workspace_id": str(ws_default.id), "level": invited}
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        seat = seats.get()
+        assert (seat.role, seat.level) == expected
+
+    def test_inviting_a_removed_member_back_gives_only_the_invited_role(
+        self, owner_client, org, owner, ws_default
+    ):
+        """Older removals left seats outside the request's workspace on. An
+        invite back sets such a seat to the invited role, not the old one."""
+        removed = _create_invited_user(
+            org,
+            "removed-ws-admin@futureagi.com",
+            Level.MEMBER,
+            [{"workspace": ws_default, "level": Level.WORKSPACE_ADMIN}],
+            owner,
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=removed, organization=org
+        ).update(is_active=False)
+
+        response = owner_client.post(
+            INVITE_URL,
+            {
+                "emails": [removed.email],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(ws_default.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        seat = WorkspaceMembership.no_workspace_objects.get(
+            user=removed, workspace=ws_default
+        )
+        assert (seat.role, seat.level, seat.is_active) == (
+            "workspace_viewer",
+            Level.WORKSPACE_VIEWER,
+            True,
+        )
+
+    def test_one_list_keeps_an_active_members_role_but_not_a_removed_ones(
+        self, owner_client, org, owner, ws_default
+    ):
+        """Same seat, same invite: only the current member keeps the higher
+        workspace role."""
+        active, removed = (
+            _create_invited_user(
+                org,
+                f"{name}-ws-admin@futureagi.com",
+                Level.MEMBER,
+                [{"workspace": ws_default, "level": Level.WORKSPACE_ADMIN}],
+                owner,
+            )
+            for name in ("active", "removed")
+        )
+        OrganizationMembership.no_workspace_objects.filter(
+            user=removed, organization=org
+        ).update(is_active=False)
+
+        response = owner_client.post(
+            INVITE_URL,
+            {
+                "emails": [active.email, removed.email],
+                "org_level": Level.VIEWER,
+                "workspace_access": [
+                    {
+                        "workspace_id": str(ws_default.id),
+                        "level": Level.WORKSPACE_VIEWER,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        seats = {
+            seat.user_id: (seat.role, seat.level, seat.is_active)
+            for seat in WorkspaceMembership.no_workspace_objects.filter(
+                user__in=[active, removed], workspace=ws_default
+            )
+        }
+        assert seats == {
+            active.id: ("workspace_admin", Level.WORKSPACE_ADMIN, True),
+            removed.id: ("workspace_viewer", Level.WORKSPACE_VIEWER, True),
+        }
+
 
 # ===========================================================================
 # B. Multiple Workspace Invite

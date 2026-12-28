@@ -165,12 +165,16 @@ func (p *GuardrailPlugin) AdmitSelectedRequest(ctx context.Context, rc *models.R
 	if cfg == nil {
 		return nil
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePre).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePre, nil).Error
 }
 
 // AdmitSelectedOutput resolves current reader policy for nonbillable stored
 // reads. The same implementation runs in ProcessResponse after org/static work.
 func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return p.admitSelectedOutput(ctx, rc, nil)
+}
+
+func (p *GuardrailPlugin) admitSelectedOutput(ctx context.Context, rc *models.RequestContext, diagnostics *postDiagnostics) *models.APIError {
 	orgID, _, cfg := p.selectedConfig(rc)
 	if cfg == nil {
 		return nil
@@ -178,13 +182,34 @@ func (p *GuardrailPlugin) AdmitSelectedOutput(ctx context.Context, rc *models.Re
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(models.InspectionContract{})
 	}
-	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePost).Error
+	return p.runKeyPolicies(ctx, rc, orgID, cfg, StagePost, diagnostics).Error
 }
 
 // refreshInspection is used only around successful, trusted guardrail work that
 // began with a complete projection. It cannot upgrade an absent/lossy receipt.
+// inspectionStageNotApplicable reports whether the authenticated request has
+// an explicit not-applicable contract for stage, without re-fingerprinting
+// supported payloads.
+func inspectionStageNotApplicable(rc *models.RequestContext, stage Stage) bool {
+	if rc == nil || rc.Inspection == nil {
+		return false
+	}
+	orgID, keyID := rc.Inspection.Principal()
+	if orgID == "" || keyID == "" {
+		return false
+	}
+	contract := rc.Inspection.Contract()
+	if contract.Operation == "" || contract.Reason == "" {
+		return false
+	}
+	if stage == StagePost {
+		return rc.GuardrailOutputUnsupported == "" && contract.Output == models.InspectionNotApplicable
+	}
+	return rc.GuardrailInputUnsupported == "" && contract.Input == models.InspectionNotApplicable
+}
+
 func refreshInspection(rc *models.RequestContext, stage Stage, wasComplete bool) {
-	if wasComplete && !rc.Inspection.IsComplete(inspectionStage(stage), inspectionPayload(rc, stage)) {
-		rc.Inspection.Complete(inspectionStage(stage), inspectionPayload(rc, stage))
+	if wasComplete {
+		rc.Inspection.RefreshComplete(inspectionStage(stage), inspectionPayload(rc, stage))
 	}
 }

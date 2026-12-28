@@ -349,16 +349,27 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 	if policy.TTLSeconds <= 0 || int64(policy.TTLSeconds) > int64((time.Duration(1<<63-1)-approvalRetention)/time.Second) {
 		return policy, false, errors.New("invalid approval TTL")
 	}
+	// "write" and "destructive" go by what a tool says about itself, so they have a
+	// list of their own for tools that wait beside it. A Tools list there has never
+	// counted, and one that is stored does not begin to.
+	named := policy.AlsoTools
+	if policy.Require == "listed" {
+		named = policy.Tools
+	}
+	names := []string{cc.Tool.ExposedName, cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName, cc.Upstream.ServerID + "__" + cc.Tool.UpstreamName}
+	if view := callViewOf(cc); view != nil && view.tools != nil {
+		if entry, ok := view.tools.Lookup(cc.Tool.ExposedName); ok {
+			names = view.names(entry).all
+		}
+	}
+	listed := vserver.Any(named, names...)
 	switch policy.Require {
 	case "listed":
-		names := []string{cc.Tool.ExposedName, cc.Upstream.ServerID + "/" + cc.Tool.UpstreamName, cc.Upstream.ServerID + "__" + cc.Tool.UpstreamName}
-		if view := callViewOf(cc); view != nil && view.tools != nil {
-			if entry, ok := view.tools.Lookup(cc.Tool.ExposedName); ok {
-				names = view.names(entry).all
-			}
-		}
-		return policy, vserver.Any(policy.Tools, names...), nil
+		return policy, listed, nil
 	case "write":
+		if listed {
+			return policy, true, nil
+		}
 		// Every write / mutating tool requires approval, not destructive-only (OME-1466).
 		// Only tools explicitly annotated readOnlyHint=true (and not destructive) on a
 		// trusted-annotations server bypass approval.
@@ -385,6 +396,9 @@ func approvalPolicy(cc *CallContext) (tenant.MCPApprovalSettings, bool, error) {
 		// or missing readOnlyHint) requires approval.
 		return policy, true, nil
 	case "destructive":
+		if listed {
+			return policy, true, nil
+		}
 		a := cc.Tool.Annotations
 		if a != nil && a.DestructiveHint != nil && *a.DestructiveHint {
 			return policy, true, nil

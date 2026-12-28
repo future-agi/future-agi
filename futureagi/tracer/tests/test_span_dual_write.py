@@ -1457,9 +1457,12 @@ def test_a_session_tombstone_task_that_cannot_be_queued_is_logged(
 
 def _session_pages(monkeypatch, groups, pages, closed=None):
     """Fake the remap read and the membership pages of the session task.
-    Each reader the task closes is appended to ``closed`` when it is given."""
+    Each reader the task closes is appended to ``closed`` when it is given.
+    The job the task queues for the eval results is not run: see
+    test_topics_collector_delete."""
     import tracer.services.clickhouse.v2 as v2
     from tracer.services.public_query import session_traces
+    from tracer.tasks.trace_delete_cascade import retire_session_results_task
 
     reads: list[tuple] = []
     tombstoned: list[list[str]] = []
@@ -1489,6 +1492,7 @@ def _session_pages(monkeypatch, groups, pages, closed=None):
 
     monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", read)
     monkeypatch.setattr(span_writer, "tombstone_trace_spans", tombstone)
+    monkeypatch.setattr(retire_session_results_task, "delay", lambda *args: None)
     return reads, tombstoned
 
 
@@ -1796,7 +1800,7 @@ def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
     observe_project, django_capture_on_commit_callbacks, monkeypatch
 ):
     from tracer.services import trace_delete
-    from tracer.tasks.trace_delete_cascade import retire_ch_only_dependents_task
+    from tracer.tasks.trace_delete_cascade import retire_ch_only_session_copies_task
 
     asked: list[tuple] = []
     queued: list[tuple] = []
@@ -1806,8 +1810,9 @@ def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
         raise RuntimeError("clickhouse unavailable")
 
     monkeypatch.setattr(collector_tombstones, "tombstone_trace_rows", refuse)
+    monkeypatch.setattr(collector_tombstones, "session_ids_of_traces", lambda *a: [])
     monkeypatch.setattr(
-        retire_ch_only_dependents_task,
+        retire_ch_only_session_copies_task,
         "delay",
         lambda *args, **kwargs: queued.append((args, kwargs)),
     )
@@ -1817,9 +1822,9 @@ def test_a_trace_delete_that_cannot_mark_its_trace_rows_queues_the_retry(
         )
     assert asked == [(observe_project.id, [TRACE], START)]
     # The retry keeps the deletion time, so it cannot touch a re-sent trace.
-    assert queued == [
-        ((str(observe_project.id), [TRACE]), {"cutoff": START.isoformat()})
-    ]
+    (((project_id, trace_ids, cutoff, _fenced_at), kwargs),) = queued
+    assert (project_id, trace_ids) == (str(observe_project.id), [TRACE])
+    assert (cutoff, kwargs) == (START.isoformat(), {})
 
 
 def _ch_span(**overrides):

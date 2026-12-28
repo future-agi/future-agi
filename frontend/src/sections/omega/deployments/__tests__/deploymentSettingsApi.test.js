@@ -152,7 +152,7 @@ describe("deploymentSettingsApi wire contracts", () => {
       if (path.endsWith("/alerts")) return { alerts: [] };
       if (path.endsWith("/cron-jobs")) return { jobs: [] };
       if (path.endsWith("/deploy-hooks")) return { hooks: [] };
-      if (path.endsWith("/notifications")) return { notifications: [], targetKinds: {} };
+      if (path.endsWith("/notifications")) return { notifications: [], targetKinds: [] };
       if (path.endsWith("/volumes")) return { volumes: [] };
       if (path.endsWith("/events")) return { events: [], verified: true };
       return { ok: true };
@@ -220,6 +220,22 @@ describe("deploymentSettingsApi wire contracts", () => {
       path: `/workspace/deployments/${ID}/metrics/push`,
       method: "PUT",
     });
+  });
+
+  // The server refuses it without the header, and without an empty object.
+  it("asks for a new webhook secret the way the server takes it", async () => {
+    const omegaJson = vi.fn(async () => ({ secret: "made-up" }));
+    const api = createDeploymentSettingsApi({ omegaJson });
+
+    await api.rotateGithubWebhookSecret(ID);
+    expect(omegaJson).toHaveBeenCalledWith(
+      `/workspace/deployments/${ID}/source/github/webhook-secret`,
+      {
+        method: "POST",
+        json: {},
+        headers: { "Idempotency-Key": expect.stringMatching(/\S/) },
+      },
+    );
   });
 
   it("rejects invalid client inputs before making network requests", () => {

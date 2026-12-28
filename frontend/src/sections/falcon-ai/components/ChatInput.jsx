@@ -22,6 +22,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import { useRouter } from "src/routes/hooks";
 import Iconify from "src/components/iconify";
 import useFalconStore from "../store/useFalconStore";
+import { skillIcon } from "../helpers/skillIcon";
 import { uploadFile } from "../hooks/useFalconAPI";
 import ContextSelector from "./ContextSelector";
 import SlashCommandPicker from "./SlashCommandPicker";
@@ -360,7 +361,10 @@ export default function ChatInput({
               <Chip
                 key={s.slug}
                 icon={
-                  <Iconify icon={s.icon || "solar:bolt-linear"} width={13} />
+                  <Iconify
+                    icon={skillIcon(s.icon, "solar:bolt-linear")}
+                    width={13}
+                  />
                 }
                 label={s.name}
                 size="small"

@@ -12,7 +12,9 @@ import {
 import { paths } from "src/routes/paths";
 import { benchmarkReleaseFromApi } from "src/api/harness/publicBenchmarks.adapters";
 import CatalogueCard from "../../../catalogue/CatalogueCard";
+import { topicWaits } from "../../../workspace/__tests__/topicWaits";
 import OverviewPanel from "../../../workspace/overview/OverviewPanel";
+import { readReturnToTopic } from "../../../workspace/returnToTopic";
 import { readyEnvironmentFrom } from "../../readyEnvironments";
 import AgentPicker, { useWorldAgents } from "../AgentPicker";
 import ReadyEnvironmentCard from "../ReadyEnvironmentCard";
@@ -621,6 +623,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     );
 
     fireEvent.click(screen.getByRole("radio", { name: "Local Zip Agent" }));
+    topicWaits();
     fireEvent.click(screen.getByRole("button", { name: "Connect agent" }));
 
     await waitFor(() =>
@@ -628,6 +631,7 @@ describe("Locked public benchmark connect-agent flow", () => {
         paths.dashboard.simulate.environments.detail("adapt-job-1"),
       ),
     );
+    expect(readReturnToTopic()?.environmentId).toBe("adapt-job-1");
     expect(createHarnessAdaptationMock).toHaveBeenLastCalledWith(
       expect.objectContaining({
         suite_id: "suite-rel-uuid-1",

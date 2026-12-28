@@ -158,7 +158,7 @@ def test_scores_succeed_when_only_one_of_multiple_in_scope_projects_holds_root(
     assert saved.project_id == project_b.id
     assert not TraceErrorAnalysis.objects.filter(project=project_a).exists()
     clear, ingest, cluster = followups
-    clear.assert_called_once_with(trace_id)
+    clear.assert_called_once_with(trace_id, project_id=str(project_b.id))
     ingest.assert_called_once_with(trace_id, project_id=str(project_b.id))
     cluster.assert_called_once_with(str(project_b.id))
 

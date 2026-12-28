@@ -691,8 +691,13 @@ def test_usage_log_only_count_matches_summary_exact_and_sampled(
             "include_summary": "false",
         },
     )
-    assert deep_log_only.status_code == status.HTTP_400_BAD_REQUEST
-    assert "out of range" in str(deep_log_only.json()).lower()
+    assert deep_log_only.status_code == status.HTTP_200_OK, deep_log_only.content
+    deep_logs = deep_log_only.json()["result"]["logs"]
+    assert deep_logs["current_page"] == 3
+    assert deep_logs["total_pages"] == 3
+    assert deep_logs["count"] == 120
+    assert len(deep_logs["results"]) == 20
+    assert deep_logs["has_more"] is False
 
     # Sampled cap boundary: cap at 10 rows when 120 exist.
     import tracer.views.eval_task as eval_task_view

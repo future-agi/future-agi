@@ -14,7 +14,7 @@ import (
 // DefaultSharedCreatedKeyTTL bounds how long a newly created API key without
 // an explicit expiry is kept in Redis for cross-replica lookup before periodic
 // control-plane sync takes over.
-const DefaultSharedCreatedKeyTTL = 15 * time.Minute
+const DefaultSharedCreatedKeyTTL = auth.SharedKeyCopyLife
 
 type sharedKeyRecord struct {
 	ID                  string            `json:"id"`
@@ -63,7 +63,7 @@ func NewSharedKeyStore(client *Client, prefix string) *SharedKeyStore {
 func (s *SharedKeyStore) key(hash string) string { return s.prefix + hash }
 
 // Save persists key's hash and non-secret metadata in Redis so another replica
-// can immediately authenticate requests carrying it.
+// can immediately authenticate requests carrying it. A key that has expired leaves none.
 func (s *SharedKeyStore) Save(ctx context.Context, key *auth.APIKey) error {
 	if s == nil || s.client == nil || key == nil || key.KeyHash == "" || key.ID == "" {
 		return nil
@@ -72,7 +72,7 @@ func (s *SharedKeyStore) Save(ctx context.Context, key *auth.APIKey) error {
 	if key.ExpiresAt != nil {
 		remaining := time.Until(*key.ExpiresAt)
 		if remaining <= 0 {
-			return nil
+			return s.Delete(ctx, key.KeyHash)
 		}
 		if remaining < ttl {
 			ttl = remaining
@@ -101,6 +101,11 @@ func (s *SharedKeyStore) Save(ctx context.Context, key *auth.APIKey) error {
 		CreatedAt:           key.CreatedAt,
 		UpdatedAt:           key.UpdatedAt,
 		ExpiresAt:           key.ExpiresAt,
+	}
+	if key.LimitsOnlyTighten() {
+		// They are in the metadata too, and a gateway takes them from there. One of an
+		// older version would put them above the organization's.
+		rec.RateLimitRPM, rec.RateLimitTPM = 0, 0
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {

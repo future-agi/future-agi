@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -11,34 +12,39 @@ import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
 import { sandboxKeys } from "../api/queries";
 import { INCOMPLETE_RUN_MESSAGE } from "../api/sandboxesApi";
 import SandboxIcon from "../components/SandboxIcon";
+import { TERMINAL_FIELD_ID, TERMINAL_ID } from "../lib/terminalPlace";
 import { openSandboxPtySession } from "../lib/channelClient";
+import { END_WAIT_MS, GAVE_UP } from "../lib/execOutput";
+import { sandboxErrorText } from "../lib/offerCopy";
 import {
   gatewayRefusalCopy,
   isRouteRefusedByGateway,
   isSandboxRouteEnabled,
-  UNSUPPORTED_CAPABILITY_COPY,
+  noLiveTerminalText,
 } from "../lib/routeCapabilities";
 import {
-  folderLookup,
-  folderMissing,
   formatSeconds,
+  isFolderGone,
   timeLimits,
   timeoutChoices,
   WORKSPACE_ROOT,
 } from "../lib/runOptions";
+import { silenceWatch, STOP_WAIT_MS } from "../lib/silenceWatch";
 import {
   addLine,
   addOutput,
   endLines,
   folderAfter,
+  isAlone,
   newBlock,
+  startsWithCd,
 } from "../lib/terminalText";
-import useLeaveWarning from "./useLeaveWarning";
 
 const monoFont =
   '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
@@ -63,13 +69,45 @@ const QUICK_COMMANDS = [
   },
 ];
 
+/** How long a live session may say nothing after a line before the page does. */
+const NO_ANSWER_MS = 8_000;
+
+/** Rows of the field; with more lines than that it scrolls. */
+const MAX_ROWS = 8;
+
+const UNREAD_LINE =
+  "The output of this line can't be read now. It may still run: it is in the list of commands below.";
+
+const LINE_COLOR = { stderr: "error.light", system: "grey.400" };
+
+/** One block of output. It is drawn again only when its text changes. */
+const TerminalLine = React.memo(function TerminalLine({ kind, text }) {
+  return (
+    <Box component="pre" sx={{ color: LINE_COLOR[kind] ?? "grey.150" }}>
+      {text}
+    </Box>
+  );
+});
+
+TerminalLine.propTypes = {
+  kind: PropTypes.string.isRequired,
+  text: PropTypes.string.isRequired,
+};
+
 /**
  * The terminal of a sandbox. Where the deployment offers live sessions it can
  * open one (a WebSocket with a real terminal). Otherwise each line runs as one
  * command of its own, with its output as it comes: the page follows the folder,
- * and says what else a new shell for each line means.
+ * and says what else a new shell for each line means. With `off` it only shows
+ * what it printed: the sandbox takes no commands now.
  */
-export default function InteractiveTerminal({ sandbox, caps = null }) {
+export default function InteractiveTerminal({
+  sandbox,
+  caps = null,
+  keeps = false,
+  off = false,
+  onUse,
+}) {
   const api = useSandboxesApi();
   const queryClient = useQueryClient();
   const { currentWorkspaceId } = useWorkspace();
@@ -79,6 +117,9 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const [ptyRefused, setPtyRefused] = useState(false);
   const [transport, setTransport] = useState("sse");
   const [ptyStatus, setPtyStatus] = useState("idle");
+  // Why a live session went away by itself. Until the person has read it, no
+  // line is sent: it was meant for that shell and its folder.
+  const [lost, setLost] = useState("");
   const [geometry, setGeometry] = useState(GEOMETRY_PRESETS[1]);
   const [cwd, setCwd] = useState(WORKSPACE_ROOT);
   const limits = timeLimits(caps);
@@ -87,6 +128,8 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   const limit = limits ? picked ?? limits.default : null;
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+  // The running command goes on without this page.
+  const [isKept, setIsKept] = useState(false);
   const [history, setHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [lines, setLines] = useState(() => [
@@ -99,8 +142,13 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
   ]);
 
   const ptyRef = useRef(null);
+  // Runs while a line in the live session has no answer of any kind.
+  const waitRef = useRef(null);
   const sseStreamRef = useRef(null);
   const activeExecIdRef = useRef(null);
+  // Ctrl+C pressed before the sandbox has named the command.
+  const stopWantedRef = useRef(false);
+  const saidCdRef = useRef(false);
   const outputRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -128,26 +176,49 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useLeaveWarning(running);
+  useBeforeUnload(running && !isKept);
 
   useEffect(
     () => () => {
+      clearTimeout(waitRef.current);
       ptyRef.current?.close();
       sseStreamRef.current?.close();
     },
     [],
   );
 
+  const heard = useCallback(() => {
+    clearTimeout(waitRef.current);
+    waitRef.current = null;
+  }, []);
+  const sendLive = useCallback(
+    (text) => {
+      waitRef.current ??= setTimeout(
+        () =>
+          appendLine(
+            "system",
+            "The sandbox has not answered since your last line, so it may not have arrived. If nothing comes, close the live session and open it again.",
+          ),
+        NO_ANSWER_MS,
+      );
+      ptyRef.current.sendInput(text);
+    },
+    [appendLine],
+  );
+
   const disconnectPty = useCallback(() => {
+    heard();
     ptyRef.current?.close();
     ptyRef.current = null;
     setPtyStatus("idle");
     setTransport("sse");
-  }, []);
+  }, [heard]);
 
   const connectPty = useCallback(async () => {
     // PTY is opt-in: never ask for a channel token the caps reply does not offer.
     if (!ptyAllowedByCaps) return;
+    onUse?.();
+    heard();
     if (ptyRef.current) {
       ptyRef.current.close();
       ptyRef.current = null;
@@ -155,7 +226,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
     setPtyStatus("connecting");
     appendLine(
       "system",
-      `Opening WebSocket PTY (omega.channel.v1 · ${geometry.cols}×${geometry.rows})...`,
+      `Opening a live session (${geometry.cols}×${geometry.rows})...`,
     );
     try {
       const controller = await openSandboxPtySession({
@@ -168,27 +239,34 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         onState: (nextState) => {
           setPtyStatus(nextState);
           if (nextState === "closed" || nextState === "exited") {
+            heard();
             ptyRef.current = null;
             setTransport("sse");
           }
         },
-        onStarted: ({ execId }) => {
+        onStarted: () => {
           appendLine(
             "system",
-            `Live PTY ready (${execId || "omega.channel.v1"} · ${geometry.cols}×${geometry.rows}).`,
+            "Live session open: one shell for all lines, until you close it or leave this page.",
           );
         },
         onExit: ({ exitCode }) => {
           appendLine(
             "system",
-            `PTY session exited (code ${exitCode ?? 0}). Each line runs as a command of its own again.`,
+            `The live session has ended (exit ${exitCode ?? 0}). Each line runs as a command of its own again.`,
           );
+        },
+        onHeard: heard,
+        onLost: (why) => {
+          appendLine("stderr", `The live session was lost (${why}).`);
+          setLost(why);
         },
         onError: (msg) => {
           appendLine("stderr", msg);
         },
       });
       ptyRef.current = controller;
+      setLost("");
       setTransport("pty");
       setPtyStatus("connected");
       inputRef.current?.focus();
@@ -199,12 +277,12 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         setPtyRefused(true);
         appendLine(
           "system",
-          `${gatewayRefusalCopy("Interactive PTY")} Each line still runs as a command of its own.`,
+          `${gatewayRefusalCopy("A live session")} Each line still runs as a command of its own.`,
         );
       } else {
         appendLine(
           "system",
-          `The live terminal could not be opened${error?.message ? ` (${error.message})` : ""}. Each line still runs as a command of its own.`,
+          `The live terminal could not be opened${error?.message ? ` (${error.message.replace(/\.$/, "")})` : ""}. Each line still runs as a command of its own.`,
         );
       }
     }
@@ -215,6 +293,8 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
     geometry.rows,
     appendLine,
     appendOutput,
+    heard,
+    onUse,
     ptyAllowedByCaps,
   ]);
 
@@ -224,10 +304,33 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       ptyRef.current.sendResize(nextPreset.cols, nextPreset.rows);
       appendLine(
         "system",
-        `Resized PTY to ${nextPreset.cols}×${nextPreset.rows} (TIOCSWINSZ 0x06).`,
+        `The session is ${nextPreset.cols}×${nextPreset.rows} now.`,
       );
     }
   };
+
+  /** After Ctrl+C: stops waiting later, unless the end comes first. */
+  const giveUpLater = useCallback((why, ms) => {
+    const run = sseStreamRef.current;
+    if (!run) return;
+    clearTimeout(run.timer);
+    run.timer = setTimeout(() => run.giveUp(why), ms);
+  }, []);
+  const cancelRunning = useCallback(async () => {
+    const run = sseStreamRef.current;
+    try {
+      await api.cancelExec(sandbox.id, activeExecIdRef.current);
+    } catch (err) {
+      // It has ended meanwhile: there is nothing left to stop.
+      if (sseStreamRef.current !== run) return;
+      if (err?.status === 404) {
+        giveUpLater("over", END_WAIT_MS);
+        return;
+      }
+      clearTimeout(run?.timer);
+      appendLine("stderr", err?.message || "Cancel failed.");
+    }
+  }, [api, sandbox.id, appendLine, giveUpLater]);
 
   const runSseCommand = useCallback(
     (cmdText) => {
@@ -243,9 +346,28 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
 
       const folder = cwd.slice(WORKSPACE_ROOT.length + 1);
       let exit = null;
+      let lost = null;
+      let handle = null;
+      const run = {
+        close: () => handle.close(),
+        giveUp: (why) => {
+          lost = GAVE_UP[why];
+          handle.close();
+        },
+      };
+      let goesOn = false;
+      const silence = silenceWatch(() => {
+        if (goesOn) {
+          handle.again();
+          silence.heard();
+        } else run.giveUp("silent");
+      }, limit);
       setRunning(true);
+      setIsKept(false);
       activeExecIdRef.current = null;
-      const handle = api.exec(
+      stopWantedRef.current = false;
+      silence.asked();
+      handle = api.exec(
         sandbox.id,
         {
           command: trimmed,
@@ -253,12 +375,19 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           ...(limit ? { timeoutSeconds: limit } : {}),
         },
         {
+          keep: keeps,
+          onAlive: silence.alive,
           onEvent: (event) => {
             if (!event) return;
+            silence.heard();
             const payload = event.json ?? event.data ?? {};
             const text = payload.data ?? payload.chunk;
             if (event.event === "started" && payload.execId) {
               activeExecIdRef.current = payload.execId;
+              goesOn = Boolean(payload.isKept);
+              setIsKept(goesOn);
+              if (goesOn) silence.kept();
+              if (stopWantedRef.current) cancelRunning();
             } else if (event.event === "stdout" && typeof text === "string") {
               appendOutput("stdout", text);
             } else if (event.event === "stderr" && typeof text === "string") {
@@ -274,16 +403,20 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           },
         },
       );
-      sseStreamRef.current = handle;
+      sseStreamRef.current = run;
       handle.done
         .then(async (result) => {
-          if (result && result.ok === false) {
-            appendLine("stderr", result.message);
+          // A connection that breaks after the end changes nothing.
+          if (result?.ok === false && !exit) {
+            appendLine(
+              "stderr",
+              result.isUnread ? UNREAD_LINE : sandboxErrorText(result),
+            );
             return;
           }
           if (!exit) {
             // The connection ended first: never let it look like a good end.
-            appendLine("stderr", INCOMPLETE_RUN_MESSAGE);
+            appendLine("stderr", lost ?? INCOMPLETE_RUN_MESSAGE);
             return;
           }
           if (exit.exitCode === 0) {
@@ -294,12 +427,23 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 "system",
                 `The folder stays ${cwd}: every line starts inside ${WORKSPACE_ROOT}. To work elsewhere, write it in one line, for example: ${trimmed.replace(/\s*;$/, "")} && ls`,
               );
+            else if (
+              startsWithCd(trimmed) &&
+              (isAlone(trimmed) || !saidCdRef.current)
+            ) {
+              // Among other commands it is mostly meant for them: said once.
+              saidCdRef.current ||= !isAlone(trimmed);
+              appendLine(
+                "system",
+                `The folder stays ${cwd}: only a plain "cd folder" that is sent alone is remembered.`,
+              );
+            }
           } else if (exit.exitCode === 126 && folder) {
             // Nothing can start in a folder that was deleted meanwhile.
-            const gone = await api
-              .listFiles(sandbox.id, folderLookup(folder).parent)
-              .then((listing) => folderMissing(folder, listing))
-              .catch((error) => error?.status === 404);
+            const gone = await isFolderGone(
+              (at) => api.listFiles(sandbox.id, at),
+              folder,
+            ).catch(() => false);
             if (gone) {
               appendLine(
                 "system",
@@ -313,7 +457,9 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           appendLine("stderr", err?.message || "Command stream interrupted.");
         })
         .finally(() => {
-          if (sseStreamRef.current === handle) sseStreamRef.current = null;
+          silence.end();
+          clearTimeout(run.timer);
+          if (sseStreamRef.current === run) sseStreamRef.current = null;
           activeExecIdRef.current = null;
           setRunning(false);
           queryClient.invalidateQueries({ queryKey: sandboxKeys.all(scope) });
@@ -324,60 +470,86 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
       sandbox.id,
       caps,
       cwd,
+      keeps,
       limit,
       running,
       appendLine,
       appendOutput,
+      cancelRunning,
       queryClient,
       scope,
     ],
   );
 
+  const remember = (cmd) =>
+    setHistory((prev) =>
+      [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50),
+    );
   const sendCommand = useCallback(
     (rawCmd) => {
+      if (lost) return;
+      // What is typed into a live session belongs to whatever runs there: an
+      // empty line may be an answer, and the session shows it itself.
+      if (transport === "pty" && ptyRef.current && !off) {
+        sendLive(`${rawCmd}\n`);
+        if (rawCmd.trim()) remember(rawCmd.trim());
+        setHistoryIndex(-1);
+        setInput("");
+        return;
+      }
       const cmd = rawCmd.trim();
-      if (!cmd || (running && transport !== "pty")) return;
-      setHistory((prev) => [cmd, ...prev.filter((item) => item !== cmd)].slice(0, 50));
+      if (!cmd || off || running) return;
+      onUse?.();
+      remember(cmd);
       setHistoryIndex(-1);
       setInput("");
-
-      if (transport === "pty" && ptyRef.current) {
-        appendLine("prompt", `$ ${cmd}`);
-        ptyRef.current.sendInput(`${cmd}\n`);
-      } else {
-        runSseCommand(cmd);
-      }
+      runSseCommand(cmd);
     },
-    [running, transport, appendLine, runSseCommand],
+    [running, transport, off, lost, onUse, runSseCommand, sendLive],
   );
 
-  const handleInterrupt = async () => {
+  const handleInterrupt = () => {
     if (transport === "pty" && ptyRef.current) {
-      ptyRef.current.sendInput("\x03");
-      appendLine("system", "^C sent to PTY");
+      sendLive("\x03");
       return;
     }
-    if (activeExecIdRef.current && typeof api.cancelExec === "function") {
+    if (!running || typeof api.cancelExec !== "function") return;
+    if (activeExecIdRef.current) {
       appendLine("system", "^C");
-      try {
-        await api.cancelExec(sandbox.id, activeExecIdRef.current);
-      } catch (err) {
-        appendLine("stderr", err?.message || "Cancel failed.");
-      }
+      giveUpLater("stop", STOP_WAIT_MS);
+      cancelRunning();
+    } else if (!stopWantedRef.current) {
+      appendLine("system", "^C");
+      giveUpLater("stop", STOP_WAIT_MS);
+      stopWantedRef.current = true;
     }
   };
 
+  const goOn = () => {
+    setLost("");
+    inputRef.current?.focus();
+  };
+
   const handleKeyDown = (event) => {
+    if (lost) {
+      // Still not a new line, and still not the browser's own Enter.
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
+    const { selectionStart: caret, value } = event.target;
     if (event.key === "Enter") {
+      // As in the Single command runner: Shift+Enter adds a line.
+      if (event.shiftKey) return;
       event.preventDefault();
-      sendCommand(input);
+      if (!event.repeat) sendCommand(input);
     } else if (event.key === "ArrowUp") {
-      if (history.length === 0) return;
+      if (history.length === 0 || value.slice(0, caret).includes("\n")) return;
       event.preventDefault();
       const next = Math.min(history.length - 1, historyIndex + 1);
       setHistoryIndex(next);
       setInput(history[next] ?? "");
     } else if (event.key === "ArrowDown") {
+      if (historyIndex < 0 || value.slice(caret).includes("\n")) return;
       event.preventDefault();
       if (historyIndex <= 0) {
         setHistoryIndex(-1);
@@ -402,11 +574,17 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
     }
   };
 
+  const rows = input.split("\n").length;
   const canConnectPty =
-    typeof api.channelToken === "function" && ptyAllowedByCaps && !ptyRefused;
+    !off &&
+    typeof api.channelToken === "function" &&
+    ptyAllowedByCaps &&
+    !ptyRefused;
 
   return (
     <Box
+      id={TERMINAL_ID}
+      tabIndex={-1}
       data-testid="interactive-terminal"
       sx={{
         border: "1px solid",
@@ -443,7 +621,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             data-testid="terminal-transport-badge"
             label={
               transport === "pty"
-                ? `Live PTY · omega.channel.v1 · ${geometry.cols}×${geometry.rows}`
+                ? `Live session · ${geometry.cols}×${geometry.rows}`
                 : "One command at a time"
             }
             sx={{ fontFamily: monoFont }}
@@ -481,7 +659,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
               color="text.secondary"
               data-testid="terminal-pty-unavailable"
             >
-              {UNSUPPORTED_CAPABILITY_COPY.pty}
+              {noLiveTerminalText(caps)}
             </Typography>
           )}
           {canConnectPty &&
@@ -493,7 +671,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 onClick={disconnectPty}
                 data-testid="terminal-pty-disconnect"
               >
-                Disconnect PTY
+                Close live session
               </Button>
             ) : (
               <Button
@@ -504,7 +682,7 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
                 onClick={connectPty}
                 data-testid="terminal-pty-connect"
               >
-                {ptyStatus === "connecting" ? "Connecting PTY..." : "Connect Live PTY"}
+                {ptyStatus === "connecting" ? "Opening..." : "Open live session"}
               </Button>
             ))}
           {limits && transport !== "pty" && (
@@ -574,7 +752,9 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             size="small"
             variant="outlined"
             label={probe.label}
-            disabled={running && transport !== "pty"}
+            disabled={
+              off || Boolean(lost) || (running && transport !== "pty")
+            }
             onClick={() => sendCommand(probe.cmd)}
             data-testid={`terminal-probe-${probe.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
             sx={{ cursor: "pointer" }}
@@ -611,24 +791,29 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
         }}
       >
         {lines.map((line) => (
-          <Box
-            component="pre"
-            key={line.id}
-            sx={{
-              color:
-                line.kind === "stderr"
-                  ? "error.light"
-                  : line.kind === "prompt"
-                    ? "grey.150"
-                    : line.kind === "system"
-                      ? "grey.400"
-                      : "grey.150",
-            }}
-          >
-            {line.text}
-          </Box>
+          <TerminalLine key={line.id} kind={line.kind} text={line.text} />
         ))}
       </Box>
+
+      {lost && !off && (
+        <Alert
+          severity="warning"
+          data-testid="terminal-lost"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={goOn}
+              data-testid="terminal-lost-go-on"
+            >
+              Go on with single commands
+            </Button>
+          }
+        >
+          The live session was lost ({lost}). What you type now runs as a
+          command of its own in {cwd}.
+        </Alert>
+      )}
 
       {/* Interactive shell input row */}
       <Box
@@ -657,26 +842,42 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
             userSelect: "none",
           }}
         >
-          {cwd} $
+          {/* A live session keeps its own folder and shows it itself. */}
+          {transport === "pty" ? "$" : `${cwd} $`}
         </Typography>
         <Box
-          component="input"
+          component="textarea"
           ref={inputRef}
-          type="text"
+          id={TERMINAL_FIELD_ID}
+          // One row for each line, so that pasted lines stay lines.
+          rows={Math.min(MAX_ROWS, rows)}
+          wrap="off"
           value={input}
           onChange={(event) => setInput(event.target.value)}
           onKeyDown={handleKeyDown}
           // Not disabled while a command runs: Ctrl+C has to reach it, and the
-          // next command is typed without a click.
-          readOnly={running && transport !== "pty"}
-          placeholder="Type a command and press Enter"
+          // next command can be typed. Enter sends it only after the end.
+          disabled={off}
+          // Read-only keeps the cursor here: a key that is on its way must not
+          // land on a button.
+          readOnly={Boolean(lost)}
+          placeholder={
+            off
+              ? "The sandbox takes no commands now"
+              : lost
+                ? "Nothing is sent now: see the note above"
+                : "Type a command and press Enter"
+          }
           aria-label="Interactive terminal command"
           data-testid="terminal-input"
           sx={{
             flex: 1,
             minWidth: 0,
+            p: 0,
             border: 0,
             outline: "none",
+            resize: "none",
+            overflow: rows > MAX_ROWS ? "auto" : "hidden",
             bgcolor: "transparent",
             color: "grey.150",
             fontFamily: monoFont,
@@ -691,7 +892,12 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
           size="small"
           variant="contained"
           color="primary"
-          disabled={!input.trim() || (running && transport !== "pty")}
+          disabled={
+            off ||
+            Boolean(lost) ||
+            !input.trim() ||
+            (running && transport !== "pty")
+          }
           data-testid="terminal-send"
           sx={{ flexShrink: 0 }}
         >
@@ -705,4 +911,8 @@ export default function InteractiveTerminal({ sandbox, caps = null }) {
 InteractiveTerminal.propTypes = {
   sandbox: PropTypes.object.isRequired,
   caps: PropTypes.object,
+  /** Its lines go on without the page. */
+  keeps: PropTypes.bool,
+  off: PropTypes.bool,
+  onUse: PropTypes.func,
 };

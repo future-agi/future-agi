@@ -1,0 +1,21 @@
+case_key: crewai_pitch_coach
+name: CrewAI Pitch Coach (secret_in_repo refusal)
+tiers:
+- full
+source:
+  kind: github
+  repository: Agentic-AI-Coach/AgenticAICoach
+  commit_sha: 0e9c04cc51caf37ca8ed3fea479ff6f8a31cd353
+  subfolder: ai_pitch_coach
+agent:
+  connector: auto
+  credentials:
+  - openai-agentcc
+  env_preset: agentcc-openai
+  env:
+    CREWAI_TRACING_ENABLED: 'false'
+    OTEL_SDK_DISABLED: 'true'
+authorization: futureagi
+expect:
+  outcome: refused
+  code: secret_in_repo

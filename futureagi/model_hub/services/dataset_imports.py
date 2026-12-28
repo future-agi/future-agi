@@ -280,11 +280,16 @@ def trace_rows(request, project, source):
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.dataset_sources import preview_sources
     from tracer.tasks.dataset import _export_span_field_value
-    from tracer.views.dataset import _root_span_ids_for_trace_ids
+    from tracer.views.dataset import (
+        SelectionReadTooSlow,
+        _root_span_ids_for_trace_ids,
+    )
 
     if source.get("trace_ids"):
         try:
             ids = _root_span_ids_for_trace_ids(request, source["trace_ids"], project.id)
+        except SelectionReadTooSlow as exc:
+            raise ValidationError(str(exc)) from None
         except ValueError:
             raise NotFound("Traces not found") from None
     else:

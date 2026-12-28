@@ -56,7 +56,8 @@ PROJECT = "fagi-test"
 SECRET = "Zx9-super-secret-key-value-0042"
 PG_SECRET = "pg-hunter2-password"
 OPERATOR_PEPPER = "operator-pepper-from-the-secret-store-0123456789"
-PEPPER_LINE = f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n"
+PEPPER_LINE = (f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\n"
+               "GATEWAY_POOL_MASTER_KEY=operator-pool-key-0123456789abcdef0123456789\n")
 BACKUP = "/opt/backup/run --all"
 TARGET = "v1.1.0"
 VERSIONS = ("v1.0.0", "v1.1.0", "v1.2.0")
@@ -688,7 +689,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
                 self.assertEqual(self.env_bytes(), text.encode())
 
     def test_killed_apply_restores_duplicate_definitions_and_intervening_interpolation(self):
-        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\n'
+        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nGATEWAY_POOL_MASTER_KEY=operator-pool-key-0123456789abcdef0123456789\r\n'
                              'export FUTURE_AGI_VERSION : "v0.9.0"  # first\r\n'
                              'MIDDLE=${FUTURE_AGI_VERSION}\r\n'
                              '  FUTURE_AGI_VERSION= v1.0.0 # last'))
@@ -1371,13 +1372,13 @@ class ApplyModeTests(UpdaterCase):
 
 class EnvFileFidelityTests(UpdaterCase):
     def test_crlf_line_endings_are_kept(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nGATEWAY_POOL_MASTER_KEY=operator-pool-key-0123456789abcdef0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
 
     def test_crlf_restored_byte_for_byte_after_failure(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nCODE_EXECUTOR_API_TOKEN=operator-executor-token-0123456789\r\nGATEWAY_POOL_MASTER_KEY=operator-pool-key-0123456789abcdef0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)

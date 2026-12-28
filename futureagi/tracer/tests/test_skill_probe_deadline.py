@@ -386,8 +386,8 @@ def test_skill_probe_runs_only_while_filling_visible_page_zero(monkeypatch):
         probe_count, metadata = request_page(seen_rows)
         assert probe_count == 1
         assert metadata["skill_links_exist"] is True
-    # Later pages also send include_skill_links (it is part of the signed
-    # cursor query) but never read the hint, so they must not pay for it.
+    # Later pages also send include_skill_links but never read the hint, so
+    # they must not pay for it.
     for seen_rows in (page_size, 10 * page_size):
         probe_count, metadata = request_page(seen_rows)
         assert probe_count == 0

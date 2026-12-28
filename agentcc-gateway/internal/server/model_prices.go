@@ -109,7 +109,10 @@ func publicPriceInputs(c *catalog.Catalog, allow []config.PublicPriceSource, now
 				}
 			}
 			for _, e := range offerEndpoints(l, &v) {
-				card := e.Prices.Card()
+				if len(e.PriceTiers) != 0 || e.Prices.UnknownPrice {
+					continue // the feed quotes one fixed card per offer
+				}
+				card := e.Prices.Card(nil)
 				card.ExplicitFree = m.ExplicitlyFree(snap.CatalogSource) && e.Prices == (catalog.Prices{})
 				out = append(out, pricesfeed.Input{ProviderID: snap.ProviderID, CatalogSource: snap.CatalogSource, ModelID: m.ID,
 					EndpointID: e.ID, UpstreamProvider: e.UpstreamProvider, EndpointStatus: e.Status, ExpiresAt: expires, Card: card})

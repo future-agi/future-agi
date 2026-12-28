@@ -110,6 +110,7 @@ const (
 type Server struct {
 	attachmentStager AttachmentBindingStager
 	traceNotifier    TraceNotifier
+	deletedTraces    DeletedTraceLookup
 	cfg              Config
 	writer           *chwriter.Writer
 	curated          *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
@@ -236,6 +237,7 @@ type Server struct {
 // Option configures optional Server dependencies.
 type Option struct {
 	traceNotifier   TraceNotifier
+	deletedTraces   DeletedTraceLookup
 	log             *slog.Logger
 	pricer          chexp.Pricer
 	propertyCatalog PropertyCatalogWriter
@@ -252,6 +254,10 @@ type TraceNotifier interface {
 }
 
 func WithTraceNotifier(n TraceNotifier) Option { return Option{traceNotifier: n} }
+
+// WithDeletedTraceLookup installs the lookup that drops late/replayed spans
+// belonging to already-deleted traces before inserting into ClickHouse.
+func WithDeletedTraceLookup(l DeletedTraceLookup) Option { return Option{deletedTraces: l} }
 
 // WithLogger sets the server's logger.
 func WithLogger(l *slog.Logger) Option { return Option{log: l} }
@@ -326,6 +332,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	var pricer chexp.Pricer
 	var propertyCatalogWriter PropertyCatalogWriter
 	var traceNotifier TraceNotifier
+	var deletedTraces DeletedTraceLookup
 	var router auth.SimulationRouter
 	var trajCfg trajectory.Config
 	var trajSeen *trajectory.SeenStore
@@ -340,6 +347,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		}
 		if o.traceNotifier != nil {
 			traceNotifier = o.traceNotifier
+		}
+		if o.deletedTraces != nil {
+			deletedTraces = o.deletedTraces
 		}
 		if o.log != nil {
 			log = o.log
@@ -372,6 +382,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 
 	s := &Server{
 		traceNotifier:   traceNotifier,
+		deletedTraces:   deletedTraces,
 		cfg:             cfg,
 		writer:          writer,
 		auth:            authenticator,
@@ -1373,7 +1384,18 @@ func (s *Server) drainNow(ctx context.Context) {
 		return
 	}
 	// Observation only: retain the count through canonical and sidecar ownership.
-	defer func() { s.pendMu.Lock(); s.bufferedRows -= len(batch); s.pendMu.Unlock() }()
+	origBatchLen := len(batch)
+	defer func() { s.pendMu.Lock(); s.bufferedRows -= origBatchLen; s.pendMu.Unlock() }()
+
+	if s.deletedTraces != nil {
+		batch, rowOrgs, roots, rootRows, property, propertyRows = s.filterDeletedTraces(
+			ctx, batch, rowOrgs, roots, rootRows, property, propertyRows, curated,
+		)
+		if len(batch) == 0 {
+			s.settleUsage(ctx, usages, false, nil, false, stamp)
+			return
+		}
+	}
 
 	// Trajectory Store invariant: durably commit unique trajectory_items
 	// BEFORE inserting spans that point to them. Items are recorded in the
@@ -1468,6 +1490,114 @@ func (s *Server) drainNow(ctx context.Context) {
 			s.logWriteError("curated", len(curated.EndUsers())+len(curated.Sessions())+len(curated.Traces()), err)
 		}
 	}
+}
+
+// filterDeletedTraces drops spans (and matching curated trace rows / sidecars)
+// whose (project_id, trace_id) already has a tombstoned span in ClickHouse so
+// OTLP retries or replays cannot resurrect a deleted trace. Lookup errors fail
+// open so a transient read outage never drops live traffic.
+func (s *Server) filterDeletedTraces(
+	ctx context.Context,
+	batch []map[string]any,
+	rowOrgs []string,
+	roots []traceavailable.Root,
+	rootRows []int,
+	property []observedcatalog.ScopedSpan,
+	propertyRows []int,
+	curated *curatedwriter.Batch,
+) (
+	[]map[string]any,
+	[]string,
+	[]traceavailable.Root,
+	[]int,
+	[]observedcatalog.ScopedSpan,
+	[]int,
+) {
+	byProject := make(map[string][]string)
+	seen := make(map[string]map[string]struct{})
+	for _, row := range batch {
+		pid, _ := row["project_id"].(string)
+		tid, _ := row["trace_id"].(string)
+		if pid == "" || tid == "" {
+			continue
+		}
+		if seen[pid] == nil {
+			seen[pid] = make(map[string]struct{})
+		}
+		if _, ok := seen[pid][tid]; ok {
+			continue
+		}
+		seen[pid][tid] = struct{}{}
+		byProject[pid] = append(byProject[pid], tid)
+	}
+	if len(byProject) == 0 {
+		return batch, rowOrgs, roots, rootRows, property, propertyRows
+	}
+
+	deleted := make(map[string]map[string]bool)
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for pid, tids := range byProject {
+		hit, err := s.deletedTraces.DeletedTraces(lookupCtx, pid, tids)
+		if err != nil {
+			s.log.Warn("deleted-trace lookup failed; keeping batch", "project_id", pid, "error", err)
+			continue
+		}
+		if len(hit) > 0 {
+			deleted[pid] = hit
+		}
+	}
+	if len(deleted) == 0 {
+		return batch, rowOrgs, roots, rootRows, property, propertyRows
+	}
+
+	if curated != nil {
+		curated.DropTraces(deleted)
+	}
+
+	remap := make([]int, len(batch))
+	keptBatch := make([]map[string]any, 0, len(batch))
+	var keptOrgs []string
+	if len(rowOrgs) == len(batch) {
+		keptOrgs = make([]string, 0, len(rowOrgs))
+	}
+	for i, row := range batch {
+		pid, _ := row["project_id"].(string)
+		tid, _ := row["trace_id"].(string)
+		if deleted[pid][tid] {
+			remap[i] = -1
+			continue
+		}
+		remap[i] = len(keptBatch)
+		keptBatch = append(keptBatch, row)
+		if keptOrgs != nil {
+			keptOrgs = append(keptOrgs, rowOrgs[i])
+		}
+	}
+
+	var keptRoots []traceavailable.Root
+	var keptRootRows []int
+	for i, r := range roots {
+		if i < len(rootRows) && rootRows[i] >= 0 && rootRows[i] < len(remap) {
+			if next := remap[rootRows[i]]; next >= 0 {
+				keptRoots = append(keptRoots, r)
+				keptRootRows = append(keptRootRows, next)
+			}
+		}
+	}
+
+	var keptProperty []observedcatalog.ScopedSpan
+	var keptPropertyRows []int
+	for i, p := range property {
+		if i < len(propertyRows) && propertyRows[i] >= 0 && propertyRows[i] < len(remap) {
+			if next := remap[propertyRows[i]]; next >= 0 {
+				keptProperty = append(keptProperty, p)
+				keptPropertyRows = append(keptPropertyRows, next)
+			}
+		}
+	}
+
+	return keptBatch, keptOrgs, keptRoots, keptRootRows, keptProperty, keptPropertyRows
 }
 
 // logWriteError logs, at WARN, a writer error of a drain: the table, how

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from omega_hub import pseudonym
 from omega_hub.models import AuditEvent
 
@@ -33,6 +35,28 @@ def record(
         publisher=publisher,
         data=data or {},
     )
+
+
+def latest(action: str, entry_ids: Iterable) -> dict[str, AuditEvent]:
+    """The newest row with this action of each entry, by the entry's key."""
+    rows = AuditEvent.objects.filter(
+        target_type="entry",
+        action=action,
+        target_id__in=[str(key) for key in entry_ids],
+    ).order_by("at")
+    return {row.target_id: row for row in rows}
+
+
+def ends_of_suspensions(publisher_ids: Iterable) -> dict[str, list[AuditEvent]]:
+    """The rows of the ended suspensions of each publisher, the oldest first."""
+    ends: dict[str, list[AuditEvent]] = {}
+    for row in AuditEvent.objects.filter(
+        target_type="publisher",
+        action="publisher.unsuspended",
+        target_id__in=[str(key) for key in publisher_ids],
+    ).order_by("at"):
+        ends.setdefault(row.target_id, []).append(row)
+    return ends
 
 
 def record_checker(

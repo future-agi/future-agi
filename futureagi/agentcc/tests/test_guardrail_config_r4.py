@@ -137,6 +137,17 @@ def test_moderation_constructor_score_boundaries(config, threshold, valid):
     assert (builtin_config_error(MODERATION, config, threshold) is None) is valid
 
 
+@pytest.mark.parametrize("name", ["pii-detection", "pii-detector"])
+@pytest.mark.parametrize(
+    "value,valid",
+    [(True, True), (False, True), ("true", False), (1, False), (None, False)],
+)
+def test_the_formats_of_all_countries_are_on_or_off(name, value, valid):
+    config = {"international_formats": value}
+    assert (builtin_config_error(name, config, 0.8) is None) is valid
+    assert builtin_config_error(name, {}, 0.8) is None
+
+
 def test_catalogs_and_aliases_match_actual_gateway_sources():
     root = Path(__file__).resolve().parents[3] / "agentcc-gateway/internal/guardrails"
     injection = (

@@ -431,7 +431,7 @@ const ChatMessageView = ({
   return (
     <Stack spacing={1}>
       {/* Model + tokens header */}
-      {(model || totalTokens) && (
+      {(model || promptTokens > 0 || totalTokens > 0) && (
         <Box
           sx={{
             display: "flex",
@@ -471,7 +471,7 @@ const ChatMessageView = ({
               )}
             </Box>
           )}
-          {(promptTokens || completionTokens || totalTokens) && (
+          {promptTokens > 0 || totalTokens > 0 ? (
             <Box
               sx={{
                 display: "inline-flex",
@@ -481,7 +481,7 @@ const ChatMessageView = ({
                 color: "text.secondary",
               }}
             >
-              {promptTokens ? (
+              {promptTokens > 0 ? (
                 <>
                   <Typography component="span" sx={{ fontSize: 11 }}>
                     {promptTokens.toLocaleString()}
@@ -502,17 +502,19 @@ const ChatMessageView = ({
                     width={11}
                     sx={{ color: "text.secondary" }}
                   />
-                  <Typography component="span" sx={{ fontSize: 11, ml: 0.5 }}>
-                    (Σ {(totalTokens || 0).toLocaleString()})
-                  </Typography>
+                  {totalTokens > 0 ? (
+                    <Typography component="span" sx={{ fontSize: 11, ml: 0.5 }}>
+                      (Σ {totalTokens.toLocaleString()})
+                    </Typography>
+                  ) : null}
                 </>
               ) : (
                 <Typography component="span" sx={{ fontSize: 11 }}>
-                  {(totalTokens || 0).toLocaleString()} tokens
+                  {totalTokens.toLocaleString()} tokens
                 </Typography>
               )}
             </Box>
-          )}
+          ) : null}
         </Box>
       )}
 

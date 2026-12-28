@@ -32,6 +32,9 @@ func TestSpendSeedMetricsReportTheHoldAndLateHeldOrgs(t *testing.T) {
 	p := New(nil, NewPricingLookup(nil), false, tenant.NewStore())
 
 	fams := p.SpendSeedMetrics()
+	if v := seedGauge(t, fams, "agentcc_budget_spend_seeded"); v != 1 {
+		t.Fatalf("agentcc_budget_spend_seeded before any hold = %v, want 1", v)
+	}
 	if v := seedGauge(t, fams, "agentcc_budget_held_seconds"); v != 0 {
 		t.Fatalf("agentcc_budget_held_seconds before any hold = %v, want 0", v)
 	}
@@ -41,7 +44,11 @@ func TestSpendSeedMetricsReportTheHoldAndLateHeldOrgs(t *testing.T) {
 
 	p.RequireSpendSeed()
 	time.Sleep(5 * time.Millisecond)
-	if v := seedGauge(t, p.SpendSeedMetrics(), "agentcc_budget_held_seconds"); v <= 0 {
+	heldFams := p.SpendSeedMetrics()
+	if v := seedGauge(t, heldFams, "agentcc_budget_spend_seeded"); v != 0 {
+		t.Fatalf("agentcc_budget_spend_seeded while held = %v, want 0", v)
+	}
+	if v := seedGauge(t, heldFams, "agentcc_budget_held_seconds"); v <= 0 {
 		t.Fatalf("agentcc_budget_held_seconds while held = %v, want > 0", v)
 	}
 
@@ -50,6 +57,9 @@ func TestSpendSeedMetricsReportTheHoldAndLateHeldOrgs(t *testing.T) {
 	p.HoldLateOrg("org-late-b")
 	p.HoldLateOrg("org-late-a")
 	fams = p.SpendSeedMetrics()
+	if v := seedGauge(t, fams, "agentcc_budget_spend_seeded"); v != 1 {
+		t.Fatalf("agentcc_budget_spend_seeded once seeded = %v, want 1", v)
+	}
 	if v := seedGauge(t, fams, "agentcc_budget_held_seconds"); v != 0 {
 		t.Fatalf("agentcc_budget_held_seconds once seeded = %v, want 0", v)
 	}

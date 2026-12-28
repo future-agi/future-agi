@@ -129,7 +129,7 @@ describe("submitted batch jobs stay findable", () => {
     show({ tab: "batch-jobs" });
     const table = screen.getByRole("table");
     expect(within(table).getByRole("button", { name: "Actions for this batch job" })).toBeInTheDocument();
-    expect(screen.queryByText("No batch jobs yet")).not.toBeInTheDocument();
+    expect(screen.queryByText("No jobs submitted in this browser tab")).not.toBeInTheDocument();
     // Coming back reads status again; it never submits the job again.
     expect(post).toHaveBeenCalledTimes(1);
   });
@@ -148,7 +148,7 @@ describe("submitted batch jobs stay findable", () => {
     access.currentOrganizationId = "org-2";
     show({});
     expect(screen.queryByText(BATCH_ID)).not.toBeInTheDocument();
-    expect(screen.getByText("No batch jobs yet")).toBeInTheDocument();
+    expect(screen.getByText("No jobs submitted in this browser tab")).toBeInTheDocument();
     access.currentOrganizationId = "org-1";
     show({ gatewayId: "gateway-2" });
     expect(screen.queryByText(BATCH_ID)).not.toBeInTheDocument();
