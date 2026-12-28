@@ -177,7 +177,7 @@ func TestKeyPolicyRemediation_ChatMaskBelowThresholdAcrossPolicies(t *testing.T)
 			sf, _ := maskRoutes[chat].request("text only", tc.text, false)
 			code, body := g.send(t, postBlockKey, sf, "", nil)
 			if tc.blocked {
-				assertBlockAnswered(t, code, body, "keyword-blocklist")
+				assertBlockAnswered(t, code, body, "request refused by guardrail policy")
 				if n := g.providerCalls(); n != 0 {
 					t.Errorf("provider calls %d, want 0", n)
 				}
