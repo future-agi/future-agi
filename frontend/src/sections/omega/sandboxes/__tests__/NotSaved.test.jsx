@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createOmegaClient } from "src/sections/omega/shared/omegaClient";
@@ -155,6 +155,22 @@ describe("a sandbox that rests because its files could not be saved", () => {
     expect(await screen.findByTestId("sandbox-resume")).toBeEnabled();
     expect(activity).toHaveBeenCalled();
     expect(screen.queryByTestId("sandbox-not-saved")).toBeNull();
+  });
+
+  it("says what happened when the line has no detail", async () => {
+    await open([{ ...refused({}), detail: null }]);
+    expect(await screen.findByTestId("sandbox-not-saved")).toHaveTextContent(
+      "its files could not be saved",
+    );
+    expect(screen.queryByTestId("sandbox-detail-error-boundary")).toBeNull();
+  });
+
+  it("the page opens all the same when its activity is no list", async () => {
+    const api = await open({});
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    expect(api.activity).toHaveBeenCalled();
+    expect(screen.queryByTestId("sandbox-detail-error-boundary")).toBeNull();
+    expect(screen.getByTestId("sandbox-resume")).toBeEnabled();
   });
 
   it("Activity has words for it", async () => {

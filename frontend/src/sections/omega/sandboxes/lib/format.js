@@ -284,7 +284,8 @@ const DELETE_SOME =
  * `detail` of its `sandbox.hibernate-refused` line. `limit` is a number of
  * files or of bytes; null for a reason that has no words here.
  */
-export function notSavedReason({ reason, limit } = {}) {
+export function notSavedReason(detail) {
+  const { reason, limit } = detail ?? {};
   const known = Number.isFinite(limit);
   const count = known ? limit.toLocaleString("en-US") : "";
   const size = known ? formatBytes(limit) : "";

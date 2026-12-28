@@ -187,7 +187,7 @@ const RESTS = new Set([
  */
 function NotSavedNotice({ sandbox }) {
   const { data } = useActivity(sandbox.id);
-  const last = (data ?? [])
+  const last = (Array.isArray(data) ? data : [])
     .filter((line) => RESTS.has(line.verb))
     .reduce(
       (newest, line) =>
