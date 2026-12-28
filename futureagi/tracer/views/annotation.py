@@ -2,9 +2,10 @@ import json
 from typing import Any
 
 import structlog
+from clickhouse_driver.errors import NetworkError, SocketTimeoutError
 from django.contrib.auth import get_user_model
-from django.db import transaction
-from django.db.models import F, Q
+from django.db import connection, transaction
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -50,6 +51,7 @@ from tracer.serializers.annotation import (
 from tracer.services.clickhouse.query_service import (
     AnalyticsQueryService,
 )
+from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
 logger = structlog.get_logger(__name__)
 
@@ -59,6 +61,76 @@ ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
 }
+
+# Point read on model_hub_score FINAL: the bloom index on
+# observation_span_id is off under FINAL by default. deleted and
+# _peerdb_is_deleted have no skip index and stay out of PREWHERE so they
+# are applied after the FINAL merge.
+_ANNOTATION_POINT_READ_SETTINGS = {
+    "use_skip_indexes_if_final": 1,
+    "optimize_move_to_prewhere_if_final": 0,
+}
+_ANNOTATION_READ_CAP_MS = 5000
+
+
+def _build_annotation_score_query(
+    *,
+    organization_id: str,
+    workspace: Any,
+    observation_span_id: str | None,
+    root_span_ids: tuple[str, ...] = (),
+    annotators_list: list[str] | None = None,
+    exclude_annotators_list: list[str] | None = None,
+) -> tuple[str, dict[str, Any]] | None:
+    conditions = [
+        "_peerdb_is_deleted = 0",
+        "deleted = 0",
+        "organization_id = toUUID(%(organization_id)s)",
+    ]
+    params: dict[str, Any] = {"organization_id": str(organization_id)}
+
+    if workspace:
+        params["workspace_id"] = str(workspace.id)
+        if getattr(workspace, "is_default", False):
+            conditions.append(
+                "(workspace_id = toUUID(%(workspace_id)s) OR isNull(workspace_id))"
+            )
+        else:
+            conditions.append("workspace_id = toUUID(%(workspace_id)s)")
+
+    if observation_span_id:
+        conditions.append("observation_span_id = %(span_id)s")
+        params["span_id"] = str(observation_span_id)
+    elif root_span_ids:
+        conditions.append("observation_span_id IN %(root_span_ids)s")
+        params["root_span_ids"] = tuple(root_span_ids)
+    else:
+        return None
+
+    if annotators_list:
+        conditions.append("annotator_id IN %(annotator_ids)s")
+        params["annotator_ids"] = tuple(annotators_list)
+
+    if exclude_annotators_list:
+        conditions.append("annotator_id NOT IN %(exclude_ids)s")
+        params["exclude_ids"] = tuple(exclude_annotators_list)
+
+    where = " AND ".join(conditions)
+    query = f"""
+        SELECT
+            toString(id) AS id,
+            toString(label_id) AS label_id,
+            value,
+            toString(annotator_id) AS annotator_id,
+            score_source,
+            created_at,
+            updated_at
+        FROM model_hub_score FINAL
+        WHERE {where}
+        ORDER BY updated_at DESC, created_at DESC
+        LIMIT 500
+    """
+    return query, params
 
 
 def _get_request_organization(request):
@@ -139,11 +211,6 @@ _SPAN_SCOPE_TOO_LARGE_ERROR = (
     " recorded only by the collector"
 )
 
-_COLLECTOR_SPAN_NOTE_ERROR = (
-    "Note not saved: notes are not supported yet on spans recorded only by the"
-    " collector"
-)
-
 
 def _newest_copy(rows):
     """One project's copy of a span id when that project holds several (rare):
@@ -162,6 +229,21 @@ def _newest_copy(rows):
         )
 
     return max(rows, key=freshness)
+
+
+def _current_per_label_annotator(rows: list[dict]) -> list[dict]:
+    """Keep the most recently updated row per (label, annotator)."""
+    seen: set[tuple[str, str]] = set()
+    current = []
+    for row in rows:
+        annotator_id = row.get("annotator_id")
+        if annotator_id is not None:
+            key = (row["annotation_label_id"], annotator_id)
+            if key in seen:
+                continue
+            seen.add(key)
+        current.append(row)
+    return current
 
 
 @hide_swagger_schema_for_actions(
@@ -232,81 +314,45 @@ class TraceAnnotationView(ModelViewSet):
 
         # -- Build the CH query ------------------------------------------------
         organization = _get_request_organization(request)
-        conditions = [
-            "_peerdb_is_deleted = 0",
-            "deleted = 0",
-            "organization_id = toUUID(%(organization_id)s)",
-        ]
-        params: dict = {"organization_id": str(organization.id)}
-
         workspace = getattr(request, "workspace", None)
         if not workspace and withholds_workspace_rows(request):
             # A request that reads no workspace rows reads no annotation.
             return []
-        if workspace:
-            params["workspace_id"] = str(workspace.id)
-            if getattr(workspace, "is_default", False):
-                conditions.append(
-                    "(workspace_id = toUUID(%(workspace_id)s) OR isNull(workspace_id))"
-                )
-            else:
-                conditions.append("workspace_id = toUUID(%(workspace_id)s)")
 
-        if observation_span_id:
-            # Replicate PG logic: annotations on the span OR trace-level
-            # annotations (observation_span_id IS NULL) for the same trace.
-            try:
-                span_obj = (
-                    ObservationSpan.objects.filter(
-                        _project_workspace_scope_q(request),
-                        id=observation_span_id,
-                    )
-                    .only("trace_id")
-                    .get()
-                )
-                conditions.append(
-                    "(observation_span_id = %(span_id)s"
-                    " OR (trace_id = %(trace_id)s AND observation_span_id IS NULL))"
-                )
-                params["span_id"] = str(observation_span_id)
-                params["trace_id"] = str(span_obj.trace_id)
-            except ObservationSpan.DoesNotExist:
-                conditions.append("observation_span_id = %(span_id)s")
-                params["span_id"] = str(observation_span_id)
-        elif trace_id:
-            # PG path filters via observation_span__trace_id + root span.
-            # In CH we use trace_id directly (root-span constraint is
-            # relaxed since the annotation table stores trace_id).
-            conditions.append("trace_id = %(trace_id)s")
-            params["trace_id"] = str(trace_id)
-        else:
+        root_span_ids: tuple[str, ...] = ()
+        if not observation_span_id and trace_id:
+            # Match the Postgres read and trace save path: scope trace-level
+            # reads to the trace's root observation span(s).
+            root_span_ids = tuple(
+                str(span_id)
+                for span_id in ObservationSpan.objects.filter(
+                    _project_workspace_scope_q(request),
+                    trace_id=trace_id,
+                    parent_span_id__isnull=True,
+                ).values_list("id", flat=True)
+            )
+            if not root_span_ids:
+                return []
+
+        built = _build_annotation_score_query(
+            organization_id=str(organization.id),
+            workspace=workspace,
+            observation_span_id=observation_span_id,
+            root_span_ids=root_span_ids,
+            annotators_list=annotators_list,
+            exclude_annotators_list=exclude_annotators_list,
+        )
+        if built is None:
             return []
+        query, params = built
 
-        if annotators_list:
-            conditions.append("annotator_id IN %(annotator_ids)s")
-            params["annotator_ids"] = tuple(annotators_list)
-
-        if exclude_annotators_list:
-            conditions.append("annotator_id NOT IN %(exclude_ids)s")
-            params["exclude_ids"] = tuple(exclude_annotators_list)
-
-        where = " AND ".join(conditions)
-        query = f"""
-            SELECT
-                toString(id) AS id,
-                toString(label_id) AS label_id,
-                value,
-                toString(annotator_id) AS annotator_id,
-                score_source,
-                created_at,
-                updated_at
-            FROM model_hub_score FINAL
-            WHERE {where}
-            ORDER BY created_at DESC
-            LIMIT 500
-        """
-
-        result = analytics.execute_ch_query(query, params, timeout_ms=5000)
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=None,
+            settings=_ANNOTATION_POINT_READ_SETTINGS,
+            server_execution_cap_ms=_ANNOTATION_READ_CAP_MS,
+        )
         rows = result.data
 
         if not rows:
@@ -429,7 +475,7 @@ class TraceAnnotationView(ModelViewSet):
             queryset = queryset.exclude(annotator__in=exclude_annotators_list)
 
         queryset = queryset.select_related("annotator", "label").order_by(
-            "-created_at"
+            "-updated_at", "-created_at"
         )[:500]
         result = []
 
@@ -481,13 +527,25 @@ class TraceAnnotationView(ModelViewSet):
             )
             trace_id = str(trace_id) if trace_id else None
 
-            ch_annotations = self._get_annotations_from_clickhouse(
-                request,
-                observation_span_id,
-                trace_id,
-                annotators_list,
-                exclude_annotators_list,
+            own_answers_only = (
+                bool(observation_span_id)
+                and annotators_list == [str(request.user.id)]
+                and not exclude_annotators_list
             )
+            if own_answers_only:
+                ch_annotations = []
+            else:
+                try:
+                    ch_annotations = self._get_annotations_from_clickhouse(
+                        request,
+                        observation_span_id,
+                        trace_id,
+                        annotators_list,
+                        exclude_annotators_list,
+                    )
+                except (ReadDeadlineExceeded, NetworkError, SocketTimeoutError):
+                    logger.warning("annotation_values_ch_read_failed", exc_info=True)
+                    ch_annotations = []
             if not ch_annotations:
                 ch_annotations = self._get_annotations_from_postgres(
                     request,
@@ -496,7 +554,13 @@ class TraceAnnotationView(ModelViewSet):
                     annotators_list,
                     exclude_annotators_list,
                 )
-            notes_details = self._get_notes_from_pg(request, observation_span_id)
+            notes_details = self._get_notes_from_pg(
+                request,
+                observation_span_id,
+                annotators=annotators_list,
+                exclude_annotators=exclude_annotators_list,
+            )
+            ch_annotations = _current_per_label_annotator(ch_annotations)
             return self._gm.success_response(
                 {"annotations": ch_annotations, "notes": notes_details}
             )
@@ -505,14 +569,19 @@ class TraceAnnotationView(ModelViewSet):
             return self._gm.bad_request(f"error getting the annotation values {str(e)}")
 
     @staticmethod
-    def _get_notes_from_pg(request, observation_span_id):
+    def _get_notes_from_pg(
+        request,
+        observation_span_id,
+        *,
+        annotators=None,
+        exclude_annotators=None,
+    ):
         """Fetch span notes from PostgreSQL.
 
-        A span note is keyed on the bare span id, which other organizations'
-        collector-only copies can share, so the relational span's project does
-        not tell whose note it is. Only notes whose author is (or was) a member
-        of the reading organization are listed, and the span's project must
-        still be in the caller's organization and workspace.
+        Stamped notes carry ``organization`` and ``project`` directly so both
+        relational and collector-only spans stay scoped to the caller's
+        organization and workspace. Legacy unstamped rows fall back to the
+        relational span's project scope and ``span_notes_readable_in``.
         """
 
         notes_details: list[dict[str, Any]] = []
@@ -520,15 +589,30 @@ class TraceAnnotationView(ModelViewSet):
             return notes_details
 
         organization = _get_request_organization(request)
+        legacy_pg_span = ObservationSpan._base_manager.filter(
+            _project_workspace_scope_q(request, "project__"),
+            pk=OuterRef("span_id"),
+        )
+        stamped_scope = _project_workspace_scope_q(request, "project__") & Q(
+            organization=organization
+        )
+        legacy_scope = (
+            Q(project_id__isnull=True)
+            & Q(Exists(legacy_pg_span))
+            & span_notes_readable_in(organization)
+        )
         notes = (
             SpanNotes.objects.filter(
-                _project_workspace_scope_q(request, "span__project__"),
-                span_notes_readable_in(organization),
+                stamped_scope | legacy_scope,
                 span_id=observation_span_id,
             )
             .select_related("created_by_user")
             .order_by("-created_at")
         )
+        if annotators:
+            notes = notes.filter(created_by_user_id__in=annotators)
+        if exclude_annotators:
+            notes = notes.exclude(created_by_user_id__in=exclude_annotators)
         for note in notes:
             notes_details.append(
                 {
@@ -784,18 +868,34 @@ class BulkAnnotationView(APIView):
 
         existing_notes_set = set()
         if note_keys:
+            legacy_pg_span = ObservationSpan._base_manager.filter(
+                _project_workspace_scope_q(request, "project__"),
+                pk=OuterRef("span_id"),
+            )
+            note_scope = (
+                _project_workspace_scope_q(request, "project__")
+                & Q(organization=organization)
+            ) | (
+                Q(project_id__isnull=True)
+                & Q(Exists(legacy_pg_span))
+                & span_notes_readable_in(organization)
+            )
             existing_notes = list(
                 SpanNotes.objects.filter(
-                    _project_workspace_scope_q(request, "span__project__"),
-                    span_notes_readable_in(organization),
+                    note_scope,
                     span_id__in=[k[0] for k in note_keys],
                     created_by_annotator=current_user_id,
                     notes__in=[k[2] for k in note_keys],
                 )
             )
-            # Collector spans get no notes (see _process_notes): nothing to match.
             existing_notes_set = {
-                (n.span_id, n.created_by_annotator, n.notes) for n in existing_notes
+                (
+                    str(n.span_id),
+                    str(n.project_id) if n.project_id is not None else None,
+                    n.created_by_annotator,
+                    n.notes,
+                )
+                for n in existing_notes
             }
 
         return {
@@ -900,7 +1000,7 @@ class BulkAnnotationView(APIView):
         errors = []
         warnings = []
         seen_keys: set[tuple[str, str, str]] = set()
-        note_seen: set[tuple[str, str, Any]] = set()
+        note_seen: set[tuple[str, str | None, str, Any]] = set()
 
         # The organization authentication resolved for this request, which is
         # the one spans and labels were scoped to in the prefetch.
@@ -1494,34 +1594,43 @@ class BulkAnnotationView(APIView):
         notes_to_create: list[SpanNotes] = []
         errors = []
 
-        # A span note has no project or organization column, so a note on a
-        # span id held only by the collector could surface for another
-        # organization's copy of that id. Save the record's scores, not its
-        # notes.
-        if isinstance(span, _CollectorSpan):
-            if record.get("notes"):
-                errors.append(
-                    {
-                        "record_index": idx,
-                        "span_id": span.id,
-                        "note_error": _COLLECTOR_SPAN_NOTE_ERROR,
-                    }
-                )
-            return {"to_create": notes_to_create, "errors": errors}
-
+        span_project_id = (
+            str(span.project_id)
+            if getattr(span, "project_id", None) is not None
+            else None
+        )
         for note_data in record.get("notes", []):
             try:
-                note_key = (str(span.id), str(request.user.id), note_data["text"])
+                note_key = (
+                    str(span.id),
+                    span_project_id,
+                    str(request.user.id),
+                    note_data["text"],
+                )
                 if note_key in note_seen:
                     continue  # skip duplicate in same payload
                 note_seen.add(note_key)
 
                 # skip if identical note already exists in DB (using prefetched data)
-                if note_key in existing_notes_set:
+                legacy_note_key = (
+                    str(span.id),
+                    None,
+                    str(request.user.id),
+                    note_data["text"],
+                )
+                if (
+                    note_key in existing_notes_set
+                    or legacy_note_key in existing_notes_set
+                ):
                     continue
 
+                note_org = _get_request_organization(request) or getattr(
+                    span.project, "organization", None
+                )
                 note = SpanNotes(
                     span_id=span.pk,
+                    organization=note_org,
+                    project=getattr(span, "project", None),
                     notes=note_data["text"],
                     created_by_user=request.user,
                     created_by_annotator=request.user.id,
@@ -1547,26 +1656,128 @@ class BulkAnnotationView(APIView):
         annotations_updated = 0
         notes_created = 0
 
-        # Bulk create Score objects
-        if annotations_to_create:
-            Score.objects.bulk_create(annotations_to_create)
-            annotations_created = len(annotations_to_create)
+        # Serialize score writes per (organization, span, label, annotator) so
+        # concurrent or retried bulk-annotation requests collapse onto one live
+        # default-review score instead of inserting duplicate NULL-queue rows.
+        to_create = list(annotations_to_create)
+        to_update = list(annotations_to_update)
+        all_pending = to_create + to_update
+        if all_pending:
+            with transaction.atomic():
+                if connection.vendor == "postgresql":
+                    lock_keys = sorted(
+                        {
+                            (
+                                f"bulk_ann_score:{score.organization_id}:"
+                                f"{score.observation_span_id}:"
+                                f"{score.label_id}:{score.annotator_id}"
+                            )
+                            for score in all_pending
+                        }
+                    )
+                    with connection.cursor() as cursor:
+                        for lock_key in lock_keys:
+                            cursor.execute(
+                                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                                [lock_key],
+                            )
 
-        # Bulk update Score objects
-        if annotations_to_update:
-            for obj in annotations_to_update:
-                obj.updated_at = timezone.now()
-            Score.objects.bulk_update(
-                annotations_to_update,
-                [
-                    "value",
-                    "value_history",
-                    "trace_id",
-                    "tracer_project_id",
-                    "updated_at",
-                ],
-            )
-            annotations_updated = len(annotations_to_update)
+                if to_create:
+                    default_review_q = Q(queue_item__isnull=True) | Q(
+                        queue_item__queue__is_default=True
+                    )
+                    recheck_q = Q()
+                    for score in to_create:
+                        pair_q = Q(
+                            organization_id=score.organization_id,
+                            observation_span_id=score.observation_span_id,
+                            label_id=score.label_id,
+                            annotator_id=score.annotator_id,
+                        )
+                        if score.tracer_project_id is not None:
+                            pair_q &= Q(tracer_project_id=score.tracer_project_id) | Q(
+                                tracer_project_id__isnull=True
+                            )
+                        recheck_q |= pair_q
+
+                    locked_existing = list(
+                        Score.objects.select_for_update(of=("self",))
+                        .filter(
+                            recheck_q,
+                            default_review_q,
+                            deleted=False,
+                        )
+                        .order_by("created_at", "id")
+                    )
+                    existing_by_key: dict[tuple[str, str, str, str], Score] = {}
+                    for existing in locked_existing:
+                        score_key = (
+                            str(existing.organization_id),
+                            str(existing.observation_span_id),
+                            str(existing.label_id),
+                            str(existing.annotator_id),
+                        )
+                        existing_by_key.setdefault(score_key, existing)
+
+                    updated_by_pk = {obj.pk: obj for obj in to_update}
+                    remaining_by_key: dict[tuple[str, str, str, str], Score] = {}
+                    for score in to_create:
+                        score_key = (
+                            str(score.organization_id),
+                            str(score.observation_span_id),
+                            str(score.label_id),
+                            str(score.annotator_id),
+                        )
+                        locked_match = existing_by_key.get(score_key)
+                        if locked_match is not None:
+                            target = updated_by_pk.get(locked_match.pk, locked_match)
+                            if target.value != score.value:
+                                target.value_history = Score.appended_value_history(
+                                    target.value,
+                                    target.value_history,
+                                    target.updated_at or target.created_at,
+                                )
+                            target.value = score.value
+                            if score.trace_id and not target.trace_id:
+                                target.trace_id = score.trace_id
+                            if score.tracer_project_id and not target.tracer_project_id:
+                                target.tracer_project_id = score.tracer_project_id
+                            if target.pk not in updated_by_pk:
+                                updated_by_pk[target.pk] = target
+                                to_update.append(target)
+                        elif score_key in remaining_by_key:
+                            pending = remaining_by_key[score_key]
+                            pending.value = score.value
+                            if score.trace_id and not pending.trace_id:
+                                pending.trace_id = score.trace_id
+                            if (
+                                score.tracer_project_id
+                                and not pending.tracer_project_id
+                            ):
+                                pending.tracer_project_id = score.tracer_project_id
+                        else:
+                            remaining_by_key[score_key] = score
+                    to_create = list(remaining_by_key.values())
+
+                if to_create:
+                    Score.objects.bulk_create(to_create)
+                    annotations_created = len(to_create)
+
+                if to_update:
+                    now = timezone.now()
+                    for obj in to_update:
+                        obj.updated_at = now
+                    Score.objects.bulk_update(
+                        to_update,
+                        [
+                            "value",
+                            "value_history",
+                            "trace_id",
+                            "tracer_project_id",
+                            "updated_at",
+                        ],
+                    )
+                    annotations_updated = len(to_update)
 
         # Bulk create notes
         if notes_to_create:
@@ -1574,7 +1785,7 @@ class BulkAnnotationView(APIView):
             notes_created = len(notes_to_create)
 
         # Auto-create queue items for default queues and auto-complete
-        all_scores = list(annotations_to_create) + list(annotations_to_update)
+        all_scores = list(to_create) + list(to_update)
         if all_scores:
             # Read spans from the prefetch, not score.observation_span: a lazy
             # load would go to a replica that may not have a span exported

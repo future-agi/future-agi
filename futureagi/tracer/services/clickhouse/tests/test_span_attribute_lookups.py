@@ -54,6 +54,8 @@ def assert_guarded_read(mock_ch, *, max_result_rows):
         "max_result_bytes": 64 * 1024 * 1024,
         "result_overflow_mode": "throw",
         "timeout_overflow_mode": "throw",
+        # Room for a large cluster's trace ids, rendered into the statement.
+        "max_query_size": 16 * 1024 * 1024,
         "max_result_rows": max_result_rows,
     }
     assert "max_rows_to_read" not in kwargs["settings"]
@@ -250,6 +252,21 @@ class TestListAttributesForTrace:
         with pytest.raises(type(refusal)) as err:
             list_attributes_for_trace("proj-1", "t1")
         assert err.value is refusal
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda: aggregate_attribute_over_traces("proj-1", ["t1"], "region"),
+        lambda: list_attribute_keys_for_traces("proj-1", ["t1"]),
+    ],
+    ids=["aggregate_attribute_over_traces", "list_attribute_keys_for_traces"],
+)
+def test_a_failed_trace_set_read_is_not_an_empty_answer(mock_ch, read):
+    mock_ch.execute_read.side_effect = RuntimeError("Max query size exceeded")
+    with pytest.raises(TraceAttributesUnavailable) as failure:
+        read()
+    assert failure.value.code == span_attribute_lookups.TRACE_ATTRIBUTES_READ_FAILED
 
 
 class TestSimulatorTraceLookup:

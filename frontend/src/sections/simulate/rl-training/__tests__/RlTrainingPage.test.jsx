@@ -11,16 +11,31 @@ import {
 } from "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/workspaceRuns";
 import { workspaceRunsFromApi } from "src/api/rl-training/trainingRuns";
 
-const read = vi.hoisted(() => ({ current: null, args: [] }));
+const read = vi.hoisted(() => ({ current: null, args: [], readyRuns: null }));
 vi.mock("src/api/rl-training/trainingRuns", async (importOriginal) => ({
   ...(await importOriginal()),
   useWorkspaceRuns: (args) => {
     read.args.push(args);
     return read.current;
   },
+  useTrainingRuns: () => read.readyRuns ?? { data: undefined },
 }));
 
+vi.mock(
+  "src/sections/simulate/environments/workspace/rl/RlTrainingView",
+  () => ({
+    default: ({ env }) => (
+      <div data-testid="rl-training-view-stub">{`${env.id}|${env.name}`}</div>
+    ),
+  }),
+);
+
 const { default: RlTrainingPage } = await import("../RlTrainingPage");
+
+const pollMs = (results) =>
+  read.args.at(-1).refetchInterval({
+    state: { data: { count: results.length, results } },
+  });
 
 const ok = (rows, count = rows.length) => ({
   data: workspaceRunsFromApi({ count, page: 1, page_size: 10, results: rows }),
@@ -30,10 +45,10 @@ const Where = () => {
   const { pathname, search } = useLocation();
   return <output>{`${pathname}${search}`}</output>;
 };
-const renderPage = () =>
+const renderPage = (initialEntry = "/dashboard/simulate/rl-training") =>
   render(
     <ThemeProvider theme={createTheme({ palette: palette("light") })}>
-      <MemoryRouter initialEntries={["/dashboard/simulate/rl-training"]}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <RlTrainingPage />
         <Where />
       </MemoryRouter>
@@ -58,9 +73,37 @@ const ROWS = [
 
 beforeEach(() => {
   read.current = ok(ROWS);
+  read.readyRuns = null;
 });
 
 describe("RlTrainingPage", () => {
+  it.each([
+    ["a run is live", [{ run: null }, { run: { state: "running" } }], 30000],
+    [
+      "an environment is locked",
+      [{ active_lock: LOCK, run: null }, { run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "a ready-made environment is listed",
+      [{ suite_release_id: "s-1", run: { state: "finished" } }],
+      60000,
+    ],
+    [
+      "no run is live or can start",
+      [
+        { run: null },
+        { run: { state: "finished" } },
+        { run: { state: "cancelled" } },
+      ],
+      false,
+    ],
+    ["the workspace has no rows", [], false],
+  ])("sets how often it re-reads when %s", (_, rows, ms) => {
+    renderPage();
+    expect(pollMs(rows)).toBe(ms);
+  });
+
   it("groups runs by environment and folds a group", async () => {
     renderPage();
     const name = screen.getByRole("link", {
@@ -140,7 +183,48 @@ describe("RlTrainingPage", () => {
       screen.getByRole("combobox", { name: "Rows per page" }),
       "25",
     );
-    expect(read.args.at(-1)).toEqual({ page: 1, pageSize: 25 });
+    expect(read.args.at(-1)).toMatchObject({ page: 1, pageSize: 25 });
     expect(screen.getByRole("status")).toHaveTextContent("?pageSize=25");
+  });
+
+  it("renders ready runs, routes clicks to ?ready=, and reads title on cold load", async () => {
+    const sid = "11111111-2222-3333-4444-5555555555aa";
+    read.current = ok([
+      {
+        environment_id: null,
+        suite_release_id: sid,
+        environment_name: "Retail",
+        active_lock: null,
+        run: {
+          ...runsFixture.full.results[0],
+          run_ref: "tr_ready-1",
+          name: "retail-ppo-1",
+          lock: null,
+        },
+      },
+    ]);
+    const first = renderPage();
+    expect(screen.getByRole("link", { name: "Retail" })).toHaveAttribute(
+      "href",
+      `/dashboard/simulate/rl-training?ready=${sid}`,
+    );
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("row", { name: "Open retail-ppo-1" }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `/dashboard/simulate/rl-training?ready=${sid}&rlRun=tr_ready-1`,
+    );
+    expect(screen.getByTestId("rl-training-view-stub")).toHaveTextContent(
+      `ready:${sid}|Retail`,
+    );
+    first.unmount();
+
+    read.readyRuns = { data: { environmentName: "Retail", results: [] } };
+    renderPage(`/dashboard/simulate/rl-training?ready=${sid}`);
+    expect(screen.getByTestId("rl-training-view-stub")).toHaveTextContent(
+      `ready:${sid}|Retail`,
+    );
+    expect(read.args.at(-1)).toMatchObject({ enabled: false });
   });
 });

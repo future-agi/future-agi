@@ -71,6 +71,7 @@ func initCapability(d *wiringDeps) error {
 		ProcessingFeeBps:         m.ProcessingFeeBps,
 		HoldTTL:                  m.HoldTTL,
 		SettlementEmitOff:        !m.ToolSettlementEmitEnabled(),
+		SettlementStore:          newSettlementSpool(d, "capability"),
 		AccountMissingRetryAfter: m.AccountMissingRetryAfter,
 		GrantOnlyCredits:         m.GrantOnlyCredits,
 		ReserveDefaultUSD:        d.cfg.Tools.ReserveDefaultUSD,
@@ -78,10 +79,12 @@ func initCapability(d *wiringDeps) error {
 		Timeouts:                 d.cfg.Capabilities.Timeout,
 	})
 	capability.Install(core)
+	d.capabilitySettlementsDrain = core.DrainSettlements
 	capabilities.SetToolSource(core.ToolCells)
 	d.plugins = append(d.plugins, capability.NewPlugin())
 	d.afterServer(func() error {
 		d.server.SetCapabilityCore(core)
+		core.StartSettlementReplay(d.ctx)
 		// A config reload swaps the managed keys; the replaced ones stay in
 		// memory for the overlap (calls in flight) and are then dropped.
 		d.server.OnConfigReload(func(newCfg *config.Config) { rotateManagedKeys(creds, newCfg, keyOverlap) })

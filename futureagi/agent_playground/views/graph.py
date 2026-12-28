@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import structlog
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -54,6 +56,7 @@ from agent_playground.utils.graph import (
 )
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
 from agent_playground.utils.reference_locks import (
+    lock_activation_graphs,
     lock_reference_graphs,
     reference_versions,
 )
@@ -532,6 +535,9 @@ class GraphViewSet(ModelViewSet):
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
 
+                requested_status = serializer.validated_data.get(
+                    "status", GraphVersionStatus.DRAFT
+                )
                 reference_ids = {
                     node["ref_graph_version_id"]
                     for node in serializer.validated_data.get("nodes", [])
@@ -542,7 +548,11 @@ class GraphViewSet(ModelViewSet):
                     owner = self.get_object()
                     if owner.workspace_id != getattr(request.workspace, "pk", None):
                         raise Graph.DoesNotExist
-                    lock_reference_graphs(owner, reference_ids)
+                    lock_reference_graphs(
+                        owner,
+                        reference_ids,
+                        include_nested=(requested_status == GraphVersionStatus.ACTIVE),
+                    )
                 graph = self.get_object(for_update=True)
                 try:
                     base_version = resolve_base_version(
@@ -573,9 +583,6 @@ class GraphViewSet(ModelViewSet):
                 nodes_data = serializer.validated_data.get("nodes", [])
                 node_connections_data = serializer.validated_data.get(
                     "node_connections", []
-                )
-                requested_status = serializer.validated_data.get(
-                    "status", GraphVersionStatus.DRAFT
                 )
 
                 if (
@@ -646,13 +653,22 @@ class GraphViewSet(ModelViewSet):
         Content changes (nodes, ports, edges) are done via granular CRUD or create_version.
         """
         try:
+            requested_status = (
+                request.data.get("status", GraphVersionStatus.DRAFT)
+                if isinstance(request.data, Mapping)
+                else GraphVersionStatus.DRAFT
+            )
             with transaction.atomic():
-                graph = self.get_object(for_update=True)
-                version = (
-                    GraphVersion.no_workspace_objects.using("default")
-                    .select_for_update()
-                    .get(id=version_id, graph=graph)
-                )
+                if requested_status == GraphVersionStatus.ACTIVE:
+                    owner = self.get_object()
+                    graph, version = lock_activation_graphs(owner, version_id)
+                else:
+                    graph = self.get_object(for_update=True)
+                    version = (
+                        GraphVersion.no_workspace_objects.using("default")
+                        .select_for_update()
+                        .get(id=version_id, graph=graph)
+                    )
 
                 if version.status != GraphVersionStatus.DRAFT:
                     return self._gm.bad_request(
@@ -743,12 +759,8 @@ class GraphViewSet(ModelViewSet):
         """
         try:
             with transaction.atomic():
-                graph = self.get_object(for_update=True)
-                version = (
-                    GraphVersion.no_workspace_objects.using("default")
-                    .select_for_update()
-                    .get(id=version_id, graph=graph)
-                )
+                owner = self.get_object()
+                graph, version = lock_activation_graphs(owner, version_id)
 
                 if version.status != GraphVersionStatus.INACTIVE:
                     return self._gm.bad_request(

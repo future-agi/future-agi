@@ -16,6 +16,7 @@ import EvidenceSummary from '../components/EvidenceSummary';
 import { evidenceTitle, relativeReviewTime, outcomeLabel } from '../utils/review-display';
 import { impactSentence, mountName, nativeCaseLines, nativeSummaryConclusion } from '../utils/conclusions';
 import ContentSkeleton from "src/components/content-skeleton";
+import { replayBlockPropsForUrl } from "src/utils/replay-block";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import CapabilityNotice from "../components/CapabilityNotice";
@@ -443,7 +444,14 @@ export function ExternalPipeline({ reference }) {
       <IdentityValue label="Operator decision" value={reference.decision} />
       <IdentityValue label="Recorded by" value={reference.recordedBy} />
       {href ? (
-        <Link href={href} target="_blank" rel="noopener noreferrer">
+        // An operator-supplied link (possibly signed): not recorded by
+        // Session Replay unless it is a same-origin app link.
+        <Link
+          {...replayBlockPropsForUrl(href)}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           Open retained pipeline result
         </Link>
       ) : (

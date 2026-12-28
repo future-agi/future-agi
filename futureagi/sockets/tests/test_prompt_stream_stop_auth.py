@@ -201,7 +201,7 @@ def test_stop_improve_and_generate_require_active_run_on_same_connection():
 
     ws_manager.set_stop_improve_prompt.assert_not_awaited()
     ws_manager.set_stop_generate_prompt.assert_not_awaited()
-    assert [f["type"] for f in consumer.sent_frames] == ["error", "error"]
+    assert consumer.sent_frames == []
 
 
 def test_stop_flags_are_isolated_per_connection_session(monkeypatch):

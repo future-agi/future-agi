@@ -370,6 +370,8 @@ class TestStandaloneEvalCostLogging:
             result = evaluations._run_eval(eval_template, inputs, None, user, workspace)
 
         run.assert_called_once()
+        # An agent evaluator's tools run as the signed-in user.
+        assert run.call_args.args[0].actor_user_id == str(user.id)
         assert result == {
             "data": inputs,
             "failure": None,
@@ -424,6 +426,7 @@ class TestStandaloneEvalCostLogging:
             )
 
         run.assert_called_once()
+        assert run.call_args.args[0].actor_user_id == str(user.id)
         # A missing verdict stays None, never "", so clients can tell
         # "no verdict" apart from a value.
         assert formatted["output"] == expected
@@ -1804,9 +1807,14 @@ class TestConfigureEvaluationsAPI:
     """Tests for /sdk/api/v1/configure-evaluations/ endpoint."""
 
     def test_configure_evaluations_ambiguous_template_name_is_400_not_500(
-        self, auth_client, eval_template
+        self, auth_client, organization, workspace, eval_template
     ):
-        _make_template(eval_template.name, 999103)
+        _make_template(
+            eval_template.name,
+            999103,
+            organization=organization,
+            workspace=workspace,
+        )
 
         response = auth_client.post(
             "/sdk/api/v1/configure-evaluations/",

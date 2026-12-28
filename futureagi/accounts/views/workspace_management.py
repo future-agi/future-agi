@@ -2,6 +2,7 @@ import json
 import re
 import traceback
 from datetime import datetime
+from functools import partial
 
 import structlog
 from django.core.cache import cache
@@ -76,6 +77,7 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
@@ -1116,20 +1118,22 @@ class UserListAPIView(APIView):
                 organization=organization, is_active=True
             )
             bound_key = _is_workspace_bound_key(request)
+            list_org_role = _user_list_membership_role(memberships)
             if bound_key:
                 # Organization admins have access without a workspace membership.
                 include_by_role = org_admin_q()
-                list_org_role = _user_list_membership_role(memberships)
             else:
-                include_by_role = Q(
-                    user__organization_role__in=[
-                        OrganizationRoles.OWNER,
-                        OrganizationRoles.ADMIN,
-                        OrganizationRoles.MEMBER,
-                        OrganizationRoles.MEMBER_VIEW_ONLY,
-                    ]
+                include_by_role = (
+                    org_admin_q()
+                    | Q(level__in=[Level.MEMBER, Level.VIEWER])
+                    | Q(
+                        level__isnull=True,
+                        role__in=[
+                            OrganizationRoles.MEMBER,
+                            OrganizationRoles.MEMBER_VIEW_ONLY,
+                        ],
+                    )
                 )
-                list_org_role = F("organization_role")
             org_user_ids = memberships.filter(
                 Q(user_id__in=workspace_user_ids) | include_by_role
             ).values("user_id")
@@ -1297,7 +1301,11 @@ class UserListAPIView(APIView):
             serializer = UserListSerializer(
                 paginated_users,
                 many=True,
-                context={"request": request, "use_list_org_role": bound_key},
+                context={
+                    "request": request,
+                    "organization": organization,
+                    "use_list_org_role": True,
+                },
             )
 
             # Add workspace context to response
@@ -2051,17 +2059,12 @@ class ResendInviteAPIView(APIView):
                 revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
 
-            try:
-                for refresh_id in refresh_ids:
-                    cache.delete(f"refresh_token_{refresh_id}")
-                for access_id in access_ids:
-                    cache.delete(f"access_token_{access_id}")
-                invalidate_challenges(target_user)
-            except (OSError, RuntimeError):
-                logger.warning(
-                    "invite_resend_cache_cleanup_failed",
-                    user_id=str(target_user.pk),
-                )
+            cache_after_commit(
+                "invite_resend",
+                partial(invalidate_challenges, target_user),
+                *(partial(cache.delete, f"refresh_token_{pk}") for pk in refresh_ids),
+                *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
+            )
 
             # Send invitation email with workspace context
             try:
@@ -2125,37 +2128,19 @@ class ResendInviteAPIView(APIView):
 
 
 def _effective_org_rank_level(user, organization) -> int:
-    """Resolve a user's organization level from membership rows (including an
-    inactive non-deleted row), falling back to legacy ``User.organization_role``
-    only when the user has no membership row in ``organization``."""
-    rows = list(
-        OrganizationMembership.all_objects.filter(
-            user=user, organization=organization
-        ).only("level", "role", "is_active", "deleted")
-    )
-    live_rows = [row for row in rows if not row.deleted]
-    for row in live_rows:
-        if row.is_active:
-            return int(row.level_or_legacy)
-    if live_rows:
-        return int(live_rows[0].level_or_legacy)
-    if rows:
-        return 0
-    if user.organization_id == organization.id:
-        return int(Level.ORG_STRING_TO_LEVEL.get(user.organization_role or "", 0))
-    return 0
+    """Resolve a user's stored organization membership level (excluding
+    unaccepted pending invites) using the shared organization access helper."""
+    from accounts.services.organization_access import target_membership_level
+
+    return target_membership_level(user, organization)
 
 
 def _actor_outranks_target_for_org_action(actor, target, organization) -> bool:
-    """Return True iff ``actor`` is an org Owner or strictly outranks ``target``
-    in ``organization`` (matching ``delete-users`` and ``MemberRemoveAPIView``)."""
-    actor_level = actor.get_membership_level(organization) or 0
-    if actor_level < Level.ADMIN:
-        return False
-    if actor_level >= Level.OWNER:
-        return True
-    target_level = _effective_org_rank_level(target, organization)
-    return target_level < actor_level
+    """Return True iff ``actor`` may manage ``target`` in ``organization``
+    via the shared member-management role check."""
+    from accounts.services.organization_access import can_manage_member
+
+    return can_manage_member(actor, target, organization, include_pending_invites=True)
 
 
 def _org_account_delete_refusal(actor, target, organization) -> tuple[int, str] | None:
@@ -2201,27 +2186,15 @@ def _org_delete_refusal_response(gm, refusal):
 
 
 def _retire_user_gateway_keys_in_atomic(target) -> None:
-    """Lock and mark REVOKED every active AgentccAPIKey belonging to ``target``
-    across all organizations before account deletion, and schedule gateway
-    revocations on commit so no ACTIVE gateway key is left orphaned with
-    ``user=None``."""
-    from functools import partial
-
-    from agentcc.models.api_key import AgentccAPIKey
-    from agentcc.services.auth_bridge import revoke_gateway_key_best_effort
-
-    active_keys = list(
-        AgentccAPIKey._base_manager.select_for_update()
-        .filter(user=target, status=AgentccAPIKey.ACTIVE)
-        .order_by("pk")
+    """Lock and mark REVOKED every active AgentccAPIKey (and any live
+    deployment grants tied to those keys) belonging to ``target`` across all
+    organizations before account deletion, scheduling gateway revocations on
+    commit."""
+    from accounts.services.gateway_key_refs import (
+        revoke_member_gateway_keys_in_atomic,
     )
-    if not active_keys:
-        return
-    pks = [k.pk for k in active_keys]
-    gw_ids = [k.gateway_key_id for k in active_keys if k.gateway_key_id]
-    AgentccAPIKey._base_manager.filter(pk__in=pks).update(status=AgentccAPIKey.REVOKED)
-    for gw_id in gw_ids:
-        transaction.on_commit(partial(revoke_gateway_key_best_effort, gw_id))
+
+    revoke_member_gateway_keys_in_atomic(None, target.pk)
 
 
 def _publish_key_revocations_on_commit(target) -> None:
@@ -2821,11 +2794,12 @@ class ManageTeamView(APIView):
                     user["status"] = "Active"
 
                 # Add membership type information
+                resolved_org_role = user_obj.get_organization_role(organization)
                 if user_obj.organization == organization:
                     user["membership_type"] = "primary"
-                    # Return workspace role if organization_role is None, otherwise return org role
-                    if user_obj.organization_role:
-                        user["role"] = user_obj.organization_role
+                    # Return org role when set, else fall back to workspace role
+                    if resolved_org_role:
+                        user["role"] = resolved_org_role
                     elif workspace:
                         # Try to get workspace role
                         try:
@@ -2841,13 +2815,7 @@ class ManageTeamView(APIView):
                         user["role"] = None
                 else:
                     user["membership_type"] = "invited"
-                    try:
-                        membership = OrganizationMembership.objects.get(
-                            user=user_obj, organization=organization, is_active=True
-                        )
-                        user["role"] = membership.role
-                    except OrganizationMembership.DoesNotExist:
-                        user["role"] = "Unknown"
+                    user["role"] = resolved_org_role or "Unknown"
 
                 # Keep organization_role scoped to this organization rather than
                 # leaking the member's legacy home-organization role text.

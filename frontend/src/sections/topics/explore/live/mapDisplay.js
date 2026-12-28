@@ -47,14 +47,61 @@ export function displayGroup(group, spread) {
     .map((p) => Math.hypot(x - p.x, y - p.y))
     .sort((a, b) => a - b);
   const size = distances[Math.floor((distances.length - 1) * 0.75)];
+  // A suggestion's island keeps the ring the layout gave it, on one scale
+  // for every island (its share of the map), so a bigger island always
+  // draws the bigger ring; its dots' spread would size each on its own.
+  const island =
+    group.topic?.kind === "emerging" &&
+    group.topic?.worldRadius > 0 &&
+    Number.isFinite(group.radius);
   return {
     ...group,
     points,
     x,
     y,
-    radius: Math.max(11, Math.min(74, size + 8)),
+    radius: island
+      ? Math.max(11, Math.min(74, group.radius))
+      : Math.max(11, Math.min(74, size + 8)),
     overlapping: buckets.size < points.length,
   };
+}
+
+// A new topic's halo is at most this much wider than its size gives on
+// the scale of the groups around it.
+const NEW_HALO_SLACK = 1.25;
+
+// A topic made after the nightly layout ran (the read's
+// flags.since_layout): its units keep the places the layout gave them.
+const sinceLayout = (g) =>
+  g.topic?.kind === "topic" && Boolean(g.topic?.flags?.since_layout);
+
+/**
+ * A topic sorted in since the nightly layout keeps its units where they
+ * were drawn, spread among their neighbours: its halo is sized from its
+ * size on the scale of the other groups (radius ∝ √size, their median
+ * radius per √size), not from its dots' spread, so it never swallows a
+ * neighbour until the nightly layout draws it together. A topic the
+ * layout drew (new this week or not) keeps the halo its dots give it.
+ */
+export function capNewHalos(groups) {
+  const scales = groups
+    .filter(
+      (g) =>
+        g.topic?.kind === "topic" &&
+        !sinceLayout(g) &&
+        g.topic?.size > 0 &&
+        g.radius > 0,
+    )
+    .map((g) => g.radius / Math.sqrt(g.topic.size))
+    .sort((a, b) => a - b);
+  if (!scales.length) return groups;
+  const scale = scales[Math.floor(scales.length / 2)];
+  return groups.map((g) => {
+    if (!sinceLayout(g)) return g;
+    if (!(g.topic.size > 0)) return g;
+    const cap = Math.max(11, NEW_HALO_SLACK * scale * Math.sqrt(g.topic.size));
+    return g.radius > cap ? { ...g, radius: cap } : g;
+  });
 }
 
 // Keep callouts in side lanes on wide screens and prioritize the active

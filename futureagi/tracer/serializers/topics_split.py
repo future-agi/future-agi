@@ -19,6 +19,7 @@ SPLIT_KINDS = ("enum", "topN", "buckets")
 SPLIT_RULES = ("last_root_span", "most_called", "session")
 BLOCKED_REASONS = ("below_floor", "single_value_filter", "no_values", "ineligible")
 MAX_TOPIC_IDS = 200
+LENS_ID = r"^[a-z0-9][a-z0-9_-]{0,63}$"
 CHOOSE_PROPERTY = "Choose a property to split by."
 CHOOSE_RUN = "Choose a report run."
 START_BEFORE_END = "Start must be before end."
@@ -56,7 +57,9 @@ class SplitPropertySerializer(StrictInputSerializer):
 
 class _SplitScopeSerializer(StrictInputSerializer):
     project_id = serializers.UUIDField()
-    lens = serializers.CharField(max_length=64, required=False, default="want")
+    # A lens id as Topics names them (the rate's own check), so the key a
+    # live split's copy is kept under holds only these characters.
+    lens = serializers.RegexField(LENS_ID, required=False, default="want")
     measure = serializers.CharField(
         max_length=128, required=False, allow_blank=True, default=""
     )
@@ -111,6 +114,9 @@ class SplitValueSerializer(serializers.Serializer):
 class SplitCellSerializer(serializers.Serializer):
     v = serializers.CharField()
     sessions = serializers.IntegerField()
+    # How many of them have a reading of the measure (a vote, an eval's
+    # result): what ``value`` is over, and what ``too_few`` counts.
+    measured = serializers.IntegerField()
     value = serializers.FloatField(allow_null=True)
     worse = serializers.BooleanField()
     better = serializers.BooleanField()
@@ -153,6 +159,10 @@ class TopicSplitResultSerializer(serializers.Serializer):
     note = serializers.CharField(allow_null=True)
     values = SplitValueSerializer(many=True)
     rows = SplitRowSerializer(many=True)
+    # The sessions in none of the rows' topics, split the same way and never
+    # called out; the values' counts hold them. Null when there are none, for
+    # one topic's split, and on a report.
+    other = SplitRowSerializer(allow_null=True)
     quiet_count = serializers.IntegerField()
     sessions_total = serializers.IntegerField()
     floor = serializers.IntegerField()
@@ -177,6 +187,34 @@ class TopicSplitSuggestionSerializer(serializers.Serializer):
     topic_id = serializers.CharField(allow_null=True)
     why = serializers.CharField(allow_blank=True)
     top = serializers.BooleanField()
+    # How many values the property holds among the scope's newest units.
+    distinct = serializers.IntegerField(required=False, allow_null=True)
+    # The worst group's own value on the measure, and the rest of its
+    # topic's (the gap is the one against the other).
+    group_value = serializers.FloatField(required=False, allow_null=True)
+    rest_value = serializers.FloatField(required=False, allow_null=True)
+
+
+class TopicGroupingPickSerializer(serializers.Serializer):
+    """A way to group the project's units for a new grouping, found in its
+    own data, with how many groups it makes."""
+
+    # "language" for the languages users wrote in; blank for a previewed one.
+    key = serializers.CharField(allow_blank=True)
+    # A previewed grouping's question (lower case, no "?"); blank otherwise.
+    question = serializers.CharField(allow_blank=True)
+    groups = serializers.IntegerField()
+    # "readings": the units' own readings; "preview": a grouping preview.
+    # The API field is named source, as Field's own.
+    source = serializers.ChoiceField(choices=("readings", "preview"))  # type: ignore[assignment]
+
+
+class TopicAttributeKeySerializer(serializers.Serializer):
+    key = serializers.CharField()
+    value_type = serializers.ChoiceField(choices=("string", "number", "bool"))
+    # Distinct stored values and units holding one, among the newest units.
+    distinct = serializers.IntegerField()
+    units = serializers.IntegerField()
 
 
 class TopicSplitSuggestResultSerializer(serializers.Serializer):
@@ -184,6 +222,15 @@ class TopicSplitSuggestResultSerializer(serializers.Serializer):
         ref_name = "SplitTopicSplitSuggestResult"
 
     suggested = TopicSplitSuggestionSerializer(many=True)
+    # New grouping's picks found in live Topics' own data.
+    groupings = TopicGroupingPickSerializer(many=True, required=False)
+    # The attribute keys the scope's units hold, most held first, for the
+    # picker's Attributes.
+    attributes = TopicAttributeKeySerializer(many=True, required=False)
+    # Whether `attributes` are every key the scope's units hold: read from
+    # all of them and not cut short. Only then does a key they don't list
+    # hold no value in the scope.
+    attributes_whole = serializers.BooleanField(required=False)
 
 
 class TopicSplitSuggestResponseSerializer(serializers.Serializer):

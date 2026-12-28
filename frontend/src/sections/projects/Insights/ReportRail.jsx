@@ -46,9 +46,11 @@ import {
 import {
   formatCount,
   formatPercent,
+  formatWhen,
   relativeTime,
   runOutcome,
   runReadAny,
+  unitsRead,
 } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { summaryIncomplete } from "./insightsReport";
@@ -62,7 +64,7 @@ import {
 } from "./insightsLenses";
 import { ErrorState, StackedBar, Swatch } from "./parts";
 
-export const RAIL_WIDTH = 340;
+const RAIL_WIDTH = 340;
 const LEGEND_ITEMS = 6;
 const REPORT_PAGE_SIZE = 20;
 const EMPTY_CONFIGS = [];
@@ -72,9 +74,10 @@ const HUB_LEGEND_ITEMS = 3;
 // In the hub New report is filled: beside an open report, whose Run now is
 // secondary there, it is the tab's main action. On the Observe page Run now
 // is the main action and New report is outlined. Set per page, not by a
-// selection.
+// selection. Filled, it is the design system's primary button, the same
+// pair in dark as every other filled button in the hub.
 const NEW_REPORT_BUTTON = {
-  hub: { variant: "contained", color: "inherit" },
+  hub: { variant: "contained", color: "primary" },
   observe: { variant: "outlined", color: "inherit" },
 };
 
@@ -82,6 +85,11 @@ const lensLabel = (key) => {
   const lens = lensFor(key);
   return lens.key === "custom" ? "Custom" : lens.title;
 };
+
+// How many units a finished run read, those its lens left out with them; its
+// whole sample when the run doesn't say.
+const readOf = (run) =>
+  Number.isFinite(run.analysed_count) ? unitsRead(run) : run.sample_size;
 
 // The run's own legend entries: every named category largest first, then
 // what no category took as one trailing Other. Ranked from the run itself,
@@ -214,6 +222,9 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
   const canRun = useCanStartRuns();
   const close = () => setAnchor(null);
   const active = isRunActive(config.latest_run?.status);
+  // Rename starts once the menu has gone: closing gives focus back to ⋯,
+  // which would blur (and so close) a name field that opened any sooner.
+  const renameNext = useRef(false);
   return (
     <>
       <IconButton
@@ -234,6 +245,13 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         onClick={(event) => event.stopPropagation()}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
+        TransitionProps={{
+          onExited: () => {
+            if (!renameNext.current) return;
+            renameNext.current = false;
+            onRename();
+          },
+        }}
       >
         <MenuItem
           disabled={active || !canRun}
@@ -250,8 +268,8 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         <MenuItem
           disabled={!canRun}
           onClick={() => {
+            renameNext.current = true;
             close();
-            onRename();
           }}
         >
           <ListItemIcon>
@@ -313,6 +331,8 @@ function RenameField({ config, onDone }) {
       value={value}
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => setValue(event.target.value)}
+      // The whole name is selected on open, so typing replaces it.
+      onFocus={(event) => event.target.select?.()}
       onBlur={save}
       onKeyDown={(event) => {
         event.stopPropagation();
@@ -414,9 +434,11 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
           ) : (
             <Typography
               variant="subtitle2"
+              // In the hub, as the design: the full question, so a renamed
+              // report still says what it asks, then the caption.
               title={
                 inHub
-                  ? `${config.name || config.question}\n${caption}`
+                  ? `${config.question || config.name}\n${caption}`
                   : config.name
               }
               sx={{
@@ -534,23 +556,33 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       {run?.status === "completed" &&
         (inHub ? (
           // Numbers only in the hub ("24 of 24 sessions"); the full line is
-          // its tooltip.
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            title={`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
-          </Typography>
+          // its tooltip. Beside them the day and time it ran: two reports made
+          // from one template have the same name.
+          <Stack direction="row" justifyContent="space-between" gap={1}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={when}
+              noWrap
+            >
+              {formatWhen(run.finished_at || run.created_at)}
+            </Typography>
+          </Stack>
         ) : (
           <Typography
             variant="caption"
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
-            {formatCount(run.sample_size)}{" "}
+            {formatCount(readOf(run))} of {formatCount(run.sample_size)}{" "}
             {unitWord(config.unit, run.sample_size)} analysed
           </Typography>
         ))}
@@ -718,7 +750,8 @@ export default function ReportRail({
       component="nav"
       aria-label="Reports"
       sx={{
-        width: RAIL_WIDTH,
+        // On a phone the open list has the page to itself.
+        width: { xs: "100%", md: RAIL_WIDTH },
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
@@ -736,8 +769,7 @@ export default function ReportRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            {/* The hub's tab is Reports; on Observe the page is Insights. */}
-            {inHub ? "Reports" : "Insights"}
+            Insights
           </Typography>
           <Button
             size="small"

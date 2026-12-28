@@ -475,6 +475,7 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript(
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch(
             "simulate.utils.websocket_notifications.schedule_environment_update",
             side_effect=RuntimeError("offline") if publish_fails else None,
@@ -528,6 +529,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_voice),
         patch.object(alk_sim, "call_errored", return_value=False),
@@ -570,6 +572,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_chat),
         patch.object(alk_sim, "call_errored", return_value=False),
@@ -610,6 +613,7 @@ def test_calculate_csat_skips_cua_call_with_zero_evidence() -> None:
     qs.get.return_value = call
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch.object(alk_sim, "_is_hosted_call", return_value=False),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=None),

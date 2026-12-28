@@ -20,6 +20,7 @@ from rest_framework.exceptions import AuthenticationFailed
 
 from accounts.authentication import (
     _cache_transport_category,
+    access_token_cache_digest,
     custom_exception_handler,
     decode_token,
     generate_encrypted_message,
@@ -64,7 +65,11 @@ def test_optional_cache_failure_preserves_valid_session(user, access, error, ope
         cache.get.return_value = (
             None
             if operation in ("get", "fill")
-            else {"user": user, "token": token, "non_saml_v1": operation == "refresh"}
+            else {
+                "user": user,
+                "token_digest": access_token_cache_digest(token),
+                "non_saml_v1": operation == "refresh",
+            }
         )
         getattr(
             cache, "set" if operation in ("fill", "refresh") else operation
@@ -119,7 +124,11 @@ def test_revoked_warm_token_is_not_revived_by_failed_eviction(user, access):
     row, token = access
     AuthToken.objects.filter(pk=row.pk).update(is_active=False)
     with patch("accounts.authentication.cache") as cache:
-        cache.get.return_value = {"user": user, "token": token, "non_saml_v1": True}
+        cache.get.return_value = {
+            "user": user,
+            "token_digest": access_token_cache_digest(token),
+            "non_saml_v1": True,
+        }
         cache.delete.side_effect = TimeoutError("secret")
         with pytest.raises(AuthenticationFailed):
             decode_token(token)

@@ -85,9 +85,10 @@ function listEvals(evals) {
 const evalReads = () =>
   vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVALS_URL);
 
-// With a role, the page is rendered for someone signed in with it; without
-// one, before the role is known (as WhyPage.test renders it).
-function renderPage({ role } = {}) {
+// With a role or a user, the page is rendered for someone signed in (a user
+// alone: before the role is known); with neither, before anyone is (as
+// WhyPage.test renders it).
+function renderPage({ role, user = null } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -106,8 +107,8 @@ function renderPage({ role } = {}) {
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        {role ? (
-          <AuthContext.Provider value={{ authenticated: true, role }}>
+        {role || user ? (
+          <AuthContext.Provider value={{ authenticated: true, role, user }}>
             {page}
           </AuthContext.Provider>
         ) : (
@@ -265,7 +266,7 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);
@@ -364,7 +365,7 @@ describe("Alerts from an explanation", () => {
       openMenu();
       await settle();
       expect(
-        screen.getByRole("menuitem", { name: "Add a release marker" }),
+        screen.getByRole("menuitem", { name: "Mark a change" }),
       ).toBeInTheDocument();
       expect(alertItems()).toHaveLength(0);
     },
@@ -388,7 +389,7 @@ describe("Alerts from an explanation", () => {
     openMenu();
     await waitFor(() => expect(evalReads()).toHaveLength(2));
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
 
@@ -421,10 +422,64 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);
+  });
+
+  // Alerts' daily cost reads the project's spend over the last 24 hours, so
+  // a day's normal range is watched with no eval list. An hour's range has
+  // no 24-hour equivalent, so it offers none.
+  it("offers a cost alert outside the normal range on the last 24 hours' spend", async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { status: true } });
+    const cost = withMetric(
+      { type: "system_metric", id: "cost" },
+      noiseResult({ lo: 300, hi: 544.56 }),
+    );
+    state.query = loaded(cost);
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...cost,
+      request: {
+        ...cost.request,
+        window: { ...cost.request.window, bucket: "day" },
+      },
+    });
+    renderPage();
+    const drawer = await openAlert("Alert outside range");
+    expect(evalReads()).toHaveLength(0);
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      "Cost above $544.56 a day",
+    );
+    const checked = within(drawer).getByText(
+      "Checked every hour, on the last 24 hours",
+    );
+    expect(countWords(checked.textContent)).toBeLessThanOrEqual(8);
+    expect(within(drawer).queryByRole("textbox")).toBeNull();
+    create(drawer);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/user-alerts/", {
+      name: "Cost above $544.56 a day",
+      project: "p1",
+      metric_type: "daily_cost",
+      threshold_type: "static",
+      threshold_operator: "greater_than",
+      critical_threshold_value: 544.56,
+      alert_frequency: 60,
+      filters: {},
+    });
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(
+      "Alert created: Cost above $544.56 a day",
+    );
   });
 
   it("keeps the drawer open and says why when the create fails, with no success toast", async () => {
@@ -495,9 +550,35 @@ describe("Alerts from an explanation", () => {
     expect(createButton(second)).toBeEnabled();
   });
 
+  // Cost has Alerts' daily cost: a rise is watched for a repeat once it has
+  // recovered, and not while it still stands, when the alert would fire at
+  // once.
+  it("offers a repeat of a rise in cost only once it has recovered", async () => {
+    const cost = { type: "system_metric", id: "cost" };
+    const change = withChange({ direction: "up", delta: 4 });
+    state.query = loaded(withMetric(cost, { change }));
+    const { unmount } = renderPage();
+    openMenu();
+    expect(
+      screen.getByRole("menuitem", { name: "Mark a change" }),
+    ).toBeInTheDocument();
+    expect(alertItems()).toHaveLength(0);
+    unmount();
+
+    state.query = loaded({
+      ...withMetric(cost, { change }),
+      truth_status: "recovered",
+    });
+    renderPage();
+    const drawer = await openAlert("Alert on repeat");
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      "Cost averaging above $96 an hour",
+    );
+    expect(evalReads()).toHaveLength(0);
+  });
+
   it.each([
     ["error rate", { type: "system_metric", id: "error_rate" }],
-    ["cost", { type: "system_metric", id: "cost" }],
     ["span count", { type: "system_metric", id: "span_count" }],
   ])("offers no alert for %s, which no alert type watches", (_, metric) => {
     const change = withChange({ direction: "up", delta: 4 });
@@ -505,7 +586,7 @@ describe("Alerts from an explanation", () => {
     renderPage();
     openMenu();
     expect(
-      screen.getByRole("menuitem", { name: "Add a release marker" }),
+      screen.getByRole("menuitem", { name: "Mark a change" }),
     ).toBeInTheDocument();
     expect(alertItems()).toHaveLength(0);
     expect(evalReads()).toHaveLength(0);
@@ -567,5 +648,141 @@ describe("Alerts from an explanation", () => {
     renderPage();
     expect(screen.getByText("not found page")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  });
+});
+
+describe("A topic's alert from its explanation", () => {
+  const TOPIC_ID = "5b1e7c2a-0000-4000-8000-0000000000a1";
+  const TOPIC_ALERTS = "/tracer/topics/alerts/";
+  const NAME = "Resolution rate on Refund status drops 10+ points";
+
+  // A live topic's daily resolution rate that dropped and has recovered
+  // since, so a repeat can be watched for whatever the day.
+  const topicExplanation = () => {
+    const base = explanation();
+    const metric = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      name: "Refund status",
+      unit: "sessions",
+      higher_is_better: true,
+      measure_label: "Resolution rate",
+    };
+    return explanation({
+      metric,
+      truth_status: "recovered",
+      request: {
+        ...base.request,
+        metric,
+        label: "Resolution rate",
+        window: { ...base.request.window, bucket: "day" },
+      },
+    });
+  };
+
+  function listTopicAlerts(alerts) {
+    vi.mocked(axios.get).mockImplementation(async (url) =>
+      url === TOPIC_ALERTS
+        ? { data: { status: true, result: { alerts } } }
+        : { data: { status: true, result: null } },
+    );
+  }
+
+  const topicReads = () =>
+    vi.mocked(axios.get).mock.calls.filter(([url]) => url === TOPIC_ALERTS);
+
+  beforeEach(() => {
+    state.query = loaded(topicExplanation());
+    listTopicAlerts([]);
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { status: true, result: { alert: { id: "a1" } } },
+    });
+  });
+
+  it("creates Topics' own drop alert, sent to the email given", async () => {
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    // No eval list: a topic's alert is Topics' own.
+    expect(evalReads()).toHaveLength(0);
+    expect(within(drawer).getByTestId("why-alert-name")).toHaveTextContent(
+      NAME,
+    );
+    expect(
+      within(drawer).getByText("Checked every hour, on the last 24 hours"),
+    ).toBeInTheDocument();
+    const email = await within(drawer).findByRole("textbox", {
+      name: /Email recipient/,
+    });
+    expect(email).toHaveValue("ana@example.com");
+    expect(topicReads()[0][1]).toMatchObject({
+      params: { project_id: "p1", topic_id: TOPIC_ID },
+    });
+    create(drawer);
+
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith(TOPIC_ALERTS, {
+      project_id: "p1",
+      topic_id: TOPIC_ID,
+      lens: "want",
+      kind: "measure_drop_points",
+      measure: "resolution_rate",
+      threshold: 0.1,
+      name: NAME,
+      emails: ["ana@example.com"],
+    });
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert created: ${NAME}`);
+    await closed("Alert on repeat");
+  });
+
+  it("confirms and closes on the save, not once the lists refresh", async () => {
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    await within(drawer).findByRole("textbox", { name: /Email recipient/ });
+    // Every read after the save hangs, as a slow refresh would.
+    vi.mocked(axios.get).mockImplementation(() => new Promise(() => {}));
+    create(drawer);
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert created: ${NAME}`);
+    await closed("Alert on repeat");
+  });
+
+  it("asks for an email before creating one", async () => {
+    renderPage();
+    const drawer = await openAlert("Alert on repeat");
+    const email = await within(drawer).findByRole("textbox", {
+      name: /Email recipient/,
+    });
+    expect(createButton(drawer)).toBeDisabled();
+    fireEvent.change(email, { target: { value: "ops@example.com" } });
+    expect(createButton(drawer)).toBeEnabled();
+  });
+
+  it("says it changes the topic's alert already watching a drop, and keeps where it sends", async () => {
+    listTopicAlerts([
+      {
+        id: "old",
+        name: "Topic · Refund status · resolution rate drops 5 points",
+        topic_id: TOPIC_ID,
+        lens: "want",
+        kind: "measure_drop_points",
+      },
+    ]);
+    renderPage({ user: { email: "ana@example.com" } });
+    const drawer = await openAlert("Alert on repeat");
+    const replaces = await within(drawer).findByTestId("why-alert-replaces");
+    expect(replaces).toHaveTextContent(
+      "Topic · Refund status · resolution rate drops 5 points",
+    );
+    expect(within(drawer).queryByRole("textbox")).toBeNull();
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Update alert" }),
+    );
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty("emails");
+    await waitFor(() => expect(toasts("success")).toHaveLength(1));
+    expect(toasts("success")[0][0]).toBe(`Alert updated: ${NAME}`);
   });
 });

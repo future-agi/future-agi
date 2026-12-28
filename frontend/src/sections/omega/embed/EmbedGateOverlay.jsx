@@ -24,6 +24,8 @@ import { EMBED_STATUS } from "./use-embed-session";
 //   pasted. Without it (the Console), the panel is unchanged.
 // - `copy.waitingNote` is one sentence under the spinner, e.g. that this
 //   attempt has no key and will ask for the link.
+// - `copy.slow` ({ note, retry }) is the sentence and the retry button under the
+//   spinner once the wait has become long (`slow`).
 
 const ICON = {
   [EMBED_STATUS.needsKey]: "key",
@@ -42,6 +44,7 @@ function waitingText(status, label, copy) {
 export default function EmbedGateOverlay({
   status,
   diagnosis,
+  slow = false,
   label,
   copy,
   openHref,
@@ -53,8 +56,11 @@ export default function EmbedGateOverlay({
     status === EMBED_STATUS.checking ||
     status === EMBED_STATUS.diagnosing;
   const text = gateCopy(status, { label, diagnosis, copy });
-  const action = copy?.action?.(status) || null;
-  const waitingNote = waiting ? copy?.waitingNote : null;
+  const slowCopy = waiting && slow ? copy?.slow : null;
+  const action =
+    copy?.action?.(status) ||
+    (slowCopy ? { label: slowCopy.retry, onClick: onRetry } : null);
+  const waitingNote = waiting ? slowCopy?.note || copy?.waitingNote : null;
 
   const openDirectly = () => {
     if (openHref) window.open(openHref, "_blank", "noopener,noreferrer");
@@ -222,6 +228,7 @@ EmbedGateOverlay.propTypes = {
     cause: PropTypes.string,
     origin: PropTypes.string,
   }),
+  slow: PropTypes.bool,
   label: PropTypes.string.isRequired,
   copy: PropTypes.shape({
     connecting: PropTypes.string,
@@ -236,6 +243,10 @@ EmbedGateOverlay.propTypes = {
     }),
     diagnosis: PropTypes.func,
     waitingNote: PropTypes.node,
+    slow: PropTypes.shape({
+      note: PropTypes.string.isRequired,
+      retry: PropTypes.string.isRequired,
+    }),
     action: PropTypes.func,
   }),
   openHref: PropTypes.string,

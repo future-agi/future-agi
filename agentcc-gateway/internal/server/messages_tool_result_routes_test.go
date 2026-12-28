@@ -39,14 +39,13 @@ func messagesToolResultRoute(t *testing.T, route string) (*managedTestGateway, s
 	return g, model
 }
 
-// Image-only, mixed and other media tool results must receive the same actionable
+// Documents, audio and video in tool results must receive the same actionable
 // refusal on every canonical entry, before any attempt or credit hold.
-func TestMessagesToolResultImagesAllCanonicalRoutes(t *testing.T) {
+func TestMessagesToolResultMediaAllCanonicalRoutes(t *testing.T) {
 	for _, route := range []string{"credit_direct", "byok_direct", "byok_model_fallback", "byok_credit_fallback"} {
 		for _, stream := range []bool{false, true} {
 			for _, image := range []struct{ name, content string }{
-				{"image_only", `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cmV2aWV3LWltYWdl"}}]`},
-				{"text_and_image", `[{"type":"text","text":"review-caption"},{"type":"image","source":{"type":"url","url":"https://image.example.invalid/review.png"}}]`},
+				{"image_and_document", `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cmV2aWV3LWltYWdl"}},{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`},
 				{"document", `[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"cGRm"}}]`},
 				{"audio", `[{"type":"audio","source":{"type":"base64","media_type":"audio/wav","data":"YXVkaW8="}}]`},
 				{"video", `[{"type":"video","source":{"type":"url","url":"https://example.invalid/video.mp4"}}]`},
@@ -78,14 +77,18 @@ func TestMessagesToolResultImagesAllCanonicalRoutes(t *testing.T) {
 	}
 }
 
-// Check actual rewritten attempts, not only status: text tool results and
-// top-level images still reach the selected provider, including billed fallback.
+// Check actual rewritten attempts, not only status: text and pictures in tool
+// results and top-level images reach the selected provider, including billed fallback.
 func TestMessagesToolResultCanonicalPositiveControls(t *testing.T) {
 	for _, route := range []string{"credit_direct", "byok_direct", "byok_model_fallback", "byok_credit_fallback"} {
 		for _, stream := range []bool{false, true} {
 			for _, control := range []struct{ name, content, want string }{
 				{"string", `"tool result text"`, `"content":"tool result text"`},
 				{"text_blocks", `[{"type":"text","text":"tool result "},{"type":"text","text":"text"}]`, `"content":"tool result text"`},
+				{"image_only", `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"cmV2aWV3LWltYWdl"}}]`,
+					`"content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,cmV2aWV3LWltYWdl"}}]`},
+				{"text_and_image", `[{"type":"text","text":"review-caption"},{"type":"image","source":{"type":"url","url":"https://image.example.invalid/review.png"}}]`,
+					`"content":[{"type":"text","text":"review-caption"},{"type":"image_url","image_url":{"url":"https://image.example.invalid/review.png"}}]`},
 				{"top_level_image", "", "data:image/png;base64,cmV2aWV3LWltYWdl"},
 			} {
 				t.Run(fmt.Sprintf("%s/stream=%v/%s", route, stream, control.name), func(t *testing.T) {

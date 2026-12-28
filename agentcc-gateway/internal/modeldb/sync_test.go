@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -402,9 +403,25 @@ func catalogueOfSize(size int) string {
 	return body + strings.Repeat(" ", size-len(body))
 }
 
-// The body limit is 64 MiB: a body of exactly that size is accepted, one byte
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type failOnReadCloser struct{ readCalled atomic.Bool }
+
+func (f *failOnReadCloser) Read([]byte) (int, error) {
+	f.readCalled.Store(true)
+	return 0, errors.New("unexpected body read")
+}
+
+func (*failOnReadCloser) Close() error { return nil }
+
+// The body limit is 16 MiB: a body of exactly that size is accepted, one byte
 // more is rejected and leaves the catalogue as it was.
 func TestSync_BodyLimit(t *testing.T) {
+	if maxCatalogueBytes != 16<<20 {
+		t.Fatalf("maxCatalogueBytes = %d, want %d (16 MiB)", maxCatalogueBytes, 16<<20)
+	}
 	t.Run("at the limit", func(t *testing.T) {
 		f := newFakeCatalogue(t, catalogueOfSize(maxCatalogueBytes))
 		s, _, c := newTestSyncer(f.URL, 100)
@@ -427,6 +444,28 @@ func TestSync_BodyLimit(t *testing.T) {
 		}
 		if _, ok := ptr.Load().Get("fetched-0"); ok {
 			t.Error("the oversize catalogue was loaded")
+		}
+	})
+	t.Run("oversize content-length rejected before read", func(t *testing.T) {
+		s, _, c := newTestSyncer("https://catalogue.example.test/litellm.json", 100)
+		body := &failOnReadCloser{}
+		s.client = &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: maxCatalogueBytes + 1,
+					Body:          body,
+				}, nil
+			}),
+		}
+
+		s.syncOnce(context.Background(), 30*time.Second)
+
+		if body.readCalled.Load() {
+			t.Error("body was read despite oversize Content-Length")
+		}
+		if info := c.Info(); info.Source != SourceBundled || !strings.Contains(info.LastError, "larger than") {
+			t.Errorf("oversize Content-Length was not rejected: %+v", info)
 		}
 	})
 }
@@ -775,5 +814,39 @@ func TestSync_HalfOfBundledRoundsUp(t *testing.T) {
 
 	if info := c.Info(); info.Source != SourceBundled || info.LastError == "" {
 		t.Errorf("a fetch of 60 against 121 bundled was accepted: %+v", info)
+	}
+}
+
+// A fallback catalogue holds what its URL serves and nothing else, and a bad
+// fetch leaves it as it was: empty at first, the last good copy after one.
+func TestSync_FallbackCatalogue(t *testing.T) {
+	f := newFakeCatalogue(t, "<html>nope</html>")
+	var ptr atomic.Pointer[ModelDB]
+	c := NewFallbackCatalogue(&ptr)
+	s := NewSyncer(c, f.URL, time.Hour)
+	s.bundledEntries = 100
+
+	s.syncOnce(context.Background(), time.Second)
+	if n := ptr.Load().Count(); n != 0 || c.Info().LastError == "" {
+		t.Fatalf("after a failed first fetch: %d entries, info %+v", n, c.Info())
+	}
+
+	rows := strings.TrimSuffix(catalogueJSON(60, 1e-6), "}") +
+		`,"free":{"litellm_provider":"acme","mode":"chat","input_cost_per_token":0,"output_cost_per_token":0}}`
+	f.body.Store(rows)
+	s.syncOnce(context.Background(), time.Second)
+	for _, bad := range []string{"", "{}", catalogueJSON(49, 1e-6), "<html>nope</html>"} {
+		db := ptr.Load()
+		if n := db.Count(); n != 60 || !db.StatedFree("free", "acme", "") {
+			t.Fatalf("before serving %.20q: %d entries, want the 60 fetched and the free row", bad, n)
+		}
+		if _, ok := db.Get("gpt-4o"); ok {
+			t.Fatal("a bundled model is in the fallback catalogue")
+		}
+		f.body.Store(bad)
+		s.syncOnce(context.Background(), time.Second)
+	}
+	if n := ptr.Load().Count(); n != 60 {
+		t.Fatalf("a bad fetch left %d entries, want 60", n)
 	}
 }

@@ -544,6 +544,44 @@ def test_ch_only_delete_with_remapped_alias_targets_canonical_survivor(overlay_e
     assert foreign_overlay.bookmarked is True
 
 
+@pytest.mark.django_db
+def test_a_repeated_session_delete_queues_its_span_tombstones_again(overlay_env):
+    # The marker was written but the queued task was lost: the session is still
+    # listed, and deleting it again is the way out. A marker in a project
+    # outside the caller's scope stays not found.
+    env = overlay_env
+    session_id, foreign_id = str(uuid.uuid4()), str(uuid.uuid4())
+    for marked_id, project in (
+        (session_id, env["project_a"]),
+        (foreign_id, env["project_b"]),
+    ):
+        TraceSessionOverlay._base_manager.create(
+            trace_session_id=marked_id, project_id=project.id, deleted=True
+        )
+    client = _jwt_client(env["member_a"], env["org"], env["ws_a"])
+    writer_client = mock.Mock()
+    with (
+        mock.patch(
+            "tracer.services.clickhouse.v2.trace_session_dict_reader._get_client",
+            return_value=_fake_ch_reader_client([]),
+        ),
+        mock.patch(
+            "tracer.services.clickhouse.v2.curated_writer._get_client",
+            return_value=writer_client,
+        ),
+        mock.patch(
+            "tracer.services.clickhouse.v2.span_writer.retire_session_spans_on_commit"
+        ) as retire,
+    ):
+        again = client.delete(f"/tracer/trace-session/{session_id}/")
+        outside = client.delete(f"/tracer/trace-session/{foreign_id}/")
+
+    assert again.status_code == status.HTTP_204_NO_CONTENT, again.content
+    assert outside.status_code == status.HTTP_404_NOT_FOUND, outside.content
+    retire.assert_called_once_with(env["project_a"].id, [session_id])
+    writer_client.insert.assert_not_called()
+
+
 @pytest.mark.django_db(transaction=True)
 def test_unique_index_creation_race_handles_foreign_and_same_owner():
     env = _build_overlay_env()
@@ -829,3 +867,29 @@ def test_ch_session_detail_read_keeps_its_gate_after_the_scoped_read(overlay_env
         resolved = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
 
     assert resolved is None
+
+
+@pytest.mark.django_db
+def test_ch_session_detail_resolves_when_the_workspace_has_too_many_projects_to_bind(
+    overlay_env,
+):
+    env = overlay_env
+    session_id = str(uuid.uuid4())
+    first_seen = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
+
+    def resolve(project):
+        client = _fake_ch_reader_client(
+            [(session_id, session_id, "ext-live", first_seen, str(project.id))]
+        )
+        reader = "tracer.services.clickhouse.v2.trace_session_dict_reader"
+        with (
+            mock.patch(f"{reader}._get_client", return_value=client),
+            mock.patch(f"{reader}._MAX_BOUND_PROJECT_IDS", 1),
+        ):
+            fields = _resolve_ch_session_fields(_workspace_a_request(env), session_id)
+        # Workspace A has two projects, more than the limit set here.
+        assert "pids" not in client.query.call_args.kwargs["parameters"]
+        return fields
+
+    assert resolve(env["project_a"])["project_id"] == str(env["project_a"].id)
+    assert resolve(env["other_org_project"]) is None

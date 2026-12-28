@@ -19,9 +19,11 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccWebhook.encrypted_headers`` and ``encrypted_secret``
   - ``agentcc.AgentccMCPCredential.encrypted_secret`` and ``encrypted_refresh``
   - ``agentcc.AgentccMCPConnectState.encrypted_verifier``
+  - ``agentcc.AgentccMCPUpstreamClient.encrypted_secret``
   - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
   - ``agentcc.AgentccMCPVendorConnection.encrypted_session`` and ``encrypted_endpoint``
   - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
+  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``agentcc.AgentccManagedUpstreamKey.encrypted_key``
@@ -85,7 +87,10 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
-from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+from agentcc.models.mcp_upstream_oauth import (
+    AgentccMCPConnectState,
+    AgentccMCPUpstreamClient,
+)
 from agentcc.models.mcp_vendor import (
     AgentccMCPVendorBinding,
     AgentccMCPVendorCleanup,
@@ -146,6 +151,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
     (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
     (AgentccMCPConnectState, ("encrypted_verifier",)),
+    (AgentccMCPUpstreamClient, ("encrypted_secret",)),
     (AgentccMCPVendorBinding, ("encrypted_bearer",)),
     (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
     (AgentccMCPVendorCleanup, ("encrypted_session",)),

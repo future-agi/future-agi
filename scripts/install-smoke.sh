@@ -86,6 +86,29 @@ smoke_send_trace() {
     echo "OTLP/HTTP ingest on $SMOKE_OTLP answered ${code:-nothing}: $(head -c 300 "$RUNNER_TEMP/otlp-response.txt" || true)" >&2
     return 1
   fi
+  # The Standalone install job's smoke step (GITHUB_JOB=standalone-install in
+  # .github/workflows/standalone-ci.yml) calls this once, with the app up and
+  # signed in to, and calls no check of its own for stored files: they are
+  # read here, after the trace went in (smoke_object_reads). Its output stays
+  # in RUNNER_TEMP/object-reads.txt; when a read fails, the failing reads go
+  # to stderr and this fails. Then the generated object storage keys are
+  # checked on a container of their own (smoke_generated_keys, output in
+  # RUNNER_TEMP/generated-keys.txt, failures on stderr likewise);
+  # FAGI_GENERATED_KEYS_CHECK=skip leaves that out. Other jobs and callers
+  # send the trace only.
+  if [ "${GITHUB_JOB:-}" = standalone-install ]; then
+    if ! smoke_object_reads > "$RUNNER_TEMP/object-reads.txt" 2>&1; then
+      echo "stored files read through the published object-storage port:" >&2
+      grep -v '^PASS  ' "$RUNNER_TEMP/object-reads.txt" >&2 || true
+      return 1
+    fi
+    if [ "${FAGI_GENERATED_KEYS_CHECK:-}" != skip ] \
+        && ! smoke_generated_keys > "$RUNNER_TEMP/generated-keys.txt" 2>&1; then
+      echo "generated object storage keys, on a container started with .env.example's keys:" >&2
+      grep -v '^PASS  ' "$RUNNER_TEMP/generated-keys.txt" >&2 || true
+      return 1
+    fi
+  fi
 }
 
 # token, project: the trace smoke_send_trace sent reads back through the
@@ -101,6 +124,28 @@ smoke_trace_readable() {
       --data-urlencode page_number=0 --data-urlencode page_size=10 \
     > "$RUNNER_TEMP/spans.json" || return 1
   grep -q '"llm.call"' "$RUNNER_TEMP/spans.json" && grep -q 'Paris' "$RUNNER_TEMP/spans.json"
+}
+
+# Standalone only, in the install's directory: stored files read from this
+# host through the published object-storage port, as a browser reads them. A
+# public object answers, an agent-fix/ object answers only when presigned, and
+# a dataset image loads (deploy/tests/standalone-object-reads.sh). Names each
+# read that did not on stderr. smoke_send_trace runs it in the Standalone
+# install job.
+smoke_object_reads() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/../deploy/tests/standalone-object-reads.sh"
+}
+
+# Standalone only: a container of its own from the image the job built
+# (futureagi/standalone:local), started with the keys docker compose takes
+# from .env.example (the default user, the CHANGEME- placeholder password).
+# Its object storage gets generated keys in a 0640 file, the app signs with
+# them and reads and writes objects, and a restart keeps the same pair
+# (deploy/tests/standalone-generated-keys.sh). The install under test is left
+# alone. Names what did not hold on stderr. smoke_send_trace runs it in the
+# Standalone install job.
+smoke_generated_keys() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/../deploy/tests/standalone-generated-keys.sh"
 }
 
 # tag, service...: every running container of each service (docker compose ps

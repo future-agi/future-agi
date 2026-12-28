@@ -32,6 +32,9 @@ def test_repeated_rehost_reuses_detected_format_object_and_stored_size():
     audio_bytes = b"wav-recording"
     with (
         patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
+        patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,
         ),
@@ -88,6 +91,9 @@ def test_rehost_storage_key_isolated_by_provider():
         return f"https://fi-customer-data.s3.amazonaws.com/{object_key}"
 
     with (
+        patch(
+            "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission"
+        ),
         patch(
             "simulate.temporal.utils.async_storage._is_fagi_storage_url",
             return_value=False,

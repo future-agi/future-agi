@@ -11,10 +11,12 @@ grouping's groups (CONTRACT §2.3).
    and a fact plus assignments for every sampled unit.
 2. The last 30 days are sorted: this week first, then days 8-30. Each page of
    up to 1,000 unit ids (``topics_enable_backfill_ids``) is read 50 at a time
-   through topics-2's ``topics_drain_batch``, one batch at a time to enforce the project credit cap, then the
-   progress is recorded (``topics_enable_progress``). The first sort reads at
-   most 20,000 units (CONTRACT C1); a project whose AI credits run out stops
-   there, paused.
+   through topics-2's ``topics_drain_batch``, one batch at a time to enforce
+   the project credit cap. The progress is recorded after the first topics
+   and after each batch (``topics_enable_progress``), so the page follows the
+   sort, and a sort turned off meanwhile stops within a batch. The first sort
+   reads at most 20,000 units (CONTRACT C1); a project whose AI credits run
+   out stops there, paused.
 3. ``topics_enable_finish`` turns the project live. A failure turns Topics
    back off (``topics_enable_fail``); the topics already written are kept,
    and a retry skips the lenses that have them.
@@ -61,6 +63,12 @@ BUILTIN_LENS_IDS = ("want", "short", "feel")
 OTHER = "Other"
 LICENSE_CODE = "license"
 FAILED_CODE = "failed"
+MODEL_CODE = "model_unavailable"
+# Why a start failed, kept as the config's paused_reason (16 characters at
+# most) once Topics is off: the models refused this install, or anything
+# else.
+NO_MODEL = "no_model"
+TURN_ON_FAILED = "start_failed"
 ENABLE_ERROR = "TopicsEnableError"
 PREVIEW_ERROR = "TopicsPreviewError"
 WINDOW_DAYS = 30
@@ -70,6 +78,11 @@ WINDOW_NAMES = tuple(name for name, _, _ in WINDOWS)
 PAGE_LIMIT = 1000
 BATCH = 50
 PARALLEL_BATCHES = 1
+# Recording the progress after the first topics and after each batch, not once
+# a page, changed the steps a sort schedules. A sort running when this ships
+# replays without the marker and keeps its steps to its end (a sort takes hours
+# at most); keep the old path until none can be left.
+_STEPS_PATCH = "topics-sort-progress-per-batch-v1"
 # The most units the first sort reads (CONTRACT C1).
 BACKFILL_MAX_UNITS = 20000
 SAMPLE_SIZE = 500
@@ -85,13 +98,44 @@ DISCOVER_RETRY = RetryPolicy(
     maximum_attempts=2,
     backoff_coefficient=2.0,
 )
-PAGE_TIMEOUT = timedelta(minutes=5)
-PAGE_RETRY = RetryPolicy(maximum_attempts=3)
+# One page of unit ids counts the scope in its window and reads up to
+# PAGE_LIMIT ids from ClickHouse. On a big project, or a busy one, that takes
+# minutes: a five-minute bound cancelled every attempt and the start failed.
+# The bound is sized for the biggest project instead, and the heartbeat (the
+# activity beats while it reads) notices a lost worker within two minutes.
+# A cancelled page is read again from the same cursor, and the units sorted
+# before it are left out (``run_backfill_ids``), so a retry resumes.
+PAGE_TIMEOUT = timedelta(minutes=30)
+PAGE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=10),
+    maximum_interval=timedelta(minutes=2),
+    maximum_attempts=3,
+    backoff_coefficient=2.0,
+)
 DRAIN_TIMEOUT = timedelta(minutes=15)
 DRAIN_RETRY = RetryPolicy(maximum_attempts=3)
-STEP_TIMEOUT = timedelta(minutes=1)
-STEP_RETRY = RetryPolicy(maximum_attempts=3)
-FAIL_TIMEOUT = timedelta(seconds=30)
+# Progress and finish are one locked config write each, yet under load they
+# wait for a database connection: minutes, not one, with backoff between
+# attempts so a busy database gets the time to answer.
+STEP_TIMEOUT = timedelta(minutes=5)
+STEP_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+    backoff_coefficient=2.0,
+)
+# Recording a failed start is what lets the person try again, so it outlasts
+# a busy database (about ten minutes of attempts) rather than giving up after
+# three 30-second tries and leaving the project "backfilling" with nothing
+# sorting it. Should even that fail, the setup read settles the stalled start
+# itself (``tracer.services.topics.enable_state``).
+FAIL_TIMEOUT = timedelta(minutes=5)
+FAIL_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=12,
+    backoff_coefficient=2.0,
+)
 # The failures whose detail is a code the setup page explains.
 SHOWN_ERRORS = {"CapabilityDenied", PREVIEW_ERROR}
 PREVIEW_TIMEOUT = timedelta(minutes=60)
@@ -209,6 +253,17 @@ def enabled_lenses(lenses) -> list:
     return picked
 
 
+def lens_off(lenses, lens_id) -> bool:
+    """Whether the stored lens ``lens_id`` is switched off in Topics
+    settings: its sort stops there and reads nothing more."""
+    return any(
+        isinstance(entry, dict)
+        and lens_id_of(entry) == str(lens_id)
+        and entry.get("enabled") is False
+        for entry in lenses or []
+    )
+
+
 def _project(project_id):
     from tracer.models.project import Project
 
@@ -282,6 +337,16 @@ def _read_unit_ids(project, unit: str, window) -> list[str] | None:
     facts = store.facts(project, unit=unit, window=window).order_by("-started_at")
     ids = list(facts.values_list("unit_id", flat=True)[:SAMPLE_SIZE])
     return ids or None
+
+
+def _held_facts(store, project, unit: str, unit_ids, window) -> dict:
+    """{unit id: its live fact's id} of the units discovery may read (the
+    window's when it draws its own sample), taken before it reads them: a
+    unit that has lost that fact by the time the reading is stored was
+    removed meanwhile."""
+    scope = {"unit_ids": set(unit_ids)} if unit_ids else {"window": window}
+    facts = store.facts(project, unit=unit, **scope)
+    return dict(facts.values_list("unit_id", "pk"))
 
 
 def _window(days_from: int = 0, days_to: int = WINDOW_DAYS, end=None):
@@ -359,6 +424,28 @@ def _signals(reading: dict) -> dict:
     }
 
 
+def _fact_metrics(numbers: dict | None, text_metrics: dict | None) -> dict:
+    """A fact's numbers: topics-2's for the unit, else the unit text's mapped
+    to the same keys (as the drain does). The unit text's own metrics also
+    carry one source trace id per trace of the unit: those are never stored
+    (a long session's would outgrow the fact's window index row)."""
+    if numbers:
+        return dict(numbers)
+    raw = dict(text_metrics or {})
+    duration_s = raw.get("duration_s")
+    return {
+        "cost_usd": raw.get("cost"),
+        "latency_ms": raw.get("latency_ms"),
+        "tokens": raw.get("tokens"),
+        "error_count": raw.get("errors"),
+        "traces": raw.get("traces"),
+        "turns": raw.get("turns"),
+        "duration_ms": duration_s * 1000
+        if isinstance(duration_s, int | float)
+        else None,
+    }
+
+
 def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
     """(attrs, metrics, evals) per unit, through topics-2's ``unit_data``;
     empty where it is absent or can't be read."""
@@ -368,32 +455,39 @@ def _unit_data(project_id, unit: str, unit_ids: list[str], window) -> tuple:
         return {}, {}, {}
     if not unit_ids:
         return {}, {}, {}
+    from tracer.services.analysis_retention import AnalysisSourceExpired
+
     read = []
     for name in ("attrs_for_units", "metrics_for_units", "evals_for_units"):
         try:
             read.append(
                 getattr(unit_data, name)(str(project_id), unit, unit_ids, window) or {}
             )
+        except AnalysisSourceExpired:
+            # What was deleted can't be told apart now: the step is tried
+            # again, as when the units can't be loaded for the same reason.
+            raise
         except Exception:  # noqa: BLE001 - a fact is still written without them
             logger.exception("topics_enable_unit_data_unread", part=name)
             read.append({})
     return tuple(read)
 
 
-def _charge(organization, project, readings: dict, spend, lenses) -> None:
-    """Bills the units read with the model (never those read in basic mode,
-    CONTRACT Q2) on Topics' own credit line."""
+def _charge(organization, project, readings: dict, spend, lenses, progress):
+    """Records what the units read with the model owe (never those read in
+    basic mode, CONTRACT Q2) on Topics' own credit line. Returns what sends
+    it to the usage meter, to call once the transaction is over, or None."""
     read = sum(1 for r in readings.values() if r.get("reading_mode") != "basic")
     if not read:
-        return
+        return None
     try:
         from ee.agenthub.topics import billing
     except ImportError:
-        return
+        return None
     from ee.agenthub.topics.drain import batch_source_id
 
-    source = batch_source_id(project.pk, "setup", [*readings, *lenses])
-    billing.charge_units(organization, project, read, spend, source)
+    source = batch_source_id(project.pk, "setup", [*readings, *lenses], progress)
+    return billing.owe_units(organization, project, read, spend, source)
 
 
 # ─── Step 1: the first topics ────────────────────────────────────────────────
@@ -475,6 +569,16 @@ def _write_lens(project, lens_id: str, topics: list[dict], vectors: dict, embed_
     return sorted_into, count
 
 
+def _attribute_only(specs) -> bool:
+    """Whether every lens spec is a grouping split by an attribute."""
+    from ee.agenthub.topics import attribute_lens, summarise
+
+    try:
+        return attribute_lens.only(summarise.resolve_lenses(specs))
+    except ValueError:
+        return False
+
+
 def _fact_fields(reading: dict, lens_ids: list[str], vectors_by_lens, unit_id):
     lens_readings = {}
     for lens_id in lens_ids:
@@ -522,6 +626,7 @@ def run_enable_discover(input: dict) -> dict:
         specs = [
             stored.get(lens_id, lens_id) if lens_id not in BUILTIN_LENS_IDS else lens_id
             for lens_id in requested
+            if not lens_off(config.lenses, lens_id)
         ]
     else:
         specs = enabled_lenses(config.lenses)
@@ -536,6 +641,10 @@ def run_enable_discover(input: dict) -> dict:
     ]
     if not pending:
         return {"topics": 0, "sampled": 0}
+    # A new grouping split by an attribute sorts by stored values: nothing
+    # is read with a model, charged, or held back for credits.
+    by_attribute = bool(requested) and _attribute_only(pending)
+    local = local or by_attribute
     unit = _unit(config, project)
     window = _window()
     unit_ids = (
@@ -552,6 +661,7 @@ def run_enable_discover(input: dict) -> dict:
 
         billing.pause_for_credits(config)
         return {"topics": 0, "sampled": 0, "paused": True}
+    held = _held_facts(store, project, unit, unit_ids, window)
     discover = _discover()
     spend = Spend()
     try:
@@ -563,6 +673,7 @@ def run_enable_discover(input: dict) -> dict:
                 *environment_scope(config.environment),
             ],
             window=window,
+            agent_description=config.agent_description,
             redact_pii=bool(config.redact_pii),
             naming_language=config.naming_language or "",
             sample_size=SAMPLE_SIZE,
@@ -581,7 +692,7 @@ def run_enable_discover(input: dict) -> dict:
     except InsightModelError as exc:
         if exc.code == LICENSE:
             raise _denied() from None
-        raise _failure("model_unavailable", retry=True) from None
+        raise _failure(MODEL_CODE, retry=True) from None
     readings = found.get("readings") or {}
     if not readings:
         # Opting in before the first conversation is valid. The next
@@ -595,6 +706,7 @@ def run_enable_discover(input: dict) -> dict:
         if requested
         else _unit_data(project.id, unit, list(readings), window)
     )
+    send_charge = None
     with transaction.atomic():
         config = store.lock_for_write(project, config)
         sorted_by_lens: dict[str, dict] = {}
@@ -627,17 +739,37 @@ def run_enable_discover(input: dict) -> dict:
                 embed_model,
                 merge_only=bool(requested),
                 source_data=source_data,
+                held=held,
+                chosen=found.get("chosen"),
             )
             if not local:
-                _charge(organization, project, readings, spend, lens_ids)
-            if readings:
-                config.reading_mode = (
-                    "basic"
-                    if any(r.get("reading_mode") == "basic" for r in readings.values())
-                    else "model"
+                send_charge = _charge(
+                    organization,
+                    project,
+                    readings,
+                    spend,
+                    lens_ids,
+                    config.backfill_progress,
                 )
+            # How the project reads is its own: a grouping split by an
+            # attribute was read locally only because it needs no model.
+            # A few units a failing model left to basic mode don't decide it.
+            if readings and not by_attribute:
+                basic = sum(r.get("reading_mode") == "basic" for r in readings.values())
+                config.reading_mode = "basic" if 2 * basic >= len(readings) else "model"
                 config.save(update_fields=["reading_mode", "updated_at"])
+    # The usage meter is on the network: never while the project is locked.
+    if send_charge is not None:
+        send_charge()
     if input.get("initial_ids"):
+        from tracer.services.topics import unread
+
+        # The sweep moves past the units it handed over: the ones not read
+        # are noted, to be tried again.
+        through = {store.canonical_unit_id(unit_id) for unit_id in readings}
+        asked = [store.canonical_unit_id(unit_id) for unit_id in unit_ids or []]
+        failed = [unit_id for unit_id in asked if unit_id not in through]
+        unread.settle(config, failed=failed, through=through, now=_now())
         _launch_layouts(project, config, None)
     logger.info(
         "topics_enable_discovered",
@@ -647,7 +779,14 @@ def run_enable_discover(input: dict) -> dict:
         topics=written,
         cost_usd=round(spend.cost_usd, 6),
     )
-    return {"topics": written, "sampled": int(found.get("sampled") or 0)}
+    # The sort counts these as done, so only the units that were read: the
+    # others come back with its pages. A sweep handed its first units over
+    # (``initial_ids``) and goes on after all of them.
+    drawn = int(found.get("sampled") or 0)
+    return {
+        "topics": written,
+        "sampled": drawn if input.get("initial_ids") else len(readings),
+    }
 
 
 def _write_facts(
@@ -662,12 +801,21 @@ def _write_facts(
     *,
     merge_only: bool,
     source_data: tuple,
+    held: dict | None = None,
+    chosen: dict | None = None,
 ) -> int:
     """A fact per read unit and its assignment per lens. On a new lens of a
     live project (``merge_only``) only that lens's reading and vector are
-    merged into the stored fact."""
+    merged into the stored fact. A unit that has lost the fact ``held`` names
+    (``_held_facts``) is left out, so what was removed does not come back.
+    None, like an empty ``held``, says that no unit had a fact before it was
+    read: none can have lost one, and every reading is stored. Where a model
+    put an answer (``chosen``: {lens: the unit ids it sorted}), the next unit
+    that gives it goes too."""
     try:
-        from tracer.services.topics import store
+        from ee.agenthub.insights.facets import says_nothing
+        from ee.agenthub.topics.choose import statement
+        from tracer.services.topics import same, store
     except ImportError:
         raise _failure("store_unavailable", retry=True) from None
     if not readings or not lens_ids:
@@ -678,6 +826,7 @@ def _write_facts(
         for fact in store.facts(project, unit=unit, unit_ids=set(unit_ids))
     }
     attrs, metrics, evals = source_data
+    held = held or {}
     now = _now()
     written = 0
     for unit_id, reading in readings.items():
@@ -690,11 +839,15 @@ def _write_facts(
         if before is not None:
             lens_readings = {**(before.lens_readings or {}), **lens_readings}
             embeddings = {**(before.embeddings or {}), **embeddings}
+        # The same conversation, met again later, takes this reading.
+        mark = "" if merge_only else str(reading.get("mark") or "")
         if merge_only:
             fields = {"lens_readings": lens_readings, "embeddings": embeddings}
         else:
+            if mark:
+                lens_readings[same.MARK] = mark
             started = _parse_time(reading.get("started_at")) or now
-            unit_metrics = dict(metrics.get(unit_id) or reading.get("metrics") or {})
+            unit_metrics = _fact_metrics(metrics.get(unit_id), reading.get("metrics"))
             duration = unit_metrics.get("duration_ms")
             last_seen = (
                 started + timedelta(milliseconds=float(duration))
@@ -711,9 +864,9 @@ def _write_facts(
                 "sentiment": reading.get("sentiment"),
                 "feeling": str(reading.get("feeling") or ""),
                 "failure_present": bool(reading.get("failure_present")),
-                "failure_mode": str(reading.get("failure_mode") or "")[:255]
-                if reading.get("failure_mode") not in (None, "none")
-                else "",
+                "failure_mode": ""
+                if says_nothing(reading.get("failure_mode"))
+                else str(reading["failure_mode"])[:255],
                 "signals": _signals(reading),
                 "no_tool": bool(reading.get("no_tool")),
                 "silent_failure": bool(reading.get("silent_failure")),
@@ -731,7 +884,16 @@ def _write_facts(
             }
         if embed_model:
             fields["embed_model"] = embed_model
-        fact = store.upsert_fact(project, unit, unit_id, **fields)
+        fact = store.upsert_fact(
+            project,
+            unit,
+            unit_id,
+            replaces=held.get(unit_id),
+            ids=same.reading_ids(project, unit, mark),
+            **fields,
+        )
+        if fact is None:
+            continue
         written += 1
         for lens_id in lens_ids:
             topic_id, sub_id, centroid = sorted_by_lens.get(lens_id, {}).get(
@@ -746,6 +908,11 @@ def _write_facts(
                 distance=_distance(embeddings.get(lens_id), centroid),
                 assigned_by="centroid",
                 taxonomy_version=1,
+                ids=same.answer_ids(
+                    project, lens_id, statement(lens_readings.get(lens_id))
+                )
+                if unit_id in ((chosen or {}).get(lens_id) or ())
+                else (),
             )
     return written
 
@@ -767,8 +934,9 @@ def run_backfill_ids(input: dict) -> dict:
     Without a lens: the units of the scope in the window (``recent`` = the
     last 7 days, ``older`` = days 8-30, both ending when Topics was turned
     on), in the list's hash order, within the coverage share, minus the
-    units already read, up to ``cap - queued``. With a lens: the facts in
-    the window that lack that lens's reading, newest first."""
+    units already read (``kept`` counts those), up to ``cap - queued``; the
+    first page counts the whole sort too (``whole``). With a lens: the facts
+    in the window that lack that lens's reading, newest first."""
     from tracer.services import instant_eval_rows as rows
     from tracer.services.topics import session_source
     from tracer.services.topics.setup_preview import _is_date_item, _window_filter
@@ -785,7 +953,22 @@ def run_backfill_ids(input: dict) -> dict:
     limit = max(1, min(int(input.get("limit") or PAGE_LIMIT), PAGE_LIMIT))
     unit = _unit(config, project)
     if lens:
-        return _lens_page(project, unit, lens, window, input.get("after"), limit)
+        # The whole 30 days are counted with this week's first page, so the
+        # progress never reaches 100% on this week and then falls back once
+        # days 8-30 are counted.
+        counted = (
+            _window(0, WINDOW_DAYS, end=end) if window_name == WINDOW_NAMES[0] else None
+        )
+        page = _lens_page(
+            project, unit, lens, window, input.get("after"), limit, counted
+        )
+        if lens_off(config.lenses, lens):
+            # Switched off meanwhile: no units to sort, and the page keeps
+            # its place. The progress step that follows stops the sort; if
+            # the grouping is back on by then, this page is read again
+            # rather than the rest of the window skipped.
+            return {**page, "unit_ids": [], "next_after": int(input.get("after") or 0)}
+        return page
     store: ModuleType | None
     try:
         from tracer.services.topics import store as facts_store
@@ -804,9 +987,12 @@ def run_backfill_ids(input: dict) -> dict:
     filters.append(_window_filter(*window))
     population = rows.count_population(str(project.id), unit, filters)
     total = min(round(population.count * rate), cap)
-    if room <= 0 or population.count <= 0:
-        return {"unit_ids": [], "next_after": None, "total": total}
     after = input.get("after")
+    whole = None
+    if window_name == WINDOW_NAMES[0] and after is None:
+        whole = _whole_sort(rows, project, unit, filters[:-1], end, rate)
+    if room <= 0 or population.count <= 0:
+        return {"unit_ids": [], "next_after": None, "total": total, "whole": whole}
     picked = session_source.pick_rows(
         str(project.id), unit, population.filters, n=limit, after=after
     )
@@ -815,6 +1001,7 @@ def run_backfill_ids(input: dict) -> dict:
         # Rows come in cityHash64 order, so no later page is in the share.
         next_after = None
     ids = [rid for rid, hashed in picked if _hash_kept(hashed, rate)]
+    held = len(ids)
     if store is not None and ids:
         read = set(
             store.facts(project, unit=unit, unit_ids=set(ids)).values_list(
@@ -822,10 +1009,37 @@ def run_backfill_ids(input: dict) -> dict:
             )
         )
         ids = [rid for rid in ids if rid not in read]
-    return {"unit_ids": ids[:room], "next_after": next_after, "total": total}
+    return {
+        "unit_ids": ids[:room],
+        "next_after": next_after,
+        "total": total,
+        "kept": held - len(ids),
+        "whole": whole,
+    }
 
 
-def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict:
+def _whole_sort(rows, project, unit: str, scope: list, end, rate: float) -> int | None:
+    """How many units the whole first sort holds, both windows together and
+    within the coverage share: counted once, with the first page, so the
+    progress never reaches 100% on this week and then falls back. None when
+    they can't be counted now: the sort goes on and counts each window."""
+    from tracer.services.topics.setup_preview import _window_filter
+
+    window = _window_filter(*_window(0, WINDOW_DAYS, end=end))
+    try:
+        counted = rows.count_population(str(project.id), unit, [*scope, window])
+    except rows.PopulationUnavailable:
+        return None
+    units: int = min(round(counted.count * rate), BACKFILL_MAX_UNITS)
+    return units
+
+
+def _lens_page(
+    project, unit: str, lens: str, window, after, limit: int, counted=None
+) -> dict:
+    """A page of the window's facts that lack the lens's reading. Its
+    ``total`` counts those facts over ``counted`` (the whole sort's window)
+    on the first page; 0 when ``counted`` is None or on later pages."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -837,7 +1051,13 @@ def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict
         ordered.values_list("unit_id", "lens_readings")[offset : offset + limit]
     )
     ids = [unit_id for unit_id, read in page if lens not in (read or {})]
-    total = facts.exclude(lens_readings__has_key=lens).count() if offset == 0 else 0
+    total = 0
+    if offset == 0 and counted is not None:
+        total = (
+            store.facts(project, unit=unit, window=counted)
+            .exclude(lens_readings__has_key=lens)
+            .count()
+        )
     next_after = offset + limit if len(page) >= limit else None
     return {"unit_ids": ids, "next_after": next_after, "total": total}
 
@@ -878,6 +1098,10 @@ def run_progress(input: dict) -> dict:
         if not lens and config.status != TopicConfigStatus.BACKFILLING:
             # Turned off (or paused) meanwhile: the sort stops here.
             return {"paused": False, "stopped": True}
+        if lens and lens_off(config.lenses, lens):
+            # The grouping was switched off meanwhile: its sort stops here.
+            # Switching it back on starts it again where it stopped.
+            return {"paused": False, "stopped": True}
         progress = dict(config.backfill_progress or {})
         if lens:
             lenses = dict(progress.get("lenses") or {})
@@ -888,9 +1112,15 @@ def run_progress(input: dict) -> dict:
             lenses[lens] = entry
             progress["lenses"] = lenses
         else:
+            from tracer.services.topics import unread
+
+            # A unit whose reading failed is still to be read, not done.
+            done = max(0, done - len(unread.noted(progress)))
             progress["done"] = done
             if total is not None:
-                known = progress.get("total")
+                # What the setup preview expected stands until the sort has
+                # counted all it holds (``whole``).
+                known = 0 if input.get("whole") else progress.get("total")
                 progress["total"] = max(int(total), done, int(known or 0))
         config.backfill_progress = progress
         fields = ["backfill_progress", "updated_at"]
@@ -1001,10 +1231,14 @@ def run_fail(input: dict) -> dict:
         else:
             config.status = TopicConfigStatus.OFF
             config.enabled = False
-            config.backfill_progress = {}
-            config.save(
-                update_fields=["status", "enabled", "backfill_progress", "updated_at"]
-            )
+            config.backfill_progress = config.new_progress()
+            fields = ["status", "enabled", "backfill_progress", "updated_at"]
+            # Why, for the setup page (a new start clears it).
+            if hasattr(config, "paused_reason"):
+                reason = str(input.get("reason") or "")
+                config.paused_reason = reason if reason == NO_MODEL else TURN_ON_FAILED
+                fields.append("paused_reason")
+            config.save(update_fields=fields)
     return {"status": config.status}
 
 
@@ -1013,7 +1247,11 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     """Finds the groups a new grouping makes on a sample and keeps them as a
     setup preview of kind ``lens``. A preview that already ended or expired
     is not read again."""
-    from ee.agenthub.insights.llm import LICENSE, InsightModelError, Spend
+    from ee.agenthub.insights.llm import (
+        InsightModelError,
+        InsightModelSetupError,
+        Spend,
+    )
     from tfc.temporal.topics.activities import require_license
     from tracer.models.topics import TopicConfig
     from tracer.services.instant_eval_rows import PopulationUnavailable
@@ -1046,6 +1284,7 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
             lenses=[lens],
             scope_filters=list(config.scope_filters or []) if config else [],
             window=_window(),
+            agent_description=config.agent_description if config else "",
             redact_pii=bool(config and config.redact_pii),
             naming_language=config.naming_language if config else "",
             sample_size=input.sample_size,
@@ -1058,8 +1297,10 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     except PopulationUnavailable:
         raise _failure("scope_unavailable", kind=PREVIEW_ERROR) from None
     except InsightModelError as exc:
-        if exc.code == LICENSE:
-            raise _denied() from None
+        # The models refuse this install (a license, a rejected key): only
+        # an administrator can change that, so no retry.
+        if isinstance(exc, InsightModelSetupError) or exc.code:
+            raise _failure(NO_MODEL, kind=PREVIEW_ERROR) from None
         raise _failure("model_unavailable", kind=PREVIEW_ERROR) from None
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
@@ -1100,6 +1341,38 @@ async def _in_thread(fn, *args) -> dict:
     return result
 
 
+def _model_setup_failed(exc: BaseException) -> bool:
+    """Whether ``exc`` (or what it was raised from) is the models refusing
+    this install outright (Future AGI's managed service with no Enterprise
+    license, a gateway that rejects the key): no retry can help, and the
+    person is told to turn Topics on with Basic reading."""
+    try:
+        from ee.agenthub.insights import llm
+    except ImportError:
+        return False
+    seen = 0
+    current: BaseException | None = exc
+    while current is not None and seen < 5:
+        if isinstance(current, llm.InsightModelSetupError):
+            return True
+        if llm.setup_error(current, llm.model_for(llm.FAST)) is not None:
+            return True
+        current = current.__cause__ or current.__context__
+        seen += 1
+    return False
+
+
+def fail_reason(exc: BaseException) -> str:
+    """Why a start failed, kept on the config when Topics is turned back off
+    (``paused_reason``) so the setup page can say so: the models refused
+    this install, or anything else."""
+    cause = getattr(exc, "cause", None)
+    details = getattr(cause, "details", None) or ()
+    if details and str(details[0]) == MODEL_CODE:
+        return NO_MODEL
+    return TURN_ON_FAILED
+
+
 async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
     try:
         return await _in_thread(fn, *args)
@@ -1107,6 +1380,11 @@ async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
         raise
     except Exception as exc:
         logger.exception("topics_enable_activity_failed", activity=name)
+        if _model_setup_failed(exc):
+            # A preview says so in its own words ("no_model"); a start keeps
+            # it as the config's paused reason (``fail_reason``).
+            code = NO_MODEL if kind == PREVIEW_ERROR else MODEL_CODE
+            raise _failure(code, kind=kind) from exc
         raise _failure(FAILED_CODE, retry=True, kind=kind) from exc
 
 
@@ -1147,8 +1425,28 @@ async def topics_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict
 
 
 # ─── Workflows ───────────────────────────────────────────────────────────────
-async def _drain(project_id: str, unit_ids: list[str], lens: str | None) -> int:
-    """Sorts a page's units, BATCH at a time, PARALLEL_BATCHES at once."""
+def _steps_recorded() -> bool:
+    """Whether this run records its progress after the first topics and after
+    each batch (``_STEPS_PATCH``). A run outside Temporal (a test) does."""
+    return not workflow.in_workflow() or workflow.patched(_STEPS_PATCH)
+
+
+def _ended(progress: dict | None, done: int) -> dict | None:
+    """How a sort ends when a progress step says it stops there, else None."""
+    if (progress or {}).get("paused"):
+        return {"status": "paused_credits", "done": done}
+    if (progress or {}).get("stopped"):
+        return {"status": "stopped", "done": done}
+    return None
+
+
+async def _drain(
+    project_id: str, unit_ids: list[str], lens: str | None, recorded=None
+) -> dict | None:
+    """Sorts a page's units, BATCH at a time, PARALLEL_BATCHES at once. With
+    ``recorded``, each group's progress is recorded by awaiting it with how
+    many of the page's units are through; when it says how the sort ends, the
+    rest of the page is left and that is returned."""
     chunks = [unit_ids[i : i + BATCH] for i in range(0, len(unit_ids), BATCH)]
     for start in range(0, len(chunks), PARALLEL_BATCHES):
         group = chunks[start : start + PARALLEL_BATCHES]
@@ -1169,7 +1467,12 @@ async def _drain(project_id: str, unit_ids: list[str], lens: str | None) -> int:
                 for chunk in group
             ]
         )
-    return len(unit_ids)
+        if recorded is not None:
+            through = sum(len(chunk) for chunk in chunks[: start + len(group)])
+            ended: dict | None = await recorded(through)
+            if ended is not None:
+                return ended
+    return None
 
 
 async def _sort(input: dict, lens: str | None) -> dict:
@@ -1195,9 +1498,40 @@ async def _sort(input: dict, lens: str | None) -> dict:
             return {"status": "stopped", "done": 0}
         sampled = int((found or {}).get("sampled") or 0) if lens is None else 0
         cap = 0 if (found or {}).get("empty") else max(0, BACKFILL_MAX_UNITS - sampled)
-        done = sampled
-        queued = 0
+        queued = through = 0
+        # The units the pages leave out as read before, the sample's among
+        # them: a project turned on again starts from what it kept.
+        kept = 0
         totals: dict[str, int] = {}
+        # What the whole sort holds, once the first page has counted it.
+        whole: int | None = None
+
+        def done_at(units: int) -> int:
+            return sampled + through + units + max(0, kept - sampled)
+
+        async def record(units: int = 0) -> dict | None:
+            """Records the progress with ``units`` more of the page through;
+            how the sort ends when the step says it does."""
+            done = done_at(units)
+            total = whole
+            if total is None and totals:
+                total = sampled + min(cap, sum(totals.values()))
+            progress = await workflow.execute_activity(
+                "topics_enable_progress",
+                {**step, "done": done, "total": total, "whole": whole is not None},
+                start_to_close_timeout=STEP_TIMEOUT,
+                heartbeat_timeout=HEARTBEAT_TIMEOUT,
+                retry_policy=STEP_RETRY,
+            )
+            return _ended(progress, done)
+
+        steps = _steps_recorded()
+        if steps and sampled:
+            # The first topics are stored with the sample's units: the page
+            # shows them from here, and what they hold grows by the batch.
+            ended = await record()
+            if ended is not None:
+                return ended
         for window in WINDOW_NAMES:
             after = None
             while queued < cap:
@@ -1213,23 +1547,23 @@ async def _sort(input: dict, lens: str | None) -> dict:
                         "cap": cap,
                     },
                     start_to_close_timeout=PAGE_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=PAGE_RETRY,
                 )
                 ids = list((page or {}).get("unit_ids") or [])
                 totals.setdefault(window, int((page or {}).get("total") or 0))
+                if whole is None and (page or {}).get("whole") is not None:
+                    whole = int(page["whole"])
+                kept += int((page or {}).get("kept") or 0)
                 queued += len(ids)
-                done += await _drain(project_id, ids, lens)
-                total = sampled + min(cap, sum(totals.values()))
-                progress = await workflow.execute_activity(
-                    "topics_enable_progress",
-                    {**step, "done": done, "total": total},
-                    start_to_close_timeout=STEP_TIMEOUT,
-                    retry_policy=STEP_RETRY,
-                )
-                if (progress or {}).get("paused"):
-                    return {"status": "paused_credits", "done": done}
-                if (progress or {}).get("stopped"):
-                    return {"status": "stopped", "done": done}
+                # Each batch records its own progress; a page with nothing to
+                # sort, or a run from before that, records it once.
+                ended = await _drain(project_id, ids, lens, record if steps else None)
+                through += len(ids)
+                if ended is None and not (steps and ids):
+                    ended = await record()
+                if ended is not None:
+                    return ended
                 after = (page or {}).get("next_after")
                 if after is None:
                     break
@@ -1237,15 +1571,17 @@ async def _sort(input: dict, lens: str | None) -> dict:
             "topics_enable_finish",
             step,
             start_to_close_timeout=STEP_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=STEP_RETRY,
         )
-        return {"status": "live", "done": done}
-    except ActivityError:
+        return {"status": "live", "done": done_at(0)}
+    except ActivityError as exc:
         await workflow.execute_activity(
             "topics_enable_fail",
-            step,
+            {**step, "reason": fail_reason(exc)},
             start_to_close_timeout=FAIL_TIMEOUT,
-            retry_policy=STEP_RETRY,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
+            retry_policy=FAIL_RETRY,
         )
         raise
 

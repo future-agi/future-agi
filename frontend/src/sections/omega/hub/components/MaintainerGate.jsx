@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 
 import { hubPaths } from "../constants";
 import { useHubMe, useReviewQueue } from "../api/queries";
+import { useOpenWork } from "../lib/openWork";
 
 import HubFrame from "./HubFrame";
 import HubNav from "./HubNav";
@@ -16,8 +17,8 @@ const WAITING = { status: "in_review" };
 // Review pages render only when /me says isMaintainer (SPEC §7.1); everyone
 // else gets the 403 state. The server refuses their calls regardless. The
 // Hub's own tab row stays above every review page, so Browse is one click
-// away; the review tabs sit under the title, and Queue says how many wait
-// (no count at zero).
+// away; the review tabs sit under the title, and Queue, Reports and
+// Publishers say how many wait there (no count at zero).
 export default function MaintainerGate({
   title,
   description,
@@ -28,6 +29,7 @@ export default function MaintainerGate({
 }) {
   const me = useHubMe();
   const waiting = useReviewQueue(WAITING, Boolean(me.data?.isMaintainer));
+  const open = useOpenWork(Boolean(me.data?.isMaintainer));
   if (me.isLoading) {
     return (
       <HubFrame nav={<HubNav />} title={title} documentTitle={documentTitle}>
@@ -35,7 +37,13 @@ export default function MaintainerGate({
       </HubFrame>
     );
   }
-  if (me.isError && me.error?.status !== 401 && me.error?.status !== 403) {
+  // A failed repeat of /me keeps the page: a half-written review is on it.
+  if (
+    me.isError &&
+    !me.data &&
+    me.error?.status !== 401 &&
+    me.error?.status !== 403
+  ) {
     return (
       <HubFrame nav={<HubNav />} title={title} documentTitle={documentTitle}>
         <HubError error={me.error} onRetry={() => me.refetch()} />
@@ -65,7 +73,11 @@ export default function MaintainerGate({
     >
       <HubNav
         section="review"
-        counts={{ [hubPaths.review]: waiting.data?.count }}
+        counts={{
+          [hubPaths.review]: waiting.data?.count,
+          [hubPaths.reviewReports]: open.reports,
+          [hubPaths.reviewPublishers]: open.requests,
+        }}
       />
       {children}
     </HubFrame>

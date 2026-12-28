@@ -1,4 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  clearAWSOnboardingAttempt,
+  prepareAWSOnboarding,
+} from "src/auth/aws-onboarding";
 import {
   clearPendingAuthMethod,
   markAuthMethodPending,
@@ -41,6 +45,7 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
+import { signupFailure } from "src/utils/authOutcomeEvents";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
@@ -58,6 +63,7 @@ import {
   rememberSocialProvider,
   signInSearch,
 } from "./social-signup";
+import { leaveNoticeForLogin } from "./password-success-notice";
 import RecaptchaAlert from "./recaptcha-alert";
 import { useAuthTranslate } from "src/locales/use-locales";
 
@@ -231,6 +237,21 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const awsExchangeFailedCodeRef = useRef(null);
+
+  useEffect(() => {
+    if (!onboarding_token || onboarding_gcp_token) return undefined;
+    let active = true;
+    awsExchangeFailedCodeRef.current = null;
+    prepareAWSOnboarding(onboarding_token).catch(() => {
+      if (active) {
+        awsExchangeFailedCodeRef.current = onboarding_token;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [onboarding_token, onboarding_gcp_token]);
   const selfHostedSignupClosed =
     isOSS &&
     accountExists &&
@@ -384,6 +405,10 @@ export default function JwtRegisterView() {
   const workEmailRejected = errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
+    let method = "email";
+    if (onboarding_gcp_token) method = "gcp_marketplace";
+    else if (onboarding_token) method = "aws_marketplace";
+    trackEvent(Events.signupSubmitted, { method });
     persistReturnTo();
     setErrorMsg("");
     setRecaptchaFailed(false);
@@ -396,6 +421,10 @@ export default function JwtRegisterView() {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
+        trackEvent(Events.signupFailed, {
+          reason_code: "recaptcha_failed",
+          status_code: 0,
+        });
         setLoading(false);
         setRecaptchaFailed(true);
         trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
@@ -415,6 +444,18 @@ export default function JwtRegisterView() {
       let response;
       const marketplaceToken = onboarding_gcp_token || onboarding_token;
       if (marketplaceToken) {
+        let submittedMarketplaceToken = marketplaceToken;
+        if (onboarding_token && !onboarding_gcp_token) {
+          if (awsExchangeFailedCodeRef.current !== onboarding_token) {
+            try {
+              submittedMarketplaceToken =
+                await prepareAWSOnboarding(onboarding_token);
+            } catch {
+              awsExchangeFailedCodeRef.current = onboarding_token;
+              submittedMarketplaceToken = onboarding_token;
+            }
+          }
+        }
         response = await marketplaceRegister(
           onboarding_gcp_token
             ? endpoints.auth.gcpSignUp
@@ -423,7 +464,7 @@ export default function JwtRegisterView() {
           // three they declare. company_name, recaptcha and allow_email are
           // meaningless here: the onboarding token is the proof of purchase.
           {
-            onboarding_token: marketplaceToken,
+            onboarding_token: submittedMarketplaceToken,
             email: payload.email,
             full_name: payload.full_name,
           },
@@ -432,6 +473,9 @@ export default function JwtRegisterView() {
         response = await register(payload);
       }
       if (response?.result) {
+        if (onboarding_token && !onboarding_gcp_token) {
+          clearAWSOnboardingAttempt(onboarding_token);
+        }
         if (!isOSS) {
           // Cloud: the password is set via an emailed link.
           enqueueSnackbar({
@@ -469,10 +513,15 @@ export default function JwtRegisterView() {
         // });
 
         if (isOSS) {
+          if (!response.result?.access) {
+            // Not the first account: the answer carries no session, and does
+            // not say whether an account was made.
+            leaveNoticeForLogin("signup", enqueueSnackbar);
+            navigate(paths.auth.jwt.login + search);
+            setLoading(false);
+            return;
+          }
           try {
-            if (!response.result?.access) {
-              throw new Error("signup response carried no access token");
-            }
             await login({ status: 200, data: response.result });
             // Stops the auth guard re-firing the conversions sent above.
             localStorage.setItem("signupProvider", "email");
@@ -506,6 +555,7 @@ export default function JwtRegisterView() {
       }
       setLoading(false);
     } catch (error) {
+      trackEvent(Events.signupFailed, signupFailure(error));
       clearPendingAuthMethod();
       setLoading(false);
       if (

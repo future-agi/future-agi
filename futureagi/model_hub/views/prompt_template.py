@@ -18,14 +18,12 @@ from tfc.utils.ssrf_guard import safe_fetch
 
 try:
     from ee.agenthub.prompt_generate_agent.prompt_generate import (
-        PromptGenerator,
         PromptSuggestionGenerator,
     )
     from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
         SyntheticDataAgent,
     )
 except ImportError:
-    PromptGenerator = _ee_stub("PromptGenerator")
     PromptSuggestionGenerator = _ee_stub("PromptSuggestionGenerator")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
 import atexit
@@ -52,7 +50,6 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Cast, Substr
 from django.forms.models import model_to_dict
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -85,10 +82,12 @@ from analytics.utils import (
 from common.utils.page_limits import API_MAX_PAGE_SIZE
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.billing import own_key_fee_event
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
+from evaluations.usage_step import single_run_event_id
 from model_hub.constants import (
     PROMPT_CURL_CODE,
     PROMPT_GO_CODE,
@@ -128,6 +127,8 @@ from model_hub.serializers.contracts import (
 )
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
 from model_hub.serializers.prompt_requests import (
+    PromptCreateDraftRequestSerializer,
+    PromptCreateDraftResponseSerializer,
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
     PromptRunStatusResponseSerializer,
@@ -162,6 +163,8 @@ from model_hub.services.prompt_placeholder import (
 )
 from model_hub.services.prompt_service import (
     delete_prompt_template,
+    get_next_version_number,
+    order_by_version_number,
     set_default_prompt_version,
 )
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
@@ -392,6 +395,15 @@ def _reap_stale_prompt_run_if_needed(
             )
         return reaped_state
     return state
+
+
+def _prompt_job_unavailable():
+    # No REST bind exists yet; never dispatch unbound work, even if V1 is requested.
+    # TODO: Before admitting bound jobs here, require a mandatory SQL
+    # sweep or per-log Temporal registration to recover lost V1 pending stops.
+    return Response(
+        {"code": "prompt_job_unavailable"}, status=status.HTTP_503_SERVICE_UNAVAILABLE
+    )
 
 
 def _safe_background_task(func, *args, **kwargs):
@@ -787,44 +799,7 @@ def _coerce_organization_id(organization_or_id):
 
 
 def _request_organization_id(request):
-    return _coerce_organization_id(
-        getattr(request, "organization", None) or request.user.organization
-    )
-
-
-# Add this helper method after the replace_ids_with_column_name function
-def get_next_version_number(template_id, organization_id):
-    """
-    Get the next version number atomically to prevent race conditions.
-    Uses database-level locking to ensure uniqueness.
-    Gets the latest created version and increments its number.
-    """
-    organization_id = _coerce_organization_id(organization_id)
-
-    with transaction.atomic():
-        # Use select_for_update to lock the rows and prevent race conditions
-        # Get the latest created version
-        latest_version = (
-            PromptVersion.objects.filter(
-                original_template_id=template_id,
-                original_template__organization_id=organization_id,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-
-        if latest_version:
-            try:
-                # Remove 'v' prefix and convert to integer, then increment
-                current_version_num = int(latest_version.template_version.lstrip("v"))
-                return current_version_num + 1
-            except (ValueError, AttributeError):
-                # If version format is invalid, start from 1
-                return 1
-        else:
-            # No versions exist, start from 1
-            return 1
+    return _coerce_organization_id(request_organization(request))
 
 
 def _create_next_prompt_draft(template, organization_id, *, is_draft=True, **fields):
@@ -859,16 +834,16 @@ class UserResponseSchemaViewSet(
         return super().get_queryset()
 
     def perform_create(self, serializer):
-        serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = request_organization(self.request)
+        if organization is None:
+            raise PermissionDenied("Organization context is required.")
+        serializer.save(organization=organization)
 
     def perform_update(self, serializer):
-        serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = request_organization(self.request)
+        if organization is None:
+            raise PermissionDenied("Organization context is required.")
+        serializer.save(organization=organization)
 
 
 class UploadFileView(APIView):
@@ -876,9 +851,7 @@ class UploadFileView(APIView):
     permission_classes = [IsAuthenticated]
 
     def _request_organization_id(self, request):
-        organization = getattr(request, "organization", None) or getattr(
-            request.user, "organization", None
-        )
+        organization = request_organization(request)
         return str(organization.id) if organization else None
 
     def _file_name_from_link(self, link):
@@ -1082,9 +1055,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         return self.serializer_class
 
     def perform_create(self, serializer):
+        organization = request_organization(self.request)
+        if organization is None:
+            raise PermissionDenied("Organization context is required.")
         serializer.save(
-            organization=getattr(self.request, "organization", None)
-            or self.request.user.organization,
+            organization=organization,
             workspace=getattr(self.request, "workspace", None),
             created_by=self.request.user,
         )
@@ -1123,10 +1098,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             # Prioritize draft versions — they contain the latest unsaved edits
             # (e.g. template_format changes) that haven't been committed yet.
-            org = (
-                getattr(self.request, "organization", None)
-                or self.request.user.organization
-            )
+            org = request_organization(self.request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             base_qs = PromptVersion.objects.filter(
                 original_template=instance,
                 original_template__organization=org,
@@ -1269,13 +1243,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not name:
                 return self._gm.bad_request("Template name is required")
 
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             template = get_object_or_404(self.get_queryset(), name__exact=name)
 
             # Base queryset: all prompt versions for this template
             base_qs = PromptVersion.objects.filter(
                 original_template=template,
-                original_template__organization=getattr(request, "organization", None)
-                or request.user.organization,
+                original_template__organization=org,
                 deleted=False,
             )
 
@@ -1411,16 +1387,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def get_next_version(self, request, pk=None):
         """Get the next version of the PromptTemplate"""
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             parent_template = self.get_object()
-            total_executions = PromptVersion.objects.filter(
-                original_template=parent_template,
-                original_template__organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            ).count()
-            return self._gm.success_response(
-                {"next_version": f"v{total_executions + 1}"}
-            )
+            next_version = get_next_version_number(parent_template.id, org.id)
+            return self._gm.success_response({"next_version": f"v{next_version}"})
         except Exception as e:
             logger.exception(f"Error getting next version: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_NEXT_VERSION"))
@@ -1444,13 +1416,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "At least two versions are required for comparison."
                 )
 
+            org = request_organization(self.request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             # Get all execution objects in one query
             execution_objs = list(
                 PromptVersion.objects.filter(
-                    original_template__organization=getattr(
-                        self.request, "organization", None
-                    )
-                    or self.request.user.organization,
+                    original_template__organization=org,
                     template_version__in=versions,
                     deleted=False,
                     original_template__id=parent_template.id,
@@ -1514,13 +1486,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         Create a new draft version of the PromptTemplate and return its details.
         """
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             parent_template = self.get_object()
             validated_data = MultipleDraftSerializer(request.data).data
 
             # Use atomic version generation for the first draft
             base_version = get_next_version_number(
                 parent_template.id,
-                getattr(request, "organization", None) or request.user.organization.id,
+                org.id,
             )
             logger.info(f"Base version: {base_version}")
 
@@ -1570,8 +1545,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     # Retry with fresh version numbers
                     base_version = get_next_version_number(
                         parent_template.id,
-                        getattr(request, "organization", None)
-                        or request.user.organization.id,
+                        org.id,
                     )
 
                     # Recreate prompt_versions with new version numbers
@@ -1615,31 +1589,37 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to create draft: {get_error_message('DRAFT_CREATION_FAILED')}"
             )
 
+    @validated_request(
+        request_serializer=PromptCreateDraftRequestSerializer,
+        responses={
+            200: PromptCreateDraftResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
     @action(detail=False, methods=["post"], url_path="create-draft")
     def create_draft(self, request):
         """
         Create a draft version of the PromptTemplate and return its details.
         """
         try:
-            # Get UI data if provided
-            prompt_config = request.data.get("prompt_config", [])
-            if not isinstance(prompt_config, list) or not prompt_config:
-                return self._gm.bad_request(
-                    "prompt_config is required and must be a non-empty list."
-                )
-            prompt_name = request.data.get("name", "")
-            is_draft = request.data.get("is_draft", True)
-            variable_names = request.data.get("variable_names", {})
-            description = request.data.get("description", "")
-            metadata = request.data.get("metadata", {})
-            prompt_base_template = request.data.get("prompt_base_template", None)
-            prompt_folder = request.data.get("prompt_folder", None)
+            validated_data = request.validated_data
+            prompt_config = validated_data["prompt_config"]
+            prompt_name = validated_data.get("name") or ""
+            is_draft = validated_data.get("is_draft", True)
+            variable_names = validated_data.get("variable_names") or {}
+            description = validated_data.get("description") or ""
+            metadata = validated_data.get("metadata") or {}
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            prompt_base_template = validated_data.get("prompt_base_template")
+            prompt_folder = validated_data.get("prompt_folder")
 
             if prompt_base_template:
                 try:
                     prompt_base_template = PromptBaseTemplate.no_workspace_objects.get(
                         (
-                            models.Q(organization_id=_request_organization_id(request))
+                            models.Q(organization_id=org.id)
                             & request_workspace_filter(request)
                         )
                         | models.Q(
@@ -1660,8 +1640,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     prompt_folder = PromptFolder.no_workspace_objects.filter(
                         request_workspace_filter(request),
                         id=prompt_folder,
-                        organization=getattr(self.request, "organization", None)
-                        or self.request.user.organization,
+                        organization=org,
                         deleted=False,
                     ).first()
                 except Exception as e:
@@ -1673,8 +1652,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 # Find the next available number for Untitled-N
                 existing_untitled = PromptTemplate.objects.filter(
                     name__startswith="Untitled-",
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=org,
                 ).values_list("name", flat=True)
 
                 # Extract numbers from existing Untitled-N names
@@ -1697,7 +1675,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             elif PromptTemplate.no_workspace_objects.filter(
                 request_workspace_filter(request),
                 name=prompt_name,
-                organization=request_organization(request),
+                organization=org,
                 deleted=False,
             ).exists():
                 return self._gm.custom_error_response(
@@ -1710,8 +1688,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             draft_template = PromptTemplate.objects.create(
                 name=prompt_name,
                 description=description,
-                organization=getattr(self.request, "organization", None)
-                or self.request.user.organization,
+                organization=org,
                 variable_names=variable_names,
                 prompt_folder=prompt_folder,
                 created_by=request.user,
@@ -1773,14 +1750,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
 
             response = {}
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             executions = list(
                 PromptVersion.objects.filter(
                     template_version__in=versions,
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=org,
                     deleted=False,
                 ).order_by("created_at")
             )
@@ -1912,13 +1889,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             evaluation_configs = request.data.get("evaluation_configs", [])
             is_run = _requested_run(request.validated_data.get("is_run", False))
             run_index = request.data.get("run_index", None)
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             placeholders = request.validated_data.get("placeholders", {})
 
             if (
                 PromptTemplate.objects.filter(
                     name=name,
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=org,
                     deleted=False,
                 )
                 .exclude(id=parent_template.id)
@@ -1929,10 +1908,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             executions = list(
                 PromptVersion.objects.filter(
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=org,
                     deleted=False,
                 ).order_by("created_at")
             )
@@ -2110,8 +2086,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if source == "dataset" and named_draft is None:
                 next_version = get_next_version_number(
                     parent_template.id,
-                    getattr(request, "organization", None)
-                    or request.user.organization.id,
+                    org.id,
                 )
 
                 try:
@@ -2136,8 +2111,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         # Retry with a fresh version number
                         next_version = get_next_version_number(
                             parent_template.id,
-                            getattr(request, "organization", None)
-                            or request.user.organization.id,
+                            org.id,
                         )
                         PromptVersion.objects.create(
                             original_template=parent_template,
@@ -2661,6 +2635,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 if emit is not None and UsageEvent is not None:
                                     emit(
                                         UsageEvent(
+                                            event_id=single_run_event_id(),
                                             org_id=str(organization.id),
                                             event_type=APICallTypeChoices.PROMPT_BENCH.value,
                                             properties={
@@ -3082,12 +3057,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 }
                             )
 
+                        org = request_organization(request)
+                        if org is None:
+                            return self._gm.forbidden_response(
+                                "Organization context is required."
+                            )
                         executions = PromptVersion.objects.filter(
                             original_template=template,
-                            original_template__organization=getattr(
-                                request, "organization", None
-                            )
-                            or request.user.organization,
+                            original_template__organization=org,
                             template_version__in=version_to_run,
                             deleted=False,
                         )
@@ -3184,10 +3161,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             Response with updated PromptTemplate data or error message
         """
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             template = PromptTemplate.objects.get(
                 id=pk,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=org,
             )
             config_id = request.query_params.get("id")
 
@@ -3280,10 +3259,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
     def run_evals_on_multiple_versions(self, request, pk=None):
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             template = PromptTemplate.objects.get(
                 id=pk,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=org,
             )
             version_to_run = request.data.get("version_to_run", [])
             prompt_eval_config_ids = request.data.get("prompt_eval_config_ids", [])
@@ -3346,8 +3327,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             executions = PromptVersion.objects.filter(
                 original_template=template,
-                original_template__organization=getattr(request, "organization", None)
-                or request.user.organization,
+                original_template__organization=org,
                 template_version__in=version_to_run,
                 deleted=False,
             )
@@ -3726,17 +3706,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 ):
                     emit(
                         UsageEvent(
+                            event_id=single_run_event_id(),
                             org_id=str(org.id),
                             event_type=BillingEventType.EVAL_EXPLANATION,
-                            properties={
-                                "source": "prompt_template",
-                                "source_id": str(eval_template.id),
-                                **token_usage_properties(metadata.get("usage", {})),
-                            },
+                            **own_key_fee_event(
+                                eval_instance,
+                                {
+                                    "source": "prompt_template",
+                                    "source_id": str(eval_template.id),
+                                    **token_usage_properties(metadata.get("usage", {})),
+                                },
+                            ),
                         )
                     )
             except Exception:
-                pass  # Metering failure must not break the action
+                # Metering failure must not break the action
+                logger.warning("prompt_eval_usage_event_failed", exc_info=True)
 
             return value, response
 
@@ -4172,20 +4157,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def versions(self, request, pk=None):
         try:
             template = self.get_object()
-            versions = (
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
+            versions = order_by_version_number(
                 PromptVersion.objects.filter(
                     original_template=template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=org,
                     deleted=False,
-                )
-                .annotate(
-                    version_number=Cast(Substr("template_version", 2), IntegerField())
-                )
-                .select_related("original_template__workspace")
-                .order_by("-version_number", "-created_at")
+                ).select_related("original_template__workspace")
             )
 
             page = self.paginate_queryset(versions)
@@ -4248,10 +4228,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not ids:
                 return self._gm.bad_request("No IDs provided for deletion")
 
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             templates = PromptTemplate.objects.filter(
                 id__in=ids,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
+                organization=org,
             )
             if not templates.exists():
                 return self._gm.bad_request("No valid IDs provided for deletion")
@@ -4285,13 +4267,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             validated_data = serializer.validated_data
 
             template = self.get_object()
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             try:
                 version_obj = PromptVersion.objects.get(
                     original_template=template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=org,
                     template_version=validated_data.get("version_name"),
                 )
             except PromptVersion.DoesNotExist:
@@ -4344,304 +4326,20 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="generate-prompt")
     def generate_prompt(self, request):
-        try:
-            """
-            Generate a new prompt based on a provided statement.
-
-            Args:
-                request (Request): The request object containing 'statement' and optionally 'follow_up'.
-
-            Returns:
-                Response: A response with the generated prompt.
-            """
-            statement = request.data.get("statement")
-            # Validate the input
-            if not statement:
-                return self._gm.bad_request(get_error_message("MISSING_STATEMENT"))
-
-            config = {
-                "input_tokens": (
-                    count_text_tokens(statement) if count_text_tokens else 0
-                )
-            }
-            call_log_row = None
-            if log_and_deduct_cost_for_api_request is not None:
-                call_log_row = log_and_deduct_cost_for_api_request(
-                    getattr(request, "organization", None) or request.user.organization,
-                    APICallTypeChoices.PROMPT_BENCH.value,
-                    config=config,
-                    source="run_prompt_gen",
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
-                ):
-                    return self._gm.bad_request(
-                        get_error_message("INSUFFICIENT_CREDITS")
-                    )
-
-            # Dual-write: emit usage event for new billing system
-            try:
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-                try:
-                    from ee.usage.utils.event_properties import token_usage_properties
-                except ImportError:
-
-                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
-                        return {}
-
-                _org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    emit is not None
-                    and UsageEvent is not None
-                    and BillingEventType is not None
-                ):
-                    emit(
-                        UsageEvent(
-                            org_id=str(_org.id),
-                            event_type=BillingEventType.AI_PROMPT_CREATION,
-                            properties={
-                                "source": "run_prompt_gen",
-                                "source_id": str(call_log_row.log_id),
-                                **token_usage_properties(config),
-                            },
-                        )
-                    )
-            except Exception:
-                pass  # Metering failure must not break the action
-
-            uid = None
-            if request.headers.get("X-Api-Key") is not None:
-                uid = str(uuid.uuid4())
-                properties = get_mixpanel_properties(
-                    user=request.user, message=statement, uid=uid
-                )
-                track_mixpanel_event(
-                    MixpanelEvents.SDK_PROMPT_GENERATE.value, properties
-                )
-
-            from model_hub.utils.prompt_generate_llm import (
-                PromptGenerateCredentialsError,
-                configure_prompt_generator_llm,
-            )
-
-            org_id = str(
-                (getattr(request, "organization", None) or request.user.organization).id
-            )
-            ws_id = (
-                str(request.workspace.id)
-                if getattr(request, "workspace", None) is not None
-                else None
-            )
-            prompt_generator = PromptGenerator()
-            try:
-                configure_prompt_generator_llm(
-                    prompt_generator,
-                    organization_id=org_id,
-                    workspace_id=ws_id,
-                )
-            except PromptGenerateCredentialsError as exc:
-                return self._gm.bad_request(str(exc))
-
-            generation_payload = {
-                "description": statement,
-                "organization_id": org_id,
-                "generation_id": f"generate_{uuid.uuid4()}",
-                "mixpanel_uid": uid,
-                "user_id": str(request.user.id),
-            }
-
-            submit_with_retry(
-                _PROMPT_TEMPLATE_EXECUTOR,
-                prompt_generator.generate_prompt,
-                generation_payload,
-                call_log_row,
-            )
-            return self._gm.success_response(
-                {"generation_id": generation_payload.get("generation_id")}
-            )
-
-        except APIException:
-            raise
-        except Exception as e:
-            logger.exception(f"Error in generation of prompt: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(
-                f"Failed to generate prompt: {get_error_message('FAILED_TO_GENERATE_PROMPT')}"
-            )
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
+        return _prompt_job_unavailable()
 
     @action(detail=False, methods=["post"], url_path="improve-prompt")
     def improve_prompt(self, request):
-        try:
-            from tfc.ee_gating import EEFeature, check_ee_feature
+        from tfc.ee_gating import EEFeature, check_ee_feature
 
-            org = getattr(request, "organization", None) or request.user.organization
-            check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
-
-            """
-            Improve an existing prompt while keeping the original variables intact.
-
-            Args:
-                request (Request): The request object containing 'existing_prompt' and improvement requirements.
-
-            Returns:
-                Response: A response with the improved prompt.
-            """
-            existing_prompt = request.data.get("existing_prompt")
-            existing_prompt = replace_ids_with_column_name(existing_prompt, request)
-            improvement_requirements = request.data.get("improvement_requirements", "")
-
-            # Validate the input
-            if not existing_prompt:
-                return self._gm.bad_request(
-                    get_error_message("EXISTING_PROMTP_REQUIRED")
-                )
-            if not improvement_requirements:
-                return self._gm.bad_request(
-                    get_error_message("MISSING_IMPROVEMENT_REQUIREMENTS")
-                )
-
-            config = {
-                "input_tokens": (
-                    count_text_tokens(existing_prompt + improvement_requirements)
-                    if count_text_tokens
-                    else 0
-                )
-            }
-            call_log_row = None
-            if log_and_deduct_cost_for_api_request is not None:
-                call_log_row = log_and_deduct_cost_for_api_request(
-                    getattr(request, "organization", None) or request.user.organization,
-                    APICallTypeChoices.PROMPT_BENCH.value,
-                    config=config,
-                    source="run_prompt_improve",
-                    workspace=request.workspace,
-                )
-                if (
-                    call_log_row is None
-                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
-                ):
-                    return self._gm.bad_request(
-                        get_error_message("INSUFFICIENT_CREDITS")
-                    )
-
-            # Dual-write: emit usage event for new billing system
-            try:
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-                try:
-                    from ee.usage.utils.event_properties import token_usage_properties
-                except ImportError:
-
-                    def token_usage_properties(token_usage: Any) -> dict[str, int]:
-                        return {}
-
-                _org = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    emit is not None
-                    and UsageEvent is not None
-                    and BillingEventType is not None
-                ):
-                    emit(
-                        UsageEvent(
-                            org_id=str(_org.id),
-                            event_type=BillingEventType.AI_PROMPT_IMPROVEMENT,
-                            properties={
-                                "source": "run_prompt_improve",
-                                "source_id": str(call_log_row.log_id),
-                                **token_usage_properties(config),
-                            },
-                        )
-                    )
-            except Exception:
-                pass  # Metering failure must not break the action
-
-            from model_hub.utils.prompt_generate_llm import (
-                PromptGenerateCredentialsError,
-                configure_prompt_generator_llm,
-            )
-
-            org_id = str(
-                (getattr(request, "organization", None) or request.user.organization).id
-            )
-            ws_id = (
-                str(request.workspace.id)
-                if getattr(request, "workspace", None) is not None
-                else None
-            )
-            prompt_improvement_agent = PromptGenerator()
-            try:
-                configure_prompt_generator_llm(
-                    prompt_improvement_agent,
-                    organization_id=org_id,
-                    workspace_id=ws_id,
-                )
-            except PromptGenerateCredentialsError as exc:
-                return self._gm.bad_request(str(exc))
-            uid = None
-            if request.headers.get("X-Api-Key") is not None:
-                uid = str(uuid.uuid4())
-                properties = get_mixpanel_properties(
-                    user=request.user, uid=uid, message=improvement_requirements
-                )
-                track_mixpanel_event(
-                    MixpanelEvents.SDK_PROMPT_IMPROVE.value, properties
-                )
-            # Create the payload for improving the prompt
-            payload = {
-                "original_prompt": existing_prompt,
-                "improvement_suggestions": improvement_requirements,
-                "improve_id": f"improve_{uuid.uuid4()}",
-                "organization_id": org_id,
-                "user_id": str(request.user.id),
-                "mixpanel_uid": uid,
-            }
-
-            submit_with_retry(
-                _PROMPT_TEMPLATE_EXECUTOR,
-                prompt_improvement_agent.improve_prompt,
-                payload,
-                call_log_row,
-            )
-
-            return self._gm.success_response({"improve_id": payload.get("improve_id")})
-
-        except APIException:
-            raise
-        except Exception as e:
-            logger.exception(f"Error in improve the prompt: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(
-                {
-                    "error": f"Failed to improve prompt: {get_error_message('FAILED_TO_IMPROVE_PROMPT')}"
-                }
-            )
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
+        check_ee_feature(EEFeature.OPTIMIZATION, org_id=str(org.id))
+        return _prompt_job_unavailable()
 
     @action(detail=True, methods=["get"], url_path="get-sdk-code/(?P<language>[^/.]+)?")
     def get_sdk_code(self, request, pk=None, language=None):
@@ -4655,13 +4353,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             template = self.get_object()
             api_url = f"{sdk_api_url()}/model-hub/prompt-templates/{template.id}/run_template/"
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             latest_version = (
                 PromptVersion.objects.filter(
                     original_template=template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=org,
                 )
                 .order_by("-is_default", "-created_at")
                 .first()
@@ -4878,9 +4576,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             variable_count = raw_variable_count
 
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
+            organization = request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
             _check_usage: Any = None
             try:
                 from ee.usage.services.metering import check_usage as _check_usage
@@ -4978,13 +4676,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not name:
                 return self._gm.bad_request(get_error_message("MISSING_NAME"))
 
+            org = request_organization(self.request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             # Check if name already exists for another template
             if (
                 PromptTemplate.no_workspace_objects.filter(
                     request_workspace_filter(request),
                     name=name,
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=org,
                     deleted=False,
                 )
                 .exclude(id=template.id)
@@ -5012,11 +4712,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if not prompt_folder_id:
                 return self._gm.bad_request("Prompt folder information not sent")
 
+            org = request_organization(self.request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             prompt_folder = PromptFolder.no_workspace_objects.filter(
                 request_workspace_filter(request),
                 id=prompt_folder_id,
-                organization=getattr(self.request, "organization", None)
-                or self.request.user.organization,
+                organization=org,
                 deleted=False,
             ).first()
             if prompt_folder is None:
@@ -5135,12 +4837,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        latest_versions = (
-            PromptVersion.objects.filter(deleted=False)
-            .annotate(
-                version_number=Cast(Substr("template_version", 2), IntegerField())
-            )
-            .order_by("-is_default", "-version_number")
+        latest_versions = order_by_version_number(
+            PromptVersion.objects.filter(deleted=False), "-is_default"
         )
 
         # Get base queryset with automatic filtering from mixin
@@ -5149,9 +4847,11 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
         send_all = self.request.query_params.get("send_all", "").lower() == "true"
         # A request the mixin answered with no rows keeps none here too.
         if send_all and not reads_no_workspace_rows(self.request):
+            org = request_organization(self.request)
+            if org is None:
+                return PromptTemplate.objects.none()
             queryset = PromptTemplate.objects.filter(
-                organization=getattr(self.request, "organization", None)
-                or self.request.user.organization,
+                organization=org,
                 deleted=False,
             ).select_related("prompt_folder", "created_by")
 
@@ -5295,12 +4995,15 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
         # Count of prompt templates (for response count)
         prompt_count = len(templates_data)
 
+        org = request_organization(self.request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
+
         # Get root folders (no parent) and sample folders
         folders_queryset = PromptFolder.no_workspace_objects.filter(
             (
                 models.Q(
-                    organization=getattr(self.request, "organization", None)
-                    or self.request.user.organization,
+                    organization=org,
                 )
                 & request_workspace_filter(self.request)
             )

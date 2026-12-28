@@ -11,6 +11,7 @@ import {
   MAX_TRACE_ROWS,
   alignSpans,
   msText,
+  ranElsewhere,
   traceScale,
   traceSpans,
 } from "./whyBehaviour";
@@ -22,10 +23,18 @@ import {
 // failure colour with a status dot, and spans alike on both sides fold into
 // "n spans same". Each span's bar is on one time scale shared by both
 // columns, so a shorter run looks shorter. At most MAX_TRACE_ROWS rows show;
-// each column's "Open trace" opens the whole trace.
+// each column's "Open trace" opens the whole trace, and its title names the
+// run as the transcript cards do.
+//
+// A session's side is the trace of one exchange, the marked turn's. A span
+// the session ran in another exchange (a tool its session called, or one a
+// tool reply in its transcript names) is not "not called": its ghost says
+// it ran in another exchange.
 
 const ROW_HEIGHT = 28;
 const INDENT = 12;
+const NOT_CALLED = "not called";
+const ELSEWHERE = "in another exchange";
 
 function Bar({ span, scale }) {
   if (span.depth === 0 || !scale) {
@@ -76,7 +85,7 @@ const rowSx = (depth) => ({
   pr: 1,
 });
 
-function SpanRow({ row, side, scale }) {
+function SpanRow({ row, side, scale, run }) {
   const span = row[side];
   if (row.folded) {
     return (
@@ -89,10 +98,12 @@ function SpanRow({ row, side, scale }) {
   }
   if (!span) {
     const other = row[side === "a" ? "b" : "a"];
+    const elsewhere = ranElsewhere(run, other.name);
     return (
       <Box
         data-testid="why-trace-row"
         data-ghost="true"
+        data-elsewhere={elsewhere ? "true" : "false"}
         sx={{
           ...rowSx(other.depth),
           border: "1px dashed",
@@ -111,7 +122,9 @@ function SpanRow({ row, side, scale }) {
             {other.name}
           </Typography>
         </Stack>
-        <Typography variant="s3">not called</Typography>
+        <Typography variant="s3" noWrap>
+          {elsewhere ? ELSEWHERE : NOT_CALLED}
+        </Typography>
       </Box>
     );
   }
@@ -181,9 +194,11 @@ SpanRow.propTypes = {
   row: PropTypes.object.isRequired,
   side: PropTypes.oneOf(["a", "b"]).isRequired,
   scale: PropTypes.number,
+  run: PropTypes.object,
 };
 
-function Column({ which, side, rows, hidden, scale, href, first }) {
+function Column({ which, side, run, rows, hidden, scale, href, first }) {
+  const label = run?.label ?? "";
   return (
     <Box
       data-testid={`why-trace-${which.toLowerCase()}`}
@@ -194,13 +209,33 @@ function Column({ which, side, rows, hidden, scale, href, first }) {
         borderColor: "divider",
       }}
     >
-      <Typography variant="m3" component="p" sx={{ mb: 1 }}>
-        {which}
-      </Typography>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={1}
+        sx={{ mb: 1, minWidth: 0 }}
+      >
+        <Typography variant="m3" component="p">
+          {which}
+        </Typography>
+        {label && (
+          <Tooltip title={label}>
+            <Typography
+              variant="s3"
+              noWrap
+              tabIndex={0}
+              data-testid="why-trace-label"
+              sx={{ minWidth: 0, color: "text.tertiary" }}
+            >
+              {label}
+            </Typography>
+          </Tooltip>
+        )}
+      </Stack>
       <Stack gap={0.25} role="list" aria-label={`${which}, spans`}>
         {rows.map((row, index) => (
           <Box role="listitem" key={index}>
-            <SpanRow row={row} side={side} scale={scale} />
+            <SpanRow row={row} side={side} scale={scale} run={run} />
           </Box>
         ))}
       </Stack>
@@ -234,6 +269,8 @@ function Column({ which, side, rows, hidden, scale, href, first }) {
 Column.propTypes = {
   which: PropTypes.string.isRequired,
   side: PropTypes.oneOf(["a", "b"]).isRequired,
+  /** The run this column shows: its label, turns and tools. */
+  run: PropTypes.object,
   rows: PropTypes.array.isRequired,
   hidden: PropTypes.number.isRequired,
   scale: PropTypes.number,
@@ -280,6 +317,7 @@ export default function PairTraces({ pair, projectId, hrefs }) {
       <Column
         which="Before"
         side="a"
+        run={pair.before}
         rows={shown}
         hidden={hidden}
         scale={scale}
@@ -289,6 +327,7 @@ export default function PairTraces({ pair, projectId, hrefs }) {
       <Column
         which="After"
         side="b"
+        run={pair.after}
         rows={shown}
         hidden={hidden}
         scale={scale}

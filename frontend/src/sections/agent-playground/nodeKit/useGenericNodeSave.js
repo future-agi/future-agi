@@ -6,7 +6,7 @@ import { validateValue } from "src/sections/common/Values/schemaValidate";
 import { useAgentPlaygroundStore } from "../store";
 import usePartialNodeUpdate from "../AgentBuilder/hooks/usePartialNodeUpdate";
 import { useSaveDraftContext } from "../AgentBuilder/saveDraftContext";
-import { portsFromNodeResponse } from "./payloads";
+import { configFromNodeResponse, portsFromNodeResponse } from "./payloads";
 import { outputPortsOf } from "./ports";
 import {
   nodeErrorText,
@@ -105,6 +105,11 @@ export default function useGenericNodeSave({ nodeId, configSchema }) {
       const ports = portsFromNodeResponse(response);
       if (ports)
         useAgentPlaygroundStore.getState().replaceNodePorts(nodeId, ports);
+      const savedConfig = configFromNodeResponse(response);
+      if (savedConfig)
+        useAgentPlaygroundStore
+          .getState()
+          .updateNodeData(nodeId, { config: savedConfig });
     }
 
     if (update.label !== oldLabel) {

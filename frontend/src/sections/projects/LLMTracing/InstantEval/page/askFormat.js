@@ -1,6 +1,19 @@
-import { formatSeconds } from "../instantEvalUnits";
+import { unitWord } from "src/sections/projects/observePopulation";
+import { formatAgo, formatSeconds } from "../instantEvalUnits";
 
 // Words and numbers the Ask page shows.
+
+// What a rail card's first line says in the hub: the rows it read and when,
+// "Random 1,000 · just now" for a sample, "49 sessions · 2 h ago" otherwise.
+export function hubCardMeta(runItem, now = Date.now()) {
+  const rows = runItem.rows;
+  const age = formatAgo(runItem.createdAt, now);
+  if (rows == null) return age;
+  const size = runItem.isSample
+    ? `Random ${rows.toLocaleString()}`
+    : `${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`;
+  return [size, age].filter(Boolean).join(" · ");
+}
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -73,6 +86,18 @@ export function facetLine(facets = {}) {
     .join(" · ");
 }
 
+// Inside the hub the answers table starts short, then grows 25 rows a click.
+export const HUB_FIRST_ROWS = 10;
+export const HUB_MORE_ROWS = 25;
+
+// Jev's reason for an answer, its first two sentences at most.
+export function answerReason(record, configId) {
+  const text = String(record?.answers?.[configId]?.explanation || "").trim();
+  if (!text) return "";
+  const sentences = text.split(/\n+|(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.slice(0, 2).join(" ");
+}
+
 // How long a run has been answering: the time it actually ran, with the time
 // it sat paused or stopped apart ("in 41 min (idle 3 h 33 min)"). Without
 // that split, the wall time since it started.
@@ -85,5 +110,27 @@ export function runTime(run, lead) {
   const idle = run.summary?.idle_s || 0;
   // A minute or so between answers is part of running, not a pause.
   const shown = idle >= 120 ? ` (idle ${formatElapsed(idle * 1000)})` : "";
-  return `${lead}${formatElapsed(active * 1000)}${shown}`;
+  const ms = run.activeMs ?? active * 1000;
+  return `${lead}${formatElapsed(ms)}${shown}`;
+}
+
+// The server's step of active time: a minute in which answers landed.
+const ACTIVE_STEP_MS = 60_000;
+
+/**
+ * The time a run has answered, in ms, as its status line shows it. The
+ * server counts a minute for each minute in which answers landed
+ * (`activeS`, last changed at `changedAt`), so while the run is live the
+ * time since that change is added, up to the minute it can stand for, so it
+ * ticks between the server's steps, never below what was already shown
+ * (`floor`). Null before the server says.
+ */
+export function activeTime({ activeS, changedAt, now, live, floor = 0 }) {
+  if (activeS == null) return null;
+  const server = activeS * 1000;
+  if (!live) return server;
+  const since = changedAt
+    ? Math.min(ACTIVE_STEP_MS, Math.max(0, now - changedAt))
+    : 0;
+  return Math.max(server + since, floor);
 }

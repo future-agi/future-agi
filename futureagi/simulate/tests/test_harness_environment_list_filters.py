@@ -1,7 +1,12 @@
+import uuid
+from datetime import timedelta
+from unittest.mock import patch
+
 import pytest
 from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models import Organization
@@ -15,11 +20,14 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.services.harness_environment import (
+    _listed_documents,
     _run_link,
     annotate_for_list,
     environment_row,
     environment_run_counts,
     filter_for_list,
+    listed_status_counts,
+    with_version_contract,
 )
 from simulate.services.hosted_harness_conversation import conversation_runs
 from simulate.tests.test_agent_overview_api import (
@@ -31,6 +39,7 @@ from simulate.tests.test_agent_overview_api import (
     _job,
     _pinned_environment,
     _register,
+    _rows,
     _run_of,
     _run_test,
 )
@@ -702,6 +711,67 @@ def test_agent_filter_includes_failed_and_canceled_builds_linked_via_metadata(
         str(pinned.id),
     }
     assert {row["agent"]["id"] for row in filtered["results"]} == {str(target.id)}
+
+
+@pytest.mark.django_db
+def test_agent_filter_follows_the_metadata_agent_version_before_the_definition(
+    auth_client, organization, workspace
+):
+    target = _agent(organization, workspace, "Northwind")
+    other = _agent(organization, workspace, "Contoso")
+    target_version = target.create_version(
+        description="p", commit_message="v1", status="active"
+    )
+
+    def unlinked(minutes, metadata):
+        return _set(
+            _payload(_environment(target, minutes), metadata=metadata),
+            run_test=None,
+            agent_version=None,
+            state=State.FAILED,
+        )
+
+    version_only = unlinked(1, {"build_agent_version_id": str(target_version.id)})
+    version_wins = unlinked(
+        2,
+        {
+            "admitted_agent_version_id": str(target_version.id),
+            "agent_definition_id": str(other.id),
+        },
+    )
+    stale_version = unlinked(
+        3,
+        {
+            "build_agent_version_id": str(uuid.uuid4()),
+            "agent_definition_id": str(other.id),
+        },
+    )
+
+    shown = {
+        row["id"]: (row["agent"] or {}).get("id")
+        for row in _get(auth_client, workspace)["results"]
+    }
+    assert shown[str(version_only.id)] == str(target.id)
+    assert shown[str(version_wins.id)] == str(target.id)
+    assert shown[str(stale_version.id)] == str(other.id)
+
+    assert _ids(_get(auth_client, workspace, agent_definition_id=str(target.id))) == {
+        str(version_only.id),
+        str(version_wins.id),
+    }
+    assert _ids(_get(auth_client, workspace, agent_definition_id=str(other.id))) == {
+        str(stale_version.id),
+    }
+
+    rows = _rows(auth_client)
+    for agent, builds in (
+        (target, {version_only, version_wins}),
+        (other, {stale_version}),
+    ):
+        assert rows[agent.agent_name]["environment_count"] == len(builds)
+        assert {env["id"] for env in rows[agent.agent_name]["environments"]} == {
+            str(build.id) for build in builds
+        }
 
 
 @pytest.mark.django_db
@@ -1382,6 +1452,63 @@ def test_automatic_adaptation_is_replaced_by_composition_only_after_dispatch(
 
 
 @pytest.mark.django_db
+def test_a_handoff_during_the_request_never_lists_both_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Handoff")
+    job = _payload(_environment(agent, 1), metadata={"adaptation": {"mode": "run"}})
+    composed = []
+
+    def compose_then_count(*args, **kwargs):
+        composition = _environment(agent, 2)
+        composed.append(composition.id)
+        _payload(
+            job,
+            metadata={
+                "adaptation": {"mode": "run"},
+                "adaptation_result": {"composition_id": str(composition.id)},
+            },
+        )
+        return listed_status_counts(*args, **kwargs)
+
+    with patch(
+        "simulate.views.harness_environment.listed_status_counts",
+        side_effect=compose_then_count,
+    ):
+        body = _get(auth_client, workspace)
+
+    assert composed
+    assert _ids(body) == {str(job.id)}
+
+
+@pytest.mark.django_db
+def test_the_list_reads_the_newest_output_of_each_kind(organization, workspace):
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    now = timezone.now()
+    for age, names in ((60, ["a"]), (0, ["a", "b", "c"]), (120, ["a", "b"])):
+        for kind, data in (
+            ("contract", {"tools": names}),
+            ("sub_goals", {"sub_goals": [{"name": name} for name in names]}),
+        ):
+            output = HostedHarnessStageOutput.no_workspace_objects.create(
+                job=environment, kind=kind, data=data
+            )
+            HostedHarnessStageOutput.no_workspace_objects.filter(id=output.id).update(
+                created_at=now - timedelta(minutes=age)
+            )
+
+    listed = _listed_documents(
+        with_version_contract(
+            annotate_for_list(
+                HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
+            )
+        ).get()
+    )
+
+    assert (listed.tools_count, listed.sub_goals_count) == (3, 3)
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("same_scope", [True, False])
 def test_pending_parent_handoff_respects_nullable_workspace_scope(
     organization, workspace, same_scope
@@ -1412,3 +1539,243 @@ def test_pending_parent_handoff_respects_nullable_workspace_scope(
     assert job.id in listed
     assert (composition.id in listed) is not same_scope
     assert listed_environment_jobs().filter(id=composition.id).exists()
+
+
+_MISSING = object()
+_CLASS_METADATA = (
+    _MISSING,
+    None,
+    "text",
+    [],
+    {},
+    {"adaptation": None},
+    {"adaptation": {}},
+    {"adaptation": {"mode": None}},
+    {"adaptation": {"mode": "other"}},
+    {"adaptation": {"mode": "review"}},
+    {"adaptation": {"mode": "run"}},
+    {"adaptation": {"mode": "run"}, "adaptation_result": None},
+    {"adaptation": {"mode": "run"}, "adaptation_result": {}},
+    {"adaptation": {"mode": "run"}, "adaptation_result": {"run": None}},
+    {"adaptation": {"mode": "run"}, "adaptation_result": {"run": {"job_id": "c"}}},
+    {"adaptation": {"mode": "run"}, "adaptation_result": {"run_failure": None}},
+    {
+        "adaptation": {"mode": "run"},
+        "adaptation_result": {"run_failure": {"message": "No capacity"}},
+    },
+    {"adaptation": {"mode": "run"}, "adaptation_result": {"compose": None}},
+    {"adaptation": {"mode": "run"}, "adaptation_result": {"compose": {"error": "x"}}},
+    {"adaptation": {"mode": "review"}, "benchmark_job": None},
+    {"adaptation": {"mode": "run"}, "benchmark_job": {"schema_version": "v1"}},
+    {"benchmark_job": {"schema_version": "v1"}},
+)
+
+
+@pytest.mark.django_db
+def test_listing_class_matches_the_listed_and_automatic_rules_row_by_row(
+    organization, workspace
+):
+    from django.db.models import F
+
+    from simulate.selectors.agent_environments import (
+        AUTO_FAILED,
+        AUTO_FAILED_BIT,
+        AUTO_FAILED_CLASSES,
+        LISTED,
+        LISTED_BIT,
+        LISTED_CLASSES,
+        UNSTARTED_AUTO,
+        UNSTARTED_AUTO_BIT,
+        UNSTARTED_AUTO_CLASSES,
+        with_listing_class,
+    )
+
+    run_test = _run_test(_agent(organization, workspace, "Classes"))
+    cases = {}
+    minute = 0
+    for metadata in _CLASS_METADATA:
+        for state in (State.COMPLETED, State.FAILED, State.CANCELED, State.RECEIVED):
+            payload = {"source": {"kind": "github"}}
+            if metadata is not _MISSING:
+                payload["metadata"] = metadata
+            job = _set(_job(run_test, minutes=minute), state=state, payload=payload)
+            cases[job.id] = (metadata, state)
+            minute += 1
+
+    jobs = HostedHarnessJob.no_workspace_objects.filter(id__in=list(cases))
+    codes = dict(
+        with_listing_class(jobs)
+        .annotate(list_code=F("list_class"))
+        .values_list("id", "list_code")
+    )
+    listed = set(jobs.filter(LISTED).values_list("id", flat=True))
+    unstarted = set(jobs.filter(UNSTARTED_AUTO).values_list("id", flat=True))
+    failed = set(jobs.filter(AUTO_FAILED).values_list("id", flat=True))
+
+    assert listed and unstarted and failed and set(cases) - listed
+    for job_id, case in cases.items():
+        code = codes[job_id]
+        assert (
+            bool(code & LISTED_BIT),
+            bool(code & UNSTARTED_AUTO_BIT),
+            bool(code & AUTO_FAILED_BIT),
+        ) == (job_id in listed, job_id in unstarted, job_id in failed), case
+    for classes, expected in (
+        (LISTED_CLASSES, listed),
+        (UNSTARTED_AUTO_CLASSES, unstarted),
+        (AUTO_FAILED_CLASSES, failed),
+    ):
+        classified = with_listing_class(jobs).filter(list_class__in=classes)
+        assert set(classified.values_list("id", flat=True)) == expected
+
+
+@pytest.mark.django_db
+def test_pending_compositions_match_the_pending_parent_rule(
+    organization, workspace, user
+):
+    from simulate.selectors.agent_environments import (
+        deduplicate_environment_rows,
+        environment_jobs,
+        in_scope,
+        listed_environment_jobs,
+        listed_environment_scope,
+        pending_adaptation_parent,
+        pending_composition_ids,
+        pending_composition_keys,
+    )
+
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, created_by=user
+    )
+    elsewhere = Organization.objects.create(name="Elsewhere")
+    tenants = (
+        (organization, workspace),
+        (organization, sibling),
+        (organization, None),
+        (elsewhere, None),
+    )
+    run_test = _run_test(_agent(organization, workspace, "Compositions"))
+    minutes = iter(range(1000))
+
+    def place(tenant, **metadata):
+        return _payload(
+            _set(
+                _job(run_test, minutes=next(minutes)),
+                state=State.COMPLETED,
+                organization=tenant[0],
+                workspace=tenant[1],
+            ),
+            metadata=metadata,
+        )
+
+    def compose(parent, child, reference=str, mode="run", **result):
+        composition_id = reference(place(child).id)
+        place(
+            parent,
+            adaptation={"mode": mode},
+            adaptation_result={"composition_id": composition_id, **result},
+        )
+
+    for parent in tenants:
+        for child in tenants:
+            compose(parent, child)
+    here = tenants[0]
+    compose(here, here, reference=lambda job_id: str(job_id).upper())
+    compose(here, here, reference=lambda job_id: job_id.hex)
+    compose(here, here, reference=lambda job_id: "not-a-uuid")
+    compose(here, here, mode="review")
+    compose(here, here, run={"job_id": "child"})
+    compose(here, here, run_failure={"message": "No capacity"})
+
+    everything = environment_jobs().filter(organization__in=[organization, elsewhere])
+    hidden_keys = set(
+        everything.filter(pending_adaptation_parent()).values_list(
+            "organization_id", "workspace_id", "id"
+        )
+    )
+    all_keys = set(everything.values_list("organization_id", "workspace_id", "id"))
+    assert len(hidden_keys) == len(tenants) + 1
+    assert pending_composition_keys(everything) & all_keys == hidden_keys
+
+    for tenant_organization, tenant_workspace in tenants:
+        jobs = everything.filter(
+            in_scope(tenant_workspace), organization=tenant_organization
+        )
+        ids = set(jobs.values_list("id", flat=True))
+        hidden = set(
+            jobs.filter(pending_adaptation_parent()).values_list("id", flat=True)
+        )
+        shown = set(
+            deduplicate_environment_rows(listed_environment_jobs())
+            .filter(in_scope(tenant_workspace), organization=tenant_organization)
+            .values_list("id", flat=True)
+        )
+        scope = listed_environment_scope(tenant_organization, tenant_workspace)
+
+        assert hidden and shown
+        assert set(pending_composition_ids(jobs)) & ids == hidden
+        assert set(scope.candidates.values_list("id", flat=True)) == ids - hidden
+        assert set(scope.listed.values_list("id", flat=True)) == shown
+
+
+@pytest.mark.django_db
+def test_unfiltered_list_takes_its_count_from_the_status_counts(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    for minute in range(3):
+        _set(_environment(agent, minute), state=State.COMPLETED)
+    _environment(agent, 3)
+    _get(auth_client, workspace, limit=2)
+    _get(auth_client, workspace, limit=2, search="Northwind")
+
+    with CaptureQueriesContext(connection) as unfiltered:
+        body = _get(auth_client, workspace, limit=2)
+    with CaptureQueriesContext(connection) as searched:
+        matched = _get(auth_client, workspace, limit=2, search="Northwind")
+
+    assert not [q for q in unfiltered.captured_queries if '"__count"' in q["sql"]]
+    assert len(searched.captured_queries) == len(unfiltered.captured_queries) + 1
+    for key in ("count", "total_pages", "current_page", "previous", "results"):
+        assert body[key] == matched[key]
+    assert body["status_counts"] == matched["status_counts"]
+    assert body["count"] == 4 == sum(body["status_counts"].values())
+    assert body["next"] is not None
+    assert matched["next"] is not None
+    for params in ({}, {"search": "Northwind"}):
+        response = auth_client.get(
+            ENVIRONMENTS,
+            {"limit": 2, "page": 3, **params},
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("same_workspace", [True, False])
+@pytest.mark.parametrize("canonical", [True, False])
+def test_list_hides_a_pending_composition_only_for_its_own_adaptation(
+    auth_client, organization, workspace, user, same_workspace, canonical
+):
+    agent = _agent(organization, workspace, "Scoped automatic")
+    composition = _set(_environment(agent, 2), state=State.COMPLETED)
+    sibling = Workspace.objects.create(
+        name="Sibling", organization=organization, created_by=user
+    )
+    reference = str(composition.id) if canonical else str(composition.id).upper()
+    job = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.COMPLETED,
+            workspace=workspace if same_workspace else sibling,
+        ),
+        metadata={
+            "adaptation": {"mode": "run"},
+            "adaptation_result": {"composition_id": reference},
+        },
+    )
+
+    listed = _ids(_get(auth_client, workspace))
+
+    assert (str(composition.id) in listed) is not (same_workspace and canonical)
+    assert (str(job.id) in listed) is same_workspace

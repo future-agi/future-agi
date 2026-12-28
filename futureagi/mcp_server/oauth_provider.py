@@ -1546,7 +1546,11 @@ class FutureAGIOAuthProvider:
                 "oauth_refresh_replay_rejected",
                 client_id=refresh_token.client_id,
                 user_id=refresh_token.user_id,
+                grant_id=refresh_token.grant_id,
             )
+            # Replay of a rotated refresh token signals compromise: revoke the
+            # entire grant family so live descendant tokens stop working too.
+            await self.revoke_token(refresh_token)
             raise TokenError(
                 error="invalid_grant",
                 error_description="refresh token already used or revoked",

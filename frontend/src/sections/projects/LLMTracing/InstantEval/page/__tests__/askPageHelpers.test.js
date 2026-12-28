@@ -16,6 +16,7 @@ import {
   tabForUnit,
 } from "../askLinks";
 import {
+  activeTime,
   dayGroup,
   facetLine,
   formatElapsed,
@@ -719,6 +720,37 @@ describe("a run's scope asked again", () => {
     });
   });
 
+  // The design re-asks the same rows: a sample's order is fixed, so the
+  // same window and filters pick the same sample.
+  it("asks a random sample again on its own window in the hub, named for its dates", () => {
+    const sampled = {
+      filters: [windowItem(OLD), STATUS],
+      date_preset: "7D",
+      sample_size: 1000,
+      label: "Past 7D · 1 filter",
+    };
+    expect(rerunScope(sampled, {}, NOW, { sameRows: true })).toEqual({
+      filters: [STATUS, windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Custom range · 1 filter",
+    });
+    // Elsewhere its preset still moves to now.
+    expect(rerunScope(sampled, {}, NOW)).toMatchObject({
+      window: presetWindow("7D", NOW),
+      datePreset: "7D",
+    });
+    // A run with no window of its own keeps the one it read.
+    expect(
+      rerunScope(
+        { filters: [STATUS], sample_size: 500 },
+        { window: OLD },
+        NOW,
+        { sameRows: true },
+      ),
+    ).toMatchObject({ filters: [STATUS, windowItem(OLD)], window: OLD });
+  });
+
   it("keeps a custom range, an older run's window and rows by id", () => {
     const filters = [STATUS, windowItem(OLD)];
     expect(
@@ -775,6 +807,26 @@ describe("a run's scope asked again", () => {
         },
         {},
         NOW,
+      ),
+    ).toEqual({
+      filters: [windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Refund status",
+      topic,
+    });
+    // In the hub a topic keeps its own window, as the same rows are asked.
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD)],
+          date_preset: "7D",
+          label: "Refund status",
+          topic,
+        },
+        {},
+        NOW,
+        { sameRows: true },
       ),
     ).toEqual({
       filters: [windowItem(OLD)],
@@ -872,6 +924,30 @@ describe("how long a run took", () => {
     ).toBe("running 41 min");
     // A summary without the split: the wall time since it started.
     expect(runTime({ elapsedMs: 21000, summary: {} }, " in ")).toBe(" in 21 s");
+  });
+
+  it("ticks between reads while it runs and never goes back", () => {
+    // 60 s answered when the server's value last changed, 45 s ago: 1 min
+    // 45 s, with seconds.
+    const live = {
+      activeS: 60,
+      changedAt: 1_000_000,
+      now: 1_045_000,
+      live: true,
+    };
+    expect(activeTime(live)).toBe(105_000);
+    // No more than the minute the server's step stands for.
+    expect(activeTime({ ...live, now: 1_200_000 })).toBe(120_000);
+    expect(
+      runTime({ activeMs: 105_000, summary: { active_s: 60 } }, "running "),
+    ).toBe("running 1 min 45 s");
+    // A read that says less than was already shown keeps what was shown.
+    expect(activeTime({ ...live, now: 1_000_000, floor: 105_000 })).toBe(
+      105_000,
+    );
+    // Not live: the server's own time, and nothing before it says.
+    expect(activeTime({ ...live, live: false })).toBe(60_000);
+    expect(activeTime({ ...live, activeS: undefined })).toBeNull();
   });
 });
 

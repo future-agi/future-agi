@@ -223,7 +223,11 @@ export const transformDefaultData = (editConfigData, allColumns) => {
       // maxTokens: editConfigData?.maxTokens,
       // presencePenalty: editConfigData?.presencePenalty,
       // frequencyPenalty: editConfigData?.frequencyPenalty,
-      template_format: runPromptConfig?.template_format || "mustache",
+      // Without a saved format the backend renders with its own default.
+      // Filling one in here would change every row's prompt on an unedited save.
+      ...(runPromptConfig?.template_format && {
+        template_format: runPromptConfig.template_format,
+      }),
       prompt: "",
       promptVersion: "",
       // toolChoice: editConfigData?.toolChoice || "none",

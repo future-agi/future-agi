@@ -59,10 +59,10 @@ func failAssistantsStream(w http.ResponseWriter, flusher http.Flusher, ctx conte
 func assistantsStreamErrorEvent(apiErr *models.APIError) []byte {
 	data, _ := json.Marshal(models.ErrorResponse{Error: models.ErrorDetail{
 		Message:  models.RedactForCaller(apiErr.Message),
-		Type:     apiErr.Type,
+		Type:     models.RedactForCaller(apiErr.Type),
 		Param:    apiErr.Param,
-		Code:     apiErr.Code,
-		Metadata: apiErr.Metadata,
+		Code:     models.RedactForCaller(apiErr.Code),
+		Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 	}})
 	return fmt.Appendf(nil, "event: error\ndata: %s\n\n", data)
 }

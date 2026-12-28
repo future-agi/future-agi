@@ -1,0 +1,140 @@
+eval_id: 248
+name: time_to_first_word
+display_name: "Time To First Word"
+description: Scores latency from caller end-of-speech to agent first token in voice calls. Higher score means lower latency.
+criteria: Measures agent time-to-first-word latency against target and maximum millisecond bounds; lower latency yields a higher score.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    target_ms:
+      type: number
+      default: 500.0
+      minimum: 0
+    max_ms:
+      type: number
+      default: 3000.0
+      minimum: 1
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+    target_ms: Latency in ms that scores 1.0 (default 500).
+    max_ms: Latency in ms at or above which score reaches 0.0 (default 3000).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        target_ms = _parse_num(kwargs.get("target_ms", 500.0), "target_ms")
+        max_ms = _parse_num(kwargs.get("max_ms", 3000.0), "max_ms")
+        if target_ms < 0 or max_ms <= target_ms:
+            raise ValueError("Invalid bounds: max_ms must exceed target_ms >= 0")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        latencies = []
+        if isinstance(metrics, dict):
+            if metrics.get("time_to_first_word_ms") is not None:
+                val = _parse_num(
+                    metrics["time_to_first_word_ms"], "time_to_first_word_ms"
+                )
+                if val < 0:
+                    raise ValueError("Latency must be non-negative")
+                latencies.append(val)
+            elif metrics.get("ttfw_ms") is not None:
+                val = _parse_num(metrics["ttfw_ms"], "ttfw_ms")
+                if val < 0:
+                    raise ValueError("Latency must be non-negative")
+                latencies.append(val)
+            elif isinstance(metrics.get("turn_latencies_ms"), list):
+                for item in metrics["turn_latencies_ms"]:
+                    val = _parse_num(item, "turn_latencies_ms")
+                    if val < 0:
+                        raise ValueError("Latency must be non-negative")
+                    latencies.append(val)
+
+        if not latencies:
+            turns = (
+                payload.get("transcript")
+                if isinstance(payload, dict)
+                else payload
+            )
+            if isinstance(turns, list):
+                prev_user_end = None
+                for turn in turns:
+                    if not isinstance(turn, dict):
+                        continue
+                    role = str(turn.get("role") or "").strip().lower()
+                    if role in ("user", "caller"):
+                        end_ms = turn.get("end_ms")
+                        if end_ms is not None:
+                            prev_user_end = _parse_num(end_ms, "end_ms")
+                    elif role in ("assistant", "agent"):
+                        start_ms = turn.get("start_ms")
+                        if prev_user_end is not None and start_ms is not None:
+                            delta = _parse_num(start_ms, "start_ms") - prev_user_end
+                            if delta < 0:
+                                raise ValueError("Negative turn latency in transcript")
+                            latencies.append(delta)
+                            prev_user_end = None
+
+        if not latencies:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no time-to-first-word measurements provided",
+            }
+
+        mean_ms = sum(latencies) / len(latencies)
+        if mean_ms <= target_ms:
+            score = 1.0
+        elif mean_ms >= max_ms:
+            score = 0.0
+        else:
+            score = 1.0 - (mean_ms - target_ms) / (max_ms - target_ms)
+        score = round(max(0.0, min(1.0, score)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Time to first word: {mean_ms:.1f} ms across {len(latencies)} "
+                f"measurement(s) (target <= {target_ms:g} ms, max {max_ms:g} ms, "
+                f"score {score:.4f})"
+            ),
+        }

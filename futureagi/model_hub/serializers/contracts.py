@@ -14,6 +14,7 @@ from model_hub.constants import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import ModelTypes
 from model_hub.serializers.experiments import _ExtraFieldsMixin
+from model_hub.serializers.manual_dataset import ManualDatasetSchemaRequestSerializer
 from model_hub.serializers.optimize_dataset import (
     OptimizeDatasetKbSerializer,
     OptimizeDatasetSerializer,
@@ -364,8 +365,9 @@ class _TokenPriceField(serializers.FloatField):
 
 
 class CustomAIModelPriceRequestSerializer(serializers.Serializer):
-    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
-    the input rate and a null reasoning rate the output rate."""
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
 
     effective_from = serializers.DateTimeField()
     input_token_cost = _TokenPriceField()
@@ -3597,14 +3599,8 @@ class CreateEmptyDatasetRequestSerializer(serializers.Serializer):
         return canonical
 
 
-class ManualDatasetCreateRequestSerializer(serializers.Serializer):
-    dataset_name = serializers.CharField()
-    number_of_rows = serializers.IntegerField(required=False, min_value=1, default=1)
-    number_of_columns = serializers.IntegerField(
-        required=False,
-        min_value=1,
-        default=1,
-    )
+class ManualDatasetCreateRequestSerializer(ManualDatasetSchemaRequestSerializer):
+    pass
 
 
 class DatasetAddColumnsRequestSerializer(serializers.Serializer):
@@ -3693,6 +3689,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

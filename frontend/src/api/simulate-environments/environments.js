@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
 import {
+  keepPreviousData,
+  notifyManager,
   useMutation,
   useQuery,
   useQueryClient,
-  keepPreviousData,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -15,6 +17,7 @@ import {
   listHarnessEnvironments,
   deleteHarnessEnvironment,
   renameHarnessEnvironment,
+  updateHarnessEnvironmentEgressDomains,
   addSuggestedEvaluation,
   deleteAppliedEvaluation,
   setEvaluationRequirement,
@@ -23,7 +26,7 @@ import {
 } from "src/api/simulate-environments/harnessEnvironments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import { refreshGradedRun } from "src/api/simulate-environments/runEvals";
-import { harnessEnvToRow } from "src/sections/simulate/environments/helpers/harnessJobToRow";
+import { harnessEnvToRow } from "src/api/simulate-environments/harnessJobToRow";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -33,7 +36,7 @@ import {
   LIVE_ENV_STATUSES,
   NOT_PROVIDED,
   PARKED_REFETCH_MS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 import {
   EMPTY_ENV_FILTERS,
   buildEnvironmentListParams,
@@ -108,9 +111,12 @@ export function useMyEnvironments({
   page = 0,
   pageSize = 25,
   filters = EMPTY_ENV_FILTERS,
+  enabled = true,
 } = {}) {
   const queryClient = useQueryClient();
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled,
+    dedupeKey: myEnvironmentsListKey(),
     matches: (event) =>
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
       event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT ||
@@ -122,11 +128,13 @@ export function useMyEnvironments({
 
   return useQuery({
     queryKey: myEnvironmentsQueryKey(page, pageSize, filters),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listHarnessEnvironments(
         buildEnvironmentListParams({ page, pageSize, filters }),
+        { signal },
       ),
     select: toPage,
+    enabled,
     placeholderData: keepPreviousData,
     staleTime: ENVIRONMENTS_TABLE_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -142,17 +150,75 @@ export function useMyEnvironments({
   });
 }
 
+const UNFILTERED_PARAM_KEYS = new Set(["page", "limit"]);
+
+const listedTotalOf = (query) => {
+  const data = query.state.data;
+  if (Number.isInteger(data?.listed_total)) return data.listed_total;
+  const params = query.queryKey[myEnvironmentsListKey().length] || {};
+  const unfiltered = Object.keys(params).every((key) =>
+    UNFILTERED_PARAM_KEYS.has(key),
+  );
+  return unfiltered && Number.isInteger(data?.count) ? data.count : null;
+};
+
+export const readListedEnvironmentsTotal = (queryClient) => {
+  const queries = queryClient
+    .getQueryCache()
+    .findAll({ queryKey: myEnvironmentsListKey() });
+  let latest = null;
+  let latestAt = -1;
+  queries.forEach((query) => {
+    const total = listedTotalOf(query);
+    if (total !== null && query.state.dataUpdatedAt > latestAt) {
+      latest = total;
+      latestAt = query.state.dataUpdatedAt;
+    }
+  });
+  return {
+    total: latest,
+    isError:
+      latest === null &&
+      queries.some((query) => query.state.status === "error"),
+  };
+};
+
+export function useListedEnvironmentsTotal() {
+  const queryClient = useQueryClient();
+  const [listed, setListed] = useState(() =>
+    readListedEnvironmentsTotal(queryClient),
+  );
+  useEffect(() => {
+    const refresh = () => {
+      const next = readListedEnvironmentsTotal(queryClient);
+      setListed((current) =>
+        current.total === next.total && current.isError === next.isError
+          ? current
+          : next,
+      );
+    };
+    refresh();
+    return queryClient
+      .getQueryCache()
+      .subscribe(notifyManager.batchCalls(refresh));
+  }, [queryClient]);
+  return listed;
+}
+
+export const refreshAfterEnvironmentDelete = (queryClient) => {
+  queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+  queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
+};
+
 export function useDeleteEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
     // The caller shows its own error snackbar; suppress the global one.
     meta: { errorHandled: true },
-    mutationFn: (id) => deleteHarnessEnvironment(id),
+    mutationFn: (/** @type {string} */ id) => deleteHarnessEnvironment(id),
     // Refetch the visible page (its rows shift up from later pages), rather than
     // filtering one page in place — which server pagination can't do correctly.
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSuccess: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 
@@ -160,7 +226,7 @@ export function useDeleteEnvironments() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: async (environments) => {
+    mutationFn: async (/** @type {{ id: string }[]} */ environments) => {
       const results = await Promise.allSettled(
         environments.map((env) => deleteHarnessEnvironment(env.id)),
       );
@@ -176,9 +242,7 @@ export function useDeleteEnvironments() {
       });
       return { deleted, failed };
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
-    },
+    onSettled: () => refreshAfterEnvironmentDelete(queryClient),
   });
 }
 
@@ -190,10 +254,25 @@ export function useRenameEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, name }) => renameHarnessEnvironment(id, name),
+    mutationFn: (/** @type {{ id: string, name: string }} */ { id, name }) =>
+      renameHarnessEnvironment(id, name),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+    },
+  });
+}
+
+export function useUpdateEnvironmentEgressDomains() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (
+      /** @type {{ id: string, allowedEgressDomains: string[] }} */
+      { id, allowedEgressDomains },
+    ) => updateHarnessEnvironmentEgressDomains(id, allowedEgressDomains),
+    onSuccess: (detail, { id }) => {
+      if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
   });
 }
@@ -216,8 +295,9 @@ export function useRemoveAppliedEvaluation() {
     // The global handler only fires on `error?.result`, which this endpoint's
     // `{"detail": …}` body never has — `EvalsStep` shows the message itself.
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId }) =>
-      deleteAppliedEvaluation(id, evalConfigId),
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string }} */ { id, evalConfigId },
+    ) => deleteAppliedEvaluation(id, evalConfigId),
     onSettled: (_data, _error, { id }) => {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(id) });
       queryClient.invalidateQueries({
@@ -243,8 +323,8 @@ export function useEnvironmentRunTest(runTestId, { enabled = true } = {}) {
     // The drawer shows this read's failures itself: a Retry when nothing has
     // loaded, a warning when a refresh fails.
     meta: { errorHandled: true },
-    queryFn: async () =>
-      (await axios.get(endpoints.runTests.detail(runTestId))).data,
+    queryFn: async ({ signal }) =>
+      (await axios.get(endpoints.runTests.detail(runTestId), { signal })).data,
     enabled: Boolean(runTestId) && enabled,
     select: (data) =>
       Array.isArray(data?.simulate_eval_configs_detail)
@@ -266,8 +346,10 @@ export function useEditAppliedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId, body }) =>
-      updateAppliedEvaluation(id, evalConfigId, body),
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string, runTestId: string, body: object }} */
+      { id, evalConfigId, body },
+    ) => updateAppliedEvaluation(id, evalConfigId, body),
     onSuccess: (updated, { evalConfigId, runTestId }) => {
       queryClient.setQueryData(environmentRunTestKey(runTestId), (raw) =>
         Array.isArray(raw?.simulate_eval_configs_detail)
@@ -297,7 +379,9 @@ export function useAddRunTestEval() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ runTestId, body }) =>
+    mutationFn: (
+      /** @type {{ runTestId: string, body: object }} */ { runTestId, body },
+    ) =>
       axios.post(endpoints.runTests.addEvals(runTestId), {
         evaluations_config: [body],
       }),
@@ -323,8 +407,10 @@ export function useAddRunEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, executionId, name }) =>
-      addRunEvaluation(id, executionId, name),
+    mutationFn: (
+      /** @type {{ id: string, executionId: string, name: string }} */
+      { id, executionId, name },
+    ) => addRunEvaluation(id, executionId, name),
     onSuccess: (_data, { executionId }) =>
       refreshGradedRun(queryClient, executionId),
   });
@@ -437,7 +523,10 @@ export function useAddSuggestedEvaluation() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, ...body }) => addSuggestedEvaluation(id, body),
+    mutationFn: (
+      /** @type {{ id?: string, name: string, required?: boolean, passThreshold?: number | null }} */
+      { id, ...body },
+    ) => addSuggestedEvaluation(id, body),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },
@@ -454,8 +543,10 @@ export function useSetEvaluationRequirement() {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: ({ id, evalConfigId, ...body }) =>
-      setEvaluationRequirement(id, evalConfigId, body),
+    mutationFn: (
+      /** @type {{ id: string, evalConfigId: string, required?: boolean, passThreshold?: number | null }} */
+      { id, evalConfigId, ...body },
+    ) => setEvaluationRequirement(id, evalConfigId, body),
     onSuccess: (detail, { id }) => {
       if (detail) queryClient.setQueryData(harnessEnvironmentKey(id), detail);
     },

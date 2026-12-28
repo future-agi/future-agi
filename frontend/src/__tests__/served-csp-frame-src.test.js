@@ -10,21 +10,26 @@ import { describe, expect, it } from "vitest";
 // (deploy/tests/test_image_standards.py).
 const read = (path) => readFileSync(resolve(process.cwd(), path), "utf8");
 
-// The product embeds these in iframes: the HubSpot meeting scheduler (Pricing)
-// and Arcade demos (synthetic data, knowledge base, workbench help).
+// The product embeds these in iframes: the HubSpot meeting scheduler (Pricing),
+// Arcade demos (synthetic data, knowledge base, workbench help) and Studio,
+// which `omega dev` serves on the person's own computer, on a port it picks
+// (sections/omega/studio/connect-link.js).
 const PRODUCT_FRAME_HOSTS = [
   "https://meetings.hubspot.com",
   "https://demo.arcade.software",
   "https://app.arcade.software",
+  "http://127.0.0.1:*",
+  "http://localhost:*",
 ];
 
-const frameSrc = (csp) => {
+const sources = (csp, name) => {
   const directive = csp
     .split(";")
     .map((part) => part.trim())
-    .find((part) => part.startsWith("frame-src "));
+    .find((part) => part.startsWith(`${name} `));
   return directive ? [...new Set(directive.split(/\s+/).slice(1))].sort() : [];
 };
+const frameSrc = (csp) => sources(csp, "frame-src");
 
 const vercelPolicies = () =>
   JSON.parse(read("vercel.json"))
@@ -40,6 +45,15 @@ const nginxPolicy = () => {
   return match[1];
 };
 
+// The Vite dev server's list of directives (vite.config.js).
+const devPolicy = () => {
+  const match = read("vite.config.js").match(
+    /"Content-Security-Policy": \[([^\]]*)\]\.join/,
+  );
+  expect(match).not.toBeNull();
+  return [...match[1].matchAll(/"([^"]+)"/g)].map((line) => line[1]).join("; ");
+};
+
 describe("served CSP frame-src", () => {
   it("allows the same frames in every served policy, the product's embeds included", () => {
     const vercel = vercelPolicies();
@@ -48,5 +62,21 @@ describe("served CSP frame-src", () => {
     PRODUCT_FRAME_HOSTS.forEach((host) => expect(expected).toContain(host));
     vercel.forEach((csp) => expect(frameSrc(csp)).toEqual(expected));
     expect(frameSrc(nginxPolicy())).toEqual(expected);
+    expect(frameSrc(devPolicy())).toEqual(expected);
   });
+});
+
+describe("served CSP img-src and media-src", () => {
+  // A self-hosted install starts on http://localhost:3000 with its API on
+  // http://localhost:8000, which serves the Hub's Readme and publisher
+  // pictures: another origin, and not https.
+  it.each(["img-src", "media-src"])(
+    "%s lets an install opened over http show what its own API serves",
+    (name) => {
+      for (const csp of [nginxPolicy(), devPolicy()])
+        expect(sources(csp, name)).toEqual(
+          expect.arrayContaining(["'self'", "http:", "https:"]),
+        );
+    },
+  );
 });

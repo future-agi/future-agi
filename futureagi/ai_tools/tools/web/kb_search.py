@@ -29,14 +29,30 @@ def _caller_has_organization_wide_access(
     return bool(check(organization))
 
 
+def _caller_holds_default_workspace_seat(
+    context: ToolContext, organization_id: Any
+) -> bool:
+    """Whether ``context.user`` may use the organization's default workspace."""
+    from model_hub.services.knowledge_base_scope import scope_workspace
+
+    user = getattr(context, "user", None)
+    if user is None or getattr(user, "is_authenticated", False) is not True:
+        return False
+    default = scope_workspace(organization_id, None)
+    if default is None:
+        return False
+    return bool(user.can_access_workspace(default))
+
+
 def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
     """Return whether the caller's organization and workspace can see the KB.
 
     Uses ``model_hub.services.knowledge_base_scope``. With a workspace, only
     live knowledge bases usable from that active workspace of the organization
     are visible. Without a workspace, a context sees what the organization's
-    active default workspace sees, unless ``context.organization_wide``
-    explicitly grants organization-wide scope to an authorized caller.
+    active default workspace sees when its user may use that workspace, unless
+    ``context.organization_wide`` explicitly grants organization-wide scope to
+    an authorized caller.
     """
     from model_hub.services.knowledge_base_scope import (
         KnowledgeBaseUnavailable,
@@ -62,6 +78,12 @@ def kb_visible_to_context(kb_id: str, context: ToolContext) -> bool:
         and bool(getattr(context, "organization_wide", False))
         and _caller_has_organization_wide_access(context, organization)
     )
+    if (
+        workspace is None
+        and not organization_wide
+        and not _caller_holds_default_workspace_seat(context, organization_id)
+    ):
+        return False
     try:
         resolve_scoped_knowledge_base(
             kb_id,

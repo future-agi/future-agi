@@ -84,6 +84,33 @@ describe("Model request links", () => {
     });
   });
 
+  it("opens only requests with a stored log, and says how many of the row they are", () => {
+    mockUseAnalyticsModels.mockReturnValue({
+      data: {
+        models: [
+          row({ model: "all", request_count: 4, stored_requests: 4 }),
+          row({ model: "some", request_count: 4, stored_requests: 1 }),
+          row({ model: "none", request_count: 4, stored_requests: 0 }),
+        ],
+      },
+    });
+    render(<ModelComparison start={start} end={end} />);
+    expect(
+      screen
+        .getAllByRole("link", { name: /^View requests for/ })
+        .map((link) => [link.getAttribute("aria-label"), link.title]),
+    ).toEqual([
+      [
+        "View requests for all",
+        "Open all requests contributing to this row in Logs",
+      ],
+      [
+        "View requests for some",
+        "Open the 1 request of this row with a stored log",
+      ],
+    ]);
+  });
+
   it("adds billing mode only when it is an aggregation key, never the dominant provider", () => {
     mockUseAnalyticsModels.mockReturnValue({
       data: { group_by: "billing_mode", models: [MODELS[1]] },
@@ -166,10 +193,11 @@ describe("Model comparison: Provider follows the billing mode", () => {
     const [managed, ownKey, plain] = bodyRows();
     expect(managed).toHaveTextContent("Future AGI");
     expect(managed).not.toHaveTextContent("openrouter");
+    expect(managed).not.toHaveTextContent("OpenRouter");
     // The org's own OpenRouter key is a provider of its own.
-    expect(ownKey).toHaveTextContent("openrouter");
+    expect(ownKey).toHaveTextContent("OpenRouter");
     expect(ownKey).not.toHaveTextContent("Future AGI");
-    expect(plain).toHaveTextContent("openai");
+    expect(plain).toHaveTextContent("OpenAI");
   });
 
   it("filters on the provider the column shows", async () => {
@@ -193,7 +221,7 @@ describe("Model comparison: Provider follows the billing mode", () => {
       (c) => c.headerName === "Provider",
     );
     expect(provider.valueGetter({ data: MODELS[0] })).toBe("Future AGI");
-    expect(provider.valueGetter({ data: MODELS[1] })).toBe("openrouter");
+    expect(provider.valueGetter({ data: MODELS[1] })).toBe("OpenRouter");
   });
 
   // A row per model and billing mode (group_by=billing_mode) can repeat a

@@ -8,6 +8,7 @@ import pytest
 import requests
 from django.utils import timezone
 from rest_framework import status
+from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.workspace import Workspace
 from ee.voice.exceptions import VapiApiError
@@ -26,6 +27,11 @@ from simulate.tests.test_harness_agent_creation import (
     gates as gates,  # noqa: F401 - fixture
 )
 from simulate.tests.test_harness_agent_versions import _preflight
+from simulate.views.chat_simulation import RunTestNameView
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -237,7 +243,7 @@ def test_run_test_name_from_another_workspace_skips_a_run_without_a_workspace(
     assert "Run test not found" in str(response.json())
 
 
-def test_run_test_name_returns_the_newest_run_of_that_name(
+def test_run_test_name_rejects_a_name_two_runs_share_in_the_workspace(
     auth_client, organization, workspace
 ):
     now = timezone.now()
@@ -252,6 +258,38 @@ def test_run_test_name_returns_the_newest_run_of_that_name(
     assert "2 run tests are named 'Repeated run' in your workspace" in str(
         response.json().get("detail") or response.json().get("result")
     )
+
+
+def test_run_test_name_without_a_workspace_names_the_organization(
+    organization, workspace, user
+):
+    """An Owner whose request resolved no workspace reads every workspace of
+    the organization, so a name two of its workspaces share is ambiguous
+    there, and the refusal says so."""
+    now = timezone.now()
+    _run_test(organization, workspace, "Shared run", created_at=now)
+    _run_test(
+        organization,
+        _other_workspace(organization, user),
+        "Shared run",
+        created_at=now - timedelta(hours=1),
+    )
+
+    clear_workspace_context()
+    request = APIRequestFactory().get(RUN_TEST_BY_NAME.format("Shared run"))
+    request.organization = organization
+    request.workspace = None
+    force_authenticate(request, user=user)
+    set_workspace_context(workspace=None, organization=organization, user=user)
+    try:
+        response = RunTestNameView.as_view()(request, run_test_name="Shared run")
+    finally:
+        clear_workspace_context()
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    message = str(response.data)
+    assert "2 run tests are named 'Shared run' in your organization" in message
+    assert "in your workspace" not in message
 
 
 def _fetch(auth_client, agent, *, assistant=None, error=None):

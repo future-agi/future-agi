@@ -16,6 +16,11 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
     usage_cost,
 )
+from evaluations.usage_step import (
+    activity_event_id,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.utils.compare_cleanup import (
     sweep_local_compare_root,
     sweep_remote_compare_prefixes,
@@ -726,6 +731,13 @@ def create_synthetic_dataset(
                                 **cost_flag,
                                 **llm_usage_properties(agent),
                             },
+                            **usage_event_id_kwargs(
+                                activity_event_id(
+                                    scheduled_activity(),
+                                    "synthetic_dataset",
+                                    dataset.id,
+                                )
+                            ),
                         )
                     )
             except Exception:
@@ -1070,14 +1082,15 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
         )
 
         indexer = KBIndexer()
-        # A Temporal retry starts again from the first row, and each chunk gets
-        # a fresh item id, so drop what an earlier attempt stored first. This
-        # activity only runs for a knowledge base just created from a dataset.
+        # A Temporal retry starts again from the first row, so drop what earlier
+        # attempts stored for this dataset. Files can be added to the knowledge
+        # base while this runs; their chunks are left alone.
         try:
-            indexer.remove_all_chunks_from_kb(str(kb_id), str(org))
+            indexer.remove_dataset_chunks_from_kb(str(dataset_id), str(kb_id), str(org))
         except Exception:
-            # Vector-store boundary: a failed clear must not fail a new KB; at
-            # worst a retried ingest keeps the earlier attempt's chunks too.
+            # Vector-store boundary: a failed clear must not fail the ingest. A
+            # chunk stored again still replaces its earlier copy; only chunks of
+            # rows edited or removed since the earlier attempt can stay.
             logger.exception("kb_dataset_ingest_clear_failed", kb_id=str(kb_id))
         indexed_count = 0
         error_count = 0
@@ -1123,6 +1136,7 @@ def ingest_dataset_rows_to_kb(dataset_id, column_ids, kb_id, org):
                             str(kb_id),
                             str(org),
                             executor=shared_executor,
+                            source_dataset_id=str(dataset_id),
                         )
                         indexed_count += 1
                     except Exception as e:

@@ -20,6 +20,7 @@ import OrgConfigEditor from "./OrgConfigEditor";
 import OrgConfigSection from "./OrgConfigSection";
 import { GUARDRAILS_OFF_BANNER } from "../utils/guardrailPipeline";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../providers/hooks/useGatewayConfig";
+import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 
 // Saving is Owner or Admin only (useGatewayAdmin); these cases act as an
 // Admin. RelfupAdminGatingOwned.test.jsx covers the other levels.
@@ -173,8 +174,27 @@ vi.mock("./ModelDatabaseConfigTab", () => ({
   default: () => <div>Model database tab</div>,
 }));
 
+// Stands in for the model map form: each click adds one alias.
+const MockModelMapTab = ({ modelMap, onChange }) => (
+  <button
+    type="button"
+    onClick={() =>
+      onChange({
+        ...modelMap,
+        [`alias-${Object.keys(modelMap || {}).length}`]: "gpt-4o",
+      })
+    }
+  >
+    Model map tab
+  </button>
+);
+MockModelMapTab.propTypes = {
+  modelMap: PropTypes.object,
+  onChange: PropTypes.func.isRequired,
+};
+
 vi.mock("./ModelMapConfigTab", () => ({
-  default: () => <div>Model map tab</div>,
+  default: (props) => <MockModelMapTab {...props} />,
 }));
 
 const ACTIVE_CONFIG = {
@@ -288,7 +308,7 @@ describe("OrgConfigEditor", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(
       "/agentcc/gateways/gw-1/update-config/",
-      { rate_limiting: { global_rpm: 120 } },
+      { rate_limiting: { global_rpm: 120 }, expected_version: 5 },
       expect.any(Object),
     );
     post.mock.calls.forEach(([url]) => expect(url).not.toMatch(/org-configs/));
@@ -329,7 +349,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["guardrails"]);
+    expect(Object.keys(body)).toEqual(["guardrails", "expected_version"]);
     expect(body.guardrails.rules).toEqual([
       expect.objectContaining({
         name: "openai-moderation",
@@ -380,6 +400,7 @@ describe("OrgConfigEditor", () => {
     // section, and the check keeps its policy and everything else as stored.
     expect(body).toEqual({
       guardrails: { checks: { "openai-moderation": { enabled: false } } },
+      expected_version: 5,
     });
   });
 
@@ -428,7 +449,7 @@ describe("OrgConfigEditor", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     const [, body] = post.mock.calls[0];
-    expect(Object.keys(body)).toEqual(["rate_limiting"]);
+    expect(Object.keys(body)).toEqual(["rate_limiting", "expected_version"]);
   });
 
   it.each([
@@ -1183,6 +1204,174 @@ describe("stored and applied config receipts", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     expect(post.mock.calls[1][1]).toEqual({
       rate_limiting: { global_rpm: 180 },
+      expected_version: 6,
+    });
+  });
+
+  it.each([
+    ["is refused when someone else changed it", { fail_open: true }, 5],
+    ["is based on that save when nobody did", {}, 6],
+  ])(
+    "after a save of one section, a save of another %s",
+    async (_, guardrails, expected_version) => {
+      post.mockResolvedValueOnce({
+        data: { result: { version: 6, gateway_synced: false } },
+      });
+      client.setQueryData(["agentcc-org-config"], {
+        ...STORED_CONFIG,
+        guardrails,
+      });
+      render(editor());
+      await saveEdit();
+      await screen.findByText(/Saved, not applied/);
+
+      await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+      await userEvent.click(
+        screen.getByRole("button", { name: "Disable moderation" }),
+      );
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[0][1].expected_version).toBe(5);
+      expect(Object.keys(post.mock.calls[1][1])).toEqual([
+        "guardrails",
+        "expected_version",
+      ]);
+      expect(post.mock.calls[1][1].expected_version).toBe(expected_version);
+    },
+  );
+
+  it("sends the oldest version when the sections of one save have different ones", async () => {
+    // Someone else changed the rate limits in version 6, so they stay based on
+    // 5. The guardrails did not change, so they are based on 6.
+    const save = () =>
+      userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+    client.setQueryData(["agentcc-org-config"], STORED_CONFIG);
+    render(editor({ defaultTab: "model_map" }));
+    for (const version of [6, 7]) {
+      post.mockResolvedValueOnce({
+        data: { result: { version, gateway_synced: false } },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Model map tab" }),
+      );
+      await save();
+      await screen.findByText(`Last save: version ${version}.`);
+    }
+
+    await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Disable moderation" }),
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Raise global RPM" }),
+    );
+    await save();
+
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls.map(([, body]) => body.expected_version)).toEqual([
+      5, 6, 5,
+    ]);
+    expect(post.mock.calls[2][1]).toMatchObject({
+      guardrails: expect.anything(),
+      rate_limiting: { global_rpm: 120 },
+    });
+  });
+
+  describe("after a save is refused because a section changed", () => {
+    const refusal = { statusCode: 409, result: "These settings changed." };
+
+    // The page's own read of the active config, as in OrgConfigSection.
+    const Page = () => {
+      const { data, dataUpdatedAt } = useOrgConfig();
+      return data ? (
+        <OrgConfigEditor
+          open
+          onClose={vi.fn()}
+          initialConfig={data}
+          initialConfigUpdatedAt={dataUpdatedAt}
+          defaultTab="model_map"
+        />
+      ) : null;
+    };
+
+    async function saveRefusedEdits(newest) {
+      let read = () => Promise.resolve({ data: { result: ACTIVE_CONFIG } });
+      get.mockImplementation((url) =>
+        url.endsWith("/org-configs/active/")
+          ? read()
+          : Promise.resolve({ data: { result: {} } }),
+      );
+      post.mockImplementationOnce(() => {
+        read = () => Promise.resolve({ data: { result: newest } });
+        return Promise.reject(refusal);
+      });
+      render(withQueryClient(<Page />));
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Model map tab" }),
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Rate limiting" }));
+      await saveEdit();
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          refusal.result,
+          expect.objectContaining({ variant: "error" }),
+        ),
+      );
+    }
+
+    it("shows that section's newest values, and saves the other edits", async () => {
+      await saveRefusedEdits({
+        ...STORED_CONFIG,
+        rate_limiting: { global_rpm: 90 },
+      });
+      await waitFor(() =>
+        expect(screen.getByLabelText("Global RPM")).toHaveValue(90),
+      );
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      expect(post.mock.calls[1][1]).toEqual({
+        model_map: { "alias-0": "gpt-4o" },
+        expected_version: 6,
+      });
+    });
+
+    it("keeps the values here when the newest ones cannot be read", async () => {
+      const offline = () => Promise.reject(new Error("offline"));
+      post.mockImplementationOnce(() => {
+        get.mockImplementation(offline);
+        return Promise.resolve({
+          data: { result: { version: 6, gateway_synced: false } },
+        });
+      });
+      get.mockResolvedValue({ data: { result: ACTIVE_CONFIG } });
+      render(withQueryClient(<Page />));
+      await userEvent.click(
+        await screen.findByRole("tab", { name: "Rate limiting" }),
+      );
+      await saveEdit();
+      await screen.findByText(/Saved, not applied/);
+
+      post.mockRejectedValueOnce(refusal);
+      const rpm = screen.getByLabelText("Global RPM");
+      fireEvent.change(rpm, { target: { value: "180" } });
+      await userEvent.click(
+        screen.getByRole("button", { name: "Save and activate" }),
+      );
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Save and activate" }),
+        ).toBeEnabled(),
+      );
+      expect(rpm).toHaveValue(180);
     });
   });
 

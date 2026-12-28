@@ -219,7 +219,7 @@ describe("Each row of My submissions says who moves it next", () => {
         within(next).getByRole("link", {
           name: `Upload a new version of ${entry}`,
         }),
-      ).toHaveAttribute("href", "/dashboard/hub/publish");
+      ).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
     }
   });
 
@@ -333,7 +333,7 @@ describe("My submissions in the theme's own colours", () => {
     const next = nextOf("checks_failed");
     const off = await screen.findByText(OFF);
     const link = within(next).getByRole("link", { name: UPLOAD });
-    expect(link).toHaveAttribute("href", "/dashboard/hub/publish");
+    expect(link).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
     expect(link).toHaveAccessibleDescription(OFF);
     // One notice, before the list, and not again in the row.
     expect(screen.getAllByText(OFF)).toHaveLength(1);
@@ -615,12 +615,12 @@ describe("A submission's page: the next action", () => {
     openOne(failed);
     const action = await screen.findByTestId("hub-next-action");
     expect(action).toHaveTextContent("Upload a new version");
-    expect(action).toHaveAttribute("href", "/dashboard/hub/publish");
+    expect(action).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
     expect(screen.getByTestId("hub-next-step")).toHaveTextContent("Your turn");
     const findings = screen.getByTestId("hub-findings");
     expect(within(findings).getByTestId("hub-resubmit")).toHaveAttribute(
       "href",
-      "/dashboard/hub/publish",
+      expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/),
     );
     expect(screen.getAllByTestId("hub-resubmit")).toHaveLength(1);
   });
@@ -659,11 +659,11 @@ describe("A submission's page: the next action", () => {
     serveOne(changes);
     openOne(changes);
     const action = await screen.findByTestId("hub-next-action");
-    expect(action).toHaveAttribute("href", "/dashboard/hub/publish");
+    expect(action).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
     expect(screen.getByTestId("hub-next-step")).toHaveTextContent("Your turn");
     expect(
       within(screen.getByTestId("hub-decision")).getByTestId("hub-resubmit"),
-    ).toHaveAttribute("href", "/dashboard/hub/publish");
+    ).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
     expect(screen.getAllByTestId("hub-resubmit")).toHaveLength(1);
   });
 
@@ -728,7 +728,7 @@ describe("A submission's page: the next action", () => {
       expect(screen.queryByTestId("hub-next-action")).toBeNull();
       await act(async () => release());
       const action = await screen.findByTestId("hub-next-action");
-      expect(action).toHaveAttribute("href", "/dashboard/hub/publish");
+      expect(action).toHaveAttribute("href", expect.stringMatching(/^\/dashboard\/hub\/publish\?publisher=[a-z-]+&entry=[a-z-]+$/));
       expect(next).toHaveTextContent("Your turn");
     } finally {
       axios.get.mockImplementation(answer);
@@ -743,6 +743,36 @@ describe("A submission's page: the next action", () => {
     expect(next).toHaveTextContent("Waiting on a maintainer");
     expect(screen.queryByTestId("hub-next-action")).toBeNull();
     expect(screen.queryByTestId("hub-resubmit")).toBeNull();
+  });
+
+  it("an upload whose checks could not run can be withdrawn", async () => {
+    const stuck = row("check_error", { id: "stuck-one" });
+    const path = `/omega-hub/v1/submissions/${stuck.id}`;
+    let status = "check_error";
+    respond([
+      ["get", "/api/capabilities/", capabilitiesAnswer({ parts: CHECKER })],
+      ["get", "/omega-hub/v1/me", meUser],
+      ["get", path, () => ({ ...stuck, status })],
+      [
+        "post",
+        `${path}/withdraw`,
+        () => {
+          status = "withdrawn";
+          return { ...stuck, status };
+        },
+      ],
+    ]);
+    openOne(stuck);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Withdraw this submission" }),
+    );
+    // Where the page asks before it withdraws, the box is confirmed.
+    const confirm = screen.queryByTestId("hub-withdraw-confirm");
+    if (confirm) fireEvent.click(confirm);
+    await waitFor(() =>
+      expect(screen.queryByTestId("hub-withdraw")).toBeNull(),
+    );
+    expect(status).toBe("withdrawn");
   });
 
   it("with no Hub checker on a self-hosted server, a received upload waits on an administrator", async () => {

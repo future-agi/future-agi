@@ -4,7 +4,9 @@ admins told once a day, further rows failing fast with one clear message."""
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import litellm
+import openai
 import pytest
 from asgiref.sync import async_to_sync
 from django.core import mail
@@ -291,6 +293,33 @@ class TestProviderKeyRejection:
         error, _ = _run_row(saved_key, RateLimitedHandler())
 
         assert not isinstance(error, ProviderKeyRejectedError)
+        saved_key.refresh_from_db()
+        for field in STATE_FIELDS:
+            assert getattr(saved_key, field) is None
+
+    @pytest.mark.parametrize("run_async", [False, True])
+    def test_an_org_rule_refusal_leaves_the_key_alone(self, saved_key, run_async):
+        rule = "your organization's provider lock does not allow provider openai"
+        refused = openai.PermissionDeniedError(
+            "Error code: 403",
+            response=httpx.Response(
+                403, request=httpx.Request("POST", "http://gateway.test/v1")
+            ),
+            body={
+                "message": rule,
+                "type": "permission_error",
+                "code": "model_not_permitted",
+                "metadata": {"reason": "org_provider_denied"},
+            },
+        )
+        handler = MagicMock()
+        handler.execute_sync.side_effect = refused
+        handler.execute_async = AsyncMock(side_effect=refused)
+
+        error, _ = _run_row(saved_key, handler, run_async=run_async)
+
+        assert not isinstance(error, ProviderKeyRejectedError)
+        assert str(error) == rule
         saved_key.refresh_from_db()
         for field in STATE_FIELDS:
             assert getattr(saved_key, field) is None

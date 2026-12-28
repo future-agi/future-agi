@@ -1,8 +1,10 @@
 import React from "react";
+import { flushSync } from "react-dom";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
+import { savedViewStorageKeys } from "../savedViewStorage";
 import loadCallLogsGrid from "../loadCallLogsGrid";
 
 // The trace list waits for the project's source because simulator projects
@@ -40,7 +42,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Admin" }),
+  useAuthContext: () => ({ role: "Admin", user: { id: "user-1" } }),
 }));
 
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
@@ -587,7 +589,7 @@ describe("LLMTracingView trace list gate", () => {
   it("keeps the early request's saved extra filters when project detail confirms the source", async () => {
     remember({ "project-1": "observe" });
     window.localStorage.setItem(
-      "observe-filters-project-1",
+      savedViewStorageKeys("user-1", "workspace-1", "project-1").filters,
       JSON.stringify({
         tabType: "trace",
         extra_filters: [
@@ -845,5 +847,164 @@ describe("LLMTracingView in-place project switch", () => {
       "project-1": "observe",
       "project-2": "simulator",
     });
+  });
+
+  const makeTierFilter = (value: string) => ({
+    column_id: "customer.tier",
+    property_id: "custom_attribute:customer.tier",
+    filter_config: {
+      col_type: "SPAN_ATTRIBUTE",
+      filter_type: "text",
+      filter_op: "equals",
+      filter_value: value,
+    },
+  });
+
+  const seedStoredFilters = (
+    projectId: string,
+    payload: Record<string, unknown>,
+  ) => {
+    window.localStorage.setItem(
+      savedViewStorageKeys("user-1", "workspace-1", projectId).filters!,
+      JSON.stringify(payload),
+    );
+  };
+
+  it("drops A's chip filters when switching to B with none stored", async () => {
+    remember({ "project-1": "observe", "project-2": "observe" });
+    seedStoredFilters("project-1", {
+      tabType: "trace",
+      extra_filters: [makeTierFilter("gold")],
+    });
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.extraFilters).toHaveLength(1),
+    );
+
+    const headerReset =
+      harness.observeHeader.setHeaderConfig.mock.calls.at(-1)?.[0]
+        ?.resetFilters;
+    act(() => {
+      flushSync(() => {
+        headerReset?.();
+      });
+    });
+    harness.params = { observeId: "project-2" };
+    rerender(view());
+
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-2"),
+    );
+    const p2Primary = harness.traceGridProps.filter(
+      (props) =>
+        props.projectId === "project-2" && props.compareType === "primary",
+    );
+    expect(p2Primary.length).toBeGreaterThan(0);
+    expect(p2Primary.every((props) => props.extraFilters.length === 0)).toBe(
+      true,
+    );
+  });
+
+  it("uses B's own stored filters after switching from A", async () => {
+    remember({ "project-1": "observe", "project-2": "observe" });
+    seedStoredFilters("project-1", {
+      tabType: "trace",
+      extra_filters: [makeTierFilter("gold")],
+    });
+    seedStoredFilters("project-2", {
+      tabType: "trace",
+      extra_filters: [makeTierFilter("silver")],
+    });
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.extraFilters).toHaveLength(1),
+    );
+
+    const headerReset =
+      harness.observeHeader.setHeaderConfig.mock.calls.at(-1)?.[0]
+        ?.resetFilters;
+    act(() => {
+      flushSync(() => {
+        headerReset?.();
+      });
+    });
+    harness.params = { observeId: "project-2" };
+    rerender(view());
+
+    await waitFor(() => {
+      const filters = lastPrimaryTraceGrid()?.extraFilters ?? [];
+      expect(filters).toHaveLength(1);
+      expect(filters[0]?.filter_config?.filter_value).toBe("silver");
+    });
+  });
+
+  it("drops A's compare filters when switching to B", async () => {
+    remember({ "project-1": "observe", "project-2": "observe" });
+    seedStoredFilters("project-1", {
+      tabType: "trace",
+      showCompare: true,
+      extra_filters: [],
+      compare_extra_filters: [makeTierFilter("gold")],
+    });
+    window.localStorage.setItem(
+      savedViewStorageKeys("user-1", "workspace-1", "project-1").display!,
+      JSON.stringify({ showCompare: true }),
+    );
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(
+        lastGridProps(harness.traceGridProps, "compare")?.extraFilters,
+      ).toHaveLength(1),
+    );
+
+    const headerReset =
+      harness.observeHeader.setHeaderConfig.mock.calls.at(-1)?.[0]
+        ?.resetFilters;
+    act(() => {
+      flushSync(() => {
+        headerReset?.();
+      });
+    });
+    harness.params = { observeId: "project-2" };
+    rerender(view());
+
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-2"),
+    );
+    const p2Compare = harness.traceGridProps.filter(
+      (props) =>
+        props.projectId === "project-2" && props.compareType === "compare",
+    );
+    expect(p2Compare.every((props) => props.extraFilters.length === 0)).toBe(
+      true,
+    );
+  });
+
+  it("drops chips on Back/Forward project switch without calling resetFilters", async () => {
+    remember({ "project-1": "observe", "project-2": "observe" });
+    harness.params = { observeId: "project-2" };
+    seedStoredFilters("project-2", {
+      tabType: "trace",
+      extra_filters: [makeTierFilter("gold")],
+    });
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.extraFilters).toHaveLength(1),
+    );
+
+    harness.params = { observeId: "project-1" };
+    rerender(view());
+
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-1"),
+    );
+    const p1Primary = harness.traceGridProps.filter(
+      (props) =>
+        props.projectId === "project-1" && props.compareType === "primary",
+    );
+    expect(p1Primary.length).toBeGreaterThan(0);
+    expect(p1Primary.every((props) => props.extraFilters.length === 0)).toBe(
+      true,
+    );
   });
 });

@@ -4,11 +4,20 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchPrefillEvaluation } from "../components/AlertSettingsForm";
+import { parsePrefillFilters, parsePrefillNotices } from "../AlertsView";
 import {
   resetAlertStoreState,
   useAlertStore,
 } from "../store/useAlertStore";
 import Alerts from "src/sections/alerts/Alerts";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { VIEWER_CANT_CREATE_ALERTS } from "src/sections/projects/runPermission";
+
+const snackMocks = vi.hoisted(() => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: snackMocks.enqueueSnackbar,
+}));
 
 vi.mock("react-helmet-async", () => ({
   Helmet: ({ children }) => <>{children}</>,
@@ -202,6 +211,226 @@ describe("Alerts main page URL prefill ordering", () => {
       openSelectProjectModal: false,
       openCreateAlerts: false,
       prefillMetric: "",
+    });
+  });
+
+  it("opens CreateAlertsDrawer directly with project, metric_type, name, filters, and notices from dashboard widgets", () => {
+    const filters = JSON.stringify({
+      observation_type: ["llm"],
+      span_attributes_filters: [
+        {
+          column_id: "attributes.env",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "prod",
+            col_type: "SPAN_ATTRIBUTE",
+          },
+        },
+      ],
+    });
+    const notices = JSON.stringify(["Filter not carried over: Model."]);
+    render(
+      <MemoryRouter
+        initialEntries={[
+          `/dashboard/alerts?create=1&metric_type=span_response_time&project=proj-9&name=Latency+alert&filters=${encodeURIComponent(filters)}&prefill_notice=${encodeURIComponent(notices)}`,
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: true,
+      selectedProject: "proj-9",
+      currentTab: 1,
+      alertType: "span_response_time",
+      prefillMetricType: "span_response_time",
+      prefillName: "Latency alert",
+      prefillNotices: ["Filter not carried over: Model."],
+      prefillFilters: {
+        observation_type: ["llm"],
+        span_attributes_filters: [
+          {
+            column_id: "attributes.env",
+            filter_config: {
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "prod",
+              col_type: "SPAN_ATTRIBUTE",
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it("lands on step 2 after selecting a project when metric_type is pre-filled without metric", () => {
+    render(
+      <MemoryRouter
+        initialEntries={[
+          "/dashboard/alerts?create=1&metric_type=daily_cost&name=Cost+alert",
+        ]}
+      >
+        <Routes>
+          <Route path="/dashboard/alerts" element={<Alerts />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: true,
+      openCreateAlerts: false,
+      alertType: "daily_cost",
+      prefillMetricType: "daily_cost",
+      prefillName: "Cost alert",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm project" }));
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+
+    expect(useAlertStore.getState()).toMatchObject({
+      openSelectProjectModal: false,
+      openCreateAlerts: true,
+      selectedProject: "proj-1",
+      currentTab: 1,
+      alertType: "daily_cost",
+      prefillName: "Cost alert",
+    });
+  });
+
+  it("drops malformed or unsafe filter entries and caps prefill notices safely", () => {
+    expect(parsePrefillFilters("{not-json")).toBeNull();
+    expect(parsePrefillFilters("[]")).toBeNull();
+    expect(parsePrefillFilters("{}")).toBeNull();
+    expect(
+      parsePrefillFilters(
+        JSON.stringify({
+          observation_type: [{ bad: true }, null, "unknown_type", "LLM"],
+          span_attributes_filters: [
+            null,
+            {},
+            { column_id: "env", filter_config: null },
+            {
+              column_id: "env",
+              filter_config: {
+                filter_type: "text",
+                filter_op: "equals",
+                filter_value: "prod",
+              },
+            },
+          ],
+        }),
+      ),
+    ).toEqual({
+      observation_type: ["llm"],
+      span_attributes_filters: [
+        {
+          column_id: "env",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "equals",
+            filter_value: "prod",
+            col_type: "SPAN_ATTRIBUTE",
+          },
+        },
+      ],
+    });
+
+    expect(parsePrefillNotices("{bad")).toEqual([]);
+    expect(parsePrefillNotices(JSON.stringify(["ok", 123, null, ""]))).toEqual([
+      "ok",
+    ]);
+  });
+
+  describe("Viewer role gating on ?create=1 deep links", () => {
+    beforeEach(() => {
+      resetAlertStoreState();
+      snackMocks.enqueueSnackbar.mockClear();
+    });
+
+    it.each(["Viewer", "workspace_viewer"])(
+      "blocks ?create=1 prefill and notifies %s without opening project picker or drawer",
+      (role) => {
+        render(
+          <AuthContext.Provider value={{ role, authenticated: true }}>
+            <MemoryRouter
+              initialEntries={[
+                "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+              ]}
+            >
+              <Routes>
+                <Route path="/dashboard/alerts" element={<Alerts />} />
+              </Routes>
+            </MemoryRouter>
+          </AuthContext.Provider>,
+        );
+
+        const state = useAlertStore.getState();
+        expect(state.openSelectProjectModal).toBe(false);
+        expect(state.openCreateAlerts).toBe(false);
+        expect(state.prefillMetric).toBe("");
+        expect(
+          screen.queryByTestId("select-project-modal-stub"),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByTestId("create-alerts-drawer-stub"),
+        ).not.toBeInTheDocument();
+        expect(snackMocks.enqueueSnackbar).toHaveBeenCalledWith(
+          VIEWER_CANT_CREATE_ALERTS,
+          { variant: "info" },
+        );
+      },
+    );
+
+    it("blocks direct ?create=1&project=proj-1 drawer open for Viewer", () => {
+      render(
+        <AuthContext.Provider value={{ role: "Viewer", authenticated: true }}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/alerts?create=1&project=proj-1&metric_type=evaluation_metrics",
+            ]}
+          >
+            <Routes>
+              <Route path="/dashboard/alerts" element={<Alerts />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      expect(useAlertStore.getState().openCreateAlerts).toBe(false);
+      expect(
+        screen.queryByTestId("create-alerts-drawer-stub"),
+      ).not.toBeInTheDocument();
+      expect(snackMocks.enqueueSnackbar).toHaveBeenCalledWith(
+        VIEWER_CANT_CREATE_ALERTS,
+        { variant: "info" },
+      );
+    });
+
+    it("still allows ?create=1 prefill when role is not yet known", () => {
+      render(
+        <AuthContext.Provider value={{ role: undefined, authenticated: true }}>
+          <MemoryRouter
+            initialEntries={[
+              "/dashboard/alerts?create=1&metric_type=evaluation_metrics&metric=Tone+Check",
+            ]}
+          >
+            <Routes>
+              <Route path="/dashboard/alerts" element={<Alerts />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>,
+      );
+
+      expect(useAlertStore.getState().openSelectProjectModal).toBe(true);
+      expect(useAlertStore.getState().prefillMetric).toBe("Tone Check");
+      expect(snackMocks.enqueueSnackbar).not.toHaveBeenCalled();
     });
   });
 });

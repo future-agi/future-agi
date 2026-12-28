@@ -97,7 +97,7 @@ def _run_non_observe_bounded_page(monkeypatch, page):
     monkeypatch.setattr(
         observation_span_view,
         "update_span_column_config_based_on_annotations",
-        lambda config, _labels: config,
+        lambda config, _labels, **_kwargs: config,
     )
 
     return ObservationSpanView()._list_spans_non_observe_clickhouse(

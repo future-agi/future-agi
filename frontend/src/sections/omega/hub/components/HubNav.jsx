@@ -134,11 +134,7 @@ export default function HubNav({ section = "main", counts = {} }) {
       <Tabs
         value={current}
         {...TAB_ROW_PROPS}
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          ...TAB_ROW_SCROLL_SX,
-        }}
+        sx={{ boxShadow: "none", flex: 1, minWidth: 0, ...TAB_ROW_SCROLL_SX }}
       >
         {items.map((item) => (
           <Tab

@@ -26,7 +26,7 @@ const (
 // backends.
 func newOrgScopedPlugin() *Plugin {
 	p := NewFromStore(cache.NewStore(1000), 5*time.Minute)
-	p.SetSemanticStoreFromConcrete(cache.NewSemanticStore(0.8, 256, 1000))
+	p.SetSemanticStoreFromConcrete(cache.NewSemanticStore(1000))
 	return p
 }
 
@@ -69,7 +69,7 @@ func ask(p *Plugin, orgID, model, prompt string) (status, respID string) {
 
 const (
 	franceQ     = "what is the capital of France"
-	franceQNear = "what is the capital of france?"
+	franceQNear = "What is the capital of France."
 )
 
 func TestOrgScope_ExactHitNeverCrossesOrgs(t *testing.T) {

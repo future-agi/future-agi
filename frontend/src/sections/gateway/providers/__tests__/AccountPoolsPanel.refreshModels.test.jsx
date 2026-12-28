@@ -14,7 +14,7 @@ vi.mock("../hooks/useAccountPools", async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    POOL_MODELS_ROUTES_AVAILABLE: false,
+    POOL_MODELS_ROUTES_AVAILABLE: true,
     extractPoolError: (err, fallback) => err?.message || fallback,
     useAccountPools: (...args) => mockPoolsQuery(...args),
     useAccountPoolModels: () => ({ data: { models: [] }, isLoading: false }),

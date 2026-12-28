@@ -1099,7 +1099,9 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect.poll(() => page.locator('.ag-row [col-id="session_id"]:visible').evaluateAll(cells =>
         cells.map(c => c.closest('.ag-row')!.getAttribute('row-id')).sort()), { timeout: UI_READY }).toEqual(sessionIds);
       const chosen = userFacts[0].sessionId;
-      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`,
+      // The words of the session; which ones stand before and after it is asked for once they are drawn.
+      const response = await responseAfter(r => new URL(r.url()).pathname === `/tracer/trace-session/${chosen}/query/`
+        && requestBody(r).navigation !== 'only',
         () => page.locator(`.ag-row[row-id=${JSON.stringify(chosen)}] [col-id="session_id"]`).click());
       expect(response.status).toBe(200);
       const body = JSON.parse(response.bodyJSON);
@@ -1110,8 +1112,8 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
       await expect(page.getByText(userFacts.find(f => f.seeded.traceId === firstTrace)!.seeded.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
       // Return through the actual user detail and choose its Traces tab.
       await page.goto(`/dashboard/users/${encodeURIComponent(shared)}`, { waitUntil: 'domcontentloaded' });
-      // FixedTab's inactive tooltip sets aria-label="Press 2"; match its exact visible Trace label within MAIN.
-      await page.getByRole('main').getByRole('button').filter({ hasText: /^Trace$/ }).click();
+      // FixedTab renders role="tab" with aria-label="Trace" within MAIN.
+      await page.getByRole('main').getByRole('tab', { name: 'Trace', exact: true }).click();
       const traces = await pastWeek(TRACES); expect(traces.status).toBe(200);
       expect(JSON.parse(traces.bodyJSON).result.table.map((t: { trace_id: string }) => t.trace_id).sort()).toEqual(userFacts.map(f => f.seeded.traceId).sort());
       const traceQuery = JSON.parse(traces.requestJSON) as Wire;

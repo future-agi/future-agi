@@ -70,8 +70,8 @@ func CanonicalStrategy(name string) string {
 // selects. deps is optional so config-time callers (NewRouter) can name a
 // strategy before the deps exist; such a strategy gets them through
 // BindStrategyDeps, and until then cost-optimized ranks by priority and
-// adaptive round-robins. "fastest" is handled at the handler level via
-// RaceExecutor, not as a Strategy, so it round-robins here.
+// adaptive round-robins. "fastest" is accepted so that a config naming it
+// still loads; no request is raced, and it round-robins.
 func NewStrategy(name string, deps ...StrategyDeps) (Strategy, error) {
 	var d *StrategyDeps
 	if len(deps) > 0 {

@@ -16,13 +16,17 @@ from __future__ import annotations
 
 import math
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
 from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL, SCORE
-from tracer.services.clickhouse.v2.query_builders import why_compare, why_series
+from tracer.services.clickhouse.v2.query_builders import (
+    why_compare,
+    why_events,
+    why_series,
+)
 from tracer.tests.test_why_series_ch25 import (
     CONFIG,
     EVAL_DDL,
@@ -66,6 +70,7 @@ CREATE TABLE spans (
     prompt_tokens Nullable(Int32),
     total_tokens Nullable(Int32),
     attrs_string Map(String, String),
+    release LowCardinality(String) DEFAULT '',
     is_deleted UInt8 DEFAULT 0,
     _version UInt64 DEFAULT 1
 ) ENGINE = ReplacingMergeTree(_version, is_deleted)
@@ -581,6 +586,119 @@ def test_error_rate_groups_traces_by_their_first_live_day(ch_runs):
     assert (day.date(), items) == (H0.date(), 1.0)
 
 
+def test_each_cell_says_how_many_items_each_hour_held(ch_runs):
+    """The items by hour, in either group or neither, and of them those of
+    the traces that ran the candidate or the model it took the place of."""
+    project = uuid.UUID(int=708)
+    later = H0 + timedelta(hours=1)
+    ch_runs.execute(
+        RUN_COLUMNS,
+        [
+            run_span(project, "old", "a", "llm", model="gpt-4o"),
+            run_span(project, "new", "b", "llm", model="gpt-5", at=later),
+            run_span(project, "new", "c", "tool", parent="b", at=later),
+            # Another agent's model, and a trace that names none.
+            run_span(project, "job", "d", "llm", model="gpt-4.1", at=later),
+            run_span(project, "none", "e", "tool"),
+        ],
+    )
+    first, second = (int(at.replace(tzinfo=UTC).timestamp()) for at in (H0, later))
+
+    def read(candidate, key):
+        query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, candidate, [])
+        return {
+            (row["member"], row["had"]): tuple(list(part) for part in row[key])
+            for row in run(ch_runs, query)
+        }
+
+    switched = {**GPT_5, "replaces": "openai/gpt-4o"}
+    assert read(switched, "item_hours") == {
+        (1, 1): ([second], [2]),
+        (1, 0): ([first, second], [1, 1]),
+        (0, 0): ([first], [1]),
+    }
+    assert read(switched, "own_hours") == {
+        (1, 1): ([second], [2]),
+        (1, 0): ([first], [1]),
+        (0, 0): ([], []),
+    }
+    # With no model named as replaced, every trace of a group counts.
+    assert read(GPT_5, "own_hours")[1, 0] == ([first, second], [1, 1])
+    # A model first seen after the candidate is in neither group, but its
+    # traces still count in the whole.
+    before_it = read({**switched, "later": ["openai/gpt-4.1"]}, "item_hours")
+    assert before_it == {
+        (1, 1): ([second], [2]),
+        (1, 0): ([first], [1]),
+        (0, 0): ([first, second], [1, 1]),
+    }
+
+
+def test_the_hours_of_what_came_after_a_candidate_are_its_own_lanes(ch_runs):
+    """An hour each on what the candidate replaced, on the candidate and on
+    what came after it, when another agent's trace ran too: the last hour is
+    the candidate's lane's as well, but for that other trace. A later model
+    that ran before the candidate too is in the without group."""
+    project = uuid.UUID(int=709)
+    third = uuid.UUID("00000000-0000-4000-8000-0000000000f3")
+    at = [H0 + timedelta(hours=offset) for offset in (-1, 0, 1)]
+    ran = [
+        ("replaced", at[0], OLD, "gpt-4o", "1.8"),
+        ("candidate", at[1], NEW, "gpt-5", "1.9"),
+        ("after", at[2], third, "gpt-5.2", "2.0"),
+        ("job", at[2], None, "gpt-4.1", ""),
+    ]
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id,"
+        " prompt_version_id, model, provider, release) VALUES",
+        [
+            (project, "llm", start, trace, trace, version, model, "openai", release)
+            for trace, start, version, model, release in ran
+        ],
+    )
+    first, second, last = (int(hour.replace(tzinfo=UTC).timestamp()) for hour in at)
+
+    def read(candidate):
+        query = why_compare.compare_query(project, ERROR_RATE, *WINDOW, candidate, [])
+        return {
+            (row["member"], row["had"]): (list(row["own_hours"][0]), row["m_sum"])
+            for row in run(ch_runs, query)
+        }
+
+    later = ["openai/gpt-5.2"]
+    switched = {**GPT_5, "replaces": "openai/gpt-4o", "successors": later}
+    assert read({**switched, "later": later}) == {
+        (1, 1): ([second], 1.0),
+        (1, 0): ([first], 2.0),
+        (0, 0): ([last], 1.0),
+    }
+    assert read(switched) == {(1, 1): ([second], 1.0), (1, 0): ([first, last], 3.0)}
+    alike = {
+        (1, 1): ([second], 1.0),
+        (1, 0): ([first], 1.0),
+        (0, 0): ([last], 2.0),
+    }
+    assert read({**prompt([OLD]), "later": [str(third)]}) == alike
+    release = {"kind": "release", "value": "1.9", "later": ["2.0"]}
+    assert read(release) == alike
+
+
+def test_an_evals_rows_are_counted_by_the_hour_they_were_scored(ch, settings):
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    query = why_compare.compare_query(PROJECT, METRIC, *WINDOW, prompt([OLD]), [])
+    hour = int(H0.replace(tzinfo=UTC).timestamp())
+    counted = {
+        (row["member"], row["had"]): tuple(list(part) for part in row["item_hours"])
+        for row in run(ch, query)
+    }
+    # The row on another project's trace is in neither group.
+    assert counted == {
+        (1, 1): ([hour], [1]),
+        (1, 0): ([hour], [2]),
+        (0, 0): ([hour], [1]),
+    }
+
+
 def test_the_sides_are_keyed_by_each_traces_set_of_models(ch_runs):
     rows = run(ch_runs, why_compare.compare_query(SETS, ERROR_RATE, *WINDOW, GPT_5, []))
     assert by_side(rows, "traces") == {1: (2,), 0: (1,)}
@@ -669,3 +787,67 @@ def test_comparison_reads_only_usage_attributes_on_a_wide_window(ch_runs):
         1: (32768, 98304.0),
         0: (32768, 98304.0),
     }
+
+
+def test_a_release_splits_traces_by_the_release_their_spans_name(ch_runs):
+    project = uuid.UUID(int=706)
+    # Two traces on the new release (on two models), one on the release
+    # before, and one whose spans name no release.
+    spans = []
+    for trace, release, model in (
+        ("r1", "agent-1.9", "gpt-5"),
+        ("r2", "agent-1.9", "gpt-4o"),
+        ("r3", "agent-1.8", "gpt-4o"),
+        ("r4", "", "gpt-4o"),
+    ):
+        spans.append((project, "agent", H0, trace, "a", "", "", release))
+        spans.append((project, "llm", H0, trace, "b", model, "openai", release))
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id,"
+        " id, model, provider, release) VALUES",
+        spans,
+    )
+    candidate = {"kind": why_compare.RELEASE, "value": "agent-1.9"}
+    query = why_compare.compare_query(
+        project, ERROR_RATE, *WINDOW, candidate, [why_compare.MODEL]
+    )
+    rows = run(ch_runs, query)
+    traces: dict[tuple[int, int], int] = {}
+    for row in rows:
+        key = (row["member"], row["had"])
+        traces[key] = traces.get(key, 0) + row["traces"]
+    # A trace with no release is in neither group.
+    assert traces == {(1, 1): 2, (1, 0): 1, (0, 0): 1}
+    assert own_lane(rows) == [(0, "agent-1.8", 1), (1, "agent-1.9", 2)]
+    # Balanced on the model the traces' LLM spans ran.
+    models = {row["model_set"] for row in rows if row["member"] and row["had"]}
+    assert models == {"openai/gpt-5", "openai/gpt-4o"}
+
+
+def test_the_speech_read_takes_voice_spans_by_their_keys_alone(ch_runs):
+    project = uuid.UUID(int=705)
+    # Wide spans with no voice attribute: their values alone total 8 MiB.
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
+        "attrs_string) "
+        "SELECT toUUID(%(project)s), 'llm', %(at)s, toString(number), 'a', "
+        "map('description', repeat('x', 2048)) FROM numbers(4096)",
+        {"project": str(project), "at": H0},
+    )
+    voice = []
+    for n, name in enumerate(["nova-3"] * 3 + ["nova-3-medical"] * 2):
+        attrs = {why_events.STT_MODEL: name, why_events.STT_PROVIDER: "deepgram"}
+        voice.append((project, "conversation", H0, f"v{n}", "c", attrs, 0))
+    # A deleted call counts for nothing.
+    gone = {why_events.STT_MODEL: "nova-2", why_events.STT_PROVIDER: "deepgram"}
+    voice.append((project, "conversation", H0, "gone", "c", gone, 1))
+    ch_runs.execute(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id,"
+        " id, attrs_string, is_deleted) VALUES",
+        voice,
+    )
+    query, params = why_events.speech_ramp_query(project, *WINDOW)
+    # The keys find the calls first: the wide values are never read.
+    rows = run(ch_runs, (query, {**params, "read_bytes": 2 * 1024**2}))
+    found = sorted((row["stt"], row["stt_provider"], row["n"]) for row in rows)
+    assert found == [("nova-3", "deepgram", 3), ("nova-3-medical", "deepgram", 2)]

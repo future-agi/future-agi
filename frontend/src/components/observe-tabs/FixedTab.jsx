@@ -39,6 +39,9 @@ const FixedTab = ({
     type="black"
   >
     <ButtonBase
+      role="tab"
+      aria-selected={isActive}
+      tabIndex={isActive ? 0 : -1}
       onClick={() => onClick(tabKey)}
       // The tooltip would otherwise become the tab's name ("Press 3").
       aria-label={locked ? `${label}, Enterprise feature` : label}

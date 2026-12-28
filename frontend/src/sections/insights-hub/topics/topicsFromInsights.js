@@ -9,8 +9,8 @@ import {
 
 export const TOPIC_LENSES = [
   { id: "want", name: "What users want", insightsLens: "usage" },
-  { id: "short", name: "Where it falls short", insightsLens: "failures" },
-  { id: "feel", name: "How it feels", insightsLens: "experience" },
+  { id: "short", name: "Where AI falls short", insightsLens: "failures" },
+  { id: "feel", name: "How users feel", insightsLens: "experience" },
 ];
 
 export const topicLens = (id) => TOPIC_LENSES.find((l) => l.id === id) ?? null;

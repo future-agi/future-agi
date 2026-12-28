@@ -3,6 +3,7 @@ package batch
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,7 @@ func successHandler(_ context.Context, req *models.ChatCompletionRequest) (*mode
 			PromptTokens:     100,
 			CompletionTokens: 50,
 		},
-	}, map[string]string{"cost": "0.005000"}, nil
+	}, map[string]string{"cost": "0.005000", "cost_known": "true"}, nil
 }
 
 func errorHandler(_ context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
@@ -289,7 +290,7 @@ func TestCancelCompletedRepeated(t *testing.T) {
 	if completedAt == nil {
 		t.Fatal("CompletedAt should be set")
 	}
-	result := *b.GetResults()[0]
+	result := b.GetResults()[0]
 	if result.Status != "success" || result.Response == nil {
 		t.Fatalf("unexpected completed result: %+v", result)
 	}
@@ -305,7 +306,7 @@ func TestCancelCompletedRepeated(t *testing.T) {
 		if b.GetCompletedAt() != completedAt {
 			t.Fatal("Cancel changed CompletedAt")
 		}
-		if *b.GetResults()[0] != result || b.Summary() != summary {
+		if !reflect.DeepEqual(b.GetResults()[0], result) || b.Summary() != summary {
 			t.Fatal("Cancel changed completed results or summary")
 		}
 	}
@@ -354,7 +355,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if b.GetCompletedAt() == nil {
 		t.Fatal("CompletedAt should be set after processing drains")
 	}
-	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
+	if result := b.GetResults()[0]; result.Status != "error" || result.Error != "cancelled: the batch was cancelled while this item was running; its outcome and charge are unknown" {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
 	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {

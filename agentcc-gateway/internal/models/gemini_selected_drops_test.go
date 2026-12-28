@@ -84,3 +84,31 @@ func TestGeminiOmittedParamsUsesSelectedTools(t *testing.T) {
 		})
 	}
 }
+
+func TestGeminiOmittedParamsNamedChoiceExcludesUnselectedFunctions(t *testing.T) {
+	tools := []Tool{
+		{Type: "function", Function: ToolFunction{Name: "lookup"}},
+		{Type: "function", Function: ToolFunction{Name: "calculate"}, AllowedCallers: []string{"code_execution"}},
+	}
+	for _, tc := range []struct {
+		name   string
+		choice string
+		want   []string
+	}{
+		{"openai function lookup", `{"type":"function","function":{"name":"lookup"}}`, nil},
+		{"openai flat function lookup", `{"type":"function","name":"lookup"}`, nil},
+		{"anthropic tool lookup", `{"type":"tool","name":"lookup"}`, nil},
+		{"openai function calculate", `{"type":"function","function":{"name":"calculate"}}`, []string{"allowed_callers"}},
+		{"anthropic tool calculate", `{"type":"tool","name":"calculate"}`, []string{"allowed_callers"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &ChatCompletionRequest{
+				Tools:      tools,
+				ToolChoice: json.RawMessage(tc.choice),
+			}
+			if got := GeminiOmittedParams(req); !slices.Equal(got, tc.want) {
+				t.Fatalf("GeminiOmittedParams() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

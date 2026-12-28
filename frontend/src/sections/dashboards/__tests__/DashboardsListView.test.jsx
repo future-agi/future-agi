@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import { rulesOf } from "src/utils/__tests__/styleRules";
 import { paths } from "src/routes/paths";
 import { palette } from "src/theme/palette";
 import DashboardsListView from "../DashboardsListView";
@@ -11,6 +12,8 @@ const h = vi.hoisted(() => ({
   navigate: vi.fn(),
   deleteDashboard: { mutate: vi.fn(), isPending: false },
   createDashboard: { mutateAsync: vi.fn(), isPending: false },
+  exportDashboard: { mutateAsync: vi.fn(), isPending: false },
+  importDashboard: { mutateAsync: vi.fn(), isPending: false },
   canEdit: {
     canCreate: true,
     canUpdate: true,
@@ -23,6 +26,8 @@ vi.mock("src/hooks/useDashboards", () => ({
   useDashboardList: () => h.list,
   useCreateDashboard: () => h.createDashboard,
   useDeleteDashboard: () => h.deleteDashboard,
+  useExportDashboard: () => h.exportDashboard,
+  useImportDashboard: () => h.importDashboard,
 }));
 
 vi.mock("react-router-dom", async (orig) => ({
@@ -262,6 +267,24 @@ describe("DashboardsListView — keyboard access", () => {
     const betaRow = screen.getByRole("button", { name: "Open dashboard Beta" });
     expect(within(betaRow).getByText("04-11-2026")).toBeInTheDocument();
     expect(within(betaRow).getByText("Bob Lee")).toBeInTheDocument();
+  });
+
+  it("leaves room for the dashboard name on a phone: no creator column, a narrower date", () => {
+    render(<DashboardsListView />);
+
+    const phone = "@media(max-width:599.95px)";
+    const row = screen.getByRole("button", { name: "Open dashboard Alpha" });
+    const creator = within(row).getByText("Alice Park").parentElement;
+    const date = within(row).getByText("02-11-2026");
+
+    for (const el of [screen.getByText("Created By"), creator]) {
+      expect(rulesOf(el).base.width).toBe("180px");
+      expect(rulesOf(el)[phone]?.display).toBe("none");
+    }
+    for (const el of [screen.getByText("Last Modified"), date]) {
+      expect(rulesOf(el).base.width).toBe("112px");
+      expect(rulesOf(el)[phone]?.width).toBe("88px");
+    }
   });
 
   it("renders only the creator avatar and name when updated_by differs from created_by", () => {

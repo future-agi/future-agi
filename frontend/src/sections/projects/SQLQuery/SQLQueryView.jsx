@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useDashboardList } from "src/hooks/useDashboards";
 import { useAuthContext } from "src/auth/hooks";
+import OpenTopicsButton from "src/sections/insights-hub/OpenTopicsButton";
 import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { errorMessage, sqlApi } from "./api";
 import useSQLExecution from "./useSQLExecution";
@@ -336,13 +337,16 @@ export default function SQLQueryView() {
               Read-only ClickHouse SQL · Project scoped
             </Typography>
           </Box>
-          <MetaLine
-            role="group"
-            aria-label="Query limits"
-            icon="solar:info-circle-linear"
-            title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
-            parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
-          />
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <MetaLine
+              role="group"
+              aria-label="Query limits"
+              icon="solar:info-circle-linear"
+              title="Each run stops after 30 seconds and returns at most 10,000 rows or 8 MB of results."
+              parts={["30 s timeout", "10,000-row limit", "8 MB result limit"]}
+            />
+            <OpenTopicsButton projectId={observeId} />
+          </Stack>
         </Stack>
         {catalog?.identity_semantics && (
           <Stack
@@ -820,7 +824,9 @@ export default function SQLQueryView() {
                 aria-keyshortcuts={
                   shortcut === "⌘" ? "Meta+Enter" : "Control+Enter"
                 }
-                disabled={busy || !catalog || executionUnavailable || !sql.trim()}
+                disabled={
+                  busy || !catalog || executionUnavailable || !sql.trim()
+                }
               >
                 Run query
               </Button>

@@ -369,6 +369,64 @@ def test_e2e_logging_isolates_backend_and_worker_log_handlers(
     )
 
 
+def test_e2e_logging_skips_unwritable_backend_and_worker_log_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    backend_log = tmp_path / "unwritable-backend.log"
+    worker_log = tmp_path / "unwritable-worker.log"
+    orig_open = Path.open
+
+    def _deny_target(self: Path, *args, **kwargs):
+        if self in (backend_log, worker_log):
+            raise PermissionError(13, "Permission denied", str(self))
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _deny_target)
+
+    settings_mod, _ = _load_settings_e2e(
+        monkeypatch,
+        env={
+            "LIVE_VIEW_BACKEND_LOG_PATH": str(backend_log),
+            "LIVE_VIEW_WORKER_LOG_PATH": str(worker_log),
+        },
+        job_payloads={},
+    )
+    assert "e2e_live_view_backend" not in settings_mod.LOGGING["handlers"]
+    assert "e2e_live_view_worker" not in settings_mod.LOGGING["handlers"]
+    for cfg in settings_mod.LOGGING["loggers"].values():
+        assert "e2e_live_view_backend" not in cfg.get("handlers", [])
+        assert "e2e_live_view_worker" not in cfg.get("handlers", [])
+
+
+def test_e2e_logging_keeps_writable_worker_handler_when_backend_log_unwritable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    backend_log = tmp_path / "unwritable-backend.log"
+    worker_log = tmp_path / "writable-worker.log"
+    orig_open = Path.open
+
+    def _deny_backend(self: Path, *args, **kwargs):
+        if self == backend_log:
+            raise PermissionError(13, "Permission denied", str(self))
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _deny_backend)
+
+    settings_mod, _ = _load_settings_e2e(
+        monkeypatch,
+        env={
+            "LIVE_VIEW_BACKEND_LOG_PATH": str(backend_log),
+            "LIVE_VIEW_WORKER_LOG_PATH": str(worker_log),
+        },
+        job_payloads={},
+    )
+    assert "e2e_live_view_backend" not in settings_mod.LOGGING["handlers"]
+    assert "e2e_live_view_worker" in settings_mod.LOGGING["handlers"]
+    assert "e2e_live_view_worker" in settings_mod.LOGGING["loggers"][""]["handlers"]
+
+
 def test_set_org_live_view_disabled_preserves_other_orgs_global_flag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

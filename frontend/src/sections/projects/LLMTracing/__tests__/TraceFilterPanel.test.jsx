@@ -1952,6 +1952,65 @@ describe("TraceFilterPanel AI apply: schema grounding", () => {
     }
   });
 
+  it("omits oversized choice lists above 256 from smart-mode AI filter schema while keeping bounded choices", async () => {
+    parseQueryMock.mockResolvedValue([
+      { field: "status", operator: "equals", value: "ERROR" },
+    ]);
+    const smartProps = [
+      {
+        id: "status",
+        registryId: "system_attribute:traces:status",
+        name: "Status",
+        category: "system",
+        type: "string",
+        choices: ["OK", "ERROR", "UNSET"],
+      },
+      {
+        id: "intent_300",
+        registryId: "annotation:intent-300",
+        name: "Intent 300",
+        category: "annotation",
+        type: "categorical",
+        choices: Array.from({ length: 300 }, (_, i) => ({
+          value: `opt-${i + 1}`,
+          label: `opt-${i + 1}`,
+        })),
+      },
+    ];
+    const { anchorEl } = renderPanel({
+      properties: smartProps,
+      source: "traces",
+      projectId: "proj-1",
+    });
+    try {
+      const schema = aiFilterSchemaRef.current;
+      const byField = Object.fromEntries(
+        schema.map((entry) => [entry.field, entry]),
+      );
+      expect(byField.status.choices).toEqual(["OK", "ERROR", "UNSET"]);
+      expect(byField.intent_300).toBeDefined();
+      expect(byField.intent_300).not.toHaveProperty("choices");
+      for (const entry of schema) {
+        if (Array.isArray(entry.choices)) {
+          expect(entry.choices.length).toBeLessThanOrEqual(256);
+        }
+      }
+
+      ask("show traces with errors");
+      await waitFor(() => expect(parseQueryMock).toHaveBeenCalledTimes(1));
+      expect(parseQueryMock.mock.calls[0][0]).toBe("show traces with errors");
+      expect(parseQueryMock.mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          smart: true,
+          source: "traces",
+          projectId: "proj-1",
+        }),
+      );
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
   it("keeps the Ask AI box out of session replay when a field is", () => {
     const { anchorEl } = renderSchemaPanel();
     try {
@@ -6069,6 +6128,22 @@ describe("exact manual attribute fallback", () => {
     ).toEqual(["status", "first_page_key", "catalog_sample_key"]);
   });
 
+  it("keeps the caller's own attributes beside canonical pages", () => {
+    const clinic = {
+      id: "clinic",
+      name: "clinic",
+      category: "attribute",
+      catalogSearchFallback: true,
+    };
+    expect(
+      mergeRetainedAttributeProperties(
+        [clinic, { id: "sampled_key", category: "attribute" }],
+        [],
+        { canonical: true },
+      ).map((property) => property.id),
+    ).toEqual(["clinic"]);
+  });
+
   it("retains raw attributes whose id matches a system metric", () => {
     expect(
       mergeRetainedAttributeProperties(
@@ -6803,6 +6878,44 @@ describe("exact manual attribute fallback", () => {
 });
 
 describe("filter-value picker bounded-read UX", () => {
+  it("asks to select values until the list has read none", () => {
+    const { anchorEl } = renderPanel({
+      source: "traces",
+      propertyNamespace: "traces",
+      projectId: "project-trace-values",
+      properties: [
+        {
+          id: "model",
+          name: "Model",
+          category: "system",
+          type: "string",
+          apiColType: "SYSTEM_METRIC",
+        },
+      ],
+      currentFilters: [
+        {
+          field: "model",
+          fieldName: "Model",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    const trigger = document.querySelector(
+      '[data-filter-value-trigger="model"]',
+    );
+    // Not opened yet: its values are not read, so none are missing.
+    expect(trigger).toHaveTextContent("Select values...");
+    fireEvent.click(trigger);
+    // Opened, and the read found none: an exact value is what is left.
+    expect(trigger).toHaveTextContent("Search or enter an exact value");
+
+    document.body.removeChild(anchorEl);
+  });
+
   it.each([
     [
       "system",
@@ -7304,12 +7417,12 @@ describe("filter-value picker bounded-read UX", () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
     rerenderPanel();
     expect(fetchNextPage).not.toHaveBeenCalled();
-    expect(
-      screen.queryByText(/No retained values found/i),
-    ).not.toBeInTheDocument();
+    // The design's one empty sentence, also while older values may still be
+    // read at the end of the list (was "No values found yet. Continue
+    // searching or enter an exact value.").
     expect(
       screen.getByText(
-        "No values found yet. Continue searching or enter an exact value.",
+        "No retained values found — type to search, or add an exact value",
       ),
     ).toBeInTheDocument();
     expect(

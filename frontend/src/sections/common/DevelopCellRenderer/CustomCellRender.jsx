@@ -97,8 +97,7 @@ const BaseCellRender = (props) => {
     }
     return null;
   })();
-  const colHigherIsBetter =
-    column?.higher_is_better ?? column?.higherIsBetter;
+  const colHigherIsBetter = column?.higher_is_better ?? column?.higherIsBetter;
   const cachedHigherIsBetter =
     cachedEval?.higher_is_better ?? cachedEval?.higherIsBetter;
   const higherIsBetter =
@@ -250,7 +249,8 @@ const BaseCellRender = (props) => {
                     Add feedback
                   </Button>
                 )}
-                {(column?.metadata?.runPrompt ?? column?.metadata?.run_prompt) && (
+                {(column?.metadata?.runPrompt ??
+                  column?.metadata?.run_prompt) && (
                   <Button
                     variant="outlined"
                     sx={buttonSx}
@@ -609,13 +609,20 @@ BaseCellRender.propTypes = {
   experimentStatus: PropTypes.string,
 };
 
+const MemoCellRender = React.memo(BaseCellRender);
+
 /**
  * Data grid cell. On the versioned dataset grid (`versioned` via
  * cellRendererParams) the cell sits in CellChrome: pending-edit markers,
  * Compact / Wrap text with the ⤢ expander (area-datasets G4, G10).
  * Scenario and experiment grids render the classic cell unchanged.
+ *
+ * Export a function, never React.memo(...): AG Grid copies plain objects in a
+ * column definition, a memo component included. Each new set of column
+ * definitions was then a new component to React, which built every cell anew
+ * and closed the dialog a cell had open.
  */
-const CustomCellRender = (props) => <BaseCellRender {...props} />;
+const CustomCellRender = (props) => <MemoCellRender {...props} />;
 
 CustomCellRender.propTypes = {
   ...BaseCellRender.propTypes,
@@ -623,4 +630,4 @@ CustomCellRender.propTypes = {
   datasetId: PropTypes.string,
 };
 
-export default React.memo(CustomCellRender);
+export default CustomCellRender;

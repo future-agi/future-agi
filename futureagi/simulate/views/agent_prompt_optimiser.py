@@ -253,6 +253,13 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         return super().partial_update(request, *args, **kwargs)
 
+    def perform_create(self, serializer):
+        starter = getattr(self.request, "user", None)
+        if getattr(starter, "is_authenticated", False):
+            serializer.save(started_by=starter)
+        else:
+            serializer.save()
+
     @swagger_auto_schema(
         responses={
             400: ApiTextErrorResponseSerializer,

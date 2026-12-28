@@ -562,3 +562,46 @@ def test_closed_release_request_http_errors_match_openapi_serializers(
     assert conflict.status_code == 409
     assert SkillsConflictError(data=conflict.data).is_valid(raise_exception=True)
     assert conflict.data["detail"]["status"] == "changes_requested"
+
+
+def test_a_recorded_renewal_replays_after_the_review_closes(
+    actors, hub_skill, candidate, hub_actor
+):
+    author, reviewer = actors
+    review = fixtures.preview(author, hub_skill, candidate[0])
+    request = fixtures.submit(author, reviewer, review)
+    request_id = UUID(request["id"])
+    for version in (candidate[1], candidate[0]):
+        set_label(
+            skill=hub_skill,
+            actor=hub_actor,
+            name="production",
+            version_number=version.number,
+        )
+    preview = release_renewal_preview(principal=reviewer, request_id=request_id)
+    renewal = {
+        "principal": reviewer,
+        "request_id": request_id,
+        "revision": preview["revision"],
+        "expected_fingerprint": preview["fingerprint"],
+        "idempotency_key": uuid4(),
+    }
+    receipt = renew_release_request(**renewal)
+    assert receipt["revision"] == request["revision"] + 1
+
+    decide_release_request(
+        principal=reviewer,
+        request_id=request_id,
+        revision=receipt["revision"],
+        expected_fingerprint=renewal["expected_fingerprint"],
+        decision="request_changes",
+        comment="Request a new packet.",
+        idempotency_key=uuid4(),
+    )
+
+    replayed = renew_release_request(**renewal)
+    fields = ("id", "revision", "status", "renewed_by", "from_revision")
+    assert [replayed[key] for key in fields] == [receipt[key] for key in fields]
+    row = HubSkillReleaseRequest.objects.get(pk=request_id)
+    assert (row.status, row.revision) == ("changes_requested", receipt["revision"])
+    assert row.hub_skill_packets.count() == 2

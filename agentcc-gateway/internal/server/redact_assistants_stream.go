@@ -27,13 +27,13 @@ import (
 //
 // Every other byte, the event's framing and the model's own output included,
 // stays as it was; an event with no credential comes back unchanged.
-func redactAssistantsRelayFrame(ev streaming.Event) streaming.Event {
+func redactAssistantsRelayFrame(ev streaming.Event, secrets ...string) streaming.Event {
 	if hasBareCR(ev.Raw) || !assistantsObjectData(ev.Data()) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 	}
-	ev = redactNonDataLines(ev)
+	ev = redactNonDataLines(ev, secrets...)
 	data := ev.Data()
-	redacted := redactAnswerErrorKeys(data, isAnswerErrorKeyFold)
+	redacted := redactAnswerErrorKeys(data, isAnswerErrorKeyFold, secrets...)
 	if bytes.Equal(redacted, data) {
 		return ev
 	}
@@ -43,7 +43,7 @@ func redactAssistantsRelayFrame(ev streaming.Event) streaming.Event {
 	}
 	// The redacted data does not map back onto the data lines: the event
 	// is redacted whole rather than relayed with its credential.
-	return streaming.RedactErrorEvent(ev)
+	return streaming.RedactErrorEventWithSecrets(ev, secrets...)
 }
 
 // assistantsObjectData reports whether data is an Assistants stream object
@@ -82,7 +82,7 @@ func hasBareCR(raw []byte) bool {
 // redactNonDataLines is ev with every line that is not a data: line (the
 // event: and id: fields, comments, bytes that are not SSE framing) redacted
 // as text; the data: lines are left as they are.
-func redactNonDataLines(ev streaming.Event) streaming.Event {
+func redactNonDataLines(ev streaming.Event, secrets ...string) streaming.Event {
 	var out []byte
 	copied := 0 // ev.Raw[:copied] is already in out
 	for start := 0; start < len(ev.Raw); {
@@ -94,7 +94,7 @@ func redactNonDataLines(ev streaming.Event) streaming.Event {
 		}
 		line := ev.Raw[start:end]
 		if !bytes.HasPrefix(bytes.TrimRight(line, "\r\n"), []byte("data:")) {
-			if redacted := streaming.RedactErrorEvent(streaming.Event{Raw: line}).Raw; !bytes.Equal(redacted, line) {
+			if redacted := streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: line}, secrets...).Raw; !bytes.Equal(redacted, line) {
 				out = append(out, ev.Raw[copied:start]...)
 				out = append(out, redacted...)
 				copied = end
@@ -114,28 +114,28 @@ func redactNonDataLines(ev streaming.Event) streaming.Event {
 // space, line endings, other fields) kept. ok is false when data does not
 // have one line per data: line.
 func replaceEventData(raw, data []byte) ([]byte, bool) {
-	values := bytes.Split(data, []byte("\n"))
+	rest, more := data, true
 	var out []byte
-	next := 0
-	for _, line := range bytes.SplitAfter(raw, []byte("\n")) {
+	for line := range bytes.Lines(raw) {
 		body := bytes.TrimRight(line, "\r\n")
 		if !bytes.HasPrefix(body, []byte("data:")) {
 			out = append(out, line...)
 			continue
 		}
-		if next >= len(values) {
+		if !more {
 			return nil, false
 		}
+		var value []byte
+		value, rest, more = bytes.Cut(rest, []byte("\n"))
 		prefix := len("data:")
 		if bytes.HasPrefix(body[prefix:], []byte(" ")) {
 			prefix++
 		}
 		out = append(out, body[:prefix]...)
-		out = append(out, values[next]...)
+		out = append(out, value...)
 		out = append(out, line[len(body):]...)
-		next++
 	}
-	if next != len(values) {
+	if more {
 		return nil, false
 	}
 	return out, true

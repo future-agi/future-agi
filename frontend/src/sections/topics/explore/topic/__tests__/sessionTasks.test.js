@@ -130,6 +130,21 @@ it("prefers an active matching task to a paused one on an earlier page", async (
   expect(http.get).toHaveBeenCalledTimes(2);
 });
 
+it("creates a watch over new traces for a project that counts runs", async () => {
+  http.post.mockResolvedValue(answer({ id: "made" }));
+  await createSessionTask({
+    ...input,
+    unit: "traces",
+    scopeFilters: [],
+    items: [{ ...item, unit: "traces" }],
+  });
+  expect(http.post.mock.calls[0][1]).toMatchObject({
+    row_type: "traces",
+    filters: {},
+    reuse_existing: true,
+  });
+});
+
 it("does not assume an unreadable response means there is no task", async () => {
   http.get.mockResolvedValue(answer({}));
   await expect(findSessionTask(input)).rejects.toMatchObject({

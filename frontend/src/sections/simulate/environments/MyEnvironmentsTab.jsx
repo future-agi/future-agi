@@ -10,7 +10,7 @@ import {
   useMyEnvironments,
   useDeleteEnvironment,
   myEnvironmentsQueryKey,
-  myEnvironmentsListKey,
+  refreshAfterEnvironmentDelete,
 } from "src/api/simulate-environments/environments";
 import { deleteHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import SelectionBar from "src/components/selection-bar";
@@ -145,12 +145,7 @@ export default function MyEnvironmentsTab({
         .filter(Boolean);
 
       if (deletedCount > 0) {
-        queryClient.invalidateQueries({
-          queryKey:
-            typeof myEnvironmentsListKey === "function"
-              ? myEnvironmentsListKey()
-              : ["simulate-environments", "list"],
-        });
+        refreshAfterEnvironmentDelete(queryClient);
       }
 
       if (failed.length === 0) {

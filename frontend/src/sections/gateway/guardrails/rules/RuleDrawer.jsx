@@ -102,7 +102,7 @@ export default function RuleDrawer({
   // drawer session that initiated it so switching rules never closes another
   // rule's drawer or drops its draft.
   const finish = (action) => {
-    if (saving.current || !canEdit) return;
+    if (saving.current || readOnly) return;
     const session = sessionRef.current;
     saving.current = true;
     setBusy(true);
@@ -137,6 +137,12 @@ export default function RuleDrawer({
   const stage = row?.stage || meta?.stage || "request";
   const kind = row?.kind || meta?.kind || "custom";
   const stats = activity || row;
+  const policyOwner = row?.policyOwner || null;
+  const isPolicyOwned = Boolean(policyOwner);
+  const readOnly = !canEdit || isPolicyOwned;
+  const policyHref = policyOwner?.id
+    ? `${paths.dashboard.gateway.guardrails.policies}?policy=${encodeURIComponent(policyOwner.id)}`
+    : paths.dashboard.gateway.guardrails.policies;
 
   // One layer at a time (D4): the drawer steps aside while the confirm shows,
   // and comes back on Cancel. The confirm is a sibling, not inside the drawer.
@@ -223,13 +229,35 @@ export default function RuleDrawer({
               </Alert>
             )}
 
+          {isPolicyOwned && (
+            <Alert severity="info" data-testid="policy-owned-guardrail-notice">
+              {policyOwner.name
+                ? `This guardrail is managed by policy "${policyOwner.name}" and is read-only here.`
+                : "This guardrail is managed by a policy and is read-only here."}
+              {canEdit && (
+                <>{" "}
+                  <Link
+                    color="text.link"
+                    underline="hover"
+                    component={RouterLink}
+                    href={policyHref}
+                  >
+                    {policyOwner.name
+                      ? `Edit ${policyOwner.name}`
+                      : "Edit owning policy"}
+                  </Link>
+                </>
+              )}
+            </Alert>
+          )}
+
           {values && (
             <CheckForm
               meta={meta}
               checkName={row?.id || meta?.name}
               values={values}
               onChange={setValues}
-              disabled={busy || !canEdit}
+              disabled={busy || readOnly}
               enforced={enforced}
               check={row?.check || null}
             />
@@ -286,7 +314,7 @@ export default function RuleDrawer({
               flexWrap: "wrap",
             }}
           >
-            {row && onRemove && (
+            {row && onRemove && !isPolicyOwned && (
               <GatewayAdminOnly allowed={canEdit}>
                 <Button
                   variant="outlined"
@@ -299,12 +327,12 @@ export default function RuleDrawer({
               </GatewayAdminOnly>
             )}
             <Box sx={{ flex: 1 }} />
-            {row && onRemove && !canRemove && (
+            {row && onRemove && !canRemove && !isPolicyOwned && (
               <Typography typography="s3" color="text.secondary">
                 Managed by a policy — remove from the Policies tab.
               </Typography>
             )}
-            {missing && (
+            {missing && !isPolicyOwned && (
               <Typography typography="s2" color="text.secondary" role="status">
                 {missing}
               </Typography>
@@ -312,19 +340,21 @@ export default function RuleDrawer({
             {
               <>
                 <Button onClick={handleClose} disabled={busy}>
-                  Cancel
+                  {isPolicyOwned ? "Close" : "Cancel"}
                 </Button>
-                <GatewayAdminOnly allowed={canEdit}>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    disabled={busy || !complete || !canEdit}
-                    onClick={() => finish(() => onSave(values))}
-                  >
-                    {draft ? "Apply" : isNew ? "Add check" : "Save"}
-                  </Button>
-                </GatewayAdminOnly>
-                {allowTry && !draft && hasSample && (
+                {!isPolicyOwned && (
+                  <GatewayAdminOnly allowed={canEdit}>
+                    <Button
+                      variant="contained"
+                      color="primary"
+                      disabled={busy || !complete || !canEdit}
+                      onClick={() => finish(() => onSave(values))}
+                    >
+                      {draft ? "Apply" : isNew ? "Add check" : "Save"}
+                    </Button>
+                  </GatewayAdminOnly>
+                )}
+                {!isPolicyOwned && allowTry && !draft && hasSample && (
                   <GatewayAdminOnly allowed={canEdit}>
                     <Button
                       variant="outlined"

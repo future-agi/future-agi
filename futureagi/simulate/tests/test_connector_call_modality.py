@@ -88,3 +88,29 @@ def test_check_modality_allows_mcp_client_for_voice_agent_and_rejects_mismatch()
 
     with pytest.raises(Exception, match="needs a text agent version"):
         _check_modality(voice_version, "retell_chat")
+
+
+def test_call_type_covers_livekit_phone_and_cua_endpoint_connectors():
+    for connector, expected in (
+        ("livekit", CallExecution.SimulationCallType.VOICE),
+        ("phone", CallExecution.SimulationCallType.VOICE),
+        ("cua_endpoint", CallExecution.SimulationCallType.TEXT),
+    ):
+        job_id = str(uuid.uuid4())
+        org_id = uuid.uuid4()
+        test_execution = SimpleNamespace(
+            execution_metadata={"harness_job_id": job_id},
+            run_test=SimpleNamespace(organization_id=org_id),
+        )
+        other_type = (
+            "text" if expected == CallExecution.SimulationCallType.VOICE else "voice"
+        )
+        agent_definition = SimpleNamespace(agent_type=other_type)
+
+        with patch(
+            "simulate.models.HostedHarnessJob._base_manager.filter",
+            return_value=_mock_job_query({"agent": {"connector": connector}}),
+        ):
+            result = _call_type_for_execution(test_execution, agent_definition)
+
+        assert result == expected

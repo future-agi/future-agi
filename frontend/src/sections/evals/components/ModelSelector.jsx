@@ -882,14 +882,20 @@ const ModelSelector = ({
 
   // Load Gateway connectors without a Falcon license gate; only include
   // legacy Falcon connector rows when the Falcon capability is allowed so
-  // unlicensed deployments do not trigger 402 responses.
+  // unlicensed deployments do not trigger 402 responses. Connectors are
+  // optional here: an install that still refuses them (no license key) or
+  // a failed read leaves the picker without them, with no toast.
   const { data: connectorsData } = useQuery({
     queryKey: ["eval-mcp-connectors", falconConnectorsAvailable],
     queryFn: () =>
-      fetchConnectors({ includeLegacy: falconConnectorsAvailable }),
+      fetchConnectors({
+        includeLegacy: falconConnectorsAvailable,
+        quietRefusal: true,
+      }),
     staleTime: 60000,
     enabled: !isPrototypeMode(),
     placeholderData: (previousData) => previousData,
+    meta: { errorHandled: true },
   });
 
   const connectors = useMemo(() => {

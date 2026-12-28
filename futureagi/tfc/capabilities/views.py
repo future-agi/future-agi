@@ -36,6 +36,23 @@ from tracer.services.derived_metrics.feature_flag import metrics_enabled
 logger = structlog.get_logger(__name__)
 
 
+def apply_grants(features: dict) -> dict:
+    """Reports a feature another entitlement grants as the server enforces
+    it (``tfc.ee_gating.check_ee_feature``): allowed whenever the granting
+    entitlement is (Topics with Insights). A feature its own entitlement
+    allows, or whose granter is denied, keeps its own answer."""
+    from tfc.ee_gating import granted_features
+
+    for feature_id, granter_id in granted_features():
+        entry = features.get(feature_id)
+        granter = features.get(granter_id)
+        if not entry or not granter or entry["allowed"] or not granter["allowed"]:
+            continue
+        entry["allowed"] = True
+        entry["reason_code"] = None
+    return features
+
+
 class CapabilitiesView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -79,6 +96,7 @@ class CapabilitiesView(APIView):
                 "requires_network": decision.requires_network,
                 "oss_baseline": feature_def.oss_baseline,
             }
+        apply_grants(features)
 
         # Custom code evaluations follow the deployment's switch, the same one
         # the evaluator reads; when off, the entry carries its sentence. It is a
@@ -176,7 +194,7 @@ class CapabilitiesView(APIView):
             if service.get_deployment_flavor() == DeploymentFlavor.CLOUD:
                 return LicenseState.NOT_APPLICABLE
             return LicenseState.MISSING
-        return snapshot.state
+        return snapshot.live_state()
 
     def _get_license_details(self) -> dict | None:
         snapshot = service.get_license_snapshot()
@@ -197,7 +215,7 @@ class CapabilitiesView(APIView):
             if snapshot.grace_ends_at
             else None,
             "features_count": len(snapshot.features),
-            "state": snapshot.state.value,
+            "state": snapshot.live_state().value,
         }
 
     def _get_instance_id(self) -> str | None:

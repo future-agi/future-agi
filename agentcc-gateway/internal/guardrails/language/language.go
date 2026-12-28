@@ -156,7 +156,7 @@ func DetectHomoglyphs(text string) bool {
 func extractUserText(input *guardrails.CheckInput) string {
 	var parts []string
 	for _, m := range input.Request.Messages {
-		if m.Role != "user" {
+		if m.Role != "user" || m.Option {
 			continue
 		}
 		if t, ok := guardrails.ContentText(m.Content); ok {

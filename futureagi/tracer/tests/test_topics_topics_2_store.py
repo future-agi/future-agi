@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -24,6 +27,7 @@ from tracer.models.topics import (
     TopicStatus,
 )
 from tracer.services.topics import store
+from tracer.services.topics.sweep import window_filter
 
 pytestmark = pytest.mark.django_db
 
@@ -103,6 +107,42 @@ def test_assign_writes_one_row_per_lens_and_copies_the_unit(observe_project):
     assert again.taxonomy_version == 4
 
 
+def test_an_earlier_start_moves_every_assignment_of_the_unit(observe_project):
+    """A session whose first spans arrive late begins earlier than was read:
+    its place in every grouping says so too, also one this read does not sort
+    again, so a week holds the same sessions in each."""
+    reading = fact(observe_project, "s1")
+    other = fact(observe_project, "s2")
+    refunds = topic(observe_project, "Refunds")
+    looked = topic(observe_project, "Looked up the order", lens="did")
+    for row, lens, owner, by in (
+        (reading, "want", refunds, "human"),
+        (reading, "did", looked, "centroid"),
+        (other, "want", refunds, "centroid"),
+    ):
+        store.assign(
+            observe_project,
+            lens,
+            row,
+            str(owner.id),
+            assigned_by=by,
+            taxonomy_version=1,
+        )
+    earlier = NOW - timedelta(days=3)
+
+    fact(observe_project, "s1", started=earlier)
+
+    starts = TopicAssignment.objects.values_list("unit_id", "lens", "started_at")
+    assert {(unit, lens): at for unit, lens, at in starts} == {
+        ("s1", "want"): earlier,
+        ("s1", "did"): earlier,
+        ("s2", "want"): other.started_at,
+    }
+    # Who placed it, and where, is as it was.
+    kept = TopicAssignment.objects.get(unit_id="s1", lens="want")
+    assert (kept.assigned_by, str(kept.topic_id)) == ("human", str(refunds.id))
+
+
 def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     reading = fact(observe_project, "s1")
     refunds = topic(observe_project, "Refunds")
@@ -135,6 +175,30 @@ def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     assert str(moved.topic_id) == str(promos.id)
 
 
+def test_the_fact_scope_keeps_the_same_assignments(observe_project, project):
+    refunds = topic(observe_project, "Refunds")
+    inside = fact(observe_project, "s1")
+    outside = fact(observe_project, "s2", started=NOW - timedelta(days=20))
+    for reading in (inside, outside):
+        store.assign(
+            observe_project,
+            "want",
+            reading,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    store.tombstone_units(str(observe_project.id), ["s2"])
+    plain = store.assignments(observe_project, "want", window=WINDOW)
+    scoped = store.with_fact_scope(plain, observe_project, WINDOW)
+    assert sorted(scoped.values_list("unit_id", flat=True)) == ["s1"]
+    assert sorted(scoped.values_list("id", flat=True)) == sorted(
+        plain.values_list("id", flat=True)
+    )
+    # Another project's facts are never in scope.
+    assert not store.with_fact_scope(plain, project, WINDOW).exists()
+
+
 def test_write_centroids_replaces_a_topics_centroid_in_a_version(observe_project):
     refunds = topic(observe_project, "Refunds")
     rows = [{"topic_id": str(refunds.id), "vector": [1, 0], "member_count": 4}]
@@ -154,6 +218,49 @@ def test_facts_filter_by_unit_and_window(observe_project):
     assert list(store.facts(observe_project, unit="sessions", window=WINDOW)) == [
         recent
     ]
+
+
+# Hub filters now keep every matching unit (up to hundreds of thousands): a
+# long list travels as one array, not one placeholder an id.
+def test_a_long_unit_list_narrows_as_one_array(observe_project, monkeypatch):
+    monkeypatch.setattr(store, "ID_ARRAY_MIN", 2)
+    ids = [str(uuid.uuid4()) for _ in range(4)]
+    for unit_id in ids[:3]:
+        fact(observe_project, unit_id)
+    wanted = set(ids[1:])
+    qs = store.facts(observe_project, unit_ids=wanted)
+    assert "= ANY(" in str(qs.query)
+    assert {f.unit_id for f in qs} == set(ids[1:3])
+    # Narrowed assignments read the same inside their joins.
+    assert store.assignments(observe_project, "want", unit_ids=wanted).count() == 0
+    # A short list binds each id.
+    assert "= ANY(" not in str(store.facts(observe_project, unit_ids={ids[0]}).query)
+    # An id holding a newline (the joined text's separator) still narrows.
+    fact(observe_project, "odd\nid")
+    odd = store.facts(observe_project, unit_ids={"odd\nid", ids[0], ids[3]})
+    assert {f.unit_id for f in odd} == {"odd\nid", ids[0]}
+
+
+def test_every_unit_of_a_window_reads_that_window_without_narrowing(observe_project):
+    from tracer.services.topics.scope import AllUnits
+
+    ids = [str(uuid.uuid4()) for _ in range(3)]
+    for unit_id in ids:
+        fact(observe_project, unit_id)
+    # Only one id held: a read that narrowed to it would find one fact.
+    every = AllUnits({ids[0]}, WINDOW)
+    assert store.facts(observe_project, window=WINDOW, unit_ids=every).count() == 3
+    # A window it does not cover is narrowed as any other set.
+    wider = (WINDOW[0] - timedelta(days=1), WINDOW[1])
+    assert store.facts(observe_project, window=wider, unit_ids=every).count() == 1
+    assert store.facts(observe_project, unit_ids=every).count() == 1
+
+
+def test_a_canonical_unit_id_is_kept_as_it_is():
+    canonical = "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
+    assert store.canonical_unit_id(canonical) == canonical
+    assert store.canonical_unit_id(canonical.upper()) == canonical
+    assert store.canonical_unit_id("0b5c3a1e7d2f4c8a9e613f2a1b0c9d8e") == canonical
 
 
 def test_assignments_follow_merged_topics_and_subtopics(observe_project):
@@ -353,6 +460,37 @@ def test_coverage_sums_topics_being_sorted_when_live(observe_project, monkeypatc
     assert store.coverage(observe_project)["sorting"] is None
 
 
+def test_sorting_reads_the_topic_furthest_behind_not_a_sum(observe_project):
+    """A re-sort sorts every one of its topics over the same sessions: 37
+    topics of 3,572 sessions read as 3,572, not 132,164."""
+    config = TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.LIVE
+    )
+    for name, done in (("A", 30), ("B", 10), ("C", 20)):
+        topic(
+            observe_project,
+            name,
+            sort_progress={"done": done, "total": 40, "started_at": "x"},
+        )
+    topic(
+        observe_project,
+        "Elsewhere",
+        lens="short",
+        sort_progress={"done": 0, "total": 40, "started_at": "x"},
+    )
+
+    assert store.sorting_progress(observe_project, config) == {
+        "done": 0,
+        "total": 40,
+        "pct": 0.0,
+    }
+    assert store.sorting_progress(observe_project, config, "want") == {
+        "done": 10,
+        "total": 40,
+        "pct": 0.25,
+    }
+
+
 def test_active_centroids_use_the_newest_version_with_rows(observe_project):
     keep = topic(observe_project, "Refunds")
     hidden = topic(observe_project, "Gone", status=TopicStatus.HIDDEN)
@@ -395,6 +533,63 @@ def test_tombstone_units_soft_deletes_and_counts(observe_project):
     assert store.tombstone_units(str(observe_project.id), ["s1"]) == 0
 
 
+REMOVALS = {"tombstoned": store.tombstone_units, "erased": store.erase_units}
+
+
+@pytest.mark.parametrize("removed", REMOVALS)
+def test_a_fact_removed_since_it_was_loaded_is_placed_nowhere(observe_project, removed):
+    """A re-sort, a refit or a person's move holds facts it loaded earlier:
+    one removed meanwhile gets no assignment, and the others get theirs."""
+    refunds = topic(observe_project, "Refunds")
+    gone, kept = fact(observe_project, "s1"), fact(observe_project, "s2")
+    REMOVALS[removed](str(observe_project.id), ["s1"])
+    placing = {"assigned_by": "human", "taxonomy_version": 2}
+
+    assert gone.deleted is False  # as loaded
+    alone = store.assign(observe_project, "want", gone, str(refunds.id), **placing)
+    placed = store.assign_many(
+        observe_project, "want", [gone, kept], str(refunds.id), **placing
+    )
+
+    assert alone is None
+    assert placed == 1
+    live = store.assignments(observe_project, "want")
+    assert list(live.values_list("unit_id", flat=True)) == ["s2"]
+
+
+@pytest.mark.parametrize("removed", REMOVALS)
+def test_a_reading_of_a_removed_fact_is_not_written_back(observe_project, removed):
+    loaded = fact(observe_project, "s1", summary="Private words")
+    REMOVALS[removed](str(observe_project.id), ["s1"])
+
+    written = store.upsert_fact(
+        observe_project,
+        "sessions",
+        "s1",
+        replaces=loaded,
+        lens_readings={"c1": {"answer": "Private words", "label": ""}},
+    )
+
+    assert written is None
+    assert not TopicSessionFact.objects.exists()
+    # Read again since: the newer reading is not given the older words either.
+    newer = fact(observe_project, "s1", summary="Newer words")
+    assert (
+        store.upsert_fact(
+            observe_project, "sessions", "s1", replaces=loaded, summary="Private words"
+        )
+        is None
+    )
+    newer.refresh_from_db()
+    assert newer.summary == "Newer words" and newer.reads == 1
+    # The fact it did load is updated as before.
+    assert store.upsert_fact(
+        observe_project, "sessions", "s1", replaces=newer, summary="Newest words"
+    )
+    newer.refresh_from_db()
+    assert newer.summary == "Newest words" and newer.reads == 2
+
+
 def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_project):
     reading = fact(observe_project, "s1")
     store.assign(
@@ -426,6 +621,44 @@ def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_projec
     assert item.quotes == [{"quote": "b", "session_id": "s9"}]
     refunds.refresh_from_db()
     assert refunds.root_cause["evidence"] == []
+
+
+@pytest.mark.parametrize(("removed", "count"), [("tombstoned", 2), ("erased", 3)])
+def test_a_removal_looks_its_facts_up_by_index_while_it_holds_the_project(
+    observe_project, removed, count
+):
+    """Every writer of the project waits until a removal is done, so what it
+    asks for once it holds the project is what the indexes find: facts by their
+    own ids, or units with the kind they are of. An erasure reads those
+    tombstoned before, which no index finds, ahead of it."""
+    fact(observe_project, "s1", summary="Read before")
+    store.tombstone_units(str(observe_project.id), ["s1"])
+    fact(observe_project, "s1")
+    fact(observe_project, "t1", unit="traces")
+    kept = fact(observe_project, "s2")
+
+    with CaptureQueriesContext(connection) as asked:
+        found = REMOVALS[removed](str(observe_project.id), ["s1", "t1"])
+
+    assert found == count
+    assert list(TopicSessionFact.objects.all()) == [kept]
+    said = [query["sql"] for query in asked]
+    held = next(n for n, sql in enumerate(said) if "FOR NO KEY UPDATE" in sql)
+    assert '"tracer_project"' in said[held]
+    of_facts = [
+        sql.partition(" WHERE ")[2]
+        for sql in said[held:]
+        if sql.startswith(
+            (
+                'SELECT "tracer_topic_session_fact"',
+                'UPDATE "tracer_topic_session_fact"',
+                'DELETE FROM "tracer_topic_session_fact"',
+            )
+        )
+    ]
+    assert of_facts
+    for where in of_facts:
+        assert '"unit" IN' in where or '"id" IN' in where, where
 
 
 # ─── The report bridge ───────────────────────────────────────────────────────
@@ -476,25 +709,82 @@ def test_report_facts_read_a_runs_kept_units(observe_project, organization, work
     assert row["feeling"] == "" and row["signals"] == {} and row["attrs"] == {}
 
 
-def test_coverage_refreshes_after_a_sweep_and_never_understates_total(
-    observe_project, monkeypatch
+@pytest.fixture
+def began(monkeypatch):
+    """How many sessions Observe holds that began in the week, and what was
+    asked to count them."""
+    from tracer.services.topics import session_source
+
+    half_past = NOW.replace(minute=30, second=0, microsecond=0)
+    week = SimpleNamespace(count=0, asked=[], now=half_past)
+    monkeypatch.setattr(store, "timezone", SimpleNamespace(now=lambda: week.now))
+
+    def count_started(project_id, unit, filters, start):
+        week.asked.append((unit, filters, start))
+        if isinstance(week.count, Exception):
+            raise week.count
+        return week.count
+
+    monkeypatch.setattr(session_source, "count_started", count_started)
+    return week
+
+
+def coverage_of(project) -> tuple:
+    found = store.coverage(project)
+    return found["sessions_sorted"], found["sessions_total"]
+
+
+def test_coverage_sets_the_read_against_those_that_began_in_the_week(
+    observe_project, began
 ):
-    from types import SimpleNamespace
+    """Counted once an hour, up to that hour: a session read in between takes
+    one from those not read, and one that began since is not missing yet."""
+    began.count = 3
+    fact(observe_project, "first")
+    assert coverage_of(observe_project) == (1, 3)
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 3)
+    fact(observe_project, "just now", started=began.now - timedelta(minutes=5))
+    assert coverage_of(observe_project) == (3, 4)
+    # Read, but begun before the week: in neither number.
+    fact(observe_project, "long", started=NOW - timedelta(days=9))
+    assert coverage_of(observe_project) == (3, 4)
 
-    from tracer.services import instant_eval_rows
+    hour = began.now.replace(minute=0)
+    week = (hour - timedelta(days=7), hour)
+    assert began.asked == [("sessions", [window_filter(*week)], week[0])]
+    # The next hour has a count of its own.
+    began.now += timedelta(hours=1)
+    began.count = 5
+    assert coverage_of(observe_project) == (3, 5)
 
-    totals = iter((1, 2, 2))
 
-    def count(*args, **kwargs):
-        return SimpleNamespace(count=next(totals))
-
-    monkeypatch.setattr(instant_eval_rows, "count_population", count)
-    fact(observe_project, "initial")
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    assert store.coverage(observe_project)["sessions_total"] == 1
-    fact(observe_project, "later")
-    assert store.coverage(observe_project)["sessions_total"] == 2
+def test_coverage_counts_the_week_again_when_its_count_cannot_hold(
+    observe_project, began
+):
+    began.count = 2
+    fact(observe_project, "first")
+    fact(observe_project, "second")
+    assert coverage_of(observe_project) == (2, 2)
+    # One was erased, here and in Observe.
+    store.tombstone_units(str(observe_project.pk), ["first"])
+    began.count = 1
+    assert coverage_of(observe_project) == (1, 1)
+    # One that began in the week came late.
+    fact(observe_project, "late")
+    began.count = 2
+    assert coverage_of(observe_project) == (2, 2)
+    assert len(began.asked) == 3
+    # More read than Observe holds: no total, and not asked for by every page.
     fact(observe_project, "newer")
-    coverage = store.coverage(observe_project)
-    assert coverage["sessions_sorted"] == 3
-    assert coverage["sessions_total"] is None
+    assert coverage_of(observe_project) == (3, None)
+    assert coverage_of(observe_project) == (3, None)
+    assert len(began.asked) == 4
+
+
+def test_coverage_without_a_count_has_no_total(observe_project, began):
+    began.count = RuntimeError("ClickHouse is away")
+    fact(observe_project, "first")
+    for _ in range(3):
+        assert coverage_of(observe_project) == (1, None)
+    assert len(began.asked) == 1

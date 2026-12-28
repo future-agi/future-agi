@@ -37,7 +37,7 @@ RUN pip install --no-cache-dir \
     "mcp==1.30.0" \
     "nltk==3.10.4" \
     "pillow==13.0.0" \
-    "pypdf==6.21.4" \
+    "pypdf==7.4.2" \
     "pdfplumber==0.11.10" \
     "pdfminer.six==20260107" \
     "pypdfium2==5.14.0" \

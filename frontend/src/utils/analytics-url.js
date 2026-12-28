@@ -9,6 +9,7 @@ import { matchPath } from "react-router";
 
 export const TOKEN_PAGE_PATTERNS = [
   "/auth/jwt/invitation/accept/:uuid/:token",
+  "/auth/jwt/invitation/accept-existing/:token",
   "/auth/jwt/invitation/set-password/:uuid/:token",
   "/auth/jwt/verify/:uuid/:token",
   "/shared/runs/:token",

@@ -900,6 +900,11 @@ def build_compare_page(
     status_filtered = any(
         (query.get("filters") or {}).get(key) for key in STATUS_FILTERS
     )
+    from simulate.views.run_results_v3 import _evals_updated_at_by_execution
+
+    evals_updated_by_exec = _evals_updated_at_by_execution(
+        executions, live_evals=live_evals
+    )
     runs = []
     for execution in executions:
         run_matched = matched[execution.id]
@@ -928,6 +933,7 @@ def build_compare_page(
         runs.append(
             {
                 "execution_summary": execution_summary,
+                "evals_updated_at": evals_updated_by_exec.get(execution.id),
                 # The run's unfiltered scenarios, as its calls page's execution.
                 "scenario_totals": run_scenario_totals(
                     rows_by_run[execution.id], ended=ended[execution.id]

@@ -3,6 +3,7 @@ import string
 
 import structlog
 from django.contrib.auth.hashers import check_password, make_password
+from django.db import transaction
 from django.utils import timezone
 
 from accounts.models.recovery_code import RecoveryCode
@@ -48,18 +49,23 @@ def generate_recovery_codes(user, count=10):
 
 
 def verify_recovery_code(user, code):
-    """Verify a recovery code.
-    Iterates unused codes, checks with check_password() (constant-time).
-    If match: marks code as used. Returns True if valid.
+    """Verify and atomically consume a single-use recovery code.
+    Iterates unused codes, checks with check_password() (constant-time), and
+    claims the matching row with a conditional update so concurrent requests
+    cannot consume the same code twice.
     """
-    unused_codes = RecoveryCode.objects.filter(user=user, is_used=False)
+    with transaction.atomic():
+        unused_codes = list(
+            RecoveryCode.objects.select_for_update().filter(user=user, is_used=False)
+        )
 
-    for recovery_code in unused_codes:
-        if check_password(code, recovery_code.code_hash):
-            recovery_code.is_used = True
-            recovery_code.used_at = timezone.now()
-            recovery_code.save(update_fields=["is_used", "used_at", "updated_at"])
-            return True
+        for recovery_code in unused_codes:
+            if check_password(code, recovery_code.code_hash):
+                now = timezone.now()
+                updated = RecoveryCode.objects.filter(
+                    pk=recovery_code.pk, is_used=False
+                ).update(is_used=True, used_at=now, updated_at=now)
+                return updated == 1
 
     return False
 

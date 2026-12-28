@@ -1,6 +1,10 @@
 """Eval lane: new default versions of the evals a project runs, from Evals,
-and changes to the definition its eval rows were scored with."""
+and changes to the definition its eval rows were scored with. A new version
+carries what it changed in how the eval judges: its rubric's lines taken
+out and put in, its judge model and its pass threshold, against the version
+made before it."""
 
+import difflib
 from datetime import timedelta
 from time import monotonic
 
@@ -191,22 +195,27 @@ def _version_events(project, configs, start, end) -> list[dict]:
             version_number__lt=row["version_number"],
         )
     earlier = versions.filter(below)
-    counts = (
+    counts = dict(
         earlier.order_by()
         .values("eval_template_id")
         .annotate(n=Count("id"))
         .values_list("eval_template_id", "n")
     )
-    single = [template_id for template_id, n in counts if n == 1]
+    single = [template_id for template_id, n in counts.items() if n == 1]
     alone = earlier.filter(eval_template_id__in=single)
     previous = {
-        row["eval_template_id"]: str(row["id"])
-        for row in alone.values("id", "eval_template_id")
+        row["eval_template_id"]: (str(row["id"]), row["version_number"])
+        for row in alone.values("id", "eval_template_id", "version_number")
     }
     found: list[dict] = []
     for version in made:
         template_id, new = version["eval_template_id"], str(version["id"])
         number = version["version_number"]
+        if not counts.get(template_id) and (number or 0) <= 1:
+            # A template's very first version: a new eval, not a change to
+            # how anything was scored.
+            continue
+        before = previous.get(template_id)
         for config in by_template[template_id]:
             found.append(
                 _event(
@@ -215,12 +224,142 @@ def _version_events(project, configs, start, end) -> list[dict]:
                     version["created_at"],
                     f"{config['name']} v{number}",
                     f"{config['id']}:{new}",
-                    old_version_id=previous.get(template_id),
+                    old_version_id=before[0] if before else None,
                     new_version_id=new,
                     version=number,
+                    # The version a revert goes back to, as its menu names it.
+                    old_version=before[1] if before else None,
                 )
             )
+    _add_rubric_diffs(found, versions)
     return found
+
+
+# A version's rubric is read for at most this many lines, and its diff keeps
+# at most this many changed lines, each cut to this many characters, as a
+# prompt version's diff is: the explainer shows the change, not the file.
+RUBRIC_LINES = 400
+RUBRIC_DIFF_LINES = 60
+LINE_CHARS = 300
+JUDGE = "Judge model: "
+THRESHOLD = "Pass threshold: "
+
+
+def _cut(line: str) -> str:
+    return line if len(line) <= LINE_CHARS else line[: LINE_CHARS - 1] + "…"
+
+
+def _rubric_lines(row: dict) -> list[str]:
+    """The text a version judges by, as lines: its criteria, or when it has
+    none, its prompt messages' text (a string, or its text parts). Blank
+    lines are left out."""
+    criteria = row.get("criteria")
+    lines: list[str] = []
+    if isinstance(criteria, str) and criteria.strip():
+        lines = criteria.splitlines()
+    else:
+        messages = row.get("prompt_messages")
+        for message in messages if isinstance(messages, list) else []:
+            content = message.get("content") if isinstance(message, dict) else None
+            parts = content if isinstance(content, list) else [content]
+            for part in parts:
+                text = part.get("text") if isinstance(part, dict) else part
+                if isinstance(text, str):
+                    lines.extend(text.splitlines())
+    return [line.rstrip() for line in lines if line.strip()][:RUBRIC_LINES]
+
+
+def _threshold(value) -> str:
+    if not isinstance(value, int | float):
+        return ""
+    return f"{THRESHOLD}{round(float(value) * 100):g}%"
+
+
+def rubric_diff(before: dict, after: dict) -> tuple[list[dict], dict | None]:
+    """What ``after`` changed in how the eval judges from ``before`` (two
+    version rows): its rubric's lines taken out (``{"op": "-", "text"}``) and
+    put in (``"+"``), in order, then its judge model and its pass threshold
+    when those moved; and the judge ``{"old", "new"}`` when it changed, else
+    None."""
+    old, new = _rubric_lines(before), _rubric_lines(after)
+    changed: list[dict] = []
+    matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        changed.extend({"op": "-", "text": _cut(line)} for line in old[i1:i2])
+        changed.extend({"op": "+", "text": _cut(line)} for line in new[j1:j2])
+    changed = changed[:RUBRIC_DIFF_LINES]
+    judge = None
+    old_model = str(before.get("model") or "").strip()
+    new_model = str(after.get("model") or "").strip()
+    if old_model and new_model and old_model != new_model:
+        judge = {"old": old_model, "new": new_model}
+        changed.append({"op": "-", "text": _cut(f"{JUDGE}{old_model}")})
+        changed.append({"op": "+", "text": _cut(f"{JUDGE}{new_model}")})
+    old_pass = _threshold(before.get("pass_threshold"))
+    new_pass = _threshold(after.get("pass_threshold"))
+    if old_pass and new_pass and old_pass != new_pass:
+        changed.append({"op": "-", "text": old_pass})
+        changed.append({"op": "+", "text": new_pass})
+    return changed, judge
+
+
+def _add_rubric_diffs(found: list[dict], versions) -> None:
+    """Each new version's event gets ``diff.rubric``, what it changed in how
+    the eval judges against the version made just before it in its template
+    (``rubric_diff``), and ``diff.judge`` when its judge model changed. A
+    change in nothing they read adds neither, and so does a version of a
+    built-in eval. Three reads for the lane: the new versions' templates,
+    the earlier versions' numbers, then the texts of the versions
+    compared."""
+    wanted = [e for e in found if (e.get("diff") or {}).get("new_version_id")]
+    if not wanted:
+        return
+    numbers = {e["diff"]["new_version_id"]: e["diff"].get("version") for e in wanted}
+    templates = {
+        str(row["id"]): row["eval_template_id"]
+        for row in versions.filter(id__in=list(numbers)).values(
+            "id", "eval_template_id"
+        )
+    }
+    top = max((n for n in numbers.values() if isinstance(n, int)), default=None)
+    if top is None or not templates:
+        return
+    earlier = versions.filter(
+        eval_template_id__in=set(templates.values()), version_number__lt=top
+    ).values_list("id", "eval_template_id", "version_number")
+    by_template: dict = {}
+    for version_id, template_id, number in earlier:
+        by_template.setdefault(template_id, []).append((number, str(version_id)))
+    previous: dict[str, str] = {}
+    for new_id, number in numbers.items():
+        template_id = templates.get(new_id)
+        below = [
+            row for row in by_template.get(template_id, []) if row[0] < (number or 0)
+        ]
+        if below:
+            previous[new_id] = max(below)[1]
+    if not previous:
+        return
+    fields = ("id", "criteria", "prompt_messages", "model", "pass_threshold")
+    # Only an organization's own eval shows its rubric: a built-in eval's
+    # judging text is not shown to users in Evals either.
+    own = versions.filter(
+        id__in={*previous, *previous.values()},
+        eval_template__owner=OwnerChoices.USER.value,
+    )
+    rows = {str(row["id"]): row for row in own.values(*fields)}
+    for event in wanted:
+        new_id = event["diff"]["new_version_id"]
+        old_id = previous.get(new_id)
+        if old_id not in rows or new_id not in rows:
+            continue
+        lines, judge = rubric_diff(rows[old_id], rows[new_id])
+        if lines:
+            event["diff"]["rubric"] = lines
+        if judge:
+            event["diff"]["judge"] = judge
 
 
 def _hash_of(row) -> str:

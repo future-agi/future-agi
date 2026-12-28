@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { v4 as uuidv4 } from "uuid";
 
+export const criticalMustExceedWarning = (operator, thresholdType) =>
+  thresholdType === "percentage_change" || operator === "greater_than";
+
 export const AlertConfigValidationSchema = z
   .object({
     name: z.string().min(1, {
@@ -66,7 +69,7 @@ export const AlertConfigValidationSchema = z
     ),
     notification: z
       .object({
-        method: z.enum(["email", "slack", "webhook"], {
+        method: z.enum(["email", "slack", "webhook", "pagerduty", "dynatrace"], {
           error: "Select notification method",
         }),
         emails: z
@@ -87,8 +90,23 @@ export const AlertConfigValidationSchema = z
             url: z.string().optional(),
           })
           .optional(),
+        pagerduty: z
+          .object({
+            routingKey: z.string().optional(),
+            configured: z.boolean().optional(),
+          })
+          .optional(),
+        dynatrace: z
+          .object({
+            environmentUrl: z.string().optional(),
+            apiToken: z.string().optional(),
+            configured: z.boolean().optional(),
+          })
+          .optional(),
       })
       .superRefine((notif, ctx) => {
+        const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
+
         if (notif.method === "email" && !notif.keepNoEmails) {
           if (!notif.emails || notif.emails.length === 0) {
             ctx.addIssue({
@@ -106,15 +124,12 @@ export const AlertConfigValidationSchema = z
               code: "custom",
               message: "Webhook URL is required",
             });
-          } else {
-            const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
-            if (!urlPattern.test(notif.slack.webhookUrl)) {
-              ctx.addIssue({
-                path: ["slack", "webhookUrl"],
-                code: "custom",
-                message: "Invalid Slack webhook URL",
-              });
-            }
+          } else if (!urlPattern.test(notif.slack.webhookUrl)) {
+            ctx.addIssue({
+              path: ["slack", "webhookUrl"],
+              code: "custom",
+              message: "Invalid Slack webhook URL",
+            });
           }
         }
 
@@ -125,15 +140,48 @@ export const AlertConfigValidationSchema = z
               code: "custom",
               message: "Webhook URL is required",
             });
-          } else {
-            const urlPattern = /^(https?:\/\/)[^\s/$.?#].[^\s]*$/i;
-            if (!urlPattern.test(notif.webhook.url)) {
-              ctx.addIssue({
-                path: ["webhook", "url"],
-                code: "custom",
-                message: "Invalid webhook URL",
-              });
-            }
+          } else if (!urlPattern.test(notif.webhook.url)) {
+            ctx.addIssue({
+              path: ["webhook", "url"],
+              code: "custom",
+              message: "Invalid webhook URL",
+            });
+          }
+        }
+
+        if (notif.method === "pagerduty") {
+          const routingKey = notif.pagerduty?.routingKey?.trim();
+          if (!routingKey && !notif.pagerduty?.configured) {
+            ctx.addIssue({
+              path: ["pagerduty", "routingKey"],
+              code: "custom",
+              message: "PagerDuty routing key is required",
+            });
+          }
+        }
+
+        if (notif.method === "dynatrace") {
+          const environmentUrl = notif.dynatrace?.environmentUrl?.trim();
+          if (!environmentUrl) {
+            ctx.addIssue({
+              path: ["dynatrace", "environmentUrl"],
+              code: "custom",
+              message: "Dynatrace environment URL is required",
+            });
+          } else if (!urlPattern.test(environmentUrl)) {
+            ctx.addIssue({
+              path: ["dynatrace", "environmentUrl"],
+              code: "custom",
+              message: "Invalid Dynatrace environment URL",
+            });
+          }
+          const apiToken = notif.dynatrace?.apiToken?.trim();
+          if (!apiToken && !notif.dynatrace?.configured) {
+            ctx.addIssue({
+              path: ["dynatrace", "apiToken"],
+              code: "custom",
+              message: "Dynatrace API token is required",
+            });
           }
         }
       }),
@@ -188,40 +236,41 @@ export const AlertConfigValidationSchema = z
       // Logical comparison - Add validation errors to BOTH fields
       if (
         typeof warning_threshold_value === "number" &&
-        typeof critical_threshold_value === "number"
+        typeof critical_threshold_value === "number" &&
+        (threshold_operator === "greater_than" ||
+          threshold_operator === "less_than")
       ) {
-        if (threshold_operator === "greater_than") {
+        const isPercentageChange = threshold_type === "percentage_change";
+        if (criticalMustExceedWarning(threshold_operator, threshold_type)) {
           if (warning_threshold_value >= critical_threshold_value) {
             ctx.addIssue({
               path: ["warning_threshold_value"],
               code: "custom",
-              message:
-                "Warning threshold must be less than critical threshold for Above",
+              message: isPercentageChange
+                ? "Warning threshold must be less than critical threshold for percentage change: critical is the larger change."
+                : "Warning threshold must be less than critical threshold for Above",
             });
             ctx.addIssue({
               path: ["critical_threshold_value"],
               code: "custom",
-              message:
-                "Critical threshold must be greater than warning threshold for Above",
+              message: isPercentageChange
+                ? "Critical threshold must be greater than warning threshold for percentage change: critical is the larger change."
+                : "Critical threshold must be greater than warning threshold for Above",
             });
           }
-        }
-
-        if (threshold_operator === "less_than") {
-          if (warning_threshold_value <= critical_threshold_value) {
-            ctx.addIssue({
-              path: ["warning_threshold_value"],
-              code: "custom",
-              message:
-                "Warning threshold must be greater than critical threshold for Below",
-            });
-            ctx.addIssue({
-              path: ["critical_threshold_value"],
-              code: "custom",
-              message:
-                "Critical threshold must be less than warning threshold for Below",
-            });
-          }
+        } else if (warning_threshold_value <= critical_threshold_value) {
+          ctx.addIssue({
+            path: ["warning_threshold_value"],
+            code: "custom",
+            message:
+              "Warning threshold must be greater than critical threshold for Below",
+          });
+          ctx.addIssue({
+            path: ["critical_threshold_value"],
+            code: "custom",
+            message:
+              "Critical threshold must be less than warning threshold for Below",
+          });
         }
       }
     }
@@ -238,6 +287,24 @@ export const AlertConfigValidationSchema = z
       });
     }
   });
+
+// The same blank-or-number rule the schema's threshold preprocessors apply on
+// Save, for callers that read raw form values (Historical Preview): a blank
+// level is not sent, a typed level is sent as a number.
+const toThresholdNumber = (value) =>
+  value === "" || value === null || value === undefined
+    ? undefined
+    : Number(value);
+
+export function previewThresholdValues(values = {}) {
+  return {
+    ...values,
+    critical_threshold_value: toThresholdNumber(
+      values.critical_threshold_value,
+    ),
+    warning_threshold_value: toThresholdNumber(values.warning_threshold_value),
+  };
+}
 
 export function transformFilterResponse(rawFilter) {
   if (!rawFilter) return [];
@@ -344,6 +411,35 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
     "slackWebhookUrl",
     "slack_webhook_url",
   );
+  const pagerdutyRoutingKey = readAlertField(
+    existingConfig,
+    "pagerdutyRoutingKey",
+    "pagerduty_routing_key",
+  );
+  const pagerdutyConfigured = Boolean(
+    readAlertField(
+      existingConfig,
+      "pagerdutyConfigured",
+      "pagerduty_configured",
+    ),
+  );
+  const dynatraceEnvironmentUrl = readAlertField(
+    existingConfig,
+    "dynatraceEnvironmentUrl",
+    "dynatrace_environment_url",
+  );
+  const dynatraceApiToken = readAlertField(
+    existingConfig,
+    "dynatraceApiToken",
+    "dynatrace_api_token",
+  );
+  const dynatraceConfigured = Boolean(
+    readAlertField(
+      existingConfig,
+      "dynatraceConfigured",
+      "dynatrace_configured",
+    ),
+  );
   const notificationEmails = readAlertField(
     existingConfig,
     "notificationEmails",
@@ -408,7 +504,16 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method: webhookUrl ? "webhook" : slackWebhookUrl ? "slack" : "email",
+      method:
+        dynatraceEnvironmentUrl || dynatraceConfigured
+          ? "dynatrace"
+          : pagerdutyRoutingKey || pagerdutyConfigured
+            ? "pagerduty"
+            : webhookUrl
+              ? "webhook"
+              : slackWebhookUrl
+                ? "slack"
+                : "email",
       emails: notificationEmails || [],
       slack: {
         webhookUrl: slackWebhookUrl || "",
@@ -417,6 +522,15 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       },
       webhook: {
         url: webhookUrl || "",
+      },
+      pagerduty: {
+        routingKey: pagerdutyRoutingKey || "",
+        configured: pagerdutyConfigured,
+      },
+      dynatrace: {
+        environmentUrl: dynatraceEnvironmentUrl || "",
+        apiToken: dynatraceApiToken || "",
+        configured: dynatraceConfigured,
       },
     },
   };

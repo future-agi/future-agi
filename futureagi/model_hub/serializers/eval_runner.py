@@ -298,6 +298,7 @@ class EvalPlayGroundSerializer(serializers.Serializer):
     session_id = serializers.UUIDField(required=False, allow_null=True)
     call_id = serializers.UUIDField(required=False, allow_null=True)
     run_test_id = serializers.UUIDField(required=False, allow_null=True)
+    project_id = serializers.UUIDField(required=False, allow_null=True)
     use_working_copy = serializers.BooleanField(required=False, default=False)
 
     def validate(self, attrs):

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
@@ -29,7 +30,7 @@ import {
 } from "./insightsApi";
 import { assignAskRefs } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
-import { formatCount, formatSpan } from "./insightsFormat";
+import { formatClock, formatCount } from "./insightsFormat";
 import { useElapsedSeconds } from "./insightsHooks";
 import {
   ASK_INTERRUPTED,
@@ -45,8 +46,16 @@ import { useReport } from "./reportContext";
 import { CategoryLink, ErrorText } from "./parts";
 import ActionCreditNote from "./ActionCreditNote";
 
-// `line` keeps the chips on one row, each shrinking to fit. In the hub they
-// are pills; Observe keeps its squarer corners.
+// What an answer here is read from, and where to check one thing everywhere.
+const ANSWERED_FROM =
+  "Answered from this report only. To check one thing in every session, use the Ask tab.";
+
+// A composer narrower than this has no room for its questions side by side.
+const NARROW = "@container (max-width: 639.95px)";
+
+// `line` keeps the chips on one row, each shrinking to fit; in a narrow
+// composer they keep their words and the row scrolls sideways instead. In the
+// hub they are pills; Observe keeps its squarer corners.
 function Chips({ items, onPick, disabled, line }) {
   const { inHub } = useInsightsHub();
   return (
@@ -55,7 +64,18 @@ function Chips({ items, onPick, disabled, line }) {
       useFlexGap
       flexWrap={line ? "nowrap" : "wrap"}
       gap={0.75}
-      sx={{ minWidth: 0 }}
+      sx={{
+        minWidth: 0,
+        // The room around the chips is for the ring of the focused one.
+        ...(line && {
+          [NARROW]: {
+            overflowX: "auto",
+            scrollbarWidth: "none",
+            p: "3px",
+            m: "-3px",
+          },
+        }),
+      }}
     >
       {items.map((text) => (
         <Box
@@ -69,6 +89,7 @@ function Chips({ items, onPick, disabled, line }) {
             py: 0.375,
             minWidth: 0,
             flexShrink: line ? 1 : 0,
+            ...(line && { [NARROW]: { flexShrink: 0 } }),
             whiteSpace: "nowrap",
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -119,7 +140,7 @@ function Thinking({ startedAt, reading, hint }) {
           color="text.secondary"
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {formatSpan(seconds)}
+          {formatClock(seconds)}
         </Typography>
       </Stack>
       <LinearProgress
@@ -302,6 +323,9 @@ export default function AskPanel({ run, lens }) {
   const queryClient = useQueryClient();
   const canRun = useCanStartRuns();
   const credits = useActionCredits(run.project_id, "ask");
+  // Why no question can be answered on this install (no license for the
+  // managed models): the composer says so and stays off, as New report does.
+  const setup = credits.data?.setup || null;
   // A question costs credits, and the server refuses a Viewer one.
   const blocked = !canRun || actionCreditsBlocked(credits);
   const [thread, setThread] = useState(() => readAskThread(runId));
@@ -474,6 +498,7 @@ export default function AskPanel({ run, lens }) {
                 controllers.current.clear();
                 setThread([]);
                 setOpen(false);
+                enqueueSnackbar("Thread cleared", { variant: "success" });
               }}
               sx={{ color: "text.secondary" }}
             >
@@ -523,10 +548,22 @@ export default function AskPanel({ run, lens }) {
         </Box>
       )}
 
-      <ActionCreditNote
-        query={credits}
-        label="Each question, including suggestions and retries"
-      />
+      {setup && canRun ? (
+        <Typography
+          variant="caption"
+          component="p"
+          color="status.danger.fg"
+          data-testid="ask-setup-problem"
+          sx={{ mb: 0.5 }}
+        >
+          {setup.message}
+        </Typography>
+      ) : (
+        <ActionCreditNote
+          query={credits}
+          label="Each question, including suggestions and retries"
+        />
+      )}
       <Box
         component="form"
         onSubmit={(event) => {
@@ -543,7 +580,7 @@ export default function AskPanel({ run, lens }) {
       >
         {/* Starting questions live inside the composer, on one line. */}
         {thread.length === 0 && (
-          <Box sx={{ px: 1.25, pt: 1 }}>
+          <Box sx={{ px: 1.25, pt: 1, containerType: "inline-size" }}>
             <Chips items={suggestions} onPick={ask} line disabled={blocked} />
           </Box>
         )}
@@ -553,17 +590,44 @@ export default function AskPanel({ run, lens }) {
           spacing={1}
           sx={{ pl: 1.5, pr: 0.75, py: 0.75 }}
         >
-          <Iconify
-            icon="solar:magic-stick-3-linear"
-            width={16}
-            sx={{ color: "primary.main", mb: "7px", flexShrink: 0 }}
-          />
+          {/* Where the answers come from, as the design's composer says. */}
+          <Tooltip title={ANSWERED_FROM} arrow describeChild placement="top">
+            <Box
+              component="span"
+              role="img"
+              tabIndex={0}
+              aria-label="Where answers come from"
+              sx={{
+                display: "inline-flex",
+                mb: "7px",
+                flexShrink: 0,
+                borderRadius: "50%",
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                },
+              }}
+            >
+              <Iconify
+                icon="solar:magic-stick-3-linear"
+                width={16}
+                sx={{ color: "primary.main" }}
+              />
+            </Box>
+          </Tooltip>
           <InputBase
             value={text}
             onChange={(event) =>
               setText(event.target.value.slice(0, ASK_QUESTION_MAX))
             }
             onKeyDown={(event) => {
+              if (
+                event.nativeEvent?.isComposing ||
+                event.isComposing ||
+                event.keyCode === 229
+              ) {
+                return;
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 ask(text);
@@ -574,7 +638,7 @@ export default function AskPanel({ run, lens }) {
                 ? `Ask anything about these ${formatCount(analysed)} ${noun}…`
                 : VIEWER_CANT_RUN
             }
-            disabled={!canRun}
+            disabled={!canRun || Boolean(setup)}
             multiline
             maxRows={4}
             inputProps={{ "aria-label": "Ask about this report" }}

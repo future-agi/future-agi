@@ -103,7 +103,9 @@ describe("TestMetadataDialog", () => {
     expect(post).not.toHaveBeenCalled();
     await validate(user);
     expect(await screen.findByText(/Passed validation/)).toBeInTheDocument();
-    expect(screen.getByText(/not enforced by gateway/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/real requests only when the key.s .*enforcement is on/),
+    ).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(ENDPOINT, { properties });
   });
@@ -273,14 +275,14 @@ describe("TestMetadataDialog", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
-  it("explains saved-schema scope, unknown properties, lack of ingestion/enforcement proof and draft reset", () => {
+  it("explains saved-schema scope, unknown properties, when real requests are checked and draft reset", () => {
     renderDialog();
     expect(screen.getByText(/saved schemas only/i)).toBeInTheDocument();
     expect(
       screen.getByText(/unknown properties are allowed/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/doesn.t prove the gateway accepts or enforces it/),
+      screen.getByText(/Real requests are checked only when their gateway key/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/Closing discards this sample and its result/),

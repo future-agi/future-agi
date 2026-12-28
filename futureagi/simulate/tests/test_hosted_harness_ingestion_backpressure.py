@@ -700,7 +700,9 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
     superseded_attempt = SimpleNamespace(
         id=attempt_id,
         job_id=job_id,
-        job=SimpleNamespace(id=job_id, current_attempt_number=2),
+        job=SimpleNamespace(
+            id=job_id, current_attempt_number=2, credentials_revoked_through=0
+        ),
         attempt_number=1,
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
@@ -777,7 +779,9 @@ def test_prefetch_runs_only_after_current_attempt_check_and_fetches_newest_per_k
     active_attempt = SimpleNamespace(
         id=attempt_id,
         job_id=job_id,
-        job=SimpleNamespace(id=job_id, current_attempt_number=2),
+        job=SimpleNamespace(
+            id=job_id, current_attempt_number=2, credentials_revoked_through=0
+        ),
         attempt_number=2,
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )

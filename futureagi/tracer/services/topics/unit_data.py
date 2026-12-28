@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 import statistics
+import uuid
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -59,6 +60,14 @@ SYSTEM_DIMS = (
     "config_version",
 )
 ANNOTATION_PREFIX = "annotation."
+# Beside a unit's cost and tokens: that they are of all its spans. Numbers kept
+# without it (read from its roots alone, or while its spans could not be read)
+# are read again (``usage_refresh``).
+USAGE_OF = "usage_of"
+ALL_SPANS = "spans"
+# How long before a unit's first root a span of it is looked for: a span below a
+# root can carry another machine's clock.
+USAGE_SLACK = timedelta(days=1)
 # Attributes that carry the conversation, never a value to split by.
 _CONTENT_PREFIXES = (
     "input.",
@@ -119,8 +128,14 @@ def _in_window(span, window) -> bool:
     return bool(start < end)
 
 
-def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:
-    """{unit id: root spans, oldest first} for one batch of ids."""
+def _roots(
+    project_id: str, unit: str, ids: list[str], window, lost: set[str] | None = None
+) -> dict[str, list]:
+    """{unit id: root spans, oldest first} for one batch of ids, without those
+    of a trace or session deleted in Postgres, which ClickHouse can hold for
+    a while longer; the units they were of are added to ``lost``. Raises
+    ``AnalysisSourceExpired`` when it can't tell."""
+    from tracer.services.analysis_retention import retained_spans
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -128,31 +143,42 @@ def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list
             spans = reader.roots_by_trace_ids(ids, project_id=str(project_id))
         else:
             spans = reader.roots_by_session_ids(ids, project_id=str(project_id))
+    wanted = [
+        span
+        for span in spans or []
+        if str(getattr(span, "project_id", project_id)) == str(project_id)
+        and _in_window(span, window)
+    ]
+    kept = retained_spans(project_id, wanted)
     grouped: dict[str, list] = defaultdict(list)
-    for span in spans or []:
-        if str(getattr(span, "project_id", project_id)) != str(project_id):
-            continue
-        if not _in_window(span, window):
-            continue
+    for span in kept:
         key = span.trace_id if unit == TRACES else span.trace_session_id
         if key:
             grouped[_canonical(key)].append(span)
     for spans_of in grouped.values():
         spans_of.sort(key=lambda s: s.start_time)
+    if lost is not None and len(kept) < len(wanted):
+        there = {id(span) for span in kept}
+        lost.update(
+            _canonical(span.trace_id if unit == TRACES else span.trace_session_id)
+            for span in wanted
+            if id(span) not in there
+        )
     return grouped
 
 
 def roots_for_units(
-    project_id: str, unit: str, unit_ids, window, *, deadline=None
+    project_id: str, unit: str, unit_ids, window, *, deadline=None, lost=None
 ) -> dict[str, list]:
-    """Every batch's roots, until the deadline."""
+    """Every batch's roots, until the deadline; ``lost`` as ``_roots`` fills
+    it."""
     deadline = deadline or _deadline()
     found: dict[str, list] = {}
     for batch in _batches(unit_ids):
         if _expired(deadline):
             logger.warning("topics_unit_data_deadline", project_id=str(project_id))
             break
-        found.update(_roots(project_id, unit, batch, window))
+        found.update(_roots(project_id, unit, batch, window, lost))
     return found
 
 
@@ -439,13 +465,109 @@ def attrs_for_units(
 
 
 def _iso(value: datetime | None) -> str | None:
-    return value.isoformat() if isinstance(value, datetime) else None
+    """An ISO time with its zone: ClickHouse gives UTC times without one, and
+    the drain compares these with the clock."""
+    if not isinstance(value, datetime):
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
 
 
-def unit_metrics(spans: list, unit: str) -> dict:
-    """A unit's numbers from its roots, oldest first."""
+def usage_for_units(
+    project_id: str, unit: str, unit_ids, *, since=None, deadline=None
+) -> dict[str, Any]:
+    """{unit id: ``SpanUsage``}: what each unit cost over all of its spans, as
+    Observe's Sessions and Trace lists count it, for a model call reports its
+    usage on its own span as often as on the root. ``since``: when the first of
+    the units started, so that no older day is read. One statement a batch; a
+    batch that can't be read leaves its units out, never at zero."""
+    from tracer.services.clickhouse.v2 import get_reader
+
+    deadline = deadline or _deadline()
+    found: dict[str, Any] = {}
+    for batch in _batches(unit_ids):
+        if _expired(deadline):
+            logger.warning("topics_unit_usage_deadline", project_id=str(project_id))
+            break
+        try:
+            with get_reader() as reader:
+                read = (
+                    reader.usage_by_trace_ids
+                    if unit == TRACES
+                    else reader.usage_by_session_ids
+                )
+                usage = read(
+                    batch,
+                    project_id=str(project_id),
+                    since=since and since - USAGE_SLACK,
+                    deadline=deadline,
+                )
+        except Exception:  # noqa: BLE001 - its units' usage is unknown, and read later
+            logger.warning(
+                "topics_unit_usage_unread", project_id=str(project_id), exc_info=True
+            )
+            continue
+        found.update((_canonical(unit_id), used) for unit_id, used in usage.items())
+    return found
+
+
+def _usage_by_trace(
+    project_id: str, roots: dict[str, list], *, since=None, deadline=None
+) -> dict[str, Any]:
+    """{session id: ``SpanUsage``} added up over the traces of ``roots``: a
+    session that lost a trace is read by those it has left, for ClickHouse can
+    still hold the lost one's spans. One with a trace that can't be read is
+    left out."""
+    from tracer.services.clickhouse.v2.span_reader import SpanUsage
+
+    left = {
+        unit_id: list(dict.fromkeys(_canonical(span.trace_id) for span in spans))
+        for unit_id, spans in roots.items()
+    }
+    trace_ids = [trace_id for ids in left.values() for trace_id in ids]
+    used = usage_for_units(
+        project_id, TRACES, trace_ids, since=since, deadline=deadline
+    )
+    found: dict[str, Any] = {}
+    for unit_id, ids in left.items():
+        parts = [used[trace_id] for trace_id in ids if trace_id in used]
+        if len(parts) < len(ids):
+            continue
+        costs = [part.cost for part in parts]
+        found[unit_id] = SpanUsage(
+            cost=None if None in costs else sum(costs),
+            tokens=sum(part.tokens for part in parts),
+            failed_traces=sum(part.failed_traces for part in parts),
+        )
+    return found
+
+
+def usage_metrics(usage) -> dict:
+    """The part of a unit's numbers its usage gives, marked as read over all
+    of its spans. An unknown price is None, never a zero. Its errors are its
+    traces that hold a failed span: a tool that failed below a reply that did
+    not is an error on the way, and Error Feed holds it."""
+    return {
+        "cost_usd": None if usage.cost is None else round(usage.cost, 6),
+        "tokens": usage.tokens,
+        "error_count": usage.failed_traces,
+        USAGE_OF: ALL_SPANS,
+    }
+
+
+def unit_metrics(spans: list, unit: str, usage=None) -> dict:
+    """A unit's numbers: its times and turns from its roots, oldest first, its
+    cost, tokens and errors from its ``usage`` (``usage_for_units``). Without
+    it the first two are unknown, and the errors are its roots'."""
     latencies = [s.latency_ms for s in spans if getattr(s, "latency_ms", None)]
-    costs = [s.cost for s in spans if isinstance(getattr(s, "cost", None), int | float)]
+    used = (
+        {
+            "cost_usd": None,
+            "tokens": None,
+            "error_count": sum(1 for s in spans if _is_error(s)),
+        }
+        if usage is None
+        else usage_metrics(usage)
+    )
     first = spans[0].start_time
     ends = [s.end_time or s.start_time for s in spans]
     last_seen = max(ends) if ends else first
@@ -453,10 +575,8 @@ def unit_metrics(spans: list, unit: str) -> dict:
         (last_seen - first).total_seconds() * 1000 if first and last_seen else None
     )
     return {
-        "cost_usd": round(sum(costs), 6) if costs else None,
+        **used,
         "latency_ms": statistics.median(latencies) if latencies else None,
-        "tokens": sum(int(getattr(s, "total_tokens", 0) or 0) for s in spans),
-        "error_count": sum(1 for s in spans if _is_error(s)),
         "traces": len(spans),
         "turns": 1 if unit == TRACES else len(spans),
         "duration_ms": max(0.0, duration) if duration is not None else None,
@@ -471,9 +591,20 @@ def metrics_for_units(
     """{unit id: {cost_usd, latency_ms, tokens, error_count, traces, turns,
     duration_ms, started_at, last_seen_at}}; the two times are ISO strings
     (the drain reads them for readiness and re-reads)."""
-    roots = roots_for_units(project_id, unit, unit_ids, window)
+    deadline = _deadline()
+    lost: set[str] = set()
+    roots = roots_for_units(
+        project_id, unit, unit_ids, window, deadline=deadline, lost=lost
+    )
+    since = min((s[0].start_time for s in roots.values() if s), default=None)
+    whole = [unit_id for unit_id in roots if unit_id not in lost]
+    usage = usage_for_units(project_id, unit, whole, since=since, deadline=deadline)
+    if some := {unit_id: roots[unit_id] for unit_id in roots if unit_id in lost}:
+        usage.update(_usage_by_trace(project_id, some, since=since, deadline=deadline))
     return {
-        unit_id: unit_metrics(spans, unit) for unit_id, spans in roots.items() if spans
+        unit_id: unit_metrics(spans, unit, usage.get(unit_id))
+        for unit_id, spans in roots.items()
+        if spans
     }
 
 
@@ -490,40 +621,75 @@ def project_eval_config_ids(project_id: str) -> list[str]:
     ]
 
 
+def _is_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
+
+
 def _eval_rows(
     trace_ids: list[str], config_ids: list[str], window, deadline
 ) -> list[dict]:
     """The latest completed result per trace and eval config (columns as in
     the eval logger table: trace_id, custom_eval_config_id, output_bool,
-    output_float, output_str, created_at)."""
+    output_float, output_str, created_at).
+
+    Each result is read by its newest stored version, without ``FINAL``: the
+    ids and the window prune first, then ``LIMIT 1 BY id``, and only that
+    version is asked whether it is live and completed. A result scored again
+    gives its new value, and a deleted one gives none. Trace ids that are not
+    UUIDs are left out: the table can't hold them."""
     from tracer.services.clickhouse.eval_logger_table import (
         eval_completed_predicate,
         eval_logger_source,
+        eval_logger_version_column,
     )
+    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
-    table, not_deleted = eval_logger_source()
-    params: dict = {"tu_ids": trace_ids, "tu_configs": config_ids}
-    where = [
-        not_deleted,
-        eval_completed_predicate(table),
-        "toString(trace_id) IN %(tu_ids)s",
-        "toString(custom_eval_config_id) IN %(tu_configs)s",
+    traces = tuple(trace_id for trace_id in trace_ids if _is_uuid(trace_id))
+    if not traces:
+        return []
+    table, live = eval_logger_source(include_cdc_tombstone_guard=True)
+    version = eval_logger_version_column(table)
+    params: dict = {"tu_ids": traces, "tu_configs": tuple(config_ids)}
+    # Compared as UUIDs, so the table's sort key finds the rows.
+    bounds = [
+        "trace_id IN %(tu_ids)s",
+        "custom_eval_config_id IN %(tu_configs)s",
     ]
     if window:
-        params["tu_start"], params["tu_end"] = window[0], window[1]
-        where += ["created_at >= %(tu_start)s", "created_at < %(tu_end)s"]
-    sql = (
-        "SELECT toString(trace_id) AS trace_id, "
-        "toString(custom_eval_config_id) AS config_id, "
-        "argMax(output_bool, created_at) AS passed, "
-        "argMax(output_float, created_at) AS score, "
-        "argMax(output_str, created_at) AS label "
-        f"FROM {table} WHERE {' AND '.join(where)} "
-        "GROUP BY trace_id, custom_eval_config_id"
-    )
+        # As instants: one eval table keeps this column in UTC, the other in
+        # the server's own zone.
+        params["tu_start_us"] = _unix_microseconds(window[0])
+        params["tu_end_us"] = _unix_microseconds(window[1])
+        bounds += [
+            "created_at >= fromUnixTimestamp64Micro(%(tu_start_us)s, 'UTC')",
+            "created_at < fromUnixTimestamp64Micro(%(tu_end_us)s, 'UTC')",
+        ]
+    where = " AND ".join(bounds)
+    sql = f"""
+        SELECT toString(trace_id) AS trace_id,
+            toString(custom_eval_config_id) AS config_id,
+            argMax(output_bool, created_at) AS passed,
+            argMax(output_float, created_at) AS score,
+            argMax(output_str, created_at) AS label
+        FROM (
+            SELECT id, trace_id, custom_eval_config_id, created_at,
+                output_bool, output_float, output_str, ({live}) AS row_live,
+                ({eval_completed_predicate(table)}) AS row_completed
+            FROM {table}
+            PREWHERE {where}
+            ORDER BY {version} DESC
+            LIMIT 1 BY id
+        )
+        WHERE row_live AND row_completed
+        GROUP BY trace_id, custom_eval_config_id
+    """  # noqa: S608 - fragments built in code; values are bound
     result = V2AnalyticsQueryService().execute_ch_query(
-        sql, params, timeout_ms=deadline.remaining_ms(), settings={}
+        sql, params, server_execution_cap_ms=deadline.remaining_ms(), settings={}
     )
     rows: Any = getattr(result, "data", result)
     return list(rows or [])
@@ -559,13 +725,19 @@ def evals_for_units(
     project_id: str, unit: str, unit_ids: list[str], window
 ) -> dict[str, dict]:
     """{unit id: {custom_eval_config_id: {passed, score, label}}}: the latest
-    result per trace and eval; a session's traces rolled up (``rollup``)."""
+    result per trace and eval; a session's traces rolled up (``rollup``).
+    A trace deleted in Postgres is left out here too, whichever the unit, and
+    this raises when it can't tell."""
+    from tracer.services.analysis_retention import deleted_source_ids
+
     deadline = _deadline()
     config_ids = project_eval_config_ids(str(project_id))
     if not config_ids:
         return {}
     if unit == TRACES:
-        owner = {_canonical(i): _canonical(i) for i in unit_ids or [] if i}
+        ids = [_canonical(i) for i in unit_ids or [] if i]
+        gone, _ = deleted_source_ids(project_id, ids)
+        owner = {i: i for i in ids if i not in gone}
     else:
         owner = {}
         for session_id, spans in roots_for_units(

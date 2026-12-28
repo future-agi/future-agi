@@ -39,6 +39,19 @@ func TestFreeCatalogueBudgetRate(t *testing.T) {
 	}
 }
 
+// A free model is known free on every route that answers with token usage.
+func TestFreeCatalogueModelIsNotWarnedAboutOnAnyChatRoute(t *testing.T) {
+	for _, endpoint := range []string{"chat", "completion", "responses", "messages", "anthropic_messages", "genai_generate", "genai_stream"} {
+		p := New(testTracker(), NewPricingLookup(nil), true, nil)
+		rc := rcWithUsage("ollama/llama3", 1000, 500)
+		rc.EndpointType, rc.Metadata["cost_source"] = endpoint, "catalogue"
+		p.ProcessResponse(context.Background(), rc)
+		if p.UnpricedAlertCount() != 0 || rc.Metadata["budget_unpriced_warning"] != "" {
+			t.Errorf("%s: a free model is reported as unpriced: %v", endpoint, rc.Metadata)
+		}
+	}
+}
+
 // A routed embedding whose label moves from unpriced to catalogue is counted
 // the same: no cost is written on either label. Budgets return before reading
 // the label for a request with no chat response, so this pins the outcome

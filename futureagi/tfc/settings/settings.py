@@ -20,7 +20,9 @@ from urllib.parse import urlsplit
 
 # Structured logging configuration
 from tfc.logging import configure_structlog, get_logging_config, init_sentry
+from tfc.settings.bundled_object_storage import apply_bundled_store_keys
 from tfc.settings.hosted_lifetimes import resolve_hosted_lifetimes
+from tfc.settings.retention_deletes import read_retention_deletes
 from tfc.settings.runtime_setting_specs import (
     RUNTIME_NUMERIC_SETTING_SPECS as _runtime_numeric_setting_specs,
 )
@@ -34,6 +36,7 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.skill_load_via import (
     parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
+from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
 
 configure_structlog()
 
@@ -292,6 +295,8 @@ CORS_ALLOW_HEADERS = (
         "idempotency-key",
         # Immutable Context continuations carry the credential-bound lease.
         "x-context-resolution",
+        # The web app names the unit of a run credit limit it saves.
+        "x-fi-credit-unit",
         "sentry-trace",
         "baggage",
         "traceparent",
@@ -452,6 +457,12 @@ def _env_switch(name: str, default: bool) -> bool:
     if value in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be true or false")
+
+
+# Whether the nightly retention jobs delete expired data for good. None, not set: they
+# count and log it, and delete only by days that the people of a self-hosted server
+# entered themselves (tfc/retention_switch.py).
+RETENTION_DELETES_DATA = read_retention_deletes(os.getenv("RETENTION_DELETES_DATA"))
 
 
 # The Django admin at admin/. Off: its URLs are not registered, so every admin
@@ -691,10 +702,11 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "accounts.authentication.custom_exception_handler",
 }
 
-# SECRET_KEY — sentinel default so the app starts for first-run self-host;
-# non-local environments using the default bail out loudly.
+# SECRET_KEY — explicit env var wins; otherwise read SECRET_KEY_FILE (used by
+# Distributed compose's shared secrets volume); finally fall back to the
+# sentinel default so non-local environments bail out loudly.
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
-SECRET_KEY = os.getenv("SECRET_KEY") or _DEFAULT_SECRET_KEY
+SECRET_KEY = _load_secret_key(default=_DEFAULT_SECRET_KEY)
 
 if not _IS_LOCAL and SECRET_KEY == _DEFAULT_SECRET_KEY:
     import sys as _sys
@@ -947,6 +959,55 @@ TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() 
 # read from the environment: only the E2E settings module can turn it on.
 TOPICS_FAULT_SWITCH = False
 
+
+# Topics' reader connections (_topics_reader_connections): what one web process
+# has when it is alone, the least one of several keeps, and the most they hold
+# together, a third of the 300 connections the Distributed Compose file and the
+# Helm chart's bundled Postgres allow (Standalone allows 200).
+_TOPICS_READERS_ALONE = 32
+_TOPICS_READERS_EACH = 12
+_TOPICS_READERS_TOGETHER = 96
+
+
+def _topics_reader_connections(environ) -> int:
+    """How many extra database connections one process's Topics reads may
+    hold together to read their parts at once
+    (tracer.services.topics.analytics.prefetch); past it a read reads its
+    parts one after another, and 0 always does.
+
+    Unset, it follows the web processes of this container (GRANIAN_WORKERS,
+    one by default): 32 for one, 16 each for two, 12 each up to eight, then
+    their share of 96, never under 2. A filtered topic page and All projects
+    read about as fast with 12 as with 32, and about a third slower with 4.
+    Every replica holds as many again: see deploy/env-reference.toml."""
+    try:
+        workers = max(1, int(str(environ.get("GRANIAN_WORKERS") or "1").strip()))
+    except ValueError:
+        workers = 1
+    from tfc.utils.env import env_int
+
+    each = max(_TOPICS_READERS_EACH, _TOPICS_READERS_ALONE // workers)
+    return env_int(
+        "TOPICS_READER_CONNECTIONS",
+        max(2, min(each, _TOPICS_READERS_TOGETHER // workers)),
+        env=environ,
+        minimum=0,
+        maximum=256,
+    )
+
+
+TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
+
+# The memory a Topics grouped read (a window's units by topic, their
+# distinct users) may use for its hashes and sorts, set for that read's
+# transaction only (tracer.services.topics.pg_memory.roomy), e.g. "64MB";
+# "0" (the default) leaves Postgres's own (4MB by default, where these
+# reads spill to disk). A parallel hash join takes it from the database's
+# shared memory (/dev/shm): raise it only where Postgres has room there
+# (Docker's default 64 MB is too little; a read that finds too little is
+# read again without parallel workers, pg_memory.parallel_fallback).
+TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
+
 # The Insights hub on a self-hosted install: the reads only the hub makes
 # (recent Instant eval questions across projects) answer 404 unless this is
 # on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
@@ -1196,6 +1257,19 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
     SLACK_WEBHOOK_CHANNEL,
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
+PRODUCTION_CERTIFICATION_SLACK_WEBHOOK = os.getenv(
+    "PRODUCTION_CERTIFICATION_SLACK_WEBHOOK", ""
+).strip()
+# Comma-separated organization UUIDs allowed to create certification
+# campaigns. Empty = feature denied for everyone (safe until approved).
+PRODUCTION_CERTIFICATION_ORG_ALLOWLIST = os.getenv(
+    "PRODUCTION_CERTIFICATION_ORG_ALLOWLIST", ""
+).strip()
+# Base https:// URL of the standalone cert-echo target (e.g. Cloud Run) used by
+# remote chat/CUA certification cases; never hardcoded in the public repository.
+PRODUCTION_CERTIFICATION_ECHO_BASE_URL = (
+    os.getenv("PRODUCTION_CERTIFICATION_ECHO_BASE_URL", "").strip().rstrip("/")
+)
 
 
 def _launch_waitlist_enabled() -> bool:
@@ -1425,6 +1499,7 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
 OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
 OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 OMEGA_OS_API_KEY = os.getenv("OMEGA_OS_API_KEY", "").strip()
+OMEGA_TRIGGER_ASSERTION_SECRET = os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -2045,6 +2120,14 @@ RL_READY_WITHHELD = [
 RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
 # BYO customer-bucket corpus registration (requires legal sign-off before enabling).
 RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
+# A build naming an agent version that has no version record yet (one made by the older
+# create or new-version forms) checks the version then and records it, so it builds.
+# Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
+HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
+    "HARNESS_RECORD_VERSION_AT_BUILD", "true"
+).lower() in ("1", "true", "yes")
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
@@ -2351,6 +2434,13 @@ RETELL_LIVEKIT_URL = os.getenv(
 )
 
 # Stripe
+from .stripe_billing import (  # noqa: E402
+    reject_stripe_on_self_hosted,
+    resolve_accept_live,
+)
+
+reject_stripe_on_self_hosted(os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT))
+
 STRIPE_REDIRECT_DOMAIN = os.getenv("STRIPE_REDIRECT_DOMAIN")
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
 BUSINESS_MONTHLY_STRIPE_PRICE_ID = os.getenv("BUSINESS_MONTHLY_STRIPE_PRICE_ID")
@@ -2368,8 +2458,6 @@ STRIPE_WEBHOOK_SECRET = os.getenv(
 # Keep one resolved value so OSS and EE billing routes cannot select different
 # webhook secrets during a rolling/local mixed-version deployment.
 WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET
-
-from .stripe_billing import resolve_accept_live  # noqa: E402
 
 BILLING_LEDGER_ACCEPT_LIVE, BILLING_LEDGER_ACCEPT_LIVE_OWNER_GO = resolve_accept_live(
     os.environ
@@ -2497,6 +2585,12 @@ ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3")
+# Standalone: processes deploy/standalone/bin/start did not launch (`docker
+# compose exec app python manage.py shell`) sign with the keys it gave the
+# bundled object storage, not the compose defaults or .env.example's CHANGEME-
+# placeholder. Every object-storage client reads S3_ACCESS_KEY and S3_SECRET_KEY
+# when it is made, after this.
+apply_bundled_store_keys()
 GCS_HMAC_ACCESS_KEY = os.getenv("GCS_HMAC_ACCESS_KEY", "")
 GCS_HMAC_SECRET_KEY = os.getenv("GCS_HMAC_SECRET_KEY", "")
 
@@ -2563,6 +2657,43 @@ def _app_base_url(host, scheme, default_scheme):
 
 # Each region is its own deployment with its own APP_URL.
 APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
+
+
+def _mcp_oauth_refresh_token_ttl(raw: str | None) -> int:
+    """MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS as a positive int of at most ten
+    years. Unset or blank means the default; a malformed, non-positive or
+    larger value logs a warning and falls back to the default instead of
+    crashing settings import (or, for huge values, every token request when
+    the expiry date overflows)."""
+    default = 30 * 24 * 3600
+    maximum = 10 * 365 * 24 * 3600
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = 0
+    if not 1 <= value <= maximum:
+        import logging
+
+        logging.getLogger("tfc.settings").warning(
+            "MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS=%r is not a whole number of "
+            "seconds between 1 and %d; using the default of %d",
+            raw,
+            maximum,
+            default,
+        )
+        return default
+    return value
+
+
+# MCP OAuth refresh-token lifetime in seconds (default 30 days). Refresh tokens
+# rotate on every use; an unused token stops working after this long.
+MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS = _mcp_oauth_refresh_token_ttl(
+    os.getenv("MCP_OAUTH_REFRESH_TOKEN_TTL_SECONDS")
+)
+
+
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
@@ -2782,6 +2913,11 @@ ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"
 )
+# Mails to owners and workspace admins when a plan limit or used-up credits block their
+# continuous evals. Each blocked eval records why either way.
+EVAL_BLOCK_EMAILS_ENABLED = (
+    os.getenv("EVAL_BLOCK_EMAILS_ENABLED", "false").strip().lower() == "true"
+)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 AGENTCC_BILLING_REDIS_URL = os.getenv("AGENTCC_BILLING_REDIS_URL", "").strip()
@@ -2811,6 +2947,19 @@ USAGE_EVENTS_ENABLED = (
 )
 USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 
+# Outbound gateway webhook event housekeeping limits (0 disables a limit).
+AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS = env_int(
+    "AGENTCC_WEBHOOK_PENDING_MAX_AGE_HOURS", 24, minimum=0
+)
+AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK = env_int(
+    "AGENTCC_WEBHOOK_MAX_PENDING_PER_WEBHOOK", 10_000, minimum=0
+)
+# The longest that one database query of the gateway's analytics and log pages
+# may run (0 disables the limit).
+AGENTCC_READ_QUERY_TIMEOUT_SECONDS = env_int(
+    "AGENTCC_READ_QUERY_TIMEOUT_SECONDS", 60, minimum=0
+)
+
 # Orgs created at or after this instant see only Environments in Simulate. Set it
 # to the start of the deploy that introduces the restriction, in UTC, the same
 # value in every region. Unset means 2026-10-28T00:00:00Z, the day v1.56.0 (the
@@ -2818,6 +2967,37 @@ USAGE_EVENTS_MAX_LEN = env_int("USAGE_EVENTS_MAX_LEN", 1_000_000, minimum=1)
 # restricts no org.
 RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
     "RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF", "2026-10-28T00:00:00Z"
+)
+
+# While this is false, a call site of the shared usage-check helper
+# (tfc/temporal/simulate/usage_precheck.py) that passes `observe=` logs
+# `usage_precheck_would_refuse` instead of refusing. Set it true to refuse there.
+SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
+    "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
+).strip().lower() in ("true", "1", "yes", "on")
+
+# Slice 1 has no bound-job admission path. Keep V1 off on every deployment.
+# TODO: Before enabling, on the non-production prompt-delivery staging
+# stack, verify the chosen deadline leaves headroom for Generate and Improve
+# queue-to-outcome p99 and longest successes, including retries and fallback.
+# Cross-pod publisher admission, renewal and frame p99 must be < half the TTL.
+PROMPT_JOB_DELIVERY_V1 = False
+
+
+def _platform_ai_prices_at(env, *, cloud):
+    """The last instant whose model prices the platform's own AI features
+    charge; None follows the price schedule. Unset or blank, Cloud keeps the
+    prices of 31 December 2026, a self-hosted install the current ones."""
+    name = "PLATFORM_AI_PRICES_AT"
+    value = env.get(name, "").strip()
+    if value.lower() == "current" or not (value or cloud):
+        return None
+    return env_datetime(name, env={name: value or "2026-12-31T23:59:59+00:00"})
+
+
+# The API and the workers must agree. The gateway and trace costs don't read it.
+PLATFORM_AI_PRICES_AT = _platform_ai_prices_at(
+    os.environ, cloud=is_cloud_env(CLOUD_DEPLOYMENT)
 )
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
@@ -2989,6 +3169,25 @@ def _clickhouse_v2_connection(env, legacy):
     }
 
 
+# Every query type with a v2 builder (``_REGISTRY`` in
+# tracer/services/clickhouse/v2/dispatch.py), as compose and Helm list them.
+_CH25_QUERY_TYPES = (
+    "span_list,trace_list,session_list,voice_call_list,dashboard,monitor_metrics,"
+    "eval_metrics,filter_builder,trace_detail,annotation_labels"
+)
+
+
+def _ch25_query_types_v2_only(env):
+    """``CH25_QUERY_TYPES_V2_ONLY`` as set. Unset, it is every query type when
+    the legacy CDC chain is dropped: the v1 builders read the tables that drop
+    removes, so a process started without the variable would find none."""
+    value = env.get("CH25_QUERY_TYPES_V2_ONLY")
+    if value:
+        return value
+    dropped = (env.get("CH25_DROP_LEGACY_CDC_CHAIN") or "").strip().lower()
+    return _CH25_QUERY_TYPES if dropped in ("1", "true", "yes", "on") else ""
+
+
 # ─── ClickHouse 25.3 (v2) span store ────────────────────────────────────────
 # The new spans cluster (typed Maps + typed JSON; PLAN_V2_NO_CDC). Falls back
 # to the legacy CLICKHOUSE dict above for connection details if not set
@@ -3010,7 +3209,7 @@ CLICKHOUSE_V2 = {
     # Comma-separated query type names. See tracer/services/clickhouse/v2/shadow.py
     # for RoutingMode definitions. Anything not listed defaults to V1_ONLY.
     "QUERY_TYPES_V2_PRIMARY": os.getenv("CH25_QUERY_TYPES_V2_PRIMARY", ""),
-    "QUERY_TYPES_V2_ONLY": os.getenv("CH25_QUERY_TYPES_V2_ONLY", ""),
+    "QUERY_TYPES_V2_ONLY": _ch25_query_types_v2_only(os.environ),
     "QUERY_TYPES_SHADOW": os.getenv("CH25_QUERY_TYPES_SHADOW", ""),
     "QUERY_TYPES_DISABLED": os.getenv("CH25_QUERY_TYPES_DISABLED", ""),
 }
@@ -3131,6 +3330,11 @@ FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
 # uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
 # names.
 FI_TRAJECTORY_SEEN_REDIS_DB = 0
+# The trajectory seen store's own Redis, when the collectors give it one
+# (their FI_TRAJECTORY_SEEN_REDIS_ADDR): a redis:// or rediss:// URL with its
+# database. Empty: the store shares the collectors' FI_AUTH_REDIS_ADDR Redis.
+# The dedup gate key stays on that shared Redis either way.
+FI_TRAJECTORY_SEEN_REDIS_URL = os.getenv("FI_TRAJECTORY_SEEN_REDIS_URL", "").strip()
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -3138,6 +3342,7 @@ from .sql_workbench import (  # noqa: E402,F401
     SQL_WORKBENCH_ESTIMATES_PER_MINUTE,
     SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H,
     SQL_WORKBENCH_MAX_ACTOR_RESULT_BYTES_24H,
+    SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES,
     SQL_WORKBENCH_MAX_ORG_QUERIES_24H,
     SQL_WORKBENCH_MAX_ORG_RESULT_BYTES_24H,
     SQL_WORKBENCH_RESULT_CACHE_SECONDS,

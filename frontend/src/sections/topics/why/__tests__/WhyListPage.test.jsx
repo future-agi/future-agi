@@ -60,10 +60,13 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
-import { changeCountKeys, changeWindow } from "../useChangeCount";
-import { ALL_CHANGES_DAYS, allChangesWindow } from "../whatChanged";
+import {
+  ALL_CHANGES_DAYS,
+  allChangesWindow,
+  recentChangeKeys,
+} from "../whatChanged";
 import { countWords, formatWhen, whyKeys, windowText } from "../whyApi";
-import { GROUP_TITLE, whyListKeys } from "../whyList";
+import { GROUP_TITLE, noChangesTitle, whyListKeys } from "../whyList";
 import WhyListPage from "../WhyListPage";
 
 const theme = createTheme({ palette: palette("light") });
@@ -283,8 +286,8 @@ const groupHeadings = () =>
   screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
 const groupOf = (title) => screen.getByRole("region", { name: title });
 const rowsIn = (title) => within(groupOf(title)).getAllByTestId("why-list-row");
-const UNEXPLAINED = "Not explained";
-const NOISE = "Normal ups and downs";
+const UNEXPLAINED = "Not tied to a number";
+const NOISE = "Not a real change";
 const HISTORY = "Saved history";
 const detailReads = (id) =>
   vi.mocked(axios.get).mock.calls.filter(([url]) => url === `${PATH}${id}/`)
@@ -390,7 +393,7 @@ describe("The list of change explanations", () => {
     },
   );
 
-  it("returns to the hub's Reports tab, which it sits under, from the hub", async () => {
+  it("returns to the hub's Insights tab, which it sits under, from the hub", async () => {
     const hub = { inHub: true, projectId: "p1", hasReports: true };
     render(
       <QueryClientProvider client={newClient()}>
@@ -412,7 +415,8 @@ describe("The list of change explanations", () => {
         </ThemeProvider>
       </QueryClientProvider>,
     );
-    const back = await screen.findByRole("link", { name: "Back to Reports" });
+    const back = await screen.findByRole("link", { name: "Back to Insights" });
+    expect(back).toHaveTextContent(/^Insights$/);
     expect(back).toHaveAttribute(
       "href",
       paths.dashboard.insightsHub.tab("p1", "reports"),
@@ -467,6 +471,8 @@ describe("The list of change explanations", () => {
     expect(within(first).getByTestId("why-row-line")).toHaveTextContent(
       /^Prompt v2\.4 · 30 of 31 points$/,
     );
+    // As the design's card: "See why" beside the cause.
+    expect(first).toHaveTextContent(/30 of 31 pointsSee why/);
     expect(within(first).getByTestId("why-row-confidence")).toHaveTextContent(
       /^Likely$/,
     );
@@ -497,16 +503,17 @@ describe("The list of change explanations", () => {
     );
   });
 
-  it("keeps what moved before this week under Saved history, still linked", async () => {
+  it("keeps what moved before the line's two weeks under Saved history, still linked", async () => {
     const old = row({ id: "old", window: NOV_18 });
     listed([old]);
-    // Read over days that end this week, but the number moved before it.
+    // Read over days that end this week, but the number moved before the
+    // two weeks the count line names (Nov 18 – Dec 1).
     server.details = {
       old: snapshot(old, {
         series: MOVED_SERIES([2, 2, 7, 7]),
         change: {
           ...moved(2, 5),
-          onset: { t: "2026-11-20T00:00:00+00:00", delta: 5, direction: "up" },
+          onset: { t: "2026-11-16T00:00:00+00:00", delta: 5, direction: "up" },
         },
         sources: [],
       }),
@@ -521,7 +528,36 @@ describe("The list of change explanations", () => {
     expect(screen.queryByText("Moved your numbers")).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^This week · 0 changes/,
+        /^0 changes · .* · 0 moved a number$/,
+      ),
+    );
+  });
+
+  it("lists a number that moved ten days ago under Moved your numbers, and says no change moved it", async () => {
+    const earlier = row({ id: "earlier", window: NOV_18 });
+    listed([earlier]);
+    // Before the last seven days, inside the two weeks the line names.
+    server.details = {
+      earlier: snapshot(earlier, {
+        series: MOVED_SERIES([2, 2, 7, 7]),
+        change: {
+          ...moved(2, 5),
+          onset: { t: "2026-11-21T00:00:00+00:00", delta: 5, direction: "up" },
+        },
+        sources: [],
+      }),
+    };
+    renderPage();
+    const [card] = await screen.findAllByTestId("why-list-row");
+    expect(
+      within(groupOf("Moved your numbers")).getByTestId("why-list-row"),
+    ).toBe(card);
+    expect(screen.queryByRole("region", { name: HISTORY })).toBeNull();
+    // No change is named as moving it, so the line claims none, and does not
+    // say "0" above a number that moved either.
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^\d+ changes? · [^·]*$/,
       ),
     );
   });
@@ -590,15 +626,27 @@ describe("The list of change explanations", () => {
     expect(within(noise).queryByTestId("why-row-still-true")).toBeNull();
   });
 
+  it("says when a card's topic is no longer in the project", async () => {
+    const [first, ...rest] = ROWS;
+    listed([{ ...first, topic_gone: true }, ...rest]);
+    renderPage();
+    await screen.findAllByTestId("why-list-row");
+    const [gone, still] = rowsIn("Moved your numbers");
+    expect(within(gone).getByTestId("why-row-topic-gone")).toHaveTextContent(
+      "Topic removed",
+    );
+    expect(within(still).queryByTestId("why-row-topic-gone")).toBeNull();
+  });
+
   it("says a noise verdict on the card only where no group title says it", async () => {
-    // Saved over days that ended before this week.
+    // Saved over days that ended before the two weeks the line names.
     const oldNoise = row({
       id: "n",
       family: "noise",
       headline: "Not a real change",
       window: {
-        start: "2026-11-06T00:00:00+00:00",
-        end: "2026-11-20T00:00:00+00:00",
+        start: "2026-11-02T00:00:00+00:00",
+        end: "2026-11-16T00:00:00+00:00",
       },
     });
     listed([...ROWS, oldNoise]);
@@ -611,7 +659,7 @@ describe("The list of change explanations", () => {
     const [noise] = rowsIn(NOISE);
     // Named by its number, as every card is.
     expect(within(noise).getByTestId("why-card-title")).toHaveTextContent(
-      /^Cost$/,
+      /^Cost per hour$/,
     );
     expect(noise).not.toHaveTextContent("Not a real change");
     expect(noise).not.toHaveTextContent(NOISE);
@@ -634,6 +682,21 @@ describe("The list of change explanations", () => {
     const opened = screen.getByTestId("explainer-state").textContent;
     expect(JSON.parse(opened)).toEqual({
       from: "weekly-changes",
+      subject: { topic: false, name: "Error rate", lens: null },
+    });
+  });
+
+  // Opened from Topics (its changes pill), the list hands Topics on, so the
+  // explanation keeps Topics highlighted and its first crumb is Topics.
+  it("passes a Topics origin on to the explanation it opens", async () => {
+    renderPage({ pathname: URL, state: { from: "topics" } });
+    await allRead();
+    const [first] = rowsIn("Moved your numbers");
+    fireEvent.click(first);
+    expect(await screen.findByText("explainer page a")).toBeInTheDocument();
+    const opened = screen.getByTestId("explainer-state").textContent;
+    expect(JSON.parse(opened)).toEqual({
+      from: "topics",
       subject: { topic: false, name: "Error rate", lens: null },
     });
   });
@@ -685,17 +748,12 @@ describe("The list of change explanations", () => {
     expect(rows[0]).toHaveTextContent(/^Why did this number change\?$/);
   });
 
-  it("has ⋯ and Add marker in the header, with Explain a number under ⋯", async () => {
+  it("has only ⋯ in the header, with Explain a number and Mark a change under it", async () => {
     server.events = [PROMPT_V24];
     renderPage();
     await screen.findAllByTestId("why-list-row");
-    const add = screen.getByRole("button", { name: "Add marker" });
-    const more = screen.getByRole("button", { name: "More actions" });
-    // The ⋯ comes first; no contained primary sits beside them.
-    expect(
-      more.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(add.closest(".MuiStack-root")).toBe(more.closest(".MuiStack-root"));
+    // As in the design: no button beside the ⋯.
+    expect(screen.queryByRole("button", { name: "Add marker" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Explain a number" }),
     ).toBeNull();
@@ -712,22 +770,23 @@ describe("The list of change explanations", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["All changes (1)", "Explain a number"]);
+    ).toEqual(["All changes (1)", "Explain a number", "Mark a change"]);
   });
 
-  it("offers Add marker in the header, which shows how to record a release", async () => {
+  it("opens Mark a change from ⋯", async () => {
     renderPage();
     await screen.findAllByTestId("why-list-row");
     // The drawer is mounted only once asked for.
     expect(screen.queryByTestId("why-marker-drawer")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add marker" }));
-    const drawer = await screen.findByRole("dialog", {
-      name: "Add a release marker",
-    });
+    const menu = await openMore();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Mark a change" }),
+    );
+    const drawer = await screen.findByRole("dialog", { name: "Mark a change" });
     fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() =>
       expect(
-        screen.queryByRole("dialog", { name: "Add a release marker" }),
+        screen.queryByRole("dialog", { name: "Mark a change" }),
       ).toBeNull(),
     );
   });
@@ -831,7 +890,7 @@ describe("A cause the explainer folded a release into", () => {
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
   });
 
-  it("still files a release no snapshot names under Not explained", async () => {
+  it("still files a release no snapshot names under Not tied to a number", async () => {
     // The same release, and a snapshot that names no prompt version: the
     // group the tests above find missing shows here.
     server.details = {
@@ -848,37 +907,94 @@ describe("A cause the explainer folded a release into", () => {
   });
 });
 
-describe("What changed this week", () => {
+describe("What changed", () => {
   beforeEach(() => {
     server.events = EVENTS;
   });
 
-  it("is the page's title, with the week's changes and its days", async () => {
+  it("says the speech changes were not checked when their read was too big", async () => {
+    const base = vi.mocked(axios.get).getMockImplementation();
+    vi.mocked(axios.get).mockImplementation(async (url, options) => {
+      const reply = await base(url, options);
+      if (url !== EVENTS_PATH) return reply;
+      const result = { ...reply.data.result, unchecked: ["speech"] };
+      return { data: { ...reply.data, result } };
+    });
+    renderPage();
+    expect(await screen.findByTestId("why-list-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    // The changes it could read are still listed and counted.
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^4 changes · /,
+      ),
+    );
+  });
+
+  it("adds no note when every part of every lane was checked", async () => {
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+        /^4 changes · /,
+      ),
+    );
+    expect(screen.queryByTestId("why-list-partial")).toBeNull();
+  });
+
+  it("says what each card is in its title's tooltip", async () => {
+    renderPage();
+    const title = await screen.findByRole("heading", {
+      level: 2,
+      name: "What changed",
+    });
+    fireEvent.mouseOver(title);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Each card explains one number that moved and what led to it.",
+    );
+  });
+
+  it("is the page's title, with the two weeks' changes, their days and how many moved", async () => {
     renderPage();
     expect(
       await screen.findByRole("heading", {
         level: 2,
-        name: "What changed this week",
+        name: "What changed",
       }),
     ).toBeInTheDocument();
-    const week = windowText(changeWindow());
+    // The same fourteen days All changes lists: Prompt v2.4 and the model
+    // are causes, the knowledge base and Prompt v2.3 are named by none.
+    const span = windowText(allChangesWindow());
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        new RegExp(`^This week · 3 changes · ${week}$`),
+        new RegExp(`^4 changes · ${span} · 2 moved a number$`),
       ),
     );
-    // The count is the week's read: seven days to the next full hour. All
-    // changes reads fourteen whole UTC days.
+    // The count opens every change, as All changes does.
+    fireEvent.click(screen.getByRole("button", { name: "4 changes" }));
+    const popover = await screen.findByRole("dialog", {
+      name: `All changes · Last ${ALL_CHANGES_DAYS} days`,
+    });
+    expect(within(popover).getAllByTestId("why-all-changes-row")).toHaveLength(
+      4,
+    );
+    // A change no explanation names says what it is in a toast.
+    const kb = within(popover)
+      .getAllByTestId("why-all-changes-row")
+      .find((item) => item.textContent.startsWith("Shipping FAQ"));
+    fireEvent.click(kb);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      `Shipping FAQ · ${formatWhen(KB.at)} · Knowledge base · kb on spans`,
+      { variant: "info" },
+    );
+    fireEvent.keyDown(popover, { key: "Escape" });
+    // One read of the changes, over fourteen whole UTC days.
     const reads = vi
       .mocked(axios.get)
       .mock.calls.filter(([url]) => url === EVENTS_PATH)
       .map(([, options]) => options.params);
-    const spans = reads.map((p) => Date.parse(p.end) - Date.parse(p.start));
-    expect(spans).toEqual(expect.arrayContaining([7 * DAY_MS, 14 * DAY_MS]));
-    const days = reads.find(
-      (p) => Date.parse(p.end) - Date.parse(p.start) === 14 * DAY_MS,
-    );
-    expect(days).toMatchObject({
+    expect(reads).toHaveLength(1);
+    expect(reads[0]).toMatchObject({
       start: "2026-11-18T00:00:00.000Z",
       end: "2026-12-02T00:00:00.000Z",
     });
@@ -890,34 +1006,30 @@ describe("What changed this week", () => {
     // server's. The days the window names stay the same.
     vi.setSystemTime(Date.parse("2026-12-01T00:10:00Z"));
     renderPage();
-    await waitFor(() =>
-      expect(
-        vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
-      ).toHaveLength(2),
-    );
-    const reads = vi
-      .mocked(axios.get)
-      .mock.calls.filter(([url]) => url === EVENTS_PATH)
-      .map(([, options]) => options.params);
-    const twoWeeks = reads.find((p) => p.start === "2026-11-18T00:00:00.000Z");
-    expect(twoWeeks).toMatchObject({ end: "2026-12-01T23:10:00.000Z" });
+    const reads = () =>
+      vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH);
+    await waitFor(() => expect(reads()).toHaveLength(1));
+    expect(reads()[0][1].params).toMatchObject({
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-01T23:10:00.000Z",
+    });
     expect(allChangesWindow().end).toBe("2026-12-02T00:00:00.000Z");
   });
 
-  it("shows the week alone when the count cannot be read", async () => {
+  it("shows the days alone when their changes cannot be read", async () => {
     server.sources = [
       { source: "prompt", state: "unavailable", origin: "Prompts" },
     ];
     const { client } = renderPage();
     await screen.findAllByTestId("why-list-row");
-    // The count's read has answered, not just started.
-    const countKey = changeCountKeys.count("p1", changeWindow().end);
+    // The changes read has answered, not just started.
+    const key = recentChangeKeys.list("p1", allChangesWindow().end);
     await waitFor(() =>
-      expect(client.getQueryState(countKey)?.status).toBe("success"),
+      expect(client.getQueryState(key)?.status).toBe("success"),
     );
     await flush();
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^This week · ${windowText(changeWindow())}$`),
+      new RegExp(`^Last 14 days · ${windowText(allChangesWindow())}$`),
     );
   });
 
@@ -1092,25 +1204,29 @@ describe("What changed this week", () => {
     expect(within(card).queryByTestId("why-card-spark")).toBeNull();
   });
 
-  it("puts noise in grey cards under Normal ups and downs, with no coloured stretch", async () => {
+  it("puts noise in grey cards under Not a real change, with no coloured stretch", async () => {
     renderPage();
     await allRead();
     const [noise] = rowsIn(NOISE);
     expect(noise).toHaveAttribute("data-grey", "true");
     expect(within(noise).getByTestId("why-card-spark")).toBeInTheDocument();
     expect(within(noise).queryByTestId("why-card-spark-change")).toBeNull();
-    expect(within(noise).queryByTestId("why-row-family")).toBeNull();
+    // The grey eyebrow says what kind it is, as the design's card does.
+    expect(within(noise).getByTestId("why-row-family")).toHaveTextContent(
+      "Normal ups and downs",
+    );
   });
 
-  it("lists this week's changes no explanation names under Not explained", async () => {
+  it("lists the changes no explanation names under Not tied to a number", async () => {
     renderPage();
     const group = await screen.findByRole("region", { name: UNEXPLAINED });
     const cards = within(group).getAllByTestId("why-unexplained-card");
-    // The prompt and the model are named; last week's prompt is not this
-    // week's.
-    expect(cards).toHaveLength(1);
-    expect(cards[0]).toHaveTextContent("Shipping FAQ");
-    expect(cards[0]).toHaveTextContent(formatWhen(KB.at).split(",")[0]);
+    // The prompt and the model are named; the other two of the four the line
+    // counts are here, over the same fourteen days.
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent("Prompt v2.3");
+    expect(cards[1]).toHaveTextContent("Shipping FAQ");
+    expect(cards[1]).toHaveTextContent(formatWhen(KB.at).split(",")[0]);
     expect(within(group).queryAllByRole("link")).toHaveLength(0);
     expect(groupHeadings()).toEqual([
       "Moved your numbers",
@@ -1118,6 +1234,134 @@ describe("What changed this week", () => {
       NOISE,
       "In progress or failed",
     ]);
+  });
+
+  // The one change of the two weeks is a model switch, and the one run that
+  // read it found it came after its number moved: no card names it, so the
+  // page has to, or its count is of nothing.
+  it("names a change that an explanation found came after", async () => {
+    const at = daysAgo(8);
+    const id = "model:openai/gpt-5.1:1";
+    const switched = { ...MODEL, at, id, label: "gpt-4o → gpt-5.1" };
+    server.events = [switched];
+    listed([ROWS[0]]);
+    server.details = {
+      a: snapshot(ROWS[0], {
+        ...DETAILS.a.result,
+        cause_event_id: null,
+        waterfall: [],
+        events: [switched],
+        sources: [{ source: "model", state: "after", event_id: id }],
+      }),
+    };
+    renderPage();
+    const group = await screen.findByRole("region", { name: UNEXPLAINED });
+    const card = within(group).getByTestId("why-unexplained-card");
+    expect(card).toHaveTextContent("gpt-4o → gpt-5.1");
+    expect(card).toHaveTextContent(formatWhen(at).split(",")[0]);
+    fireEvent.mouseOver(card);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/Came after$/);
+    expect(screen.getByTestId("why-list-count")).toHaveTextContent(
+      /^1 change · /,
+    );
+  });
+
+  it("marks only a card whose cause a replay confirmed as Replayed", async () => {
+    server.details = {
+      ...DETAILS,
+      a: snapshot(ROWS[0], { ...DETAILS.a.result, replay_confirmed: true }),
+    };
+    renderPage();
+    expect(await screen.findByTestId("why-row-replayed")).toHaveTextContent(
+      "Replayed",
+    );
+    expect(screen.getAllByTestId("why-row-replayed")).toHaveLength(1);
+  });
+
+  it("files a change every explanation ruled out under No effect found", async () => {
+    // "a" checked the knowledge base change too, and ruled it out.
+    server.details = {
+      ...DETAILS,
+      a: snapshot(ROWS[0], {
+        ...DETAILS.a.result,
+        sources: [
+          ...DETAILS.a.result.sources,
+          { source: "kb", state: "not_it", event_id: KB.id },
+        ],
+      }),
+    };
+    renderPage();
+    const group = await screen.findByRole("region", {
+      name: "No effect found",
+    });
+    const cards = within(group).getAllByTestId("why-no-effect-card");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toHaveTextContent("Shipping FAQ");
+    fireEvent.mouseOver(cards[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Knowledge base · kb on spans · No measurable effect on the numbers explained",
+    );
+    // It is no longer a change no explanation names.
+    const loose = screen.getByRole("region", { name: UNEXPLAINED });
+    expect(loose).not.toHaveTextContent("Shipping FAQ");
+    expect(groupHeadings()).toEqual([
+      "Moved your numbers",
+      "No effect found",
+      UNEXPLAINED,
+      NOISE,
+      "In progress or failed",
+    ]);
+  });
+
+  it("takes a change out of No effect found once a newer run of the number leaves it open", async () => {
+    // Error rate was asked about twice, "a" after "older": the first run
+    // ruled the knowledge base change out, the second could not tell.
+    const older = row({ id: "older", window: NOV_18 });
+    listed([ROWS[0], older]);
+    const asked = (summary, state) =>
+      snapshot(summary, {
+        ...DETAILS.a.result,
+        sources: [
+          { source: "prompt", state: "cause", event_id: PROMPT_V24.id },
+          { source: "kb", state, event_id: KB.id },
+        ],
+      });
+    server.details = {
+      a: asked(ROWS[0], "not_tested"),
+      older: asked(older, "not_it"),
+    };
+    renderPage();
+    const loose = await screen.findByRole("region", { name: UNEXPLAINED });
+    expect(loose).toHaveTextContent("Shipping FAQ");
+    expect(
+      screen.queryByRole("region", { name: "No effect found" }),
+    ).toBeNull();
+  });
+
+  it("counts and labels only what the shown answer of a move names", async () => {
+    // Error rate was asked about twice, "a" after "older": the first run
+    // named the prompt version, the second the model.
+    const older = row({ id: "older", window: NOV_18 });
+    listed([ROWS[0], older]);
+    const asked = (summary, prompt, model) =>
+      snapshot(summary, {
+        ...DETAILS.a.result,
+        sources: [
+          { source: "prompt", state: prompt, event_id: PROMPT_V24.id },
+          { source: "model", state: model, event_id: MODEL.id },
+        ],
+      });
+    server.details = {
+      a: asked(ROWS[0], "not_it", "cause"),
+      older: asked(older, "cause", "not_it"),
+    };
+    renderPage();
+    const ruledOut = await screen.findByRole("region", {
+      name: "No effect found",
+    });
+    expect(ruledOut).toHaveTextContent("Prompt v2.4");
+    expect(rowsIn("Moved your numbers")).toHaveLength(1);
+    expect(screen.getByText(/· 1 moved a number$/)).toBeInTheDocument();
   });
 
   it("files a change after every saved window as not explained, not as no effect", async () => {
@@ -1145,13 +1389,14 @@ describe("What changed this week", () => {
   it("names a change's lane and where it was read in its tooltip", async () => {
     renderPage();
     const group = await screen.findByRole("region", { name: UNEXPLAINED });
-    fireEvent.mouseOver(within(group).getByTestId("why-unexplained-card"));
+    const cards = within(group).getAllByTestId("why-unexplained-card");
+    fireEvent.mouseOver(cards[1]);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Knowledge base · kb on spans",
+      /^Knowledge base · kb on spans$/,
     );
   });
 
-  it("files no change under Not explained while a snapshot cannot be read", async () => {
+  it("files no change under Not tied to a number while a snapshot cannot be read", async () => {
     server.detailError = 500;
     server.details = { a: DETAILS.a, b: DETAILS.b };
     renderPage();
@@ -1166,24 +1411,25 @@ describe("What changed this week", () => {
     expect(rowsIn("Moved your numbers")).toHaveLength(2);
   });
 
-  it("keeps the week's changes in All changes when no explanation is saved", async () => {
+  it("lists every change as tied to no number when no explanation is saved", async () => {
     listed([]);
     renderPage();
+    // As the design's list: the changes under the count line, none
+    // of them explained yet, rather than only "nothing saved".
+    expect(await screen.findByText(UNEXPLAINED)).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: "No explanations saved yet" }),
-    ).toBeInTheDocument();
-    // The week's changes are in All changes, with nothing measured; the
-    // empty state's own button starts an explanation, so ⋯ has no other.
+      screen.queryByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeNull();
+    expect(
+      screen.queryByText("No changes found in the last 14 days"),
+    ).toBeNull();
     const menu = await openMore();
     expect(
       await within(menu).findByRole("menuitem", { name: "All changes (4)" }),
     ).toBeInTheDocument();
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(1);
-    expect(screen.queryByText(UNEXPLAINED)).toBeNull();
-    expect(screen.queryByText("No changes found this week")).toBeNull();
   });
 
-  it("files no change under Not explained while only runs are working", async () => {
+  it("files no change under Not tied to a number while only runs are working", async () => {
     listed([ROWS[3]]);
     renderPage();
     await openMore();
@@ -1192,6 +1438,31 @@ describe("What changed this week", () => {
     await flush();
     expect(rowsIn("In progress or failed")).toHaveLength(1);
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+  });
+
+  it("lists an answer of too few to tell under Not enough data, not as a run that broke", async () => {
+    const few = row({
+      id: "few",
+      family: null,
+      confidence: null,
+      headline: "Too few to tell",
+      window: NOV_18,
+    });
+    listed([few, ROWS[3]]);
+    server.details = {
+      few: snapshot(few, {
+        series: MOVED_SERIES([90, 90, 100, 100]),
+        change: { onset: null, segments: [{ mean: 90 }], is_noise: true },
+        sources: [],
+      }),
+    };
+    renderPage();
+    await screen.findByRole("region", { name: "Not enough data" });
+    const [answer] = rowsIn("Not enough data");
+    expect(within(answer).getByTestId("why-row-line")).toHaveTextContent(
+      "Too few to tell",
+    );
+    expect(rowsIn("In progress or failed")).toHaveLength(1);
   });
 
   it("reads again a snapshot kept from before its run finished", async () => {
@@ -1213,16 +1484,16 @@ describe("What changed this week", () => {
     server.eventsError = { statusCode: 503, result: "Change events are busy" };
     renderPage();
     await allRead();
-    // Both reads answered: the week's count and the two weeks' changes.
+    // The changes read has answered.
     await waitFor(() =>
       expect(
         vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
-      ).toHaveLength(2),
+      ).toHaveLength(1),
     );
     await flush();
     expect(enqueueSnackbar).not.toHaveBeenCalled();
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^This week · ${windowText(changeWindow())}$`),
+      new RegExp(`^Last 14 days · ${windowText(allChangesWindow())}$`),
     );
     expect(rowsIn("Moved your numbers")).toHaveLength(2);
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
@@ -1289,6 +1560,24 @@ describe("All changes", () => {
       "Model & provider · Cause",
       "Prompts · Cause",
     ]);
+  });
+
+  it("keeps each whole name on its own line, its lane and role under it", async () => {
+    renderPage();
+    const dialog = await openAll();
+    // The design's two-line row: a long name wraps instead of being cut to a
+    // few letters beside the lane and role ("refund.cr…").
+    const names = within(dialog).getAllByTestId("why-all-changes-name");
+    expect(names).toHaveLength(4);
+    ["Prompt v2.3", "Shipping FAQ", "gpt-4.1", "Prompt v2.4"].forEach(
+      (label, i) => expect(names[i]).toHaveTextContent(label),
+    );
+    names.forEach((name) =>
+      expect(name).not.toHaveClass("MuiTypography-noWrap"),
+    );
+    within(dialog)
+      .getAllByTestId("why-all-changes-role")
+      .forEach((role) => expect(role).not.toHaveClass("MuiTypography-noWrap"));
   });
 
   it("links each change an explanation measured, two in one lane too", async () => {
@@ -1361,12 +1650,13 @@ describe("All changes", () => {
     // A refused read is not tried again; a failed one is, twice.
     await waitFor(() => expect(detailReads("c")).toBe(reads));
     await flush();
-    // The model is named by the snapshot that was read; the knowledge base
-    // change has its lane and no role.
+    // The model is named by the snapshot that was read, ruled out, which
+    // this page's group calls "No effect found"; the knowledge base change
+    // has its lane and no role.
     expect(roles()).toEqual([
       "Prompts",
       "Knowledge base",
-      "Model & provider · Not it",
+      "Model & provider · No effect found",
       "Prompts · Cause",
     ]);
   });
@@ -1405,15 +1695,13 @@ describe("All changes", () => {
     ).toEqual(["Prompts", "Knowledge base", "Model & provider", "Prompts"]);
   });
 
-  it("is offered when only last week had changes, beside the empty state", async () => {
+  it("is offered with a change of ten days ago, which the page lists", async () => {
     listed([]);
     server.events = [PROMPT_V23];
     renderPage();
-    expect(
-      await screen.findByRole("heading", {
-        name: "No changes found this week",
-      }),
-    ).toBeInTheDocument();
+    const group = await screen.findByRole("region", { name: UNEXPLAINED });
+    expect(group).toHaveTextContent("Prompt v2.3");
+    expect(screen.queryByText(/^No changes found/)).toBeNull();
     const menu = await openMore();
     expect(
       within(menu).getByRole("menuitem", { name: "All changes (1)" }),
@@ -1457,6 +1745,10 @@ describe("A full list", () => {
     await flush();
     expect(screen.queryByRole("region", { name: UNEXPLAINED })).toBeNull();
     expect(screen.queryByText(UNEXPLAINED)).toBeNull();
+    // The line counts a change no card shows: the page says where it is.
+    expect(screen.getByTestId("why-list-cap")).toHaveTextContent(
+      /^Showing the newest 50\. The other changes are under All changes\.$/,
+    );
     await openMore();
     fireEvent.click(await screen.findByTestId("why-all-changes"));
     const dialog = await screen.findByRole("dialog");
@@ -1488,7 +1780,7 @@ describe("An empty list", () => {
     renderPage();
     expect(
       await screen.findByRole("heading", {
-        name: "No changes found this week",
+        name: "No changes found in the last 14 days",
       }),
     ).toBeInTheDocument();
     expect(
@@ -1530,7 +1822,9 @@ describe("An empty list", () => {
     expect(
       within(dialog).getByRole("combobox", { name: /Measure/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("No changes found this week")).toBeNull();
+    expect(
+      screen.queryByText("No changes found in the last 14 days"),
+    ).toBeNull();
   });
 
   it("does not call the week quiet from an answer with no list of changes", async () => {
@@ -1545,14 +1839,36 @@ describe("An empty list", () => {
     await waitFor(() =>
       expect(
         vi.mocked(axios.get).mock.calls.filter(([url]) => url === EVENTS_PATH),
-      ).toHaveLength(2),
+      ).toHaveLength(1),
     );
     await flush();
-    expect(screen.queryByText("No changes found this week")).toBeNull();
+    expect(
+      screen.queryByText("No changes found in the last 14 days"),
+    ).toBeNull();
     // No count either: the answer did not say how many.
     expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-      new RegExp(`^This week · ${windowText(changeWindow())}$`),
+      new RegExp(`^Last 14 days · ${windowText(allChangesWindow())}$`),
     );
+  });
+
+  it("does not call the week quiet when a part of a lane was not checked", async () => {
+    listed([]);
+    server.eventsReply = {
+      data: {
+        status: true,
+        result: { sources: SOURCES, events: [], unchecked: ["speech"] },
+      },
+    };
+    renderPage();
+    expect(await screen.findByTestId("why-list-partial")).toHaveTextContent(
+      /^Speech changes not checked: too much data$/,
+    );
+    expect(
+      screen.getByRole("heading", { name: "No explanations saved yet" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("No changes found in the last 14 days"),
+    ).toBeNull();
   });
 
   it("says nothing about the week's changes when they cannot be read", async () => {
@@ -1562,7 +1878,9 @@ describe("An empty list", () => {
     expect(
       await screen.findByRole("heading", { name: "No explanations saved yet" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("No changes found this week")).toBeNull();
+    expect(
+      screen.queryByText("No changes found in the last 14 days"),
+    ).toBeNull();
     expect(
       screen.getAllByRole("button", { name: "Explain a number" }),
     ).toHaveLength(1);
@@ -1714,7 +2032,9 @@ describe("A Viewer", () => {
   it("keeps the empty state button's name on the focusable wrapper", async () => {
     listed([]);
     renderPage();
-    await screen.findByRole("heading", { name: "No changes found this week" });
+    await screen.findByRole("heading", {
+      name: "No changes found in the last 14 days",
+    });
     // The reason describes the wrapper; it does not rename it.
     expect(screen.getByTestId("why-save-locked")).not.toHaveAttribute(
       "aria-label",
@@ -1728,7 +2048,9 @@ describe("A Viewer", () => {
   it("cannot explain a number from the empty state either", async () => {
     listed([]);
     renderPage();
-    await screen.findByRole("heading", { name: "No changes found this week" });
+    await screen.findByRole("heading", {
+      name: "No changes found in the last 14 days",
+    });
     const explain = screen.getByRole("button", { name: "Explain a number" });
     expect(explain).toBeDisabled();
     fireEvent.click(explain);
@@ -1751,16 +2073,18 @@ describe("Word caps", () => {
     await screen.findByRole("region", { name: UNEXPLAINED });
     await waitFor(() =>
       expect(screen.getByTestId("why-list-count")).toHaveTextContent(
-        /^This week · 3 changes/,
+        /^4 changes · .* · 2 moved a number$/,
       ),
     );
+    // As short as the design's line: "11 changes · Nov 18 – Dec 1 · 3 moved
+    // your numbers".
     expect(
       countWords(screen.getByTestId("why-list-count").textContent),
-    ).toBeLessThanOrEqual(8);
+    ).toBeLessThanOrEqual(10);
     Object.values(GROUP_TITLE).forEach((title) =>
       expect(countWords(title)).toBeLessThanOrEqual(6),
     );
-    expect(countWords("What changed this week")).toBeLessThanOrEqual(6);
+    expect(countWords("What changed")).toBeLessThanOrEqual(6);
     screen
       .getAllByRole("button")
       .forEach((button) =>
@@ -1781,12 +2105,28 @@ describe("States", () => {
     ["error", () => screen.getByText("Could not load change explanations")],
     [
       "empty",
-      () => screen.getByRole("heading", { name: "No changes found this week" }),
+      () =>
+        screen.getByRole("heading", {
+          name: "No changes found in the last 14 days",
+        }),
     ],
   ])("previews ?state=%s without reading", (preview, find) => {
     renderPage(`${URL}?state=${preview}`);
     expect(find()).toBeInTheDocument();
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("says where changes come from when there are none, naming the project", () => {
+    renderPage(`${URL}?state=empty`);
+    expect(
+      screen.getByText(
+        "Changes come from Prompts, span attributes and markers you send from CI.",
+      ),
+    ).toBeInTheDocument();
+    expect(noChangesTitle("Support bot")).toBe(
+      "No changes found in Support bot in the last 14 days",
+    );
+    expect(noChangesTitle(" ")).toBe("No changes found in the last 14 days");
   });
 
   it("shows the error, not a crash, while the list path is not contracted", async () => {
@@ -1836,14 +2176,18 @@ describe("States", () => {
   it("keeps the empty state when a later read fails, with the note", async () => {
     listed([]);
     const { client } = renderPage();
-    await screen.findByRole("heading", { name: "No changes found this week" });
+    await screen.findByRole("heading", {
+      name: "No changes found in the last 14 days",
+    });
     server.listError = { statusCode: 500 };
     await act(async () => {
       await client.refetchQueries();
     });
     expect(await screen.findByTestId("why-list-stale")).toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { name: "No changes found this week" }),
+      screen.getByRole("heading", {
+        name: "No changes found in the last 14 days",
+      }),
     ).toBeInTheDocument();
   });
 

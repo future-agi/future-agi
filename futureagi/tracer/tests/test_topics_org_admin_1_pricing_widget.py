@@ -2,10 +2,10 @@
 view to a dashboard (POST /tracer/topics/dashboard-widget/, E43).
 
 Pricing reads only, so Viewers may use it; where nothing is billed every
-credit number is null. No dashboard widget can show a Topics view yet, so
-E43 always answers 409 widget_unsupported, after the usual checks: a Viewer
-is refused the write, a project outside the caller's scope is not found,
-and a view that isn't one is a bad request.
+credit number is null. E43 adds the view to the workspace's Weekly AI
+review dashboard as a Topics widget, after the usual checks: a Viewer is
+refused the write, a project outside the caller's scope is not found, and
+a view that isn't one is a bad request.
 """
 
 from __future__ import annotations
@@ -159,16 +159,102 @@ def test_pricing_is_not_found_while_topics_is_off(
 
 
 # ─── E43 ─────────────────────────────────────────────────────────────────────
-def test_dashboards_cant_show_a_topics_view_yet(auth_client, observe_project):
-    for body in (
-        {"project_id": None, "view": "org_overview", "params": {}},
+def test_all_projects_lands_on_the_weekly_ai_review(auth_client, workspace):
+    """The first view added makes the workspace's Weekly AI review; the
+    next one is added after it on the same dashboard."""
+    from tracer.models.dashboard import Dashboard, DashboardWidget
+
+    filters = [{"column_id": "status", "filter_config": {"filter_value": "OK"}}]
+    first = auth_client.post(
+        WIDGET,
+        {"project_id": None, "view": "org_overview", "params": {"filters": filters}},
+        format="json",
+    )
+    assert first.status_code == status.HTTP_200_OK, first.content
+    result = first.json()["result"]
+    dashboard = Dashboard.no_workspace_objects.get(id=result["dashboard_id"])
+    assert dashboard.workspace_id == workspace.id
+    assert dashboard.name == result["dashboard_name"] == "Weekly AI review"
+    assert result["url"] == f"/dashboard/dashboards/{dashboard.id}"
+    widget = DashboardWidget.objects.get(id=result["widget_id"])
+    assert widget.name == "All projects this week"
+    assert widget.position == 0
+    assert widget.query_config == {
+        "source": "topics",
+        "view": "org_overview",
+        "project_id": None,
+        "params": {"filters": filters},
+    }
+    assert widget.chart_config == {"chart_type": "topics"}
+
+    second = auth_client.post(WIDGET, {"view": "org_overview"}, format="json")
+    added = second.json()["result"]
+    assert added["dashboard_id"] == str(dashboard.id)
+    assert DashboardWidget.objects.get(id=added["widget_id"]).position == 1
+    assert org_views.DASHBOARD_WIDGET_SUPPORTED is True
+
+
+def test_a_project_view_names_its_project(auth_client, observe_project):
+    from tracer.models.dashboard import DashboardWidget
+
+    response = auth_client.post(
+        WIDGET,
         {"project_id": str(observe_project.id), "view": "explore:moved"},
-        {"view": "map"},
-    ):
-        response = auth_client.post(WIDGET, body, format="json")
-        assert response.status_code == status.HTTP_409_CONFLICT, response.content
-        assert response.json()["code"] == "widget_unsupported"
-    assert org_views.DASHBOARD_WIDGET_SUPPORTED is False
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    widget = DashboardWidget.objects.get(id=response.json()["result"]["widget_id"])
+    assert widget.name == f"{observe_project.name} · What moved this week"
+    assert widget.query_config["project_id"] == str(observe_project.id)
+    assert widget.dashboard.workspace_id == observe_project.workspace_id
+
+
+def test_a_topic_pages_view_names_its_topic(auth_client, observe_project):
+    from tracer.models.dashboard import DashboardWidget
+    from tracer.tests._topics import topic
+
+    refunds = topic(observe_project, "Refund status")
+    response = auth_client.post(
+        WIDGET,
+        {
+            "project_id": str(observe_project.id),
+            "view": "explore:moved",
+            "params": {"lens": "want", "topic_id": str(refunds.id)},
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    widget = DashboardWidget.objects.get(id=response.json()["result"]["widget_id"])
+    assert widget.name == (
+        f"{observe_project.name} · Refund status · What moved this week"
+    )
+    # A topic id that is not one of the project's names nothing more.
+    other = auth_client.post(
+        WIDGET,
+        {
+            "project_id": str(observe_project.id),
+            "view": "explore:moved",
+            "params": {"topic_id": "not-a-topic"},
+        },
+        format="json",
+    )
+    assert other.status_code == status.HTTP_200_OK, other.content
+    named = DashboardWidget.objects.get(id=other.json()["result"]["widget_id"])
+    assert named.name == f"{observe_project.name} · What moved this week"
+
+
+def test_the_map_widget_takes_the_title_of_the_card_it_came_from(observe_project):
+    """The toast names the Explore card ("What do the clusters look
+    like?"); the widget it adds carries the same title."""
+    from tracer.services.topics.dashboard_widget import widget_name
+
+    name = widget_name("map", observe_project)
+    assert name == f"{observe_project.name} · What do the clusters look like?"
+
+
+def test_a_project_view_needs_its_project(auth_client):
+    response = auth_client.post(WIDGET, {"view": "map"}, format="json")
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 def test_a_viewer_may_not_add_a_widget(organization, workspace, observe_project):

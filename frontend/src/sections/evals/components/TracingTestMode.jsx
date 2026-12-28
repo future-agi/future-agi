@@ -48,7 +48,7 @@ import {
   listContinuationParams,
   rememberBoundedListCursorIdentity,
   requestListWithLegacyCursorFallback,
-} from "src/sections/projects/LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 
 import {
   InlineAudio,
@@ -93,6 +93,7 @@ import {
 } from "../utils/rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
+import { unsavedDefinitionConfig } from "../utils/unsavedDefinition";
 import {
   getAttributeLookupMessage,
   getQueryReadMessage,
@@ -570,7 +571,9 @@ const TracingTestMode = React.forwardRef(
       // one's resolver is audited.
       allowCustomFieldPath = false,
       taskMapping = false,
+      autoMapVariables = true,
       useWorkingCopy = false,
+      unsavedDefinition = null,
       // The eval's type (agent / llm / code) and the evaluator the template
       // runs (config.eval_type_id). An agent or custom-code eval reads a Span
       // row's span_context whole, not only the mapped values.
@@ -1668,7 +1671,7 @@ const TracingTestMode = React.forwardRef(
           // Do not override an optional input merely because a sample
           // field happens to have the same name.
           if (requiredVariables && !requiredVariables.includes(v)) return;
-          if (requiredVariables && next[v] === "") return;
+          if (next[v] === "") return;
           // Normalize legacy `span_attributes.X` values to the soft-flattened
           // form when X now exists in the dropdown — otherwise the Select
           // renders blank because the stored value has no matching MenuItem.
@@ -1684,7 +1687,7 @@ const TracingTestMode = React.forwardRef(
               return;
             }
           }
-          if (next[v]) return;
+          if (next[v] || !autoMapVariables) return;
           const exact = fieldNames.find((f) => f === v);
           const ci =
             !exact &&
@@ -1697,7 +1700,7 @@ const TracingTestMode = React.forwardRef(
         });
         return changed ? next : prev;
       });
-    }, [variables, fieldNames, requiredVariables]);
+    }, [variables, fieldNames, requiredVariables, autoMapVariables]);
 
     // Keep data availability separate from mapping completeness. In particular,
     // entering an exact attribute cannot recover a failed sample-row request.
@@ -1938,6 +1941,7 @@ const TracingTestMode = React.forwardRef(
                 ...(Object.keys(codeParams || {}).length > 0
                   ? { params: codeParams }
                   : {}),
+                ...unsavedDefinitionConfig(unsavedDefinition),
               },
               ...autoCtx,
             });
@@ -1995,6 +1999,7 @@ const TracingTestMode = React.forwardRef(
       runConfig,
       model,
       useWorkingCopy,
+      unsavedDefinition,
       evalType,
       evalTypeId,
     ]);
@@ -2837,7 +2842,9 @@ TracingTestMode.propTypes = {
   localFilters: PropTypes.array,
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
+  autoMapVariables: PropTypes.bool,
   useWorkingCopy: PropTypes.bool,
+  unsavedDefinition: PropTypes.object,
   evalType: PropTypes.string,
   evalTypeId: PropTypes.string,
 };

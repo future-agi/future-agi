@@ -95,8 +95,14 @@ def shape_spend(
         "call_hours": total_spend / MS_PER_HOUR if voice else None,
         "row_lens": row_lens_id,
         "total": total_n,
-        "avg_per_unit": _share(total_spend, total_n) if total_n else None,
+        # A unit's spend is over those whose cost (or time) is known, as the
+        # Topics list's cost per session is.
+        "avg_per_unit": _share(total_spend, totals.get(spend_n_key))
+        if total_n
+        else None,
         "most_escalated": None,
+        # The units in none of the rows' topics, and their share of the spend.
+        "other": None,
     }
     if not totals.get(spend_n_key) or total_spend <= 0:
         return result(
@@ -145,7 +151,7 @@ def shape_spend(
                 "escalated": row.get("escalated") or 0,
                 "no_tool_rate": _share(row.get("no_tool"), n),
                 "handoff_expected": handoff,
-                "per_unit": _share(spend, n),
+                "per_unit": _share(spend, row.get(spend_n_key)),
             }
         )
     items.sort(
@@ -164,14 +170,27 @@ def shape_spend(
             and not item["overspend"]
         )
 
-    unserved_total = sum(
-        (i["unserved_call_hours"] * MS_PER_HOUR if voice else i["unserved_spend_usd"])
-        or 0
-        for i in items
+    # What everything unresolved cost, as the total beside it is what everything
+    # did: those in no topic too, all but the topics a hand-over is expected in.
+    unserved_key = "unserved_dur" if voice else "unserved_cost"
+    expected = sum(
+        row.get(unserved_key) or 0
+        for tid, row in per_topic.items()
+        if (topics.get(tid) or {}).get("expected_handoff")
     )
+    unserved_total = max(0, (totals.get(unserved_key) or 0) - expected)
     extra = dict(base_extra)
     extra["unresolved_spend_usd"] = None if voice else unserved_total
     extra["unresolved_share"] = _share(unserved_total, total_spend)
+    rest_n = total_n - sum(i["sessions"] for i in items)
+    if rest_n > 0:
+        in_topics = sum(i["call_hours" if voice else "spend_usd"] for i in items)
+        rest_spend = total_spend - in_topics * (MS_PER_HOUR if voice else 1)
+        extra["other"] = {
+            "sessions": rest_n,
+            "session_share": _share(rest_n, total_n),
+            "spend_share": _share(max(0, rest_spend), total_spend),
+        }
     if voice:
         candidates = [i for i in items if not i["handoff_expected"]]
         top = max(candidates, key=lambda i: i["escalated_rate"], default=None)
@@ -360,6 +379,42 @@ def compute(
         lens_label=lens_label,
         units=units,
     )
+    if not (out.get("extra") or {}).get("voice"):
+        _route_rule(project, rl, window, unit_ids, out.get("items") or [])
     if topic_id:
         out["items"] = [i for i in out["items"] if i["topic_id"] == str(topic_id)]
+        out["extra"]["other"] = None
     return out
+
+
+def _route_rule(project, lens: str, window, unit_ids, items: list) -> None:
+    """The Could run cheaper tag by the topic page's own route rule, so it
+    always lands on a plan with its Cheaper model step: a request topic
+    resolved 85% or more, with 10% or more of the units, that a cheaper
+    model already serving it resolves as well for at least 20% less. At most
+    ten topics hold 10% each; one read each."""
+    from tracer.services.topics import changes
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
+
+    for item in items:
+        per_unit = item.get("per_unit") or 0
+        resolution = item.get("resolution_rate") or 0
+        cheaper = None
+        if (
+            lens == "want"
+            and per_unit > 0
+            and resolution >= changes.COST_RESOLUTION
+            and (item.get("session_share") or 0) >= changes.COST_SHARE
+        ):
+            cheaper = changes.cheaper_model(
+                project,
+                lens,
+                item["topic_id"],
+                window,
+                unit_ids,
+                resolution,
+                per_unit,
+            )
+        item["could_run_cheaper"] = bool(
+            cheaper and 1 - float(cheaper["cost"]) / per_unit >= ROUTE_MIN_SAVING
+        )

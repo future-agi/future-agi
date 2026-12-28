@@ -1,0 +1,98 @@
+eval_id: 267
+name: consistency_index
+display_name: "Consistency Index"
+description: Measures response repeatability across repeated runs or equivalent prompts using mean pairwise token Jaccard similarity.
+criteria: Evaluates how consistently the agent responds across repeated executions of the same prompt; identical responses score 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: JSON list of responses or call payload dict with responses/transcript (or injected via call_metrics).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import re
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _tokens(text):
+            return set(re.findall(r"\b\w+\b", str(text).lower()))
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        responses = []
+        if isinstance(metrics, dict) and isinstance(metrics.get("responses"), list):
+            responses = [str(x).strip() for x in metrics["responses"] if str(x).strip()]
+        elif isinstance(payload, dict) and isinstance(payload.get("responses"), list):
+            responses = [str(x).strip() for x in payload["responses"] if str(x).strip()]
+        elif isinstance(payload, list):
+            for item in payload:
+                if isinstance(item, str) and item.strip():
+                    responses.append(item.strip())
+                elif isinstance(item, dict):
+                    role = str(item.get("role") or "").strip().lower()
+                    if role in ("", "assistant", "agent"):
+                        text = str(
+                            item.get("content")
+                            or item.get("response")
+                            or item.get("text")
+                            or ""
+                        ).strip()
+                        if text:
+                            responses.append(text)
+
+        if not responses:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no responses provided for consistency check",
+            }
+        if len(responses) == 1:
+            return {
+                "score": 1.0,
+                "reason": "Consistency index: 1.0000 (single response; trivially consistent)",
+            }
+
+        token_sets = [_tokens(resp) for resp in responses]
+        sims = []
+        for i in range(len(token_sets)):
+            for j in range(i + 1, len(token_sets)):
+                union = token_sets[i] | token_sets[j]
+                if not union:
+                    sims.append(1.0)
+                else:
+                    sims.append(len(token_sets[i] & token_sets[j]) / len(union))
+
+        score = round(sum(sims) / len(sims), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Consistency index: {score:.4f} mean pairwise similarity "
+                f"across {len(responses)} responses ({len(sims)} pairs)"
+            ),
+        }

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -20,8 +19,8 @@ import (
 // else the HTTP mapping of its RPC status, else 502), as the OpenAI adapter's
 // stream error carries one: with neither status set, the server would word
 // the failure as a provider that "could not be reached", and this one
-// answered.
-func parseStreamError(data string) *models.APIError {
+// answered. secrets (the keys the adapter sent) are removed from its text.
+func parseStreamError(data string, secrets ...string) *models.APIError {
 	if !strings.Contains(data, `"error"`) {
 		return nil
 	}
@@ -33,7 +32,7 @@ func parseStreamError(data string) *models.APIError {
 	}
 	var errResp geminiErrorResponse
 	if json.Unmarshal([]byte(data), &errResp) == nil && errResp.Error.Message != "" {
-		e := parseGeminiError(http.StatusBadGateway, []byte(data))
+		e := parseGeminiError(http.StatusBadGateway, []byte(data), secrets...)
 		e.ProviderStatus = 0
 		e.UpstreamStatus = streamErrorStatus(errResp.Error)
 		e.ProviderRejected = true
@@ -41,7 +40,7 @@ func parseStreamError(data string) *models.APIError {
 	}
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(data, common.ProviderRedacted)
+	msg := common.RedactProviderText(data, secrets...)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}

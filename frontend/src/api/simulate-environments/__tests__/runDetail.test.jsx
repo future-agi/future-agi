@@ -743,6 +743,42 @@ describe("callTranscript", () => {
     ]);
   });
 
+  it("orders rows whose shown start was kept inside the call by when they were observed", () => {
+    const placed = (id, start, observed, rest) => ({
+      id,
+      start_time_ms: start,
+      ...(observed != null ? { observed_start_time_ms: observed } : {}),
+      ...rest,
+    });
+    const user = { speaker_role: "user" };
+    const agent = { speaker_role: "assistant" };
+    const raw = {
+      transcript: [
+        placed("early-turn", 0, -3000, user),
+        placed("question", 9000, null, user),
+        placed("planning", 10000, 10200, agent),
+        placed("reply", 10000, 11000, agent),
+      ],
+      function_calls: [
+        placed("after", 10000, 12000, { kind: "world_actor_action" }),
+        placed("lookup", 10000, 10500),
+        placed("early-tool", 0, -2000),
+      ],
+    };
+
+    expect(
+      callTranscript(raw).map((row) => [row.id, row.start_time_seconds]),
+    ).toEqual([
+      ["early-turn", 0],
+      ["early-tool", 0],
+      ["question", 9],
+      ["planning", 10],
+      ["lookup", 10],
+      ["reply", 10],
+      ["after", 10],
+    ]);
+  });
+
   it("does not invent times for invalid offsets or absolute timestamps without an anchor", () => {
     expect(
       callTranscript({
@@ -864,6 +900,7 @@ describe("useCallDetail", () => {
     expect(result.current.callDetail.type).toBe("voice");
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.callDetail("call-1"),
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1046,7 +1083,7 @@ describe("useRunDetail", () => {
     expect(result.current.stats.passRate).toBe(74);
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.calls("ex-new"),
-      { params: { page: 1, page_size: 1 } },
+      { params: { page: 1, page_size: 1 }, signal: expect.any(AbortSignal) },
     );
   });
 
@@ -1080,6 +1117,38 @@ describe("useRunDetail", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.identity.runState).toBe("timed_out");
     expect(result.current.identity.statusReason).toBe("timed_out");
+  });
+
+  it("maps execution.evals_updated_at onto identity.evalsUpdatedAt for stale-diagnosis detection", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({
+      data: {
+        execution: {
+          id: "ex-evals",
+          ordinal: 3,
+          status: "completed",
+          started_at: "2026-01-14T09:12:00.000Z",
+          completed_at: "2026-01-14T09:22:00.000Z",
+          evals_updated_at: "2026-01-14T10:30:00.000Z",
+          summary: {
+            total: 15,
+            measured: 15,
+            pass_rate: 80,
+            outcomes: { passed: 12, failed: 3, error: 0, inconclusive: 0 },
+          },
+        },
+      },
+    });
+
+    const { result } = renderHook(
+      () => useRunDetail("rt1", "ex-evals", { envName: "Refund Copilot" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.identity.evalsUpdatedAt).toBe(
+      "2026-01-14T10:30:00.000Z",
+    );
   });
 
   it("counts the run's scenarios for the Test runs tab, as its All chip does", async () => {
@@ -1764,7 +1833,10 @@ describe("useRunDetail fed by the calls table", () => {
     expect(callsRequests()).toEqual([
       [
         endpoints.runResultsV3.calls("ex-new"),
-        { params: { page: 1, page_size: 1 } },
+        {
+          params: { page: 1, page_size: 1 },
+          signal: expect.any(AbortSignal),
+        },
       ],
     ]);
   });
@@ -2230,7 +2302,10 @@ describe("useCallTraces", () => {
     );
     expect(axios.get).toHaveBeenCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-1" } },
+      {
+        params: { call_execution_id: "call-1" },
+        signal: expect.any(AbortSignal),
+      },
     );
     expect(result.current.traces).toEqual([
       {
@@ -2291,7 +2366,10 @@ describe("useCallTraces", () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(axios.get).toHaveBeenLastCalledWith(
       endpoints.runResultsV3.traces("exec-1"),
-      { params: { call_execution_id: "call-b" } },
+      {
+        params: { call_execution_id: "call-b" },
+        signal: expect.any(AbortSignal),
+      },
     );
   });
 
@@ -2309,7 +2387,10 @@ describe("useCallTraces", () => {
     it("reads the same call again from refetch after a failed read, and shows its rows", async () => {
       const request = [
         endpoints.runResultsV3.traces("exec-1"),
-        { params: { call_execution_id: "call-1" } },
+        {
+          params: { call_execution_id: "call-1" },
+          signal: expect.any(AbortSignal),
+        },
       ];
       let answerRetry;
       axios.get.mockRejectedValueOnce(unavailable).mockReturnValueOnce(
@@ -2823,7 +2904,7 @@ describe("useCallWorkers", () => {
       expect(axios.get).toHaveBeenCalledTimes(3);
       expect(axios.get).toHaveBeenCalledWith(
         "/simulate/v3/call-executions/call-2/workers/",
-        undefined,
+        { signal: expect.any(AbortSignal) },
       );
     } finally {
       vi.useRealTimers();
@@ -2854,7 +2935,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=refund-inside-window&tool_calls=true",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 
@@ -2894,7 +2975,7 @@ describe("useTrialRoutes", () => {
     await waitFor(() => expect(result.current.data).toEqual(routes));
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
-      undefined,
+      { signal: expect.any(AbortSignal) },
     );
   });
 

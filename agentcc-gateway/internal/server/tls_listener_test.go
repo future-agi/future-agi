@@ -34,6 +34,27 @@ func freePort(t *testing.T) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
+// freeDistinctPorts returns two distinct loopback ports that nothing is
+// listening on at the same time.
+func freeDistinctPorts(t *testing.T) (int, int) {
+	t.Helper()
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln1.Close()
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln2.Close()
+	return ln1.Addr().(*net.TCPAddr).Port, ln2.Addr().(*net.TCPAddr).Port
+}
+
+func isAddrInUse(err error) bool {
+	return err != nil && (errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use"))
+}
+
 type tlsGateway struct {
 	srv       *Server
 	httpsURL  string
@@ -52,49 +73,73 @@ func startTLSGateway(t *testing.T, upstreamURL string, mutate func(*config.Confi
 	cert, key := g.pki.issue(t, 1)
 	g.certFile, g.keyFile = writePair(t, t.TempDir(), cert, key)
 
-	cfg := config.DefaultConfig()
-	cfg.Server.Host = "127.0.0.1"
-	cfg.Server.Port = freePort(t)
-	cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: freePort(t), CertFile: g.certFile, KeyFile: g.keyFile, MinVersion: "1.2", ReloadInterval: 20 * time.Millisecond}
-	if upstreamURL != "" {
-		cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-4o"}}
-	}
-	if mutate != nil {
-		mutate(cfg)
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("config: %v", err)
-	}
-	g.httpAddr = cfg.Addr()
+	var lastAddrErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		httpPort, tlsPort := freeDistinctPorts(t)
+		cfg := config.DefaultConfig()
+		cfg.Server.Host = "127.0.0.1"
+		cfg.Server.Port = httpPort
+		cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: tlsPort, CertFile: g.certFile, KeyFile: g.keyFile, MinVersion: "1.2", ReloadInterval: 20 * time.Millisecond}
+		if upstreamURL != "" {
+			cfg.Providers["openai"] = config.ProviderConfig{BaseURL: upstreamURL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-4o"}}
+		}
+		if mutate != nil {
+			mutate(cfg)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("config: %v", err)
+		}
+		g.httpAddr = cfg.Addr()
 
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.srv = New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-	started := make(chan error, 1)
-	go func() { started <- g.srv.Start() }()
-	deadline := time.Now().Add(10 * time.Second)
-	for !g.srv.ready.Load() {
-		select {
-		case err := <-started:
-			t.Fatalf("Start returned before ready: %v", err)
-		default:
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("gateway not ready")
+		g.srv = New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+		started := make(chan error, 1)
+		go func() { started <- g.srv.Start() }()
+		// ready comes before the listeners, so wait for the address too.
+		httpsAddr := func() string {
+			g.srv.lifecycle.Lock()
+			defer g.srv.lifecycle.Unlock()
+			return g.srv.listenAddrs["https"]
 		}
-		time.Sleep(5 * time.Millisecond)
+		deadline := time.Now().Add(10 * time.Second)
+		retry := false
+		for !g.srv.ready.Load() || httpsAddr() == "" {
+			select {
+			case err := <-started:
+				if isAddrInUse(err) {
+					lastAddrErr = err
+					retry = true
+				} else {
+					t.Fatalf("Start returned before ready: %v", err)
+				}
+			default:
+			}
+			if retry {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("gateway not ready")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if retry {
+			continue
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			g.srv.Shutdown(ctx)
+			<-started
+		})
+		g.httpsURL = "https://" + httpsAddr()
+		g.clientTLS = &tls.Config{RootCAs: g.pki.rootPool, ServerName: "localhost"}
+		return g
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		g.srv.Shutdown(ctx)
-		<-started
-	})
-	g.httpsURL = "https://" + g.srv.listenAddrs["https"]
-	g.clientTLS = &tls.Config{RootCAs: g.pki.rootPool, ServerName: "localhost"}
-	return g
+	t.Fatalf("Start failed with address already in use after retries: %v", lastAddrErr)
+	return nil
 }
 
 func (g *tlsGateway) client(h2 bool) *http.Client {
@@ -417,37 +462,65 @@ func TestTLSStartupFailsWithoutOpeningAListener(t *testing.T) {
 
 // Without TLS the gateway starts exactly as before: one HTTP listener.
 func TestStartWithoutTLSOpensOnlyHTTP(t *testing.T) {
-	cfg := config.DefaultConfig()
-	cfg.Server.Host = "127.0.0.1"
-	cfg.Server.Port = freePort(t)
-	registry, err := providers.NewRegistry(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-	if srv.httpsServer != nil || srv.certs != nil {
-		t.Fatal("a TLS server was built with TLS off")
-	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Start() }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !srv.ready.Load() {
-		if time.Now().After(deadline) {
-			t.Fatal("not ready")
+	var lastAddrErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		cfg := config.DefaultConfig()
+		cfg.Server.Host = "127.0.0.1"
+		cfg.Server.Port = freePort(t)
+		registry, err := providers.NewRegistry(cfg)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+		if srv.httpsServer != nil || srv.certs != nil {
+			t.Fatal("a TLS server was built with TLS off")
+		}
+		errc := make(chan error, 1)
+		go func() { errc <- srv.Start() }()
+		// ready comes before the listeners, so wait for the addresses too.
+		listeners := func() map[string]string {
+			srv.lifecycle.Lock()
+			defer srv.lifecycle.Unlock()
+			return srv.listenAddrs
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		retry := false
+		for !srv.ready.Load() || len(listeners()) == 0 {
+			select {
+			case err := <-errc:
+				if isAddrInUse(err) {
+					lastAddrErr = err
+					retry = true
+				} else {
+					t.Fatalf("Start returned before ready: %v", err)
+				}
+			default:
+			}
+			if retry {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("not ready")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if retry {
+			continue
+		}
+		if addrs := listeners(); len(addrs) != 1 || addrs["http"] != cfg.Addr() {
+			t.Errorf("listeners = %v, want only http on %s", addrs, cfg.Addr())
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-errc; err != nil {
+			t.Errorf("Start after shutdown = %v, want nil", err)
+		}
+		return
 	}
-	if len(srv.listenAddrs) != 1 || srv.listenAddrs["http"] != cfg.Addr() {
-		t.Errorf("listeners = %v, want only http on %s", srv.listenAddrs, cfg.Addr())
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-errc; err != nil {
-		t.Errorf("Start after shutdown = %v, want nil", err)
-	}
+	t.Fatalf("Start failed with address already in use after retries: %v", lastAddrErr)
 }
 
 // /-/config reports the listener that answers: the HTTPS one when HTTP is off.
@@ -491,33 +564,45 @@ func TestShutdownDuringStartup(t *testing.T) {
 		pki := newTestPKI(t)
 		cert, key := pki.issue(t, 1)
 		certFile, keyFile := writePair(t, t.TempDir(), cert, key)
-		cfg := config.DefaultConfig()
-		cfg.Server.Host = "127.0.0.1"
-		cfg.Server.Port = freePort(t)
-		cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: freePort(t), CertFile: certFile, KeyFile: keyFile, MinVersion: "1.2", ReloadInterval: time.Second}
-		registry, err := providers.NewRegistry(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
-		errc := make(chan error, 1)
-		go func() { errc <- srv.Start() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		srv.Shutdown(ctx)
-		cancel()
-		select {
-		case err := <-errc:
+		var lastErr error
+		for attempt := 0; attempt < 5; attempt++ {
+			cfg := config.DefaultConfig()
+			cfg.Server.Host = "127.0.0.1"
+			cfg.Server.Port = freePort(t)
+			cfg.Server.TLS = config.ServerTLSConfig{Enabled: true, Port: freePort(t), CertFile: certFile, KeyFile: keyFile, MinVersion: "1.2", ReloadInterval: time.Second}
+			registry, err := providers.NewRegistry(cfg)
 			if err != nil {
-				t.Fatalf("Start = %v after a shutdown during startup", err)
+				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("Start still running after Shutdown")
+			srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+			errc := make(chan error, 1)
+			go func() { errc <- srv.Start() }()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			srv.Shutdown(ctx)
+			cancel()
+			select {
+			case err := <-errc:
+				if err != nil && strings.Contains(err.Error(), "address already in use") {
+					lastErr = err
+					continue
+				}
+				if err != nil {
+					t.Fatalf("Start = %v after a shutdown during startup", err)
+				}
+				lastErr = nil
+			case <-time.After(5 * time.Second):
+				t.Fatal("Start still running after Shutdown")
+			}
+			for _, addr := range []string{cfg.Addr(), cfg.TLSAddr()} {
+				if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+					conn.Close()
+					t.Fatalf("%s still accepts connections after shutdown", addr)
+				}
+			}
+			break
 		}
-		for _, addr := range []string{cfg.Addr(), cfg.TLSAddr()} {
-			if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-				conn.Close()
-				t.Fatalf("%s still accepts connections after shutdown", addr)
-			}
+		if lastErr != nil {
+			t.Fatalf("Start failed with address already in use after retries: %v", lastErr)
 		}
 	}
 }

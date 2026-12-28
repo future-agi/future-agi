@@ -110,10 +110,7 @@ export const LIFECYCLE_COPY = {
   },
   legacyHover:
     "Saved before checks were recorded, so nothing proved its checks can fail.",
-  counts: ({
-    kept_as_written: kept = 0,
-    not_proved: notProved = 0,
-  }) => {
+  counts: ({ kept_as_written: kept = 0, not_proved: notProved = 0 }) => {
     const parts = [];
     if (kept > 0) parts.push(`${kept} kept as written`);
     if (notProved > 0) parts.push(`${notProved} not proved`);
@@ -317,7 +314,10 @@ const evidenceOriginLabel = (origin) => {
   return null;
 };
 
-export const evidenceOriginHref = (origin, envId = null) => {
+export const evidenceOriginHref = (
+  origin,
+  /** @type {string | null | undefined} */ envId,
+) => {
   const kind = origin?.source_kind;
   if (!kind) return null;
   if (kind === "error_feed" && origin.issue_cluster_id)

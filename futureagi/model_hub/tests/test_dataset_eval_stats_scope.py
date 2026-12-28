@@ -1,5 +1,6 @@
-"""Tenant and workspace scoping tests for dataset evaluation statistics."""
+"""Tenant, workspace, split and version scoping of dataset eval and prompt stats."""
 
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -18,11 +19,14 @@ from model_hub.models.choices import (
     OwnerChoices,
     SourceChoices,
 )
+from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
+from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.run_prompt import RunPrompter
 from model_hub.views.eval_runner import DatasetEvalStatsView
 from tfc.constants.roles import OrganizationRoles
-from tfc.utils.functions import get_score_stats
+from tfc.utils.functions import get_eval_stats, get_score_stats
 
 User = get_user_model()
 
@@ -178,3 +182,226 @@ class TestDatasetEvalStatsScope:
         )
         assert len(own_stats["result"]) == 1
         assert other_stats["result"] == []
+
+    @pytest.mark.parametrize(
+        ("config", "choices", "value"),
+        [
+            ({"output": "Pass/Fail"}, [], "Passed"),
+            ({"output": "score"}, [], "0.9"),
+            ({"output": "choices"}, ["good", "bad"], '["good"]'),
+            ({"output": "choices"}, ["0", "1"], '["1"]'),
+        ],
+        ids=["pass-fail", "score", "choices", "numeric-choices"],
+    )
+    def test_an_empty_row_selection_is_not_the_whole_dataset(
+        self, config, choices, value
+    ):
+        org, _, _, dataset, template, _ = _create_org_user_dataset("empty-rows")
+        EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+            config=config, choices=choices
+        )
+        template.refresh_from_db()
+        Cell.objects.filter(dataset=dataset).update(value=value)
+
+        every_row = get_eval_stats(
+            template, str(dataset.id), row_ids=None, organization_id=org.id
+        )
+        no_rows = get_eval_stats(
+            template, str(dataset.id), row_ids=[], organization_id=org.id
+        )
+
+        assert len(every_row["result"]) == 1
+        assert no_rows["result"] == []
+        assert no_rows["output_type"] == every_row["output_type"]
+
+
+EVAL_STATS = "eval-stats"
+PROMPT_STATS = "run-prompt-stats"
+
+
+def _stats(client, dataset, endpoint, **params):
+    return client.get(f"/model-hub/dataset/{dataset.id}/{endpoint}/", params)
+
+
+def _result(response):
+    assert response.status_code == status.HTTP_200_OK, response.content
+    return response.json()["result"]
+
+
+def _split(dataset, name, rows=()):
+    split = DatasetSplit.objects.create(dataset=dataset, name=name)
+    DatasetSplitMembership.objects.bulk_create(
+        [DatasetSplitMembership(split=split, row=row) for row in rows]
+    )
+    return split
+
+
+@pytest.fixture
+def scored_dataset(organization, workspace, user, monkeypatch):
+    """A dataset of four rows. Its eval passes the first two and fails the
+    others; its prompt used 100 tokens on each of the first two and 300 on each
+    of the others."""
+    monkeypatch.setattr(
+        "tfc.utils.functions.run_prompt_cells_cost", lambda *_a, **_kw: 0.0
+    )
+    dataset = Dataset.objects.create(
+        name="Scoped stats", organization=organization, workspace=workspace, user=user
+    )
+    template = EvalTemplate.objects.create(
+        name=f"scoped-stats-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        config={"output": "Pass/Fail"},
+    )
+    metric = UserEvalMetric.objects.create(
+        name="Correct",
+        organization=organization,
+        workspace=workspace,
+        dataset=dataset,
+        template=template,
+        config={"mapping": {}},
+        user=user,
+    )
+    prompter = RunPrompter.objects.create(
+        name="Answer",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        model="gpt-5-mini",
+    )
+    eval_column, prompt_column = (
+        Column.objects.create(
+            name=source.name,
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=source_type.value,
+            source_id=str(source.id),
+        )
+        for source, source_type in (
+            (metric, SourceChoices.EVALUATION),
+            (prompter, SourceChoices.RUN_PROMPT),
+        )
+    )
+    rows = [Row.objects.create(dataset=dataset, order=order) for order in range(4)]
+    for order, row in enumerate(rows):
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=eval_column,
+            value="Passed" if order < 2 else "Failed",
+            status=CellStatus.PASS.value,
+        )
+        Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=prompt_column,
+            value="answer",
+            status=CellStatus.PASS.value,
+            prompt_tokens=60 if order < 2 else 200,
+            completion_tokens=40 if order < 2 else 100,
+        )
+    return dataset, rows
+
+
+class TestSummarySplits:
+    """The Summary tab's split filter covers its eval and prompt numbers."""
+
+    # The view reads each template's stats on its own thread and connection.
+    @pytest.mark.django_db(transaction=True)
+    def test_eval_stats_cover_the_selected_splits(self, auth_client, scored_dataset):
+        dataset, rows = scored_dataset
+        failing = _split(dataset, "failing", rows[2:])
+        overlapping = _split(dataset, "overlapping", rows[1:3])
+
+        def counts(**params):
+            (template,) = _result(_stats(auth_client, dataset, EVAL_STATS, **params))
+            (metric,) = template["result"]
+            return metric["total_cells"], metric["output"]["pass_count"]
+
+        assert counts() == (4, 2)
+        assert counts(split_ids=str(failing.id)) == (2, 0)
+        # Rows 1, 2 and 3: a row in both splits counts once.
+        assert counts(split_ids=f"{failing.id},{overlapping.id}") == (3, 1)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_eval_stats_of_an_empty_split_have_no_results(
+        self, auth_client, scored_dataset
+    ):
+        dataset, _ = scored_dataset
+        empty = _split(dataset, "empty")
+
+        (template,) = _result(
+            _stats(auth_client, dataset, EVAL_STATS, split_ids=str(empty.id))
+        )
+
+        assert template["result"] == []
+        assert template["total_pass_rate"] is None
+
+    @pytest.mark.django_db
+    def test_prompt_stats_cover_the_selected_splits(self, auth_client, scored_dataset):
+        dataset, rows = scored_dataset
+        long_answers = _split(dataset, "long", rows[2:])
+        empty = _split(dataset, "empty")
+
+        def tokens(**params):
+            stats = _result(_stats(auth_client, dataset, PROMPT_STATS, **params))
+            (prompt,) = stats["prompts"]
+            return stats["avg_tokens"], prompt["total_token"]
+
+        assert tokens() == (200, 200)
+        assert tokens(split_ids=str(long_answers.id)) == (300, 300)
+        assert tokens(split_ids=str(empty.id)) == (0, 0)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("endpoint", [EVAL_STATS, PROMPT_STATS])
+class TestSummaryScopeRefusals:
+    @pytest.mark.parametrize("selector", ["id", "number"])
+    def test_a_saved_version_has_no_stats_of_its_own(
+        self, auth_client, scored_dataset, endpoint, selector
+    ):
+        dataset, _ = scored_dataset
+        version = DatasetVersion.no_workspace_objects.create(dataset=dataset)
+
+        response = _stats(
+            auth_client,
+            dataset,
+            endpoint,
+            version=str(version.id) if selector == "id" else "1",
+        )
+
+        assert response.status_code == status.HTTP_409_CONFLICT, response.content
+
+    def test_an_unknown_version_is_not_found(
+        self, auth_client, scored_dataset, endpoint
+    ):
+        dataset, _ = scored_dataset
+
+        response = _stats(auth_client, dataset, endpoint, version=str(uuid.uuid4()))
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+
+    def test_a_split_of_another_dataset_is_not_found(
+        self, auth_client, scored_dataset, endpoint
+    ):
+        dataset, _ = scored_dataset
+        other = Dataset.objects.create(
+            name="Other", organization=dataset.organization, workspace=dataset.workspace
+        )
+
+        response = _stats(
+            auth_client, dataset, endpoint, split_ids=str(_split(other, "outside").id)
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+
+    @pytest.mark.parametrize(
+        "params", [{"split_ids": ""}, {"split_ids": "x"}, {"version": "0"}]
+    )
+    def test_a_malformed_scope_is_rejected(
+        self, auth_client, scored_dataset, endpoint, params
+    ):
+        dataset, _ = scored_dataset
+
+        response = _stats(auth_client, dataset, endpoint, **params)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content

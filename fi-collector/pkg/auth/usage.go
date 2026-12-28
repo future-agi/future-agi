@@ -91,11 +91,39 @@ func billingEventID(dedupKey string) string {
 	return uuid.NewSHA1(billingDedupNS, []byte(dedupKey)).String()
 }
 
-// EmitIngestion records usage for the ONE dimension the org is billed on,
+// UsageOwner is whom an event is for: the org that is billed, and the
+// workspace of the key that sent the traces. The consumer keeps the workspace
+// with the event, so that usage can be shown for each workspace; it reads it
+// from properties.workspace_id, as the Python emitter writes it.
+type UsageOwner struct {
+	OrgID       string
+	WorkspaceID string
+}
+
+// withWorkspace adds the workspace to an event's properties, a JSON object.
+// Without one the properties stay byte for byte as they are.
+func withWorkspace(properties, workspaceID string) string {
+	if workspaceID == "" {
+		return properties
+	}
+	id, err := json.Marshal(workspaceID)
+	if err != nil {
+		return properties
+	}
+	return properties[:len(properties)-1] + `,"workspace_id":` + string(id) + "}"
+}
+
+// EmitIngestion is EmitIngestionFor without a workspace.
+func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+	u.EmitIngestionFor(UsageOwner{OrgID: orgID}, numTraces, numSpans, payloadBytes, dedupKey)
+}
+
+// EmitIngestionFor records usage for the ONE dimension the org is billed on,
 // resolved from its tracing_billing_mode: storage mode → observe_add (bytes);
 // events mode → tracing_event (traces+spans). Non-empty dedupKey → deterministic
 // event_ids so re-exports bill once. Fire-and-forget; errors logged, not returned.
-func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+func (u *UsageEmitter) EmitIngestionFor(owner UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string) {
+	orgID := owner.OrgID
 	if u == nil {
 		return
 	}
@@ -121,7 +149,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 					"event_type": "observe_add",
 					"timestamp":  now,
 					"amount":     strconv.FormatInt(payloadBytes, 10),
-					"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
+					"properties": withWorkspace(fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 				}
 			}
 			return nil
@@ -137,7 +165,7 @@ func (u *UsageEmitter) EmitIngestion(orgID string, numTraces, numSpans int, payl
 				"event_type": "tracing_event",
 				"timestamp":  now,
 				"amount":     strconv.Itoa(tracingUnits),
-				"properties": fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes),
+				"properties": withWorkspace(fmt.Sprintf(`{"traces":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, tracingUnits, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 			}
 		}
 		return nil
@@ -295,8 +323,8 @@ const (
 )
 
 // BillRawKey is the Redis key that forces raw storage billing while it
-// exists, without a deploy (the trajectory_store_gate command sets it). The
-// collector reads it at most every billRawCacheTTL.
+// exists, without a deploy (the trajectory_bill_raw management command sets
+// and clears it). The collector reads it at most every billRawCacheTTL.
 const BillRawKey = "fi:trajectory:bill_raw"
 
 const billRawCacheTTL = 10 * time.Second
@@ -320,6 +348,7 @@ type StorageUsageProperties struct {
 	ItemMetaBytes     int64    `json:"item_meta_bytes"`
 	PromotedCopyBytes int64    `json:"promoted_copy_bytes"`
 	ProjectIDs        []string `json:"project_ids"`
+	WorkspaceID       string   `json:"workspace_id,omitempty"`
 }
 
 // Amount is the billed amount for the properties' basis.
@@ -330,17 +359,23 @@ func (p StorageUsageProperties) Amount() int64 {
 	return p.RawBytes
 }
 
-// BilledClaim makes a storage event claim "first billed" for its event_id in
-// the same MULTI/EXEC as its XADD: SET KeyPrefix+event_id "1" NX EX TTL. The
-// claim is first when the SET wrote the key. Each claim is its own key and
-// expires on its own; TTL must be positive.
+// BilledClaim makes a storage event claim "first billed" for its
+// (org_id, event_id) in the same MULTI/EXEC as its XADD:
+// SET KeyPrefix+org_id+":"+event_id "1" NX EX TTL (or KeyPrefix+event_id when
+// org_id is empty). The claim is first when the SET wrote the key. Each claim
+// is its own key and expires on its own; TTL must be positive.
 type BilledClaim struct {
 	KeyPrefix string
 	TTL       time.Duration
 }
 
-// key is the claim key of event id.
-func (c *BilledClaim) key(id string) string { return c.KeyPrefix + id }
+// key is the per-organisation claim key of event id.
+func (c *BilledClaim) key(orgID, id string) string {
+	if orgID == "" {
+		return c.KeyPrefix + id
+	}
+	return c.KeyPrefix + orgID + ":" + id
+}
 
 // StorageUsageRecord is one storage-mode observe_add event.
 type StorageUsageRecord struct {
@@ -414,7 +449,7 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 		}
 		id := billingEventID(r.DedupKey)
 		if r.Claim != nil {
-			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(id), "1", r.Claim.TTL)
+			cmds[i].claim = pipe.SetNX(ctx, r.Claim.key(r.OrgID, id), "1", r.Claim.TTL)
 		}
 		cmds[i].xadd = pipe.XAdd(ctx, &redis.XAddArgs{
 			Stream: usageStreamKey,
@@ -505,9 +540,10 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // during a Redis stall with a full queue the caller can wait up to that
 // deadline.
 //
-// "Never dropped" means never discarded before a write is attempted. There is
-// no spool or retry: when Redis is unavailable or refuses the write, the
-// claimed event is lost, as ordinary usage is on dev. Every such loss is
+// "Never dropped" means never discarded before a write is attempted, unless
+// maxKeptUsage events wait for Redis already. When Redis does not take an event of
+// the worker's batch, it waits in memory and is sent again (keptUsage), as ordinary
+// usage is; on the other paths it is lost. Every loss is
 // counted under the reason for the path whose write failed (ClaimedFailedBatch,
 // ClaimedFailedInline, ClaimedFailedClose or, with no buffered worker,
 // ClaimedFailedUnbuffered in UsageSnapshot) and logged as a "usage loss" line
@@ -520,15 +556,22 @@ func claimFirst(claim *redis.BoolCmd) bool {
 // duplicate claim or a refused write counts nothing. The branches above that
 // take EmitIngestion count through it, as on dev.
 func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
+	u.EmitIngestionClaimedFor(UsageOwner{OrgID: orgID}, numTraces, numSpans, payloadBytes, dedupKey, claim)
+}
+
+// EmitIngestionClaimedFor is EmitIngestionClaimed with the workspace of the
+// key, as EmitIngestionFor writes it.
+func (u *UsageEmitter) EmitIngestionClaimedFor(owner UsageOwner, numTraces, numSpans int, payloadBytes int64, dedupKey string, claim *BilledClaim) {
 	if u == nil {
 		return
 	}
+	orgID := owner.OrgID
 	if claim == nil || dedupKey == "" {
-		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		u.EmitIngestionFor(owner, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
 	if u.ingestionBillingMode(orgID) != "storage" {
-		u.EmitIngestion(orgID, numTraces, numSpans, payloadBytes, dedupKey)
+		u.EmitIngestionFor(owner, numTraces, numSpans, payloadBytes, dedupKey)
 		return
 	}
 	if payloadBytes <= 0 {
@@ -545,10 +588,10 @@ func (u *UsageEmitter) EmitIngestionClaimed(orgID string, numTraces, numSpans in
 				"event_type": "observe_add",
 				"timestamp":  now,
 				"amount":     strconv.FormatInt(payloadBytes, 10),
-				"properties": fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes),
+				"properties": withWorkspace(fmt.Sprintf(`{"spans":%d,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, numSpans, payloadBytes, payloadBytes, payloadBytes), owner.WorkspaceID),
 			}
 		},
-		claimKey: claim.key(id),
+		claimKey: claim.key(orgID, id),
 		claimTTL: claim.TTL,
 		// The monthly ingest byte counter EmitIngestion keeps.
 		counter: &ingestBytesDelta{key: ObserveIngestKey(orgID, nowTime), bytes: payloadBytes},

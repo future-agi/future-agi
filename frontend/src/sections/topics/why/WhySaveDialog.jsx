@@ -67,7 +67,12 @@ function topicOf(value) {
 // while they load. MenuItems the select holds itself, not a component.
 function lensItems(lens, read) {
   const items = [
-    <ListSubheader key={`lens-${lens.id}`}>{lens.name}</ListSubheader>,
+    <ListSubheader
+      key={`lens-${lens.id}`}
+      sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+    >
+      {lens.name}
+    </ListSubheader>,
   ];
   if (!read || read.isPending) {
     items.push(

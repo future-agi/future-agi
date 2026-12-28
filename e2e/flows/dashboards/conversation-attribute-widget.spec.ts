@@ -36,7 +36,7 @@ type Property = { property_id: string; property_kind: string; category: string; 
   source: string; type: string; output_type: string; role: string; data_type?: string;
   attribute_types?: string[]; attribute_types_exact?: boolean; allowed_aggregations?: string[] };
 type CatalogBody = { result: { metrics: Property[]; query_complete: boolean; has_more: boolean; next_cursor: string | null } };
-type Value = { value: string; label: string; type?: string };
+type Value = { value: string; label: string; type?: string; count?: number };
 type ValueBody = { result: { values: Value[]; query_complete: boolean; query_status: string;
   has_more: boolean; next_cursor: string | null; browse_status: string; query_window_start?: string; query_window_end?: string } };
 type Receipt<T> = { path: string; method: string; input: Wire; body?: T; status: number; scope: Scope; authorized: boolean;
@@ -311,7 +311,11 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
       source: 'traces', project_ids: project, page_size: 10, ...(search ? { search } : {}),
       ...(property.property_kind === 'custom_attribute' ? { attribute_type: 'string' } : {}) });
     const callOptions = (labels: string[]): Value[] => labels.map(value => ({ value, label: value, type: 'string' }));
-    const kindOptions = ['chain', 'conversation', 'llm'].map(value => ({ value, label: value }));
+    // Beside each kind, the sessions that carried it this week; these traces have none, so each counts
+    // as one (filter_value_counts.py). The list reads the actor's whole workspace, traces A, B, N and
+    // S: N's root is the chain, the other three roots are conversations, and all four have an llm child.
+    const kindOptions: Value[] = Object.entries({ chain: 1, conversation: 3, llm: 4 })
+      .map(([value, count]) => ({ value, label: value, count }));
     const assertTypedValues = (body: ValueBody, expected: Value[]) => {
       expect(body.result).toMatchObject({ ...catalogMetadata, has_more: false, next_cursor: null, browse_status: 'exhausted',
         attribute_types: expected.length ? ['string'] : [], attribute_types_exact: false, attribute_type: 'string' });

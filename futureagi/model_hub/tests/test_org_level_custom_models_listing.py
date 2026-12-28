@@ -43,6 +43,7 @@ LIST_URL = "/model-hub/custom-models/"
 SIMPLIFIED_LIST_URL = "/model-hub/custom-models/list/"
 EDIT_URL = "/model-hub/custom_models/edit/"
 DELETE_URL = "/model-hub/custom_models/delete/"
+MODELS_LIST_URL = "/model-hub/api/models_list/"
 
 TEST_PASSWORD = "Synthetic-Password-123!"
 # The last four characters of each fake key below hold a letter outside a-f.
@@ -525,6 +526,50 @@ def test_non_default_workspace_lists_org_models_read_only_without_credentials(
     assert sibling_detail.status_code == status.HTTP_404_NOT_FOUND
     foreign_detail = client.get(_detail_url(env.foreign_org_model.id))
     assert foreign_detail.status_code == status.HTTP_404_NOT_FOUND
+
+
+@pytest.mark.parametrize("workspace_kind", ["default", "non_default"])
+def test_model_picker_offers_an_org_level_custom_model_in_every_workspace(
+    org_model_env, workspace_kind
+):
+    """No provider key is saved for the model's provider: its own row makes it
+    available, in the default workspace and in any other one."""
+    env = org_model_env
+    workspace = env.default_ws if workspace_kind == "default" else env.non_default_ws
+    client = _jwt_client(env.owner, env.org, workspace)
+
+    resp = client.get(MODELS_LIST_URL, {"name": env.org_custom_model.user_model_id})
+
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    (row,) = resp.data["results"]
+    assert row["model_name"] == env.org_custom_model.user_model_id
+    assert row["is_available"] is True
+
+
+def test_model_picker_ignores_custom_models_of_a_sibling_workspace(org_model_env):
+    """A sibling workspace's model does not make its provider available."""
+    env = org_model_env
+    _create_custom_model(
+        env.org,
+        workspace=env.default_ws,
+        user=env.owner,
+        name=f"default-ws-claude-{uuid.uuid4().hex[:6]}",
+        provider="anthropic",
+        key_config={"key": WS_OPENAI_CRED},
+    )
+
+    def availability(workspace):
+        client = _jwt_client(env.owner, env.org, workspace)
+        resp = client.get(MODELS_LIST_URL, {"search": "anthropic/claude"})
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        return {
+            row["is_available"]
+            for row in resp.data["results"]
+            if row["providers"] == "anthropic"
+        }
+
+    assert availability(env.default_ws) == {True}
+    assert availability(env.non_default_ws) == {False}
 
 
 @pytest.mark.parametrize("workspace_kind", ["default", "non_default"])

@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import struct
 import time
 import uuid
@@ -28,6 +29,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
 from django.core.cache import cache
 from django.dispatch import Signal
+from urllib3.exceptions import NewConnectionError
 
 from agentcc import mcp_features
 from agentcc.models.org_config import AgentccOrgConfig
@@ -35,6 +37,10 @@ from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.mcp_credentials import SERVER_ID
 
 PROTOCOL = "signed-webhook-v1"
+TENANT_ASSERTION_HEADER = "X-Omega-Tenant-Assertion"
+TENANT_ASSERTION_SCHEMA_VERSION = "omega-tenant-assertion/v1"
+TENANT_ASSERTION_TOLERANCE_SECONDS = 300
+_TENANT_ASSERTION_RE = re.compile(r"^t=(\d{1,12}),v1=([0-9a-f]{64})$")
 MAX_BODY_BYTES = 1 << 20
 MAX_ID_CHARS = 256
 MAX_CLOCK_SKEW_SECONDS = 300
@@ -42,6 +48,10 @@ DELIVERY_TTL_SECONDS = 7 * 24 * 3600
 INFLIGHT_LOCK_TTL_SECONDS = 30
 DISPATCH_TIMEOUT_SECONDS = 10.0
 MAX_AGENT_DELIVERIES_INDEX = 200
+# The agent server remembers a dispatch by its key for 24 hours from the first
+# one it got. A dispatch without an answer is not repeated after that, less a
+# margin: the run may have started, and it would start a second time.
+UNANSWERED_REPEAT_SECONDS = 24 * 3600 - 300
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +69,12 @@ connector_trigger_delivered = Signal()
 class TriggerDispatchError(Exception):
     """Raised when a verified delivery cannot be dispatched to start an agent run."""
 
-    def __init__(self, status: int, code: str) -> None:
+    def __init__(self, status: int, code: str, *, may_run: bool = False) -> None:
         super().__init__(code)
         self.status = status
         self.code = code
+        # The run may have started although this dispatch has no answer.
+        self.may_run = may_run
 
 
 def _omega_ee_base_url() -> str:
@@ -100,6 +112,90 @@ def _omega_ee_internal_token() -> str:
     ).strip()
 
 
+def _omega_trigger_assertion_secret(fallback_token: str) -> str:
+    configured_secret = (
+        getattr(settings, "OMEGA_TRIGGER_ASSERTION_SECRET", "")
+        if getattr(settings, "configured", False)
+        else ""
+    )
+    return (
+        os.getenv("OMEGA_TRIGGER_ASSERTION_SECRET")
+        or configured_secret
+        or fallback_token
+    ).strip()
+
+
+def _valid_tenant_assertion_org_id(org_id: str | None) -> bool:
+    return (
+        isinstance(org_id, str)
+        and 0 < len(org_id) <= MAX_ID_CHARS
+        and org_id == org_id.strip()
+        and "\n" not in org_id
+        and "\r" not in org_id
+        and "\x00" not in org_id
+    )
+
+
+def sign_tenant_assertion(
+    secret: str | bytes,
+    org_id: str,
+    raw_body: bytes,
+    *,
+    timestamp: int | None = None,
+) -> str:
+    """Sign ``(org_id, timestamp, sha256(raw_body))`` for ``X-Omega-Tenant-Assertion``."""
+    secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
+    if not secret_bytes:
+        raise ValueError("Tenant assertion secret must not be empty.")
+    if not _valid_tenant_assertion_org_id(org_id):
+        raise ValueError("Tenant assertion org_id must be a non-empty single-line id.")
+    ts = int(time.time()) if timestamp is None else timestamp
+    if type(ts) is not int or ts < 0:
+        raise ValueError("Tenant assertion timestamp must be a non-negative integer.")
+    body_sha256 = hashlib.sha256(raw_body).hexdigest()
+    canonical = (
+        f"{TENANT_ASSERTION_SCHEMA_VERSION}\n{org_id}\n{ts}\n{body_sha256}"
+    ).encode()
+    digest = hmac.new(secret_bytes, canonical, hashlib.sha256).hexdigest()
+    return f"t={ts},v1={digest}"
+
+
+def verify_tenant_assertion(
+    header: str | None,
+    org_id: str | None,
+    raw_body: bytes,
+    secret: str | bytes,
+    *,
+    now: int | None = None,
+    tolerance_seconds: int = TENANT_ASSERTION_TOLERANCE_SECONDS,
+) -> tuple[bool, str]:
+    """Verify ``X-Omega-Tenant-Assertion`` matching Omega EE's constant-time contract."""
+    if not isinstance(header, str) or not header.strip():
+        return False, "tenant_assertion_required"
+    if not _valid_tenant_assertion_org_id(org_id):
+        return False, "tenant_assertion_invalid"
+    secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
+    if not secret_bytes:
+        return False, "tenant_assertion_invalid"
+    match = _TENANT_ASSERTION_RE.fullmatch(header.strip())
+    if match is None:
+        return False, "tenant_assertion_invalid"
+    ts = int(match.group(1))
+    given_hex = match.group(2)
+    body_sha256 = hashlib.sha256(raw_body).hexdigest()
+    canonical = (
+        f"{TENANT_ASSERTION_SCHEMA_VERSION}\n{org_id}\n{ts}\n{body_sha256}"
+    ).encode()
+    expected_hex = hmac.new(secret_bytes, canonical, hashlib.sha256).hexdigest()
+    # Compare MAC before clock check so forged assertions learn nothing from error codes.
+    if not hmac.compare_digest(given_hex, expected_hex):
+        return False, "tenant_assertion_invalid"
+    now_ts = int(time.time()) if now is None else now
+    if abs(now_ts - ts) > tolerance_seconds:
+        return False, "tenant_assertion_expired"
+    return True, "ok"
+
+
 def _valid_dispatch_base_url(url: str) -> bool:
     parsed = urlparse(url)
     return parsed.scheme in ("http", "https") and bool(parsed.netloc)
@@ -122,6 +218,49 @@ def _extract_dispatched_run_id(body: Any, fallback: str) -> str:
     if isinstance(top_id, str) and top_id.strip():
         return top_id.strip()
     return fallback
+
+
+def _never_sent(exc: requests.RequestException) -> bool:
+    """Whether no connection was made, so that nothing can have started."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    reason = getattr(exc.args[0], "reason", None) if exc.args else None
+    return isinstance(reason, NewConnectionError)
+
+
+def _error_of(resp: requests.Response) -> Mapping:
+    try:
+        body = resp.json()
+    except ValueError:
+        return {}
+    error = body.get("error") if isinstance(body, Mapping) else None
+    return error if isinstance(error, Mapping) else {}
+
+
+def _still_in_progress(resp: requests.Response) -> bool:
+    """Whether an earlier dispatch of the same delivery is still being answered."""
+    return _error_of(resp).get("code") == "idempotency_key_in_progress"
+
+
+def _needs_somebody(resp: requests.Response) -> bool:
+    """Whether the agent server refuses the run until somebody changes something.
+
+    Such an event is not kept for a day. A limit that soon frees itself is not meant:
+    the server names a time to try again, too many runs are active, or the
+    messages of the day are used up.
+    """
+    if resp.status_code == 422:
+        return True
+    error = _error_of(resp)
+    if resp.status_code not in (402, 429) or not error or "Retry-After" in resp.headers:
+        return False
+    if error.get("code") == "chat_quota_exhausted":
+        return False
+    detail = error.get("detail")
+    detail = detail if isinstance(detail, Mapping) else {}
+    remedy = detail.get("remedy")
+    action = remedy.get("action") if isinstance(remedy, Mapping) else None
+    return detail.get("dimension") != "concurrentTasks" and action != "free_a_slot"
 
 
 def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
@@ -165,6 +304,17 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
             },
         },
     }
+    raw_body = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assertion_secret = _omega_trigger_assertion_secret(token)
+    tenant_assertion = sign_tenant_assertion(
+        assertion_secret,
+        delivery.org_id,
+        raw_body,
+    )
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
@@ -172,6 +322,7 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         "X-Omega-Api-Key": token,
         "Idempotency-Key": correlation_id,
         "X-Omega-Org": delivery.org_id,
+        TENANT_ASSERTION_HEADER: tenant_assertion,
     }
     ca_file = (os.getenv("OMEGA_HOST_EVENTS_CA_FILE") or "").strip()
     verify_tls: bool | str = ca_file if ca_file else True
@@ -180,7 +331,7 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
     try:
         resp = requests.post(
             target_url,
-            json=payload,
+            data=raw_body,
             headers=headers,
             timeout=DISPATCH_TIMEOUT_SECONDS,
             allow_redirects=False,
@@ -194,7 +345,9 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
             delivery.delivery_id,
             type(exc).__name__,
         )
-        raise TriggerDispatchError(503, "dispatch_unavailable") from exc
+        raise TriggerDispatchError(
+            503, "dispatch_unavailable", may_run=not _never_sent(exc)
+        ) from exc
 
     if 200 <= resp.status_code < 300:
         try:
@@ -210,11 +363,19 @@ def dispatch_delivery_to_omega_ee(delivery: ConnectorTriggerDelivery) -> str:
         delivery.delivery_id,
         resp.status_code,
     )
+    if resp.status_code == 409 and _still_in_progress(resp):
+        raise TriggerDispatchError(503, "dispatch_in_progress", may_run=True)
     if resp.status_code in (400, 404, 409):
         raise TriggerDispatchError(resp.status_code, "dispatch_rejected")
     if resp.status_code in (401, 403):
         raise TriggerDispatchError(502, "dispatch_rejected")
-    raise TriggerDispatchError(503, "dispatch_unavailable")
+    if _needs_somebody(resp):
+        # The gateway knows this code, and gives the event up after 30 seconds.
+        raise TriggerDispatchError(503, "dispatch_refused")
+    # A proxy answers 502 and 504 for a request that the server may have got.
+    raise TriggerDispatchError(
+        503, "dispatch_unavailable", may_run=resp.status_code in (502, 504)
+    )
 
 
 @dataclass(frozen=True)
@@ -595,9 +756,17 @@ def verify_and_accept_delivery(
             sender=ConnectorTriggerDelivery
         )
         if ee_configured:
+            unanswered_key = f"{delivery_key}:unanswered"
+            first = cache.add(unanswered_key, now_unix, timeout=DELIVERY_TTL_SECONDS)
+            since = now_unix if first else cache.get(unanswered_key, now_unix)
+            if now_unix - since >= UNANSWERED_REPEAT_SECONDS:
+                return DeliveryOutcome(status=409, body={"error": "outcome_unknown"})
             try:
                 run_id = dispatch_delivery_to_omega_ee(delivery)
             except TriggerDispatchError as exc:
+                # Only this dispatch is known to have started nothing.
+                if first and not exc.may_run:
+                    cache.delete(unanswered_key)
                 return DeliveryOutcome(status=exc.status, body={"error": exc.code})
             delivery = replace(delivery, run_id=run_id)
             if has_signal_listeners:

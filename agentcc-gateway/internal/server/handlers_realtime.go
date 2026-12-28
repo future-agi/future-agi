@@ -218,7 +218,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 	providerConn, _, err := dialer.DialContext(r.Context(), providerURL, providerHeaders)
 	if err != nil {
 		rh.tracker.Release(orgID)
-		safeErr := models.RedactCredentials(err.Error())
+		safeErr := models.RedactForCaller(err.Error())
 		closeMsg := websocket.FormatCloseMessage(4502, "Unable to connect to upstream provider: "+safeErr)
 		clientConn.WriteControl(websocket.CloseMessage, closeMsg, time.Now().Add(2*time.Second))
 		clientConn.Close()
@@ -283,7 +283,7 @@ func (rh *RealtimeHandler) HandleRealtime(w http.ResponseWriter, r *http.Request
 		"input_tokens", usage.InputTokens,
 		"output_tokens", usage.OutputTokens,
 		"messages", usage.TotalMessages,
-		"close_reason", session.CloseReason,
+		"close_reason", session.Reason(),
 	)
 
 	rh.tracker.Release(orgID)

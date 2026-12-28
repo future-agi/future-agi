@@ -68,6 +68,12 @@ export function creditLimitInputValue(value: CreditAmount): string {
 
 export const CREDIT_LIMIT_INPUT_ERROR =
   "Enter a number of credits from 0.01, with up to 2 decimals.";
+export const CREDIT_LIMIT_NOT_A_NUMBER_ERROR =
+  "Enter a valid number of credits.";
+export const CREDIT_LIMIT_TOO_SMALL_ERROR = "Enter at least 0.01 credits.";
+export const CREDIT_LIMIT_TOO_LARGE_ERROR = `Enter ${MAX_RUN_CREDITS.toLocaleString("en-US")} credits or less.`;
+export const CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR =
+  "Use at most 2 decimal places.";
 
 const CREDIT_LIMIT_TEXT = /^\d+(\.\d{1,2})?$/;
 
@@ -82,12 +88,21 @@ export function parseCreditLimitInput(raw: string): {
 } {
   const trimmed = raw.trim();
   if (!trimmed) return { value: null, error: null };
-  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!DECIMAL_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
   }
   const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0.01 || value > MAX_RUN_CREDITS) {
-    return { value: null, error: CREDIT_LIMIT_INPUT_ERROR };
+  if (!Number.isFinite(value)) {
+    return { value: null, error: CREDIT_LIMIT_NOT_A_NUMBER_ERROR };
+  }
+  if (value < 0.01) {
+    return { value: null, error: CREDIT_LIMIT_TOO_SMALL_ERROR };
+  }
+  if (value > MAX_RUN_CREDITS) {
+    return { value: null, error: CREDIT_LIMIT_TOO_LARGE_ERROR };
+  }
+  if (!CREDIT_LIMIT_TEXT.test(trimmed)) {
+    return { value: null, error: CREDIT_LIMIT_TOO_MANY_DECIMALS_ERROR };
   }
   return { value, error: null };
 }
@@ -175,12 +190,15 @@ export function formatCostTimestamp(iso: string | null | undefined): string {
 async function fetchRunCostDetail(
   executionId: string,
   knownJobId: string | null,
+  { signal }: { signal?: AbortSignal } = {},
 ): Promise<{ jobId: string | null; cost: RunCostDetailApi | null }> {
   if (knownJobId) {
-    const job = (await getHarnessJob(knownJobId)) as HarnessJobReadApi;
+    const job = (await getHarnessJob(knownJobId, {
+      signal,
+    })) as HarnessJobReadApi;
     return { jobId: job?.job?.job_id ?? knownJobId, cost: job?.cost ?? null };
   }
-  const jobs = (await listHarnessJobs()) as HarnessJobReadApi[];
+  const jobs = (await listHarnessJobs({ signal })) as HarnessJobReadApi[];
   if (!Array.isArray(jobs)) return { jobId: null, cost: null };
   const match = jobs.find(
     (item) => item?.platform?.test_execution_id === executionId,
@@ -233,17 +251,20 @@ export function useRunCostDetail(
           (resolvedJobIdRef.current !== null &&
             event.job_id === String(resolvedJobIdRef.current)))),
     onInvalidate: () => {
-      queryClient.invalidateQueries({ queryKey: runCostDetailKey(executionId) });
+      queryClient.invalidateQueries({
+        queryKey: runCostDetailKey(executionId),
+      });
     },
   });
 
   return useQuery<RunCostDetailApi | null>({
     queryKey: runCostDetailKey(executionId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!executionId) return null;
       const result = await fetchRunCostDetail(
         executionId,
         resolvedJobIdRef.current,
+        { signal },
       );
       if (result.jobId) resolvedJobIdRef.current = result.jobId;
       return result.cost;
@@ -264,7 +285,6 @@ export function useRunCostDetail(
     meta: { errorHandled: true },
   });
 }
-
 
 export const RUN_COST_STATE = Object.freeze({
   PROVISIONAL: "provisional",
@@ -293,8 +313,16 @@ export const runCostPath = (executionId: string) =>
 export const runCostKey = (executionId: string | null | undefined) =>
   ["simulation-run-cost", executionId] as const;
 
+interface RunCostQuery {
+  state?: {
+    data?: { state?: string } | null;
+    dataUpdateCount?: number;
+    errorUpdateCount?: number;
+  };
+}
+
 export function provisionalPollIntervalMs(
-  query: any,
+  query: RunCostQuery | null | undefined,
   backoffSchedule: readonly number[] = RUN_COST_PROVISIONAL_BACKOFF_MS,
 ): number | false {
   if (query?.state?.data?.state !== RUN_COST_STATE.PROVISIONAL) {
@@ -333,7 +361,7 @@ export function useRunCost(
     refetchInterval !== undefined
       ? refetchInterval
       : pollWhileProvisional
-        ? (query: unknown) => provisionalPollIntervalMs(query)
+        ? (query: RunCostQuery) => provisionalPollIntervalMs(query)
         : false;
 
   const query = useQuery({

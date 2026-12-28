@@ -18,6 +18,7 @@ import { getTraceGridRowId } from "../traceGridRowId";
 
 const harness = vi.hoisted(() => ({
   emptyFilters: [],
+  navigate: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
     registerGetViewConfig: vi.fn(),
@@ -51,7 +52,7 @@ vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => harness.navigate,
   useParams: () => harness.params,
 }));
 
@@ -535,5 +536,103 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
       });
       expect(harness.callLogsAutoRefresh).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("omits onSaveAsNewView in user mode and passes a handler in project mode", async () => {
+    const userClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    harness.params = { userId: "user-1" };
+    harness.toolbarProps = [];
+
+    const userView = render(
+      <QueryClientProvider client={userClient}>
+        <ThemeProvider theme={createTheme()}>
+          <LLMTracingView mode="user" />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
+    expect(
+      harness.toolbarProps[harness.toolbarProps.length - 1].onSaveAsNewView,
+    ).toBeUndefined();
+    userView.unmount();
+
+    const projectClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    harness.params = { observeId: "proj-1" };
+    harness.toolbarProps = [];
+
+    const projectView = render(
+      <QueryClientProvider client={projectClient}>
+        <ThemeProvider theme={createTheme()}>
+          <LLMTracingView mode="project" />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
+    expect(
+      typeof harness.toolbarProps[harness.toolbarProps.length - 1]
+        .onSaveAsNewView,
+    ).toBe("function");
+    projectView.unmount();
+  });
+
+  it("keeps date window query params when switching Group-by to Sessions in user mode", async () => {
+    const sessionWindow = JSON.stringify({
+      dateFilter: ["2026-11-02 00:00:00", "2026-11-09 23:59:59"],
+      dateOption: "7D",
+    });
+    const traceWindow = JSON.stringify({
+      dateFilter: ["2026-11-01 00:00:00", "2026-11-08 23:59:59"],
+      dateOption: "7D",
+    });
+    const spanWindow = JSON.stringify({
+      dateFilter: ["2026-10-20 00:00:00", "2026-10-27 23:59:59"],
+      dateOption: "Custom",
+    });
+    const current = new URLSearchParams({
+      userTab: "traces",
+      selectedTab: "spans",
+      sessionDateFilter: sessionWindow,
+      primaryTraceDateFilter: traceWindow,
+      primarySpanDateFilter: spanWindow,
+    });
+    window.history.replaceState({}, "", `/dashboard/users/user-1?${current}`);
+    harness.navigate.mockReset();
+
+    try {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider theme={createTheme()}>
+            <LLMTracingView mode="user" userIdForUserMode="user-1" />
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(harness.toolbarProps.length).toBeGreaterThan(0),
+      );
+      act(() => {
+        harness.toolbarProps.at(-1).onGroupByChange("sessions");
+      });
+
+      expect(harness.navigate).toHaveBeenCalledTimes(1);
+      const dest = harness.navigate.mock.calls[0][0];
+      expect(dest.pathname).toBe("/dashboard/users/user-1");
+      const next = new URLSearchParams(dest.search);
+      expect(next.get("userTab")).toBe("sessions");
+      expect(next.get("sessionDateFilter")).toBe(sessionWindow);
+      expect(next.get("primaryTraceDateFilter")).toBe(traceWindow);
+      expect(next.get("primarySpanDateFilter")).toBe(spanWindow);
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
   });
 });

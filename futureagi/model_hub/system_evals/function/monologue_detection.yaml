@@ -1,0 +1,139 @@
+eval_id: 264
+name: monologue_detection
+display_name: "Monologue Detection"
+description: Flags extended agent-only speech turns exceeding duration or word thresholds and returns 1 - monologue_share so higher scores mean concise turns.
+criteria: Measures the fraction of agent turns that stay within acceptable speech duration and word limits; zero monologue flags scores 1.0.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  function_params_schema:
+    max_turn_seconds:
+      type: number
+      default: 30.0
+      minimum: 1
+    max_turn_words:
+      type: integer
+      default: 90
+      minimum: 1
+  config_params_desc:
+    output: Transcript JSON list or call payload dict (or injected via call_metrics).
+    max_turn_seconds: Maximum duration in seconds before an agent turn is flagged as a monologue (default 30).
+    max_turn_words: Maximum word count before an agent turn is flagged as a monologue (default 90).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        max_sec = _parse_num(kwargs.get("max_turn_seconds", 30.0), "max_turn_seconds")
+        max_words = _parse_num(kwargs.get("max_turn_words", 90), "max_turn_words")
+        if max_sec <= 0 or max_words <= 0:
+            raise ValueError("Monologue thresholds must be positive")
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        flagged = None
+        total = None
+        if isinstance(metrics, dict):
+            if (
+                metrics.get("monologue_count") is not None
+                and metrics.get("agent_turns") is not None
+            ):
+                flagged = _parse_num(metrics["monologue_count"], "monologue_count")
+                total = _parse_num(metrics["agent_turns"], "agent_turns")
+
+        if flagged is None or total is None:
+            turns = payload.get("transcript") if isinstance(payload, dict) else payload
+            if isinstance(turns, list):
+                f_cnt = 0
+                a_cnt = 0
+                for turn in turns:
+                    if not isinstance(turn, dict):
+                        continue
+                    role = str(turn.get("role") or "").strip().lower()
+                    if role not in ("assistant", "agent"):
+                        continue
+                    a_cnt += 1
+                    is_mono = False
+                    if turn.get("duration_ms") is not None:
+                        dur = _parse_num(turn["duration_ms"], "duration_ms") / 1000.0
+                        if dur < 0:
+                            raise ValueError("Turn duration must be non-negative")
+                        if dur > max_sec:
+                            is_mono = True
+                    elif turn.get("start_ms") is not None and turn.get("end_ms") is not None:
+                        dur = (
+                            _parse_num(turn["end_ms"], "end_ms")
+                            - _parse_num(turn["start_ms"], "start_ms")
+                        ) / 1000.0
+                        if dur < 0:
+                            raise ValueError("Turn duration must be non-negative")
+                        if dur > max_sec:
+                            is_mono = True
+                    text = str(turn.get("content") or turn.get("text") or "").strip()
+                    if text and len(text.split()) > max_words:
+                        is_mono = True
+                    if is_mono:
+                        f_cnt += 1
+                if a_cnt > 0:
+                    flagged = float(f_cnt)
+                    total = float(a_cnt)
+
+        if flagged is None or total is None or total == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no agent turns or monologue metrics provided",
+            }
+        if flagged < 0 or total < 0 or flagged > total:
+            raise ValueError(
+                "Invalid metrics: require 0 <= monologue_count <= agent_turns"
+            )
+
+        rate = flagged / total
+        score = round(max(0.0, min(1.0, 1.0 - rate)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Monologue detection: {int(flagged)}/{int(total)} agent turns "
+                f"exceeded limits ({max_sec:g}s / {int(max_words)} words; "
+                f"score {score:.4f})"
+            ),
+        }

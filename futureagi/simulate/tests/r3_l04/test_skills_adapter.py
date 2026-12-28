@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from accounts.models import Organization
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import manifest_digest
 from model_hub.services.skills_hub.r3.native_reducer import planned_matrix
@@ -13,6 +14,7 @@ from model_hub.services.skills_hub.v11.inventory import fingerprint
 from simulate.services.skills_context_adapter import (
     ENTRYPOINT_MODULE,
     PROTOCOL,
+    NativeExecutionSpec,
     build_execution_spec,
     validate_native_configuration,
     validate_native_result_receipt,
@@ -197,6 +199,41 @@ def health_for(spec):
         "separate_writable_state": True,
         "controlled_paid_egress": True,
     }
+
+
+@pytest.mark.django_db
+def test_native_health_is_recorded_only_for_an_open_attempt(
+    organization: Organization, spec: NativeExecutionSpec
+) -> None:
+    from django.test import TestCase
+
+    from model_hub.services.skills_hub.r3 import native_runs
+    from simulate.services.hosted_harness import create_hosted_job, register_attempt
+    from simulate.tests.test_hosted_harness_channels import _payload
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="native-health"
+    )
+    capability = register_attempt(job.pk, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+    job.schema_version = native_runs.SCHEMA_VERSION
+    job.payload = {"skills_context": spec.guest_payload()}
+    job.save(update_fields=["schema_version", "payload"])
+    health = health_for(spec)
+    assert native_runs.record_guest_health(attempt=attempt, health=health) == {
+        "accepted": True
+    }
+    attempt.refresh_from_db()
+    before = (attempt.heartbeat_at, attempt.sandbox_runtime)
+    job.credentials_revoked_through = attempt.attempt_number
+    job.save(update_fields=["credentials_revoked_through"])
+    with TestCase.captureOnCommitCallbacks() as callbacks:
+        with pytest.raises(SkillsHubError) as refused:
+            native_runs.record_guest_health(attempt=attempt, health=health)
+    assert (refused.value.code, refused.value.status) == ("attempt_closed", 409)
+    assert not callbacks
+    attempt.refresh_from_db()
+    assert (attempt.heartbeat_at, attempt.sandbox_runtime) == before
 
 
 def test_actual_guest_identity_state_and_isolation_must_match(spec):

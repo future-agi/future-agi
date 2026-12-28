@@ -308,7 +308,7 @@ class ObserveFilterValueCountsView(APIView):
                 _minute(end),
             )
             try:
-                rows, _ = _cached_count(
+                rows, lower_bound = _cached_count(
                     key,
                     VALUE_TTL,
                     lambda item=item: users_service.count_view(
@@ -328,5 +328,8 @@ class ObserveFilterValueCountsView(APIView):
                 if not counts:
                     return self._gm.custom_error_response(503, CANT_COUNT)
                 break
-            counts[value] = rows
+            # A count that did not finish is not this value's count (it can be
+            # 0), and the response has no way to say so: the value is left out.
+            if not lower_bound:
+                counts[value] = rows
         return self._gm.success_response({"counts": counts})

@@ -21,6 +21,7 @@ const response = (alsoMoved) => ({
     effect: 0.08,
     p: 0.01,
     share: 0.6,
+    later_share: 0.7,
     balance: { dimension: [], balanced: true },
     reweighted_effect: 0.08,
     also_moved: alsoMoved,

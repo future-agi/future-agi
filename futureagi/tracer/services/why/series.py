@@ -17,7 +17,9 @@ EVAL_METRIC = "eval_metric"
 # ``{type, task_id, config_id, label}``, read from Postgres.
 ASK_ANSWER = "ask_answer"
 METRIC_TYPES = (SYSTEM_METRIC, EVAL_METRIC, ASK_ANSWER)
-# Metrics that are zero when no span arrives; a stop in traffic must show.
+# Metrics that are zero when no span arrives; a stop in traffic between two
+# readings must show. Hours after the latest rows are not read as zero: rows
+# not ingested yet are no evidence the number fell (``_zero_filled``).
 ZERO_WHEN_EMPTY = frozenset({"cost", "span_count"})
 # Labels an Ask row records when it has no answer; never an answer's share.
 ASK_NO_ANSWER = ("__error__", "__skipped__", "__pending__")
@@ -100,10 +102,18 @@ def _floor(value, bucket):
 
 
 def _zero_filled(points, start, end, step, now) -> list[dict]:
-    """``points`` with a zero point for each empty bucket that has started."""
+    """``points`` with a zero point for each empty bucket between the first
+    and the last bucket that read rows: a stop in traffic between them shows.
+    The buckets before the first rows and after the latest ones are not
+    filled: rows not ingested yet (or a project not sending yet) are no
+    evidence the number fell to zero, so the series ends at its latest row.
+    With no rows at all, each bucket that has started is zero."""
     seen = {point["t"] for point in points}
     t, filled = start, list(points)
-    while t < end and t <= now:
+    last = min(end - step, now)
+    if seen:
+        t, last = max(t, min(seen)), min(last, max(seen))
+    while t <= last:
         if t not in seen:
             filled.append({"t": t, "value": 0.0, "n": 0})
         t += step
@@ -122,7 +132,9 @@ def build(
 ) -> dict:
     """``{points: [{t, value, n}], unit}`` over whole UTC buckets covering the
     window. A bucket with no rows has no point, except for cost and span count,
-    where each bucket that has started counts as zero. An eval metric's id is
+    where each bucket between the first and the latest bucket with rows (each
+    bucket that has started, when none has rows) counts as zero. An eval
+    metric's id is
     an eval config the caller has checked belongs to ``project``, and its
     ``output`` is that eval's output type (pass/fail or score). ``filters``
     (``[{key, op, value}]``) narrow a system metric to the spans that match

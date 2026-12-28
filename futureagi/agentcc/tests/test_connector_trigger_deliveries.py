@@ -9,9 +9,12 @@ from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
 from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
+from urllib3 import HTTPConnectionPool
+from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
@@ -612,6 +615,177 @@ def test_delivery_receiver_fails_closed_when_dispatch_unconfigured_or_unavailabl
         ee_server.server_close()
 
 
+def _post_delivery(org, delivery_id: str, *, now: int | None = None):
+    payload = json.dumps(
+        {
+            "event": "new_email",
+            "connectorId": "gmail-personal",
+            "occurredAt": "2026-12-19T20:10:00Z",
+            "data": {"id": "msg-late"},
+        }
+    ).encode("utf-8")
+    headers = {
+        name.removeprefix("HTTP_").replace("_", "-"): value
+        for name, value in _signed_headers(
+            org_id=str(org.pk),
+            agent_id="agent-late",
+            delivery_id=delivery_id,
+            raw_body=payload,
+            timestamp=now,
+        ).items()
+    }
+    return deliveries.verify_and_accept_delivery(
+        org_id=str(org.pk),
+        agent_id="agent-late",
+        headers=headers,
+        raw_body=payload,
+        now=now,
+    )
+
+
+def _answer(status: int, body: object = None) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status
+    resp._content = json.dumps(body).encode()
+    return resp
+
+
+def _dispatches(monkeypatch, *answers) -> list[str]:
+    """Answer the dispatches in turn; returns the keys they were sent with."""
+    keys: list[str] = []
+    left = list(answers)
+
+    def post(url, *, headers, **_):
+        keys.append(headers["Idempotency-Key"])
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_URL", "http://agent-server.example")
+    monkeypatch.setenv("OMEGA_EE_INTERNAL_TOKEN", "late-answer-token")
+    monkeypatch.setattr(deliveries.requests, "post", post)
+    return keys
+
+
+IN_PROGRESS = {"error": {"code": "idempotency_key_in_progress", "message": "running"}}
+
+
+def test_a_late_answer_is_asked_for_again_with_the_same_key(monkeypatch):
+    """A dispatch that takes longer than the timeout still starts one run only."""
+    org = _make_org_with_gmail("Late Answer Org")
+    keys = _dispatches(
+        monkeypatch,
+        requests.ReadTimeout("no answer"),
+        _answer(409, IN_PROGRESS),
+        _answer(201, {"runId": "run-late"}),
+    )
+    first = _post_delivery(org, "deliv-late")
+    second = _post_delivery(org, "deliv-late")
+    third = _post_delivery(org, "deliv-late")
+    assert (first.status, first.body["error"]) == (503, "dispatch_unavailable")
+    assert (second.status, second.body["error"]) == (503, "dispatch_in_progress")
+    assert (third.status, third.body["runId"]) == (202, "run-late")
+    assert len(keys) == 3 and len(set(keys)) == 1
+    again = _post_delivery(org, "deliv-late")
+    assert again.duplicate is True and len(keys) == 3
+
+
+@pytest.mark.parametrize(
+    "refusal", [{"error": {"code": "conflict"}}, {"error": "conflict"}, None]
+)
+def test_another_conflict_stays_a_refusal(monkeypatch, refusal):
+    org = _make_org_with_gmail("Conflict Org")
+    _dispatches(monkeypatch, _answer(409, refusal))
+    outcome = _post_delivery(org, "deliv-conflict")
+    assert (outcome.status, outcome.body["error"]) == (409, "dispatch_rejected")
+
+
+def _refusal(status: int, error: object, **headers: str) -> requests.Response:
+    resp = _answer(status, {"error": error})
+    resp.headers.update(
+        {name.replace("_", "-"): text for name, text in headers.items()}
+    )
+    return resp
+
+
+FULL = {"dimension": "concurrentTasks", "remedy": {"action": "free_a_slot"}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        # Somebody has to change something, so the event is not kept for a day.
+        (_refusal(402, {"code": "entitlement_denied"}), "dispatch_refused"),
+        (_refusal(402, {"detail": {"remedy": {"action": "x"}}}), "dispatch_refused"),
+        (_refusal(422, {"code": "runtime_unsupported"}), "dispatch_refused"),
+        (_refusal(422, None), "dispatch_refused"),
+        (_refusal(429, {"detail": {"dimension": "spend"}}), "dispatch_refused"),
+        # These pass: too many runs at the same time, today or in a moment.
+        (_refusal(402, {"code": "chat_quota_exhausted"}), "dispatch_unavailable"),
+        (_refusal(402, {"detail": FULL}), "dispatch_unavailable"),
+        (
+            _refusal(402, {"detail": {"remedy": {"action": "free_a_slot"}}}),
+            "dispatch_unavailable",
+        ),
+        (_refusal(429, {"detail": FULL}), "dispatch_unavailable"),
+        (
+            _refusal(429, {"code": "rate_limited"}, Retry_After="5"),
+            "dispatch_unavailable",
+        ),
+        # Not the agent server's own words: it may be something in between.
+        (_refusal(429, None), "dispatch_unavailable"),
+        (_refusal(402, "text"), "dispatch_unavailable"),
+        (_refusal(503, {"code": "overloaded"}), "dispatch_unavailable"),
+    ],
+)
+def test_only_a_refusal_that_passes_is_an_outage(monkeypatch, answer, error):
+    org = _make_org_with_gmail("Refusal Org")
+    _dispatches(monkeypatch, answer, _answer(201, {"runId": "run-later"}))
+    outcome = _post_delivery(org, "deliv-refused")
+    assert (outcome.status, outcome.body["error"]) == (503, error)
+    # Nothing was started, so another attempt may start it.
+    again = _post_delivery(org, "deliv-refused")
+    assert (again.status, again.body["runId"]) == (202, "run-later")
+
+
+def _refused_connection() -> requests.ConnectionError:
+    pool = HTTPConnectionPool("agent-server.example")
+    return requests.ConnectionError(
+        MaxRetryError(pool, "/", NewConnectionError(pool, "refused"))
+    )
+
+
+@pytest.mark.parametrize(
+    ("answers", "sent_again"),
+    [
+        # Nothing can have started: it is sent for as long as the gateway asks.
+        ([_refused_connection()], True),
+        ([requests.ConnectTimeout("no connection")], True),
+        ([_answer(503)], True),
+        # A run may have started, and its key is forgotten by now.
+        ([requests.ReadTimeout("no answer")], False),
+        ([requests.ConnectionError("connection reset")], False),
+        ([_answer(504)], False),
+        ([requests.ReadTimeout("no answer"), _refused_connection()], False),
+    ],
+)
+def test_an_unanswered_dispatch_is_not_repeated_after_a_day(
+    monkeypatch, answers, sent_again
+):
+    org = _make_org_with_gmail("Unanswered Org")
+    keys = _dispatches(monkeypatch, *answers, _answer(201, {"runId": "run-day"}))
+    start = int(time.time())
+    for _ in answers:
+        assert _post_delivery(org, "deliv-day", now=start).status == 503
+    outcome = _post_delivery(org, "deliv-day", now=start + 24 * 3600)
+    if sent_again:
+        assert (outcome.status, outcome.body["runId"]) == (202, "run-day")
+    else:
+        assert (outcome.status, outcome.body["error"]) == (409, "outcome_unknown")
+    assert len(keys) == len(answers) + (1 if sent_again else 0)
+
+
 def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
     monkeypatch,
 ):
@@ -640,6 +814,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
             # - Rejects legacy X-Omega-Organization-Id header
             # - Requires X-Omega-Org matching org_id
             # - Requires operator credential via Authorization: Bearer and X-Omega-Api-Key
+            # - Verifies signed X-Omega-Tenant-Assertion over (org_id, timestamp, raw_body)
             auth_ok = (
                 lower_headers.get("authorization") == f"Bearer {expected_key}"
                 and lower_headers.get("x-omega-api-key") == expected_key
@@ -648,7 +823,13 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
                 lower_headers.get("x-omega-org") == org_id
                 and "x-omega-organization-id" not in lower_headers
             )
-            if not auth_ok or not org_ok:
+            assertion_ok, _ = deliveries.verify_tenant_assertion(
+                lower_headers.get("x-omega-tenant-assertion"),
+                lower_headers.get("x-omega-org"),
+                raw,
+                expected_key,
+            )
+            if not auth_ok or not org_ok or not assertion_ok:
                 resp_body = json.dumps({"error": "unauthorized"}).encode("utf-8")
                 self.send_response(401)
                 self.send_header("Content-Type", "application/json")
@@ -677,6 +858,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
     monkeypatch.setenv(
         "OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{server.server_address[1]}"
     )
+    monkeypatch.delenv("OMEGA_TRIGGER_ASSERTION_SECRET", raising=False)
     try:
         # 1. Wrong credential -> Omega EE returns 401 -> receiver fails closed with 502 without caching.
         monkeypatch.delenv("OMEGA_OS_API_KEY", raising=False)
@@ -705,7 +887,7 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
         assert deliveries.get_delivery(org_id, agent_id, "deliv-wire-bad") is None
 
         # 2. OMEGA_OS_API_KEY set alongside OMEGA_EE_INTERNAL_TOKEN -> prefers OMEGA_OS_API_KEY
-        #    and sends exact wire headers accepted by Omega EE.
+        #    and sends exact wire headers + valid X-Omega-Tenant-Assertion accepted by Omega EE.
         monkeypatch.setenv("OMEGA_OS_API_KEY", expected_key)
         payload_ok = json.dumps(
             {
@@ -736,10 +918,160 @@ def test_dispatch_delivery_sends_omega_ee_wire_headers_and_prefers_os_api_key(
         assert wire["headers"]["x-omega-api-key"] == expected_key
         assert wire["headers"]["x-omega-org"] == org_id
         assert "x-omega-organization-id" not in wire["headers"]
+        assert "x-omega-tenant-assertion" in wire["headers"]
         assert (
             wire["headers"]["idempotency-key"]
             == f"connector-trigger:{org_id}:{agent_id}:deliv-wire-ok"
         )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_tenant_assertion_golden_vector_and_verification():
+    # Shared golden vector pinned identically in future-agi/omega-ee tenant-assertion.test.ts.
+    secret = "test-tenant-assertion-secret-v1-example"
+    org_id = "org-11111111-2222-3333-4444-555555555555"
+    ts = 1766400000
+    body = b'{"agentId":"agent-1","input":"hello"}'
+    expected_header = (
+        "t=1766400000,"
+        "v1=82541bb5591dbec40763fdd82dd1f036310bada93b13470070cdeb532c177cb2"
+    )
+
+    header = deliveries.sign_tenant_assertion(secret, org_id, body, timestamp=ts)
+    assert header == expected_header
+    assert deliveries.verify_tenant_assertion(header, org_id, body, secret, now=ts) == (
+        True,
+        "ok",
+    )
+
+    # Forged / mismatched X-Omega-Org must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, "org-forged-tenant", body, secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Tampered request body must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, org_id, b'{"agentId":"agent-1","input":"tampered"}', secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Wrong signing secret must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header, org_id, body, "wrong-secret", now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+    # Expired or future timestamps beyond ±300s must be rejected.
+    assert deliveries.verify_tenant_assertion(
+        header,
+        org_id,
+        body,
+        secret,
+        now=ts + deliveries.TENANT_ASSERTION_TOLERANCE_SECONDS + 1,
+    ) == (False, "tenant_assertion_expired")
+    assert deliveries.verify_tenant_assertion(
+        header,
+        org_id,
+        body,
+        secret,
+        now=ts - deliveries.TENANT_ASSERTION_TOLERANCE_SECONDS - 1,
+    ) == (False, "tenant_assertion_expired")
+
+    # Missing or malformed headers must be rejected.
+    assert deliveries.verify_tenant_assertion(None, org_id, body, secret, now=ts) == (
+        False,
+        "tenant_assertion_required",
+    )
+    assert deliveries.verify_tenant_assertion(
+        "v1=malformed", org_id, body, secret, now=ts
+    ) == (False, "tenant_assertion_invalid")
+
+
+def test_dispatch_delivery_uses_dedicated_tenant_assertion_secret_and_fails_closed(
+    monkeypatch,
+):
+    expected_operator_key = "omega-os-operator-key-split"
+    expected_assertion_secret = "dedicated-trigger-assertion-secret-v1"
+    org_id = "org-dedicated-assertion-1"
+    captured: list[dict] = []
+
+    class _AssertionEnforcingOmegaEEHandler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            lower_headers = {k.lower(): v for k, v in self.headers.items()}
+            ok, reason = deliveries.verify_tenant_assertion(
+                lower_headers.get("x-omega-tenant-assertion"),
+                lower_headers.get("x-omega-org"),
+                raw,
+                expected_assertion_secret,
+            )
+            captured.append(
+                {
+                    "headers": lower_headers,
+                    "raw": raw,
+                    "assertion_ok": ok,
+                    "assertion_reason": reason,
+                }
+            )
+            if (
+                lower_headers.get("authorization") != f"Bearer {expected_operator_key}"
+                or not ok
+            ):
+                resp_body = json.dumps({"error": {"code": reason}}).encode("utf-8")
+                self.send_response(401)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                self.wfile.write(resp_body)
+                return
+
+            resp_body = json.dumps({"runId": "run-dedicated-assert-1"}).encode("utf-8")
+            self.send_response(201)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            self.wfile.write(resp_body)
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _AssertionEnforcingOmegaEEHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    delivery = deliveries.ConnectorTriggerDelivery(
+        run_id="fallback-run",
+        org_id=org_id,
+        agent_id="agent-assert-1",
+        subscription_id="sub-assert-1",
+        delivery_id="deliv-assert-1",
+        connector_id="gmail-personal",
+        event="new_email",
+        occurred_at="2026-12-22T12:00:00Z",
+        received_at="2026-12-22T12:00:01Z",
+        data={"id": "msg-assert-1"},
+    )
+    monkeypatch.setenv(
+        "OMEGA_EE_INTERNAL_URL", f"http://127.0.0.1:{server.server_address[1]}"
+    )
+    monkeypatch.setenv("OMEGA_OS_API_KEY", expected_operator_key)
+    try:
+        # Wrong dedicated secret -> Omega EE returns 401 -> dispatch fails closed with 502.
+        monkeypatch.setenv("OMEGA_TRIGGER_ASSERTION_SECRET", "mismatched-secret")
+        with pytest.raises(deliveries.TriggerDispatchError) as exc_info:
+            deliveries.dispatch_delivery_to_omega_ee(delivery)
+        assert exc_info.value.status == 502
+        assert exc_info.value.code == "dispatch_rejected"
+        assert captured[-1]["assertion_ok"] is False
+        assert captured[-1]["assertion_reason"] == "tenant_assertion_invalid"
+
+        # Matching dedicated secret -> Omega EE verifies exact wire bytes and returns 201.
+        monkeypatch.setenv("OMEGA_TRIGGER_ASSERTION_SECRET", expected_assertion_secret)
+        run_id = deliveries.dispatch_delivery_to_omega_ee(delivery)
+        assert run_id == "run-dedicated-assert-1"
+        assert captured[-1]["assertion_ok"] is True
+        assert captured[-1]["headers"]["x-omega-org"] == org_id
     finally:
         server.shutdown()
         server.server_close()

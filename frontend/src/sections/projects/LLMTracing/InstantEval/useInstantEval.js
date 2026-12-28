@@ -13,6 +13,7 @@ import {
   buildEvalMapping,
   buildTemplatePayload,
   cleanDefinitions,
+  readDefinition,
 } from "./instantEvalPayloads";
 import { normalizeReads, splitScopeFilters } from "./instantEvalUnits";
 import { ERROR_ANSWER } from "./instantEvalAnswers";
@@ -69,7 +70,9 @@ const sameLabels = (a = [], b = []) =>
 
 const sameDefinitions = (a = {}, b = {}) => {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  return [...keys].every((key) => (a[key] || "") === (b[key] || ""));
+  return [...keys].every(
+    (key) => readDefinition(a, key) === readDefinition(b, key),
+  );
 };
 
 // A saved question is reused only when it asks the same thing of the same
@@ -150,7 +153,8 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
         }),
       );
       const templateId = result(template)?.id;
-      const name = configName(text, taken);
+      // Named by its question, or by a short name the asker gives it.
+      const name = configName(question.name || text, taken);
       const config = await axios.post(
         endpoints.project.createEvalTaskConfig(),
         {
@@ -371,7 +375,8 @@ export function askError(error) {
  * handed over by id, and start the run. The view's date option and label
  * are kept with the run, so it can be asked again over a window moved to
  * now. With `topic` ({lens, topic_id}) the server reads every unit of the
- * topic in the window, a sample of them or all.
+ * topic in the window, a sample of them or all; with `reuseExisting` it
+ * hands back a run that just started with the same question instead.
  */
 export async function startAskRun({
   projectId,
@@ -388,6 +393,8 @@ export async function startAskRun({
   confirmedRows,
   datePreset,
   label,
+  origin,
+  reuseExisting = false,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -417,6 +424,12 @@ export async function startAskRun({
         : {}),
       ...(datePreset ? { date_preset: datePreset } : {}),
       ...(label ? { label: String(label).slice(0, 300) } : {}),
+      // Where the question came from: the run's way back, its split by
+      // version and what it checks.
+      ...(origin ? { origin } : {}),
+      // On a topic: the run another tab just started with this question is
+      // handed back, so the topic is read (and charged) once.
+      ...(reuseExisting ? { reuse_existing: true } : {}),
     });
   } catch (error) {
     const known = askError(error);
@@ -427,7 +440,13 @@ export async function startAskRun({
   if (!started?.task_id) throw new Error("The run could not be started.");
   return {
     taskId: started.task_id,
-    questions: saved,
+    // A run handed back asks the evaluators its own start saved.
+    questions: started.reused
+      ? saved.map((item, i) => ({
+          ...item,
+          configId: started.config_ids?.[i] ?? item.configId,
+        }))
+      : saved,
     rows: started.rows_requested,
     population: started.population,
     isSample: Boolean(started.is_sample),
@@ -847,15 +866,75 @@ export function useLiveTaskCount(taskId, { enabled = true } = {}) {
   return query.data ?? null;
 }
 
-/** Stop a live task answering new rows. Its answers so far are kept. */
-export async function stopLiveTask(taskId) {
-  // A body is required: a bodyless POST is dropped on the way out.
-  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+// The most live questions whose answer split one read brings back.
+const LIVE_SPLIT_PAGE_SIZE = 50;
+
+/**
+ * The answer split of the project's live questions, by task id: each as
+ * History reads a run (its questions and per-question counts), for the
+ * Always on cards' bar and Yes count. One read for them all, which the
+ * server keeps for a minute; under the live task list's key, so a Stop
+ * reads it again too.
+ */
+export function useLiveSplits(projectId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASKS_KEY, projectId, "splits"],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.instantEvalRuns(), {
+        params: {
+          project_id: projectId,
+          live: true,
+          page_size: LIVE_SPLIT_PAGE_SIZE,
+        },
+        signal,
+      });
+      const runs = result(response)?.runs || [];
+      return Object.fromEntries(
+        runs.map((run) => [String(run.task_id), historyRun(run)]),
+      );
+    },
+    staleTime: LIVE_REFRESH_MS,
+    refetchInterval: enabled ? LIVE_REFRESH_MS : false,
+    meta: { errorHandled: true },
+  });
+  return query.data || {};
 }
 
-/** Start a stopped live task answering new rows again. */
-export async function resumeLiveTask(taskId) {
-  await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+// The server refuses to pause a task that has not started yet: "Cannot
+// pause eval task with status 'pending'".
+const notStarted = (failure) =>
+  failure?.response?.status === 400 &&
+  /status '?pending'?/i.test(JSON.stringify(failure?.response?.data ?? ""));
+
+/**
+ * Stop a live task answering new rows. Its answers so far are kept (they
+ * are the run's). A task stopped before it started has answered nothing
+ * and cannot be paused, so it is removed instead.
+ */
+export async function stopLiveTask(taskId) {
+  try {
+    // A body is required: a bodyless POST is dropped on the way out.
+    await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+  } catch (failure) {
+    if (!notStarted(failure)) throw failure;
+    await axios.post(endpoints.project.markEvalsDeleted(), {
+      eval_task_ids: [taskId],
+    });
+  }
+}
+
+/**
+ * Start a stopped live task answering new rows again. It goes back over what
+ * came while it was stopped, and what it still had to answer, unless
+ * `fromNow` leaves both out.
+ */
+export async function resumeLiveTask(taskId, { fromNow = false } = {}) {
+  await axios.post(
+    endpoints.project.resumeEvalTask(taskId),
+    {},
+    ...(fromNow ? [{ params: { from_now: true } }] : []),
+  );
 }
 
 /** Delete a run: it leaves History, and its answers go with it. */
@@ -987,6 +1066,11 @@ export function historyRun(run, configsById = {}) {
     pending: run.pending || 0,
     // When it last moved: its last answer, or its task's last change.
     lastActivityAt: run.last_activity_at || null,
+    // A random sample of the view: the rows it read of how many.
+    isSample: Boolean(run.is_sample),
+    population: typeof run.population === "number" ? run.population : null,
+    // The days the run read ({ from, to }), or null.
+    window: run.window && typeof run.window === "object" ? run.window : null,
   };
 }
 

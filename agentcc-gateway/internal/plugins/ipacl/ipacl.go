@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 
@@ -17,6 +18,7 @@ import (
 // Priority 10: runs first so blocked IPs are rejected before auth or any processing.
 type Plugin struct {
 	enabled     bool
+	restricted  bool // the config lists allow entries, usable or not
 	allow       []net.IPNet
 	deny        []net.IPNet
 	tenantStore *tenant.Store
@@ -32,7 +34,7 @@ type orgACLNets struct {
 
 // New creates a new IP ACL plugin from config.
 func New(cfg config.IPACLConfig, tenantStore *tenant.Store) *Plugin {
-	p := &Plugin{enabled: cfg.Enabled, tenantStore: tenantStore}
+	p := &Plugin{enabled: cfg.Enabled, restricted: len(cfg.Allow) > 0, tenantStore: tenantStore}
 
 	for _, cidr := range cfg.Allow {
 		if n := parseCIDROrIP(cidr); n != nil {
@@ -48,6 +50,10 @@ func New(cfg config.IPACLConfig, tenantStore *tenant.Store) *Plugin {
 		} else {
 			slog.Warn("ip_acl: invalid deny entry, skipping", "entry", cidr)
 		}
+	}
+	if p.enabled && p.restricted && len(p.allow) == 0 {
+		slog.Warn("ip_acl: no allow entry is a valid IP address or CIDR range, denying all requests",
+			"entries", len(cfg.Allow))
 	}
 
 	return p
@@ -122,8 +128,9 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 			return models.ErrForbidden("Access denied: IP address is not allowed")
 		}
 
-		// If allow list is non-empty, IP must match.
-		if len(p.allow) > 0 && !p.matchesAny(clientIP, p.allow) {
+		// If the allow list has entries, IP must match one. A list whose
+		// entries are all unusable matches nothing, so it denies (fail closed).
+		if p.restricted && !p.matchesAny(clientIP, p.allow) {
 			slog.Warn("ip_acl: request denied",
 				"ip", clientIP.String(),
 				"reason", "not_in_global_allow_list",
@@ -134,7 +141,13 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 	}
 
 	// Per-org ACL check (runs even if global ACL is disabled — org can have its own).
+	// Every request of an organization's key comes through here, so this is also
+	// where it waits for the organization's settings. The wait is short, and does
+	// not end when the caller goes away.
 	if p.tenantStore != nil && orgID != "" {
+		if !p.tenantStore.SettingsReady(orgID) {
+			return errSettingsNotLoaded(p.tenantStore.SettingsUnusable(orgID))
+		}
 		orgCfg := p.tenantStore.Get(orgID)
 		if orgCfg != nil && orgCfg.IPACL != nil && orgCfg.IPACL.Enabled {
 			if clientIP == nil {
@@ -152,7 +165,8 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 				return models.ErrForbidden("Access denied: IP address is not allowed")
 			}
 
-			if len(nets.allow) > 0 && !p.matchesAny(clientIP, nets.allow) {
+			// Entries as configured, not as parsed: see the global list.
+			if len(orgCfg.IPACL.Allow) > 0 && !p.matchesAny(clientIP, nets.allow) {
 				slog.Warn("ip_acl: request denied by org acl",
 					"ip", clientIP.String(),
 					"org_id", orgID,
@@ -165,6 +179,27 @@ func (p *Plugin) checkACL(clientIP net.IP, orgID, requestID string) *models.APIE
 	}
 
 	return nil
+}
+
+// settingsRetryAfterSec is the Retry-After of errSettingsNotLoaded.
+const settingsRetryAfterSec = 5
+
+// errSettingsNotLoaded is the retryable 503 for a call of an organization whose
+// settings this gateway does not have yet: middleware.ErrGatewayStarting for the
+// other half of a start. Where the saved settings are unusable, somebody has to
+// correct them first, and it says so.
+func errSettingsNotLoaded(unusable bool) *models.APIError {
+	message := "The gateway has not loaded the settings of your organization yet. Please retry shortly."
+	if unusable {
+		message = "The saved settings of your organization cannot be used, so its calls are refused. An administrator has to correct the settings and save them."
+	}
+	return &models.APIError{
+		Status:        http.StatusServiceUnavailable,
+		Type:          models.ErrTypeServer,
+		Code:          "gateway_starting",
+		Message:       message,
+		RetryAfterSec: settingsRetryAfterSec,
+	}
 }
 
 // getOrgNets returns cached parsed CIDR networks for an org's ACL, parsing
@@ -183,12 +218,21 @@ func (p *Plugin) getOrgNets(orgID string, acl *tenant.IPACLConfig) *orgACLNets {
 	for _, cidr := range acl.Allow {
 		if n := parseCIDROrIP(cidr); n != nil {
 			nets.allow = append(nets.allow, *n)
+		} else {
+			slog.Warn("ip_acl: invalid org allow entry, skipping", "org_id", orgID, "entry", cidr)
 		}
 	}
 	for _, cidr := range acl.Deny {
 		if n := parseCIDROrIP(cidr); n != nil {
 			nets.deny = append(nets.deny, *n)
+		} else {
+			slog.Warn("ip_acl: invalid org deny entry, skipping", "org_id", orgID, "entry", cidr)
 		}
+	}
+
+	if len(acl.Allow) > 0 && len(nets.allow) == 0 {
+		slog.Warn("ip_acl: no org allow entry is a valid IP address or CIDR range, denying all requests of the org",
+			"org_id", orgID, "entries", len(acl.Allow))
 	}
 
 	p.orgNets.Store(orgID, nets)

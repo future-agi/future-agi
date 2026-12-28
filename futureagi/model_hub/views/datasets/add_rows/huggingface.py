@@ -30,6 +30,7 @@ from model_hub.utils.utils import (
     get_data_type_huggingface,
     load_hf_dataset_with_retries,
 )
+from model_hub.utils.workspace_scope import request_organization
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
 from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -52,7 +53,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -75,9 +76,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 
@@ -114,6 +118,8 @@ class AddRowsFromHuggingFaceView(APIView):
             if not dataset:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
             organization = _request_organization(request)
+            if organization is None:
+                return self._gm.forbidden_response("Organization context is required.")
 
             if revision and not huggingface_import_available():
                 return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)

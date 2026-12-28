@@ -22,6 +22,7 @@ vi.mock("src/utils/axios", () => ({
   default: { get, post },
   endpoints: {
     gateway: {
+      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
       orgConfig: {
         active: "/agentcc/org-configs/active/",
         create: "/agentcc/org-configs/",
@@ -86,7 +87,7 @@ function panel(cfg) {
   post.mockImplementation(backend.post);
   return render(
     <QueryClientProvider client={queryClient}>
-      <AdmissionCapEditor />
+      <AdmissionCapEditor gatewayId="gw-1" />
     </QueryClientProvider>,
   );
 }

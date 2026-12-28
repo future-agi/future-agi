@@ -6,8 +6,12 @@ export { EMBED_STATUS, NO_KEY_GATE_TIMEOUT_MS } from "./use-embed-session";
 export {
   DIAGNOSIS,
   HELLO_TIMEOUT_MS,
+  LOAD_AGAIN,
+  STILL_LOADING,
   diagnoseMissingHello,
   diagnosisCopy,
+  localNetworkState,
+  probeServer,
 } from "./diagnosis";
 export {
   HANDOFF_TTL_MS,

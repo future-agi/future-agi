@@ -3,7 +3,8 @@
 Read routes (list, retrieve) stay open to authenticated Viewers; create,
 update, partial update, revoke, delete, and organization-wide sync require an
 organization writer role (Member or above) in the resolved request organization
-as well as workspace write access when a workspace is selected.
+as well as workspace write access when a workspace is selected. A Member changes
+only a key that is theirs, and not its limits; an Admin or Owner changes every key.
 """
 
 import uuid
@@ -68,7 +69,7 @@ def _make_user(
     return user
 
 
-def _make_org_key(organization, name="org-gateway-key"):
+def _make_org_key(organization, name="org-gateway-key", user=None):
     clear_workspace_context()
     key = AgentccAPIKey.no_workspace_objects.create(
         gateway_key_id=f"gw-{uuid.uuid4().hex[:10]}",
@@ -78,6 +79,7 @@ def _make_org_key(organization, name="org-gateway-key"):
         status=AgentccAPIKey.ACTIVE,
         organization=organization,
         workspace=None,
+        user=user,
     )
     AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
     key.refresh_from_db()
@@ -427,7 +429,7 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
         org_level=Level.ADMIN,
         org_role=OrganizationRoles.ADMIN,
     )
-    key = _make_org_key(organization)
+    key = _make_org_key(organization, user=member)
     now = timezone.now()
     created = AgentccAPIKey(
         gateway_key_id=f"gw-created-{uuid.uuid4().hex[:8]}",
@@ -466,8 +468,9 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     assert put_resp.status_code == status.HTTP_200_OK
     revoke_resp = member_client.post(f"{API_KEYS_URL}{key.id}/revoke/")
     assert revoke_resp.status_code == status.HTTP_200_OK
+    # Org-wide sync is restricted to organization Admins and Owners.
     sync_resp = member_client.post(f"{API_KEYS_URL}sync/")
-    assert sync_resp.status_code == status.HTTP_200_OK
+    assert sync_resp.status_code == status.HTTP_403_FORBIDDEN
     delete_resp = member_client.delete(f"{API_KEYS_URL}{key.id}/")
     assert delete_resp.status_code == status.HTTP_204_NO_CONTENT
 
@@ -502,3 +505,108 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
     )
     assert support_resp.status_code == status.HTTP_403_FORBIDDEN, support_resp.content
     assert support_resp.json()["code"] == "support_session"
+
+
+def _org_member(organization, workspace):
+    return _make_user(
+        organization,
+        org_level=Level.MEMBER,
+        org_role=OrganizationRoles.MEMBER,
+        workspace=workspace,
+        ws_level=Level.WORKSPACE_MEMBER,
+        ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+    )
+
+
+def _change_responses(client, key):
+    url = f"{API_KEYS_URL}{key.id}/"
+    return {
+        "patch": client.patch(url, {"name": "renamed"}, format="json"),
+        "put": client.put(url, {"name": "renamed"}, format="json"),
+        "revoke": client.post(f"{url}revoke/"),
+        "rotate-secret": client.post(
+            f"{url}rotate-secret/", {"grace_period": "24h"}, format="json"
+        ),
+        "end-grace-period": client.post(f"{url}end-grace-period/"),
+        "delete": client.delete(url),
+    }
+
+
+@pytest.mark.parametrize("key_user", ["admin", "nobody"])
+@patch("agentcc.views.api_key.auth_bridge")
+def test_member_cannot_change_a_key_that_is_not_theirs(
+    mock_bridge, organization, workspace, key_user
+):
+    member = _org_member(organization, workspace)
+    admin = _make_user(
+        organization, org_level=Level.ADMIN, org_role=OrganizationRoles.ADMIN
+    )
+    key = _make_org_key(organization, user=admin if key_user == "admin" else None)
+    mock_bridge.update_key.return_value = key
+    mock_bridge.revoke_key.return_value = (key, False)
+    mock_bridge.rotate_key_secret.return_value = (key, "pk-new-full", False)
+    mock_bridge.end_previous_secret.return_value = (key, False)
+    mock_bridge.retire_key.return_value = False
+
+    responses = _change_responses(password_sign_in(member, workspace), key)
+
+    assert {name: resp.status_code for name, resp in responses.items()} == (
+        dict.fromkeys(responses, status.HTTP_403_FORBIDDEN)
+    )
+    for method in (
+        "update_key",
+        "revoke_key",
+        "rotate_key_secret",
+        "end_previous_secret",
+        "retire_key",
+    ):
+        getattr(mock_bridge, method).assert_not_called()
+
+
+@patch("agentcc.views.api_key.auth_bridge")
+def test_member_cannot_lift_the_limits_of_their_own_key(
+    mock_bridge, organization, workspace
+):
+    member = _org_member(organization, workspace)
+    key = _make_org_key(organization, user=member)
+    mock_bridge.update_key.return_value = key
+    client = password_sign_in(member, workspace)
+    url = f"{API_KEYS_URL}{key.id}/"
+
+    for body in (
+        {"allowed_models": []},
+        {"allowed_providers": []},
+        {"metadata_enforcement": "off"},
+        {"expires_at": None},
+        {"name": "renamed", "allowed_models": ["openai/gpt-4o"]},
+    ):
+        for method in (client.patch, client.put):
+            resp = method(url, body, format="json")
+            assert resp.status_code == status.HTTP_403_FORBIDDEN, (body, resp.content)
+    mock_bridge.update_key.assert_not_called()
+
+    renamed = client.patch(url, {"name": "renamed"}, format="json")
+    assert renamed.status_code == status.HTTP_200_OK, renamed.content
+
+
+@patch("agentcc.views.api_key.auth_bridge")
+def test_admin_changes_the_limits_of_another_users_key(
+    mock_bridge, organization, workspace
+):
+    member = _org_member(organization, workspace)
+    admin = _make_user(
+        organization, org_level=Level.ADMIN, org_role=OrganizationRoles.ADMIN
+    )
+    key = _make_org_key(organization, user=member)
+    mock_bridge.update_key.return_value = key
+
+    resp = sign_in(admin, organization=organization, workspace=None).patch(
+        f"{API_KEYS_URL}{key.id}/",
+        {"allowed_models": ["openai/gpt-4o"]},
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    mock_bridge.update_key.assert_called_once_with(
+        key, allowed_models=["openai/gpt-4o"]
+    )

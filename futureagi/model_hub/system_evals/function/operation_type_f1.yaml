@@ -1,0 +1,136 @@
+eval_id: 271
+name: operation_type_f1
+display_name: "Operation Type F1"
+description: Computes Mind2Web Operation F1 (Op.F1) over predicted vs expected operation types and action values.
+criteria: Measures mean token-level F1 between predicted and ground-truth CUA operations and values.
+eval_tags:
+- CUA
+- Agent
+- Trajectory
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Predicted steps JSON list (with op/action and value, or paired predicted_op/expected_op).
+    expected: Optional ground-truth steps JSON list with op/action and value.
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import re
+
+        def _load(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        def _tokens(op, value):
+            op_s = "" if op is None else str(op).strip().lower()
+            val_s = "" if value is None else str(value).strip().lower()
+            return re.findall(r"\w+", f"{op_s} {val_s}".strip())
+
+        def _op_f1(p_op, e_op, p_val=None, e_val=None):
+            pt = _tokens(p_op, p_val)
+            et = _tokens(e_op, e_val)
+            if not pt and not et:
+                return 1.0
+            if not pt or not et:
+                return 0.0
+            p_counts = {}
+            for tok in pt:
+                p_counts[tok] = p_counts.get(tok, 0) + 1
+            e_counts = {}
+            for tok in et:
+                e_counts[tok] = e_counts.get(tok, 0) + 1
+            overlap = 0
+            for tok, cnt in p_counts.items():
+                if tok in e_counts:
+                    overlap += min(cnt, e_counts[tok])
+            if overlap == 0:
+                return 0.0
+            prec = overlap / len(pt)
+            rec = overlap / len(et)
+            return (2.0 * prec * rec) / (prec + rec)
+
+        out_data = _load(output)
+        exp_data = _load(expected)
+
+        if isinstance(out_data, list) and isinstance(exp_data, list) and exp_data:
+            total = max(len(out_data), len(exp_data))
+            if total == 0:
+                return {
+                    "score": None,
+                    "status": "skipped",
+                    "reason": "Skipped (N/A): empty operation lists",
+                }
+            f1_sum = 0.0
+            for p_item, e_item in zip(out_data, exp_data):
+                p_op = (
+                    p_item.get("op") or p_item.get("action")
+                    if isinstance(p_item, dict)
+                    else p_item
+                )
+                p_val = p_item.get("value") if isinstance(p_item, dict) else None
+                e_op = (
+                    e_item.get("op") or e_item.get("action")
+                    if isinstance(e_item, dict)
+                    else e_item
+                )
+                e_val = e_item.get("value") if isinstance(e_item, dict) else None
+                f1_sum += _op_f1(p_op, e_op, p_val, e_val)
+            score = round(f1_sum / total, 4)
+            return {
+                "score": score,
+                "reason": (
+                    f"Operation type F1 (Op.F1): {score:.4f} across {total} step(s)"
+                ),
+            }
+
+        f1_scores = []
+        if isinstance(out_data, list):
+            for row in out_data:
+                if not isinstance(row, dict):
+                    continue
+                e_op = row.get("expected_op")
+                if e_op is None:
+                    continue
+                p_op = row.get("predicted_op")
+                if p_op is None:
+                    p_op = row.get("op") or row.get("action")
+                f1_scores.append(
+                    _op_f1(
+                        p_op,
+                        e_op,
+                        row.get("predicted_value", row.get("value")),
+                        row.get("expected_value"),
+                    )
+                )
+
+        if not f1_scores:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no predicted and expected operations provided",
+            }
+
+        score = round(sum(f1_scores) / len(f1_scores), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Operation type F1 (Op.F1): {score:.4f} across {len(f1_scores)} step(s)"
+            ),
+        }

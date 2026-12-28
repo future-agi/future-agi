@@ -1,7 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
 {{- $v := .Values -}}
-{{- $releasePods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name)) -}}
-{{- /* Internal datastores and services: exclude code-executor so untrusted eval code has no ingress path even if egress is relaxed. */ -}}
+{{- /* Internal datastores and services (plus ingressFrom-restricted public services): exclude code-executor so untrusted eval code has no ingress path even if egress is relaxed. */ -}}
 {{- $nonExecutorPods := dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" (include "futureagi.name" .) "app.kubernetes.io/instance" .Release.Name) "matchExpressions" (list (dict "key" "app.kubernetes.io/component" "operator" "NotIn" "values" (list "code-executor")))) -}}
 {{- /* Only backend and Temporal workers (all-queues, exact-aggregation, sql-workbench, and dedicated queue Deployments) invoke code-executor; `helm test` also checks its health. */ -}}
 {{- $codeExecutorCallerComponents := list "backend" -}}
@@ -25,6 +24,13 @@
 {{- end -}}
 {{- /* Reached only by this release's pods. */ -}}
 {{- $internal := list "serving" -}}
+{{- if dig "logsWebhook" "enabled" false $v.backend -}}
+{{- if or $v.ingress.enabled $v.gatewayApi.enabled -}}
+{{- $public = append $public "backend-logs-webhook" -}}
+{{- else -}}
+{{- $internal = append $internal "backend-logs-webhook" -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $v.agentccGateway.service.type "ClusterIP") (not (and $v.gatewayApi.enabled $v.gatewayApi.llmGateway.enabled)) -}}
 {{- $internal = append $internal "agentcc-gateway" -}}
 {{- else -}}
@@ -61,7 +67,7 @@ spec:
   ingress:
     {{- if $v.networkPolicy.ingressFrom }}
     - from:
-        - {{ toJson $releasePods }}
+        - {{ toJson $nonExecutorPods }}
         {{- toYaml $v.networkPolicy.ingressFrom | nindent 8 }}
     {{- else }}
     # Any source.

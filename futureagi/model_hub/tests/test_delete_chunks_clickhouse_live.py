@@ -17,6 +17,9 @@ database and check which rows are tombstoned vs live:
 
 ``mark_deleted_by_metadata`` runs with ``mutations_sync=2`` so each tombstone
 has settled before the test reads the table back.
+
+The last tests index dataset rows and a file into the same table through
+``KBIndexer`` and check which chunks a repeated indexing leaves live.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from clickhouse_driver.errors import ServerException
 from agentic_eval.core.database import ch_vector
 from agentic_eval.core.embeddings import embedding_manager
 from conftest import _open_ch_test_native_client
+from model_hub.utils import kb_indexer
 
 TABLE = "kb_chunks"
 
@@ -277,3 +281,69 @@ def test_soft_delete_file_chunks_on_a_missing_table_is_a_no_op(live_kb, tenants)
     assert _deleted_ids(live_kb) == set()
     assert _live_ids(live_kb) == tenants.all
     assert _surviving_ids(live_kb) == tenants.all
+
+
+@pytest.fixture
+def indexing(live_kb, monkeypatch):
+    """A ``KBIndexer`` writing to the test table, and the ids to index under."""
+
+    monkeypatch.setattr(kb_indexer, "KB_TABLE_NAME", TABLE)
+    indexer = object.__new__(kb_indexer.KBIndexer)
+    indexer.embedding_manager = live_kb.manager
+    indexer.chunks = []
+    names = ("kb", "other_kb", "org", "dataset", "row_1", "row_2", "file")
+    ids = SimpleNamespace(**{name: str(uuid.uuid4()) for name in names})
+
+    def index_row(row_id, text, kb_id=ids.kb):
+        indexer.process_content(
+            text, row_id, kb_id, ids.org, source_dataset_id=ids.dataset
+        )
+
+    return SimpleNamespace(indexer=indexer, ids=ids, index_row=index_row)
+
+
+def _live_texts(kb) -> list[tuple[str, str]]:
+    """The live chunks as (knowledge base id, text), copies included."""
+    return sorted(
+        kb.admin.execute(
+            "SELECT toString(eval_id), "
+            "assumeNotNull(metadata.value[indexOf(metadata.key, 'chunk_text')]) "
+            f"FROM {kb.table} WHERE deleted = 0"
+        )
+    )
+
+
+def test_a_repeated_dataset_indexing_keeps_the_file_chunks(live_kb, indexing):
+    ids = indexing.ids
+    indexing.index_row(ids.row_1, "first row")
+    indexing.index_row(ids.row_2, "second row")
+    indexing.index_row(ids.row_1, "first row", kb_id=ids.other_kb)
+    # A file is added to the knowledge base before the next attempt starts.
+    indexing.indexer.process_content("file text", ids.file, ids.kb, ids.org)
+    untouched = [(ids.kb, "file text"), (ids.other_kb, "first row")]
+
+    indexing.indexer.remove_dataset_chunks_from_kb(ids.dataset, ids.kb, ids.org)
+    assert _live_texts(live_kb) == sorted(untouched)
+
+    # The second row was removed from the dataset in the meantime.
+    indexing.index_row(ids.row_1, "first row")
+    assert _live_texts(live_kb) == sorted([*untouched, (ids.kb, "first row")])
+
+    # Deleting the whole knowledge base removes both kinds, tombstones included.
+    live_kb.manager.delete_kb_chunks(ids.kb, TABLE, ids.org)
+    remaining = live_kb.admin.execute(f"SELECT toString(eval_id) FROM {live_kb.table}")
+    assert remaining == [(ids.other_kb,)]
+
+
+def test_a_row_stored_twice_keeps_one_live_chunk(live_kb, indexing):
+    """An attempt past its time limit can store a row after the next attempt's
+    clear; whichever stores it last replaces the other's copy."""
+    ids = indexing.ids
+    indexing.index_row(ids.row_1, "first row", kb_id=ids.other_kb)
+
+    indexing.index_row(ids.row_1, "first row")
+    indexing.index_row(ids.row_1, "first row")
+
+    assert _live_texts(live_kb) == sorted(
+        [(ids.kb, "first row"), (ids.other_kb, "first row")]
+    )

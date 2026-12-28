@@ -46,6 +46,7 @@ from evaluations.usage_step import (
     usage_event_id_kwargs,
 )
 from model_hub.utils.eval_input_validation import MissingEvalInputError
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
@@ -66,6 +67,7 @@ from simulate.services.livekit_tool_evaluation import (
 from simulate.services.scoring_status import (
     REASON_EVAL_GRADING_FAILED,
     REASON_EVAL_RESULT_NOT_SAVED,
+    update_eval_config_status_if_changed,
 )
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
@@ -645,7 +647,9 @@ def _build_transcript_data(call_execution):
         )
 
         if is_text:
-            transcripts = call_execution.chat_messages.all().order_by("created_at")
+            transcripts = call_execution.chat_messages.order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         else:
             transcripts = with_speakers(call_execution.transcripts.all()).order_by(
                 "start_time_ms"
@@ -1500,9 +1504,9 @@ def _run_single_evaluation(
                     ):
                         call_execution.save(update_fields=["eval_outputs"])
 
-                if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-                    eval_config.status = StatusType.FAILED.value
-                    eval_config.save(update_fields=["status", "updated_at"])
+                update_eval_config_status_if_changed(
+                    eval_config, StatusType.FAILED.value
+                )
 
                 raise EvalConfigError(error_message)
 
@@ -1698,9 +1702,9 @@ def _run_single_evaluation(
                         error=str(e),
                     )
 
-            if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
-                eval_config.status = StatusType.COMPLETED.value
-                eval_config.save(update_fields=["status", "updated_at"])
+            update_eval_config_status_if_changed(
+                eval_config, StatusType.COMPLETED.value
+            )
 
     except EvaluationDenied as denial:
         record_evaluation_denial(
@@ -1776,9 +1780,7 @@ def _run_single_evaluation(
             ):
                 call_execution.save(update_fields=["eval_outputs"])
 
-        if getattr(eval_config, "status", None) != StatusType.FAILED.value:
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+        update_eval_config_status_if_changed(eval_config, StatusType.FAILED.value)
 
         raise
 

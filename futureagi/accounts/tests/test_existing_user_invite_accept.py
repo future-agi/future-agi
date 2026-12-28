@@ -5,6 +5,8 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -18,7 +20,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.token_service import issue_tokens
-from accounts.utils import send_invite_email
+from accounts.utils import build_existing_user_invite_accept_link, send_invite_email
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -74,7 +76,7 @@ def _bearer_client(access_token: str) -> APIClient:
     return client
 
 
-def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_org():
+def test_existing_user_invite_email_uses_accept_existing_link_and_requires_explicit_accept():
     org_a, ws_a = _make_org_with_workspace("home")
     org_b, ws_b = _make_org_with_workspace("second")
     alice = _make_active_user(org_a, ws_a, prefix="alice")
@@ -97,18 +99,20 @@ def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_or
             alice.email, org_b, inviter, prepare_only=True, offer=invite
         )
         assert prepared is not None
+        assert prepared.link is None
         prepared.deliver()
 
     mock_mail.assert_called_once()
     _, template, context, recipients = mock_mail.call_args.args
     assert template == "existing_user_invite.html"
     assert recipients == [alice.email]
-    assert "invite_link" not in context
-    token = make_existing_user_invite_token(alice, invite)
+    invite_link = context["invite_link"]
+    assert "/auth/jwt/invitation/accept-existing/" in invite_link
+    token = invite_link.rsplit("/auth/jwt/invitation/accept-existing/", 1)[1]
+    assert token
 
-    # Issue a session without auto-accepting so we can exercise explicit
-    # preview and acceptance via the new endpoint, including after last_login changes.
-    tokens = issue_tokens(alice, accept_invites=False)
+    # Default token issuance (no accept_invites flag) must NOT auto-accept.
+    tokens = issue_tokens(alice)
     alice.last_login = timezone.now()
     alice.save(update_fields=["last_login"])
     invite.refresh_from_db()
@@ -119,8 +123,19 @@ def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_or
 
     client = _bearer_client(tokens["access"])
 
-    # Preview via GET validates the token (even after sign-in updated last_login)
-    # without consuming the invite.
+    # Read-only GET /accounts/organizations/ must NOT auto-accept.
+    org_list_before = client.get("/accounts/organizations/")
+    assert org_list_before.status_code == status.HTTP_200_OK
+    org_ids_before = {
+        entry["id"] for entry in org_list_before.data["result"]["organizations"]
+    }
+    assert str(org_a.pk) in org_ids_before
+    assert str(org_b.pk) not in org_ids_before
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+
+    # Preview via GET validates the emailed token (even after sign-in updated
+    # last_login) without consuming the invite.
     preview_resp = client.get("/accounts/organization/invite/accept/", {"token": token})
     assert preview_resp.status_code == status.HTTP_200_OK
     assert preview_resp.data == {
@@ -168,6 +183,252 @@ def test_existing_user_invite_email_keeps_login_url_and_explicit_accept_joins_or
         "/accounts/organization/invite/accept/", {"token": token}, format="json"
     )
     assert replay_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    APP_BASE_URL="https://app.example.test",
+    CLOUD_DEPLOYMENT="",
+    DEFAULT_FROM_EMAIL="noreply@example.test",
+    DEFAULT_REPLY_TO_EMAIL="",
+)
+def test_existing_user_invite_template_renders_accept_link_and_login_fallback():
+    org_a, ws_a = _make_org_with_workspace("render-home")
+    org_b, ws_b = _make_org_with_workspace("render-second")
+    alice = _make_active_user(org_a, ws_a, prefix="render-alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="render-owner", level=Level.OWNER)
+
+    invite = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws_b.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+
+    mail.outbox = []
+    with_offer = send_invite_email(
+        alice.email, org_b, inviter, prepare_only=True, offer=invite
+    )
+    assert with_offer is not None
+    with_offer.deliver()
+
+    assert len(mail.outbox) == 1
+    html_with_offer, _ = mail.outbox[0].alternatives[0]
+    expected_prefix = "https://app.example.test/auth/jwt/invitation/accept-existing/"
+    assert f'href="{expected_prefix}' in html_with_offer
+    assert "Accept invitation" in html_with_offer
+    assert 'href="https://app.example.test/auth/jwt/login"' not in html_with_offer
+
+    # Without a pending offer (e.g. workspace added to an existing member),
+    # the template falls back to the login button.
+    mail.outbox = []
+    without_offer = send_invite_email(
+        alice.email, org_b, inviter, prepare_only=True, offer=None
+    )
+    assert without_offer is not None
+    without_offer.deliver()
+
+    assert len(mail.outbox) == 1
+    html_without_offer, _ = mail.outbox[0].alternatives[0]
+    assert 'href="https://app.example.test/auth/jwt/login"' in html_without_offer
+    assert "Sign in to join" in html_without_offer
+    assert "/auth/jwt/invitation/accept-existing/" not in html_without_offer
+
+
+def test_send_invite_email_omits_accept_link_for_mismatched_or_non_pending_offer():
+    org_a, ws_a = _make_org_with_workspace("guard-home")
+    org_b, ws_b = _make_org_with_workspace("guard-second")
+    org_c, _ = _make_org_with_workspace("guard-third")
+    alice = _make_active_user(org_a, ws_a, prefix="guard-alice")
+    bob = _make_active_user(org_a, ws_a, prefix="guard-bob")
+    inviter = _make_active_user(org_b, ws_b, prefix="guard-owner", level=Level.OWNER)
+
+    wrong_user_offer = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        accepted_by=bob,
+    )
+    wrong_org_offer = OrganizationInvite.objects.create(
+        organization=org_c,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+    accepted_offer = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=f"other-{alice.email}",
+        status=InviteStatus.ACCEPTED,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+
+    for bad_offer in (wrong_user_offer, wrong_org_offer, accepted_offer):
+        with patch("accounts.utils.email_helper") as mock_mail:
+            prepared = send_invite_email(
+                alice.email, org_b, inviter, prepare_only=True, offer=bad_offer
+            )
+            assert prepared is not None
+            prepared.deliver()
+        _, template, context, _ = mock_mail.call_args.args
+        assert template == "existing_user_invite.html"
+        assert "invite_link" not in context
+
+
+def test_invite_create_resend_login_and_explicit_accept_end_to_end():
+    org_a, ws_a = _make_org_with_workspace("flow-home")
+    org_b, ws_b = _make_org_with_workspace("flow-second")
+    alice = _make_active_user(org_a, ws_a, prefix="flow-alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="flow-owner", level=Level.OWNER)
+
+    inviter_tokens = issue_tokens(inviter)
+    inviter_client = _bearer_client(inviter_tokens["access"])
+    inviter_client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {inviter_tokens['access']}",
+        HTTP_X_ORGANIZATION_ID=str(org_b.id),
+        HTTP_X_WORKSPACE_ID=str(ws_b.id),
+    )
+
+    with (
+        patch("accounts.utils.email_helper") as mock_mail,
+        TestCase.captureOnCommitCallbacks(execute=True),
+    ):
+        invite_resp = inviter_client.post(
+            "/accounts/organization/invite/",
+            {
+                "emails": [alice.email],
+                "org_level": Level.MEMBER,
+                "workspace_access": [
+                    {"workspace_id": str(ws_b.id), "level": Level.WORKSPACE_MEMBER}
+                ],
+            },
+            format="json",
+        )
+    assert invite_resp.status_code == status.HTTP_200_OK, invite_resp.content
+    mock_mail.assert_called_once()
+    _, template, create_ctx, recipients = mock_mail.call_args.args
+    assert template == "existing_user_invite.html"
+    assert recipients == [alice.email]
+    assert "/auth/jwt/invitation/accept-existing/" in create_ctx["invite_link"]
+
+    invite = OrganizationInvite.objects.get(
+        organization=org_b, target_email=alice.email, status=InviteStatus.PENDING
+    )
+
+    # Resend also sends the accept-existing link.
+    with (
+        patch("accounts.utils.email_helper") as mock_resend_mail,
+        TestCase.captureOnCommitCallbacks(execute=True),
+    ):
+        resend_resp = inviter_client.post(
+            "/accounts/organization/invite/resend/",
+            {"invite_id": str(invite.id)},
+            format="json",
+        )
+    assert resend_resp.status_code == status.HTTP_200_OK, resend_resp.content
+    mock_resend_mail.assert_called_once()
+    _, resend_tpl, resend_ctx, _ = mock_resend_mail.call_args.args
+    assert resend_tpl == "existing_user_invite.html"
+    assert "/auth/jwt/invitation/accept-existing/" in resend_ctx["invite_link"]
+    token = resend_ctx["invite_link"].rsplit(
+        "/auth/jwt/invitation/accept-existing/", 1
+    )[1]
+
+    # Password login via POST /accounts/token/ must leave the invite pending.
+    login_resp = APIClient().post(
+        "/accounts/token/",
+        {"email": alice.email, "password": "StrongPassword123!"},
+        format="json",
+    )
+    assert login_resp.status_code == status.HTTP_200_OK, login_resp.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+    assert not OrganizationMembership.no_workspace_objects.filter(
+        user=alice, organization=org_b, is_active=True
+    ).exists()
+
+    # Using the signed-in session, preview + accept via the link token joins org_b.
+    alice_client = _bearer_client(login_resp.json()["access"])
+    preview = alice_client.get(
+        "/accounts/organization/invite/accept/", {"token": token}
+    )
+    assert preview.status_code == status.HTTP_200_OK, preview.content
+    assert preview.data["valid"] is True
+    assert preview.data["organization_id"] == str(org_b.pk)
+
+    accepted = alice_client.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accepted.status_code == status.HTTP_200_OK, accepted.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert OrganizationMembership.no_workspace_objects.filter(
+        user=alice, organization=org_b, is_active=True, level=Level.MEMBER
+    ).exists()
+
+
+def test_orgless_user_login_preserves_pending_invite_for_explicit_accept():
+    org_a, ws_a = _make_org_with_workspace("orgless-home")
+    org_b, ws_b = _make_org_with_workspace("orgless-second")
+    alice = _make_active_user(org_a, ws_a, prefix="orgless-alice")
+    inviter = _make_active_user(org_b, ws_b, prefix="orgless-owner", level=Level.OWNER)
+
+    # Alice has no active org memberships (removed from org_a).
+    OrganizationMembership.no_workspace_objects.filter(
+        user=alice, organization=org_a
+    ).update(is_active=False)
+
+    invite = OrganizationInvite.objects.create(
+        organization=org_b,
+        target_email=alice.email,
+        status=InviteStatus.PENDING,
+        level=Level.MEMBER,
+        workspace_access=[
+            {"workspace_id": str(ws_b.id), "level": Level.WORKSPACE_MEMBER}
+        ],
+        invited_by=inviter,
+        accepted_by=alice,
+    )
+    link = build_existing_user_invite_accept_link(alice, invite)
+    token = link.rsplit("/auth/jwt/invitation/accept-existing/", 1)[1]
+
+    # Password login returns requires_org_setup=True and leaves invite pending.
+    login_resp = APIClient().post(
+        "/accounts/token/",
+        {"email": alice.email, "password": "StrongPassword123!"},
+        format="json",
+    )
+    assert login_resp.status_code == status.HTTP_200_OK, login_resp.content
+    login_data = login_resp.json()
+    assert login_data.get("requires_org_setup") is True
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.PENDING
+
+    # The issued session can immediately preview and accept the invite.
+    client = _bearer_client(login_data["access"])
+    preview = client.get("/accounts/organization/invite/accept/", {"token": token})
+    assert preview.status_code == status.HTTP_200_OK, preview.content
+    assert preview.data["valid"] is True
+
+    accept_resp = client.post(
+        "/accounts/organization/invite/accept/", {"token": token}, format="json"
+    )
+    assert accept_resp.status_code == status.HTTP_200_OK, accept_resp.content
+    invite.refresh_from_db()
+    assert invite.status == InviteStatus.ACCEPTED
+    assert OrganizationMembership.no_workspace_objects.filter(
+        user=alice, organization=org_b, is_active=True, level=Level.MEMBER
+    ).exists()
 
 
 def test_accept_endpoint_rejects_wrong_user_support_session_cancelled_and_expired():

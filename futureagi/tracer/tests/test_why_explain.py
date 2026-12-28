@@ -507,7 +507,8 @@ def test_two_changes_in_the_same_hour_cannot_be_separated():
     assert verdict["headline"] == "Can't separate yet: 2 changes landed together"
     assert verdict["sentence"] == (
         "coder-v16 and Long runs landed within an hour of each other, so no "
-        "sessions ran with one and not the other."
+        "sessions ran with one and not the other. Together they account for "
+        "the rise; only a replay could separate them."
     )
     assert result["family"] == explain.AGENT
     assert check(result, "same_days")["state"] == explain.FAIL
@@ -526,18 +527,18 @@ def test_two_changes_in_the_same_hour_cannot_be_separated():
 
 
 def test_changes_minutes_apart_across_an_hour_boundary_landed_together():
-    prompt = event("prompt", ONSET - 10 * HOUR - 2 * MINUTE, "coder-v16")
-    gateway = event("gateway", ONSET - 10 * HOUR + 3 * MINUTE, "Long runs")
+    prompt = event("prompt", ONSET - 2 * MINUTE, "coder-v16")
+    gateway = event("gateway", ONSET + 3 * MINUTE, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway])
     assert result["confidence"] == explain.CANT_SEPARATE
     # Each session ran one prompt version, so two prompts can still be split.
-    other = event("prompt", ONSET - 10 * HOUR + 3 * MINUTE, "coder-v17")
+    other = event("prompt", ONSET + 3 * MINUTE, "coder-v17")
     result = explain.explain(change(), sources(), [prompt, other])
     assert result["confidence"] == explain.TIMING_ONLY
     # A change that was compared, even with no settled answer, did not land
     # together with an uncompared change minutes later.
-    checked = event("prompt", ONSET - 10 * HOUR, "coder-v18")
-    later = event("gateway", ONSET - 10 * HOUR + 5 * MINUTE, "Long runs v2")
+    checked = event("prompt", ONSET - 30 * MINUTE, "coder-v18")
+    later = event("gateway", ONSET - 25 * MINUTE, "Long runs v2")
     unsettled = {checked["id"]: compared(-35.0, p=0.03)}
     result = explain.explain(change(), sources(), [checked, later], unsettled)
     assert result["confidence"] == explain.TIMING_ONLY
@@ -545,11 +546,24 @@ def test_changes_minutes_apart_across_an_hour_boundary_landed_together():
     assert found["prompt"] == found["gateway"] == explain.NOT_TESTED
 
 
+def test_a_new_kind_of_request_next_to_an_uncompared_change_stays_timing_only():
+    """A new kind of request is never compared, and sessions do not run with
+    or without one, so one Topics found minutes from an uncompared prompt
+    change does not make the two land together."""
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    cancel = event("traffic", ONSET - 25 * MINUTE, "Cancel subscription")
+    result = explain.explain(change(), sources(), [prompt, cancel])
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["confidence"] == explain.TIMING_ONLY
+    found = states(result)
+    assert found["prompt"] == found["traffic"] == explain.NOT_TESTED
+
+
 def test_a_release_next_to_an_uncompared_change_stays_timing_only():
     """Nothing compares releases yet, so one minutes from an uncompared
     prompt change does not make the two land together."""
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    release = event("agent", ONSET - 10 * HOUR + 5 * MINUTE, "Agent 1.9")
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    release = event("agent", ONSET - 25 * MINUTE, "Agent 1.9")
     result = explain.explain(change(), sources(), [prompt, release])
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["confidence"] == explain.TIMING_ONLY
@@ -560,8 +574,8 @@ def test_a_release_next_to_an_uncompared_change_stays_timing_only():
 def test_a_tool_change_next_to_an_uncompared_change_stays_timing_only():
     """Tool changes are never compared, so one minutes from an uncompared
     prompt change does not make the two land together."""
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    slower = event("tool", ONSET - 10 * HOUR + 5 * MINUTE, "Search v2")
+    prompt = event("prompt", ONSET - 30 * MINUTE, "coder-v16")
+    slower = event("tool", ONSET - 25 * MINUTE, "Search v2")
     result = explain.explain(change(), sources(), [prompt, slower])
     assert result["verdict"]["kind"] == explain.TIMING
     assert result["confidence"] == explain.TIMING_ONLY
@@ -570,8 +584,10 @@ def test_a_tool_change_next_to_an_uncompared_change_stays_timing_only():
 
 
 def test_every_run_of_changes_that_landed_together_is_marked():
-    model = event("model", ONSET - 50 * HOUR, "openai/gpt-5.1-mini")
-    docs = event("kb", ONSET - 50 * HOUR + 20 * MINUTE, "Docs index")
+    # Two runs, more than an hour apart, both at the break: the hour before
+    # the onset and the onset's own hour.
+    model = event("model", ONSET - HOUR, "openai/gpt-5.1-mini")
+    docs = event("kb", ONSET - HOUR + 2 * MINUTE, "Docs index")
     prompt = event("prompt", ONSET + 10 * MINUTE, "coder-v16")
     gateway = event("gateway", ONSET + 15 * MINUTE, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway, model, docs])
@@ -587,7 +603,8 @@ def test_every_run_of_changes_that_landed_together_is_marked():
     assert verdict["sentence"] == (
         "openai/gpt-5.1-mini and Docs index landed within an hour of each other, "
         "as did coder-v16 and Long runs, so no sessions ran with one and not the "
-        "other."
+        "other. Together they account for the drop; only a replay could "
+        "separate them."
     )
     # Both runs share the one step, in time order; nothing is left over.
     joint = result["waterfall"][1]
@@ -600,13 +617,15 @@ def test_every_run_of_changes_that_landed_together_is_marked():
 
 
 def test_changes_that_landed_together_take_the_family_of_the_first():
-    prompt = event("prompt", ONSET - 10 * HOUR + 5 * MINUTE, "coder-v16")
-    tone = event("eval", ONSET - 10 * HOUR, "Tone v4")
-    # At the same minute, the lane's place in the strip breaks the tie.
-    mix = event("traffic", ONSET - 10 * HOUR + 5 * MINUTE, "Spanish calls")
+    prompt = event("prompt", ONSET - 25 * MINUTE, "coder-v16")
+    tone = event("eval", ONSET - 30 * MINUTE, "Tone v4")
+    # At the same minute, the lane's place in the strip breaks the tie. (A
+    # new kind of request never lands together with anything, so a
+    # knowledge base change stands in for the later lane.)
+    docs = event("kb", ONSET - 25 * MINUTE, "Docs index")
     for ordered, family in (
         ([tone, prompt], explain.MEASUREMENT),
-        ([prompt, mix], explain.AGENT),
+        ([prompt, docs], explain.AGENT),
     ):
         for events in (ordered, ordered[::-1]):
             result = explain.explain(change(), sources(), events)
@@ -616,9 +635,67 @@ def test_changes_that_landed_together_take_the_family_of_the_first():
             assert joint["event_ids"] == [e["id"] for e in ordered]
 
 
+def test_changes_that_landed_together_before_the_break_fit_only_by_timing():
+    """Two uncompared changes minutes apart that landed hours before the
+    number moved, with it level in between, are not what moved it: they fit
+    by timing, as the design's 'Not sure yet' lists them, and nothing reads
+    them as landing together. The same pair in the day before a day-bucket
+    onset did reach the break."""
+    model = event("model", ONSET - 16 * HOUR, "gpt-5.1 for product answers")
+    prompt = event("prompt", ONSET - 16 * HOUR + 20 * MINUTE, "Product answers v3")
+    result = explain.explain(
+        change(delta=1495.0, before=3.0), sources(), [model, prompt]
+    )
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["confidence"] == explain.TIMING_ONLY
+    assert result["family"] is None and result["cause_event_id"] is None
+    found = states(result)
+    assert found["model"] == found["prompt"] == explain.NOT_TESTED
+    # The bucket before the onset's still counts: an hour before an hourly
+    # onset, or the day before a daily one.
+    near = [
+        event("model", ONSET - 50 * MINUTE, "gpt-5.1 for product answers"),
+        event("prompt", ONSET - 30 * MINUTE, "Product answers v3"),
+    ]
+    together = explain.explain(change(), sources(), near)
+    assert together["verdict"]["kind"] == explain.OVERLAP
+    daily = explain.explain(change(), sources(), [model, prompt], bucket="day")
+    assert daily["verdict"]["kind"] == explain.OVERLAP
+    assert daily["confidence"] == explain.CANT_SEPARATE
+
+
+def test_a_version_folded_with_its_release_fits_from_when_the_release_landed():
+    """Around a release marked at 23:59 whose prompt version the spans first
+    show at 00:00, the version is the change at the split, not one that came
+    after the number started to move."""
+    marked = ONSET - MINUTE
+    version = {
+        **event("prompt", ONSET, "Prompt v2.4"),
+        explain.FOLDED: {
+            "kind": "agent",
+            "id": "agent:v2.4",
+            "label": "Prompt v2.4",
+            "at": marked,
+        },
+    }
+    around = change()
+    around["onset"] = {**around["onset"], "t": marked}
+    result = explain.explain(
+        around, sources(), [version], {version["id"]: compared(-30.0)}
+    )
+    assert result["cause_event_id"] == version["id"]
+    assert states(result)["prompt"] == explain.CAUSE
+    assert explain.shipped_at(version) == marked
+    # Not folded with a release, the same version came after the onset's hour.
+    alone = event("prompt", ONSET, "Prompt v2.4")
+    result = explain.explain(around, sources(), [alone])
+    assert states(result)["prompt"] == explain.AFTER
+    assert explain.shipped_at(alone) == ONSET
+
+
 def test_changes_an_hour_apart_fit_only_by_timing():
-    prompt = event("prompt", ONSET - 10 * HOUR, "coder-v16")
-    gateway = event("gateway", ONSET - 9 * HOUR, "Long runs")
+    prompt = event("prompt", ONSET - HOUR, "coder-v16")
+    gateway = event("gateway", ONSET, "Long runs")
     result = explain.explain(change(), sources(), [prompt, gateway])
     found = states(result)
     assert found["prompt"] == found["gateway"] == explain.NOT_TESTED
@@ -670,6 +747,67 @@ def test_a_gap_that_is_not_settled_keeps_the_change_open():
     assert states(result)["prompt"] == explain.NOT_IT
     assert result["confidence"] is None
     assert result["family"] is None
+
+
+def test_a_few_sessions_side_by_side_do_not_rule_a_change_out():
+    """One model took over from another within a day, so only that day has
+    sessions of both: a gap the same way that a handful can't tell from chance
+    leaves the switch an open lead. The same gap over many is ruled out."""
+
+    def read(half_with, half_without, effect=-12.0):
+        cmp = compared(effect, p=0.11, n_with=48, n_without=172, share=0.2)
+        cmp["with"]["ci"], cmp["without"]["ci"] = half_with, half_without
+        found = explain.explain(change(-27.0), sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"], found
+
+    state, found = read(12.6, 7.3)
+    assert state == explain.NOT_TESTED
+    assert found["confidence"] == explain.TIMING_ONLY
+    text = check(found, "same_days")["text"]
+    assert text.startswith("No clear comparison yet for")
+    # Enough sessions to see half of the change, and they do not show it.
+    assert read(1.0, 0.8)[0] == explain.NOT_IT
+    # A gap so far the other way that its range holds no half of the drop.
+    assert read(12.6, 7.3, effect=12.0)[0] == explain.NOT_IT
+
+
+@pytest.mark.parametrize("effect", [0.0, 2.0])
+def test_a_handful_with_no_gap_or_a_small_one_the_other_way_rule_nothing_out(effect):
+    """Ten sessions of each model on the one day both ran read no gap, or a
+    small one the other way, by chance alone, when the true one is the whole
+    drop: a range that still holds half of it leaves the change open. Enough
+    sessions with the same gap rule it out, and so do a few when nothing
+    moved."""
+
+    def read(half, delta=-27.0):
+        cmp = compared(effect, p=0.9, n_with=10, n_without=10, share=0.5)
+        cmp["with"]["ci"] = cmp["without"]["ci"] = half
+        moved = change(delta) if delta else NOISE
+        found = explain.explain(moved, sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"]
+
+    assert read(28.0) == explain.NOT_TESTED
+    assert read(2.0) == explain.NOT_IT
+    assert read(28.0, delta=0) == explain.NOT_IT
+
+
+def test_a_change_that_never_held_enough_of_the_metric_is_ruled_out():
+    """The widest gap the comparison leaves room for counts only for the part
+    of the metric the change can hold: three sessions in ten that ran a
+    version can't have moved half of it, however wide the range. One that
+    went on to reach every session, whatever share of the first day it had,
+    still can."""
+
+    def read(later_share):
+        cmp = compared(-5.0, p=0.4, share=0.3, later_share=later_share)
+        cmp["with"]["ci"] = cmp["without"]["ci"] = 10.0
+        found = explain.explain(change(-27.0), sources(), [PROMPT], {PROMPT["id"]: cmp})
+        return states(found)["prompt"]
+
+    assert read(0.3) == explain.NOT_IT
+    assert read(1.0) == explain.NOT_TESTED
+    # Not read how much it went on to hold.
+    assert read(None) == explain.NOT_TESTED
 
 
 def test_a_comparison_with_a_non_finite_p_or_gap_is_not_checked():
@@ -762,18 +900,23 @@ def test_normal_ups_and_downs_name_no_cause():
     found = states(result)
     assert explain.CAUSE not in found.values()
     assert explain.PARTLY not in found.values()
-    # A change near the last point fits only by timing unless it was compared;
-    # an old one does not fit, and nothing came after a change that never
-    # started.
-    assert found == strip(model=explain.NOT_TESTED, prompt=explain.NOT_IT)
+    # Each change of the days read is named, however long before the last point
+    # it landed: its lane never reads as unchanged. None was the cause, and
+    # nothing came after a change that never started.
+    assert found == strip(
+        model=explain.NOT_TESTED, prompt=explain.NOT_IT, tool=explain.NOT_TESTED
+    )
     tool = next(row for row in result["sources"] if row["source"] == "tool")
-    assert tool["word"] == "Nothing near Nov 25 · last change Nov 20"
+    assert tool["word"] == "Search v2, Nov 20, not checked"
     assert result["family"] == explain.NOISE
     assert result["confidence"] is None
     assert result["cause_event_id"] is None
     assert result["verdict"]["headline"] == "Not a real change"
+    # The day and the range the run read, and the weekday and hour it was
+    # read for.
     assert result["verdict"]["sentence"] == (
-        "The number stays within its normal ups and downs."
+        "The number on Nov 25 is inside its normal range for a Wednesday at "
+        "00:00 UTC, 1,100 to 1,300."
     )
     assert result["waterfall"] == []
     # 1260 sits 1.2 sd above the middle of 1100 to 1300.
@@ -789,6 +932,72 @@ def test_normal_ups_and_downs_name_no_cause():
     assert check(bandless, "timing")["text"] == (
         "It stays within its normal ups and downs."
     )
+    # Nor a range to name: the sentence stays general.
+    assert bandless["verdict"]["sentence"] == (
+        "The number stays within its normal ups and downs."
+    )
+
+
+def test_normal_ups_and_downs_name_the_day_the_range_was_read_for():
+    """A daily number read against the same weekday names the weekday, so
+    a slow day reads as one; a range read from every point before names
+    none. The limits are written in the series' unit."""
+    weekday = {"lo": 3.1, "hi": 4.25, "method": "same_weekday_4w"}
+    daily = explain.explain(
+        {**NOISE, "normal_band": weekday},
+        sources(),
+        [],
+        bucket="day",
+        metric="error rate",
+        latest=3.6,
+        unit="%",
+    )
+    assert daily["verdict"]["sentence"] == (
+        "Error rate on Nov 25 is inside its normal range for a Wednesday, 3.1% to 4.3%."
+    )
+    before = {"lo": 3.1, "hi": 4.25, "method": "before_change"}
+    plain = explain.explain(
+        {**NOISE, "normal_band": before},
+        sources(),
+        [],
+        bucket="day",
+        metric="error rate",
+        latest=3.6,
+        unit="%",
+    )
+    assert plain["verdict"]["sentence"] == (
+        "Error rate on Nov 25 is inside its normal range, 3.1% to 4.3%."
+    )
+
+
+def test_a_normal_range_never_reads_below_what_its_unit_can_hold():
+    """Mean ± 2 sd of a small, noisy cost reaches below zero; the range the
+    answer prints is held at zero, and a rate's at 100, while the chance of
+    noise and whether the last point is inside are read from the band."""
+    raw = {"lo": -20.34, "hi": 22.69, "method": "before_change"}
+    cost = explain.explain(
+        {**NOISE, "normal_band": raw},
+        sources(),
+        [],
+        bucket="day",
+        metric="cost",
+        latest=1.2,
+        unit="USD",
+    )
+    assert cost["verdict"]["sentence"] == (
+        "Cost on Nov 25 is inside its normal range, $0 to $22.69."
+    )
+    assert (cost["odds"]["lo"], cost["odds"]["hi"]) == (0.0, 22.69)
+    assert cost["odds"]["p"] == explain._band_odds(raw, 1.2)["p"]
+    assert cost["odds"]["inside"] is True
+    rate = {"lo": 91.0, "hi": 103.5, "method": "before_change"}
+    held = explain.explain(
+        {**NOISE, "normal_band": rate}, sources(), [], latest=97.0, unit="%"
+    )
+    assert held["odds"]["hi"] == 100.0
+    # A unit that is not known keeps the band as read.
+    kept = explain.explain({**NOISE, "normal_band": raw}, sources(), [], latest=1.2)
+    assert kept["odds"]["lo"] == -20.34
 
 
 def test_a_lane_with_events_and_no_points_reads_its_last_change():
@@ -878,6 +1087,19 @@ def test_with_no_change_in_time_the_sentence_says_what_was_not_seen():
     missing = explain.explain(change(), sources("kb"), [])
     assert states(missing)["kb"] == explain.NOT_CONNECTED
     assert missing["verdict"]["sentence"] == f"{head}1 source is not connected."
+    # A lane read without one of its parts is no lane read whole: its own
+    # word says what was not checked.
+    in_part = [
+        {**row, "unchecked": ["speech"]} if row["source"] == "model" else row
+        for row in sources()
+    ]
+    partly = explain.explain(change(), in_part, [])
+    assert partly["verdict"]["sentence"] == (
+        f"{head}1 source could only be read in part."
+    )
+    [model_row] = [r for r in partly["sources"] if r["source"] == "model"]
+    assert model_row["state"] == explain.NO_CHANGE
+    assert model_row["word"] == "No change · speech models not checked"
     # A change after the onset counts even when its comparison rules it out,
     # and many changes and lanes read as the first and counts.
     ruled_out = event("model", ONSET + DAY, "Model A/B")
@@ -1288,3 +1510,382 @@ def test_a_release_folded_into_its_prompt_version_reads_as_that_change():
     result = explain.explain(change(), sources("agent"), [folded], comparisons)
     agent = next(row for row in result["sources"] if row["source"] == "agent")
     assert agent["state"] == explain.NOT_CONNECTED
+
+
+def test_a_prompt_version_shipped_by_a_release_lands_when_the_release_did():
+    def shipped(at):
+        return {
+            **PROMPT,
+            explain.FOLDED: {
+                "kind": "agent",
+                "id": "agent:Prompt v2.4:abc",
+                "label": "Prompt v2.4",
+                "at": at.isoformat(),
+            },
+        }
+
+    comparisons = {PROMPT["id"]: compared(-35.0)}
+    # Saved at 22:10, shipped at 23:40: the sentence names the time the
+    # chart's marker shows.
+    later = PROMPT["at"] + 90 * MINUTE
+    result = explain.explain(change(), sources(), [shipped(later)], comparisons)
+    sentence = result["verdict"]["sentence"]
+    assert "landed Nov 24, 23:40 UTC, just before" in sentence
+    # A release after the onset would read as landing after it started, so
+    # the version's own time stays.
+    after = ONSET + 30 * MINUTE
+    result = explain.explain(change(), sources(), [shipped(after)], comparisons)
+    assert "landed Nov 24, 22:10 UTC, just before" in result["verdict"]["sentence"]
+
+
+# ─── Two stretches of days set against each other ────────────────────────────
+STRETCH = (ONSET - 7 * DAY, ONSET + 7 * DAY)
+# Shipped on the first day of the earlier week, so both weeks ran it.
+EARLY = event("prompt", ONSET - 6 * DAY, "Prompt v2")
+# A tool that broke in the later week, which nothing compares.
+BROKE = event("tool", ONSET + 4 * DAY, "Search errors up")
+
+
+def across(events, comparisons, delta=-16.0, **given):
+    """A question that sets a week against the one before it."""
+    return explain.explain(
+        change(delta, before=66.0),
+        sources(),
+        events,
+        comparisons,
+        bucket="day",
+        metric="resolution",
+        unit="%",
+        stretch=STRETCH,
+        **given,
+    )
+
+
+def ran(before, after, effect=-30.0, **given):
+    """A same-days comparison with the share of each week that ran it."""
+    shares = {"before": before, "after": after}
+    return compared(effect, share=0.8, shares=shares, **given)
+
+
+def test_a_change_both_weeks_ran_alike_does_not_explain_what_sets_them_apart():
+    """A version four in five sessions ran in both weeks reads 30 points
+    worse on the same days, and so did it the week before: the drop between
+    them came from something else, the tool that broke in the later one."""
+    result = across([EARLY, BROKE], {EARLY["id"]: ran(0.8, 0.8)})
+    assert states(result) == strip(prompt=explain.NOT_IT, tool=explain.NOT_TESTED)
+    assert result["cause_event_id"] is None
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["verdict"]["sentence"].startswith("Search errors up landed")
+    assert [step["kind"] for step in result["waterfall"]] == [
+        "anchor",
+        "rest",
+        "anchor",
+    ]
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert row["reason"] == "Ran in 80% of sessions in both periods"
+
+    alone = across([EARLY], {EARLY["id"]: ran(0.8, 0.76)})
+    assert alone["verdict"]["sentence"] == (
+        "Prompt v2 landed within the days compared, but about the same share of "
+        "sessions ran it in both periods, so it does not explain the drop."
+    )
+    assert check(alone, "same_days")["text"] == (
+        "About the same share of sessions ran Prompt v2 in both periods."
+    )
+    row = next(row for row in alone["sources"] if row["source"] == "prompt")
+    assert row["reason"] == "Ran in 80% of sessions before and 76% after"
+
+
+def test_a_change_explains_what_the_later_week_ran_more_of_it():
+    """30 points worse, on half of the later week's sessions more than of the
+    earlier one's: 15 of the 16 points, not 24 cut down to all 16."""
+    result = across([EARLY], {EARLY["id"]: ran(0.3, 0.8)})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-15.0)
+    assert adds_up(result)
+    # New in the later week: its whole share.
+    fresh = across([EARLY], {EARLY["id"]: ran(0.0, 0.5)})
+    assert fresh["waterfall"][1]["d"] == pytest.approx(-15.0)
+
+
+def test_a_change_the_later_week_ran_less_of_does_not_explain_a_drop():
+    result = across([EARLY], {EARLY["id"]: ran(0.8, 0.3)})
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert result["cause_event_id"] is None
+
+
+def test_a_better_version_the_later_week_ran_less_of_explains_a_drop():
+    """Prompt v2 reads 30 points better and went from 80% of the sessions to
+    30%, back to the version before it: 15 of the 16 points, and the page
+    says it is its going that moved the number."""
+    result = across([EARLY], {EARLY["id"]: ran(0.8, 0.3, effect=30.0)})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["verdict"] == {
+        "kind": explain.CAUSE,
+        "headline": "Prompt v2 ran less · 15 of 16 points",
+        "sentence": (
+            "Prompt v2 ran less in the later period (80% of sessions before, 30% "
+            "after), which caused almost all of the drop: sessions that had it "
+            "differ from sessions on the same days that did not."
+        ),
+    }
+    step = result["waterfall"][1]
+    assert (step["label"], step["d"]) == ("Prompt v2 ran less", pytest.approx(-15.0))
+    assert adds_up(result)
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert row["reason"] == (
+        "Ran less in the later period: 80% of sessions before, 30% after"
+    )
+    # A part of it says so too, and a gap by chance alone stays ruled out.
+    part = across([EARLY], {EARLY["id"]: ran(0.8, 0.6, effect=30.0)})
+    assert part["verdict"]["kind"] == explain.PARTIAL
+    assert part["verdict"]["sentence"].endswith(
+        " Prompt v2 ran less in the later period (80% of sessions before, 60% after)."
+    )
+    chance = across([EARLY], {EARLY["id"]: ran(0.8, 0.3, effect=1.0, p=0.6)})
+    assert states(chance)["prompt"] == explain.NOT_IT
+
+
+def test_a_version_and_the_one_it_replaced_are_one_switch():
+    """v3 took the place of the better v2: the drop is v3's, once, not half
+    v3's and half v2's going."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    better = {EARLY["id"]: ran(0.8, 0.3, effect=30.0)}
+    result = across([EARLY, later], {**better, later["id"]: ran(0.0, 0.5)})
+    assert result["cause_event_id"] == later["id"]
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-15, -1])
+
+    # The two gaps are read from different days, so they rarely agree exactly.
+    result = across(
+        [EARLY, later], {**better, later["id"]: ran(0.0, 0.5, effect=-24.0)}
+    )
+    assert result["cause_event_id"] == later["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-12.0)
+
+    # Of the sessions v2 lost, v3 took a fifth: the rest went back to v1. All
+    # of them lost what v2 did, and v3 is not said to have taken its place.
+    small = {later["id"]: ran(0.0, 0.1, effect=-5.0)}
+    result = across([EARLY, later], {**better, **small})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-15, -1])
+    assert "took its place" not in result["verdict"]["sentence"]
+
+    # A version of another template takes no session from this one.
+    own = {**EARLY, "prompt_label": "support v2"}
+    other = {**later, "prompt_label": "billing v3"}
+    result = across([own, other], {**better, later["id"]: ran(0.0, 0.5, effect=30.0)})
+    assert result["cause_event_id"] == EARLY["id"]
+
+    # When neither moved the number that way, the older one says who took it.
+    result = across(
+        [EARLY, later],
+        {EARLY["id"]: ran(0.8, 0.3), later["id"]: ran(0.0, 0.5, effect=30.0)},
+    )
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert (row["state"], row["reason"]) == (
+        explain.NOT_IT,
+        "Made way for Prompt v3: 80% of sessions before, 30% after",
+    )
+
+
+def test_a_better_version_replaced_by_one_no_better_than_the_old_explains_a_drop():
+    """v1 kept a fifth of the sessions in both weeks. v2 reads 30 points
+    better than it, and v3, which took all of v2's sessions, no better: v3
+    shows no gap, and v2's going is the whole drop."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    found = {
+        EARLY["id"]: ran(0.8, 0.0, effect=30.0),
+        later["id"]: ran(0.0, 0.8, effect=0.0, p=0.9),
+    }
+    result = across([EARLY, later], found, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert [step["d"] for step in result["waterfall"][1:-1]] == pytest.approx([-24, 0])
+    assert result["verdict"]["headline"] == "Prompt v2 ran less · 24 of 24 points"
+    assert result["verdict"]["sentence"] == (
+        "Prompt v2 ran less in the later period (80% of sessions before, 0% after, "
+        "as Prompt v3 took its place), which caused all of the drop: sessions that "
+        "had it differ from sessions on the same days that did not."
+    )
+    row = next(row for row in result["sources"] if row["source"] == "prompt")
+    assert (row["state"], row["reason"]) == (
+        explain.CAUSE,
+        "Ran less in the later period: 80% of sessions before, 0% after, as "
+        "Prompt v3 took its place",
+    )
+    # A small gap of v3's own does not hide it, nor does one not compared.
+    small = {**found, later["id"]: ran(0.0, 0.8, effect=-6.0)}
+    result = across([EARLY, later], small, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-24.0)
+    left = {"left_out": True, "shares": {"before": 0.0, "after": 0.8}}
+    result = across([EARLY, later], {**found, later["id"]: left}, delta=-24.0)
+    assert result["cause_event_id"] == EARLY["id"]
+
+
+def outlived(own, lasted, at_most=None, kept=(), effect=-30.0, **given):
+    """A same-days comparison of a change that later ones of its line followed:
+    the share of each week that ran it, that had what it did for sure
+    (``lasted``) and that may have (``at_most``)."""
+
+    def pair(found):
+        return dict(zip(("before", "after"), found, strict=True))
+
+    read = ran(*own, effect=effect, **given)
+    read["shares"].update(
+        lasted=pair(lasted), at_most=pair(at_most or lasted), kept=list(kept)
+    )
+    return read
+
+
+def test_a_change_holds_the_sessions_of_the_later_versions_that_kept_it():
+    """v2 ran in a tenth of the later week and v3, built on it, in half: v2
+    broke the number, so 18 points of the drop are its own. v3 shows the same
+    gap against what ran before both, and is not a second cause."""
+    later = event("prompt", ONSET + DAY, "Prompt v3")
+    last = event("prompt", ONSET + 2 * DAY, "Prompt v4")
+    more = event("prompt", ONSET + 3 * DAY, "Prompt v5")
+
+    def answer(*followers, delta=-18.0):
+        ids = [follower["id"] for follower in followers]
+        found = {EARLY["id"]: outlived((0.0, 0.1), (0.0, 0.6), kept=ids)}
+        found |= {key: ran(0.0, 0.5 / len(ids)) for key in ids}
+        return across([EARLY, *followers], found, delta)
+
+    result = answer(later)
+    assert result["cause_event_id"] == EARLY["id"]
+    assert [step["label"] for step in result["waterfall"][1:-1]] == [
+        "Prompt v2",
+        "Not explained",
+    ]
+    assert result["waterfall"][1]["d"] == pytest.approx(-18.0)
+    assert result["verdict"]["sentence"].endswith(
+        "that did not. Prompt v3 came after it and kept what it changed."
+    )
+    assert answer(later, last)["verdict"]["sentence"].endswith(
+        " Prompt v3 and Prompt v4 came after it and kept what it changed."
+    )
+    assert answer(later, last, more)["verdict"]["sentence"].endswith(
+        " Prompt v3 and 2 more came after it and kept what it changed."
+    )
+    # Never more than the number moved.
+    assert answer(later, delta=-12.0)["waterfall"][1]["d"] == pytest.approx(-12.0)
+
+
+def test_a_change_counts_only_the_later_versions_known_to_have_kept_it():
+    """Too few sessions tell whether v3 kept what v2 did: v2's part is what it
+    ran itself. When that alone points the way the number moved and the rest
+    does not, nothing is said of it."""
+    alone = outlived((0.0, 0.1), (0.0, 0.1), (0.0, 0.6))
+    result = across([EARLY], {EARLY["id"]: alone})
+    assert result["waterfall"][1]["d"] == pytest.approx(-3.0)
+
+    # A better version that v3 replaced: it ran less only if v3 lost it.
+    better = outlived((0.8, 0.0), (0.8, 0.0), (0.8, 0.8), effect=30.0)
+    result = across([EARLY], {EARLY["id"]: better})
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["verdict"]["kind"] == explain.TIMING
+    # And did not where v3 kept it.
+    better = outlived((0.8, 0.0), (0.8, 0.8), effect=30.0)
+    result = across([EARLY], {EARLY["id"]: better})
+    assert states(result)["prompt"] == explain.NOT_IT
+    assert explain.ran_less(better) is False
+
+
+def test_a_change_that_ran_alike_in_both_weeks_can_go_on_in_the_later_one():
+    """A release of the night the two weeks meet, replaced the next evening,
+    ran in as many sessions of each. The ones after it kept what it broke."""
+    result = across([EARLY], {EARLY["id"]: outlived((0.1, 0.1), (0.1, 0.6))})
+    assert result["cause_event_id"] == EARLY["id"]
+    assert result["waterfall"][1]["d"] == pytest.approx(-15.0)
+
+
+def test_a_change_with_no_share_of_each_week_stays_not_tested():
+    result = across([EARLY], {EARLY["id"]: compared(-30.0, share=0.8)})
+    assert states(result)["prompt"] == explain.NOT_TESTED
+    assert result["verdict"]["kind"] == explain.TIMING
+
+
+def test_changes_left_out_of_the_comparisons_are_counted_not_named():
+    """More changes than are compared: the answer names those it looked at
+    and says how many it did not, and two of the others that landed together
+    are not called one change."""
+    model = event("model", EARLY["at"] + 5 * MINUTE, "openai/gpt-5.1-mini")
+    late = event("agent", ONSET + 3 * DAY, "Agent 1.9")
+
+    def left(share):
+        return {"left_out": True, "shares": {"before": 0.0, "after": share}}
+
+    others = {EARLY["id"]: left(0.1), model["id"]: left(0.1)}
+    found = {**others, late["id"]: ran(0.0, 0.5, p=0.03)}
+    result = across([EARLY, model, late], found)
+    assert result["verdict"]["kind"] == explain.TIMING
+    assert result["verdict"]["sentence"] == (
+        "Agent 1.9 landed within the days compared; we have no clear same-days "
+        "comparison for it yet. 2 more changes were not compared."
+    )
+    assert check(result, "same_days")["text"] == (
+        "No clear comparison yet for Agent 1.9. 2 more changes were not compared."
+    )
+    # Ruled out, all that was compared: the others are still open.
+    found[late["id"]] = ran(0.0, 0.5, effect=20.0)
+    result = across([EARLY, model, late], found)
+    assert result["verdict"]["sentence"] == (
+        "The changes compared do not show the drop. 2 more changes were not compared."
+    )
+    # One that both weeks ran alike needs no comparison to be ruled out.
+    found[model["id"]] = {**left(0.4), "shares": {"before": 0.4, "after": 0.4}}
+    result = across([EARLY, model, late], found)
+    assert states(result)["model"] == explain.NOT_IT
+    assert check(result, "same_days")["text"].endswith(
+        "1 more change was not compared."
+    )
+
+
+def test_an_eval_that_scored_both_weeks_is_not_what_sets_them_apart():
+    """The number is the Tone eval's pass rate. Its new version is the answer
+    only where it took over between the two weeks; one that scored much of
+    both is an open lead at most, beside the tool that broke."""
+    tone = {
+        **event("eval", ONSET - 6 * DAY, "Tone v4"),
+        "diff": {"config_id": "tone", "version": 4},
+    }
+
+    def asked(before, after, *others):
+        read = {tone["id"]: {"shares": {"before": before, "after": after}}}
+        return across([tone, *others], read, eval_config_id="tone")
+
+    both = asked(0.94, 1.0, BROKE)
+    assert states(both) == strip(eval=explain.NOT_IT, tool=explain.NOT_TESTED)
+    assert both["cause_event_id"] is None and both["family"] is None
+    assert both["verdict"]["sentence"].startswith("Search errors up landed")
+    row = next(row for row in both["sources"] if row["source"] == "eval")
+    assert row["reason"] == "Scored 94% of sessions before and 100% after"
+    assert asked(1.0, 1.0)["verdict"]["sentence"] == (
+        "Tone v4 landed within the days compared, but about the same share of "
+        "sessions had it in both periods, so it does not explain the drop."
+    )
+
+    took_over = asked(0.0, 0.9, BROKE)
+    assert took_over["verdict"]["kind"] == explain.EVAL_CHANGED
+    assert took_over["cause_event_id"] == tone["id"]
+    for before, after in ((0.6, 1.0), (0.0, 0.3)):
+        partly = asked(before, after)
+        assert partly["verdict"]["kind"] == explain.TIMING
+        assert states(partly)["eval"] == explain.NOT_TESTED
+
+
+def test_changes_that_landed_together_explain_only_what_the_later_week_ran_more():
+    """A version and a model that came in at once have no sessions with one
+    and not the other. They are the change only where the later week ran more
+    of them, never when both weeks did alike or it was not read."""
+    model = event("model", EARLY["at"] + 5 * MINUTE, "openai/gpt-5.1-mini")
+
+    def together(shares):
+        alone = {"with": {"value": 50.0, "n": 900}, "without": {"n": 0}, "p": None}
+        read = {**alone, "shares": shares} if shares else alone
+        found = {EARLY["id"]: read, model["id"]: read}
+        return across([EARLY, model], found)["verdict"]["kind"]
+
+    assert together({"before": 0.4, "after": 1.0}) == explain.OVERLAP
+    assert together({"before": 1.0, "after": 1.0}) == explain.UNKNOWN
+    assert together(None) == explain.TIMING

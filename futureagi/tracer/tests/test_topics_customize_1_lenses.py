@@ -173,6 +173,27 @@ def test_lens_previews_are_bounded_at_30_an_hour(
     assert set(calls) == {"sessions"}
 
 
+def test_a_lens_preview_reads_with_what_the_agent_does(
+    auth_client, observe_project, monkeypatch
+):
+    """As the sort of the grouping will read its sessions."""
+    said = []
+
+    def preview(project_id, *, agent_description="", **kwargs):
+        said.append(agent_description)
+        return []
+
+    monkeypatch.setattr(lens_preview, "preview", preview)
+    body = {"project_id": str(observe_project.id), "question": QUESTION}
+    assert auth_client.post(PREVIEW, body, format="json").status_code == 200
+    live(observe_project)
+    config = TopicConfig.objects.get(project=observe_project)
+    config.agent_description = "Answers questions about parcels."
+    config.save()
+    assert auth_client.post(PREVIEW, body, format="json").status_code == 200
+    assert said == ["", "Answers questions about parcels."]
+
+
 def test_a_lens_preview_reads_traces_for_a_project_without_sessions(
     observe_project, monkeypatch
 ):
@@ -258,6 +279,41 @@ def test_a_grouping_preview_starts_with_its_month(
     assert shown["kind"] == "lens"
     assert shown["first_finding"] is None
     assert shown["daily"] == []
+
+
+def test_a_grouping_preview_with_no_model_to_read_it_fails_at_once(
+    auth_client, observe_project, monkeypatch
+):
+    """Read with a model this install can never reach (the managed models
+    with no license key): the preview is failed at once with the reason,
+    starts nothing and spends none of the hour's previews."""
+    from ee.agenthub.insights import llm
+
+    started = []
+    monkeypatch.setattr(
+        enable_views, "_start_lens_groups_preview", lambda i: started.append(i)
+    )
+    monkeypatch.setattr(
+        llm,
+        "setup_refusal",
+        lambda: llm.InsightModelSetupError("needs a license", llm.LICENSE),
+    )
+    if not TopicConfig.objects.filter(project=observe_project).update(basic_only=False):
+        TopicConfig.objects.create(project=observe_project)
+
+    response = auth_client.post(
+        GROUPS,
+        {"project_id": str(observe_project.id), "name": "Plan", "question": QUESTION},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert started == []
+    preview_id = response.json()["result"]["preview_id"]
+    shown = auth_client.get(f"{PREVIEW_URL}{preview_id}/").json()["result"]
+    assert shown["status"] == "failed"
+    assert shown["error_code"] == "no_model"
+    assert shown["error"] == setup_preview.FAILURES["no_model"]
 
 
 def test_a_grouping_preview_that_cant_start_is_failed(

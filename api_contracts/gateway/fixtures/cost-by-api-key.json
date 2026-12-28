@@ -1,0 +1,81 @@
+{
+  "group_by": "api_key_id",
+  "total_cost": "1.280000",
+  "priced_request_count": 8,
+  "unpriced_request_count": 0,
+  "unpriced_requests": 0,
+  "estimated_cost_requests": 0,
+  "unstored_requests": 0,
+  "breakdown": [
+    {
+      "name": "Shop chat",
+      "api_key_id": "key_before",
+      "key_prefix": "sk-agentcc-aaaa",
+      "total_cost": "0.800000",
+      "percentage": 62.5,
+      "request_count": 2,
+      "priced_request_count": 2,
+      "unpriced_request_count": 0,
+      "unpriced_requests": 0,
+      "estimated_cost_requests": 0,
+      "total_tokens": 200,
+      "avg_cost_per_request": "0.400000"
+    },
+    {
+      "name": "Shop chat",
+      "api_key_id": "key_after",
+      "key_prefix": "sk-agentcc-bbbb",
+      "total_cost": "0.300000",
+      "percentage": 23.44,
+      "request_count": 1,
+      "priced_request_count": 1,
+      "unpriced_request_count": 0,
+      "unpriced_requests": 0,
+      "estimated_cost_requests": 0,
+      "total_tokens": 100,
+      "avg_cost_per_request": "0.300000"
+    },
+    {
+      "name": "Support bot",
+      "api_key_id": "key_bot",
+      "key_prefix": "sk-agentcc-cccc",
+      "total_cost": "0.150000",
+      "percentage": 11.72,
+      "request_count": 3,
+      "priced_request_count": 3,
+      "unpriced_request_count": 0,
+      "unpriced_requests": 0,
+      "estimated_cost_requests": 0,
+      "total_tokens": 300,
+      "avg_cost_per_request": "0.050000"
+    },
+    {
+      "name": "key_gone",
+      "api_key_id": "key_gone",
+      "key_prefix": "",
+      "total_cost": "0.020000",
+      "percentage": 1.56,
+      "request_count": 1,
+      "priced_request_count": 1,
+      "unpriced_request_count": 0,
+      "unpriced_requests": 0,
+      "estimated_cost_requests": 0,
+      "total_tokens": 100,
+      "avg_cost_per_request": "0.020000"
+    },
+    {
+      "name": "unknown",
+      "api_key_id": "",
+      "key_prefix": "",
+      "total_cost": "0.010000",
+      "percentage": 0.78,
+      "request_count": 1,
+      "priced_request_count": 1,
+      "unpriced_request_count": 0,
+      "unpriced_requests": 0,
+      "estimated_cost_requests": 0,
+      "total_tokens": 100,
+      "avg_cost_per_request": "0.010000"
+    }
+  ]
+}

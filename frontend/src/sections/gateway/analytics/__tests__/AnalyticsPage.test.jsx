@@ -348,7 +348,7 @@ describe("Analytics page", () => {
     expect(await table.findByText("gpt-4o-mini")).toBeInTheDocument();
     const rows = table.getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent("openai");
+    expect(rows[0]).toHaveTextContent("OpenAI");
     expect(rows[0]).toHaveTextContent("289");
     expect(rows[0]).toHaveTextContent("14.5%");
     expect(rows[1]).toHaveTextContent("1.50 s");

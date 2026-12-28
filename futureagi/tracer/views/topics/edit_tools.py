@@ -76,8 +76,13 @@ PREVIEW_LIMIT = "Preview limit reached. Try again shortly."
 MODEL_UNAVAILABLE = "The model couldn't suggest a split right now. Try again shortly."
 
 
+def split_cache_key(topic_id, version: int) -> str:
+    """Where a topic's split suggestion is kept for one taxonomy version."""
+    return f"topics-split-suggest:{topic_id}:{version}"
+
+
 def _split_cache_key(topic, version: int) -> str:
-    return f"topics-split-suggest:{topic.id}:{version}"
+    return split_cache_key(topic.id, version)
 
 
 def _still_sorting(topic) -> bool:
@@ -126,8 +131,7 @@ def _topic_total(project, topic) -> int:
     return max(int(total), 1)
 
 
-def _suggestions(project, topic, parts) -> list[dict]:
-    total = _topic_total(project, topic)
+def _suggestions(project, topic, parts, total: int) -> list[dict]:
     shown = []
     for part in parts:
         unit_ids = [str(unit_id) for unit_id in part.get("unit_ids") or []]
@@ -211,7 +215,13 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                 code="model_unavailable",
             )
         charge(organization, spend, BILLING_SOURCE, topic.id)
-        result = {"suggestions": _suggestions(project, topic, parts)}
+        # The shares are over the topic's last 30 days; the drawer heads
+        # them with that count, not the page's window.
+        total = _topic_total(project, topic)
+        result = {
+            "suggestions": _suggestions(project, topic, parts, total),
+            "total": total,
+        }
         cache.set(key, result, timeout=SPLIT_CACHE_SECONDS)
         return self._gm.success_response(result)
 

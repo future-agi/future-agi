@@ -8,11 +8,12 @@ export const RERUN_EVERY_ROW_LINE = "Save re-runs every row.";
  * Edit request definitions whose live backend contract accepts a `scope` field.
  * RerunOperationRequestSerializer declares `scope` ("all" | "failed" | "failed_only");
  * ExpressionColumnRequestSerializer declares `scope` ("all" | "changed" | "failed");
- * EditRunPromptColumn stays excluded until its backend serializer accepts `scope`.
+ * EditRunPromptColumnSerializer declares `scope` ("all" | "changed" | "failed").
  */
 export const SUPPORTED_RERUN_SCOPE_DEFINITIONS = Object.freeze([
   RERUN_OPERATION_BODY,
   EXPRESSION_COLUMN_BODY,
+  EDIT_RUN_PROMPT_BODY,
 ]);
 
 /** Return true only when the server contract for `definition` accepts `scope`. */

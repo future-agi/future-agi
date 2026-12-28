@@ -25,7 +25,16 @@ where the two runs differ is marked on both sides, compared on the text read,
 and then every turn is cut to ``MAX_TURN_CHARS`` characters; the marked turn's
 excerpt starts near the first difference when a cut from its start would hide
 it. There is no example when either run's trace or session was deleted, or
-that cannot be checked. The example also keeps when the first stored copy of
+that cannot be checked.
+
+While the trajectory store is readable, a deduplicated span stores only a
+short preview of its text: the transcript read then selects content refs,
+and each turn's text is rebuilt from the span's items, cut as the read cuts
+inline text (``trajectory_refs.hydrate_ref_prefixes``). A side that cannot
+be rebuilt (its items are gone, the kill switch) is marked unavailable on
+its span; a run whose turns would need such a side gives no example, so a
+preview is never shown or compared as a run's words, and neither is an
+empty turn in its place. The example also keeps when the first stored copy of
 any span of its two runs arrived (``source_created_at``), however often a
 span was updated since, which a saved explanation's retention cutoff is read
 against; the behaviour API leaves it out (``shown``). The transcript text is
@@ -33,9 +42,13 @@ returned to the caller only; nothing here logs it.
 """
 
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from os.path import commonprefix
+from typing import Any
 from uuid import UUID
+
+import structlog
 
 from simulate.services.hosted_harness_diagnostics import redact_log_text
 from tracer.services.analysis_retention import (
@@ -47,6 +60,11 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.clickhouse.v2.query_builders import why_behaviour
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+    pinned_read_state,
+    read_state_snapshot,
+)
 from tracer.services.instant_eval_rows import (
     _MESSAGE_ROLES,
     _USER_CONTENT,
@@ -57,6 +75,8 @@ from tracer.services.instant_eval_rows import (
     message_text,
 )
 from tracer.services.why.lanes import utc
+
+logger = structlog.get_logger(__name__)
 
 # Pairs a comparison needs for its counts to say anything.
 MIN_PAIRS = 20
@@ -91,6 +111,13 @@ TRANSCRIPT_SPAN = timedelta(days=2)
 # Where the example keeps when the first stored copy of a span of its runs
 # arrived.
 ARRIVED = "source_created_at"
+# The surface a transcript's rebuilt sides are reported under.
+SURFACE = "why_example"
+# A span side whose full text could not be rebuilt: its ``*_text`` is ""
+# and this flag is set, so no turn is read from it.
+UNAVAILABLE = {"input": "input_unavailable", "output": "output_unavailable"}
+# An items query callback: one statement and its params, dict rows back.
+ItemsQuery = Callable[[str, dict[str, Any]], list[dict[str, Any]]]
 
 
 def eval_outcome(config_id, pass_fail: bool) -> dict:
@@ -200,21 +227,31 @@ def _cut(text: str, at: int = 0) -> str:
     return ELLIPSIS + rest[: MAX_TURN_CHARS - 2].rstrip() + ELLIPSIS
 
 
-def _turns(spans) -> list[dict]:
+def _side(span, side: str, extract) -> str | None:
+    """One side of a span read by ``extract`` (``_read``); None when its full
+    text could not be rebuilt (``UNAVAILABLE``)."""
+    if span.get(UNAVAILABLE[side]):
+        return None
+    return _read(extract, span[f"{side}_text"])
+
+
+def _turns(spans) -> list[dict] | None:
     """A run's turns from its LLM and tool spans in start order: the user's
     message to the first LLM call, then each reply, up to MAX_TURNS, their
-    text whole."""
+    text whole. None when one of those turns would be read from a side whose
+    full text could not be rebuilt: the run's words are not known."""
     calls = [span for span in spans if span["observation_type"] == "llm"]
-    said = [(USER, _read(_user_text, calls[0]["input_text"]))] if calls else []
+    said = [(USER, _side(calls[0], "input", _user_text))] if calls else []
     for span in spans:
         if span["observation_type"] == "llm":
-            said.append((AGENT, _read(agent_text, span["output_text"])))
+            said.append((AGENT, _side(span, "output", agent_text)))
         else:
-            said.append((TOOL, _read(_tool_text, span["output_text"])))
-    turns = [
-        {"role": role, "text": text, "differs": False} for role, text in said if text
-    ]
-    return turns[:MAX_TURNS]
+            said.append((TOOL, _side(span, "output", _tool_text)))
+    kept = [(role, text) for role, text in said if text is None or text]
+    kept = kept[:MAX_TURNS]
+    if any(text is None for _, text in kept):
+        return None
+    return [{"role": role, "text": text, "differs": False} for role, text in kept]
 
 
 def _mark(before: list[dict], after: list[dict]) -> int:
@@ -288,17 +325,105 @@ def shown(found: dict) -> dict:
     return {**found, "example_pair": kept}
 
 
+def _items_query() -> ItemsQuery:
+    """The items read that rebuilds a transcript's sides: bounded statements
+    on the CH25 cluster (``trajectory_refs.analytics_items_query``)."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trajectory_refs import analytics_items_query
+
+    return analytics_items_query(V2AnalyticsQueryService())
+
+
+def _hydrate(spans: list[dict], state) -> None:
+    """Each content ref of the transcript read turned back into text, in
+    place, under ``state`` (the state the read was built with): the first
+    ``MAX_TEXT_CHARS`` characters of the side's full text, as the read cuts
+    inline text, from batched items reads that stop once each cut is whole.
+
+    Only the sides a run's turns read are rebuilt: the input of each trace's
+    first LLM span and every span's output. Any other input is never read,
+    so it becomes "" unread. A side that cannot be rebuilt becomes "" and is
+    marked (``UNAVAILABLE``), never left as its preview. Raises
+    ``TrajectoryHydrationUnavailable`` when the items cannot be read now."""
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        UNIT_CHARS,
+        hydrate_ref_prefixes,
+        is_content_ref,
+    )
+
+    first_calls: set[int] = set()
+    seen: set[str] = set()
+    for index, span in enumerate(spans):
+        trace = str(span["trace_id"])
+        if span["observation_type"] == "llm" and trace not in seen:
+            seen.add(trace)
+            first_calls.add(index)
+    query: ItemsQuery | None = None
+    for side in ("input", "output"):
+        key = f"{side}_text"
+        wanted: list[dict] = []
+        for index, span in enumerate(spans):
+            if not is_content_ref(span.get(key)):
+                continue
+            if side == "input" and index not in first_calls:
+                span[key] = ""
+                continue
+            wanted.append(span)
+        if not wanted:
+            continue
+        if query is None:
+            query = _items_query()
+        with pinned_read_state(state):
+            texts = hydrate_ref_prefixes(
+                [span[key] for span in wanted],
+                column=side,
+                limit=why_behaviour.MAX_TEXT_CHARS,
+                unit=UNIT_CHARS,
+                query_fn=query,
+                state=state,
+                surface=SURFACE,
+            )
+        for span, text in zip(wanted, texts, strict=True):
+            if text.missing:
+                span[key] = ""
+                span[UNAVAILABLE[side]] = True
+            else:
+                span[key] = text.text
+
+
+def _transcript(project_id, since, until, traces, run) -> list[dict]:
+    """The transcript read of ``traces``: while the trajectory store is
+    readable it selects content refs, rebuilt here (``_hydrate``) under the
+    one read state the statement was built with."""
+    with read_state_snapshot() as state:
+        refs = state.projects_pointers
+        statement = why_behaviour.transcript_query(
+            project_id, since, until, traces, refs=refs
+        )
+        spans: list[dict] = run(*statement)
+        if refs:
+            spans = [dict(span) for span in spans]
+            _hydrate(spans, state)
+    return spans
+
+
 def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
     """The pair's two transcripts and when the first stored copy of a span
     of either run arrived (``ARRIVED``, from one read over both runs), or
-    None when a side has no turn, a read is over its budget, or either run's
-    trace or session was deleted."""
+    None when a side has no turn, a read is over its budget, a turn's full
+    text cannot be read (now, or at all), or either run's trace or session
+    was deleted."""
     day = utc(pair["day"])
     since = max(utc(start), day)
     until = min(utc(end), day + TRANSCRIPT_SPAN)
     traces = (str(pair["a_trace"]), str(pair["b_trace"]))
     try:
-        spans = run(*why_behaviour.transcript_query(project_id, since, until, traces))
+        spans = _transcript(project_id, since, until, traces, run)
+    except TrajectoryHydrationUnavailable as exc:
+        logger.warning(
+            "why_example_text_unreadable", project_id=str(project_id), code=exc.code
+        )
+        return None
     except Exception as exc:
         if not is_clickhouse_api_read_unavailable_error(exc):
             raise
@@ -307,6 +432,10 @@ def _example(project_id, start, end, pair, labels, words, run) -> dict | None:
         _turns([span for span in spans if str(span["trace_id"]) == trace])
         for trace in traces
     )
+    if before is None or after is None:
+        # A turn's full text is gone: no example rather than a preview.
+        logger.warning("why_example_text_unavailable", project_id=str(project_id))
+        return None
     if not before or not after or _deleted(project_id, traces, spans):
         return None
     try:

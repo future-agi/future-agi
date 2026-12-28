@@ -6,14 +6,24 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { compareOverview, factsFromStats } from "./compare";
-import { measureFor, measureHeader, measuresFor } from "./measures";
+import {
+  UNTESTED_CHANGE,
+  isTested,
+  measureFor,
+  measureHeader,
+  measuresFor,
+} from "./measures";
 import { topicsFromUnits, unitFacts } from "./topicsFromUnits";
 
 export const VIEWS = [
   { id: "bars", label: "Outcome bars" },
   { id: "time", label: "Over time" },
   { id: "matrix", label: "Heatmap" },
-  { id: "map", label: "Map" },
+  {
+    id: "map",
+    label: "Map",
+    detail: "Every session as a dot; similar ones sit together",
+  },
   { id: "table", label: "Table" },
 ];
 
@@ -58,6 +68,42 @@ export function deltaText(value, unit) {
   return `${value < 0 ? "↓" : "↑"} ${formatted}`;
 }
 
+/**
+ * A change's text with a sign for its arrow ("+2 pp", "−$0.0062"): how one
+ * the server can't tell from the usual ups and downs is written. Arrows and
+ * colours are kept for the ones it can.
+ */
+export const signedChange = (text) =>
+  text.replace(/^↓ /, "−").replace(/^↑ /, "+");
+/** Why such a change carries no arrow, for its tooltip. */
+export const UNPROVEN_CHANGE = "Within the usual ups and downs";
+/** Of one that its test told from chance: too small to call out, or, of a
+ * large one, read from too few. */
+export const SMALL_CHANGE = "A small change";
+export const FEW_TO_JUDGE = "Too few to judge";
+/** Of a large one whose test's answer is not at hand: chance or too few. */
+export const UNCLEAR_CHANGE = "Not clearly a change";
+// The server calls a rate's change one under this `q` (stats.SIGNIFICANCE),
+// where it is also as many points as it asks for: 5 of a topic's measure.
+const PASSES = 0.1;
+const CALLED_FROM = 0.05;
+
+/**
+ * What the tooltip of a grey change says: that nothing tested it, that it is
+ * small, that it is within the usual ups and downs, or that there are too few
+ * to judge. Undefined for one that is none of them. `least` is the change from
+ * which the server calls one; under it, one with no `q` to say reads as small,
+ * which it is either way, and from it on as no clear change.
+ */
+export function greyTip(reading, unit, least = CALLED_FROM) {
+  if (!isTested(reading, unit)) return UNTESTED_CHANGE;
+  const small = Math.abs(reading.delta) < least - 1e-9;
+  if (small && !(reading.q >= PASSES)) return SMALL_CHANGE;
+  if (reading.significant !== false) return undefined;
+  if (reading.q === undefined) return UNCLEAR_CHANGE;
+  return reading.q < PASSES ? FEW_TO_JUDGE : UNPROVEN_CHANGE;
+}
+
 const COMPACT_USD = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumSignificantDigits: 3,
@@ -76,6 +122,10 @@ const signed = (value, text) => `${value < 0 ? MINUS : "+"}${text}`;
 // The unit a "What moved" step is printed in (the server's step_unit): points
 // for a rate, else the measure's own unit, or units hit for a count.
 const anchorScale = (unit) => (unit === "points" ? 100 : 1);
+
+/** Whether a step in this unit can be better or worse: nothing tests one of
+ * money, time or a score, so each of those is grey. */
+export const stepsTakeSides = (unit) => unit === "points" || unit === "count";
 
 /** One step of "What moved": "−2.1" points, "+$0.0031", "−120 ms", "+48". */
 export function stepText(value, unit) {
@@ -99,10 +149,10 @@ export function anchorText(value, unit) {
 }
 
 // Worse or better when a topic is served worse or better; volume when more
-// or fewer people asked (a new topic is a new kind of request).
+// or fewer people asked (one with none before, new or not, is all of it more).
 function stepTone(item, step, { hib, mode }) {
   if (item.kind !== "others" && mode === "compare") {
-    if (item.is_new) return "volume";
+    if (item.is_new || item.before === null) return "volume";
     const rate = Math.abs(item.parts?.rate ?? step);
     const volume = Math.abs(item.parts?.volume ?? 0);
     if (volume > rate) return "volume";
@@ -120,14 +170,22 @@ function stepTone(item, step, { hib, mode }) {
  * Each column runs `from` one level `to` the next, in the step unit, and
  * carries `top` and `height` as shares of the chart's height, with the
  * anchors standing on a floor below the lowest level. Null without a start.
+ *
+ * `expand` opens Others: up to EXPANDED of its biggest folded topics get a
+ * column of their own, and Others keeps what is left (or goes, with none).
+ * In pull mode (no compare) every topic's bar starts at the project average
+ * and runs to where the topic pulls it, so the bars diverge from one line.
  */
-export function waterfall(items, extra = {}) {
+export const EXPANDED = 6;
+export function waterfall(items, extra = {}, { expand = false } = {}) {
   const list = Array.isArray(items) ? items : [];
   const unit = extra?.step_unit ?? "points";
   const scale = anchorScale(unit);
   const mode = extra?.mode ?? "compare";
+  const pull = mode === "pull";
   const direction = extra?.higher_is_better;
-  const hib = typeof direction === "boolean" ? direction : null;
+  const hib =
+    stepsTakeSides(unit) && typeof direction === "boolean" ? direction : null;
   const startItem = list.find((item) => item.kind === "start");
   const endItem = list.find((item) => item.kind === "end");
   const startValue = extra?.start?.value ?? startItem?.value;
@@ -137,6 +195,15 @@ export function waterfall(items, extra = {}) {
       .filter((item) => item.kind === "others")
       .flatMap((item) => item.children ?? []),
   );
+  // Others opened: its biggest topics step out of it, in its place.
+  const opened = expand
+    ? list
+        .filter((item) => item.topic_id && folded.has(item.topic_id))
+        .filter((item) => Number.isFinite(Number(item.value)))
+        .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+        .slice(0, EXPANDED)
+    : [];
+  const out = new Set(opened.map((item) => item.topic_id));
   const columns = [
     {
       kind: "start",
@@ -147,25 +214,47 @@ export function waterfall(items, extra = {}) {
       tone: "anchor",
     },
   ];
-  let level = startValue * scale;
+  const base = startValue * scale;
+  let level = base;
+  const push = (item, step, kind, key, name) => {
+    const from = pull ? base : level;
+    level = pull ? base : level + step;
+    columns.push({
+      kind,
+      key,
+      name,
+      item,
+      value: step,
+      from,
+      to: pull ? base + step : level,
+      tone: stepTone(item, step, { hib, mode }),
+    });
+  };
   for (const item of list) {
     const others = item.kind === "others";
     // The anchors and every folded topic have no column of their own.
     if (!others && (!item.topic_id || folded.has(item.topic_id))) continue;
     const step = Number(item.value);
     if (!Number.isFinite(step)) continue;
-    const from = level;
-    level += step;
-    columns.push({
-      kind: others ? "others" : "step",
-      key: others ? "others" : item.topic_id,
-      name: item.name,
-      item,
-      value: step,
-      from,
-      to: level,
-      tone: stepTone(item, step, { hib, mode }),
-    });
+    if (!others) {
+      push(item, step, "step", item.topic_id, item.name);
+      continue;
+    }
+    for (const child of opened)
+      push(child, Number(child.value), "step", child.topic_id, child.name);
+    // Topics Others folds that the server did not list count as left too.
+    const left =
+      (item.children ?? []).filter((id) => !out.has(id)).length +
+      Number(item.unlisted ?? 0);
+    const rest = opened.reduce((sum, child) => sum - Number(child.value), step);
+    if (!opened.length || left > 0)
+      push(
+        { ...item, kind: "others" },
+        rest,
+        "others",
+        "others",
+        opened.length ? `Everything else (${left})` : item.name,
+      );
   }
   const endValue = extra?.end?.value ?? endItem?.value;
   if (endItem && Number.isFinite(endValue)) {
@@ -197,7 +286,8 @@ export function waterfall(items, extra = {}) {
       column.height = Math.abs(column.to - column.from) / range;
     }
   }
-  return { unit, mode, hib, columns };
+  // An axis that starts above 0 is zoomed: the anchors say so with a break.
+  return { unit, mode, hib, columns, broken: floor > 0 };
 }
 
 const labelDay = new Intl.DateTimeFormat("en-US", {
@@ -210,6 +300,25 @@ export const shortDay = (day) =>
 
 const dateOf = (row) => row.time?.slice(0, 10);
 const DAY = 86400000;
+const clock = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+/**
+ * One of a run of 24-hour days, for its bar's tooltip: its date, or the hours
+ * it covers where they don't start at midnight ("Dec 22, 12:00 – Dec 23,
+ * 12:00 UTC"). `startsAt` is when the first of `days` begins.
+ */
+export function daySpan(days, startsAt, i) {
+  const first = Date.parse(startsAt);
+  if (!Number.isFinite(first) || first % DAY === 0) return shortDay(days[i]);
+  const at = (day) => {
+    const time = new Date(first + day * DAY);
+    return `${labelDay.format(time)}, ${clock.format(time)}`;
+  };
+  return `${at(i)} – ${at(i + 1)} UTC`;
+}
 
 // Always anchor relative dates at the end of the saved report, not today.
 export function withinWindow(units, days, end, matches) {
@@ -491,9 +600,15 @@ export function exploreData({
   };
 }
 
+// The sessions a topic needs before its share leads the page, as the server's
+// cards ask for (changes.py MIN_N).
+const ENOUGH_SESSIONS = 30;
+
 // Deterioration weighted by exposure first. With no comparable readings,
-// focus on the largest number of sessions still needing help.
+// focus on the largest number of sessions still needing help. A topic of a
+// handful of sessions never comes before one with enough to tell.
 export function highlights(topics, measure) {
+  const few = (t) => Number(t.sessions < ENOUGH_SESSIONS);
   const direction =
     measure.higher_is_better == null ? 0 : measure.higher_is_better ? -1 : 1;
   const loss = (t) =>
@@ -502,6 +617,7 @@ export function highlights(topics, measure) {
     (t.outcomes?.unresolved ?? 0) + (t.outcomes?.escalated ?? 0);
   const ranked = [...topics].sort(
     (a, b) =>
+      few(a) - few(b) ||
       loss(b) - loss(a) ||
       unresolved(b) - unresolved(a) ||
       b.sessions - a.sessions,

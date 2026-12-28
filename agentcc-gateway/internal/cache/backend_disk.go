@@ -103,9 +103,9 @@ func (d *DiskBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 			slog.Warn("disk cache decompress error", "key", key, "error", err)
 			return nil, false
 		}
-		payload, err = io.ReadAll(gr)
+		payload, err = io.ReadAll(io.LimitReader(gr, maxCacheObjectBytes+1))
 		gr.Close()
-		if err != nil {
+		if err != nil || int64(len(payload)) > maxCacheObjectBytes {
 			slog.Warn("disk cache decompress read error", "key", key, "error", err)
 			return nil, false
 		}

@@ -1,6 +1,7 @@
 package gemini_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -76,6 +77,9 @@ func TestFieldUnderBothNamesIsRefused(t *testing.T) {
 		{"function response",
 			`{"contents":[` + user + `,{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{}},"function_response":{"name":"lookup","response":{}}}]}]}`,
 			"gemini inbound: duplicate functionResponse"},
+		{"output cap",
+			`{"generationConfig":{"maxOutputTokens":5,"max_output_tokens":9},"contents":[` + user + `]}`,
+			"gemini inbound: duplicate maxOutputTokens"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if req, _, err := translator().RequestToCanonical([]byte(tc.body)); err == nil || err.Error() != tc.want {
@@ -85,5 +89,27 @@ func TestFieldUnderBothNamesIsRefused(t *testing.T) {
 				t.Fatalf("NativeInspectionRequest = %v, %v; want error %q", view, err, tc.want)
 			}
 		})
+	}
+}
+
+// The generation settings under their protobuf names take effect as under their
+// JSON names, in the translated request and in the native inspection view.
+func TestGenerationConfigUnderProtobufNames(t *testing.T) {
+	body := []byte(`{"generation_config":{"max_output_tokens":3,"top_p":0.5,"top_k":4,"response_modalities":["TEXT"]},"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
+	translated, drops, err := translator().RequestToCanonical(body)
+	if err != nil {
+		t.Fatalf("RequestToCanonical: %v", err)
+	}
+	if want := []string{"top_k_unsupported", "response_modalities_unsupported"}; !slices.Equal(drops, want) {
+		t.Errorf("drops = %v, want %v", drops, want)
+	}
+	native, err := gemini.NativeInspectionRequest(body)
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest: %v", err)
+	}
+	for _, view := range []*models.ChatCompletionRequest{translated, native} {
+		if view.MaxTokens == nil || *view.MaxTokens != 3 || view.TopP == nil || *view.TopP != 0.5 {
+			t.Errorf("request = %s; want max_tokens 3, top_p 0.5", mustMarshal(t, view))
+		}
 	}
 }

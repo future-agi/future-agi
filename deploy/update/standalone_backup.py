@@ -305,18 +305,44 @@ def _command(installation, context, *args, timeout=None):
     return result.stdout.decode() if isinstance(result.stdout, bytes) else result.stdout
 
 
+def stop_seconds(container):
+    """What `docker stop --time` gets for an inspected container: its own stop_grace_period, 60 s at least.
+
+    The daemon kills whoever is not done by then, and such a stop is no clean backup. The app container needs
+    more than 60 s where its Compose file gives the gateway more; an older one keeps what it had.
+    """
+    return str(max(60, (container.get('Config') or {}).get('StopTimeout') or 0))
+
+
 def _json(installation, context, *args):
     return json.loads(_command(installation, context, *args))
 
 
 def _all_containers(installation, context):
-    ids = _command(installation, context, 'ps', '-aq', '--no-trunc').split()
-    _need(len(ids) <= 1024 and all(_ID.fullmatch(cid) for cid in ids), 'daemon_inventory_unbounded')
-    result = []
-    for offset in range(0, len(ids), 16):
-        result.extend(_json(installation, context, 'inspect', *ids[offset:offset + 16]))
-    _need(len(result) == len(ids) and {c['Id'] for c in result} == set(ids), 'daemon_inventory_changed')
-    return result
+    """Every container on the daemon. See docker_host.all_containers for the bounded second listing."""
+    from .docker_host import LISTING_ATTEMPTS
+
+    def listing():
+        ids = _command(installation, context, 'ps', '-aq', '--no-trunc').split()
+        _need(len(ids) <= 1024 and all(_ID.fullmatch(cid) for cid in ids), 'daemon_inventory_unbounded')
+        return ids
+
+    ids = listing()
+    for attempt in range(1, LISTING_ATTEMPTS + 1):
+        result = []
+        try:
+            for offset in range(0, len(ids), 16):
+                result.extend(_json(installation, context, 'inspect', *ids[offset:offset + 16]))
+        except BackupError as exc:
+            if exc.code != 'backup_command_failed' or attempt == LISTING_ATTEMPTS:
+                raise
+            current = listing()
+            if set(ids) <= set(current):
+                raise
+            ids = current
+            continue
+        _need(len(result) == len(ids) and {c['Id'] for c in result} == set(ids), 'daemon_inventory_changed')
+        return result
 
 
 def _identity(container):
@@ -830,7 +856,8 @@ class StandaloneBackup:
                     ledger['phase'] = 'quiescing'
                     ledger['pending'] = {'kind': 'stop', 'service': service}
                     self._save(directory, ledger)
-                    _command(self.installation, self.b['context'], 'stop', '--time', '60', containers[service]['Id'])
+                    _command(self.installation, self.b['context'], 'stop', '--time', stop_seconds(containers[service]),
+                             containers[service]['Id'])
                     observed = _json(self.installation, self.b['context'], 'inspect', containers[service]['Id'])[0]
                     _need(_identity(observed) == ledger['containers'][service]
                           and not observed['State']['Running'] and observed['State']['Status'] == 'exited',
@@ -998,7 +1025,7 @@ class StandaloneBackup:
                       and observed['State']['Running'] and not observed['State'].get('Restarting')
                       and not observed['State'].get('Paused'), 'originals_changed')
                 op = ledger.begin('stop', identity=identity)
-                _command(self.installation, self.b['context'], 'stop', '--time', '60', identity['Id'])
+                _command(self.installation, self.b['context'], 'stop', '--time', stop_seconds(observed), identity['Id'])
                 stopped = _json(self.installation, self.b['context'], 'inspect', identity['Id'])[0]
                 _need(_identity(stopped) == identity and not stopped['State']['Running']
                       and stopped['State']['Status'] == 'exited', 'original_stop_unconfirmed')

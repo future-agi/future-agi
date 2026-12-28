@@ -60,6 +60,9 @@ class FakeFacts:
     def values_list(self, field, flat=True):
         return [r[field] for r in self.rows]
 
+    def values(self, *_fields):
+        return list(self.rows)
+
 
 class FakeStore:
     def __init__(self, topic_ids, facts, truncated=False):
@@ -67,6 +70,10 @@ class FakeStore:
         self.rows = list(facts)
         self.truncated = truncated
         self.calls = []
+
+    @staticmethod
+    def canonical_unit_id(unit_id):
+        return str(unit_id)
 
     def unit_ids_for_topic(self, project, lens, topic_id, *, window, limit=10000):
         self.calls.append(("unit_ids_for_topic", lens, topic_id, window, limit))
@@ -90,14 +97,17 @@ def fake_split(attrs, calls=None):
 
 
 def fake_measures(unit="pct", hib=True):
-    def value(measure_id, facts_qs):
-        rows = facts_qs.rows
-        if not rows:
-            return None
-        return sum(1 for r in rows if r["ok"]) / len(rows)
+    def reading_python(measure_id, rows):
+        # A row whose ``ok`` is None has no reading of the measure.
+        read = [r["ok"] for r in rows if r["ok"] is not None]
+        return (sum(read) / len(read) if read else None), len(read)
 
     return SimpleNamespace(
-        value=value,
+        reading_python=reading_python,
+        reduce_python=lambda measure_id, rows: reading_python(measure_id, rows)[0],
+        parse_id=lambda measure_id: measure_id,
+        EVAL_PREFIX="eval:",
+        ATTR_PREFIX="attr:",
         unit_of=lambda measure_id: unit,
         higher_is_better=lambda measure_id: hib,
     )
@@ -178,12 +188,17 @@ def test_few_text_values_need_no_other():
 def test_numbers_split_at_quartiles_with_labels_and_cuts():
     values = {f"u{i}": float(i) for i in range(1, 9)}
     buckets, unit_to = grid_service.buckets_for(values)
-    assert [b["label"] for b in buckets] == ["< 2.75", "2.75–4.5", "4.5–6.25", "≥ 6.25"]
+    # Whole numbers are named by the ones a range holds.
+    assert [b["label"] for b in buckets] == ["< 3", "3–4", "5–6", "≥ 7"]
     assert [b["sessions"] for b in buckets] == [2, 2, 2, 2]
     assert buckets[0]["cut"] == {"lo": None, "hi": 2.75}
     assert buckets[1]["cut"] == {"lo": 2.75, "hi": 4.5}
     assert buckets[-1]["cut"] == {"lo": 6.25, "hi": None}
     assert unit_to["u1"] == buckets[0]["v"] and unit_to["u8"] == buckets[-1]["v"]
+
+    halves, _ = grid_service.buckets_for({f"u{i}": i / 2 for i in range(1, 9)})
+    labels = [b["label"] for b in halves]
+    assert labels == ["< 1.38", "1.38–2.25", "2.25–3.12", "≥ 3.12"]
 
 
 def test_duplicate_quartile_cuts_collapse():
@@ -295,6 +310,42 @@ def test_one_cause_when_a_row_is_low_in_every_column():
     assert answer["x"] == "A" and answer["y"] is None
 
 
+def test_the_answer_names_one_group_whichever_way_the_grid_is_turned():
+    """A row low for every column reads the same group once the axes swap
+    (a column low for every row), and a line with one comparable cell (the
+    rest too few) claims nothing: the worst cell is named instead."""
+    rows = [
+        _c("Go", "1.8", 0.30),
+        _c("Go", "1.9", 0.22),
+        _c("TS", "1.8", 0.70),
+        _c("TS", "1.9", 0.66),
+    ]
+    margins = {
+        "x": [{"v": "Go", "value": 0.26}, {"v": "TS", "value": 0.68}],
+        "y": [{"v": "1.8", "value": 0.5}, {"v": "1.9", "value": 0.44}],
+    }
+
+    def answer(cells, margin):
+        return grid_service.answer_for(
+            cells, margin, mode="measure", hib=True, rate=True, topic_value=0.52
+        )
+
+    assert answer(rows, margins)["text"] == "Go · low for every column"
+    swapped = [{**c, "x": c["y"], "y": c["x"]} for c in rows]
+    turned = answer(swapped, {"x": margins["y"], "y": margins["x"]})
+    assert turned["text"] == "Go · low for every row"
+    assert (turned["x"], turned["y"]) == (None, "Go")
+
+    # Only Go × 1.9 has enough units: no "every column" from one cell.
+    thin = [
+        _c("Go", "1.8", 0.30, n=12),
+        _c("Go", "1.9", 0.22),
+        _c("TS", "1.8", 0.70),
+        _c("TS", "1.9", 0.66),
+    ]
+    assert answer(thin, margins)["text"] == "Weakest: Go × 1.9 · no group stands apart"
+
+
 def test_no_gap_names_the_weakest_cell():
     cells = [
         _c("X1", "Y1", 0.80),
@@ -392,6 +443,7 @@ def test_cells_under_50_are_too_few_and_worse_cells_are_flagged(monkeypatch):
         "x": "A",
         "y": "P",
         "sessions": 49,
+        "measured": 49,
         "value": None,
         "worse": False,
         "too_few": True,
@@ -402,6 +454,30 @@ def test_cells_under_50_are_too_few_and_worse_cells_are_flagged(monkeypatch):
     )
     fine = cell(result, "B", "P")
     assert fine["value"] == 0.95 and fine["worse"] is False
+
+
+def test_a_cell_is_judged_on_its_units_with_a_reading(monkeypatch):
+    """Votes on few sessions: a cell of 300 with 49 votes is too few to call
+    worse, one of 300 with 50 is not."""
+
+    def voted(prefix, votes, ok, **attrs):
+        rows = units(prefix, 300, ok, **attrs)
+        return [{**r, "ok": r["ok"] if i < votes else None} for i, r in enumerate(rows)]
+
+    topic_rows = (
+        voted("ap", 49, 0, repo="A", agent="P")
+        + voted("aq", 50, 10, repo="A", agent="Q")
+        + voted("bp", 200, 190, repo="B", agent="P")
+        + voted("bq", 200, 190, repo="B", agent="Q")
+    )
+    install(monkeypatch, topic_rows)
+    result = run_grid()
+
+    few, worse = cell(result, "A", "P"), cell(result, "A", "Q")
+    assert (few["sessions"], few["measured"]) == (300, 49)
+    assert (few["too_few"], few["worse"], few["value"]) == (True, False, None)
+    assert (worse["sessions"], worse["measured"]) == (300, 50)
+    assert (worse["too_few"], worse["worse"], worse["value"]) == (False, True, 0.2)
 
 
 def test_margins_hold_each_value_and_the_whole_topic(monkeypatch):
@@ -439,6 +515,66 @@ def test_filters_narrow_the_topics_units(monkeypatch):
     assert all(set(ids) <= keep for _unit, ids, _key in split_calls)
     assert fake.calls[0][0] == "unit_ids_for_topic"
     assert cell(result, "B", "Q")["sessions"] == 55
+
+
+def test_the_cells_read_the_topics_facts_once(monkeypatch):
+    """Every cell and margin is reduced from one read of the topic's facts,
+    not one read per cell that sends the topic's ids each time (a support
+    topic of 12k sessions took over 30 s that way)."""
+    fake, _ = install(monkeypatch, measure_topic())
+    result = run_grid()
+    assert [call for call in fake.calls if call[0] == "facts"] == [
+        ("facts", "sessions", {r["unit_id"] for r in measure_topic()})
+    ]
+    assert cell(result, "A", "Q")["value"] == 0.7
+
+
+@pytest.mark.parametrize(
+    "measure_id", ["resolution_rate", "cost_per_session", "error_share"]
+)
+def test_the_one_read_gives_what_the_database_measure_gives(
+    observe_project, measure_id
+):
+    """The grid's one read of real facts (the fields the measure reads)
+    reduces to the value the measures module counts in the database, for
+    the whole topic and for a cell's units."""
+    now = datetime.now(UTC)
+    readings = [
+        ("resolved", {"cost_usd": 0.02}, False),
+        ("resolved", {"cost_usd": 0.04, "error_count": 1}, False),
+        ("unresolved", {"cost_usd": 0.08}, True),
+        ("escalated", {}, False),
+    ]
+    ids = []
+    for index, (outcome, metrics, failed) in enumerate(readings):
+        ids.append(f"grid-{index}")
+        store.upsert_fact(
+            observe_project,
+            "sessions",
+            ids[-1],
+            started_at=now - timedelta(hours=index + 1),
+            outcome=outcome,
+            metrics=metrics,
+            failure_present=failed,
+        )
+    window = (now - timedelta(days=1), now + timedelta(minutes=1))
+    crossing = SimpleNamespace(
+        project=observe_project, unit="sessions", window=window, ids=ids
+    )
+    by_unit = grid_service._fact_rows(crossing, measure_id)
+    rows = [row for found in by_unit.values() for row in found]
+    measures = grid_service.measures
+
+    def database(unit_ids):
+        facts = store.facts(
+            observe_project, unit="sessions", window=window, unit_ids=set(unit_ids)
+        )
+        return measures.value(measure_id, facts)
+
+    assert measures.reduce_python(measure_id, rows) == pytest.approx(database(ids))
+    some = ids[1:3]
+    picked = [row for uid in some for row in by_unit[store.canonical_unit_id(uid)]]
+    assert measures.reduce_python(measure_id, picked) == pytest.approx(database(some))
 
 
 def test_a_capped_topic_says_so(monkeypatch):

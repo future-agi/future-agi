@@ -39,6 +39,14 @@ describe("normalizeApiKey", () => {
     expect(normalized.gateway_key_id).toBe("gateway-key-id");
   });
 
+  it("keeps an unknown IP address limit apart from no limit", () => {
+    const ips = (key) => normalizeApiKey(key).allowedIps;
+
+    expect(ips({ allowed_ips: ["203.0.113.7"] })).toEqual(["203.0.113.7"]);
+    expect(ips({ allowed_ips: [] })).toEqual([]);
+    expect(ips({})).toBeNull();
+  });
+
   it("maps the snake_case secret rotation fields the serializers send", () => {
     const normalized = normalizeApiKey({
       id: "key-id",
@@ -59,6 +67,16 @@ describe("normalizeApiKey", () => {
       previousSecretLastUsedAt: "2026-05-25T02:03:04Z",
       previousSecretRequestCount: 3,
     });
+  });
+
+  it("keeps an unknown previous-secret count apart from zero", () => {
+    const count = (value) =>
+      normalizeApiKey({ previous_secret_request_count: value })
+        .previousSecretRequestCount;
+
+    expect(count(null)).toBeNull();
+    expect(count(undefined)).toBeNull();
+    expect(count(0)).toBe(0);
   });
 
   it("preserves existing camelCase values when both shapes are present", () => {

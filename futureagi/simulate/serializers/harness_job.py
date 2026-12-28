@@ -37,6 +37,7 @@ from simulate.credential_validation import (
     is_valid_stored_credential_alias,
     usable_env_choices,
 )
+from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
@@ -1137,6 +1138,8 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "simulation_only",
             "provided_bundle",
             "admitted_agent_version_id",
+            HELD_BACK_METADATA_KEY,
+            FULL_SCOPE_READ_AT,
             "agent_definition_owner",
             "agent_source_explicit_commit",
             "agent_source_repository_id",
@@ -2713,7 +2716,8 @@ class RunLimitRefusalSerializer(serializers.Serializer):
     """Structured refusal when a run credit limit or workspace policy rejects a request."""
 
     # Refusal codes: run_limit_over_policy, run_limit_too_low, run_limit_reached,
-    # run_limit_unpriced, run_limit_unavailable, usage_check_failed.
+    # run_limit_unpriced, run_limit_unavailable, run_limit_page_outdated,
+    # usage_check_failed.
     error = serializers.CharField()
     message = serializers.CharField()
     retryable = serializers.BooleanField(required=False, default=False)

@@ -83,6 +83,9 @@ def test_ome1871_update_profile_locks_row_and_saves_only_profile_update_fields()
         ) as mock_sfu,
         patch("omega_hub.services.publishers.can_act_for_publisher", return_value=True),
         patch("omega_hub.services.publishers.audit.record"),
+        patch(
+            "omega_hub.services.publishers.cache_keys.invalidate_listing"
+        ) as mock_renew,
     ):
         mock_sfu.return_value.get.return_value = locked_pub
         result = publishers.update_profile.__wrapped__(
@@ -92,6 +95,7 @@ def test_ome1871_update_profile_locks_row_and_saves_only_profile_update_fields()
         )
 
     assert result is locked_pub
+    mock_renew.assert_called_once_with()
     locked_pub.save.assert_called_once_with(update_fields=["bio", "updated_at"])
     assert locked_pub.suspended_at is not None
     assert locked_pub.verified is True

@@ -72,6 +72,12 @@ from simulate.services.test_executor import (
     _run_simulate_evaluations_task,
 )
 from simulate.types import worker_subject_id
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    chat_start_ms,
+    in_call_ms,
+    wall_window_ms,
+)
 from simulate.utils.ended_reason import (
     ENDED_REASON_SOURCE_KEY,
     to_canonical_ended_reason,
@@ -128,6 +134,7 @@ _PING_CLOCK_LEEWAY_SECONDS = 5
 _RESERVED_CALL_METADATA_KEYS = frozenset(
     {
         _ALK_BATCH_CLAIMED_KEY,
+        ALK_REPORTED_DURATION_MS,
         HOSTED_TARGET_PROVIDER,
         # Marks a call an ALK runner records, and who records it; the per-call
         # routes and /batch read them.
@@ -169,6 +176,8 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "chat_session_id",
         "voice_cost_charged_attempt",
         "text_cost_charged_attempt",
+        "billed_text_tokens",
+        "text_call_usage_receipts",
         "system_engine_costs_verified",
         # Server-owned template-row reconciliation markers used for batch slot
         # deduplication and serializer leak guards.
@@ -1412,6 +1421,7 @@ def create_alk_sim_test_execution(
     result_sink: str | None = None,
     idempotency_key: str | None = None,
     admit: Callable[[], None] | None = None,
+    notify_after_commit: bool = False,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1574,22 +1584,29 @@ def create_alk_sim_test_execution(
                     },
                 },
             )
+
     # A repository rerun creates a new execution while the user may still be
     # viewing the previous one. Publish its identity immediately rather than
     # waiting for the first call result.
-    try:
-        notify_simulation_update(
-            organization_id=str(run_test.organization_id),
-            run_test_id=str(run_test.id),
-            test_execution_id=str(test_execution.id),
-            workspace_id=run_test.workspace_id,
-            status=str(test_execution.status),
-            publish_environment=True,
-        )
-    except Exception:
-        logger.exception(
-            "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
-        )
+    def notify() -> None:
+        try:
+            notify_simulation_update(
+                organization_id=str(run_test.organization_id),
+                run_test_id=str(run_test.id),
+                test_execution_id=str(test_execution.id),
+                workspace_id=run_test.workspace_id,
+                status=str(test_execution.status),
+                publish_environment=True,
+            )
+        except Exception:  # noqa: BLE001 - notification is best effort
+            logger.exception(
+                "alk_sim_start_notify_failed", test_execution_id=str(test_execution.id)
+            )
+
+    if notify_after_commit:
+        transaction.on_commit(notify)
+    else:
+        notify()
     return test_execution
 
 
@@ -2227,9 +2244,12 @@ def _build_expected_call_executions(
 _CONNECTOR_CALL_TYPES = {
     "vapi": CallExecution.SimulationCallType.VOICE,
     "retell": CallExecution.SimulationCallType.VOICE,
+    "phone": CallExecution.SimulationCallType.VOICE,
+    "livekit": CallExecution.SimulationCallType.VOICE,
     "retell_chat": CallExecution.SimulationCallType.TEXT,
     "http": CallExecution.SimulationCallType.TEXT,
     "chat_endpoint": CallExecution.SimulationCallType.TEXT,
+    "cua_endpoint": CallExecution.SimulationCallType.TEXT,
     "hosted_agent": CallExecution.SimulationCallType.TEXT,
     "mcp_client": CallExecution.SimulationCallType.TEXT,
 }
@@ -2708,6 +2728,13 @@ def _apply_payload(
     )
 
     if is_text:
+        # The whole-second model field can be derived from the wall clock;
+        # retain the input separately so an explicit zero survives detail GET.
+        metadata = dict(call_execution.call_metadata or {})
+        metadata[ALK_REPORTED_DURATION_MS] = (
+            duration * 1000 if duration is not None else None
+        )
+        call_execution.call_metadata = metadata
         # Chat runs render from ChatMessage rows (voice CallTranscript is ignored
         # by the chat UI), and metrics/CSAT come from the chat aggregator — the
         # same path native chat uses. See simulate/utils/chat_simulation.py.
@@ -3038,10 +3065,12 @@ def _store_alk_chat_messages(
     native chat semantic.
 
     Each row gets its own ``created_at``, in conversation order, anchored at the
-    call's ``started_at`` (the receipt's start time): the row's first segment's
-    ``start_time_ms`` offset when the transcript's offsets rise row by row, else
-    one second per row. Readers order a chat by ``created_at`` alone, so rows
-    must not share one.
+    call's ``started_at`` (the receipt's start time): the row's earliest observed
+    offset when known offsets are nondecreasing, else one second per row.
+    An untimed row does not displace known anchors. The stored receipt ordinal
+    breaks timestamp ties.
+    The times stay within the call's ``started_at`` and
+    ``ended_at`` (see ``_times_within_call``).
 
     Mirrors ``simulate/tasks/chat_sim.py`` store_chat_messages (agent → ASSISTANT,
     simulator → USER). ``latency_ms`` is carried from the last agent segment that
@@ -3053,6 +3082,11 @@ def _store_alk_chat_messages(
     run_test = call_execution.test_execution.run_test
     base = call_execution.started_at or timezone.now()
     session_id = f"{_ALK_CHAT_SESSION_PREFIX}-{call_execution.id}"
+    # Even an open call cannot represent an offset beyond the last datetime.
+    end = call_execution.ended_at
+    if end is None or end < base:
+        end = datetime.max.replace(tzinfo=base.tzinfo)
+    window_ms = wall_window_ms(base, end)
 
     def _seg_latency(seg: dict) -> int | None:
         value = seg.get("latency_ms")
@@ -3098,8 +3132,12 @@ def _store_alk_chat_messages(
             # Marked so a reader of the row never takes tool activity or a system segment for the agent speaking.
             if speaker in {"tool_calls", "tool_call_result", "system"}:
                 item["kind"] = speaker
-            if isinstance(seg.get("start_time_ms"), int):
-                item["start_time_ms"] = seg["start_time_ms"]
+            observed_ms = seg.get("start_time_ms")
+            if isinstance(observed_ms, int):
+                item["start_time_ms"] = in_call_ms(observed_ms, window_ms)
+                if item["start_time_ms"] != observed_ms:
+                    # Reply latency measures delivery, not the bounded display position.
+                    item["observed_start_time_ms"] = observed_ms
             content_items.append(item)
         joined = "\n".join(t for t in texts if t)
         return ChatMessageModel(
@@ -3117,11 +3155,9 @@ def _store_alk_chat_messages(
         )
 
     rows: list[ChatMessageModel] = []
-    row_offsets_ms: list[int | None] = []
     for exchange in exchanges:
         if exchange["user"] is not None:
             rows.append(_row(ChatRole.USER, "user", [exchange["user"]], base))
-            row_offsets_ms.append(exchange["user"].get("start_time_ms"))
         agent_segs = exchange["agent"]
         if agent_segs:
             latency = next(
@@ -3135,28 +3171,60 @@ def _store_alk_chat_messages(
             rows.append(
                 _row(ChatRole.ASSISTANT, "assistant", agent_segs, base, latency)
             )
-            row_offsets_ms.append(agent_segs[0].get("start_time_ms"))
 
-    offsets_ms = [ms for ms in row_offsets_ms if isinstance(ms, int)]
-    timed = len(offsets_ms) == len(row_offsets_ms) and all(
-        later > earlier for earlier, later in pairwise(offsets_ms)
-    )
-    if timed:
-        transcript_times = [base + timedelta(milliseconds=ms) for ms in offsets_ms]
+    row_offsets = [chat_start_ms(row.content) for row in rows]
+    known = [ms for ms in row_offsets if ms is not None]
+    if known and all(b >= a for a, b in pairwise(known)):
+        offsets = [timedelta(milliseconds=ms) for ms in known]
+        anchored = iter(_times_within_call(base, end, offsets))
+        # Untimed turns share the preceding anchor (call start for a leading
+        # gap). Receipt ordinal keeps their order without moving known times
+        # or claiming an observed delivery offset for an untimed turn.
+        previous = base
+        transcript_times = []
+        for ms in row_offsets:
+            if ms is not None:
+                previous = next(anchored)
+            transcript_times.append(previous)
     else:
-        transcript_times = [
-            base + timedelta(seconds=index) for index in range(len(row_offsets_ms))
-        ]
+        offsets = [timedelta(seconds=index) for index in range(len(rows))]
+        transcript_times = _times_within_call(base, end, offsets)
 
     if rows:
         # ``created_at`` is ``auto_now_add``, so bulk_create stamps every row
         # with the import time. Write the transcript's own times back after the
-        # insert so the conversation keeps the date it actually happened.
+        # insert so the conversation keeps the date it actually happened. The
+        # write-back goes by primary key through the unscoped manager: the
+        # ingesting worker's workspace context (none, or another workspace) must
+        # not hide the rows just created and silently keep the import time.
+        for ordinal, row in enumerate(rows):
+            row.receipt_ordinal = ordinal
         ChatMessageModel.objects.bulk_create(rows)
         for row, created_at in zip(rows, transcript_times, strict=True):
             row.created_at = created_at
-        ChatMessageModel.all_objects.bulk_update(rows, ["created_at"])
+        ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id=call_execution.pk, pk__in=[row.pk for row in rows]
+        ).bulk_update(rows, ["created_at"])
     return len(rows)
+
+
+def _times_within_call(
+    started_at: datetime, ended_at: datetime, offsets: list[timedelta]
+) -> list[datetime]:
+    """Clamp increasing offsets without shifting unaffected delivery times."""
+    window = ended_at - started_at
+    last = len(offsets) - 1
+    tick = timedelta.resolution
+    if window < last * tick:
+        tick = timedelta(0)  # The receipt ordinal orders otherwise inseparable rows.
+
+    floor = timedelta(0)
+    times = []
+    for index, offset in enumerate(offsets):
+        placed = min(max(offset, floor), window - (last - index) * tick)
+        times.append(started_at + placed)
+        floor = placed + tick
+    return times
 
 
 def _deduct_alk_sim_cost_once(call_execution: CallExecution) -> None:
@@ -3762,19 +3830,19 @@ def _get_or_create_harness_eval_config(
     return config
 
 
-def _dispatch_csat_once(call_execution: CallExecution) -> None:
-    call_metadata = call_execution.call_metadata or {}
+def _dispatch_csat_once(
+    call_execution: CallExecution, *, expected_reset: str | None = None
+) -> None:
     existing_csat = (call_execution.conversation_metrics_data or {}).get("csat_score")
-    if existing_csat is not None:
-        if call_metadata.get("csat_status") != "completed":
-            call_metadata["csat_status"] = "completed"
-            call_metadata.pop("csat_error", None)
-            call_execution.call_metadata = call_metadata
-            call_execution.save(update_fields=["call_metadata"])
-        return
     now = timezone.now()
 
-    def _mark_pending(metadata: dict) -> bool:
+    def _mark(metadata: dict) -> bool:
+        if existing_csat is not None:
+            if metadata.get("csat_status") == "completed":
+                return False
+            metadata["csat_status"] = "completed"
+            metadata.pop("csat_error", None)
+            return True
         if metadata.get("csat_dispatched") and metadata.get("csat_status") not in {
             "failed"
         }:
@@ -3787,26 +3855,41 @@ def _dispatch_csat_once(call_execution: CallExecution) -> None:
 
     # One locked write, so a re-ingest holding an older copy cannot dispatch
     # twice; the caller's copy is rebound so its own later save keeps it.
-    written = locked_call_metadata_update(call_execution.id, _mark_pending)
+    written = locked_call_metadata_update(
+        call_execution.id, _mark, expected_reset=expected_reset
+    )
     if written is None:
         return
-    call_metadata = written
-    call_execution.call_metadata = call_metadata
+    call_execution.call_metadata = written
+    if existing_csat is not None:
+        return
     try:
         from simulate.tasks.alk_sim import calculate_alk_voice_csat_score
 
-        calculate_alk_voice_csat_score.apply_async(args=(str(call_execution.id),))
-    except Exception as dispatch_error:
+        args = (
+            (str(call_execution.id),)
+            if expected_reset is None
+            else (str(call_execution.id), expected_reset)
+        )
+        calculate_alk_voice_csat_score.apply_async(args=args)
+    except Exception as dispatch_error:  # noqa: BLE001 - record broker failures on the call
         logger.exception(
             "alk_csat_dispatch_failed",
             call_execution_id=str(call_execution.id),
         )
-        call_metadata["csat_dispatched"] = False
-        call_metadata["csat_status"] = "failed"
-        call_metadata["csat_error"] = str(dispatch_error)[:2000]
-        call_metadata["csat_dispatch_failed"] = str(dispatch_error)
-        call_execution.call_metadata = call_metadata
-        call_execution.save(update_fields=["call_metadata"])
+        error_text = str(dispatch_error)
+
+        def _release(metadata: dict) -> None:
+            metadata["csat_dispatched"] = False
+            metadata["csat_status"] = "failed"
+            metadata["csat_error"] = error_text[:2000]
+            metadata["csat_dispatch_failed"] = error_text
+
+        written = locked_call_metadata_update(
+            call_execution.id, _release, expected_reset=expected_reset
+        )
+        if written is not None:
+            call_execution.call_metadata = written
 
 
 def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
@@ -3820,7 +3903,10 @@ def _selected_eval_config_ids(call_execution: CallExecution) -> list[str]:
 
 
 def _dispatch_evaluations_once(
-    call_execution: CallExecution, eval_config_ids: list[str] | None = None
+    call_execution: CallExecution,
+    eval_config_ids: list[str] | None = None,
+    *,
+    expected_reset: str | None = None,
 ) -> bool:
     from simulate.services.harness_workers import current_reset_token
 
@@ -3831,7 +3917,11 @@ def _dispatch_evaluations_once(
         nonlocal claimed_reset
         if metadata.get("eval_started"):
             return False
-        claimed_reset = current_reset_token(call_execution.id)
+        claimed_reset = (
+            current_reset_token(call_execution.id)
+            if expected_reset is None
+            else expected_reset
+        )
         metadata["eval_started"] = True
         if eval_config_ids is not None:
             stamp_eval_queued(metadata, eval_config_ids, now=now)
@@ -3840,7 +3930,9 @@ def _dispatch_evaluations_once(
     # The latch and the dispatch stamps are one locked write, so a redelivered
     # result holding an older copy of the row cannot dispatch a second job,
     # and the scoring clock starts from this dispatch.
-    call_metadata = locked_call_metadata_update(call_execution.id, _claim)
+    call_metadata = locked_call_metadata_update(
+        call_execution.id, _claim, expected_reset=expected_reset
+    )
     if call_metadata is None:
         return False
     call_execution.call_metadata = call_metadata

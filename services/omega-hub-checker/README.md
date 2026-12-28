@@ -25,6 +25,9 @@ OMEGA_HUB_URL=http://127.0.0.1:8740 OMEGA_HUB_CHECKER_TOKEN=… \
 npm test                                                             # unit tests + the Docker tests
 ```
 
+`--drain` ends as soon as nothing waits. "Run the checks again" on the review page works only while
+a checker runs, so start one without `--drain` before you press it.
+
 Set `OMEGA_HUB_CHECKER_HEALTH_PORT` for the private `/healthz` and `/metrics`
 listener. It binds `127.0.0.1` by default; set `OMEGA_HUB_CHECKER_HEALTH_HOST`
 (for example `0.0.0.0`) when a probe must reach it from outside the container.

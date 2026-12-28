@@ -187,14 +187,39 @@ export function folderLookup(cwd) {
 }
 
 /**
- * True when the parent's listing proves the folder is missing. An entry of
- * that name that is not marked a directory may be a symlink (EE lists with
- * lstat), so only a missing name counts.
+ * True when the parent's listing proves the folder is missing. A listing that
+ * was cut proves nothing. An entry of that name that is not marked a directory
+ * may be a symlink (EE lists with lstat), so only a missing name counts.
  */
 export function folderMissing(cwd, listing) {
   const lookup = folderLookup(cwd);
-  if (!lookup || !Array.isArray(listing?.entries)) return false;
+  if (!lookup || !Array.isArray(listing?.entries) || listing.truncated)
+    return false;
   return !listing.entries.some((entry) => entry.name === lookup.name);
+}
+
+/** The answer of isFolderGone where a part of the path is a file. */
+export const UNDER_A_FILE = "under a file";
+
+/**
+ * Whether the sandbox says that this folder is not there. When its parent is
+ * not there either, the parent's listing answers 404, as everything does for a
+ * sandbox that is gone: the top folder's listing tells the two apart. A parent
+ * that is a file answers 400, and the answer here is UNDER_A_FILE. Throws when
+ * it can't be told.
+ */
+export async function isFolderGone(listFolder, cwd) {
+  const lookup = folderLookup(cwd);
+  if (!lookup) return false;
+  try {
+    return folderMissing(cwd, await listFolder(lookup.parent));
+  } catch (error) {
+    if (error?.status === 400 && error.code === "validation" && lookup.parent)
+      return UNDER_A_FILE;
+    if (error?.status !== 404 || !lookup.parent) throw error;
+    await listFolder("");
+    return true;
+  }
 }
 
 /** "/workspace" or "/workspace/src/app". */

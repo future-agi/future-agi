@@ -1,0 +1,138 @@
+eval_id: 260
+name: containment_rate
+display_name: "Containment Rate"
+description: Computes the percentage of voice sessions resolved autonomously without human handoff.
+criteria: Measures the fraction of sessions contained by the automated agent without transfer or human escalation.
+eval_tags:
+- Voice
+- Latency
+- Call Metrics
+visible_ui: false
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - output
+  output: score
+  eval_type_id: CustomCodeEval
+  config: {}
+  config_params_desc:
+    output: Session results JSON list or call payload dict (or injected via call_metrics).
+  code: |
+    def evaluate(input, output, expected, context, **kwargs):
+        import json
+        import math
+
+        def _parse_num(val, label):
+            if isinstance(val, bool):
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}")
+            try:
+                num = float(val)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid numeric value for {label}: {val!r}") from exc
+            if not math.isfinite(num):
+                raise ValueError(f"Non-finite numeric value for {label}: {val!r}")
+            return num
+
+        def _parse_bool(val, label):
+            if isinstance(val, bool):
+                return val
+            if isinstance(val, (int, float)) and val in (0, 1):
+                return bool(val)
+            if isinstance(val, str):
+                norm = val.strip().lower()
+                if norm in ("true", "yes", "1"):
+                    return True
+                if norm in ("false", "no", "0"):
+                    return False
+            raise ValueError(f"Invalid boolean value for {label}: {val!r}")
+
+        def _load_json(val):
+            if isinstance(val, str):
+                text = val.strip()
+                if not text:
+                    return None
+                try:
+                    return json.loads(text)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Cannot parse JSON input: {exc}") from exc
+            return val
+
+        metrics = _load_json(kwargs.get("call_metrics") or kwargs.get("_call_metrics"))
+        payload = _load_json(output)
+        if metrics is None and isinstance(payload, dict):
+            metrics = payload.get("call_metrics")
+
+        contained = None
+        total = None
+        if isinstance(metrics, dict):
+            if (
+                metrics.get("contained_sessions") is not None
+                and metrics.get("total_sessions") is not None
+            ):
+                contained = _parse_num(
+                    metrics["contained_sessions"], "contained_sessions"
+                )
+                total = _parse_num(metrics["total_sessions"], "total_sessions")
+            elif "handed_off" in metrics and metrics["handed_off"] is not None:
+                resolved = (
+                    _parse_bool(metrics["resolved"], "resolved")
+                    if "resolved" in metrics and metrics["resolved"] is not None
+                    else True
+                )
+                handed = _parse_bool(metrics["handed_off"], "handed_off")
+                contained = 1.0 if (resolved and not handed) else 0.0
+                total = 1.0
+
+        if contained is None or total is None:
+            sessions = (
+                payload.get("sessions")
+                if isinstance(payload, dict) and isinstance(payload.get("sessions"), list)
+                else payload
+            )
+            if isinstance(sessions, list):
+                c_cnt = 0
+                t_cnt = 0
+                for row in sessions:
+                    if not isinstance(row, dict):
+                        continue
+                    if "contained" in row and row["contained"] is not None:
+                        t_cnt += 1
+                        if _parse_bool(row["contained"], "contained"):
+                            c_cnt += 1
+                    elif "handed_off" in row and row["handed_off"] is not None:
+                        t_cnt += 1
+                        resolved = (
+                            _parse_bool(row["resolved"], "resolved")
+                            if "resolved" in row and row["resolved"] is not None
+                            else True
+                        )
+                        if resolved and not _parse_bool(row["handed_off"], "handed_off"):
+                            c_cnt += 1
+                if t_cnt > 0:
+                    contained = float(c_cnt)
+                    total = float(t_cnt)
+
+        if contained is None or total is None or total == 0:
+            return {
+                "score": None,
+                "status": "skipped",
+                "reason": "Skipped (N/A): no containment session data provided",
+            }
+        if contained < 0 or total < 0 or contained > total:
+            raise ValueError(
+                "Invalid metrics: require 0 <= contained_sessions <= total_sessions"
+            )
+
+        rate = contained / total
+        score = round(max(0.0, min(1.0, rate)), 4)
+        return {
+            "score": score,
+            "reason": (
+                f"Containment rate: {int(contained)}/{int(total)} sessions "
+                f"resolved without handoff ({rate:.1%})"
+            ),
+        }

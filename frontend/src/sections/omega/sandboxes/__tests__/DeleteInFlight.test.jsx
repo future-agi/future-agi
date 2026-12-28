@@ -100,7 +100,9 @@ describe("Delete on a sandbox, with the page's poll landing while the DELETE is 
       redirects.length = 0;
       const paths = recordPaths();
       fireEvent.click(await screen.findByTestId("sandbox-delete-confirm"));
-      await waitFor(() => expect(api.destroy).toHaveBeenCalledWith(ID));
+      await waitFor(() =>
+        expect(api.destroy).toHaveBeenCalledWith(ID, expect.anything()),
+      );
 
       await pollOwnRecord(queryClient);
       await settle();

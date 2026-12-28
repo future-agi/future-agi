@@ -16,6 +16,19 @@ export const formatCount = (value) =>
 export const leftOutWhy = (lens) =>
   lens === "failures" ? "had no failure" : "not relevant to the question";
 
+// What the lens keeps of the units it read, after their count or name ("104
+// with a failure"): the report's categories, users and averages are of these.
+export const keptWhy = (lens) =>
+  lens === "failures" ? "with a failure" : "relevant to the question";
+
+/** How many units a finished run read: those its report is about (the
+ * totals' count, `analysed_count`) and those the lens left out of it. */
+export function unitsRead(run) {
+  const kept = run?.result?.totals?.count ?? run?.analysed_count ?? 0;
+  const left = Number(run?.result?.excluded ?? run?.excluded_count) || 0;
+  return kept + left;
+}
+
 // A run that ended without a report: every unit it read, whichever way that
 // went, so the counts add up to the progress it showed. "11 analysed (5 had
 // no failure) · 2 couldn't be read · 0 skipped".
@@ -23,7 +36,7 @@ export function runOutcome(run, lens) {
   const excluded = run.excluded_count ?? 0;
   const failed = run.failed_count ?? 0;
   return [
-    `${formatCount(run.analysed_count ?? 0)} analysed${excluded > 0 ? ` (${formatCount(excluded)} ${leftOutWhy(lens)})` : ""}`,
+    `${formatCount((run.analysed_count ?? 0) + excluded)} analysed${excluded > 0 ? ` (${formatCount(excluded)} ${leftOutWhy(lens)})` : ""}`,
     failed > 0 && `${formatCount(failed)} couldn't be read`,
     `${formatCount(run.skipped_count ?? run.result?.skipped ?? 0)} skipped`,
   ]
@@ -110,6 +123,13 @@ export function formatWhen(value) {
         minute: "2-digit",
       })
     : "";
+}
+
+// A live timer, as a clock reads: 7 -> "0:07", 165 -> "2:45".
+export function formatClock(totalSeconds) {
+  if (!Number.isFinite(totalSeconds)) return "";
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 // 165 -> "2m 45s"

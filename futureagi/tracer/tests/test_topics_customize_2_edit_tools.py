@@ -155,6 +155,9 @@ def test_a_suggestion_carries_outcomes_shares_and_a_sample(
         "from": "cluster",
     }
     assert refund_status["share"] == 0.25
+    # What the shares are of: the topic's last 30 days, which heads the
+    # drawer in place of the page's own window.
+    assert response.json()["result"]["total"] == 1000
     assert len(refund_status["unit_ids_sample"]) == 200
     assert refund_status["from"] == "subtopic"
     assert split.charged == [("topics", str(refunds.id))]

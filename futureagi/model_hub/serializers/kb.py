@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from model_hub.models.kb import KnowledgeBase
+from model_hub.utils.workspace_scope import request_organization
 
 
 class KnowledgeBaseDownloadQuerySerializer(serializers.Serializer):
@@ -38,7 +39,8 @@ class KnowledgeBaseCreateSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context["request"]
-        validated_data["organization"] = (
-            getattr(request, "organization", None) or request.user.organization
-        )
+        organization = request_organization(request)
+        if organization is None:
+            raise serializers.ValidationError("User organization not found")
+        validated_data["organization"] = organization
         return super().create(validated_data)

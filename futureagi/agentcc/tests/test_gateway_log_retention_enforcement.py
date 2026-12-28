@@ -11,6 +11,15 @@ import pytest
 from agentcc.services import retention as gw_retention
 from tfc.temporal.schedules import agentcc_retention
 
+# Any entered days were saved since records are deleted by them.
+SAVED = SimpleNamespace(request_log_days=1, attempt_days=1)
+
+
+@pytest.fixture(autouse=True)
+def _deletion_is_turned_on(settings):
+    """These tests are about what goes then. Off: test_retention_counts_before_it_deletes."""
+    settings.RETENTION_DELETES_DATA = True
+
 
 def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
     assert gw_retention.extract_privacy_request_log_days(None) is None
@@ -41,79 +50,44 @@ def test_extract_privacy_request_log_days_handles_snake_and_camel_case():
     )
 
 
-def test_resolve_org_gateway_log_retention_days_picks_stricter_window():
-    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
-    policy_90 = SimpleNamespace(
-        retention_days=90, pending_days=None, pending_effective_at=None
-    )
-    policy_30 = SimpleNamespace(
-        retention_days=30, pending_days=None, pending_effective_at=None
-    )
-
-    with patch(
-        "ee.usage.services.retention_policy.get_effective_retention_days",
-        return_value=None,
+@pytest.mark.parametrize(
+    ("policy_days", "privacy", "expected"),
+    [
+        (90, {"retention": {"request_log_days": 30}}, 30),
+        (30, {"retention": {"request_log_days": 180}}, 30),
+        (30, {}, 30),
+        (None, {"retention": {"request_log_days": 180}}, 180),
+        (None, None, None),
+    ],
+    ids=["shorter TTL", "shorter policy", "policy alone", "TTL alone", "neither"],
+)
+def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
+    policy_days, privacy, expected
+):
+    with (
+        patch(
+            "ee.usage.services.retention_policy.get_effective_retention_days",
+            return_value=policy_days,
+        ),
+        patch.object(gw_retention, "_saved_log_retention", return_value=SAVED),
     ):
-        # Stricter privacy TTL (30) beats org policy (90)
         assert (
             gw_retention.resolve_org_gateway_log_retention_days(
-                "org-1",
-                privacy={"retention": {"request_log_days": 30}},
-                now=now,
-                policy_row=policy_90,
+                "org-1", privacy=privacy
             )
-            == 30
+            == expected
         )
-        # Stricter org policy (30) beats privacy TTL (180)
-        assert (
-            gw_retention.resolve_org_gateway_log_retention_days(
-                "org-1",
-                privacy={"retention": {"request_log_days": 180}},
-                now=now,
-                policy_row=policy_30,
-            )
-            == 30
-        )
-        # Org policy alone applies when no privacy TTL is set
-        assert (
-            gw_retention.resolve_org_gateway_log_retention_days(
-                "org-1",
-                privacy={},
-                now=now,
-                policy_row=policy_30,
-            )
-            == 30
-        )
-        # Matured pending shortening takes effect
-        policy_matured = SimpleNamespace(
-            retention_days=90,
-            pending_days=14,
-            pending_effective_at=now - timedelta(hours=1),
-        )
-        assert (
-            gw_retention.resolve_org_gateway_log_retention_days(
-                "org-1",
-                privacy=None,
-                now=now,
-                policy_row=policy_matured,
-            )
-            == 14
-        )
-        # Unmatured pending shortening keeps active retention_days
-        policy_unmatured = SimpleNamespace(
-            retention_days=90,
-            pending_days=14,
-            pending_effective_at=now + timedelta(days=3),
-        )
-        assert (
-            gw_retention.resolve_org_gateway_log_retention_days(
-                "org-1",
-                privacy=None,
-                now=now,
-                policy_row=policy_unmatured,
-            )
-            == 90
-        )
+
+
+def test_a_failed_policy_lookup_is_an_error_and_never_the_stored_days():
+    with (
+        patch(
+            "ee.usage.services.retention_policy.get_effective_retention_days",
+            side_effect=RuntimeError("no database"),
+        ),
+        pytest.raises(RuntimeError, match="no database"),
+    ):
+        gw_retention.resolve_org_gateway_log_policy_days("org-1")
 
 
 def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config():
@@ -122,23 +96,11 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         organization_id="org-a",
         privacy={"retention": {"request_log_days": 180}},
     )
-    policy_org_a = SimpleNamespace(
-        organization_id="org-a",
-        retention_days=30,
-        pending_days=None,
-        pending_effective_at=None,
-    )
-    policy_org_b = SimpleNamespace(
-        organization_id="org-b",
-        retention_days=14,
-        pending_days=None,
-        pending_effective_at=None,
-    )
 
     cfg_qs = MagicMock()
     cfg_qs.only.return_value = [cfg_org_a]
     policy_qs = MagicMock()
-    policy_qs.only.return_value = [policy_org_a, policy_org_b]
+    policy_qs.values_list.return_value = ["org-a", "org-b"]
 
     seen_calls: list[tuple[str, datetime]] = []
 
@@ -157,12 +119,15 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         ),
         patch(
             "ee.usage.services.retention_policy.get_effective_retention_days",
-            return_value=None,
+            side_effect=lambda org_id, _data_type, **_: {"org-a": 30, "org-b": 14}[
+                org_id
+            ],
         ),
         patch(
             "ee.usage.services.data_retention_enforcement.plan_entitlement_retention_days_by_org",
             return_value={},
         ),
+        patch.object(gw_retention, "_saved_log_retention", return_value=SAVED),
         patch.object(
             gw_retention,
             "_delete_expired_request_logs_for_org",
@@ -195,7 +160,11 @@ def test_agentcc_retention_activity_calls_purge_and_returns_counts():
 @pytest.mark.django_db
 def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive_shorter_v1():
     from accounts.models import Organization
-    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+    from agentcc.models import (
+        AgentccOrgConfig,
+        AgentccRequestLog,
+        AgentccSavedLogRetention,
+    )
 
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
     org = Organization.objects.create(name="Retention Active Longer Org")
@@ -211,6 +180,7 @@ def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive
         is_active=True,
         privacy={"retention": {"request_log_days": 365}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=365)
     log = AgentccRequestLog.no_workspace_objects.create(
         organization=org,
         request_id="req-30d-keep",
@@ -226,7 +196,11 @@ def test_purge_expired_request_logs_db_active_longer_ttl_keeps_log_over_inactive
 @pytest.mark.django_db
 def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inactive_unlimited_v1():
     from accounts.models import Organization
-    from agentcc.models import AgentccOrgConfig, AgentccRequestLog
+    from agentcc.models import (
+        AgentccOrgConfig,
+        AgentccRequestLog,
+        AgentccSavedLogRetention,
+    )
 
     now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
     org = Organization.objects.create(name="Retention Active Shorter Org")
@@ -242,6 +216,7 @@ def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inact
         is_active=True,
         privacy={"retention": {"request_log_days": 7}},
     )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=7)
     expired_log = AgentccRequestLog.no_workspace_objects.create(
         organization=org,
         request_id="req-30d-delete",

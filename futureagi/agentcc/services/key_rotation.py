@@ -17,11 +17,17 @@ PREVIOUS_SECRET_SLOT = "previous"
 def previous_secret_usage(api_key):
     """The previous secret's last use and request count since the rotation.
 
-    Returns ``{"last_used_at": datetime | None, "request_count": int}``, or an
-    empty dict for a key that was never rotated.
+    Returns ``{"last_used_at": datetime | None, "request_count": int | None}``,
+    or an empty dict for a key that was never rotated. When gateway request log
+    storage is disabled for the organization, usage is unknown so both fields
+    return ``None`` instead of reporting ``0`` requests.
     """
     if api_key.secret_rotated_at is None:
         return {}
+    from agentcc.services.config_push import resolve_org_log_storage_mode
+
+    if resolve_org_log_storage_mode(api_key.organization_id) == "off":
+        return {"last_used_at": None, "request_count": None}
     rows = AgentccRequestLog.no_workspace_objects.filter(
         organization_id=api_key.organization_id,
         api_key_id=api_key.gateway_key_id,

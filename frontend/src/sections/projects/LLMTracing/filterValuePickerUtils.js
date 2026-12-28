@@ -51,6 +51,21 @@ export function getPickerOptionValue(
     : value;
 }
 
+/** How many sessions carry an option this week, when its read says (a
+ * whole number); null otherwise. */
+export function getPickerOptionCount(option) {
+  const count = option && typeof option === "object" ? option.count : null;
+  return Number.isInteger(count) && count >= 0 ? count : null;
+}
+
+/** Whether an option's count is an estimate (its read sampled): the
+ * picker then shows it as about that many. */
+export function isPickerOptionCountApprox(option) {
+  return Boolean(
+    option && typeof option === "object" && option.countApprox === true,
+  );
+}
+
 export function getPickerOptionType(option) {
   if (!option || typeof option !== "object") return undefined;
   return ["string", "number", "boolean", "array", "map", "json"].includes(

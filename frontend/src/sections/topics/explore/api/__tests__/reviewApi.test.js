@@ -138,6 +138,30 @@ describe("useReviewDecision", () => {
     },
   );
 
+  it("answers a decision without waiting for the reads it refreshes", async () => {
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        result: { topic_id: "t1", taxonomy_version: 2, resort: "none" },
+      },
+    });
+    // The refresh never ends here: the decision still resolves.
+    vi.mocked(invalidateTopics).mockReturnValue(new Promise(() => {}));
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useReviewDecision(), { wrapper });
+
+    let done;
+    await act(async () => {
+      done = await result.current.mutateAsync({
+        projectId: "p1",
+        itemId: "r1",
+        action: "accept",
+      });
+    });
+
+    expect(done).toMatchObject({ topic_id: "t1" });
+    expect(invalidateTopics).toHaveBeenCalled();
+  });
+
   it("puts the item back when the server refuses", async () => {
     vi.mocked(axios.post).mockRejectedValue({
       statusCode: 409,

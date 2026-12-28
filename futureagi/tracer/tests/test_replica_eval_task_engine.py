@@ -768,6 +768,7 @@ def test_e01_instant_sizing_reads_configs_linked_after_freeze(
         INSTANT_BATCH_SIZE,
         INSTANT_HEARTBEAT_S,
         INSTANT_MAX_CONCURRENT,
+        INSTANT_RUN_ENTRY_TIMEOUT_S,
         _instant_sizing,
     )
 
@@ -786,6 +787,7 @@ def test_e01_instant_sizing_reads_configs_linked_after_freeze(
         "batch_size": INSTANT_BATCH_SIZE,
         "max_concurrent": INSTANT_MAX_CONCURRENT,
         "heartbeat_s": INSTANT_HEARTBEAT_S,
+        "run_entry_timeout_s": INSTANT_RUN_ENTRY_TIMEOUT_S,
     }
 
 

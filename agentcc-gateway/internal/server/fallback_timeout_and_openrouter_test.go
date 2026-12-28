@@ -59,10 +59,13 @@ func (p *scriptedChatProvider) ListModels(context.Context) ([]models.ModelObject
 func (p *scriptedChatProvider) HealthCheck(context.Context) error { return nil }
 func (p *scriptedChatProvider) Close() error                      { return nil }
 
+// Each model in the chain, the requested one and a fallback, is cut by its own
+// timeout, and the next one serves.
 func TestModelFallback_FiresOnPrimaryModelTimeout(t *testing.T) {
 	t.Parallel()
 
 	slowPrimary := &scriptedChatProvider{id: "slow-primary", delay: 250 * time.Millisecond}
+	slowFallback := &scriptedChatProvider{id: "slow-fallback", delay: 250 * time.Millisecond}
 	fastFallback := &scriptedChatProvider{id: "fast-fallback"}
 
 	reg, err := providers.NewRegistry(config.DefaultConfig())
@@ -70,14 +73,15 @@ func TestModelFallback_FiresOnPrimaryModelTimeout(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 	reg.RegisterProvider(slowPrimary.ID(), slowPrimary, []string{"primary-model"})
+	reg.RegisterProvider(slowFallback.ID(), slowFallback, []string{"slow-fallback-model"})
 	reg.RegisterProvider(fastFallback.ID(), fastFallback, []string{"fallback-model"})
 
 	tenantStore := tenant.NewStore()
 	tenantStore.Set("org-timeout", &tenant.OrgConfig{
 		Routing: &tenant.RoutingConfig{
 			FallbackEnabled: true,
-			ModelFallbacks:  map[string][]string{"primary-model": {"fallback-model"}},
-			ModelTimeouts:   map[string]string{"primary-model": "25ms", "fallback-model": "2s"},
+			ModelFallbacks:  map[string][]string{"primary-model": {"slow-fallback-model", "fallback-model"}},
+			ModelTimeouts:   map[string]string{"primary-model": "25ms", "slow-fallback-model": "25ms", "fallback-model": "2s"},
 			Failover: &tenant.FailoverConfig{
 				Enabled:       true,
 				OnTimeout:     true,
@@ -123,6 +127,9 @@ func TestModelFallback_FiresOnPrimaryModelTimeout(t *testing.T) {
 	}
 	if slowPrimary.calls.Load() != 1 {
 		t.Errorf("slowPrimary calls = %d, want 1", slowPrimary.calls.Load())
+	}
+	if slowFallback.calls.Load() != 1 {
+		t.Errorf("slowFallback calls = %d, want 1", slowFallback.calls.Load())
 	}
 	if fastFallback.calls.Load() != 1 {
 		t.Errorf("fastFallback calls = %d, want 1", fastFallback.calls.Load())
@@ -229,7 +236,7 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 
 	forbiddenPrimary := &scriptedChatProvider{
 		id:      "prov-403",
-		failErr: models.ErrForbidden("upstream model forbidden"),
+		failErr: &models.APIError{Status: 403, ProviderStatus: 403, Code: "forbidden", Message: "upstream model forbidden"},
 	}
 	healthy := &scriptedChatProvider{id: "prov-healthy"}
 
@@ -339,11 +346,11 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 	t.Run("models[] falls through on 404 model_not_found and provider 404 no endpoints", func(t *testing.T) {
 		notFoundProv := &scriptedChatProvider{
 			id:      "prov-404-model",
-			failErr: models.ErrNotFound("model_not_found", "model not found"),
+			failErr: &models.APIError{Status: 404, ProviderStatus: 404, Code: "model_not_found", Message: "model not found"},
 		}
 		noEndpointsProv := &scriptedChatProvider{
 			id:      "prov-404-no-endpoints",
-			failErr: models.ErrNotFound("provider_error", "No endpoints found for requested model"),
+			failErr: &models.APIError{Status: 404, ProviderStatus: 404, Code: "provider_error", Message: "No endpoints found for requested model"},
 		}
 		reg.RegisterProvider(notFoundProv.ID(), notFoundProv, []string{"no-such/upstream-model"})
 		reg.RegisterProvider(noEndpointsProv.ID(), noEndpointsProv, []string{"no-endpoints/model"})

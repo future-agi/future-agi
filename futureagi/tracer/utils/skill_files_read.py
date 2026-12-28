@@ -127,17 +127,23 @@ def _nested_text(text, prefix):
     anything was taken out or the text repeats a key, so no earlier copy of a
     value stays, and is kept as sent otherwise; an object left with nothing
     else is dropped (None). Text that reads as neither is dropped when it looks
-    like JSON, since it cannot be shown free of evidence, and is kept as sent
-    when it does not: prose or code that only mentions the namespace. Text
-    that only counts as naming the namespace because its escapes are too long
-    or too deep to resolve (``_mark_unresolved``) is kept as sent too when it
-    reads as neither: a long prompt cut short or written as a Python repr is
-    not evidence. Container text keeps the fail-closed rule."""
+    like JSON and it or its key path names the containers
+    (``_names_containers``), since it cannot be shown free of evidence. It is
+    kept as sent otherwise: prose or code that only mentions the namespace, or
+    an input cut short or written as a Python repr that has a ``files_read``
+    key of its own. Text that only counts as naming the namespace because its
+    escapes are too long or too deep to resolve (``_mark_unresolved``) is kept
+    as sent too when it reads as neither. Container text keeps the fail-closed
+    rule."""
     if not _text_names_namespace(text):
         return text, False
     decoded, repeated = _read_text_flagged(text)
     if decoded is None:
-        if _looks_like_json(text) and not _mark_unresolved(text):
+        if (
+            _looks_like_json(text)
+            and not _mark_unresolved(text)
+            and _names_containers(f"{prefix}{text}")
+        ):
             return None, True
         return text, False
     try:
@@ -321,7 +327,9 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
     when its own name is, as stored: ``fi.skill.files_read.path`` nested below
     ``fi.skill`` names the namespace whatever path it flattens to. A key
     named ``fi`` or ``fi.skill`` at any depth is read as a container is at the
-    top, JSON text included. An ordinary map or list is walked on its own
+    top, JSON text included, except that below the top level such a key
+    holding text or a list without the namespace mark is kept as sent. An
+    ordinary map or list is walked on its own
     (with no prefix), so a key in another namespace keeps its value, and it
     stays, as ``{}`` when evidence was all it held. Ordinary text that names
     the namespace is read as container text is, and stays text. Keys in
@@ -346,6 +354,11 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer
         if reserved(key) or reserved(path) or (outer and reserved(dotted)):
             cleaned = None
         elif path in CONTAINER_KEYS or name in CONTAINER_KEYS:
+            if depth and isinstance(value, str | list) and not _names_namespace(value):
+                # Below the top level, kept as sent unless it names the
+                # namespace, as the write path and the collector keep it:
+                # {"labels": {"fi": "Hei"}}.
+                continue
             container = f"{path if path in CONTAINER_KEYS else name}."
             if isinstance(value, str):
                 decoded, repeated = _read_flagged(value)
@@ -649,6 +662,38 @@ def _mark_unresolved(text):
     only because its escapes could not be resolved: the mark was not found as
     written nor at any depth that was resolved."""
     return _find_mark(text) is None
+
+
+# The two container segments of a key path into the namespace, each standing on
+# its own: not part of a longer word, and possibly right after an escaped line
+# break or tab.
+_FI_SEGMENT = re.compile(r"(?:^|[^A-Za-z0-9_]|\\[nrt])fi(?:\Z|[^A-Za-z0-9_])")
+_SKILL_SEGMENT = re.compile(r"(?:^|[^A-Za-z0-9_]|\\[nrt])skill(?:\Z|[^A-Za-z0-9_])")
+
+
+def _names_containers(text):
+    """Whether *text*, given with the key path that leads to it, can place
+    ``files_read`` under the containers, as the collector checks it
+    (namesContainers): it holds ``fi.skill``, or ``fi`` and later ``skill``, as
+    written or with its JSON escapes resolved one layer per pass. ``files_read``
+    under any other key is the sender's own. Text whose escapes are too long or
+    too deep to resolve counts as naming them."""
+    text = text.replace("\x00", "")
+    for _ in range(_MAX_UNESCAPES + 1):
+        if "fi.skill" in text:
+            return True
+        found = _FI_SEGMENT.search(text)
+        if found and _SKILL_SEGMENT.search(text[found.end() :]):
+            return True
+        if "\\" not in text:
+            return False
+        if len(text) > _MAX_ESCAPED_LENGTH:
+            return True
+        resolved = _JSON_ESCAPE.sub(_unescape, text).replace("\x00", "")
+        if resolved == text:
+            return False
+        text = resolved
+    return True
 
 
 def _names_namespace(value):

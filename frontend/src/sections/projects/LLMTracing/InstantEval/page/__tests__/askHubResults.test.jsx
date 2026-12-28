@@ -37,14 +37,22 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// Run again's Jev check (its own reads): a saved key, so the reads counted
+// here are the answers table's alone.
+vi.mock("../../useJevAvailability", () => ({
+  useJevAvailability: () => ({ available: true, isLoading: false }),
+}));
 
 import AskRunView from "../AskRunView";
-import { FIRST_ROWS, MORE_ROWS } from "../AskRowsTable";
+import {
+  HUB_FIRST_ROWS as FIRST_ROWS,
+  HUB_MORE_ROWS as MORE_ROWS,
+} from "../askFormat";
 import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
-  OUTAGE_COUNT,
   QUESTIONS,
+  SURE_OUTAGE_COUNT,
   syntheticRun,
 } from "../viz/__tests__/fixtures/syntheticRun";
 
@@ -271,22 +279,19 @@ describe("the hub's answers table", () => {
     );
     expect(shownRows()).toBe(35);
     fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    // The hub's table names the selection after its count, as the design
+    // does, and clears it with Show all (Observe keeps its filter chip).
     await waitFor(() =>
       expect(
-        within(table()).getByText("No · Was the issue resolved?"),
+        within(table()).getByText(/· No · Was the issue resolved\?$/),
       ).toBeInTheDocument(),
     );
     await waitFor(() => expect(shownRows()).toBe(10));
     // Clear the selection: the whole run again, from its first 10.
-    fireEvent.click(
-      within(table())
-        .getByText("No · Was the issue resolved?")
-        .closest(".MuiChip-root")
-        .querySelector(".MuiChip-deleteIcon"),
-    );
+    fireEvent.click(within(table()).getByRole("button", { name: "Show all" }));
     await waitFor(() =>
       expect(
-        within(table()).queryByText("No · Was the issue resolved?"),
+        within(table()).queryByText(/· No · Was the issue resolved\?$/),
       ).toBeNull(),
     );
     await waitFor(() => expect(shownRows()).toBe(10));
@@ -325,10 +330,41 @@ describe("the hub's selection bar", () => {
     expect(
       within(bar).getByText("· No: Was the issue resolved?"),
     ).toBeInTheDocument();
-    // The table's filter chip names the selection as before.
+    // The table names the selection after its count, as the hub's design
+    // does.
     expect(
-      within(table()).getByText("No · Was the issue resolved?"),
+      within(table()).getByText(/· No · Was the issue resolved\?$/),
     ).toBeInTheDocument();
+  });
+
+  // While the selection's rows are read, the bar never shows the whole
+  // run's count under the selection's label: it says it is counting, as the
+  // table's header does.
+  it("says Counting until the selection's rows are read", async () => {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    http.get.mockImplementation((url, { params }) =>
+      params.answer === "No"
+        ? held.then(() =>
+            response([row(1, "No"), row(2, "No"), row(3, "No")], 3),
+          )
+        : Promise.resolve(response([row(4), row(5)], 60)),
+    );
+    renderRun(runOf());
+    await waitFor(() => expect(shownRows()).toBe(2));
+    fireEvent.click(screen.getByRole("button", { name: /^No 5% · 3$/ }));
+    const bar = await screen.findByRole("region", { name: "Selected rows" });
+    expect(within(bar).getByText("Counting the sessions…")).toBeInTheDocument();
+    expect(within(bar).queryByText("60 sessions")).toBeNull();
+    await act(async () => {
+      release();
+    });
+    await waitFor(() =>
+      expect(within(bar).getByText("3 sessions")).toBeInTheDocument(),
+    );
+    expect(within(bar).queryByText(/Counting/)).toBeNull();
   });
 
   it("counts in the run's unit", async () => {
@@ -372,8 +408,9 @@ describe("a pattern's Show in the hub", () => {
     Element.prototype.scrollIntoView = original;
   });
 
+  // An outage of 30 sessions or more, so the hub's What stands out lists it.
   const patternRun = () => {
-    const synthetic = syntheticRun();
+    const synthetic = syntheticRun({ outage: SURE_OUTAGE_COUNT });
     const summary = summarizeRecords({
       records: synthetic.records,
       questions: QUESTIONS,
@@ -395,9 +432,8 @@ describe("a pattern's Show in the hub", () => {
     const item = within(patterns)
       .getByText(/2–5 PM/)
       .closest("li");
-    fireEvent.click(
-      within(item).getByRole("button", { name: `Show ${OUTAGE_COUNT}` }),
-    );
+    // In the hub the whole callout is the button, as the design draws it.
+    fireEvent.click(within(item).getByRole("button"));
   };
 
   it("scrolls to the answers table", () => {

@@ -140,7 +140,7 @@ export function errorCopy(
   if (state === OMEGA_STATE.REFUSED && code === "role_forbidden") {
     return {
       icon: "lock",
-      title: "Only workspace owners and admins can do this",
+      title: "Only owners and admins of the organization can do this",
       description: message,
     };
   }

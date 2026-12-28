@@ -20,6 +20,7 @@ from model_hub.services.knowledge_base_scope import (
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import generate_new_columns, generate_new_rows
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
@@ -29,7 +30,7 @@ logger = structlog.get_logger(__name__)
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return request_organization(request)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -54,9 +55,12 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
+    organization = _request_organization(request)
+    if organization is None:
+        return Dataset.objects.none()
     return Dataset.objects.filter(
         _request_workspace_filter(request),
-        organization=_request_organization(request),
+        organization=organization,
         deleted=False,
     )
 

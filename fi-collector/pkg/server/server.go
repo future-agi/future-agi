@@ -110,6 +110,7 @@ const (
 type Server struct {
 	attachmentStager AttachmentBindingStager
 	traceNotifier    TraceNotifier
+	deletedTraces    DeletedTraceLookup
 	cfg              Config
 	writer           *chwriter.Writer
 	curated          *curatedwriter.Writer // CH-derived dimensions dual-write (P3b step2 HALF 2)
@@ -200,6 +201,7 @@ type Server struct {
 	refusals        Refusals
 	pendMu          sync.Mutex
 	pend            []map[string]any
+	pendRowOrgs     []string
 	pendCurated     *curatedwriter.Batch
 	pendTraj        *trajectory.Batch
 	pendUsage       []*pendingUsage
@@ -235,6 +237,7 @@ type Server struct {
 // Option configures optional Server dependencies.
 type Option struct {
 	traceNotifier   TraceNotifier
+	deletedTraces   DeletedTraceLookup
 	log             *slog.Logger
 	pricer          chexp.Pricer
 	propertyCatalog PropertyCatalogWriter
@@ -251,6 +254,10 @@ type TraceNotifier interface {
 }
 
 func WithTraceNotifier(n TraceNotifier) Option { return Option{traceNotifier: n} }
+
+// WithDeletedTraceLookup installs the lookup that drops late/replayed spans
+// belonging to already-deleted traces before inserting into ClickHouse.
+func WithDeletedTraceLookup(l DeletedTraceLookup) Option { return Option{deletedTraces: l} }
 
 // WithLogger sets the server's logger.
 func WithLogger(l *slog.Logger) Option { return Option{log: l} }
@@ -325,6 +332,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	var pricer chexp.Pricer
 	var propertyCatalogWriter PropertyCatalogWriter
 	var traceNotifier TraceNotifier
+	var deletedTraces DeletedTraceLookup
 	var router auth.SimulationRouter
 	var trajCfg trajectory.Config
 	var trajSeen *trajectory.SeenStore
@@ -339,6 +347,9 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		}
 		if o.traceNotifier != nil {
 			traceNotifier = o.traceNotifier
+		}
+		if o.deletedTraces != nil {
+			deletedTraces = o.deletedTraces
 		}
 		if o.log != nil {
 			log = o.log
@@ -371,6 +382,7 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 
 	s := &Server{
 		traceNotifier:   traceNotifier,
+		deletedTraces:   deletedTraces,
 		cfg:             cfg,
 		writer:          writer,
 		auth:            authenticator,
@@ -757,7 +769,7 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if check, ok := h.s.checkIngestBytes(ctx, req.Traces()); !ok {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(usageRejection(check))
 	}
-	billingKey := h.s.billingKey(req.Traces())
+	billingKey := h.s.billingKey(ctx, req.Traces())
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(billingKey))
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
@@ -893,7 +905,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
-	billingKey := s.billingKey(req.Traces())
+	billingKey := s.billingKey(ctx, req.Traces())
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(billingKey))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
@@ -1212,6 +1224,13 @@ func (s *Server) appendLocked(p parcel) {
 	}
 	base := len(s.pend)
 	s.pend = append(s.pend, rows...)
+	rowOrg := p.organizationID
+	if rowOrg == "" && p.usage != nil {
+		rowOrg = p.usage.orgID
+	}
+	for range rows {
+		s.pendRowOrgs = append(s.pendRowOrgs, rowOrg)
+	}
 	if s.traceNotifier != nil {
 		simTraces := traceavailable.SimulatedTraceIDs(rows)
 		skippedSimulated := 0
@@ -1314,6 +1333,7 @@ func (s *Server) flusher(tick <-chan time.Time) {
 func (s *Server) drainNow(ctx context.Context) {
 	s.pendMu.Lock()
 	batch := s.pend
+	rowOrgs := s.pendRowOrgs
 	curated := s.pendCurated
 	traj := s.pendTraj
 	usages := s.pendUsage
@@ -1322,6 +1342,7 @@ func (s *Server) drainNow(ctx context.Context) {
 	rootRows, propertyRows := s.pendRootRows, s.pendPropertyRows
 	leases := s.pendLeases
 	s.pend = nil
+	s.pendRowOrgs = nil
 	s.pendCurated = nil
 	s.pendTraj = nil
 	s.pendUsage = nil
@@ -1363,7 +1384,18 @@ func (s *Server) drainNow(ctx context.Context) {
 		return
 	}
 	// Observation only: retain the count through canonical and sidecar ownership.
-	defer func() { s.pendMu.Lock(); s.bufferedRows -= len(batch); s.pendMu.Unlock() }()
+	origBatchLen := len(batch)
+	defer func() { s.pendMu.Lock(); s.bufferedRows -= origBatchLen; s.pendMu.Unlock() }()
+
+	if s.deletedTraces != nil {
+		batch, rowOrgs, roots, rootRows, property, propertyRows = s.filterDeletedTraces(
+			ctx, batch, rowOrgs, roots, rootRows, property, propertyRows, curated,
+		)
+		if len(batch) == 0 {
+			s.settleUsage(ctx, usages, false, nil, false, stamp)
+			return
+		}
+	}
 
 	// Trajectory Store invariant: durably commit unique trajectory_items
 	// BEFORE inserting spans that point to them. Items are recorded in the
@@ -1391,7 +1423,6 @@ func (s *Server) drainNow(ctx context.Context) {
 	}
 	confirmed, held, err := s.writer.InsertConfirmedWith(ctx, batch, insertOpts)
 	if n := deadLetteredPointerRows.Load(); n > 0 {
-		trajFallback = true
 		s.trajStats.inlineDeadLettered.Add(n)
 	}
 	if pointerRows && (anyHeld(held) || chwriter.IsSchemaMismatch(err)) {
@@ -1418,19 +1449,18 @@ func (s *Server) drainNow(ctx context.Context) {
 	// as its inline copy), or lost when the dead-letter write failed too; a
 	// dead-letter file that cannot be opened is never handed the rows, so
 	// DeadLetterRow above does not count them. Either way the row is not
-	// stored as a deduplicated pointer row, so the drain bills raw
-	// (raw_fallback): an over-bill at worst, never a credit for bytes that
-	// were not stored deduplicated. This covers the shutdown deadline too,
-	// where the writer dead-letters what the ended drain did not store.
-	// The rule is per drain, not per request or org: one org's unconfirmed
-	// row removes the dedup discount of every request in the drain, another
-	// org's stored rows included. It fails toward charging the raw amount.
-	if unconfirmedRows(confirmed) > 0 {
+	// stored as a deduplicated pointer row, so its organisation bills raw
+	// (raw_fallback) without changing another organisation's billing in the
+	// same drain. If an unconfirmed row has no organisation id, or a pointer
+	// row was dead-lettered without an unconfirmed org attribution, fall back
+	// across the drain to stay fail-safe.
+	unconfirmedOrgs, unattributedUnconfirmed := unconfirmedRowOrgs(rowOrgs, confirmed)
+	if unattributedUnconfirmed || (deadLetteredPointerRows.Load() > 0 && len(unconfirmedOrgs) == 0) {
 		trajFallback = true
 	}
 	// Billing knows the final storage outcome here: after the items insert,
 	// the spans insert, any inline resend and any dead-lettering.
-	s.settleUsage(ctx, usages, trajFallback, itemsStored, stamp)
+	s.settleUsage(ctx, usages, trajFallback, unconfirmedOrgs, itemsStored, stamp)
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)
 	if s.traceNotifier != nil && len(roots) > 0 {
@@ -1460,6 +1490,114 @@ func (s *Server) drainNow(ctx context.Context) {
 			s.logWriteError("curated", len(curated.EndUsers())+len(curated.Sessions())+len(curated.Traces()), err)
 		}
 	}
+}
+
+// filterDeletedTraces drops spans (and matching curated trace rows / sidecars)
+// whose (project_id, trace_id) already has a tombstoned span in ClickHouse so
+// OTLP retries or replays cannot resurrect a deleted trace. Lookup errors fail
+// open so a transient read outage never drops live traffic.
+func (s *Server) filterDeletedTraces(
+	ctx context.Context,
+	batch []map[string]any,
+	rowOrgs []string,
+	roots []traceavailable.Root,
+	rootRows []int,
+	property []observedcatalog.ScopedSpan,
+	propertyRows []int,
+	curated *curatedwriter.Batch,
+) (
+	[]map[string]any,
+	[]string,
+	[]traceavailable.Root,
+	[]int,
+	[]observedcatalog.ScopedSpan,
+	[]int,
+) {
+	byProject := make(map[string][]string)
+	seen := make(map[string]map[string]struct{})
+	for _, row := range batch {
+		pid, _ := row["project_id"].(string)
+		tid, _ := row["trace_id"].(string)
+		if pid == "" || tid == "" {
+			continue
+		}
+		if seen[pid] == nil {
+			seen[pid] = make(map[string]struct{})
+		}
+		if _, ok := seen[pid][tid]; ok {
+			continue
+		}
+		seen[pid][tid] = struct{}{}
+		byProject[pid] = append(byProject[pid], tid)
+	}
+	if len(byProject) == 0 {
+		return batch, rowOrgs, roots, rootRows, property, propertyRows
+	}
+
+	deleted := make(map[string]map[string]bool)
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for pid, tids := range byProject {
+		hit, err := s.deletedTraces.DeletedTraces(lookupCtx, pid, tids)
+		if err != nil {
+			s.log.Warn("deleted-trace lookup failed; keeping batch", "project_id", pid, "error", err)
+			continue
+		}
+		if len(hit) > 0 {
+			deleted[pid] = hit
+		}
+	}
+	if len(deleted) == 0 {
+		return batch, rowOrgs, roots, rootRows, property, propertyRows
+	}
+
+	if curated != nil {
+		curated.DropTraces(deleted)
+	}
+
+	remap := make([]int, len(batch))
+	keptBatch := make([]map[string]any, 0, len(batch))
+	var keptOrgs []string
+	if len(rowOrgs) == len(batch) {
+		keptOrgs = make([]string, 0, len(rowOrgs))
+	}
+	for i, row := range batch {
+		pid, _ := row["project_id"].(string)
+		tid, _ := row["trace_id"].(string)
+		if deleted[pid][tid] {
+			remap[i] = -1
+			continue
+		}
+		remap[i] = len(keptBatch)
+		keptBatch = append(keptBatch, row)
+		if keptOrgs != nil {
+			keptOrgs = append(keptOrgs, rowOrgs[i])
+		}
+	}
+
+	var keptRoots []traceavailable.Root
+	var keptRootRows []int
+	for i, r := range roots {
+		if i < len(rootRows) && rootRows[i] >= 0 && rootRows[i] < len(remap) {
+			if next := remap[rootRows[i]]; next >= 0 {
+				keptRoots = append(keptRoots, r)
+				keptRootRows = append(keptRootRows, next)
+			}
+		}
+	}
+
+	var keptProperty []observedcatalog.ScopedSpan
+	var keptPropertyRows []int
+	for i, p := range property {
+		if i < len(propertyRows) && propertyRows[i] >= 0 && propertyRows[i] < len(remap) {
+			if next := remap[propertyRows[i]]; next >= 0 {
+				keptProperty = append(keptProperty, p)
+				keptPropertyRows = append(keptPropertyRows, next)
+			}
+		}
+	}
+
+	return keptBatch, keptOrgs, keptRoots, keptRootRows, keptProperty, keptPropertyRows
 }
 
 // logWriteError logs, at WARN, a writer error of a drain: the table, how
@@ -1511,6 +1649,28 @@ func unconfirmedRows(confirmed []bool) int {
 	return n
 }
 
+// unconfirmedRowOrgs returns the set of organisation ids that had at least one
+// unconfirmed row in the drain, and reports whether any unconfirmed row lacked
+// an organisation id (which triggers drain-wide fallback).
+func unconfirmedRowOrgs(rowOrgs []string, confirmed []bool) (map[string]struct{}, bool) {
+	var orgs map[string]struct{}
+	unattributed := false
+	for i, ok := range confirmed {
+		if ok {
+			continue
+		}
+		if i >= len(rowOrgs) || rowOrgs[i] == "" {
+			unattributed = true
+			continue
+		}
+		if orgs == nil {
+			orgs = make(map[string]struct{})
+		}
+		orgs[rowOrgs[i]] = struct{}{}
+	}
+	return orgs, unattributed
+}
+
 // convertOptions is the converter's view of the trajectory configuration.
 // The gate is passed only when one is installed, so a nil gate stays a nil
 // interface (closed).
@@ -1522,13 +1682,17 @@ func (s *Server) convertOptions(billingKey string) chexp.ConvertOptions {
 	return opts
 }
 
-// billingKey is billingKeyFor(traces) while the trajectory store is active,
-// else "" (the dormant path computes nothing extra).
-func (s *Server) billingKey(traces ptrace.Traces) string {
+// billingKey is the org-scoped single-trace billing key while the trajectory
+// store is active, else "" (the dormant path computes nothing extra).
+func (s *Server) billingKey(ctx context.Context, traces ptrace.Traces) string {
 	if !s.trajCfg.Active() {
 		return ""
 	}
-	return billingKeyFor(traces)
+	key := billingKeyFor(traces)
+	if resolved := auth.FromContext(ctx); resolved != nil {
+		return orgScopedBillingKey(resolved.OrgID, key)
+	}
+	return key
 }
 
 // commitTrajectory writes the drain's new trajectory_items before the spans

@@ -1,7 +1,8 @@
 """Independent deployment gates, never organization-writable configuration.
 
 Upstream OAuth, client OAuth and K2 apps default on only when self-hosted;
-other missing/invalid settings fail closed.
+other missing/invalid settings fail closed. The catalogue switch is the
+exception where servers are shown or hidden: there it is on unless turned off.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from tfc.utils.api_errors import build_error_envelope
 UPSTREAM_OAUTH = "AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED"
 CLIENT_OAUTH = "AGENTCC_MCP_CLIENT_OAUTH_ENABLED"
 K2_APPS = "AGENTCC_MCP_K2_APPS_ENABLED"
+APP_REGISTRATION = "AGENTCC_MCP_APP_REGISTRATION_ENABLED"
 APPROVALS = "AGENTCC_MCP_APPROVALS_ENABLED"
 CLIENT_INSTALLS = "AGENTCC_MCP_CLIENT_INSTALLS_ENABLED"
 TOOL_CALL_EXPLORER = "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"
@@ -28,6 +30,9 @@ CREDENTIAL_VAULT = "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED"
 VIRTUAL_SERVERS = "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED"
 
 _DEFAULT_ON_SELF_HOSTED = frozenset({UPSTREAM_OAUTH, CLIENT_OAUTH, K2_APPS})
+# Off on Cloud and self-hosted until that way's security review is signed. Then
+# this line turns it on.
+_APP_REGISTRATION_DEFAULT = False
 _FALSY = frozenset({"0", "false", "no", "off"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 K2_GROUPS = frozenset({"google", "microsoft", "arcade"})
@@ -100,12 +105,32 @@ def upstream_oauth_enabled() -> bool:
     return feature_enabled(UPSTREAM_OAUTH)
 
 
+def app_registration_enabled() -> bool:
+    """Whether an admin can set up a catalogue app whose vendor gets to know
+    Future AGI by itself (as a client it registers, or by our client metadata
+    document), and people can sign in to one set up that way. An app with the
+    organization's own OAuth app does not need it."""
+    return enabled(UPSTREAM_OAUTH) and feature_enabled(
+        APP_REGISTRATION, default=_APP_REGISTRATION_DEFAULT
+    )
+
+
 def client_oauth_enabled() -> bool:
     return feature_enabled(CLIENT_OAUTH)
 
 
 def k2_apps_enabled() -> bool:
     return feature_enabled(K2_APPS)
+
+
+def tool_call_explorer_enabled() -> bool:
+    """Whether the Call log's page and API are on: on unless switched off."""
+    return feature_enabled(TOOL_CALL_EXPLORER)
+
+
+def tool_call_download_enabled() -> bool:
+    """Whether the Call log can be exported as a file."""
+    return tool_call_explorer_enabled() and feature_enabled(TOOL_CALL_DOWNLOAD)
 
 
 def oauth_feature_flags() -> dict[str, bool]:
@@ -122,7 +147,11 @@ def enabled(name: str) -> bool:
     if name in _DEFAULT_ON_SELF_HOSTED:
         value = os.environ.get(name)
         if value is None:
-            return not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+            # Any sign of a hosted deployment keeps it off, as feature_enabled reads it.
+            return not (
+                is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", ""))
+                or is_hosted_deployment()
+            )
         return value.strip().lower() in {"true", "1", "yes", "on"}
     return getattr(settings, name, False) is True
 
@@ -138,9 +167,8 @@ def capabilities() -> dict[str, bool]:
         "client_oauth": enabled(CLIENT_OAUTH),
         "k2_apps": enabled(K2_APPS),
         "client_installs": enabled(CLIENT_INSTALLS),
-        "tool_call_explorer": enabled(TOOL_CALL_EXPLORER),
-        "tool_call_download": enabled(TOOL_CALL_EXPLORER)
-        and enabled(TOOL_CALL_DOWNLOAD),
+        "tool_call_explorer": tool_call_explorer_enabled(),
+        "tool_call_download": tool_call_download_enabled(),
         "siem_export": export_enabled(),
         "approvals": True,
     }
@@ -168,7 +196,9 @@ def server_visible(entry: object) -> bool:
         return False
     ref = entry.get("catalog_ref") or entry.get("catalogRef") or ""
     ref = ref if isinstance(ref, str) else ""
-    if ref and not enabled(CATALOG):
+    # On unless switched off, as the catalogue's own pages read it: apps added
+    # there must stay listed and possible to disconnect.
+    if ref and not feature_enabled(CATALOG):
         return False
     app_id = ref.split("/", 1)[0]
     return app_visible(app_id)
@@ -176,7 +206,7 @@ def server_visible(entry: object) -> bool:
 
 def hidden_server(org_id: object, server_id: str) -> bool:
     """Return True when ``server_id`` exists in ``org_id`` but is feature-gated off."""
-    if enabled(CATALOG) and enabled(UPSTREAM_OAUTH) and enabled(K2_APPS):
+    if feature_enabled(CATALOG) and enabled(UPSTREAM_OAUTH) and enabled(K2_APPS):
         return False
     from agentcc.services.mcp_upstream_oauth import server_entry
 

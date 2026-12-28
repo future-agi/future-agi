@@ -62,6 +62,14 @@ class DistributedHostPortTest(unittest.TestCase):
         self.assertIn("frontend", services)
         self.assertEqual(beyond, {"frontend", "backend", "agentcc-gateway"})
 
+        # Empty bind values preserve dual-stack (IPv4 + IPv6) publishing without host_ip.
+        services, beyond = beyond_loopback(
+            "docker-compose.distributed.yml",
+            FI_UI_BIND="",
+            FI_GATEWAY_BIND="",
+        )
+        self.assertEqual(beyond, {"frontend", "backend", "agentcc-gateway"})
+
         # Updater version rewrites preserve operator bind interface settings in .env.
         env_before = "FUTURE_AGI_VERSION=v1.65.0\nFI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n"
         env_after = render_changes(env_before, {"FUTURE_AGI_VERSION": "v1.66.0"})

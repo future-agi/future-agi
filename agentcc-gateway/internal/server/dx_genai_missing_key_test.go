@@ -9,12 +9,12 @@ import (
 // /v1beta reads its gateway key from the key query parameter, the
 // x-goog-api-key header or an "Authorization: Bearer" header, never from
 // x-api-key (middleware.GenAIRequestAPIKey). Its missing-key 401, written by
-// the key gate in the OpenAI envelope like every route but /v1/messages,
-// names those three and not x-api-key. /v1 keeps its own answer.
+// the key gate in Google's error shape, names those three and not x-api-key.
+// /v1 keeps its own answer.
 func TestDXGenAIMissingKeyNamesTheGoogleKeyForms(t *testing.T) {
 	g := newManagedTestGateway(t, managedOptIn())
 	const (
-		genaiMissing = `{"error":{"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\", in the x-goog-api-key header or in the key query parameter; create one on the Gateway API Keys page.","type":"authentication_error","param":null,"code":"invalid_api_key","metadata":{"reason":"missing_api_key"}}}`
+		genaiMissing = `{"error":{"code":401,"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\", in the x-goog-api-key header or in the key query parameter; create one on the Gateway API Keys page.","status":"UNAUTHENTICATED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"agentcc-gateway","metadata":{"reason":"missing_api_key"},"reason":"invalid_api_key"}]}}`
 		v1Missing    = `{"error":{"message":"No API key was sent. Send your gateway API key as \"Authorization: Bearer sk-agentcc-...\" (or in the x-api-key header); create one on the Gateway API Keys page.","type":"authentication_error","param":null,"code":"invalid_api_key","metadata":{"reason":"missing_api_key"}}}`
 		genaiBody    = `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 	)

@@ -44,12 +44,14 @@ import ScopeMenus from "../ScopeMenus";
 import { compareTip, compareValue } from "../CompareMenu";
 import {
   baselineWord,
+  changeDayWindows,
   comparedMarkerId,
   explanationRequest,
   filterText,
   openedFiltered,
   recentMarkers,
   scopeFilters,
+  shownPreviousDays,
 } from "../whyApi";
 import {
   RELEASE_COMPARE,
@@ -155,7 +157,7 @@ async function settle(answer) {
   });
 }
 
-// Named by what it compares now: "Compare When it started: Nov 25".
+// Named by what it compares now: "Compare When it started: Nov 24".
 const compareButton = () => screen.getByRole("button", { name: /^Compare / });
 // The state the page a start opened was given.
 const openedState = () =>
@@ -240,8 +242,8 @@ describe("Compare, before a release", () => {
   it("names what it compares now, with the days either side on hover", async () => {
     renderMenu();
     const button = compareButton();
-    expect(button).toHaveAccessibleName("Compare When it started: Nov 25");
-    expect(button).toHaveTextContent(/^Compare When it started: Nov 25$/);
+    expect(button).toHaveAccessibleName("Compare When it started: Nov 24");
+    expect(button).toHaveTextContent(/^Compare When it started: Nov 24$/);
     fireEvent.mouseOver(button);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
@@ -416,6 +418,112 @@ describe("When it started", () => {
   });
 });
 
+describe("Previous 7 days", () => {
+  // Asked as the last 7 days of the window against the 7 before them.
+  const lastWeek = () => {
+    const base = explanation();
+    return explanation({
+      request: {
+        ...base.request,
+        window: { ...base.request.window, start: "2026-11-18T00:00:00.000Z" },
+        split_at: "2026-11-25T00:00:00.000Z",
+      },
+    });
+  };
+
+  it("names the days either side of each choice", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).toHaveTextContent(
+      "When it startedFound for you · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+    // The series' points run Nov 23–26: each side names the days it reads.
+    const previous = screen.getByTestId("why-compare-previous");
+    expect(previous).toHaveTextContent(
+      "Previous 7 daysBefore Nov 23–24 · After Nov 25–26",
+    );
+    expect(previous).not.toHaveClass("Mui-selected");
+  });
+
+  it("reads the last 7 days in place, keeping the answer, and goes back", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-previous"));
+    // No new explanation: the same answer, read over other days at once.
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing the last 7 days with the 7 before: Before Nov 23–24 · After Nov 25–26. The explanation still uses the day it started, Nov 24.",
+      { variant: "info" },
+    );
+    fireEvent.click(compareButton());
+    expect(await screen.findByTestId("why-compare-previous")).toHaveClass(
+      "Mui-selected",
+    );
+    // Back to the change found: still nothing starts.
+    fireEvent.click(screen.getByTestId("why-compare-auto"));
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    expect(compareButton()).toHaveTextContent(
+      /^Compare When it started: Nov 24$/,
+    );
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "Comparing from the day it started, Nov 24.",
+      { variant: "info" },
+    );
+  });
+
+  it("reads the last 7 days in place from the page's address", () => {
+    const saved = explanation();
+    const shown = shownPreviousDays(saved, "previous");
+    expect(shown).toMatchObject({ before: 91.5, after: 62.5, delta: -29 });
+    expect(shown.windows).toEqual({ before: "Nov 23–24", after: "Nov 25–26" });
+    expect(compareValue(saved, "previous")).toBe("Previous 7 days");
+    expect(compareValue(saved)).toBe("When it started: Nov 24");
+    expect(compareTip(saved, "previous")).toBe(
+      "Before Nov 23–24 · After Nov 25–26 · Explained from when it started, Nov 24",
+    );
+    // Not a change found in the series: nothing to read in place.
+    expect(shownPreviousDays(noiseExplanation(), "previous")).toBeNull();
+    expect(shownPreviousDays(saved, "other")).toBeNull();
+  });
+
+  it("names what a last-7-days explanation compares, and goes back to when it started", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e3", status: "pending" } },
+    });
+    expect(compareValue(lastWeek())).toBe("Previous 7 days");
+    renderMenu("Member", lastWeek());
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 7 days$/);
+    fireEvent.click(compareButton());
+    const previous = await screen.findByTestId("why-compare-previous");
+    expect(previous).toHaveClass("Mui-selected");
+    // Picking what it compares already starts nothing.
+    fireEvent.click(previous);
+    await settle(() => {});
+    expect(axios.post).not.toHaveBeenCalled();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-auto"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    // The change found in the series again: no split.
+    expect(vi.mocked(axios.post).mock.calls[0][1]).not.toHaveProperty(
+      "split_at",
+    );
+    expect(await screen.findByText("opened e3")).toBeInTheDocument();
+  });
+});
+
 describe("Compare, for a topic", () => {
   const TOPIC_ID = "11111111-0000-4000-8000-000000000001";
   const topicExplanation = ({ metric = {}, scope = {} } = {}) => {
@@ -470,6 +578,76 @@ describe("Compare, for a topic", () => {
     });
   });
 
+  it("asks a month against the one before when it started, over days the server reads", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e7", status: "pending" } },
+    });
+    const saved = topicExplanation();
+    Object.assign(saved.request, {
+      window: {
+        start: "2026-10-03T10:00:00.000Z",
+        end: "2026-12-02T10:00:00.000Z",
+        bucket: "day",
+      },
+      split_at: "2026-11-02T10:00:00.000Z",
+    });
+    renderMenu("Member", saved);
+    expect(compareButton()).toHaveTextContent(/^Compare Previous 30 days$/);
+    fireEvent.click(compareButton());
+    const auto = await screen.findByTestId("why-compare-auto");
+    expect(auto).not.toHaveClass("Mui-selected");
+    fireEvent.click(auto);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    const [, body] = vi.mocked(axios.post).mock.calls[0];
+    // 42 days, the longest it looks for a change in, and no split.
+    expect(body).toMatchObject({
+      start: "2026-10-21T10:00:00.000Z",
+      end: "2026-12-02T10:00:00.000Z",
+    });
+    expect(body).not.toHaveProperty("split_at");
+  });
+
+  it("asks the same topic as two groups of its sessions", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e6", status: "pending" } },
+    });
+    renderMenu("Member", topicExplanation());
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-groups"));
+    fireEvent.change(await screen.findByTestId("why-compare-groups-key"), {
+      target: { value: "language" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-a"), {
+      target: { value: "Spanish" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "English" },
+    });
+    fireEvent.click(screen.getByTestId("why-compare-groups-go"));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    // The topic and its lens stay: only a topic's gap is split by lane.
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: {
+        type: "topic_measure",
+        id: "resolution_rate",
+        topic_id: TOPIC_ID,
+        lens: "want",
+      },
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "day",
+      compare: "groups",
+      split: { key: "attr:language", a: "Spanish", b: "English" },
+    });
+  });
+
   it.each([
     [
       "a filtered topic",
@@ -488,7 +666,12 @@ describe("Compare, for a topic", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.mouseOver(compareButton().parentElement);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
-    expect(axios.get).not.toHaveBeenCalled();
+    // No release is read for it (the Scope's topics are read as the page
+    // opens, for its own list).
+    const reads = vi.mocked(axios.get).mock.calls.map(([path]) => path);
+    expect(reads.filter((path) => String(path).includes("markers"))).toEqual(
+      [],
+    );
   });
 });
 
@@ -587,10 +770,24 @@ describe("A saved comparison", () => {
 });
 
 describe("What Compare names", () => {
-  it("names the first day after a change found in the series", () => {
-    expect(compareValue(explanation())).toBe("When it started: Nov 25");
+  it("names the onset's own day for an hourly change, late in it or early", () => {
+    // The tooltip, the chart and the timeline all say Nov 24, 22:00 UTC: the
+    // chip names that day, not the first whole one after it.
+    expect(compareValue(explanation())).toBe("When it started: Nov 24");
     expect(compareTip(explanation())).toBe(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+    const early = explanation();
+    early.result.change.onset = {
+      ...early.result.change.onset,
+      t: "2026-11-24T04:00:00+00:00",
+    };
+    expect(compareValue(early)).toBe("When it started: Nov 24");
+    expect(compareTip(early)).toMatch(/^Changed Nov 24, 04:00 UTC · /);
+    // A daily chart steps on the first after day, and names it.
+    early.request.window = { ...early.request.window, bucket: "day" };
+    expect(compareValue(early)).toBe(
+      `When it started: ${changeDayWindows(early).after.split("–")[0]}`,
     );
   });
 
@@ -601,10 +798,177 @@ describe("What Compare names", () => {
     expect(compareValue(unnamed)).toBe("Before a release");
   });
 
-  it("names the whole window, to its last day, when nothing moved", () => {
-    expect(compareValue(noiseExplanation())).toBe("Nov 18–Dec 1");
+  it("says Normal range when nothing moved and a range was read", () => {
+    expect(compareValue(noiseExplanation())).toBe("Normal range");
     expect(compareTip(noiseExplanation())).toBe(
-      "The whole window, Nov 18–Dec 1",
+      "The last point against its normal range, Nov 18–Dec 1",
+    );
+  });
+
+  it("names the whole window, to its last day, when nothing moved and no range was read", () => {
+    const bandless = noiseExplanation();
+    bandless.result.change.normal_band = { lo: null, hi: null };
+    expect(compareValue(bandless)).toBe("Nov 18–Dec 1");
+    expect(compareTip(bandless)).toBe("The whole window, Nov 18–Dec 1");
+  });
+});
+
+describe("Custom", () => {
+  it("compares the days before a picked day with the days from it", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e4", status: "pending" } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-custom"));
+    const field = await screen.findByTestId("why-compare-custom-day");
+    // Each side keeps three whole days, as the server needs to compare
+    // them: the window holds Nov 18 to Dec 1.
+    expect(field).toHaveAttribute("min", "2026-11-21");
+    expect(field).toHaveAttribute("max", "2026-11-29");
+    fireEvent.change(field, { target: { value: "2026-11-25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toMatchObject({
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      split_at: "2026-11-25T00:00:00.000Z",
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing the days before Nov 25 with the days from it.",
+      { variant: "info" },
+    );
+  });
+
+  it("names a custom comparison by its day", () => {
+    const base = explanation();
+    const custom = explanation({
+      request: { ...base.request, split_at: "2026-11-22T00:00:00.000Z" },
+    });
+    expect(compareValue(custom)).toBe("Custom: Nov 22");
+  });
+
+  it("names the days a topic's range was set against", () => {
+    const base = explanation();
+    const across = (start, split_at, end, before_end) =>
+      compareValue(
+        explanation({
+          request: {
+            ...base.request,
+            metric: { type: "topic_measure", id: "resolution_rate" },
+            window: { ...base.request.window, start, end },
+            split_at,
+            before_end,
+          },
+        }),
+      );
+    // Today against the same day last week, though it starts at a midnight.
+    expect(
+      across(
+        "2026-11-25T00:00:00Z",
+        "2026-12-02T00:00:00Z",
+        "2026-12-02T15:00:00Z",
+        "2026-11-25T15:00:00Z",
+      ),
+    ).toBe("Same day last week");
+    expect(
+      across(
+        "2026-10-03T10:00:00Z",
+        "2026-11-02T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("Previous 30 days");
+    expect(
+      across(
+        "2026-11-24T10:00:00Z",
+        "2026-12-01T10:00:00Z",
+        "2026-12-02T10:00:00Z",
+      ),
+    ).toBe("The 7 days before");
+  });
+});
+
+describe("Two groups", () => {
+  const SPLIT = { key: "attr:language", a: "Spanish", b: "English" };
+  const errors = () => {
+    const base = explanation();
+    return explanation({
+      request: {
+        ...base.request,
+        metric: { type: "system_metric", id: "error_rate" },
+      },
+    });
+  };
+  const grouped = () => {
+    const base = errors();
+    return {
+      ...base,
+      request: { ...base.request, compare: { mode: "groups" }, split: SPLIT },
+    };
+  };
+
+  it("compares one group of sessions with another over the same days", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e5", status: "pending" } },
+    });
+    renderMenu("Member", errors());
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-groups"));
+    const go = await screen.findByTestId("why-compare-groups-go");
+    // Off until two different groups of one attribute are typed.
+    expect(go).toBeDisabled();
+    fireEvent.change(screen.getByTestId("why-compare-groups-key"), {
+      target: { value: "language" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-a"), {
+      target: { value: "Spanish" },
+    });
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "spanish" },
+    });
+    expect(go).toBeDisabled();
+    fireEvent.change(screen.getByTestId("why-compare-groups-b"), {
+      target: { value: "English" },
+    });
+    expect(go).toBeEnabled();
+    fireEvent.click(go);
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(axios.post).toHaveBeenCalledWith("/tracer/why/explanations/", {
+      project_id: "p1",
+      metric: { type: "system_metric", id: "error_rate" },
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      bucket: "hour",
+      compare: "groups",
+      split: SPLIT,
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing Spanish with English over the same days.",
+      { variant: "info" },
+    );
+    expect(await screen.findByText("opened e5")).toBeInTheDocument();
+  });
+
+  it("is not offered for an eval, which the server cannot split", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    await screen.findByTestId("why-compare-auto");
+    expect(screen.queryByTestId("why-compare-groups")).toBeNull();
+  });
+
+  it("names the two groups it compares, with their days on hover", () => {
+    expect(compareValue(grouped())).toBe("Spanish vs English");
+    expect(compareTip(grouped())).toBe(
+      "English, Nov 18 – Dec 1 vs Spanish, Nov 18 – Dec 1",
     );
   });
 });

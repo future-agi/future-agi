@@ -76,6 +76,7 @@ spec:
             - name: {{ $name }}
               value: {{ get $env $name | toString | quote }}
             {{- end }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.env.platformSecrets" (dict "root" $ "kind" "serving")) "indent" 12) }}
           # Models load on first use; the server itself starts in seconds.
           startupProbe:
             httpGet:

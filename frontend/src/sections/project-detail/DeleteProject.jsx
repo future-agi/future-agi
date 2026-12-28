@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  Typography,
   useTheme,
 } from "@mui/material";
 import { useMutation } from "@tanstack/react-query";
@@ -78,9 +79,17 @@ const DeleteProject = ({
         </Box>
       </DialogTitle>
       <DialogContent
-        sx={{ paddingX: theme.spacing(1.5), color: "text.disabled" }}
+        sx={{ paddingX: theme.spacing(1.5), color: "text.secondary" }}
       >
-        Are you sure you want to delete this project?
+        <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>
+          {projectName
+            ? `Are you sure you want to delete project "${projectName}"?`
+            : "Are you sure you want to delete this project?"}
+        </Typography>
+        <Typography variant="body2" sx={{ mt: 1 }}>
+          All traces, spans, evaluations, and scores in this project will be
+          permanently removed.
+        </Typography>
       </DialogContent>
       <DialogActions
         sx={{ paddingX: theme.spacing(1.5), paddingBottom: theme.spacing(2) }}

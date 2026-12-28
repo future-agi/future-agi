@@ -277,3 +277,68 @@ def test_canary_report_keeps_its_collector_scrape_in_redis(keep_state):
         if call.args and call.args[0] == canary.COLLECTOR_STATE_KEY
     ]
     assert bool(stored) is keep_state
+
+
+@pytest.mark.parametrize("separate", [True, False])
+def test_canary_memory_section_reads_the_redis_the_store_fills(separate):
+    """The scrape state stays on the collectors' Redis; the memory section
+    reads the seen store's own Redis when it has one. Both are closed."""
+    from tracer.services.clickhouse.v2 import trajectory_canary as canary
+
+    redis, store = Mock(), Mock()
+    redis.get.return_value = None
+    captured = {}
+
+    def build(**kwargs):
+        captured["memory"] = kwargs["redis_info"]()
+        return Mock(), {}
+
+    with (
+        patch(
+            "tracer.services.trajectory_seen_contract.open_seen_redis",
+            return_value=redis,
+        ),
+        patch(
+            "tracer.services.trajectory_seen_contract.open_separate_seen_redis",
+            return_value=store if separate else None,
+        ),
+        patch.object(canary, "open_readonly_executor", return_value=(Mock(), Mock())),
+        patch.object(canary, "build_report", side_effect=build),
+    ):
+        canary.run(projects=[], healthz="", cluster="", keep_state=False, alerts=False)
+    reader = store if separate else redis
+    assert captured["memory"] is reader.info.return_value
+    reader.info.assert_called_once_with("memory")
+    assert store.close.called is separate
+    assert redis.close.called
+
+
+def test_canary_marks_memory_unavailable_for_an_unusable_store_url():
+    """A bad FI_TRAJECTORY_SEEN_REDIS_URL fails the memory section only."""
+    from tracer.services.clickhouse.v2 import trajectory_canary as canary
+
+    redis = Mock()
+    redis.get.return_value = None
+    captured = {}
+
+    def build(**kwargs):
+        captured["memory"] = kwargs["redis_info"]
+        return Mock(), {}
+
+    with (
+        patch(
+            "tracer.services.trajectory_seen_contract.open_seen_redis",
+            return_value=redis,
+        ),
+        patch(
+            "tracer.services.trajectory_seen_contract.open_separate_seen_redis",
+            side_effect=ValueError("unusable URL"),
+        ),
+        patch.object(canary, "open_readonly_executor", return_value=(Mock(), Mock())),
+        patch.object(canary, "build_report", side_effect=build),
+    ):
+        canary.run(projects=[], healthz="", cluster="", keep_state=False, alerts=False)
+    with pytest.raises(ValueError):
+        captured["memory"]()
+    redis.info.assert_not_called()
+    assert redis.close.called

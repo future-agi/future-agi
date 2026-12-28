@@ -4,8 +4,11 @@
 //   - a project folder the user picked: every file is read, the same files
 //     `omega deploy` leaves out are left out (and listed), and the rest become
 //     a deterministic tar (./tar.js) that is gzipped here;
-//   - a .tar.gz that `omega deploy bundle --out` wrote: it is inflated and
-//     checked, and its own bytes are sent unchanged.
+//   - a .tar.gz that `omega deploy bundle --out` wrote, or any other: it is
+//     inflated and checked, and its own bytes are sent unchanged, unless the
+//     tool that packed it added members the control plane refuses (./tar.js):
+//     then its files are packed again here, as for a picked folder. One that is
+//     fine but holds .env or key files is packed again without those.
 // Either way the result carries what the control plane verifies: the gzip
 // bytes, their sha256, the uncompressed tar's sha256 (contentSha256), the
 // size and a root omega.studio.json that names at least one entry, or, without
@@ -15,10 +18,14 @@
 // graph's module in the bundle, no setting Omega does not apply) and its
 // refusal is shown as it says it.
 
-import { TarError, readTarMembers, writeTar } from "./tar";
+import { graphFilesOf, startCommandOf, startsWithPython } from "./pythonAgent";
+import { TarError, readTar, writeTar } from "./tar";
 
 export const PROJECT_MANIFEST = "omega.studio.json";
 export const LANGGRAPH_PROJECT_FILE = "langgraph.json";
+const PACKAGE_FILE = "package.json";
+/** Packages that the server brings along: no deploy installs them. */
+const BROUGHT_ALONG = /^(?:@omega\/|@future-?agi\/omega-core$)/;
 // What `omega init` writes in place of omega.studio.json; each file is one
 // entry, with the same id and kind `omega dev` gives it.
 export const INIT_PROJECT_FILES = [
@@ -33,6 +40,10 @@ const PROJECT_FILES = [
 const PROJECT_FILES_WORDS = `${PROJECT_FILES.slice(0, -1).join(", ")} or ${PROJECT_FILES[PROJECT_FILES.length - 1]}`;
 // EE's DEFAULT_BUNDLE_MAX_BYTES: the largest bundle a control plane accepts.
 export const MAX_BUNDLE_BYTES = 24 * 1024 * 1024;
+/** Packs a project by hand, run in the folder that holds the project's folder. */
+export const PACK_COMMAND =
+  "tar --exclude=node_modules --exclude=.git -czf project.tar.gz -C project .";
+const PACK_ADVICE = `Choose the project folder instead, or run this in the folder above it, with your folder's name after -C: ${PACK_COMMAND}`;
 const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 const MAX_FILES = 20_000;
 
@@ -51,6 +62,8 @@ const EXCLUDED_DIRECTORIES = {
   ".hg": "version control",
   ".svn": "version control",
 };
+/** The reason of a file that may hold a password, a token or a private key. */
+export const MAY_HOLD_SECRETS = "may hold secrets";
 const SECRET_FILES = new Set([
   ".npmrc",
   ".netrc",
@@ -64,10 +77,9 @@ const SECRET_FILES = new Set([
 export function fileExclusion(name) {
   if (name === ".DS_Store" || name === "Thumbs.db") return "system file";
   if ((name === ".env" || name.startsWith(".env.")) && name !== ".env.example")
-    return "may hold secrets";
-  if (SECRET_FILES.has(name)) return "may hold secrets";
-  if (/\.(pem|key|p12|pfx|jks|keystore)$/i.test(name))
-    return "may hold secrets";
+    return MAY_HOLD_SECRETS;
+  if (SECRET_FILES.has(name)) return MAY_HOLD_SECRETS;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/i.test(name)) return MAY_HOLD_SECRETS;
   return undefined;
 }
 
@@ -145,12 +157,23 @@ export function readManifest(bytes) {
   if (!parsed || typeof parsed !== "object" || !Array.isArray(entries)) {
     throw new BundleError(`${PROJECT_MANIFEST} has no entries list.`);
   }
-  if (entries.length === 0) {
+  // No entry is needed where the project is started by a command of its own or
+  // names graphs: the server takes both (EE pipeline/bundle.ts checkManifest).
+  const command = startCommandOf(parsed);
+  const graphs = graphFilesOf(parsed);
+  if (entries.length === 0 && command.length === 0 && graphs.length === 0) {
     throw new BundleError(`${PROJECT_MANIFEST} lists no entries.`);
   }
   return {
     file: PROJECT_MANIFEST,
     name: typeof parsed.name === "string" ? parsed.name : null,
+    ...(entries.length === 0
+      ? {
+          runs: command.length
+            ? `Started with: ${command.join(" ")}`
+            : `Graphs from: ${graphs.join(", ")}`,
+        }
+      : {}),
     entries: entries.map((entry) => ({
       id: typeof entry?.id === "string" ? entry.id : null,
       label: typeof entry?.label === "string" ? entry.label : null,
@@ -234,6 +257,64 @@ function projectSummary(read, name) {
   return undefined;
 }
 
+/**
+ * The build steps of its own that a project asks for, as `read(name)` gives its
+ * root files: system packages, extra image lines and a build command (EE
+ * builds/build-network.ts). In the words of the file, for the person who wrote it.
+ */
+export function buildStepsOf(read) {
+  const json = (name) => {
+    try {
+      return JSON.parse(new TextDecoder().decode(read(name)));
+    } catch {
+      return undefined;
+    }
+  };
+  const filled = (list) => Array.isArray(list) && list.length > 0;
+  const build = json(PROJECT_MANIFEST)?.build;
+  return [
+    ...["systemPackages", "dockerfileLines", "command"]
+      .filter((field) => filled(build?.[field]))
+      .map((field) => `build.${field} in ${PROJECT_MANIFEST}`),
+    ...(filled(json(LANGGRAPH_PROJECT_FILE)?.dockerfile_lines)
+      ? [`dockerfile_lines in ${LANGGRAPH_PROJECT_FILE}`]
+      : []),
+  ];
+}
+
+/** Whether the agent is started with Python (./pythonAgent.js); `read` as in buildStepsOf. */
+export function needsPython(read) {
+  try {
+    return startsWithPython(
+      JSON.parse(new TextDecoder().decode(read(PROJECT_MANIFEST))),
+      read,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The packages that a deploy would install: what package.json needs to run,
+ * without those the server brings along (EE builds/oss/deps/package-manifest.ts).
+ * Empty where there is none or it cannot be read: the server says that better.
+ */
+export function packagesToInstall(bytes) {
+  let json;
+  try {
+    json = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return [];
+  }
+  const names = [json?.dependencies, json?.optionalDependencies].flatMap(
+    (field) =>
+      field && typeof field === "object" && !Array.isArray(field)
+        ? Object.keys(field)
+        : [],
+  );
+  return [...new Set(names)].filter((name) => !BROUGHT_ALONG.test(name)).sort();
+}
+
 /** `omega deploy`'s default deployment name for a project name. */
 export function deploymentNameFrom(projectName) {
   const cleaned = String(projectName || "")
@@ -246,7 +327,17 @@ export function deploymentNameFrom(projectName) {
     .replace(/-+$/, "");
 }
 
-async function finish({ archive, tar, files, excluded, manifest, source }) {
+async function finish({
+  archive,
+  tar,
+  files,
+  excluded,
+  manifest,
+  packages,
+  buildSteps,
+  python,
+  source,
+}) {
   if (archive.length > MAX_BUNDLE_BYTES) {
     throw new BundleError(
       `The bundle is ${formatBytes(archive.length)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}. A bundle holds source, not data.`,
@@ -265,6 +356,9 @@ async function finish({ archive, tar, files, excluded, manifest, source }) {
     files,
     excluded,
     manifest,
+    packages,
+    buildSteps,
+    python,
   };
 }
 
@@ -302,7 +396,7 @@ export async function bundleFolder(picked) {
   );
   if (!projectFile) {
     throw new BundleError(
-      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one.`,
+      `This folder has no ${PROJECT_FILES_WORDS} at its top level, so it is not an Omega project. Pick the folder that holds one, or add an ${PROJECT_MANIFEST} that names a JavaScript or TypeScript entry; the sample project shows one.`,
     );
   }
   const entries = await Promise.all(
@@ -334,28 +428,82 @@ export async function bundleFolder(picked) {
     })),
     excluded: excluded.sort((a, b) => compareBundlePaths(a.path, b.path)),
     manifest,
+    packages: packagesToInstall(
+      entries.find((entry) => entry.path === PACKAGE_FILE)?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
+    python: needsPython(
+      (name) => entries.find((entry) => entry.path === name)?.data,
+    ),
     source: "folder",
   });
 }
 
-/** Check a .tar.gz from `omega deploy bundle --out`; its bytes are sent as they are. */
+/** Why a member of another tool's archive is left out ("._x" holds macOS attributes). */
+const archiveExclusion = (path) =>
+  path.split("/").pop().startsWith("._") ? "system file" : exclusionFor(path);
+
+/** Why a file could not be unpacked, and what to do. */
+function unreadable(bytes) {
+  if (bytes.length === 0) return `This file is empty. ${PACK_ADVICE}`;
+  // The first two bytes of every gzip file.
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b)
+    return "This .tar.gz is cut off or damaged. Download or pack it again, or choose the project folder instead.";
+  return `This file is not a .tar.gz archive. ${PACK_ADVICE}`;
+}
+
+/**
+ * A .env or key file of the project itself, in any folder. A package in
+ * node_modules is published with its files, and may need them to run.
+ */
+const isSecretFile = (path) => {
+  const parts = path.split("/");
+  return (
+    !parts.includes("node_modules") &&
+    fileExclusion(parts[parts.length - 1]) === MAY_HOLD_SECRETS
+  );
+};
+
+/**
+ * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is.
+ * One with extra members of another tool is packed again without the files a
+ * picked folder leaves out, and one that only holds .env or key files without
+ * those: the rest of it is what somebody packed on purpose.
+ */
 export async function readBundleArchive(file) {
   if (!file) throw new BundleError("Choose a .tar.gz bundle.");
   if (file.size > MAX_BUNDLE_BYTES) {
     throw new BundleError(
-      `The bundle is ${formatBytes(file.size)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}.`,
+      `The bundle is ${formatBytes(file.size)}; a deployment accepts at most ${formatBytes(MAX_BUNDLE_BYTES)}. Dependencies are not needed in it: pack it with tar --exclude=node_modules --exclude=.git, or choose the project folder.`,
     );
   }
-  const archive = await readBytes(file);
+  let archive = await readBytes(file);
   let tar;
   try {
     tar = await gunzip(archive);
   } catch {
-    throw new BundleError("This file is not a gzip-compressed tar archive.");
+    throw new BundleError(unreadable(archive));
   }
   let members;
+  let excluded = [];
   try {
-    members = readTarMembers(tar);
+    const read = readTar(tar, archiveExclusion);
+    members = read.files;
+    const left = read.plain
+      ? ({ path }) => isSecretFile(path)
+      : ({ reason }) => Boolean(reason);
+    if (!read.plain || members.some(left)) {
+      excluded = members
+        .filter(left)
+        .map(({ path, reason }) => ({ path, reason }));
+      members = members
+        .filter((member) => !left(member))
+        .sort((a, b) => compareBundlePaths(a.path, b.path));
+      tar = writeTar(members);
+      archive = await gzip(tar);
+    }
   } catch (error) {
     if (error instanceof TarError) throw new BundleError(error.message);
     throw error;
@@ -366,15 +514,22 @@ export async function readBundleArchive(file) {
   );
   if (!manifest) {
     throw new BundleError(
-      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle.`,
+      `This archive has no ${PROJECT_FILES_WORDS} at its root, so it is not an Omega project bundle. ${PACK_ADVICE}`,
     );
   }
   return finish({
     archive,
     tar,
     files: members.map((m) => ({ path: m.path, size: m.data.length })),
-    excluded: [],
+    excluded,
     manifest,
+    packages: packagesToInstall(
+      members.find((m) => m.path === PACKAGE_FILE)?.data,
+    ),
+    buildSteps: buildStepsOf(
+      (name) => members.find((m) => m.path === name)?.data,
+    ),
+    python: needsPython((name) => members.find((m) => m.path === name)?.data),
     source: "archive",
   });
 }

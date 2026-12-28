@@ -74,11 +74,12 @@ function renderTab() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <MyEnvironmentsTab />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 const rowFor = (name) => screen.getByText(name).closest('[role="row"]');
@@ -94,7 +95,9 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
 
   it("selects multiple environments, confirms deletion, and calls deleteHarnessEnvironment for each", async () => {
     const user = userEvent.setup();
-    renderTab();
+    const client = renderTab();
+    const agentsKey = ["agents", "connected", { page: 0 }];
+    client.setQueryData(agentsKey, { results: [], count: 0 });
     await screen.findByText("Support Voice Env");
 
     await user.click(within(rowFor("Support Voice Env")).getByRole("checkbox"));
@@ -121,6 +124,7 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
         { variant: "success" },
       );
     });
+    expect(client.getQueryState(agentsKey).isInvalidated).toBe(true);
   });
 
   it("reports per-row failures via Promise.allSettled and keeps only failed rows selected", async () => {

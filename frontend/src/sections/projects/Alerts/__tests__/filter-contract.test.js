@@ -164,6 +164,8 @@ describe("saved alert config hydration", () => {
       emails: [],
       slack: { webhookUrl: "", notes: "" },
       webhook: { url },
+      pagerduty: { routingKey: "", configured: false },
+      dynatrace: { environmentUrl: "", apiToken: "", configured: false },
     });
   });
 
@@ -196,6 +198,8 @@ describe("saved alert config hydration", () => {
         notes: savedAlert.slack_notes,
       },
       webhook: { url: "" },
+      pagerduty: { routingKey: "", configured: false },
+      dynatrace: { environmentUrl: "", apiToken: "", configured: false },
     });
 
     expect(values.alert_frequency).not.toBe(

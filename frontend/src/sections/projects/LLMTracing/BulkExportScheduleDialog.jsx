@@ -15,6 +15,7 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
 import { useCanManageIntegrations } from "src/sections/settings/integrations/access";
 import BulkExportOptions from "./BulkExportOptions";
+import { fetchExportColumns } from "./bulkExportCatalog";
 import { SCHEDULE_ADMIN_NOTICE, refusalMessage } from "./exportScheduleAccess";
 
 // Non-secret settings per destination type, sent as `destination`.
@@ -76,6 +77,7 @@ export default function BulkExportScheduleDialog({
   );
   const [compression, setCompression] = useState(initialCompression);
   const [columns, setColumns] = useState([]);
+  const [pickAgain, setPickAgain] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -93,16 +95,17 @@ export default function BulkExportScheduleDialog({
     let cancelled = false;
     setLoading(true);
     setError("");
-    axios
-      .get(endpoints.project.createBulkExport, {
-        params: {
-          project_id: projectId,
-          row_type: rowType,
-          filters: catalogFilters,
-        },
-      })
-      .then(({ data }) => {
-        if (!cancelled) setColumns(data.fields);
+    fetchExportColumns(projectId, rowType, catalogFilters)
+      .then((nextColumns) => {
+        if (cancelled) return;
+        setColumns(nextColumns);
+        const known = new Set(nextColumns.map((c) => c.id));
+        setFields((current) => {
+          if (!current) return current;
+          const kept = current.filter((id) => known.has(id));
+          if (!kept.length) setPickAgain(true);
+          return kept;
+        });
       })
       .catch(() => {
         if (!cancelled) setError("Could not load export fields. Please retry.");
@@ -174,7 +177,7 @@ export default function BulkExportScheduleDialog({
   };
 
   const submit = async () => {
-    if (savingRef.current || readOnly) return;
+    if (savingRef.current || readOnly || (fields !== null && fields.length === 0)) return;
     if (!schedule) {
       onApply(fields || [], compression);
       onClose();
@@ -248,6 +251,12 @@ export default function BulkExportScheduleDialog({
               onFieldsChange={setFields}
               onCompressionChange={setCompression}
             />
+          )}
+          {pickAgain && Array.isArray(fields) && fields.length === 0 && (
+            <Typography variant="caption" role="status">
+              The fields picked before are not in this view any more. Pick
+              fields again.
+            </Typography>
           )}
           {schedule && (
             <>

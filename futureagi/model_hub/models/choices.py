@@ -176,6 +176,7 @@ class ScoreSource(Enum):
     API = "api"
     AUTO = "auto"
     IMPORTED = "imported"
+    END_USER = "end_user"
 
     @classmethod
     def get_choices(cls):

@@ -3,6 +3,7 @@ admin DELETE /-/keys/{key_id}
 admin DELETE /-/orgs/{orgId}/agents/{agentId}/triggers/{id}
 admin DELETE /-/orgs/{org_id}/config
 admin DELETE /-/orgs/{org_id}/credits/pause
+admin DELETE /-/orgs/{org_id}/stored-content
 unsupported DELETE /cap-mcp
 unsupported DELETE /cap-mcp/v/{vs_id}
 unsupported DELETE /v1/assistants/{assistant_id}
@@ -48,7 +49,9 @@ admin GET /-/orgs/configs
 admin GET /-/orgs/{orgId}/agents/{agentId}/triggers
 admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}
 admin GET /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries
+admin POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/deliveries/{deliveryId}/redrive
 admin GET /-/orgs/{orgId}/connectors/{connectorId}/trigger-events
+admin GET /-/orgs/{org_id}/budgets/tags
 admin GET /-/orgs/{org_id}/caps/daily
 admin GET /-/orgs/{org_id}/catalog/access
 admin GET /-/orgs/{org_id}/config
@@ -135,6 +138,7 @@ admin POST /-/orgs/{org_id}/credits
 admin POST /-/orgs/{org_id}/managed/eligibility
 admin POST /-/orgs/{org_id}/runs/{run_id}/resume
 admin POST /-/orgs/{org_id}/runs/{run_id}/stop
+admin POST /-/orgs/{org_id}/stored-content/resume
 admin POST /-/reload
 unsupported POST /a2a
 unsupported POST /cap-mcp
@@ -187,7 +191,7 @@ unsupported POST /v1/vector_stores/{vector_store_id}/search
 unsupported POST /v1/videos
 unsupported POST /v1/videos/{video_id}/cancel
 unsupported POST /v1beta/models/{model_action}
-unsupported POST /v1beta/models/{provider}/{model_action}
+unsupported POST /v1beta/models/{provider}/{model_action...}
 admin PUT /-/catalog/blocks
 admin PUT /-/keys/{key_id}
 admin PUT /-/orgs/{org_id}/config

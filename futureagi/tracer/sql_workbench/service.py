@@ -44,13 +44,16 @@ class ResultExpired(Exception):
 
 
 class AdmissionFull(Exception):
-    pass
+    def __init__(self, message: str, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 MAX_ACTOR_RESULT_BYTES_24H = 128 * 1024 * 1024
 MAX_ORG_RESULT_BYTES_24H = 512 * 1024 * 1024
 MAX_ACTOR_QUERIES_24H = 1500
 MAX_ORG_QUERIES_24H = 30000
+MAX_ORG_ACTIVE_QUERIES = 2
 TERMINAL_STATES = ("succeeded", "failed", "cancelled")
 # A queued job expires if no worker starts it within this window.
 QUEUE_SECONDS = 90
@@ -328,9 +331,18 @@ def submit_receipt(
                 actor_bytes=Sum(reservation, filter=actor_filter),
             )
         )
-        if usage["org_active"] >= 2 or usage["actor_active"]:
+        if usage["actor_active"]:
             raise AdmissionFull(
-                "A query is already running. Cancel it or wait for completion."
+                "You already have a query running. Cancel it or wait for completion.",
+                code="sql_slot_busy",
+            )
+        if usage["org_active"] >= _resource_limit(
+            "SQL_WORKBENCH_MAX_ORG_ACTIVE_QUERIES", MAX_ORG_ACTIVE_QUERIES
+        ):
+            raise AdmissionFull(
+                "Your organization is already running its maximum number of queries. "
+                "Try again when one finishes.",
+                code="sql_slot_busy",
             )
         if usage["actor_queries"] >= _resource_limit(
             "SQL_WORKBENCH_MAX_ACTOR_QUERIES_24H", MAX_ACTOR_QUERIES_24H

@@ -323,6 +323,54 @@ def cascade_soft_delete_on_prompt_version_deletion(sender, instance, **kwargs):
             )
 
 
+# Feedback ids per tombstone task, so one run fits its time limit.
+_TOMBSTONE_TASK_FEEDBACK = 500
+# How long a request waits for Temporal to accept a tombstone task.
+_TOMBSTONE_QUEUE_TIMEOUT_SECONDS = 5
+
+
+class _FeedbackVectorTombstones:
+    """Commit hook for the Feedback rows a delete removed.
+
+    One tombstone waits for one ClickHouse mutation. A single row is done in
+    place; the rows of a cascade go to a worker, so the request does not wait
+    for a mutation per row.
+    """
+
+    def __init__(self, feedback_id):
+        self.feedback_ids = [feedback_id]
+
+    def __call__(self):
+        from model_hub.models.evals_metric import tombstone_feedback_vectors
+
+        remaining = [str(feedback_id) for feedback_id in self.feedback_ids]
+        if len(remaining) > 1:
+            remaining = _queue_feedback_vector_tombstones(remaining)
+        for feedback_id in remaining:
+            tombstone_feedback_vectors(feedback_id)
+
+
+def _queue_feedback_vector_tombstones(feedback_ids):
+    """Queue these tombstones and return the ids that could not be queued."""
+    start = 0
+    try:
+        from model_hub.tasks.feedback_vectors import tombstone_feedback_vectors_task
+
+        for start in range(0, len(feedback_ids), _TOMBSTONE_TASK_FEEDBACK):
+            tombstone_feedback_vectors_task.apply_async(
+                args=[feedback_ids[start : start + _TOMBSTONE_TASK_FEEDBACK]],
+                dispatch_timeout_seconds=_TOMBSTONE_QUEUE_TIMEOUT_SECONDS,
+            )
+    except Exception as exc:  # noqa: BLE001 - the delete has committed
+        logger.warning(
+            "feedback_vector_tombstones_not_queued",
+            n_feedback=len(feedback_ids) - start,
+            error_type=type(exc).__name__,
+        )
+        return feedback_ids[start:]
+    return []
+
+
 @receiver(post_delete, sender="model_hub.Feedback")
 def tombstone_feedback_vectors_on_delete(sender, instance, using, **kwargs):
     """Revoke vector eligibility on collector-path deletes.
@@ -331,12 +379,17 @@ def tombstone_feedback_vectors_on_delete(sender, instance, using, **kwargs):
     queryset ``.delete()`` and FK cascades reach the collector instead and
     fire ``post_delete`` — tombstone the ClickHouse vectors here.
     """
-    from model_hub.models.evals_metric import tombstone_feedback_vectors
-
-    transaction.on_commit(
-        partial(tombstone_feedback_vectors, instance.id),
-        using=using,
-    )
+    connection = transaction.get_connection(using)
+    if connection.run_on_commit:
+        # The rows of one delete arrive one after another: they share a hook.
+        # Only within the same savepoints, so a rollback drops the right rows.
+        savepoints, hook, *_ = connection.run_on_commit[-1]
+        if isinstance(hook, _FeedbackVectorTombstones) and savepoints == set(
+            connection.savepoint_ids
+        ):
+            hook.feedback_ids.append(instance.id)
+            return
+    transaction.on_commit(_FeedbackVectorTombstones(instance.id), using=using)
 
 
 def _purge_import_image_slots(using, **scope):

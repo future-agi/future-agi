@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sys
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -268,3 +268,41 @@ def test_unknown_read_state_fails_layer_b(expected, monkeypatch, settings):
         report["reason"] == "trajectory_read_state_unavailable:read_state_probe_failed"
     )
     assert not any("FROM spans" in sql for sql in ch.statements)
+
+
+# ── Layer A ─────────────────────────────────────────────────────────────────
+
+
+def test_layer_a_lists_buckets_with_missing_spans_before_extra_ones():
+    """ch25_doctor --fix heals only the short buckets it finds in diff_examples,
+    so 60 earlier days with extra spans must not push the short day out."""
+    from tracer.management.commands.ch25_doctor import Command as Doctor
+
+    days = [OLD + timedelta(days=n) for n in range(61)]
+    extra_days, short_day = days[:-1], days[-1]
+
+    class CountPG:
+        @contextmanager
+        def cursor(self):
+            yield SimpleNamespace(
+                execute=lambda sql, params: None,
+                fetchall=lambda: [
+                    {"project_id": PROJECT, "day": day, "n": 2} for day in days
+                ],
+            )
+
+    class CountCH:
+        def query(self, sql, parameters=None):
+            rows = [(PROJECT, day, 3) for day in extra_days]
+            return SimpleNamespace(result_rows=[*rows, (PROJECT, short_day, 1)])
+
+    report = validate.layer_a_counts(
+        CountPG(), CountCH(), projects=None, since=None, until=None
+    )
+
+    assert (report["status"], report["buckets_diff"]) == ("fail", 61)
+    first, *others = report["diff_examples"]
+    assert (first["day"], first["delta"]) == (short_day.isoformat(), -1)
+    # The list keeps its cap, and the rest keeps its day order.
+    assert [d["day"] for d in others] == [day.isoformat() for day in days[:49]]
+    assert Doctor()._short_buckets({"layers": {"counts": report}}) == [first]

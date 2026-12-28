@@ -18,6 +18,7 @@ from tracer.views.topics import (
     explore,
     grid,
     lenses,
+    loop,
     map,
     map_explain,
     map_mini,
@@ -28,9 +29,11 @@ from tracer.views.topics import (
     review,
     sessions,
     setup,
+    simulations,
     split,
     topic,
     track,
+    verdicts,
 )
 
 urlpatterns = [
@@ -72,10 +75,21 @@ urlpatterns = [
         "topics/measures/", overview.TopicMeasuresView.as_view(), name="topics-measures"
     ),
     path("topics/changes/", overview.TopicChangesView.as_view(), name="topics-changes"),
+    # The Topics list for your own code (⋯ › Copy API call).
+    path(
+        "v1/projects/<uuid:project_id>/topics/",
+        overview.TopicsApiView.as_view(),
+        name="topics-api-list",
+    ),
     path(
         "topics/transcript/",
         sessions.TopicTranscriptView.as_view(),
         name="topics-transcript",
+    ),
+    path(
+        "topics/verdicts/",
+        verdicts.TopicVerdictsView.as_view(),
+        name="topics-verdicts",
     ),
     path("topics/split/", split.TopicSplitView.as_view(), name="topics-split"),
     path(
@@ -149,8 +163,18 @@ urlpatterns = [
         name="topics-assignments-lookup",
     ),
     path("topics/rate/", rate.TopicsRateView.as_view(), name="topics-rate"),
+    path(
+        "topics/simulations/",
+        simulations.TopicSimulationsView.as_view(),
+        name="topics-simulations",
+    ),
     path("topics/pricing/", org.TopicsPricingView.as_view(), name="topics-pricing"),
     path("topics/alerts/", alerts.TopicAlertsView.as_view(), name="topics-alerts"),
+    path(
+        "topics/alerts/level/",
+        alerts.TopicAlertLevelView.as_view(),
+        name="topics-alerts-level",
+    ),
     path(
         "topics/alerts/<uuid:alert_id>/",
         alerts.TopicAlertDetailView.as_view(),
@@ -185,6 +209,11 @@ urlpatterns = [
         "topics/<uuid:topic_id>/units/",
         topic.TopicUnitsView.as_view(),
         name="topics-topic-units",
+    ),
+    path(
+        "topics/<uuid:topic_id>/loop/",
+        loop.TopicLoopView.as_view(),
+        name="topics-topic-loop",
     ),
     path(
         "topics/<uuid:topic_id>/errors/",

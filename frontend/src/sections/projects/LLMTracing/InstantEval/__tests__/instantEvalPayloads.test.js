@@ -8,9 +8,12 @@ import {
   buildInstructions,
   buildTemplatePayload,
   cleanCategories,
+  cleanDefinitions,
   evaluatorName,
+  readDefinition,
   readOption,
   readsFor,
+  uniqueQuestionDrafts,
   validateInstantEval,
 } from "../instantEvalPayloads";
 
@@ -54,6 +57,33 @@ describe("validateInstantEval", () => {
         categories: Array.from({ length: 11 }, (_, i) => `c${i}`),
       }),
     ).toMatch(/at most 10/);
+  });
+
+  it("rejects template syntax in the question", () => {
+    expect(
+      validateInstantEval({
+        question: "Did the reply leave a {{customer_name}} placeholder unfilled?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Does the page use {% if user %} blocks?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Is {# this #} a comment?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBe("A question can't contain {{ }}, {% %} or {# #}.");
+    expect(
+      validateInstantEval({
+        question: "Did the reply use curly braces like {name}?",
+        answerType: ANSWER_TYPES.YES_NO,
+      }),
+    ).toBeNull();
   });
 });
 
@@ -236,5 +266,54 @@ describe("helpers", () => {
     expect(
       evaluatorName("Did the agent promise a refund, without checking?", NOW),
     ).toBe("did-the-agent-promise-a-refund-without-checking-1015043000");
+  });
+});
+
+describe("cleanDefinitions and readDefinition", () => {
+  it("ignores inherited Object.prototype properties when definitions are unset", () => {
+    const labels = ["constructor", "toString", "valueOf", "hasOwnProperty", "other"];
+    expect(cleanDefinitions({}, labels)).toEqual({});
+    expect(readDefinition({}, "constructor")).toBe("");
+    expect(readDefinition({}, "toString")).toBe("");
+
+    const payload = buildTemplatePayload({
+      question: "Which bucket fits?",
+      answerType: ANSWER_TYPES.CATEGORY,
+      categories: ["constructor", "other"],
+      definitions: {},
+      reads: "trace_tree",
+      unit: "traces",
+      now: NOW,
+    });
+    expect(payload.jev_mapping.choice.descriptions).toEqual({
+      constructor: "",
+      other: "",
+    });
+
+    const deduped = uniqueQuestionDrafts([
+      {
+        question: "Which bucket fits?",
+        answerType: ANSWER_TYPES.CATEGORY,
+        categories: ["constructor", "other"],
+        definitions: {},
+      },
+      {
+        question: "Which bucket fits?",
+        answerType: ANSWER_TYPES.CATEGORY,
+        categories: ["constructor", "other"],
+        definitions: { constructor: "Explicit rule" },
+      },
+    ]);
+    expect(deduped).toHaveLength(2);
+  });
+
+  it("preserves explicit own definitions for prototype-named labels", () => {
+    const definitions = {
+      constructor: "Mentions class construction",
+      toString: "Formats output as text",
+    };
+    expect(cleanDefinitions(definitions, ["constructor", "toString"])).toEqual(
+      definitions,
+    );
   });
 });

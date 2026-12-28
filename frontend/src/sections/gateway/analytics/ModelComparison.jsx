@@ -15,6 +15,7 @@ import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
+import { logsLinkTitle, unstoredModelsNote } from "./unstoredNote";
 import Link from "@mui/material/Link";
 
 // Models side by side over the range: one dense, sortable grid (the user
@@ -38,12 +39,27 @@ export function compareModelMetric(a, b, _nodeA, _nodeB, descending) {
   return left - right;
 }
 
+// Bound repeating-decimal quotients (e.g. 28-digit Decimal divisions) for
+// per-request cost display while keeping tiny non-zero averages readable.
+export function boundPerRequestCost(value) {
+  if (value === null || value === undefined || value === "") return value;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return value;
+  if (n === 0) return 0;
+  const abs = Math.abs(n);
+  if (abs >= 1) return Number(n.toFixed(2));
+  if (abs >= 0.01) return Number(n.toFixed(4));
+  if (abs >= 1e-6) return Number(n.toFixed(6));
+  return Number(n.toPrecision(2));
+}
+
 // A row's cost over requests the gateway found no price for (stored at 0):
 // unknown when none had one, a floor when some had none.
 // An unknown sorts as missing, not as 0.
 const rowCost = (value, row, of) =>
   costTotal(value, {
     unpriced: row?.unpriced_requests,
+    estimated: row?.estimated_cost_requests,
     requests: row?.request_count,
     cell: true,
     of,
@@ -51,9 +67,9 @@ const rowCost = (value, row, of) =>
 const costOrUnknown = (value, row) =>
   rowCost(value, row).unknown ? null : numeric({ value });
 
-// The provider a row shows: "Future AGI managed" for a managed row, from
-// its billing mode, never from the provider's name; the org's own OpenRouter
-// key keeps "openrouter".
+// The provider a row shows: "Future AGI" for a managed row, from its billing
+// mode, never from the provider's name; non-managed rows show the brand name
+// for known provider IDs and the saved ID otherwise.
 const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
 
 function Clipped({ value }) {
@@ -135,9 +151,11 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").text,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(data.avg_cost_per_request, data, "average").title,
+        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+          .title,
     },
     {
       field: "avg_latency_ms",
@@ -222,7 +240,11 @@ export default function ModelComparison({
       if (groupBy === "billing_mode")
         dimensions.billing_mode = row?.billing_mode;
       const link = buildLogsDrilldown({ start, end, gatewayId, dimensions });
-      if (!link.href) return null;
+      const count = Number(row?.request_count) || 0;
+      // An API that does not say how many are stored has only stored ones.
+      const stored = Number(row?.stored_requests ?? count);
+      // Logs has nothing to show for requests that left no log.
+      if (!link.href || (count > 0 && stored <= 0)) return null;
       const label = link.scoped ? "View requests" : "View range";
       return (
         <Link
@@ -231,7 +253,7 @@ export default function ModelComparison({
           aria-label={`${label} for ${row?.model || "Unknown"}`}
           title={
             link.scoped
-              ? "Open all requests contributing to this row in Logs"
+              ? logsLinkTitle(stored, count)
               : "This group cannot be filtered exactly. Open all requests in this time range."
           }
           underline="hover"
@@ -259,6 +281,7 @@ export default function ModelComparison({
   );
 
   const models = useMemo(() => data?.models ?? [], [data]);
+  const note = isPlaceholderData ? null : unstoredModelsNote(models);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return models;
@@ -289,7 +312,7 @@ export default function ModelComparison({
       />
       <Typography typography="s2" color="text.secondary">
         Provider shows the most common provider for each row; metrics include
-        all providers.
+        all providers.{note && ` ${note}`}
       </Typography>
       {/* Cache off is said once, under the page's Cache hit rate figure,
           and in the Cache hits column's tooltip. */}

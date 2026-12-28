@@ -7,8 +7,9 @@ import {
 } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios, { endpoints, readQuery } from "src/utils/axios";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getFilterValueReadState } from "src/utils/queryReadState";
-import { accumulateUniqueListContinuations } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { accumulateUniqueListContinuations } from "src/utils/listCursorPagination";
 import { truncateUtf8String } from "src/api/contracts/filter-contract";
 import {
   ANALYTICS_REQUEST_TIMEOUT_MS,
@@ -467,6 +468,24 @@ export function useDeleteDashboard() {
   });
 }
 
+export function useExportDashboard() {
+  return useMutation({
+    mutationFn: (id) =>
+      axios.get(apiPath("/tracer/dashboard/{id}/export/", { id })),
+  });
+}
+
+export function useImportDashboard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload) =>
+      axios.post(apiPath("/tracer/dashboard/import/"), payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+  });
+}
+
 export function useLegacyDashboardMetricsPaginated({
   category = "",
   source = "",
@@ -889,13 +908,27 @@ export function useDeleteWidget() {
 export function useReorderWidgets() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ dashboardId, order }) =>
-      axios.post(endpoints.dashboard.widgetReorder(dashboardId), { order }),
+    mutationFn: ({ dashboardId, order, expectedUpdatedAt }) =>
+      axios.post(endpoints.dashboard.widgetReorder(dashboardId), {
+        order,
+        ...(expectedUpdatedAt
+          ? { expected_updated_at: expectedUpdatedAt }
+          : {}),
+      }),
     onSuccess: (_, { dashboardId }) => {
       queryClient.invalidateQueries({
         queryKey: DASHBOARD_KEYS.detail(dashboardId),
       });
       queryClient.invalidateQueries({ queryKey: DASHBOARD_KEYS.list() });
+    },
+    onError: (error, { dashboardId }) => {
+      const status =
+        error?.response?.status ?? error?.statusCode ?? error?.status;
+      if (status === 409) {
+        queryClient.invalidateQueries({
+          queryKey: DASHBOARD_KEYS.detail(dashboardId),
+        });
+      }
     },
   });
 }

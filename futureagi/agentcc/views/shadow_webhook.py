@@ -5,6 +5,7 @@ import uuid
 from typing import Any
 
 import structlog
+from django.conf import settings
 from django.db.models import F
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
@@ -22,7 +23,19 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-AGENTCC_WEBHOOK_SECRET = os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
+_UNSET = object()
+AGENTCC_WEBHOOK_SECRET: object = _UNSET
+
+
+def _get_webhook_secret() -> str:
+    """Resolve the webhook shared secret at request time."""
+    if AGENTCC_WEBHOOK_SECRET is not _UNSET:
+        return str(AGENTCC_WEBHOOK_SECRET or "")
+    configured = getattr(settings, "AGENTCC_WEBHOOK_SECRET", None)
+    if configured is not None:
+        return str(configured)
+    return os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
+
 
 # Gateway key ids made from a per-process counter: config-file keys (key_N
 # today, cfg_N once config keys get their own namespace) and keys minted by
@@ -148,16 +161,17 @@ class ShadowResultWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
+            500: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request):
-        expected_secret = AGENTCC_WEBHOOK_SECRET
-        if not expected_secret:
-            return self._gm.bad_request("Webhook secret not configured")
+        expected_secret = _get_webhook_secret()
         provided = request.headers.get("X-Webhook-Secret", "")
         # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not hmac.compare_digest(provided.encode(), expected_secret.encode()):
+        if not expected_secret or not hmac.compare_digest(
+            provided.encode(), expected_secret.encode()
+        ):
             return self._gm.bad_request("Invalid webhook secret")
 
         results = request.validated_data.get("results", [])
@@ -167,9 +181,18 @@ class ShadowResultWebhookView(APIView):
         try:
             count = self._ingest_shadow_results(results)
             return self._gm.success_response({"ingested": count})
+        except ValueError as e:
+            logger.warning(
+                "shadow_webhook_payload_rejected", error_type=type(e).__name__
+            )
+            return self._gm.bad_request("Invalid shadow webhook payload")
         except Exception as e:
-            logger.exception("shadow_webhook_ingestion_error", error=str(e))
-            return self._gm.bad_request(str(e))
+            logger.exception(
+                "shadow_webhook_ingestion_error", error_type=type(e).__name__
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to ingest shadow results"
+            )
 
     def _ingest_shadow_results(self, results):
         entries = [r for r in results if isinstance(r, dict)]

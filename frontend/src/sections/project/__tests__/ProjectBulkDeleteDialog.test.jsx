@@ -99,6 +99,9 @@ describe("ProjectWrapperView bulk and single delete confirmation", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
 
     // Multi selection -> both project names listed in bullets
     fireEvent.click(screen.getByText("Select Two"));

@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from accounts.models import Organization
 from accounts.models.workspace import Workspace
+from simulate.constants.hosted_harness import failure_domain_of
 from simulate.constants.live_view import (
     TERMINAL_LIVE_RUN_STATUSES,
     LiveRunStatus,
@@ -304,6 +305,9 @@ def _reset_unscheduled_child_if_needed(child: HostedHarnessJob) -> bool:
             or (locked.failure or {}).get("code") != "scheduler_unavailable"
         ):
             return False
+        from simulate.services.hosted_harness import revoke_prior_attempt_credentials
+
+        revoke_prior_attempt_credentials(locked)
         now = timezone.now()
         locked.state = HostedHarnessJob.State.QUEUED
         locked.current_stage = "queued"
@@ -1005,9 +1009,7 @@ def _classify_receipt(
     call_data = receipt_body.get("call")
     raw_failure = receipt_body.get("failure")
     failure = raw_failure if isinstance(raw_failure, Mapping) else None
-    failure_domain = (
-        str(failure.get("domain") or "").strip().lower() if failure is not None else ""
-    )
+    failure_domain = failure_domain_of(failure)
 
     if normalized_status in SKIPPED_HARNESS_STATUSES and not call_data:
         return ("not_started", None)

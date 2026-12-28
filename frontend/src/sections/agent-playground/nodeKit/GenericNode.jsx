@@ -40,6 +40,9 @@ function GenericNodeCard({ id, data, isConnectable, entry }) {
   const outputs = useMemo(() => outputPortsOf(data.ports), [data.ports]);
   const perPort =
     entry.presentation?.output_handles === OUTPUT_HANDLES.PER_PORT;
+  // Derived outputs of a single-handle node are listed read-only.
+  const listsOutputs = !perPort && entry.derivesPorts && outputs.length > 0;
+  const stacked = perPort || listsOutputs;
   // Renaming a port is only possible when the server does not derive it.
   const renamablePort =
     !perPort && !entry.derivesPorts && outputs.length === 1 ? outputs[0] : null;
@@ -87,7 +90,7 @@ function GenericNodeCard({ id, data, isConnectable, entry }) {
         onClick={handleNodeClick}
         sx={{
           ...boxSx,
-          ...(perPort && { flexDirection: "column", alignItems: "stretch" }),
+          ...(stacked && { flexDirection: "column", alignItems: "stretch" }),
         }}
       >
         {isRunning && <RunningBorder color={theme.palette.green[500]} />}
@@ -105,7 +108,7 @@ function GenericNodeCard({ id, data, isConnectable, entry }) {
           position={Position.Left}
           id={INPUT_HANDLE}
           isConnectable={connectable}
-          style={{ ...handleStyle, left: -5, top: perPort ? 20 : "50%" }}
+          style={{ ...handleStyle, left: -5, top: stacked ? 20 : "50%" }}
         />
 
         <Stack
@@ -141,7 +144,7 @@ function GenericNodeCard({ id, data, isConnectable, entry }) {
             <NodeDeleteButton
               label={nodeLabel}
               onClick={handleDeleteClick}
-              top={perPort ? 20 : "50%"}
+              top={stacked ? 20 : "50%"}
             />
           )}
         </Stack>
@@ -178,13 +181,35 @@ function GenericNodeCard({ id, data, isConnectable, entry }) {
             ))}
           </Stack>
         ) : (
-          <Handle
-            type="source"
-            position={Position.Right}
-            id={OUTPUT_HANDLE}
-            isConnectable={connectable}
-            style={{ ...handleStyle, right: -5, top: "50%" }}
-          />
+          <>
+            {listsOutputs && (
+              // Derived outputs are read by name downstream; one handle.
+              <Stack
+                sx={{ mt: 1, borderTop: "1px solid", borderColor: "divider" }}
+                spacing={0.25}
+                data-testid="generic-node-outputs"
+              >
+                {outputs.map((port) => (
+                  <Typography
+                    key={port.display_name}
+                    typography="s3"
+                    color="text.secondary"
+                    noWrap
+                    sx={{ pt: 0.25 }}
+                  >
+                    {portLabel(port, entry.presentation?.port_label)}
+                  </Typography>
+                ))}
+              </Stack>
+            )}
+            <Handle
+              type="source"
+              position={Position.Right}
+              id={OUTPUT_HANDLE}
+              isConnectable={connectable}
+              style={{ ...handleStyle, right: -5, top: stacked ? 20 : "50%" }}
+            />
+          </>
         )}
       </Box>
 

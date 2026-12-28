@@ -33,7 +33,11 @@ from tracer.services.clickhouse.v2.query_builders.why_events import (
 
 PROMPT = "prompt"
 MODEL = "model"
-KINDS = (PROMPT, MODEL)
+# A release, by the name the spans' ``release`` column holds (written from
+# ``service.version``, ``release`` or ``langfuse.release``). Every span of a
+# trace names it, not only its LLM spans.
+RELEASE = "release"
+KINDS = (PROMPT, MODEL, RELEASE)
 MAX_SIDE_LEVELS = 10
 DAY = "day"
 DIMENSIONS = (DAY, MODEL, PROMPT)
@@ -45,11 +49,12 @@ SYSTEM_METRICS = ("error_rate",)
 # in neither group, but still count in the metric's whole.
 TRACE_LOOKBACK = timedelta(days=1)
 
-_ARRAYS = {PROMPT: "prompts", MODEL: "models"}
+_ARRAYS = {PROMPT: "prompts", MODEL: "models", RELEASE: "releases"}
 # Each trace's set of values on a lane, as one balance level.
 _SETS = {
     PROMPT: "arrayStringConcat(arraySort(prompts), ', ')",
     MODEL: "arrayStringConcat(arraySort(models), ', ')",
+    RELEASE: "arrayStringConcat(arraySort(releases), ', ')",
 }
 # The prompt versions and models of a trace's LLM spans, as plain strings. A
 # model reads "provider/model", as the model lane names it. Membership never
@@ -60,7 +65,9 @@ _RAN = """groupUniqArrayIf(toString(assumeNotNull(latest_prompt_version_id)),
             groupUniqArrayIf(
                 CAST(if(latest_provider != '',
                     concat(latest_provider, '/', latest_model), latest_model) AS String),
-                latest_observation_type = 'llm' AND latest_model != '') AS models"""
+                latest_observation_type = 'llm' AND latest_model != '') AS models,
+            groupUniqArrayIf(CAST(latest_release AS String),
+                latest_release != '') AS releases"""
 # A span's storage key: every version of a span shares it.
 _SPAN_KEY = (
     "project_id, observation_type, service_name, toStartOfHour(start_time), "
@@ -100,7 +107,7 @@ def _trace_spans(start) -> str:
     columns = """project_id, observation_type, service_name, start_time, trace_id,
                 id, parent_span_id, name, status, prompt_version_id, model, provider,
                 cost, total_tokens, prompt_tokens, completion_tokens, latency_ms,
-                is_deleted, _version"""
+                release, is_deleted, _version"""
     hours = f"""project_id = %(project_id)s
               AND toStartOfHour(start_time) >= %({start}_hour)s
               AND toStartOfHour(start_time) < %(end_hour)s"""
@@ -135,7 +142,7 @@ def _trace_spans(start) -> str:
                     prompt_version_id, model, provider, ifNull(cost, 0),
                     ifNull(total_tokens, 0), ifNull(prompt_tokens, 0),
                     ifNull(completion_tokens, 0), ifNull(latency_ms, 0),
-                    is_deleted, token_flags), _version) AS latest_span,
+                    is_deleted, token_flags, release), _version) AS latest_span,
                 latest_span.1 AS latest_start_time,
                 latest_span.2 AS latest_parent_span_id,
                 latest_span.3 AS latest_name,
@@ -149,7 +156,8 @@ def _trace_spans(start) -> str:
                 latest_span.11 AS latest_completion_tokens,
                 latest_span.12 AS latest_latency_ms,
                 latest_span.13 AS latest_is_deleted,
-                latest_span.14 AS latest_usage_coverage
+                latest_span.14 AS latest_usage_coverage,
+                latest_span.15 AS latest_release
             FROM ({spans}) AS versions
             GROUP BY {_SPAN_KEY}
         ) AS latest_spans
@@ -163,7 +171,8 @@ def _span_traces() -> str:
     use the latest live spans. A trace with no live spans stays in the whole."""
     return f"""
         SELECT if(ran.span_n > 0, ran.first_day, reported.day) AS day,
-            prompts, models, reported.total AS total, reported.items AS items,
+            prompts, models, releases, reported.total AS total,
+            reported.items AS items,
             span_hours AS observations, errored, span_n, cost_sum, latency_root,
             rooted, llm_n, output_tokens_sum, tool_n, toUInt8(0) AS session_row
         FROM (
@@ -204,7 +213,8 @@ def _eval_traces(output) -> str:
         kept = "output_float IS NOT NULL AND isFinite(output_float)"
     return f"""
         SELECT scored.day AS day, ran.prompts AS prompts, ran.models AS models,
-            scored.total AS total, scored.items AS items, scored.eval_hours AS observations,
+            ran.releases AS releases, scored.total AS total, scored.items AS items,
+            scored.eval_hours AS observations,
             ran.errored AS errored, ran.span_n AS span_n, ran.cost_sum AS cost_sum,
             ran.latency_root AS latency_root, ran.rooted AS rooted,
             ran.llm_n AS llm_n, ran.output_tokens_sum AS output_tokens_sum,
@@ -240,7 +250,9 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
     """The per-trace statement, the membership predicate and the params.
 
     A trace is compared when it ran the candidate or, for a prompt, another
-    version of the candidate's template (``peers``); for a model, any model.
+    version of the candidate's template (``peers``); for a model, any model;
+    for a release, any release. A trace that ran a model or a release first
+    seen after the candidate (``later``), and not the candidate, is not.
     """
     params = bounded_params(project_id, start, end)
     params["value"] = candidate["value"]
@@ -265,15 +277,40 @@ def _traces(project_id, metric, start, end, candidate) -> tuple[str, str, dict]:
             " OR hasAny(prompts, CAST(%(peers)s, 'Array(String)')))"
         )
     else:
-        member = "notEmpty(models)"
+        ran = _ARRAYS[candidate["kind"]]
+        member = f"notEmpty({ran})"
+        if candidate.get("later"):
+            params["later"] = list(candidate["later"])
+            member = (
+                f"({member} AND (has({ran}, %(value)s)"
+                f" OR NOT hasAny({ran}, CAST(%(later)s, 'Array(String)'))))"
+            )
     return traces, member, params
 
 
 def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str, dict]:
     """One row per balance cell. Each selected own-lane set contributes its
-    shared-day counts to one existing cell per side, not another result row."""
+    shared-day counts to one existing cell per side, not another result row.
+
+    ``item_hours`` holds the cell's items by UTC hour, so a caller can count
+    them over any part of the window, and ``own_hours`` those of the traces
+    that tell the candidate's own lane ran: for a model that names the one it
+    took the place of (``replaces``), a trace on either or on one that came
+    after them (``successors``), as any other model may be another agent's;
+    else one of either group or on a ``later`` one."""
     traces, member, params = _traces(project_id, metric, start, end, candidate)
     kind = candidate["kind"]
+    own = "member"
+    if kind == MODEL and candidate.get("replaces"):
+        params["replaces"] = candidate["replaces"]
+        params["successors"] = list(candidate.get("successors", ()))
+        own = (
+            "(has(models, %(value)s) OR has(models, %(replaces)s)"
+            " OR hasAny(models, CAST(%(successors)s, 'Array(String)')))"
+        )
+    elif candidate.get("later"):
+        params["later"] = list(candidate["later"])
+        own = f"(member OR hasAny({_ARRAYS[kind]}, CAST(%(later)s, 'Array(String)')))"
     sets = [dim for dim in dims if dim != DAY]
     columns = "".join(
         f"if(member, {_SETS[dim]}, '') AS {dimension_column(dim)}, " for dim in sets
@@ -283,7 +320,7 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     sql = f"""
     WITH labelled AS (
         SELECT *, {member} AS member, has({_ARRAYS[kind]}, %(value)s) AS had,
-            {_SETS[kind]} AS own_level
+            {own} AS own, {_SETS[kind]} AS own_level
         FROM ({traces}) AS per_trace
     ), dated AS (
         SELECT *, uniqExactIf(had, member AND NOT session_row AND items > 0)
@@ -303,6 +340,8 @@ def compare_query(project_id, metric, start, end, candidate, dims) -> tuple[str,
     SELECT day, member, had, session_row, {columns}
         sumMapIf(observations.1, observations.2, observations.3,
             shared_day AND member AND NOT had AND NOT session_row) AS control_hours,
+        sumMap(observations.1, observations.3) AS item_hours,
+        sumMapIf(observations.1, observations.3, own) AS own_hours,
         groupArrayIf(tuple(own_level, with_n, without_n), shared_day AND member
             AND representative = 1 AND side_rank <= %(side_levels)s) AS side_levels,
         count() AS traces, sum(items) AS m_sum, sum(total) AS y_sum,

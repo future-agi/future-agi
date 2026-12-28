@@ -14,6 +14,7 @@ import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import ExamplePanel from "../ExamplePanel";
 import { ReportProvider } from "../reportContext";
 import { useCitedImage, useRunUnit } from "../insightsApi";
+import { buildPreviewIndex, buildRefIndex } from "../insightsCitations";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -148,6 +149,40 @@ describe("ExamplePanel", () => {
     expect(box.scrollTop).toBe(23 * 100 - 48);
   });
 
+  // Only what a finding or a highlight says of an example is checked against
+  // its whole text.
+  it("says that the answer for one example is a single reading", () => {
+    const said = "One AI reading, not checked again: read the session before";
+    const answered = unit({
+      lens_answer: "Agent said the export was running.",
+    });
+    const readOnce = { ...report, readOnce: true };
+    const once = renderPanel(answered, readOnce);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
+    expect(screen.getByText(said, { exact: false })).toBeInTheDocument();
+    once.unmount();
+    // With no answer to stand under, and by an engine that can verify it.
+    const none = renderPanel(unit(), readOnce);
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+    none.unmount();
+    renderPanel(answered);
+    expect(screen.getByText(answered.lens_answer)).toBeInTheDocument();
+    expect(screen.queryByText(said, { exact: false })).toBeNull();
+  });
+
+  it("says that messages lost their line breaks and indentation", () => {
+    const said =
+      "Each message is shown on one line, without its line breaks and indentation.";
+    const code = "[Turn 1] User: Fix it.\nAssistant: for i in x: print(i)";
+    const shown = renderPanel(unit({ content: code }));
+    expect(screen.getByText(said)).toBeInTheDocument();
+    shown.unmount();
+    // With no conversation kept there is nothing it is said of.
+    renderPanel(unit({ content: "", excerpt: "Fix it." }));
+    expect(screen.getByText("Fix it.")).toBeInTheDocument();
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
   it("says nothing is highlighted when no quote is found in the content", () => {
     renderPanel(
       unit({
@@ -279,6 +314,98 @@ describe("ExamplePanel", () => {
     });
   });
 
+  // As the design shows a cited example: "Example #n", its ID, why the
+  // report picked it and more from its category.
+  describe("a cited example in the hub", () => {
+    const SUMMARY = {
+      highlights: [
+        {
+          ref: 2,
+          unit_id: "sess_028_029",
+          category_id: "c1",
+          title: "Said the export ran",
+          reason: "Picked as the clearest false claim",
+          quote: "Yes, the export is running",
+        },
+        {
+          ref: 3,
+          unit_id: "sess_031",
+          category_id: "c1",
+          title: "Claimed a refund",
+        },
+        { ref: 4, unit_id: "sess_040", category_id: "c2", title: "Elsewhere" },
+      ],
+    };
+    const cited = () => ({
+      ...report,
+      refIndex: buildRefIndex(SUMMARY),
+      previews: buildPreviewIndex(SUMMARY),
+      openExample: vi.fn(),
+    });
+    const hub = { hub: true };
+
+    it("names its citation, its ID and why the report picked it", () => {
+      renderPanel(unit({ category_id: "c1" }), cited(), hub);
+      expect(screen.getByText("Example #2")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Session ID" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("sess_028_029")).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Why it was picked" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Picked as the clearest false claim"),
+      ).toBeInTheDocument();
+    });
+
+    it("offers more from its category and opens the one picked", () => {
+      const context = cited();
+      renderPanel(unit({ category_id: "c1" }), context, hub);
+      const more = screen.getByRole("navigation", {
+        name: "More from this category",
+      });
+      const others = within(more).getAllByRole("button");
+      expect(others.map((other) => other.textContent)).toEqual([
+        "#3Claimed a refund",
+      ]);
+      fireEvent.click(others[0]);
+      expect(context.openExample).toHaveBeenCalledWith("sess_031");
+    });
+
+    it("marks the quote it was cited for when it kept no evidence", () => {
+      renderPanel(unit({ category_id: "c1" }), cited(), hub);
+      expect(screen.getByText("Evidence is highlighted")).toBeInTheDocument();
+      expect(document.querySelector("mark")).toHaveTextContent(
+        "Yes, the export is running",
+      );
+    });
+
+    it("keeps the title for an example the report does not cite", () => {
+      renderPanel(
+        unit({ unit_id: "sess_999", category_id: "c9" }),
+        cited(),
+        hub,
+      );
+      expect(screen.getByText("Example session")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("navigation", { name: "More from this category" }),
+      ).toBeNull();
+    });
+
+    it("leaves the Observe panel as it was", () => {
+      renderPanel(unit({ category_id: "c1" }), cited());
+      expect(screen.getByText("Example session")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Session ID" })).toBeNull();
+      expect(
+        screen.queryByRole("heading", { name: "Why it was picked" }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("navigation", { name: "More from this category" }),
+      ).toBeNull();
+    });
+  });
+
   describe("in the Insights hub", () => {
     const cited = () => ({
       ...report,
@@ -302,8 +429,9 @@ describe("ExamplePanel", () => {
       ]),
     });
 
-    const renderInHub = (data, context) => {
+    const renderInHub = (data, context, read) => {
       useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+      if (read) useRunUnit.mockImplementation(read);
       return render(
         <ThemeProvider theme={theme}>
           <InsightsHubContext.Provider
@@ -347,6 +475,28 @@ describe("ExamplePanel", () => {
       ]);
       fireEvent.click(links[0]);
       expect(context.openExample).toHaveBeenCalledWith("sess_b");
+    });
+
+    it("names a cited example the report says nothing of by its user's words", () => {
+      const label = "Can I still change the date?";
+      const read = [];
+      renderInHub(categorised(), cited(), (_runId, unitId, options) => {
+        if (options.content) return { data: categorised() };
+        if (options.enabled) read.push(unitId);
+        return {
+          data: options.enabled ? { unit_id: unitId, label } : undefined,
+        };
+      });
+      const more = screen.getByRole("navigation", {
+        name: "More from this category",
+      });
+      const links = within(more).getAllByRole("button");
+      expect(links.map((link) => link.textContent)).toEqual([
+        "#4Refund claimed, tool declined",
+        `#6${label}`,
+      ]);
+      // One the report has words for is not read.
+      expect(new Set(read)).toEqual(new Set(["sess_d"]));
     });
 
     it("shows the example's id under a label named for the unit", () => {

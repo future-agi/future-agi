@@ -3,12 +3,10 @@ import { boundedReader } from "../boundedReader";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import {
   LANE_LABEL,
+  LANE_WORD,
   STATE,
-  STATE_ORDER,
-  STATE_WORD,
   changeIsWorse,
   changeOf,
   dailyOnset,
@@ -18,16 +16,21 @@ import {
   formatPair,
   formatValue,
   formatWhen,
+  isThinDay,
   metricLabel,
+  originText,
   shouldRetry,
+  stateWord,
   stripSources,
   timeOf,
   unitOf,
+  untestedChange,
+  wholePoints,
   whyKeys,
   windowText,
 } from "./whyApi";
 
-// What "What changed this week" adds to the saved explanations: every change
+// What "What changed" adds to the saved explanations: every change
 // event of the last two weeks, the role a saved explanation gave each one,
 // and the numbers a card draws from its explanation's snapshot. The list
 // row is a summary with no snapshot, so the snapshot of each completed
@@ -37,7 +40,17 @@ import {
 // reads only a literal there.
 
 export const ALL_CHANGES_DAYS = 14;
+/** Those days, as the page and the counts that open it say them. */
+export const LAST_DAYS = `last ${ALL_CHANGES_DAYS} days`;
+/** The page's name, wherever something opens it or saves to it. */
+export const CHANGES_TITLE = "What changed";
+// How long the changes read, their count and a saved snapshot are kept
+// before they are read again.
+export const CHANGE_COUNT_STALE_MS = 10 * 60 * 1000;
 export const NOT_EXPLAINED = "Not explained";
+// A change the explanations checked and ruled out, as What changed groups
+// and names it.
+export const NO_EFFECT_FOUND = "No effect found";
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -82,17 +95,14 @@ export function readRange(range, now = Date.now()) {
   return { ...range, end: new Date(latest).toISOString() };
 }
 
-const WEEK_WORD = "This week";
-
 /**
- * The page's count line, "This week · 9 changes · Nov 30 – Dec 6", without
- * the count when there is none to show.
+ * The page's line until its changes are read, or when they can't be: "Last
+ * 14 days · Nov 23 – Dec 6". It gives no count, as none is known.
  */
-export function countLine(count, range) {
-  const changes = Number.isFinite(count)
-    ? `${count} change${count === 1 ? "" : "s"}`
-    : "";
-  return [WEEK_WORD, changes, windowText(range)].filter(Boolean).join(" · ");
+export function daysLine(range) {
+  return [`Last ${ALL_CHANGES_DAYS} days`, windowText(range)]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const hasId = (value) =>
@@ -113,30 +123,91 @@ const LAST = Number.MAX_SAFE_INTEGER;
  * instead of the render.
  */
 export async function fetchRecentChanges(projectId, range, signal) {
+  return (await fetchRecentRead(projectId, range, signal)).events;
+}
+
+// The parts of a lane the events read can leave unchecked when their read
+// was too big, and how the page names each one.
+export const PARTIAL_WORDS = { speech: "Speech" };
+
+/**
+ * The parts of a lane an events read answered without (its `unchecked`),
+ * as the page names them: ["Speech"]. Unknown parts are left out.
+ */
+export function partialParts(result) {
+  const partial = result?.unchecked;
+  if (!Array.isArray(partial)) return [];
+  return partial
+    .filter((part) => Object.hasOwn(PARTIAL_WORDS, part))
+    .map((part) => PARTIAL_WORDS[part]);
+}
+
+/**
+ * The note for a read that left parts unchecked: "Speech changes not
+ * checked: too much data". Null when every part was checked.
+ */
+export function partialNote(parts) {
+  if (!Array.isArray(parts) || parts.length === 0) return null;
+  const named = parts.join(" and ");
+  return `${named} changes not checked: too much data`;
+}
+
+/** Lanes as the page names them: ["Prompt", "Tool"]. */
+export function laneWords(lanes) {
+  return (Array.isArray(lanes) ? lanes : [])
+    .map((lane) => LANE_WORD[lane])
+    .filter(Boolean);
+}
+
+/**
+ * The note for two weeks whose changes could not all be read, naming the
+ * lanes not read: "Prompt changes of the last 14 days could not be read";
+ * "Changes of …" when the whole read failed.
+ */
+export function unreadNote(unread) {
+  const named = (Array.isArray(unread) ? unread : []).join(" and ");
+  const what = named ? `${named} changes` : "Changes";
+  return `${what} of the last ${ALL_CHANGES_DAYS} days could not be read`;
+}
+
+/**
+ * `{ events, partial, unread }`: the change events as fetchRecentChanges
+ * reads them, the parts of a lane the read left unchecked (partialParts)
+ * and the lanes it could not read (laneWords).
+ */
+export async function fetchRecentRead(projectId, range, signal) {
   const response = await axios.get(apiPath("/tracer/why/events/"), {
     params: { project_id: projectId, start: range.start, end: range.end },
     signal,
   });
-  const sources = response?.data?.result?.sources;
-  if (
-    Array.isArray(sources) &&
-    sources.some((source) => source?.state === "unavailable")
-  ) {
-    return null;
-  }
-  const events = response?.data?.result?.events;
+  const result = response?.data?.result;
+  const partial = partialParts(result);
+  const failed = (Array.isArray(result?.sources) ? result.sources : []).filter(
+    (source) => source?.state === "unavailable",
+  );
+  const unread = laneWords(failed.map((source) => source.source));
+  if (failed.length > 0) return { events: null, partial, unread };
+  const events = result?.events;
   // An answer with no list says nothing about the week: not known, not none.
-  if (!Array.isArray(events)) return null;
-  return events
-    .filter(hasId)
-    .sort((a, b) => (timeOf(a.at) ?? LAST) - (timeOf(b.at) ?? LAST));
+  if (!Array.isArray(events)) return { events: null, partial, unread };
+  return {
+    events: events
+      .filter(hasId)
+      .sort((a, b) => (timeOf(a.at) ?? LAST) - (timeOf(b.at) ?? LAST)),
+    partial,
+    unread,
+  };
 }
 
 /**
- * `{ events, range }`: the last two weeks' changes, or null
+ * `{ events, range, loading }`: the last two weeks' changes, or null
  * events when they are not to be shown (not read, still reading, the read
  * failed, or a source could not be read). Null events once the read is done
- * mean whether there were changes is not known.
+ * mean whether there were changes is not known: `short` is then true, and
+ * `unread` names the lanes that could not be read (laneWords), [] when the
+ * whole read failed. `loading` is true while they are being read, so a
+ * count of them is not given early. `partial` names the parts of a lane the
+ * read left unchecked (partialParts), [] when none or not read.
  */
 export function useRecentChanges(projectId, { enabled = true } = {}) {
   const on = enabled && Boolean(projectId);
@@ -144,7 +215,7 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   const query = useQuery({
     queryKey: recentChangeKeys.list(projectId, range.end),
     queryFn: ({ signal }) =>
-      fetchRecentChanges(projectId, readRange(range), signal),
+      fetchRecentRead(projectId, readRange(range), signal),
     enabled: on,
     staleTime: CHANGE_COUNT_STALE_MS,
     refetchOnWindowFocus: false,
@@ -154,10 +225,18 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
     // The page leaves the changes out itself: no toast.
     meta: { errorHandled: true },
   });
-  const read = on && query.status === "success" && Array.isArray(query.data);
+  const done = on && query.status === "success";
+  const events = done ? query.data?.events : null;
+  const partial = done ? query.data?.partial : null;
+  const unread = done ? query.data?.unread : null;
+  const loading = on && query.status === "pending";
   return {
-    events: read ? query.data : null,
+    events: Array.isArray(events) ? events : null,
+    partial: Array.isArray(partial) ? partial : [],
+    unread: Array.isArray(unread) ? unread : [],
+    short: on && !loading && !Array.isArray(events),
     range,
+    loading,
   };
 }
 
@@ -260,7 +339,68 @@ const ROLE_STATES = new Set([
   STATE.NOT_TESTED,
 ]);
 
-const rankOf = (state) => STATE_ORDER.indexOf(state);
+// The roles from the strongest. "Not it" comes last: a change ruled out for
+// one number is still an open lead for another that has not settled it.
+const ROLE_ORDER = [
+  STATE.CAUSE,
+  STATE.PARTLY,
+  STATE.NOT_TESTED,
+  STATE.AFTER,
+  STATE.NOT_IT,
+];
+const rankOf = (state) => ROLE_ORDER.indexOf(state);
+const LEAD_STATES = new Set([STATE.CAUSE, STATE.PARTLY]);
+
+// A run's measure, as the same number's runs share it: its kind, id,
+// topic and lens (and a saved report's run).
+const METRIC_KEYS = ["type", "id", "topic_id", "lens", "run_id"];
+
+/** Which number a run explained: its measure, scope and filters. */
+export function numberOf(row, snapshot = null) {
+  const metric = snapshot?.request?.metric ?? row?.metric ?? {};
+  const request = snapshot?.request ?? {};
+  return JSON.stringify([
+    METRIC_KEYS.map((key) => metric?.[key] ?? null),
+    request.scope ?? null,
+    request.topic_filters ?? null,
+  ]);
+}
+
+/**
+ * Runs of one number whose onsets are this many days apart, or fewer, read
+ * the same move (one found the drop at Dec 13, another at Dec 14), as the
+ * server's changes summary counts them.
+ */
+export const SAME_MOVE = 1;
+
+/**
+ * The day, as a whole number of days since 1970, of the UTC midnight
+ * nearest a move's time: a run around a release shipped at 23:59 and one
+ * that found the break at the next midnight read the same day. Null with
+ * no time.
+ */
+export function moveDay(at) {
+  return at === null ? null : Math.round(at / DAY_MS);
+}
+
+// The move a run read: its number and the day it started, by the onset found
+// or the end of the days read. A run that does not say either is on its own.
+function moveOf(explanation) {
+  const at =
+    timeOf(explanation.result?.change?.onset?.t) ??
+    timeOf(explanation.request?.window?.end);
+  return {
+    number: explanation.request?.metric ? numberOf(null, explanation) : null,
+    day: moveDay(at),
+  };
+}
+
+const sameMove = (a, b) =>
+  a.number !== null &&
+  a.number === b.number &&
+  a.day !== null &&
+  b.day !== null &&
+  Math.abs(a.day - b.day) <= SAME_MOVE;
 
 // The waterfall's measured parts: one change, or changes that landed
 // together.
@@ -348,49 +488,77 @@ const stronger = (a, b) =>
   rankOf(a.role.state) - rankOf(b.role.state) || a.order - b.order;
 
 /**
+ * The role of a change several runs name (`[{ role, order, shown, number,
+ * day }]`), or null when what they said of it stands no longer. A run that
+ * names it as a cause or a part stands when its card shows ("Moved your
+ * numbers" keeps the run that named a cause), and never when the page shows
+ * another run for the same move. Otherwise the newest run of each move says
+ * what was found of it, so a number asked about again takes back what an
+ * earlier run said of the same move. Of what is left, the strongest, then
+ * the newest: ruled out only when nothing else is left.
+ */
+function decided(named) {
+  const isLead = ({ role }) => LEAD_STATES.has(role.state);
+  const leads = named.filter((one) => one.shown && isLead(one));
+  const said = leads.length
+    ? leads
+    : named.filter(
+        (one) =>
+          !isLead(one) &&
+          !named.some(
+            (newer) => newer.order < one.order && sameMove(newer, one),
+          ),
+      );
+  return said.length ? [...said].sort(stronger)[0].role : null;
+}
+
+/**
  * The role each named change plays, from every snapshot given, newest
  * first. Keyed by the change's id: `{ state, word, explanationId }`, with
  * `lane` for a release named as the change it was folded into. Where
- * more than one explanation names a change, the strongest role wins (Cause
- * before Part cause before Not it…), then the newest explanation.
+ * more than one explanation names a change, `decided` says which stands.
+ * `hidden` holds the ids of the runs whose move the page shows by another
+ * run's card (hiddenRuns).
  */
-export function eventRoles(snapshots) {
-  const roles = new Map();
+export function eventRoles(snapshots, hidden = null) {
+  const ids = new Map();
   const occurrences = new Map();
   const refs = new Map();
-  const order = new Map();
-  const keep = (key, role) => {
-    const held = roles.get(key);
-    if (held && rankOf(held.state) <= rankOf(role.state)) return;
-    roles.set(key, role);
-  };
   const add = (index, key, entry) => {
     if (key) index.set(key, [...(index.get(key) ?? []), entry]);
   };
   listOf(snapshots).forEach((explanation, position) => {
     if (!hasId(explanation)) return;
     const result = explanation.result;
-    const explanationId = String(explanation.id);
-    if (!order.has(explanationId)) order.set(explanationId, position);
+    const said = {
+      order: position,
+      shown: !hidden?.has(String(explanation.id)),
+      ...moveOf(explanation),
+    };
     const from = timeOf(explanation.request?.window?.start);
     const to = timeOf(explanation.request?.window?.end);
     namedChanges(result).forEach(({ id, state, lane }) => {
       const role = {
         state,
-        word: STATE_WORD[state],
+        word: stateWord(state, true, result?.verdict?.kind === "noise"),
         explanationId: String(explanation.id),
         // A folded release shows in the lane of the change it is.
         ...(lane ? { lane } : {}),
       };
-      keep(id, role);
+      add(ids, id, { role, ...said });
       // Matched by what it names only over the days the explanation read.
       if (from === null || to === null) return;
       const occurrence = occurrenceOf(id);
-      add(occurrences, occurrence, { role, from, to, order: position });
+      add(occurrences, occurrence, { role, from, to, ...said });
       add(refs, refKey(eventById(result, id)), { occurrence, from, to });
     });
   });
-  MATCHES.set(roles, { occurrences, refs, order });
+  const roles = new Map(
+    [...ids]
+      .map(([id, named]) => [id, decided(named)])
+      .filter(([, role]) => role !== null),
+  );
+  MATCHES.set(roles, { ids, occurrences, refs });
   return roles;
 }
 
@@ -398,10 +566,10 @@ export function eventRoles(snapshots) {
  * The role a saved explanation gave this change, or null when none named
  * it. The same change read over another window has another id: it is found
  * by the change its id names, from the first instant of a window it falls
- * in up to, not at, that window's end. Its own id's role and these are
- * ranked together: the strongest, then the newest explanation. A change an
- * explanation may have named, its lane and ref seen over that window, but
- * whose ids cannot tell, gets UNKNOWN_ROLE.
+ * in up to, not at, that window's end. The runs that named its own id and
+ * these are read together (`decided`). A change an explanation may have
+ * named, its lane and ref seen over that window, but whose ids cannot tell,
+ * gets UNKNOWN_ROLE.
  */
 export function roleOf(roles, event) {
   if (!roles || !hasId(event)) return null;
@@ -412,25 +580,96 @@ export function roleOf(roles, event) {
   if (!matches || at === null) return own;
   const inside = ({ from, to }) => at >= from && at < to;
   const occurrence = occurrenceOf(id);
-  const candidates = listOf(matches.occurrences.get(occurrence)).filter(inside);
-  if (own) {
-    candidates.push({
-      role: own,
-      order: matches.order.get(own.explanationId) ?? LAST,
-    });
-  }
-  if (candidates.length) return candidates.sort(stronger)[0].role;
+  const named = [
+    ...listOf(matches.ids.get(id)),
+    ...listOf(matches.occurrences.get(occurrence)).filter(inside),
+  ];
+  if (named.length) return decided(named);
   const unsure = listOf(matches.refs.get(refKey(event))).some(
     (named) => inside(named) && (!named.occurrence || !occurrence),
   );
   return unsure ? UNKNOWN_ROLE : null;
 }
 
-/** The changes from `since` on that no saved explanation names. */
-export function unnamedChanges(events, roles, since) {
+/**
+ * The changes from `since` on ruled out ("Not it") by the newest explanation
+ * of every move that names them: checked against a number that moved, and
+ * found to have no effect on it. A change one of those names as a cause, a
+ * part, or anything else keeps that role instead, an open lead among them.
+ */
+export function noEffectChanges(events, roles, since) {
   const from = timeOf(since);
-  return (Array.isArray(events) ? events : []).filter((event) => {
-    if (!hasId(event) || roleOf(roles, event) !== null) return false;
+  return listOf(events).filter((event) => {
+    if (!hasId(event) || roleOf(roles, event)?.state !== STATE.NOT_IT) {
+      return false;
+    }
+    const at = timeOf(event.at);
+    return at !== null && (from === null || at >= from);
+  });
+}
+
+/**
+ * How many of the changes a saved explanation names as a cause or a part
+ * of one, or null until every snapshot was read (one not read could name
+ * any of them). Of several runs of one move only the one its card shows
+ * counts (eventRoles). The server's changes summary counts the same ones
+ * for the Reports badge and the Topics pill (`_changes_that_moved`).
+ */
+export function movedCount(events, roles, settled) {
+  if (!settled) return null;
+  return listOf(events).filter((event) => {
+    const state = roleOf(roles, event)?.state;
+    return state === STATE.CAUSE || state === STATE.PARTLY;
+  }).length;
+}
+
+/**
+ * The count line's parts: `{ count, tail }`, "11 changes" (the button that
+ * opens every change) and " · Nov 18 – Dec 1 · 3 moved a number", the
+ * same fourteen days All changes lists. `tail` says how many of them moved a
+ * number (movedCount), as the Reports badge does, only once that is known.
+ */
+export function changesLine(events, range, moved) {
+  const n = listOf(events).length;
+  const parts = [
+    windowText(range),
+    Number.isFinite(moved) ? `${moved} moved a number` : "",
+  ].filter(Boolean);
+  return {
+    count: `${n} change${n === 1 ? "" : "s"}`,
+    tail: parts.length ? ` · ${parts.join(" · ")}` : "",
+  };
+}
+
+/**
+ * What a change is, for a list row with nothing on the page to open: its
+ * name, when it landed, its lane and where it was read, as the design's
+ * toast says it ("Shipping FAQ · Dec 3, 09:00 UTC · Knowledge base · from
+ * marked changes"). Takes a row (`{ label, when, laneLabel, origin }`).
+ */
+export function changeDetails(change) {
+  return [change?.label, change?.when, change?.laneLabel, change?.origin]
+    .filter(isText)
+    .join(" · ");
+}
+
+// What a saved explanation finds of a change that its own card, or the No
+// effect found group, then shows.
+const SHOWN_STATES = new Set([STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT]);
+
+/**
+ * The changes from `since` on that no saved explanation ties to a number:
+ * none names it, or those that do found that it came after the number moved,
+ * or did not check it. With the changes the cards name and the ones ruled
+ * out, they are every change the page counts, but for one that may be a
+ * card's own under another id (UNKNOWN_ROLE).
+ */
+export function looseChanges(events, roles, since) {
+  const from = timeOf(since);
+  return listOf(events).filter((event) => {
+    if (!hasId(event)) return false;
+    const role = roleOf(roles, event);
+    if (role === UNKNOWN_ROLE || SHOWN_STATES.has(role?.state)) return false;
     const at = timeOf(event.at);
     return at !== null && (from === null || at >= from);
   });
@@ -438,14 +677,28 @@ export function unnamedChanges(events, roles, since) {
 
 const dayOf = (value) => formatWhen(value).split(",")[0];
 
+// The word a change's row takes. A change the explanations ruled out reads
+// as its group on this page does ("No effect found"), and only while it is
+// in that group, from `since` on: an earlier one names its lane alone, as
+// the design's All changes does. Any other keeps its explanation's word.
+function roleWord(event, role, settled, since) {
+  if (role === null) return settled ? NOT_EXPLAINED : "";
+  if (role.state !== STATE.NOT_IT) return role.word;
+  const from = timeOf(since);
+  const at = timeOf(event?.at);
+  return from === null || (at !== null && at >= from) ? NO_EFFECT_FOUND : "";
+}
+
 /**
  * One change as the page shows it: `{ id, lane, label, laneLabel, day,
  * origin, role, lead, explanationId }`. `role` is the word the explanation
  * that names it gave it, "Not explained" once every snapshot was read and
- * none names it, else "". A release the explanation folded into a prompt
- * version or model takes that change's lane, as the explanation shows it.
+ * none names it, else "". A ruled-out change from before `since` (where the
+ * No effect found group starts) has no word. A release the explanation
+ * folded into a prompt version or model takes that change's lane, as the
+ * explanation shows it.
  */
-export function changeRow(event, roles, settled) {
+export function changeRow(event, roles, settled, since = null) {
   const id = String(event?.id ?? "");
   const role = roleOf(roles, event);
   const lane = isText(role?.lane)
@@ -460,8 +713,9 @@ export function changeRow(event, roles, settled) {
     label: isText(event?.label) ? event.label : laneLabel || "Change",
     laneLabel,
     day: dayOf(event?.at),
-    origin: isText(event?.origin) ? event.origin : "",
-    role: role !== null ? role.word : settled ? NOT_EXPLAINED : "",
+    when: formatWhen(event?.at),
+    origin: originText(event),
+    role: roleWord(event, role, settled, since),
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,
     explanationId: role ? role.explanationId : null,
   };
@@ -489,9 +743,11 @@ export function cardDelta(explanation) {
   const change = changeOf(result);
   if (!change) return null;
   const unit = unitOf(result);
+  // A rate's points as its levels write them, as the explainer's title.
+  const points = wholePoints(change.before, change.after, unit);
   const size =
     unit === "%"
-      ? formatValue(Math.abs(change.delta), "")
+      ? formatValue(Math.abs(points ?? change.delta), "")
       : formatAmount(change.delta, unit);
   const request = explanation?.request?.metric
     ? explanation.request
@@ -499,12 +755,22 @@ export function cardDelta(explanation) {
   return {
     value: formatPair(change.before, change.after, unit)[1],
     change: `${change.delta < 0 ? "↓" : "↑"}${size}`,
-    worse: changeIsWorse(request, change.delta),
+    worse: untestedChange(result) ? null : changeIsWorse(request, change.delta),
   };
 }
 
 // A day bucket starts at UTC midnight.
 const startsDay = (t) => t % DAY_MS === 0;
+
+// The closest two points' distance: the series' own step (an hour, a day).
+function stepOf(points) {
+  let step = Infinity;
+  for (let i = 1; i < points.length; i += 1) {
+    const gap = points[i].t - points[i - 1].t;
+    if (gap > 0 && gap < step) step = gap;
+  }
+  return step;
+}
 
 /**
  * The card's sparkline from the snapshot's series: `{ points, from,
@@ -531,10 +797,18 @@ const startsDay = (t) => t % DAY_MS === 0;
  */
 export function sparkModel(result) {
   const raw = Array.isArray(result?.series?.points) ? result.series.points : [];
-  const points = raw
-    .map((p) => ({ t: timeOf(p?.t), v: p?.value }))
+  const unit = unitOf(result);
+  const all = raw
+    .map((p) => ({ t: timeOf(p?.t), v: p?.value, thin: isThinDay(p, unit) }))
     .filter((p) => p.t !== null && isNumber(p.v))
     .sort((a, b) => a.t - b.t);
+  const daily = all.every(
+    (p, i) => startsDay(p.t) && (i === 0 || p.t - all[i - 1].t >= DAY_MS),
+  );
+  // A rate's day of a few sessions is a gap, not a swing to 0% or 100%,
+  // unless hardly any other day is left to draw.
+  const settled = daily ? all.filter((p) => !p.thin) : all;
+  const points = settled.length < 2 ? all : settled;
   if (points.length < 2) return null;
   let lo = points[0].v;
   let hi = lo;
@@ -548,16 +822,20 @@ export function sparkModel(result) {
   }
   const first = points[0].t;
   const last = points[points.length - 1].t;
-  const daily = points.every(
-    (p, i) => startsDay(p.t) && (i === 0 || p.t - points[i - 1].t >= DAY_MS),
-  );
   const width = daily ? last - first + DAY_MS : last - first || 1;
   const xOf = (t) => (t - first) / width;
   const yOf = (p) => 1 - (p.v - lo) / (hi - lo);
   // Where each point's own vertices start in the line as drawn.
   const starts = [];
   const scaled = [];
+  // Points that are not days are missing between two more than two of the
+  // series' own steps apart: the line breaks there, as a missing day does,
+  // rather than drawing a slope across the gap.
+  const step = daily ? DAY_MS : stepOf(points);
   points.forEach((p, index) => {
+    if (!daily && index > 0 && p.t - points[index - 1].t > 2 * step) {
+      scaled.push({ x: xOf((points[index - 1].t + p.t) / 2), y: null });
+    }
     if (daily && index > 0) {
       // Each whole day with no point since the last one's end: a gap.
       const previousEnd = points[index - 1].t + DAY_MS;
@@ -580,12 +858,18 @@ export function sparkModel(result) {
   // gap comes between them.
   const next = onset === null ? -1 : points.findIndex((p) => p.t >= onset);
   const before = next > 0 ? scaled[starts[next] - 1] : null;
+  // Points that are not days: when the last one before the onset is more
+  // than two of the series' own steps before it, data is missing between,
+  // and the stretch starts at the first point after the onset, not back
+  // across the gap.
+  const gapBefore =
+    !daily && next > 0 && onset - points[next - 1].t > 2 * stepOf(points);
   const from =
     next === -1
       ? null
       : next === 0
         ? 0
-        : before.y === null
+        : before.y === null || gapBefore
           ? starts[next]
           : starts[next] - 1;
   // A bucket at or after the onset keeps it inside the box's end.

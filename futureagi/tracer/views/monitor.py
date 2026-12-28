@@ -1,11 +1,24 @@
 import math
 import traceback
+from copy import copy
 from datetime import datetime, timedelta
 
 import structlog
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models import (
+    Count,
+    Exists,
+    ExpressionWrapper,
+    FloatField,
+    IntegerField,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    Value,
+)
+from django.db.models.functions import Extract, Floor
 from django.http import Http404
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -17,6 +30,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from common.utils.page_limits import clamp_page_size
+from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -28,6 +42,8 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
@@ -54,6 +70,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorMetricOptionsResponseSerializer,
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
+    UserAlertMonitorThresholdPreviewResponseSerializer,
 )
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryContentUnavailable,
@@ -68,9 +85,12 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.utils.monitor_preview import get_threshold_preview
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
+
+_ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
 
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
@@ -134,15 +154,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
     def _current_organization(self):
         # Returns None for unauthenticated requests (e.g. drf-yasg's fake view
-        # during OpenAPI generation) instead of raising on AnonymousUser, which
-        # would otherwise silently drop request bodies from the generated schema.
-        org = getattr(self.request, "organization", None)
-        if org is not None:
-            return org
-        user = getattr(self.request, "user", None)
-        if user is None or not user.is_authenticated:
-            return None
-        return getattr(user, "organization", None)
+        # during OpenAPI generation) or requests without a bound organization.
+        return request_organization(self.request)
 
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
@@ -308,6 +321,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             if log_types:
                 logs_queryset = logs_queryset.filter(type__in=log_types)
+
+            search_text = (request.query_params.get("search_text") or "").strip()
+            if search_text:
+                logs_queryset = logs_queryset.filter(message__icontains=search_text)
+
+            sort_by = request.query_params.get("sort_by")
+            if sort_by in _ALERT_LOG_SORT_FIELDS:
+                prefix = (
+                    "" if request.query_params.get("sort_direction") == "asc" else "-"
+                )
+            else:
+                sort_by = "created_at"
+                prefix = "-"
+            logs_queryset = logs_queryset.order_by(f"{prefix}{sort_by}", "id")
 
             # Get total count before slicing
             total_logs = logs_queryset.count()
@@ -491,48 +518,67 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_ALERT"))
 
-    def _get_trend_data(self, monitor_obj, step=timedelta(days=1)):
-        """
-        Calculates trend data for a monitor using a dynamic time step.
-
-        This function fetches all relevant log timestamps and performs bucketing
-        in Python. This approach is conceptually simple and flexible.
-
-        Args:
-            monitor_obj: The UserAlertMonitor instance.
-            step: A timedelta object for the interval (e.g., timedelta(days=2)).
-        """
+    def _get_batch_trend_data(
+        self, monitor_objs, step: timedelta = timedelta(days=1)
+    ) -> dict:
+        """Compute 7-day trend buckets for all monitors on a page in one query."""
         end_date = timezone.now()
         start_date = end_date - timedelta(days=7)
-
-        timestamps = monitor_obj.useralertmonitorlog_set.filter(
-            created_at__gte=start_date,
-            deleted=False,
-        ).values_list("created_at", flat=True)
-
         num_buckets = int(math.ceil((end_date - start_date) / step))
+        monitor_ids = [m.id for m in monitor_objs]
+        if not monitor_ids or num_buckets <= 0:
+            return {mid: [] for mid in monitor_ids}
 
-        if num_buckets <= 0:
-            return []
-
-        buckets = [0] * num_buckets
-
-        for ts in timestamps:
-            if start_date <= ts < end_date:
-                time_since_start = ts - start_date
-                bucket_index = int(
-                    time_since_start.total_seconds() // step.total_seconds()
+        buckets_by_monitor = {mid: [0] * num_buckets for mid in monitor_ids}
+        start_epoch = start_date.timestamp()
+        step_seconds = step.total_seconds()
+        rows = (
+            UserAlertMonitorLog.objects.filter(
+                alert_id__in=monitor_ids,
+                created_at__gte=start_date,
+                created_at__lt=end_date,
+                deleted=False,
+            )
+            .annotate(
+                bucket_index=ExpressionWrapper(
+                    Floor(
+                        (
+                            Extract("created_at", "epoch", output_field=FloatField())
+                            - Value(start_epoch)
+                        )
+                        / Value(step_seconds)
+                    ),
+                    output_field=IntegerField(),
                 )
-                if 0 <= bucket_index < num_buckets:
-                    buckets[bucket_index] += 1
+            )
+            .order_by()
+            .values("alert_id", "bucket_index")
+            .annotate(count=Count("id"))
+        )
+        for row in rows:
+            idx = row["bucket_index"]
+            if idx is not None:
+                bucket_idx = int(idx)
+                if 0 <= bucket_idx < num_buckets:
+                    buckets_by_monitor[row["alert_id"]][bucket_idx] = row["count"]
 
-        trend_data = []
-        for i in range(num_buckets):
-            bucket_start_time = start_date + (i * step)
-            midpoint = bucket_start_time + (step / 2)
-            trend_data.append({"timestamp": midpoint.isoformat(), "count": buckets[i]})
+        midpoints = [
+            (start_date + (i * step) + (step / 2)).isoformat()
+            for i in range(num_buckets)
+        ]
+        return {
+            mid: [
+                {"timestamp": midpoints[i], "count": counts[i]}
+                for i in range(num_buckets)
+            ]
+            for mid, counts in buckets_by_monitor.items()
+        }
 
-        return trend_data
+    def _get_trend_data(self, monitor_obj, step: timedelta = timedelta(days=1)):
+        """Calculate trend data for a monitor over the last 7 days."""
+        return self._get_batch_trend_data([monitor_obj], step=step).get(
+            monitor_obj.id, []
+        )
 
     @validated_request(request_serializer=UserAlertMonitorBulkMuteRequestSerializer)
     @action(detail=False, methods=["post"], url_path="bulk-mute")
@@ -628,9 +674,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         page_size = request.validated_query_data["page_size"]
         try:
             queryset, total_records = self.get_queryset()
-            queryset = queryset.prefetch_related("useralertmonitorlog_set")
-            serializer = self.get_serializer(queryset, many=True)
+            monitor_objs = list(queryset)
+            serializer = self.get_serializer(monitor_objs, many=True)
             monitors = serializer.data
+            trends_by_id = self._get_batch_trend_data(monitor_objs)
             response = {}
             column_config = [
                 {"id": "name", "name": "Alert Name", "is_visible": True},
@@ -650,8 +697,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             response["column_config"] = column_config
             table_data = []
 
-            for monitor_obj, monitor_dict in zip(queryset, monitors, strict=False):
-                trend_data = self._get_trend_data(monitor_obj)
+            for monitor_obj, monitor_dict in zip(monitor_objs, monitors, strict=False):
+                trend_data = trends_by_id.get(monitor_obj.id, [])
                 result = {
                     "id": monitor_dict["id"],
                     "name": monitor_dict["name"],
@@ -696,8 +743,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         from tfc.ee_gating import EEResource, check_ee_can_create
         from tracer.models.monitor import UserAlertMonitor
 
-        org = getattr(request, "organization", None) or request.user.organization
-        current_count = UserAlertMonitor.objects.filter(
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
+        current_count = UserAlertMonitor.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(
@@ -708,9 +757,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         try:
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            data["organization"] = org.id
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
             data["created_by"] = request.user.id
@@ -769,13 +816,20 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["post"], url_path="duplicate")
     def duplicate(self, request, *args, **kwargs):
         data = request.validated_data
-        org = getattr(request, "organization", None) or request.user.organization
+        org = request_organization(request)
+        if org is None:
+            return self._gm.forbidden_response("Organization context is required.")
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+
+        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+            return self._gm.bad_request(
+                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
+            )
 
         new_name = data["name"]
         if (
@@ -864,7 +918,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="metric-options")
     def metric_options(self, request, *args, **kwargs):
         try:
-            org = getattr(request, "organization", None) or request.user.organization
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             project_id = request.query_params.get("project_id")
             if not project_id:
                 return self._gm.bad_request({"project_id": "This field is required."})
@@ -884,6 +940,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
+                    *UNSUPPORTED_ALERT_METRIC_TYPES,
                 }
             ]
 
@@ -911,6 +968,85 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
 
+    def _threshold_preview(self, request, *, editing=False):
+        deadline = start_monitor_graph_deadline()
+        try:
+            with monitor_graph_postgres_budget(
+                deadline, timeout_cap_ms=MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS
+            ):
+                # The detail route validates edits against the visible saved
+                # instance (including name uniqueness), without saving it.
+                instance = self.get_object() if editing else None
+                if instance is not None:
+                    data = self._scope_safe_update_data(
+                        request, instance, partial=False
+                    )
+                else:
+                    org = self._current_organization()
+                    if org is None:
+                        return self._gm.forbidden_response(
+                            "Organization context is required."
+                        )
+                    data = request.data.copy()
+                    data["organization"] = org.id
+                    data.pop("workspace", None)
+                    if getattr(request, "workspace", None):
+                        data["workspace"] = request.workspace.id
+                    data["created_by"] = request.user.id
+                serializer = self.get_serializer(instance, data=data)
+                if not serializer.is_valid():
+                    return self._gm.bad_request(serializer.errors)
+                # Model defaults match creation; serializer defaults/validation
+                # match save. No model save, alert log or notification runs.
+                monitor = copy(instance) if instance is not None else UserAlertMonitor()
+                for field, value in serializer.validated_data.items():
+                    setattr(monitor, field, value)
+            return self._gm.success_response(
+                get_threshold_preview(monitor, deadline=deadline)
+            )
+        except (Http404, PermissionDenied):
+            raise
+        except MonitorConfigError as exc:
+            return self._gm.bad_request(f"Invalid monitor configuration: {exc}")
+        except MonitorGraphUnavailable:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Monitor preview is temporarily unavailable. Please retry.",
+                code="monitor_preview_unavailable",
+            )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            raise
+        except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
+            logger.exception("monitor_threshold_preview_failed")
+            return self._gm.internal_server_error_response("Failed to preview monitor")
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["post"], url_path="preview")
+    def preview(self, request, *args, **kwargs):
+        """Preview an unsaved definition over at most seven days / 168 intervals."""
+        return self._threshold_preview(request)
+
+    @validated_request(
+        request_body=UserAlertMonitorSerializer,
+        responses={
+            200: UserAlertMonitorThresholdPreviewResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="preview")
+    def preview_edit(self, request, *args, **kwargs):
+        """Preview unsaved edits without changing the saved monitor."""
+        return self._threshold_preview(request, editing=True)
+
     @validated_request(
         request_body=UserAlertMonitorPreviewGraphSerializer,
         responses={
@@ -927,10 +1063,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         """
         deadline = start_monitor_graph_deadline()
         try:
+            org = request_organization(request)
+            if org is None:
+                return self._gm.forbidden_response("Organization context is required.")
             data = request.data.copy()
-            data["organization"] = (
-                getattr(request, "organization", None) or request.user.organization
-            ).id
+            data["organization"] = org.id
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
 
@@ -1105,10 +1242,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     serializer_class = UserAlertMonitorLogSerializer
 
     def _current_organization(self):
-        return (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        return request_organization(self.request)
 
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
@@ -1149,9 +1283,12 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         return Q(workspace=workspace)
 
     def _visible_alert_queryset(self):
+        organization = self._current_organization()
+        if organization is None:
+            return UserAlertMonitor.objects.none()
         return UserAlertMonitor.objects.filter(
             self._alert_workspace_scope_q(),
-            organization=self._current_organization(),
+            organization=organization,
             deleted=False,
         )
 
@@ -1169,13 +1306,16 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         return serializer
 
     def get_queryset(self):
+        organization = self._current_organization()
+        if organization is None:
+            return super().get_queryset().none()
         queryset = (
             super()
             .get_queryset()
             .select_related("resolved_by", "alert")
             .filter(
                 self._workspace_scope_q(),
-                alert__organization=self._current_organization(),
+                alert__organization=organization,
             )
         )
         return queryset
@@ -1296,4 +1436,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
 
 
+UserAlertMonitorView.preview._read_query_post = True
+UserAlertMonitorView.preview_edit._read_query_post = True
 UserAlertMonitorView.preview_graph._read_query_post = True

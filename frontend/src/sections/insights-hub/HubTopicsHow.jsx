@@ -21,8 +21,11 @@ import { HUB_TABS, hubPath } from "./insightsHubLinks";
 const HIDDEN_STATUSES = new Set(["off", "previewing"]);
 const NO_COUNT = "—";
 const NUMBER = { fontVariantNumeric: "tabular-nums" };
-const NIGHTLY_NOTE =
-  "Once a night it looks for new groups. New topics wait for your review, and Topics never overrides your renames and merges.";
+// What the nightly run does by itself. Only a model adds topics.
+const nightlyNote = (config) =>
+  config.reading_mode === "basic"
+    ? "Once a night it looks for new groups. New topics wait for your review, and Topics never overrides your renames and merges."
+    : `Once a night it looks for new groups. It adds topics while many ${unitWords(config).many} are in none; a single group that grows waits for your review. Topics never overrides your renames and merges.`;
 
 // The lenses Topics sorts into: turned on, and not the map's own.
 function groupingsOf(config) {
@@ -213,7 +216,7 @@ export default function HubTopicsHow({ projectId, onClose }) {
           sx={{ flexShrink: 0, mt: 0.25 }}
         />
         <Typography variant="s3" component="p" sx={{ m: 0 }}>
-          {NIGHTLY_NOTE}
+          {nightlyNote(config)}
         </Typography>
       </Box>
       <Divider sx={{ my: 1.5 }} />

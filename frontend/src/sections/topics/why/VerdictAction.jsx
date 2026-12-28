@@ -4,7 +4,17 @@ import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { useQuery } from "@tanstack/react-query";
+import { liveTopicHref } from "../explore/live/liveModel";
+import {
+  fetchTopicDetail,
+  topicErrorStatus,
+  topicRetry,
+} from "../explore/api/topicApi";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
+import { ROLLBACK_RELEASE } from "./releaseRollback";
+import ReplayButton from "./ReplayButton";
+import RollbackReleaseButton from "./RollbackRelease";
 
 // The page's one primary button, from primaryAction(): what fits the
 // verdict, with where it lands and what to expect in its tooltip. An action
@@ -17,6 +27,9 @@ const buttonProps = (action) => ({
   "data-testid": "why-verdict-action",
   "data-action": action.id,
 });
+
+// How long a topic read for "Open <topic>" stands before it is read again.
+const TOPIC_FRESH_MS = 5 * 60 * 1000;
 
 function withTip(action, button) {
   if (!action.tip) return button;
@@ -96,18 +109,82 @@ RestoreButton.propTypes = {
   onRestore: PropTypes.func,
 };
 
+// A topic that is gone (merged away or removed since the explanation was
+// saved) shows no button rather than one that lands on "Not found": the
+// topic is read once, as its page reads it, and never polled.
+function TopicLink({ action, projectId, onClicked }) {
+  const { lens, topicId } = action.topic;
+  const topic = useQuery({
+    queryKey: ["why", "openTopic", projectId, topicId],
+    queryFn: ({ signal }) => fetchTopicDetail(projectId, topicId, {}, signal),
+    retry: topicRetry,
+    staleTime: TOPIC_FRESH_MS,
+    refetchOnWindowFocus: false,
+    meta: { errorHandled: true },
+  });
+  if (topicErrorStatus(topic.error) === 404) return null;
+  return withTip(
+    action,
+    <Button
+      {...buttonProps(action)}
+      component={RouterLink}
+      to={liveTopicHref(projectId, lens, topicId)}
+      onClick={() => onClicked?.(action.id)}
+    >
+      {action.label}
+    </Button>,
+  );
+}
+
+TopicLink.propTypes = {
+  action: PropTypes.object.isRequired,
+  projectId: PropTypes.string.isRequired,
+  onClicked: PropTypes.func,
+};
+
 export default function VerdictAction({
   action,
   onAddMarker,
   onRestore,
   onClicked,
+  projectId = null,
+  explanation = null,
+  onReplayStarted,
 }) {
   if (!action) return null;
+  if (action.id === ACTION.REPLAY && explanation?.id) {
+    return (
+      <ReplayButton
+        action={action}
+        explanationId={String(explanation.id)}
+        onClicked={onClicked}
+        onStarted={onReplayStarted}
+        buttonProps={buttonProps(action)}
+      />
+    );
+  }
+  if (action.id === ROLLBACK_RELEASE && action.release && explanation) {
+    return (
+      <RollbackReleaseButton
+        action={action}
+        explanation={explanation}
+        projectId={projectId ?? undefined}
+        onClicked={onClicked}
+        buttonProps={buttonProps(action)}
+      />
+    );
+  }
   if (action.id === ACTION.RESTORE_PROMPT) {
     return <RestoreButton action={action} onRestore={onRestore} />;
   }
   if (action.id === ACTION.OPEN_PROMPT) {
     return <PromptLink action={action} onClicked={onClicked} />;
+  }
+  // The new kind of request's topic, where its fix plan is.
+  if (action.id === ACTION.OPEN_TOPIC && projectId && action.topic) {
+    return (
+      <TopicLink action={action} projectId={projectId} onClicked={onClicked} />
+    );
   }
   if (action.id === ACTION.ADD_MARKER && onAddMarker) {
     return withTip(
@@ -128,8 +205,9 @@ export default function VerdictAction({
 
 VerdictAction.propTypes = {
   /**
-   * primaryAction(result): `{ id, label, tip, versionId? }`, or for
-   * Restore `{ id, label, tip, plan, done }`; or null.
+   * primaryAction(result): `{ id, label, tip, versionId? }`, for Restore
+   * `{ id, label, tip, plan, done }`, for a topic `{ id, label, tip, topic:
+   * { lens, topicId } }`; or null.
    */
   action: PropTypes.shape({
     id: PropTypes.string.isRequired,
@@ -138,6 +216,12 @@ VerdictAction.propTypes = {
     versionId: PropTypes.string,
     plan: PropTypes.object,
     done: PropTypes.bool,
+    // Restore for an agent release: `{ current, previous, at }`.
+    release: PropTypes.object,
+    topic: PropTypes.shape({
+      lens: PropTypes.string.isRequired,
+      topicId: PropTypes.string.isRequired,
+    }),
   }),
   /** Opens the "Add a release marker" drawer. */
   onAddMarker: PropTypes.func,
@@ -145,4 +229,13 @@ VerdictAction.propTypes = {
   onRestore: PropTypes.func,
   /** Called with the action's id when it is clicked. */
   onClicked: PropTypes.func,
+  /** The explanation's project, for the topic an action opens. */
+  projectId: PropTypes.string,
+  /**
+   * The completed explanation, for the replay it asks for and the rows the
+   * rollback drawer names.
+   */
+  explanation: PropTypes.object,
+  /** Called with the server's answer once a replay starts. */
+  onReplayStarted: PropTypes.func,
 };

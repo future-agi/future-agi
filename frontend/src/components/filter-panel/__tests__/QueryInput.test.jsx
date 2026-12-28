@@ -37,6 +37,19 @@ const renderQueryInput = ({
   return { onApply, utils };
 };
 
+describe("QueryInput field search", () => {
+  it("reads _ - . as spaces, so trace_id finds Trace ID", async () => {
+    const field = { value: "trace_id", label: "Trace ID", type: "string" };
+    const { utils } = renderQueryInput({ field });
+    const input = utils.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "trace_id" } });
+    expect(await utils.findByText("Trace ID")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "trace-i" } });
+    expect(await utils.findByText("Trace ID")).toBeInTheDocument();
+  });
+});
+
 describe("QueryInput explicit values", () => {
   it("commits typed text when sampled suggestions are fuzzy, not exact", async () => {
     const field = {

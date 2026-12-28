@@ -10,6 +10,8 @@ const STRATEGY_LABELS = {
   least_utilized: "Least utilized",
   round_robin: "Round robin",
   priority_fallback: "Priority failover",
+  prefix_sticky: "Prefix-sticky",
+  oauth_first_api_fallback: "OAuth first, API fallback",
 };
 
 function Fact({ label, value, testId }) {

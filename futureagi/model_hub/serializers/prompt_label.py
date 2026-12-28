@@ -2,6 +2,7 @@ from django.db.models import Q
 from rest_framework import serializers
 
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
+from model_hub.utils.workspace_scope import request_organization
 
 
 class PromptLabelSerializer(serializers.ModelSerializer):
@@ -32,10 +33,9 @@ class PromptLabelSerializer(serializers.ModelSerializer):
         # Block creating/renaming a custom label to a name that clashes (case-insensitive)
         # with any existing label in the same organization (system or custom).
         request = self.context.get("request")
-        if not request or not getattr(request.user, "organization", None):
+        org = request_organization(request) if request is not None else None
+        if not request or org is None:
             return attrs
-
-        org = getattr(request, "organization", None) or request.user.organization
 
         target_name = attrs.get("name")
         if target_name is None and self.instance is not None:
