@@ -284,7 +284,7 @@ test('DASH-E2E-009: a saved conversation widget excludes child-model call-metric
       .locator('..').getByText(name, { exact: true }).click();
     let dashboardId = '', savedWidget: Widget | undefined, originalChart: Widget['chart_config'] | undefined, lastBuckets: number[] = [];
     const assertCatalog = async (property: Property, metricMode: boolean, category: 'All' | 'Traces' | 'Trace Attributes') => {
-      const input = { cursor_mode: true, search: property.display_name, ...(metricMode ? { role: 'metric' } : {}),
+      const input = { cursor_mode: true, search: property.display_name, ...(metricMode ? { role: 'metric', dashboard_query: true } : {}),
         ...(category === 'All' ? {} : { source: 'traces', category: category === 'Traces' ? 'system_metric' : 'custom_attribute' }) };
       // runtime_limits.js allows the native search page size to be configured.
       const matches = (r: Receipt<unknown>) => r.path === METRICS && r.method === 'POST' && r.settled &&

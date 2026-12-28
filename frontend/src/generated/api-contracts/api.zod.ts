@@ -161493,6 +161493,7 @@ export const tracerDashboardMetricsQuerySearchMax = 256;
 
 export const tracerDashboardMetricsQueryCategoryDefault = ``;
 export const tracerDashboardMetricsQueryRoleDefault = ``;
+export const tracerDashboardMetricsQueryDashboardQueryDefault = false;
 export const tracerDashboardMetricsQuerySourceDefault = ``;
 export const tracerDashboardMetricsQueryPageSizeMax = 200;
 
@@ -161552,6 +161553,9 @@ export const TracerDashboardMetricsQueryParams = zod.object({
   role: zod
     .enum(["", "metric", "dimension"])
     .default(tracerDashboardMetricsQueryRoleDefault),
+  dashboard_query: zod
+    .boolean()
+    .default(tracerDashboardMetricsQueryDashboardQueryDefault),
   source: zod
     .enum([
       "",
@@ -161740,6 +161744,7 @@ export const tracerDashboardMetricsCreateBodySearchMax = 256;
 
 export const tracerDashboardMetricsCreateBodyCategoryDefault = ``;
 export const tracerDashboardMetricsCreateBodyRoleDefault = ``;
+export const tracerDashboardMetricsCreateBodyDashboardQueryDefault = false;
 export const tracerDashboardMetricsCreateBodySourceDefault = ``;
 export const tracerDashboardMetricsCreateBodyPageSizeMax = 200;
 
@@ -161799,6 +161804,9 @@ export const TracerDashboardMetricsCreateBody = zod.object({
   role: zod
     .enum(["", "metric", "dimension"])
     .default(tracerDashboardMetricsCreateBodyRoleDefault),
+  dashboard_query: zod
+    .boolean()
+    .default(tracerDashboardMetricsCreateBodyDashboardQueryDefault),
   source: zod
     .enum([
       "",

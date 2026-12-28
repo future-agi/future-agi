@@ -131440,6 +131440,13 @@
                         "default": ""
                     },
                     {
+                        "name": "dashboard_query",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    },
+                    {
                         "name": "source",
                         "in": "query",
                         "required": false,
@@ -365859,6 +365866,11 @@
                         "dimension"
                     ],
                     "default": ""
+                },
+                "dashboard_query": {
+                    "title": "Dashboard query",
+                    "type": "boolean",
+                    "default": false
                 },
                 "source": {
                     "title": "Source",
