@@ -139,6 +139,7 @@ export const useCreateAgentDefinition = ({
   onError,
   networkMode,
 } = {}) => {
+  const queryClient = useQueryClient();
   return useMutation({
     networkMode,
     mutationFn: (payload) =>
@@ -146,7 +147,11 @@ export const useCreateAgentDefinition = ({
     // Creation may have committed before its response failed.
     retry: false,
     meta: { errorHandled: Boolean(onError) },
-    onSuccess,
+    onSuccess: (response) => {
+      queryClient.invalidateQueries({ queryKey: agentKeys.allDefinitions });
+      queryClient.invalidateQueries({ queryKey: agentKeys.definitionPages });
+      onSuccess?.(response);
+    },
     onError,
   });
 };

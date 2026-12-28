@@ -152,9 +152,10 @@ test('AGENT-E2E-030: a version picked on an agent definition is still open after
     await expect(version(1)).toBeChecked({ timeout: UI_READY });
   };
 
-  await test.step('ui: pick version 1', async () => {
+  const firstVersionLink = await test.step('ui: pick version 1 and copy its address', async () => {
     await version(1).click({ timeout: UI_READY });
     await showsFirstVersion();
+    return page.url();
   }, { timeout: UI_READY });
 
   await test.step('ui: go to Scenarios from the sidebar', async () => {
@@ -176,8 +177,8 @@ test('AGENT-E2E-030: a version picked on an agent definition is still open after
 
   // Guards the link itself. It opened the right version before the page kept one across Back, so it proves nothing about that.
   await test.step('ui: the link of version 1 opens version 1', async () => {
-    // journey: a version's address is what a teammate shares; the page has no copy-link button to read it from.
-    await page.goto(agentUrl(first.id));
+    // journey: a version's address is what a teammate shares; this one was copied from the address bar above.
+    await page.goto(firstVersionLink);
     await showsFirstVersion();
   }, { timeout: UI_READY });
 });

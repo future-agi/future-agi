@@ -75,6 +75,13 @@ function renderWithClient<Result>(useSubject: () => Result) {
 }
 
 describe("creating an agent", () => {
+  const NEW_AGENT = {
+    agent_name: "Support",
+    agent_type: "text" as const,
+    commit_message: "First version",
+    inbound: true,
+  };
+
   async function create(answer: () => Response) {
     let requests = 0;
     server.use(
@@ -88,14 +95,7 @@ describe("creating an agent", () => {
     const { result } = renderWithClient(() =>
       useCreateAgentDefinition({ onSuccess, onError }),
     );
-    act(() =>
-      result.current.mutate({
-        agent_name: "Support",
-        agent_type: "text",
-        commit_message: "First version",
-        inbound: true,
-      }),
-    );
+    act(() => result.current.mutate(NEW_AGENT));
     await waitFor(() => expect(result.current.isPending).toBe(false));
     await waitFor(() =>
       expect(onSuccess.mock.calls.length + onError.mock.calls.length).toBe(1),
@@ -116,6 +116,30 @@ describe("creating an agent", () => {
         HttpResponse.json({ agent: { id: AGENT_ID } }, { status: 201 }),
       ),
     ).toEqual({ requests: 1, created: true, message: null });
+  });
+
+  it.each([
+    { list: "every agent", key: agentKeys.allDefinitions },
+    {
+      list: "a page of the agents table",
+      key: agentKeys.definitionPage({ page: 0, pageSize: 25, search: "" }),
+    },
+  ])("has $list read again", async ({ key }) => {
+    server.use(
+      http.post(CREATE_URL, () =>
+        HttpResponse.json({ agent: { id: AGENT_ID } }, { status: 201 }),
+      ),
+    );
+    const { result, queryClient } = renderWithClient(() =>
+      useCreateAgentDefinition(),
+    );
+    queryClient.setQueryData<object>(key, {});
+
+    await act(async () => {
+      await result.current.mutateAsync(NEW_AGENT);
+    });
+
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
   it("shows the reason a 4xx gives", async () => {
