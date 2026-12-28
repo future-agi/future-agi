@@ -3,7 +3,9 @@
 from unittest.mock import patch
 
 import pytest
+from django.db import OperationalError
 from temporalio.exceptions import WorkflowAlreadyStartedError
+from temporalio.service import RPCError, RPCStatusCode
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -178,3 +180,140 @@ def test_double_timeout_keeps_ambiguous_eval_running_and_restores_unattempted():
         first_id[0]: StatusType.RUNNING.value,
         ambiguous_id[0]: StatusType.RUNNING.value,
     }
+
+
+@pytest.mark.django_db
+def test_db_error_during_running_check_after_timeout_does_not_reset_ambiguous_eval():
+    previous = _create_pending_metrics()
+    first_id: list[str] = []
+    ambiguous_id: list[str] = []
+
+    def timeout_on_second(args, task_id=None):
+        eval_id = args[0]["eval_id"]
+        if not first_id:
+            first_id.append(eval_id)
+            return
+        ambiguous_id.append(eval_id)
+        raise TimeoutError("dispatch acknowledgement timed out")
+
+    real_filter = UserEvalMetric.objects.filter
+
+    class _FailingExistsQuerySet:
+        def exists(self):
+            raise OperationalError("idle connection closed")
+
+    def fail_only_running_exists(*args, **kwargs):
+        if (
+            ambiguous_id
+            and kwargs.get("id") == ambiguous_id[0]
+            and kwargs.get("status") == StatusType.RUNNING.value
+        ):
+            return _FailingExistsQuerySet()
+        return real_filter(*args, **kwargs)
+
+    with (
+        patch.object(user_evaluation, "close_old_connections"),
+        patch.object(
+            user_evaluation.process_evaluation_single_task,
+            "apply_async",
+            side_effect=timeout_on_second,
+        ),
+        patch.object(
+            UserEvalMetric.objects, "filter", side_effect=fail_only_running_exists
+        ),
+        pytest.raises(OperationalError, match="idle connection closed"),
+    ):
+        user_evaluation.execute_evaluation._original_func()
+
+    actual = {
+        str(metric.id): metric.status
+        for metric in UserEvalMetric.objects.filter(id__in=previous)
+    }
+    assert actual == {
+        **previous,
+        first_id[0]: StatusType.RUNNING.value,
+        ambiguous_id[0]: StatusType.RUNNING.value,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        lambda: ConnectionResetError("connection reset by peer"),
+        lambda: RPCError("deadline exceeded", RPCStatusCode.DEADLINE_EXCEEDED, b""),
+        lambda: RPCError("unknown mid-flight", RPCStatusCode.UNKNOWN, b""),
+    ],
+    ids=["conn_reset", "rpc_deadline_exceeded", "rpc_unknown"],
+)
+def test_mid_flight_rpc_or_transport_error_keeps_ambiguous_eval_running(error_factory):
+    previous = _create_pending_metrics()
+    first_id: list[str] = []
+    ambiguous_id: list[str] = []
+
+    def fail_mid_flight(args, task_id=None):
+        eval_id = args[0]["eval_id"]
+        if not first_id:
+            first_id.append(eval_id)
+            return
+        if not ambiguous_id:
+            ambiguous_id.append(eval_id)
+        raise error_factory()
+
+    with (
+        patch.object(user_evaluation, "close_old_connections"),
+        patch.object(
+            user_evaluation.process_evaluation_single_task,
+            "apply_async",
+            side_effect=fail_mid_flight,
+        ),
+        pytest.raises((ConnectionResetError, RPCError)),
+    ):
+        user_evaluation.execute_evaluation._original_func()
+
+    actual = {
+        str(metric.id): metric.status
+        for metric in UserEvalMetric.objects.filter(id__in=previous)
+    }
+    assert actual == {
+        **previous,
+        first_id[0]: StatusType.RUNNING.value,
+        ambiguous_id[0]: StatusType.RUNNING.value,
+    }
+
+
+@pytest.mark.django_db
+def test_completed_eval_after_lost_reply_is_not_retried_or_reset():
+    previous = _create_pending_metrics()
+    attempts: dict[str, int] = {}
+    completed_id: list[str] = []
+
+    def complete_then_timeout_second(args, task_id=None):
+        eval_id = args[0]["eval_id"]
+        attempts[eval_id] = attempts.get(eval_id, 0) + 1
+        if len(attempts) == 2 and attempts[eval_id] == 1:
+            completed_id.append(eval_id)
+            UserEvalMetric.objects.filter(id=eval_id).update(
+                status=StatusType.COMPLETED.value
+            )
+            raise TimeoutError("reply lost after fast completion")
+
+    with (
+        patch.object(user_evaluation, "close_old_connections"),
+        patch.object(
+            user_evaluation.process_evaluation_single_task,
+            "apply_async",
+            side_effect=complete_then_timeout_second,
+        ),
+    ):
+        user_evaluation.execute_evaluation._original_func()
+
+    assert len(completed_id) == 1
+    assert attempts[completed_id[0]] == 1
+    actual = {
+        str(metric.id): metric.status
+        for metric in UserEvalMetric.objects.filter(id__in=previous)
+    }
+    expected = dict.fromkeys(previous, StatusType.RUNNING.value)
+    expected[completed_id[0]] = StatusType.COMPLETED.value
+    assert actual == expected

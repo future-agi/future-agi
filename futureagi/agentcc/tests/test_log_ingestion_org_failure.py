@@ -85,3 +85,35 @@ def test_failing_org_does_not_block_tool_calls_or_mcp_usage_in_same_batch(organi
 
     assert seen_tool_calls == [{"kind": "tool_call", "event_id": "tc-1"}]
     assert seen_mcp_calls == [{"kind": "mcp_call", "event_id": "mcp-1"}]
+
+
+@pytest.mark.integration
+def test_tool_call_value_error_does_not_skip_mcp_usage_or_downgrade_org_error(
+    organization,
+):
+    batch = [
+        _entry("org-op-error", organization),
+        {"kind": "tool_call", "event_id": "tc-bad"},
+        {"kind": "mcp_call", "event_id": "mcp-ok"},
+    ]
+    seen_mcp_calls = []
+
+    with (
+        patch.object(
+            log_ingestion,
+            "_save_request_logs",
+            side_effect=OperationalError("db blip"),
+        ),
+        patch(
+            "agentcc.services.mcp_tool_call_ingestion.ingest",
+            side_effect=ValueError("bad tool call"),
+        ),
+        patch(
+            "agentcc.services.mcp_usage_ingestion.ingest_mcp_call_usage",
+            side_effect=lambda items: seen_mcp_calls.extend(items) or len(items),
+        ),
+        pytest.raises(OperationalError, match="db blip"),
+    ):
+        log_ingestion.ingest_request_logs(batch)
+
+    assert seen_mcp_calls == [{"kind": "mcp_call", "event_id": "mcp-ok"}]

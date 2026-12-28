@@ -101,9 +101,11 @@ def run_from_dataset_route(client, dataset, metric):
         patch.object(task, "apply_async", side_effect=dispatch_inline) as dispatched,
     ):
         user_evaluation.execute_evaluation._original_func()
-    dispatched.assert_called_once_with(
-        args=({"type": "single", "eval_id": str(metric.id)},)
+    dispatched.assert_called_once()
+    assert dispatched.call_args.kwargs["args"] == (
+        {"type": "single", "eval_id": str(metric.id)},
     )
+    assert dispatched.call_args.kwargs["task_id"].startswith(f"user-eval-{metric.id}-")
 
 
 @pytest.mark.django_db

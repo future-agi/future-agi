@@ -1043,6 +1043,13 @@ def ingest_request_logs(logs):
 
     # Request entries another app owns (for example metered hosted authoring) leave the
     # batch here; tool-call and MCP usage entries keep their own ingestion paths.
+    def _record_failure(current: Exception | None, exc: Exception) -> Exception:
+        if current is None or (
+            isinstance(current, ValueError) and not isinstance(exc, ValueError)
+        ):
+            return exc
+        return current
+
     request_logs, claimed_count = claim_logs(request_logs)
     ingested = claimed_count
     failure: Exception | None = None
@@ -1066,20 +1073,27 @@ def ingest_request_logs(logs):
                 ingested += _ingest_org_logs(org, entries)
             except Exception as exc:  # noqa: BLE001 - re-raised after the rest of the batch
                 logger.exception("org_log_ingestion_failed", org_id=str(org.id))
-                if failure is None or (
-                    isinstance(failure, ValueError) and not isinstance(exc, ValueError)
-                ):
-                    failure = exc
+                failure = _record_failure(failure, exc)
 
     if tool_calls:
         from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
 
-        ingested += ingest_tool_calls(tool_calls)
+        try:
+            ingested += ingest_tool_calls(tool_calls)
+        except Exception as exc:  # noqa: BLE001 - re-raised after the rest of the batch
+            logger.exception("tool_call_ingestion_failed", event_count=len(tool_calls))
+            failure = _record_failure(failure, exc)
 
     if mcp_usage_events:
         from agentcc.services.mcp_usage_ingestion import ingest_mcp_call_usage
 
-        ingested += ingest_mcp_call_usage(mcp_usage_events)
+        try:
+            ingested += ingest_mcp_call_usage(mcp_usage_events)
+        except Exception as exc:  # noqa: BLE001 - re-raised after the rest of the batch
+            logger.exception(
+                "mcp_usage_ingestion_failed", event_count=len(mcp_usage_events)
+            )
+            failure = _record_failure(failure, exc)
 
     if outcome_events:
         try:

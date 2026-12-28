@@ -740,15 +740,43 @@ def process_experiment_evaluation(user_eval_metric):
         )
 
 
-def _is_ambiguous_dispatch_error(exc: Exception) -> bool:
+def _is_ambiguous_dispatch_error(exc: BaseException) -> bool:
     """True when Temporal may have accepted the start before the error occurred."""
-    if isinstance(exc, TimeoutError):
-        return True
     try:
+        from temporalio.exceptions import TimeoutError as TemporalTimeoutError
         from temporalio.service import RPCError, RPCStatusCode
+
+        ambiguous_rpc_statuses = {
+            RPCStatusCode.DEADLINE_EXCEEDED,
+            RPCStatusCode.UNKNOWN,
+            RPCStatusCode.CANCELLED,
+            RPCStatusCode.INTERNAL,
+            RPCStatusCode.ABORTED,
+            RPCStatusCode.DATA_LOSS,
+        }
     except ImportError:
-        return False
-    return isinstance(exc, RPCError) and exc.status == RPCStatusCode.DEADLINE_EXCEEDED
+        TemporalTimeoutError = ()  # type: ignore[assignment,misc]
+        RPCError = ()  # type: ignore[assignment,misc]
+        ambiguous_rpc_statuses = set()
+
+    ambiguous_types = (
+        TimeoutError,
+        ConnectionResetError,
+        BrokenPipeError,
+        ConnectionAbortedError,
+    )
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ambiguous_types) or isinstance(
+            current, TemporalTimeoutError
+        ):
+            return True
+        if isinstance(current, RPCError) and current.status in ambiguous_rpc_statuses:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 @temporal_activity(time_limit=3600, queue="default")
@@ -810,12 +838,17 @@ def execute_evaluation():
                     if is_workflow_already_started(exc):
                         queued_ids.add(eval_id)
                         continue
+                    # Record ambiguity before touching the DB so a DB blip during
+                    # the status check cannot drop the guard and double-bill.
+                    if _is_ambiguous_dispatch_error(exc):
+                        ambiguous_ids.add(eval_id)
                     # If the workflow already completed and moved status off RUNNING,
                     # do not retry with ALLOW_DUPLICATE or reset it.
                     if not UserEvalMetric.objects.filter(
                         id=eval_id, status=StatusType.RUNNING.value
                     ).exists():
                         queued_ids.add(eval_id)
+                        ambiguous_ids.discard(eval_id)
                         continue
                     # Retry once with the same task_id so an accepted start whose
                     # reply was lost returns WorkflowAlreadyStartedError instead of
@@ -825,13 +858,13 @@ def execute_evaluation():
                             args=(eval_task,), task_id=task_id
                         )
                         queued_ids.add(eval_id)
+                        ambiguous_ids.discard(eval_id)
                     except Exception as retry_exc:
                         if is_workflow_already_started(retry_exc):
                             queued_ids.add(eval_id)
+                            ambiguous_ids.discard(eval_id)
                             continue
-                        if _is_ambiguous_dispatch_error(
-                            exc
-                        ) or _is_ambiguous_dispatch_error(retry_exc):
+                        if _is_ambiguous_dispatch_error(retry_exc):
                             ambiguous_ids.add(eval_id)
                         raise
         except Exception:
