@@ -245,11 +245,12 @@ describe("TrendCard chart", () => {
 });
 
 describe("TrendCard with one completed run", () => {
-  const single = (list) =>
+  const single = (list, runDetail = null) =>
     render(
       <ThemeProvider theme={theme}>
         <TrendCard
           runs={list}
+          run={runDetail}
           runId="run-1"
           order={["a", "b"]}
           currentSegments={buildSegments(runTops(runs[2]), {
@@ -276,9 +277,15 @@ describe("TrendCard with one completed run", () => {
       analysed_count: 8,
       distribution: [],
     };
-    single([stopped, runs[2]]);
+    single([stopped, runs[2]], {
+      ...runs[2],
+      run_number: 1,
+      run_count: 2,
+      previous_run_id: null,
+      next_run_id: "run-2",
+    });
     expect(
-      screen.getByText(/^Only one of 2 runs completed so far\./),
+      screen.getByText(/^Only one of the last 2 runs completed so far\./),
     ).toBeInTheDocument();
     expect(screen.queryByText(/One run so far/)).toBeNull();
     expect(screen.getByText(/Run 1 of 2/)).toBeInTheDocument();
@@ -361,11 +368,120 @@ describe("TrendCard with one completed run", () => {
       analysed_count: 0,
       distribution: [],
     };
-    single([empty, runs[2]]);
+    single([empty, runs[2]], {
+      ...runs[2],
+      run_number: 1,
+      run_count: 2,
+      previous_run_id: null,
+      next_run_id: "run-2",
+    });
     expect(
       screen.getByText(/^Only one run has categories so far\./),
     ).toBeInTheDocument();
     expect(screen.queryByText(/completed so far/)).toBeNull();
     expect(screen.getByText(/Run 1 of 2/)).toBeInTheDocument();
+  });
+});
+
+
+describe("TrendCard pager beyond 50 runs", () => {
+  const makeRuns = (count, completedCount = count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `r-${count - i}`,
+      status: i < completedCount ? "completed" : "failed",
+      taxonomy_mode: "classify",
+      created_at: "2026-10-28T06:00:00Z",
+      finished_at: "2026-10-28T06:01:00Z",
+      analysed_count: i < completedCount ? 10 : 0,
+      distribution: i < completedCount ? runs[2].distribution : [],
+    }));
+
+  it("shows exact server run_number and run_count for a run outside the 50-item chart list", () => {
+    const onSelectRun = vi.fn();
+    render(
+      <ThemeProvider theme={theme}>
+        <TrendCard
+          runs={makeRuns(50)}
+          runId="r-3"
+          run={{
+            id: "r-3",
+            created_at: "2026-10-01T06:00:00Z",
+            finished_at: "2026-10-01T06:01:00Z",
+            run_number: 3,
+            run_count: 55,
+            previous_run_id: "r-2",
+            next_run_id: "r-4",
+          }}
+          order={["a", "b"]}
+          onSelectRun={onSelectRun}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText(/Run 3 of 55/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    expect(onSelectRun).toHaveBeenCalledWith("r-2");
+    fireEvent.click(screen.getByRole("button", { name: "Newer" }));
+    expect(onSelectRun).toHaveBeenCalledWith("r-4");
+  });
+
+  it("disables Older when previous_run_id is null and keeps chart-window copy consistent", () => {
+    const list = makeRuns(50, 1);
+    render(
+      <ThemeProvider theme={theme}>
+        <TrendCard
+          runs={list}
+          runId="r-1"
+          run={{
+            id: "r-1",
+            created_at: "2026-10-01T06:00:00Z",
+            finished_at: "2026-10-01T06:01:00Z",
+            run_number: 1,
+            run_count: 55,
+            previous_run_id: null,
+            next_run_id: "r-2",
+          }}
+          order={["a", "b"]}
+          currentSegments={buildSegments(runTops(runs[2]), {
+            order: ["a", "b"],
+          })}
+          onSelectRun={() => {}}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(
+      screen.getByText(/^Only one of the last 50 runs completed so far\./),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Run 1 of 55/)).toBeInTheDocument();
+    expect(screen.queryByText(/of 55 runs completed/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Newer" })).toBeEnabled();
+  });
+
+  it("keeps the pager row mounted with disabled buttons while the selected run is loading", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <TrendCard
+          runs={makeRuns(50)}
+          runId="r-3"
+          run={{
+            id: "r-55",
+            created_at: "2026-10-28T06:00:00Z",
+            finished_at: "2026-10-28T06:01:00Z",
+            run_number: 55,
+            run_count: 55,
+            previous_run_id: "r-54",
+            next_run_id: null,
+          }}
+          order={["a", "b"]}
+          onSelectRun={() => {}}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: "Older" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Newer" })).toBeDisabled();
+    expect(screen.queryByText(/Run 55 of 55/)).toBeNull();
   });
 });
