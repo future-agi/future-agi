@@ -380,6 +380,32 @@ describe("What moved", () => {
     expect(tip).toHaveTextContent("Click to open Refund status");
   });
 
+  it("draws the No problem found step without a topic to open", async () => {
+    const np = {
+      kind: "topic",
+      topic_id: null,
+      np: true,
+      name: "No problem found",
+      value: 3.6,
+    };
+    reads.views.moved = {
+      ...moved,
+      items: [...items.slice(0, 3), np, ...items.slice(3)],
+    };
+    const { onOpen } = setup("moved");
+    expect(screen.getByLabelText(/^No problem found: \+3\.6/)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: /^No problem found/ }),
+    ).toBeNull();
+    fireEvent.click(screen.getByLabelText(/^No problem found/));
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.mouseOver(screen.getByLabelText(/^No problem found/));
+    await expect(
+      screen.findByRole("tooltip", {}, { timeout: 300 }),
+    ).rejects.toThrow();
+    expect(screen.queryByText(/Click to open No problem found/)).toBeNull();
+  });
+
   it("says a topic's share of the votes moved, not how many asked", async () => {
     // Only some sessions have a value of the measure.
     reads.views.moved = {

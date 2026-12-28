@@ -652,6 +652,10 @@ WaterfallColumn.propTypes = {
   unfilteredUnits: PropTypes.string,
 };
 
+// A step opens only when it has a topic behind it ("No problem found" has none).
+const stepOpens = (column) =>
+  column.kind === "step" && Boolean(column.item?.topic_id);
+
 // A step's tooltip: its change split into how the topic was served and how
 // many asked, then where a click goes. With `some`, only some sessions have a
 // value of the measure (a vote): the second part is the topic's share of those,
@@ -694,7 +698,7 @@ function stepTip(column, unit, mode, some) {
     );
   }
   if (item.expected_handoff) lines.push("Handing over is expected here");
-  return { lines, go: openGo(column.name) };
+  return { lines, go: stepOpens(column) ? openGo(column.name) : null };
 }
 
 // What the anchor columns compare: clicking one picks another compare.
@@ -823,7 +827,7 @@ function MovedView({ data, open, compare, filtered = false, units = null }) {
         {model.columns.map((column) => {
           const anchorColumn = column.kind === "start" || column.kind === "end";
           const onClick =
-            column.kind === "step"
+            stepOpens(column)
               ? () => open(column.item)
               : column.kind === "others" && smaller.length
                 ? toggle
