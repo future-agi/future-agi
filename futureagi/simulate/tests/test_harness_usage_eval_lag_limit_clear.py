@@ -232,3 +232,34 @@ def test_sandbox_tick_cap_check_clears_stale_limit_reached_at_when_eval_hold_dra
     assert exceeded_org is False
     assert job.limit_reached_at is None
     assert job.payload["metadata"]["usage_limit"]["error_code"] == "FREE_TIER_LIMIT"
+
+
+@pytest.mark.parametrize("deleting", [False, True])
+def test_sandbox_tick_stops_a_run_whose_spend_cannot_be_priced(monkeypatch, deleting):
+    def unpriced():
+        raise RuntimeError("billing database unavailable")
+
+    job = _make_hosted_job(max_credits=100)
+    _wire_hosted_usage(
+        monkeypatch, job, sim_usd_fn=unpriced, hold_usd_fn=lambda: Decimal("0.0000")
+    )
+    canceled = []
+    monkeypatch.setattr(
+        harness_usage, "_cancel_sandbox_workflow_after_credit_cap", canceled.append
+    )
+    monkeypatch.setattr(
+        harness_usage.transaction, "on_commit", lambda callback: callback()
+    )
+
+    stopped = harness_usage._enforce_run_credit_cap_after_sandbox_tick(
+        job.id, timezone.now(), stop_if_unknown=not deleting
+    )
+
+    # A sandbox that is deleted next has nothing left to stop.
+    assert stopped is not deleting
+    assert canceled == ([] if deleting else [str(job.id)])
+    assert (job.cancel_requested_at is None) is deleting
+    # The customer's limit was not reached, and the run does not say that it was.
+    assert job.limit_reached_at is None
+    code = job.payload["metadata"].get("usage_limit", {}).get("error_code")
+    assert code == (None if deleting else "usage_check_failed")

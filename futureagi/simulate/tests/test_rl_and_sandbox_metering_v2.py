@@ -166,7 +166,9 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
     monkeypatch.setattr(harness_usage.timezone, "now", lambda: moment[0])
     monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
     monkeypatch.setattr(
-        harness_usage, "_enforce_run_credit_cap_after_sandbox_tick", lambda *_: False
+        harness_usage,
+        "_enforce_run_credit_cap_after_sandbox_tick",
+        lambda *_, **__: False,
     )
     monkeypatch.setattr(emitter, "emit", emitted.append)
 

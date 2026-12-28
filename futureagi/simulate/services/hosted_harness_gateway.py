@@ -15642,7 +15642,7 @@ class HostedHarnessGateway:
                     )
             # The last moment the ledger exists: after the delete there is nothing to ask.
             _read_harness_spend(attempt, sandbox)
-            _read_harness_usage(attempt, sandbox)
+            _read_harness_usage(attempt, sandbox, deleting=True)
             absent = self.client.delete(sandbox, timeout=120, wait=True)
             if not absent:
                 try:
@@ -16636,8 +16636,11 @@ def refusal_failure(observation: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
-    """Recover the structured ALK journal during polling and before teardown."""
+def _read_harness_usage(
+    attempt: HostedHarnessAttempt, sandbox, *, deleting: bool = False
+) -> bool:
+    """Recover the structured ALK journal during polling and before teardown,
+    which ``deleting`` tells apart."""
     from simulate.serializers.harness_usage import HarnessUsageRequestSerializer
     from simulate.services.harness_usage import (
         record_harness_usage,
@@ -16645,7 +16648,7 @@ def _read_harness_usage(attempt: HostedHarnessAttempt, sandbox) -> bool:
     )
 
     # Elapsed-seconds runtime ticks are not guest activity and must not suppress poll backoff.
-    record_sandbox_runtime(attempt)
+    record_sandbox_runtime(attempt, deleting=deleting)
 
     try:
         body = read_file_head(

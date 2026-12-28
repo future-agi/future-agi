@@ -57,7 +57,7 @@ from simulate.services.voice_billing import (
     native_voice_provider_cost_from_fields,
     voice_sim_seconds_to_minutes,
 )
-from tfc.ee_gating import is_oss
+from tfc.ee_gating import is_oss, org_uses_v2_first
 
 _ACTIONS = frozenset({"agent_fix", "harness_authoring", "text_call", "voice_call"})
 _REPORT_KEY = "usage_reports"
@@ -158,13 +158,7 @@ def _org_uses_v2_pricing(org_id: str | None) -> bool:
     is absent (OSS mode). Runtime lookup errors propagate so callers fail closed
     rather than misrouting billing.
     """
-    if not org_id:
-        return True
-    try:
-        from tfc.ee_gating import org_uses_v2_first
-    except ImportError:
-        return True
-    return org_uses_v2_first(str(org_id))
+    return org_uses_v2_first(str(org_id)) if org_id else True
 
 
 def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
@@ -176,7 +170,8 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     and resolves to ``Decimal("0")`` for V2 orgs (never falling back to legacy V1
     tariffs); voice simulation is priced uniformly via active sandbox compute and
     model credits. Legacy V1 paid orgs return ``None`` here so they continue to
-    resolve against legacy V1 tariffs without double-charging.
+    resolve against legacy V1 tariffs without double-charging. An error while the
+    org's plan is read propagates: another plan's rate would misstate its spend.
     """
     try:
         from ee.cloud.billing import pricing_v2 as pv2
@@ -223,7 +218,7 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
                 state = billing_v2_views.state_for(org, sub, cat)
                 if isinstance(state, dict) and state.get("plan"):
                     v2_plan = str(state["plan"])
-        except Exception:  # noqa: BLE001 - transient plan lookup failure must not block admission/estimates
+        except ImportError:
             logger.warning("v2_plan_lookup_skipped org_id=%s", org_id, exc_info=True)
 
     base_usd: Decimal | None = None
@@ -3598,8 +3593,15 @@ def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
             )
 
 
-def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bool:
-    """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached."""
+def _enforce_run_credit_cap_after_sandbox_tick(
+    job_id: Any, now: datetime, *, stop_if_unknown: bool = True
+) -> bool:
+    """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached.
+
+    A run whose spend cannot be priced is stopped too, as ``usage_check_failed``,
+    which Resume accepts. ``stop_if_unknown`` is False for a run whose sandbox is
+    being deleted: nothing is left to stop, and its result must stay as it is.
+    """
     if not is_cloud_billing_active():
         return False
     from simulate.services.hosted_harness import (
@@ -3624,8 +3626,23 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
                 projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
         except Exception:
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
-            return False
-        if projected_credits < max_credits:
+            if not stop_if_unknown:
+                return False
+            refusal = {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+            }
+        else:
+            refusal = {
+                "allowed": False,
+                "error_code": "RUN_CREDIT_LIMIT",
+                "reason": f"This run reached its limit of {max_credits} credits.",
+                "current_usage": spent_credits,
+                "limit": float(max_credits),
+            }
+        limit_reached = refusal["error_code"] == "RUN_CREDIT_LIMIT"
+        if limit_reached and projected_credits < max_credits:
             tick_update_fields: list[str] = []
             if job.limit_reached_at is not None:
                 job.limit_reached_at = None
@@ -3644,16 +3661,10 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
                 job.save(update_fields=tick_update_fields)
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
-        metadata["usage_limit"] = {
-            "allowed": False,
-            "error_code": "RUN_CREDIT_LIMIT",
-            "reason": f"This run reached its limit of {max_credits} credits.",
-            "current_usage": spent_credits,
-            "limit": float(max_credits),
-        }
+        metadata["usage_limit"] = refusal
         job.payload = {**(job.payload or {}), "metadata": metadata}
         update_fields = ["payload", "updated_at"]
-        if job.limit_reached_at is None:
+        if limit_reached and job.limit_reached_at is None:
             job.limit_reached_at = now
             update_fields.append("limit_reached_at")
         should_signal_cancel = False
@@ -3685,9 +3696,11 @@ def record_sandbox_runtime(
     ram_gib: Decimal | float | int | None = None,
     ttl_seconds: int | None = None,
     ended_at: datetime | None = None,
+    deleting: bool = False,
 ) -> None:
     """Observe active sandbox runtime and queue commit-safe, idempotent V2 sandbox
-    compute metering intervals (``sandbox_vcpu_seconds`` and ``sandbox_ram_gib_seconds``)."""
+    compute metering intervals (``sandbox_vcpu_seconds`` and ``sandbox_ram_gib_seconds``).
+    ``deleting`` says that the sandbox is deleted next."""
     now = timezone.now()
     attempt_id = attempt.id
     job_id = attempt.job_id
@@ -3792,7 +3805,9 @@ def record_sandbox_runtime(
             )
 
     if should_check_cap:
-        _enforce_run_credit_cap_after_sandbox_tick(job_id, now)
+        _enforce_run_credit_cap_after_sandbox_tick(
+            job_id, now, stop_if_unknown=not deleting
+        )
 
 
 _EPOCH_RATE_REDIS: dict[str, Any] = {}
