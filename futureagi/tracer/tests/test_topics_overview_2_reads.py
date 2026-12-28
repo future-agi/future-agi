@@ -271,7 +271,7 @@ def test_the_list_counts_each_topic_and_folds_merged_and_hidden(world):
     assert refunds["has_children"] is True
     assert refunds["chips"] == ["costs_most"]
 
-    # Old billing's units count under Billing; its users are added.
+    # Old billing's units count under Billing; each user is counted once.
     assert billing["sessions"] == 5
     assert billing["users"] == 3
     assert billing["outcomes"]["resolved"] == 3
@@ -304,6 +304,121 @@ def test_the_list_counts_other_and_totals(world):
     assert result["totals"]["measure"]["previous"] == pytest.approx(5 / 7)
     assert result["totals"]["measure"]["delta"] == pytest.approx(9 / 16 - 5 / 7)
     assert result["no_problem"] is None and result["feelings"] is None
+
+
+def aggregates(world, **kwargs):
+    return analytics.topic_aggregates(
+        world["project"],
+        "want",
+        window=WINDOW,
+        unit_ids=None,
+        measure_id="resolution_rate",
+        _stamp="stamp",
+        **kwargs,
+    )
+
+
+def test_a_user_in_a_merged_topic_and_its_target_counts_once(world):
+    project = world["project"]
+    old_billing = Topic.objects.get(project=project, name="Old billing")
+    # u1 is in Billing already.
+    fact(project, old_billing, at(hours=4), user="u1")
+
+    billing = by_name(overview(world))["Billing"]
+    page = detail(world, "billing")
+
+    # u1, u4 and u5: not Billing's 2 and Old billing's 2 added.
+    assert billing["users"] == 3
+    assert page["topic"]["users"] == cell(page, "users")["value"] == 3
+
+
+def test_a_narrowed_read_counts_a_merged_topics_users_once(world):
+    project, billing = world["project"], world["billing"]
+    old_billing = Topic.objects.get(project=project, name="Old billing")
+    fact(project, old_billing, at(hours=4), user="u1")
+
+    groups = aggregates(world, topic_ids=[str(billing.id)])
+
+    assert groups[str(billing.id)]["users"] == 3
+
+
+def test_a_user_in_a_hidden_topic_and_other_counts_once(world):
+    # u6 is in Hidden, which counts as Other.
+    fact(world["project"], None, at(hours=4), user="u6")
+
+    # u6 and u7.
+    assert overview(world)["other"]["users"] == 2
+
+
+def test_hidden_users_count_once_under_the_lenss_other_topic(world):
+    project = world["project"]
+    other = topic(project, "Other", first_seen_at=at(days=30))
+    # u6 is in Hidden too.
+    fact(project, other, at(hours=4), user="u6")
+
+    groups = aggregates(world)
+    strip = analytics.topic_users(
+        project, "want", str(other.id), window=WINDOW, stamp="stamp"
+    )
+
+    # u6 and u7 on the row; the page's strip counts Other's own units alone.
+    assert groups[str(other.id)]["users"] == 2
+    assert strip[other.id] == 1
+
+
+def test_a_sub_topic_read_alone_counts_its_users_once(world):
+    project, partial = world["project"], world["partial"]
+    old_partial = topic(
+        project,
+        "Old partial",
+        status=TopicStatus.MERGED,
+        merged_into=partial,
+        first_seen_at=at(days=30),
+    )
+    # u2 is in Partial refunds already (as a part of Refunds).
+    fact(project, old_partial, at(hours=4), user="u2")
+
+    groups = aggregates(world, topic_ids=[str(partial.id)], under=str(partial.id))
+
+    assert groups[str(partial.id)]["users"] == 1
+
+
+def test_a_two_hop_merge_counts_under_the_live_topic_once(world):
+    project, billing = world["project"], world["billing"]
+    old_billing = Topic.objects.get(project=project, name="Old billing")
+    older = topic(
+        project,
+        "Older billing",
+        status=TopicStatus.MERGED,
+        merged_into=old_billing,
+        first_seen_at=at(days=30),
+    )
+    # u4 is in Billing already.
+    fact(project, older, at(hours=4), user="u4")
+
+    row = aggregates(world)[str(billing.id)]
+
+    # Billing's 3, Old billing's 2 and Older billing's 1; u1, u4 and u5.
+    assert (row["n"], row["users"]) == (6, 3)
+
+
+def test_a_topic_merged_into_a_hidden_one_counts_under_other_once(world):
+    project = world["project"]
+    hidden = Topic.objects.get(project=project, name="Hidden")
+    into_hidden = topic(
+        project,
+        "Into hidden",
+        status=TopicStatus.MERGED,
+        merged_into=hidden,
+        first_seen_at=at(days=30),
+    )
+    # u6 is in Hidden already.
+    fact(project, into_hidden, at(hours=4), user="u6")
+
+    row = aggregates(world)[None]
+
+    # Hidden's 2, Other's own 2 and Into hidden's 1; u6 and u7.
+    assert (row["n"], row["users"]) == (5, 2)
 
 
 def test_the_trend_counts_each_day_to_the_window_end(world):
@@ -675,27 +790,34 @@ def test_only_topics_that_are_not_open_have_no_rows_and_no_reads(world, monkeypa
     assert rows == []
 
 
-def test_the_other_topics_users_are_the_whole_lenss_copy(world, monkeypatch):
-    """Its page's number strip counts them from the read its row made, which
-    takes the hidden and unsorted units too, so reads every topic."""
+def test_the_lists_prefetch_warms_the_copy_the_list_reads(world, monkeypatch):
+    """The overview's prefetch of the users keeps the folded copy the list's
+    own read then takes: the users are read once."""
     project = world["project"]
     other = topic(project, "Other", first_seen_at=at(days=30))
     fact(project, other, at(hours=6), user="u9")
     counted = []
     real = analytics._users_by_topic
 
-    def users(*args):
+    def users(*args, **kwargs):
         counted.append(1)
-        return real(*args)
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(analytics, "_users_by_topic", users)
     every = analytics.shared_users(
         project, "want", window=WINDOW, unit_ids=None, stamp="stamp"
     )
-    strip = analytics.topic_users(
-        project, "want", str(other.id), window=WINDOW, stamp="stamp"
+    groups = analytics.topic_aggregates(
+        project,
+        "want",
+        window=WINDOW,
+        unit_ids=None,
+        measure_id="resolution_rate",
+        _stamp="stamp",
     )
-    assert strip == every and counted == [1]
+    assert counted == [1]
+    # u9 in Other, u6 hidden, u7 unsorted.
+    assert groups[str(other.id)]["users"] == every[str(other.id)] == 3
 
 
 def test_which_rates_are_read_off_the_shared_counts():

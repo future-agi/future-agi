@@ -29,8 +29,8 @@ from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, F, Max, Min, Q, Sum
-from django.db.models.functions import TruncDate
+from django.db.models import Case, CharField, Count, F, Max, Min, Q, Sum, Value, When
+from django.db.models.functions import Cast, TruncDate
 
 from tracer.services.topics import (
     first_seen,
@@ -1481,21 +1481,18 @@ def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
 def topic_users(
     project, lens: str, topic_id: str, *, window, stamp: str | None
 ) -> dict:
-    """``topic_aggregates``' distinct users of one topic (by raw topic id),
-    under the copy it keeps them in: a topic page's row and its number strip
-    count them once."""
+    """The distinct users of one topic's assignments by raw topic id, as a
+    topic page's number strip looks its own up (the Other topic's own units
+    only)."""
     ids = [str(topic_id)]
-    if catch_all(project, lens) == ids[0]:
-        # The Other topic's read takes the hidden and unsorted units too.
-        ids = []
-    qs = _store().assignments(project, lens, window=window, topic_ids=ids or None)
+    qs = _store().assignments(project, lens, window=window, topic_ids=ids)
 
     def users() -> dict:
         return _users_by_topic(qs, project, window)
 
     if stamp is None:
         return users()
-    request = _aggregate_request(window, None, ids or None)
+    request = _aggregate_request(window, None, ids)
     return shared_read("users", project, lens, request, users, stamp=stamp)
 
 
@@ -1600,7 +1597,6 @@ def _derive(rows, measure_id: str | None, units: str = "n") -> None:
 
 ADDITIVE = (
     "n",
-    "users",
     "no_tool",
     "silent",
     "errored",
@@ -1615,16 +1611,14 @@ ADDITIVE = (
 
 def _merge_targets(project, lens: str, topic_ids) -> dict[str, str]:
     """{merged topic id: the live topic it went into} for the ids given."""
-    from tracer.models.topics import Topic
-
-    ids = [str(t) for t in topic_ids if t]
+    ids = {str(t) for t in topic_ids if t}
     if not ids:
         return {}
-    merged = Topic.objects.filter(project=project, id__in=ids, status="merged")
-    if not merged.exists():
-        return {}
-    store = _store()
-    return {str(t.id): str(store.resolve_topic(t).id) for t in merged}
+    return {
+        str(raw): str(target)
+        for raw, target in _store().merge_map(project, lens).items()
+        if str(raw) in ids
+    }
 
 
 def catch_all(project, lens: str) -> str | None:
@@ -1659,7 +1653,29 @@ def _hidden(project, topic_ids) -> set[str]:
     }
 
 
-def _users_by_topic(qs, project, window) -> dict:
+def _fold_keys(project, lens: str, other: str | None) -> dict[str | None, str | None]:
+    """{raw topic id | None: the key its units count under}, for those that
+    fold: a merged topic under the live topic it went into (``merge_map``),
+    and a hidden topic, one merged into a hidden topic and the unsorted units
+    (None) under ``other``. Read off the lens's topics alone, so a row's
+    units and its users fold by one map."""
+    from tracer.models.topics import Topic
+
+    hidden = {
+        str(t)
+        for t in Topic.objects.filter(
+            project=project, lens=lens, status="hidden"
+        ).values_list("id", flat=True)
+    }
+    fold: dict[str | None, str | None] = {None: other}
+    for raw, target in _store().merge_map(project, lens).items():
+        fold[str(raw)] = other if str(target) in hidden else str(target)
+    for raw in hidden:
+        fold[raw] = other
+    return fold
+
+
+def _users_by_topic(qs, project, window, key: Any = None) -> dict:
     """{raw topic id | None: distinct users} over the assignments ``qs`` (of
     ``window``), a topic without a user left out. Read on its own: a
     distinct count inside the grouped read makes the database sort every
@@ -1667,7 +1683,9 @@ def _users_by_topic(qs, project, window) -> dict:
     store reads a window's facts (the project, live, the window), so both
     sides read their narrow covering indexes alone, and each topic's
     (topic, user) pairs are hashed once, then counted. Assignments that can
-    match nothing (hub filters that keep no unit) have no users."""
+    match nothing (hub filters that keep no unit) have no users. With ``key``
+    (an expression of the assignment) each person counts once per key
+    instead of per raw topic id."""
     from django.db import connections
 
     store = _store()
@@ -1675,7 +1693,10 @@ def _users_by_topic(qs, project, window) -> dict:
         store.with_fact_scope(qs, project, window)
         .exclude(fact__user_id="")
         .order_by()
-        .values(u_topic=F("topic_id"), u_user=F("fact__user_id"))
+        .values(
+            u_topic=F("topic_id") if key is None else key,
+            u_user=F("fact__user_id"),
+        )
         .distinct()
     )
     sql, params = store.sql_of(pairs)
@@ -1739,18 +1760,57 @@ def _aggregate_request(window, unit_ids, topic_ids) -> dict:
     }
 
 
-def shared_users(project, lens: str, *, window, unit_ids, stamp: str) -> dict:
-    """The lens's distinct users by topic in the window, kept as
-    ``topic_aggregates`` keeps them (so a prefetch serves it)."""
-    qs = _store().assignments(project, lens, window=window, unit_ids=unit_ids)
-    return shared_read(
-        "users",
-        project,
-        lens,
-        _aggregate_request(window, unit_ids, None),
-        lambda: _users_by_topic(qs, project, window),
-        stamp=stamp,
-    )
+def shared_users(
+    project,
+    lens: str,
+    *,
+    window,
+    unit_ids,
+    stamp: str | None,
+    topic_ids=None,
+    under: str | None = None,
+    fold: dict | None = None,
+) -> dict:
+    """{key: distinct users} of the lens's assignments in the window, each
+    person once under the key their topic folds to (``fold``, else
+    ``_fold_keys`` with the lens's Other topic for the whole lens and none
+    for a narrowed read); ``under``, a sub-topic read alone, takes them all.
+    Kept as ``topic_aggregates`` reads them, so the overview's prefetch warms
+    the list's copy."""
+
+    def users() -> dict:
+        qs = _store().assignments(
+            project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+        )
+        if under:
+            key: Any = Value(str(under), output_field=CharField())
+        else:
+            keys = fold
+            if keys is None:
+                other = catch_all(project, lens) if topic_ids is None else None
+                keys = _fold_keys(project, lens, other)
+            # One branch per key: the raw ids that fold into it, at once.
+            into: dict[str | None, list[str]] = {}
+            for raw, to in keys.items():
+                if raw is not None:
+                    into.setdefault(to, []).append(raw)
+            unsorted = Value(keys.get(None), output_field=CharField())
+            key = Case(
+                When(topic_id__isnull=True, then=unsorted),
+                *[
+                    When(topic_id__in=raws, then=Value(to, output_field=CharField()))
+                    for to, raws in into.items()
+                ],
+                default=Cast("topic_id", CharField()),
+                output_field=CharField(),
+            )
+        found = _users_by_topic(qs, project, window, key=key)
+        return {None if k is None else str(k): n for k, n in found.items()}
+
+    if stamp is None:
+        return users()
+    payload = {**_aggregate_request(window, unit_ids, topic_ids), "under": under}
+    return shared_read("folded-users", project, lens, payload, users, stamp=stamp)
 
 
 def topic_aggregates(
@@ -1766,10 +1826,10 @@ def topic_aggregates(
     _stamp: str | None = None,
 ) -> dict:
     """{topic_id | None: counts} over the lens's assignments in the window:
-    units, users (unless ``with_users`` is False), the five outcome buckets,
-    the four feelings, no-tool, silent, errored, the four signals, cost, and
-    the measure's aggregates (with its ``value``). Merged topics count under
-    the topic they went into; hidden topics count as Other (None), or under
+    units, users (each person once per row; unless ``with_users`` is False),
+    the five outcome buckets, the four feelings, no-tool, silent, errored,
+    the four signals, cost, and the measure's aggregates (with its
+    ``value``). Merged topics count under the topic they went into; hidden topics count as Other (None), or under
     the lens's own Other topic when it has one, as its row, its page and its
     daily bars all read it. ``under`` is the one topic read when that is a
     sub-topic: its units, which are its topic's too, count under it.
@@ -1784,6 +1844,8 @@ def topic_aggregates(
         other = None
     # The Other topic also takes the hidden and unsorted units: read them.
     read_ids = None if other else topic_ids
+    # What each raw topic counts under, for its units and its users alike.
+    fold = _fold_keys(project, lens, other)
     qs = store.assignments(
         project,
         lens,
@@ -1808,12 +1870,21 @@ def topic_aggregates(
             measure_id=read_measure,
         )
 
-    def users() -> dict:
-        return _users_by_topic(qs, project, window)
+    def read_users() -> dict:
+        return shared_users(
+            project,
+            lens,
+            window=window,
+            unit_ids=unit_ids,
+            stamp=_stamp,
+            topic_ids=read_ids,
+            under=under,
+            fold=fold,
+        )
 
     if _stamp is None:
         rows = grouped()
-        found_users = users() if with_users else {}
+        found_users = read_users() if with_users else {}
     else:
 
         def read_rows() -> list[dict]:
@@ -1826,32 +1897,18 @@ def topic_aggregates(
                 stamp=_stamp,
             )
 
-        def read_users() -> dict:
-            return shared_read("users", project, lens, request, users, stamp=_stamp)
-
         if with_users:
             # Neither needs the other: both at once, then from their copies.
             prefetch([read_rows, read_users])
         rows = read_rows()
         found_users = read_users() if with_users else {}
-    if with_users:
-        for row in rows:
-            row["users"] = found_users.get(row["topic_id"], 0)
     _derive(rows, measure_id)
-    raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
-    alias = _merge_targets(project, lens, raw_ids)
-    hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
 
     groups: dict = {}
     members: dict = {}
     for row in rows:
         raw = None if row["topic_id"] is None else str(row["topic_id"])
-        key = alias.get(raw, raw) if raw is not None else None
-        if key in hidden:
-            key = None
-        if key is None:
-            key = other
-        key = under or key
+        key = under or fold.get(raw, raw)
         members.setdefault(key, []).append(raw)
         group = groups.get(key)
         if group is None:
@@ -1870,6 +1927,8 @@ def topic_aggregates(
     if other and wanted is not None:
         groups = {key: group for key, group in groups.items() if key in wanted}
     for key, group in groups.items():
+        if with_users:
+            group["users"] = found_users.get(None if key is None else str(key), 0)
         folded = group.pop("_folded", False)
         if measure_id and folded:
             kind = measures.kind_of(measure_id)
