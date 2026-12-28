@@ -755,6 +755,39 @@ def test_generate_scenario_passes_no_of_rows_limit_to_get_transcripts(
 
 
 @pytest.mark.django_db
+def test_generate_scenario_refuses_a_legacy_session_select_all_row(
+    auth_client, observe_project, trace_session, workspace, monkeypatch
+):
+    agent = _linked_agent(observe_project, workspace, owner=None)
+    replay_session = ReplaySession.no_workspace_objects.create(
+        project=observe_project,
+        replay_type="session",
+        ids=[str(trace_session.id)],
+        select_all=True,
+        current_step=ReplaySessionStep.INIT,
+    )
+    calls = _stub_generation(monkeypatch, agent)
+
+    def never(**_kwargs):
+        raise AssertionError("get_transcripts must not run")
+
+    monkeypatch.setattr("tracer.views.replay_session.get_transcripts", never)
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{replay_session.id}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "This page is out of date." in response.content.decode()
+    assert calls == []
+    replay_session.refresh_from_db()
+    assert replay_session.current_step == ReplaySessionStep.INIT
+    assert replay_session.scenario_id is None
+
+
+@pytest.mark.django_db
 def test_generate_scenario_marks_scenario_failed_on_confirmed_absent_workflow_and_retry(
     auth_client, observe_project, trace_session, workspace, monkeypatch
 ):

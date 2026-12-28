@@ -32,6 +32,7 @@ from tracer.models.replay_session import (
     ReplayType,
 )
 from tracer.serializers.replay_session import (
+    STALE_SELECT_ALL_MESSAGE,
     CreateReplaySessionResponseSerializer,
     CreateReplaySessionSerializer,
     GenerateScenarioSerializer,
@@ -286,6 +287,13 @@ class ReplaySessionView(ViewSet):
 
         try:
             replay_session = self.get_queryset().select_related("project").get(id=pk)
+            # A legacy session select-all row has no stored set; reading it
+            # would replay the whole project.
+            if (
+                replay_session.select_all
+                and replay_session.replay_type == ReplayType.SESSION
+            ):
+                return self._gm.bad_request(STALE_SELECT_ALL_MESSAGE)
 
             project = replay_session.project
             check_ee_feature(
