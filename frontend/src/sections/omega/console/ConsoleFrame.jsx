@@ -33,11 +33,13 @@ import {
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import { CONSOLE_LABEL, SIGN_IN_LABEL, consoleGateCopy } from "./console-copy";
+import ConsoleReauthNotice from "./ConsoleReauthNotice";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
+import { useConsoleReauth } from "./use-console-reauth";
 import { useHostNavigateMessages } from "./use-host-navigate";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
@@ -95,22 +97,61 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
-  const copy = useMemo(() => {
+  const { onStatusChange: keyStatusChange, forgetFailure } = key;
+  const needsReauth = key.mintFailure === MINT_STATE.REAUTH;
+  const [opening, setOpening] = useState(0);
+  // An open Console asks for its next key in place and keeps what the person
+  // typed. One that never opened is loaded afresh.
+  const onConfirmed = useCallback(() => {
+    forgetFailure();
+    if (!connected) setOpening((n) => n + 1);
+  }, [connected, forgetFailure]);
+  const reauth = useConsoleReauth({
+    needed: needsReauth,
+    open: connected,
+    mintAssertion: mintAssertion || fallbackMinter,
+    onConfirmed,
+  });
+  const words = useMemo(() => {
     // The no-answer panel names, for an admin, where this frame looked for
     // the Console.
-    const words = consoleGateCopy(key.mintFailure, { src, admin });
+    const gate = consoleGateCopy(key.mintFailure, { src, admin });
     // Waiting for the Console to confirm its key is still part of opening it,
     // so the pending panel keeps the same words.
-    return { ...words, checking: words.connecting };
+    return { ...gate, checking: gate.connecting };
   }, [key.mintFailure, src, admin]);
+  // Reconnect brings no key back while the person has to act first.
+  let nextStep = null;
+  if (needsReauth) nextStep = reauth.action;
+  else if (key.mintFailure === MINT_STATE.SIGNED_OUT)
+    nextStep = { label: SIGN_IN_LABEL, onClick: reauth.signIn };
+  const copy = nextStep
+    ? {
+        ...words,
+        needsKey: needsReauth ? reauth.copy : words.needsKey,
+        action: (shown) =>
+          shown === EMBED_STATUS.needsKey ? nextStep : undefined,
+      }
+    : words;
 
-  const { onStatusChange: keyStatusChange } = key;
   const onStatusChange = useCallback(
     (next) => {
       setStatus(next);
       keyStatusChange(next);
     },
     [keyStatusChange],
+  );
+
+  const { report } = telemetry;
+  const onTelemetry = useCallback(
+    (message) => {
+      // The Console's own step-up renews the same sign-in.
+      if (message?.kind === "reauth" && message.state === "done") {
+        forgetFailure();
+      }
+      report(message);
+    },
+    [report, forgetFailure],
   );
 
   const onBadge = useCallback((count) => {
@@ -207,7 +248,11 @@ export default function ConsoleFrame({
       <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
+      {needsReauth && connected ? (
+        <ConsoleReauthNotice text={reauth.copy.notice} action={reauth.action} />
+      ) : null}
       <EmbeddedSurface
+        key={opening}
         src={src}
         expectedOrigin={expectedOrigin || undefined}
         getToken={key.getToken}
@@ -237,11 +282,12 @@ export default function ConsoleFrame({
         // Console, and an in-place reload is a new document to confirm.
         requireDoc
         onStatusChange={onStatusChange}
-        onTelemetry={telemetry.report}
+        onTelemetry={onTelemetry}
         onBadge={onBadge}
         allow={frame.allow}
         sandbox={frame.sandbox}
       />
+      {reauth.dialog}
     </Box>
   );
 }

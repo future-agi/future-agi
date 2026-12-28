@@ -1,0 +1,417 @@
+// The exchange asks for a recent password or passkey check (401
+// omega_reauthentication_required) while the person is still signed in. The
+// page, its hooks, the key minter, the step-up and the host's axios instance
+// are the real ones; only the network below axios is played.
+import React from "react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { HelmetProvider } from "react-helmet-async";
+import { AxiosError } from "axios";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import axiosInstance from "src/utils/axios";
+
+import ConsoleFramePage from "../ConsoleFramePage";
+
+const webauthn = vi.hoisted(() => ({ supported: false }));
+vi.mock("@simplewebauthn/browser", () => ({
+  browserSupportsWebAuthn: () => webauthn.supported,
+  startAuthentication: async () => ({ id: "cred", response: {} }),
+}));
+vi.mock("../console-chrome-link", () => ({
+  useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: null, currentOrganizationRole: null }),
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    wsLevel: null,
+    currentWorkspaceRole: null,
+    currentWorkspaceId: null,
+  }),
+}));
+
+const ORIGIN = window.location.origin;
+const DOC = "AAECAwQFBgcICQoLDA0ODw";
+const NEW_DOC = "m4gLqkrE04O3BMKxGKKPFg";
+const TOKEN = "omega_delegate_eyJ.console.sig";
+const EXCHANGE = "/accounts/omega/session-exchange/";
+const PASSWORD = "/accounts/step-up/password/";
+const PASSKEY_OPTIONS = "/accounts/step-up/passkey/options/";
+const PASSKEY = "/accounts/step-up/passkey/";
+const STATUS = "/accounts/step-up/status/";
+const ROUTE = "/dashboard/console/memory?tab=facts";
+
+const refusal = (status, code, message = "Refused") => ({
+  status,
+  data: { status: false, code, detail: message, message, error: message },
+});
+const TOO_OLD = refusal(
+  401,
+  "omega_reauthentication_required",
+  "Sign in again to use Omega.",
+);
+const methods = (value) => ({
+  status: 200,
+  data: {
+    stepped_up: false,
+    stepped_up_until: null,
+    window_seconds: 600,
+    methods: { password: false, passkey: false, sso: true, ...value },
+  },
+});
+
+// The server: `fresh` says whether the exchange accepts the session.
+let server;
+let calls;
+let adapter;
+const answer = (path) => {
+  if (path === EXCHANGE) {
+    return server.fresh
+      ? {
+          status: 200,
+          data: { accessToken: TOKEN, tokenType: "Bearer", expiresIn: 45 },
+        }
+      : TOO_OLD;
+  }
+  if (path === STATUS) return server.status;
+  if (path === PASSKEY_OPTIONS)
+    return { status: 200, data: { challenge: "abc", session_id: "s1" } };
+  if (path === PASSWORD || path === PASSKEY) return server.stepUp();
+  return { status: 404, data: {} };
+};
+const callsTo = (path) => calls.filter((call) => call.path === path);
+
+let location;
+function LocationProbe() {
+  location = useLocation();
+  return null;
+}
+const logout = vi.fn(async () => {});
+
+const renderPage = () => {
+  render(
+    <HelmetProvider>
+      <ThemeProvider theme={createTheme()}>
+        <AuthContext.Provider
+          value={{ user: { id: "u1" }, authenticated: true, logout }}
+        >
+          <MemoryRouter initialEntries={[ROUTE]}>
+            <LocationProbe />
+            <Routes>
+              <Route
+                path="/dashboard/console/*"
+                element={<ConsoleFramePage />}
+              />
+              <Route path="*" element={<div data-testid="elsewhere" />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </ThemeProvider>
+    </HelmetProvider>,
+  );
+};
+
+const frame = () => screen.getByTestId("omega-embed-frame");
+const pageState = () => screen.getByTestId("omega-tab-console").dataset.state;
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const listen = () => {
+  act(() => fireEvent.load(frame()));
+  const posted = [];
+  vi.spyOn(frame().contentWindow, "postMessage").mockImplementation((message) =>
+    posted.push(message),
+  );
+  return posted;
+};
+const post = (data) =>
+  act(async () => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data,
+        origin: ORIGIN,
+        source: frame().contentWindow,
+      }),
+    );
+    await flush();
+    await flush();
+  });
+const hello = (doc = DOC) =>
+  post({ type: "embed.hello", protocol: "omega-embed/1", doc });
+const ready = (doc = DOC) => post({ type: "embed.gate", state: "ready", doc });
+const keysIn = (posted) => posted.filter((m) => m.type === "embed.key");
+
+const openConsole = async () => {
+  renderPage();
+  const posted = listen();
+  await hello();
+  await waitFor(() => expect(keysIn(posted)).toHaveLength(1));
+  await ready();
+  expect(pageState()).toBe("connected");
+  return posted;
+};
+const typePassword = async (value) => {
+  fireEvent.change(await screen.findByLabelText("Password"), {
+    target: { value },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+};
+
+// The host loads its API contract with the first request; it is large.
+beforeAll(loadOpenApiContract, 60_000);
+
+beforeEach(() => {
+  calls = [];
+  webauthn.supported = false;
+  logout.mockClear();
+  server = {
+    fresh: false,
+    status: methods({ password: true }),
+    stepUp: () => {
+      server.fresh = true;
+      return {
+        status: 200,
+        data: { stepped_up_until: "2030-01-01T00:00:00+00:00" },
+      };
+    },
+  };
+  adapter = axiosInstance.defaults.adapter;
+  axiosInstance.defaults.adapter = async (config) => {
+    const path = new URL(config.url, "http://api.invalid").pathname;
+    calls.push({ path, body: config.data ? JSON.parse(config.data) : null });
+    const response = { headers: {}, statusText: "", config, ...answer(path) };
+    if (response.status < 400) return response;
+    throw new AxiosError("refused", "ERR", config, {}, response);
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("Not found", { status: 404 })),
+  );
+});
+
+afterEach(() => {
+  axiosInstance.defaults.adapter = adapter;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("opening the Console long after the last sign-in", () => {
+  it("asks to confirm, never says the session ended, and opens once confirmed", async () => {
+    renderPage();
+    listen();
+    await hello();
+
+    expect(
+      await screen.findByText("Confirm it's you to open Omega Console"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/session has ended/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reconnect" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm it's you" }));
+    await typePassword("right");
+    await waitFor(() => expect(pageState()).toBe("connecting"));
+    expect(callsTo(PASSWORD).map((c) => c.body)).toEqual([
+      { password: "right" },
+    ]);
+
+    const posted = listen();
+    await hello(NEW_DOC);
+    await waitFor(() => expect(keysIn(posted)).toHaveLength(1));
+    await ready(NEW_DOC);
+    expect(pageState()).toBe("connected");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the sign-in gets too old while the Console is open", () => {
+  it("shows the prompt over the page at once, keeps the frame, and hands out keys again without a reload", async () => {
+    server.fresh = true;
+    const posted = await openConsole();
+    const element = frame();
+
+    server.fresh = false;
+    await hello();
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    expect(frame()).toBe(element);
+    expect(pageState()).toBe("connected");
+    expect(window.getComputedStyle(element).visibility).toBe("visible");
+    // The Console keeps asking; the server is not asked again.
+    const asked = callsTo(EXCHANGE).length;
+    await hello();
+    expect(callsTo(EXCHANGE)).toHaveLength(asked);
+
+    await typePassword("right");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+    await hello();
+    await waitFor(() => expect(keysIn(posted)).toHaveLength(2));
+    expect(keysIn(posted)[1].doc).toBe(DOC);
+    expect(frame()).toBe(element);
+    expect(pageState()).toBe("connected");
+  });
+
+  it("keeps a line with the button when the prompt is closed", async () => {
+    server.fresh = true;
+    await openConsole();
+    server.fresh = false;
+    await hello();
+    await screen.findByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("omega-console-reauth-notice")).toHaveTextContent(
+      "Confirm it's you to keep using Omega Console",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Confirm it's you" }));
+    expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+  });
+
+  it("lets the person try again after a wrong password", async () => {
+    server.fresh = true;
+    await openConsole();
+    server.fresh = false;
+    const accept = server.stepUp;
+    server.stepUp = () => ({
+      status: 400,
+      data: { error: "No", error_code: "step_up_invalid" },
+    });
+    await hello();
+    await typePassword("wrong");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We couldn't confirm it's you",
+    );
+    server.stepUp = accept;
+    await typePassword("right");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+  });
+
+  it("asks an account without a password for its passkey only", async () => {
+    webauthn.supported = true;
+    server.fresh = true;
+    server.status = methods({ passkey: true });
+    await openConsole();
+    server.fresh = false;
+    await hello();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use a passkey" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(callsTo(PASSKEY)).toHaveLength(1);
+    expect(callsTo(PASSWORD)).toHaveLength(0);
+    expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+  });
+
+  it("goes on by itself when another tab confirmed the session", async () => {
+    server.fresh = true;
+    const posted = await openConsole();
+    server.fresh = false;
+    await hello();
+    await screen.findByRole("dialog");
+
+    server.fresh = true;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await hello();
+    await waitFor(() => expect(keysIn(posted)).toHaveLength(2));
+  });
+});
+
+describe("a session that the prompt cannot help", () => {
+  const ORGANIZATION = "Your organization's sign-in can't open Omega Console";
+
+  it("tells a single sign-on session so, and signs out before the sign-in page that comes back here", async () => {
+    server.status = refusal(403, "saml_scoped_session");
+    renderPage();
+    listen();
+    await hello();
+
+    expect(await screen.findByText(ORGANIZATION)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Confirm it's you" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in another way" }),
+    );
+
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe("/auth/jwt/login");
+    expect(new URLSearchParams(location.search).get("returnTo")).toBe(ROUTE);
+  });
+
+  it("says the same when the step-up passed and the exchange still refuses", async () => {
+    server.stepUp = () => ({
+      status: 200,
+      data: { stepped_up_until: "2030-01-01T00:00:00+00:00" },
+    });
+    renderPage();
+    listen();
+    await hello();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm it's you" }),
+    );
+    await typePassword("right");
+
+    expect(await screen.findByText(ORGANIZATION)).toBeInTheDocument();
+    expect(screen.queryByText(/couldn't confirm/i)).toBeNull();
+  });
+
+  it("opens no prompt over an open Console, and warns that signing in leaves the page", async () => {
+    server.fresh = true;
+    server.status = refusal(403, "saml_scoped_session");
+    await openConsole();
+    server.fresh = false;
+    await hello();
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("omega-console-reauth-notice"),
+      ).toHaveTextContent("copy what you typed first"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pageState()).toBe("connected");
+  });
+
+  it("sends an account without a password or passkey to its settings", async () => {
+    server.status = methods({});
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    renderPage();
+    listen();
+    await hello();
+
+    expect(
+      await screen.findByText("Add a passkey to open Omega Console"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open profile settings" }),
+    );
+    expect(open).toHaveBeenCalledWith(
+      "/dashboard/settings/profile-settings",
+      "_blank",
+      "noopener,noreferrer",
+    );
+  });
+});
