@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -42,10 +43,13 @@ func roomOrg(name string) bodyTenant { return bodyTenant{key: name, hasKey: true
 // asks lets a body of org that holds own MiB ask for n more, and returns what tells
 // whether it is in by now.
 func (r roomTest) asks(org string, n, own int64) (in func() bool) {
-	got := false
-	go func() { _, got = r.b.add(context.Background(), roomOrg(org), n<<20, own<<20) }()
+	var got atomic.Bool
+	go func() {
+		_, ok := r.b.add(context.Background(), roomOrg(org), n<<20, own<<20)
+		got.Store(ok)
+	}()
 	synctest.Wait()
-	return func() bool { synctest.Wait(); return got }
+	return func() bool { synctest.Wait(); return got.Load() }
 }
 
 func (r roomTest) in(org string, n int64) {
