@@ -553,6 +553,30 @@ def _signal_q(prefix: str, name: str) -> Q:
     return Q(**{path: 1}) | Q(**{path: True}) | Q(**{path: "1"})
 
 
+# A silent failure (F032): on MIN_N units or more, errors logged on at most
+# SILENT_MAX_ERRORS of them, yet a signal at SILENT_LIFT times its baseline
+# and SILENT_POINTS above it. The one rule the Topics list, its change
+# cards, the topic page and Explore all read.
+SILENT_LIFT = 2.0
+SILENT_POINTS = 0.10
+SILENT_MAX_ERRORS = 0.02
+MIN_N = 30
+
+
+def silent_on(n: int, errored: int, rate: float, base: float) -> bool:
+    """Whether one signal at ``rate`` makes ``n`` units with ``errored``
+    of them erroring a silent failure against the baseline ``base``."""
+    if n < MIN_N or errored / n > SILENT_MAX_ERRORS:
+        return False
+    return rate >= SILENT_LIFT * base and rate >= base + SILENT_POINTS
+
+
+def handoff_expected(expected_handoff: bool, signal: str) -> bool:
+    """Asking for a person is the right outcome on a hand-off topic, so that
+    signal is never a silent failure there."""
+    return bool(expected_handoff) and signal == "asked_human"
+
+
 def _error_q(prefix: str) -> Q:
     """error_count > 0; with no error count, any failure the reading saw."""
     count = f"{prefix}metrics__error_count"

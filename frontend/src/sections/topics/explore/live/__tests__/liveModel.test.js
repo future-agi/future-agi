@@ -770,7 +770,8 @@ describe("calm topics table", () => {
     ])
       expect(CHIP_LABELS[id]).toEqual(expect.any(String));
     expect(CHIP_LABELS.no_tool).toBe("No tool");
-    expect(CHIP_LABELS.silent_failure).toBe("No errors");
+    expect(CHIP_LABELS.silent_failure).toBe("Few errors");
+    expect(CHIP_LABELS.no_errors).toBe("Few errors");
     expect(shownChips(["new", "no_tool", "grew"])).toEqual(["new", "no_tool"]);
     expect(shownChips(["mystery", "new"])).toEqual(["new"]);
     expect(shownChips(["got_worse", "no_tool"], ["got_worse"])).toEqual([

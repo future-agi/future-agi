@@ -266,7 +266,7 @@ class TopicSortingSerializer(serializers.Serializer):
 
 class TopicSilentSerializer(serializers.Serializer):
     """The signal that makes a topic a silent failure, with its rate and the
-    lens's, for the No errors chip's words."""
+    lens's, for the Few errors chip's words."""
 
     class Meta:
         ref_name = "OverviewTopicSilent"
@@ -294,7 +294,7 @@ class TopicRowSerializer(serializers.Serializer):
     cost = TopicCostSerializer(allow_null=True)
     sparkline = TopicSparkPointSerializer(many=True)
     chips = serializers.ListField(child=serializers.CharField(), max_length=2)
-    # Why the No errors chip shows; null where it doesn't.
+    # Why the Few errors chip shows; null where it doesn't.
     silent = TopicSilentSerializer(required=False, allow_null=True)
     has_children = serializers.BooleanField()
     position = serializers.IntegerField(allow_null=True)
