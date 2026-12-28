@@ -608,8 +608,8 @@ def _span_page_annotation_map(rows, label_types, app_identities_by_external):
     """Key page annotations by each copy's ``(project_id, trace_id, span_id)``.
 
     A score carrying ``tracer_project_id`` belongs to that project's copy only.
-    A score without one (legacy rows, or a read that did not select it) stays
-    on every copy of its trace/span id, under the copy's own values.
+    Only legacy unstamped rows (empty ``tracer_project_id``) spread to every
+    copy of their trace/span id, under the copy's own values.
     """
     from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
 
@@ -623,6 +623,8 @@ def _span_page_annotation_map(rows, label_types, app_identities_by_external):
         )
         for project_id, project_rows in rows_by_project.items()
     }
+    # TODO: drop the unattributed spread once no unstamped span score shares
+    # its trace/span id with another project's copy.
     unattributed = external_by_project.get("", {})
     annotation_map = {}
     for external_key, copies in app_identities_by_external.items():
@@ -4118,7 +4120,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 span_ids,
                 created_after=page_min_created_at,
                 span_entities=span_entities,
-                by_project=org_scope,
             )
             if not ann_query:
                 return _stats({}, [], False)
@@ -4927,14 +4928,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     ann_params,
                     timeout_ms=read_deadline.remaining_ms(5_000),
                 )
-                external_map = SpanListQueryBuilder.pivot_annotation_results(
-                    ann_result.data, label_types, key_by_trace=True
+                annotation_map = _span_page_annotation_map(
+                    ann_result.data, label_types, app_identities_by_external
                 )
-                annotation_map = {
-                    app_identity: values
-                    for external_key, values in external_map.items()
-                    for app_identity in app_identities_by_external.get(external_key, ())
-                }
 
         self._span_list_phase = "response"
         # Build column config
