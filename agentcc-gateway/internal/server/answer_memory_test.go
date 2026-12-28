@@ -176,6 +176,24 @@ func TestAWaitForMemoryIsNoFailureOfTheProvider(t *testing.T) {
 	fillTexts(t, memory)()
 }
 
+// A small answer goes on while the memory for the texts of all others is full.
+func TestSmallAnswersHaveMemoryOfTheirOwn(t *testing.T) {
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20))
+	memory := newAnswerMemory(config.DefaultConfig(), nil)
+	free := fillTexts(t, memory)
+	defer free()
+	for size, waits := range map[int]bool{200_000: false, 1 << 20: true} {
+		ctx, done := answer.WithMemory(t.Context(), memory, "others", answerWeight("/v1/chat/completions"))
+		call, leave := context.WithTimeout(ctx, time.Second)
+		_, err := answer.Read(call, &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, size))), ContentLength: int64(size)}, 10<<20)
+		if answer.HasWaited(err) != waits || (err != nil) != waits {
+			t.Errorf("an answer of %d bytes waits: %v, want %t", size, err, waits)
+		}
+		leave()
+		done()
+	}
+}
+
 // Answers use the memory for bodies while no body needs it, and give it back.
 func TestAnswersBorrowWhatNoBodyNeeds(t *testing.T) {
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20))

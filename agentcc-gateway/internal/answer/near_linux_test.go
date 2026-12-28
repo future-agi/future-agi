@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -78,7 +80,7 @@ func TestOnlyANearConnectionIsBounded(t *testing.T) {
 		{"far", 128 << 10, nearTrip, false},
 		{"not known", 0, math.MaxInt64, false},
 		{"not measured", 128 << 10, 0, false},
-		{"near, with that size already", 2 * nearBuffer, time.Microsecond, false},
+		{"near, with that size already", 2 * nearBuffer, time.Microsecond, true},
 		{"near, with a larger one", 3 << 20, time.Microsecond, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -150,6 +152,45 @@ func TestTheBufferOfANearConnectionDoesNotGrow(t *testing.T) {
 	}
 }
 
+// A connection can start with the size of a bounded one, when that is the default of the
+// host. The kernel raises such a buffer until somebody sets it.
+func TestANearConnectionThatStartsWithTheSizeDoesNotGrow(t *testing.T) {
+	const bufferLock = 72 // SO_BUF_LOCK
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, 9<<20))
+	}))
+	defer s.Close()
+	c, real := s.Client(), measure
+	conns, _ := dialed(t, c)
+	transport := c.Transport.(*http.Transport)
+	dial := transport.DialContext
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		n, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		if err := n.(*net.TCPConn).SetReadBuffer(nearBuffer); err != nil {
+			return nil, err
+		}
+		raw, err := n.(*net.TCPConn).SyscallConn()
+		if err != nil {
+			return nil, err
+		}
+		_ = raw.Control(func(fd uintptr) { err = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, bufferLock, 0) })
+		return n, err
+	}
+	c.Transport = Near(transport)
+	for range 4 {
+		call(t, c, s.URL)
+	}
+	if len(*conns) != 1 {
+		t.Fatalf("%d connections", len(*conns))
+	}
+	if got, _ := real((*conns)[0]); got != 2*nearBuffer {
+		t.Errorf("%d bytes after large answers, want %d", got, 2*nearBuffer)
+	}
+}
+
 // net/http keeps the connection of a call that went away, and calls it reused from then on.
 func TestAConnectionIsBoundedAtItsFirstUse(t *testing.T) {
 	size, real := bounded(t), measure
@@ -194,5 +235,84 @@ func TestAConnectionIsBoundedAtItsFirstUse(t *testing.T) {
 	}
 	if got, _ := real((*conns)[0]); got != size {
 		t.Errorf("%d bytes, want %d", got, size)
+	}
+}
+
+// The answer says whether its connection is bounded, over all that the client puts between.
+func TestAnAnswerKnowsWhetherItsConnectionIsBounded(t *testing.T) {
+	size := bounded(t)
+	for _, tt := range []struct {
+		name   string
+		buffer int
+		trip   time.Duration
+		want   bool
+	}{
+		{"near", 128 << 10, time.Microsecond, true},
+		{"near, bounded before", size, time.Microsecond, true},
+		{"near, with a larger buffer", 3 << 20, time.Microsecond, false},
+		{"far", 128 << 10, nearTrip, false},
+		{"not known", 0, math.MaxInt64, false},
+	} {
+		for _, kind := range []string{"http", "https", "h2"} {
+			t.Run(tt.name+", "+kind, func(t *testing.T) {
+				measureAs(t, func(*net.TCPConn) (int, time.Duration) { return tt.buffer, tt.trip })
+				s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+				if s.EnableHTTP2 = kind == "h2"; kind == "http" {
+					s.Start()
+				} else {
+					s.StartTLS()
+				}
+				defer s.Close()
+				c := s.Client()
+				c.Transport, c.Timeout = Near(c.Transport), time.Minute
+				for range 2 {
+					resp, err := c.Get(s.URL)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = resp.Body.Close()
+					if got := isBounded(resp); got != (tt.want && kind != "h2") {
+						t.Errorf("bounded: %t", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// net/http sends a call again when its used connection turns out to be closed. What counts
+// is the connection that brings the answer.
+func TestACallThatIsSentAgainHasItsLastConnection(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		defer s.Close()
+		trips := map[bool]time.Duration{true: time.Microsecond, false: nearTrip}
+		looks := 0
+		measureAs(t, func(*net.TCPConn) (int, time.Duration) {
+			looks++ // the second call has the used connection, and then a new one
+			return 128 << 10, trips[(looks <= 2) == first]
+		})
+		c := s.Client()
+		c.Transport = Near(c.Transport)
+		for i, want := range []bool{first, !first} {
+			// The trace of the caller runs after the one of Near.
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+				if got.Reused {
+					_ = got.Conn.Close()
+				}
+			}})
+			r, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+			resp, err := c.Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if got := isBounded(resp); got != want {
+				t.Errorf("call %d, the first connection bounded: %t, its answer: %t", i+1, first, got)
+			}
+		}
+		if looks != 3 {
+			t.Errorf("%d connections were given to two calls, want 3", looks)
+		}
 	}
 }

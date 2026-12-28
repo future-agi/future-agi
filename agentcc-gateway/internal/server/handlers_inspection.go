@@ -82,6 +82,11 @@ func (h *Handlers) processInspection(ctx context.Context, rc *models.RequestCont
 // Changing an evaluator-visible field invalidates the original input decision;
 // validate and check the actual attempted request before any provider submission.
 func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	return h.reAdmitChangedInspectionForProvider(ctx, rc, rc.Provider)
+}
+
+func (h *Handlers) reAdmitChangedInspectionForProvider(ctx context.Context, rc *models.RequestContext, providerID string) *models.APIError {
+	h.settleMessagesThinking(rc, providerID, rc.Request)
 	request := checkedRequest(rc, rc.Request)
 	if rc.Inspection.IsComplete(models.InspectionInput, request) &&
 		(!rc.Inspection.Required(models.InspectionInput) || rc.Inspection.IsDecided(models.InspectionInput, request)) {
@@ -108,6 +113,10 @@ func (h *Handlers) reAdmitChangedInspection(ctx context.Context, rc *models.Requ
 // unchecked one would be held back after the provider was paid for it. It costs
 // nothing without a policy that can refuse the request.
 func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.RequestContext, p providers.Provider) error {
+	return h.uncheckedInputRefusalForProvider(ctx, rc, p, rc.Provider)
+}
+
+func (h *Handlers) uncheckedInputRefusalForProvider(ctx context.Context, rc *models.RequestContext, p providers.Provider, providerID string) error {
 	if chain := messagesChainFrom(ctx); chain != nil {
 		if err := h.secondModelRefusal(ctx, rc, p, chain.sentModel(rc, p, rc.Request.Model), chain.model, chain.asked); err != nil {
 			return err
@@ -133,7 +142,7 @@ func (h *Handlers) uncheckedInputRefusal(ctx context.Context, rc *models.Request
 		}
 		nameChecked(rc, name)
 	}
-	if refusal := h.reAdmitChangedInspection(ctx, rc); refusal != nil {
+	if refusal := h.reAdmitChangedInspectionForProvider(ctx, rc, providerID); refusal != nil {
 		return routing.RejectDispatch(refusal)
 	}
 	return nil
@@ -276,6 +285,10 @@ func completeTextRequest(req *models.ChatCompletionRequest) bool {
 		case "store":
 			var enabled bool
 			if json.Unmarshal(raw, &enabled) != nil {
+				return false
+			}
+		case "reasoning_effort":
+			if !models.IsTranslatedMessagesReasoningEffort(req, raw) {
 				return false
 			}
 		default:

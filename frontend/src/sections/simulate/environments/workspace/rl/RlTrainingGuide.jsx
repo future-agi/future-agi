@@ -64,12 +64,13 @@ Bar.propTypes = {
   height: PropTypes.number,
 };
 
-export function TextLink({ children, onClick }) {
+export function TextLink({ children, onClick, expanded }) {
   return (
     <Box
       component="button"
       type="button"
       onClick={onClick}
+      aria-expanded={expanded}
       sx={{
         border: 0,
         p: 0,
@@ -87,7 +88,11 @@ export function TextLink({ children, onClick }) {
     </Box>
   );
 }
-TextLink.propTypes = { children: PropTypes.node, onClick: PropTypes.func };
+TextLink.propTypes = {
+  children: PropTypes.node,
+  onClick: PropTypes.func,
+  expanded: PropTypes.bool,
+};
 
 const labelOf = (versions, id) =>
   (versions || []).find((version) => version.id === id)?.label;
@@ -122,6 +127,7 @@ export default function RlTrainingGuide({
 
   const locked = Boolean(access?.locked);
   const lock = access?.lock ?? null;
+  const showsNewestLine = !ready && access?.locked !== false;
   // rl_available covers trainer sessions only (your agent outside); null is an older backend.
   // Unlocked, support/ already says why the outside agent can't train yet.
   const outsideOff = locked &&
@@ -187,7 +193,7 @@ export default function RlTrainingGuide({
     },
     {
       title: RL_COPY.steps.key.title,
-      body: RL_COPY.steps.key.body(scope, env.name),
+      body: RL_COPY.steps.key.body,
       extra: (
         <FormProvider
           methods={methods}
@@ -255,8 +261,11 @@ export default function RlTrainingGuide({
     },
   ];
 
+  const endpoint = locked
+    ? [RL_COPY.facts.endpoint, lock?.baseUrl || "—", true]
+    : [RL_COPY.facts.endpoint, RL_COPY.facts.endpointAfterLock];
   const facts = [
-    [RL_COPY.facts.endpoint, loading ? null : lock?.baseUrl || "—", true],
+    loading ? [RL_COPY.facts.endpoint, null] : endpoint,
     [RL_COPY.facts.toolFormat, RL_COPY.facts.toolFormatValue],
   ];
 
@@ -278,6 +287,8 @@ export default function RlTrainingGuide({
             <Stack spacing={0.75} sx={{ py: 0.25 }}>
               <Bar width="45%" />
               <Bar width="80%" height={12} />
+              {showsNewestLine && <Bar width="90%" height={11} />}
+              {showsNewestLine && <Bar width="35%" height={11} />}
             </Stack>
           ) : (
             <>
@@ -293,14 +304,23 @@ export default function RlTrainingGuide({
               </Typography>
               {locked ? (
                 // One line, as its skeleton holds, so big task counts don't push the steps down.
-                <OverflowTooltip title={lockedLine}>
-                  <Typography
-                    noWrap
-                    sx={{ typography: "s1", color: "text.tertiary" }}
-                  >
-                    {lockedLine}
-                  </Typography>
-                </OverflowTooltip>
+                <>
+                  <OverflowTooltip title={lockedLine}>
+                    <Typography
+                      noWrap
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {lockedLine}
+                    </Typography>
+                  </OverflowTooltip>
+                  {showsNewestLine && (
+                    <Typography
+                      sx={{ typography: "s1", color: "text.tertiary" }}
+                    >
+                      {RL_COPY.lock.newestLine}
+                    </Typography>
+                  )}
+                </>
               ) : (
                 <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
                   {preview?.canLock

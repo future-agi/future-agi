@@ -2,8 +2,19 @@ import React from "react";
 import PropTypes from "prop-types";
 import StatusBadge from "src/components/status-badge";
 import { Box, Chip, Stack, Typography } from "@mui/material";
-import { formatLatency, formatTokens } from "../../utils/formatters";
-import { formatLogCost, isAttemptBilled } from "../logCost";
+import {
+  COST_PENDING,
+  EMPTY,
+  formatLatency,
+  formatTokens,
+} from "../../utils/formatters";
+import { callEndOf } from "../callEnd";
+import {
+  formatLogCost,
+  isAttemptBilled,
+  isAttemptCostOnRequest,
+  isAttemptCostPending,
+} from "../logCost";
 import {
   ATTEMPT_KINDS,
   ATTEMPT_OUTCOMES,
@@ -102,16 +113,18 @@ LatencyBar.propTypes = {
   maxLatency: PropTypes.number.isRequired,
 };
 
-function BillingMark({ attempt }) {
-  const label =
-    attempt.outcome === "skipped"
-      ? "Not sent"
-      : isAttemptBilled(attempt)
-        ? "Billed"
-        : "Not billed";
+function billingLabel(attempt, log) {
+  if (attempt.outcome === "skipped") return "Not sent";
+  if (isAttemptCostPending(attempt, log)) return COST_PENDING;
+  return isAttemptBilled(attempt, log, callEndOf(log))
+    ? "Billed"
+    : "Not billed";
+}
+
+function BillingMark({ attempt, log }) {
   return (
     <Typography component="span" typography="s2" color="text.secondary">
-      {label}
+      {billingLabel(attempt, log)}
     </Typography>
   );
 }
@@ -124,9 +137,12 @@ const OUTCOME_ROLE = {
   info: "info",
 };
 
-BillingMark.propTypes = { attempt: PropTypes.object.isRequired };
+BillingMark.propTypes = {
+  attempt: PropTypes.object.isRequired,
+  log: PropTypes.object,
+};
 
-function AttemptRow({ attempt, maxLatency }) {
+function AttemptRow({ attempt, log, maxLatency }) {
   const kind = text(attempt.kind);
   const outcome = text(attempt.outcome);
   const provider = text(attempt.provider);
@@ -187,7 +203,7 @@ function AttemptRow({ attempt, maxLatency }) {
               dot={false}
             />
           )}
-          <BillingMark attempt={attempt} />
+          <BillingMark attempt={attempt} log={log} />
         </Stack>
 
         <Stack
@@ -248,7 +264,10 @@ function AttemptRow({ attempt, maxLatency }) {
           <TokenSummary attempt={attempt} />
           {sent && (
             <Typography variant="caption" color="text.secondary">
-              Cost {formatLogCost(paidCostMicros(attempt) / MICROS_PER_USD)}
+              Cost{" "}
+              {isAttemptCostOnRequest(attempt, log)
+                ? EMPTY
+                : formatLogCost(paidCostMicros(attempt) / MICROS_PER_USD)}
             </Typography>
           )}
           {attempt.usage_estimated && (
@@ -264,10 +283,11 @@ function AttemptRow({ attempt, maxLatency }) {
 
 AttemptRow.propTypes = {
   attempt: PropTypes.object.isRequired,
+  log: PropTypes.object,
   maxLatency: PropTypes.number.isRequired,
 };
 
-export function AttemptsTimeline({ attempts }) {
+export function AttemptsTimeline({ attempts, log = null }) {
   if (!Array.isArray(attempts) || attempts.length === 0) return null;
 
   const ordered = [...attempts].sort((a, b) => count(a.index) - count(b.index));
@@ -293,6 +313,7 @@ export function AttemptsTimeline({ attempts }) {
           <AttemptRow
             key={attempt.attempt_id || attempt.index}
             attempt={attempt}
+            log={log}
             maxLatency={maxLatency}
           />
         ))}
@@ -303,6 +324,7 @@ export function AttemptsTimeline({ attempts }) {
 
 AttemptsTimeline.propTypes = {
   attempts: PropTypes.arrayOf(PropTypes.object),
+  log: PropTypes.object,
 };
 
 export default AttemptsTimeline;

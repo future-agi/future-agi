@@ -2257,13 +2257,13 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT", "AGENTCC_MAX_IN_FLIGHT_PER_ORG"]
-    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1024`; and no share" }
+    default = { "S D" = "64 for each CPU core the gateway may use, at least 512; and a quarter of that as each organization's share", H = "`1536`; and `1024` for each organization. With one of the two set, or with `agentccGateway.extraEnvFrom`: `1024`, and no share" }
     setups = ["S", "D", "H"]
     text = "How many requests the gateway runs at once, and how many places each organization keeps when it is full. A request past the first gets `503` with `Retry-After: 1`. With the first unset, organizations below their share are still served, up to 50% above the first. A value you set is never exceeded, and there is no share unless you set the second. A positive second value is also a cap on each organization at any time; a negative one turns the share off. `0` for the first turns the limit off. The names in the gateway config are `server.max_in_flight` and `server.max_in_flight_per_org`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_MAX_IN_FLIGHT_BODY_BYTES", "AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES"]
-    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 54 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
+    default = { "S H" = "from the gateway's `GOMEMLIMIT` (`768MiB`): 46 MiB, also for one organization", D = "from the memory the gateway container may use (the host's, unless you limit it): 80% of it less 240 MiB, less a quarter of that (at least 150 MiB) and a tenth of it for answers, divided by 7, between 16 and 256 MiB; and at most three eighths of that for one organization, or 64 MiB if that is more" }
     setups = ["S", "D", "H"]
     text = "Bytes that the request bodies in progress on the gateway may take together, so that many large ones do not use up its memory, and the most that those of one organization take. A large body that does not fit waits up to 30 seconds, then gets `503` `server_overloaded` with `Retry-After: 1`. Small bodies are not counted. The default is lower when the gateway config turns on a response cache in memory. `0` for the first turns both off, unless you set the second. `0` for the second lets one organization use the whole limit. If you raise the first, give the gateway more memory too. The names in the gateway config are `server.max_in_flight_body_bytes` and `server.max_org_in_flight_body_bytes`. Helm: `agentccGateway.config.server` or `agentccGateway.extraEnv`."
 

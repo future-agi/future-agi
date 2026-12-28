@@ -2198,8 +2198,15 @@ An organization with a slow or failing provider could hold every place under
 A `max_in_flight` that you set, in the file or with `AGENTCC_MAX_IN_FLIGHT`, is
 never exceeded. Without a positive `server.max_in_flight_per_org`
 (`AGENTCC_MAX_IN_FLIGHT_PER_ORG`, new) nothing changes there: there is no share
-and no `org_overloaded`, and one organization can still hold every place. The
-Helm chart sets `max_in_flight: 1024`, so chart installs are in this case.
+and no `org_overloaded`, and one organization can still hold every place.
+
+The Helm chart sets both when you set neither: `max_in_flight: 1536` and
+`max_in_flight_per_org: 1024`. Before, it set `max_in_flight: 1024` and no share.
+So one organization can hold as many places as before, and 512 stay free for the
+others. This protects against one busy organization; with several of them, set a
+lower share. The chart's OpenAI provider gets `max_concurrent: 1536` to match.
+Limits that you set stay as they are (see "The gateway keeps places for the other
+organizations" in the chart's `UPGRADING.md`).
 
 `server.max_in_flight_per_org` works with both:
 
@@ -2228,8 +2235,8 @@ On the native Google API the error has only the status `UNAVAILABLE` and the
 message, no code, so a client there cannot match `org_overloaded`.
 **What to do:** wait for `Retry-After` and retry, as before. An operator who did
 not set `max_in_flight` must allow memory for 50% more calls, or set it. An
-operator who sets `max_in_flight` by hand, or uses the Helm chart, and serves
-several organizations should set `max_in_flight_per_org` too, for example to 512
+operator who sets `max_in_flight` by hand and serves several organizations
+should set `max_in_flight_per_org` too, for example to 512
 of 1,024. Until then, one organization can hold every place. We measured this on
 one gateway with 2 CPUs and `max_in_flight: 1024`, while one organization sent
 1,100 slow calls at once: about 85% of the calls of the other organizations were
@@ -2611,8 +2618,8 @@ again.
   organization; the next ones get the 503 at once. So do calls with a license
   token and delegated chat calls, which do not wait.
 - The default follows the memory of the gateway: 16 MiB in a 512 MiB container,
-  54 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
-  150 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
+  46 MiB with `GOMEMLIMIT=768MiB` as in `docker-compose.yml` and the Helm chart,
+  130 MiB in a 2 GiB container and 256 MiB in 4 GiB or more. It can be less when
   the memory response cache is on. `0` turns the limit off, also the one per
   organization unless you set that yourself.
 - One organization holds at most three eighths of the limit, at least 64 MiB.
@@ -2871,6 +2878,35 @@ gateway more memory.
 Proof: `TestAToolAnswerMayWaitForMemoryLongerThanItsLimit`, `TestASlowToolKeepsItsLimit`,
 `TestAToolAnswerLostInTheWaitForMemoryIsNoFailureOfTheTool`,
 `TestAWaitingToolCallEndsWithItsCaller`, `TestProxySearchesALargeAnswerInItsTurn`.
+
+### Small answers do not wait behind large ones
+
+- Within one organization, most small answers no longer wait for the larger ones that came
+  before them. This is for answers of models, of MCP tools and of A2A agents. A small answer
+  waits as before when the memory for small answers is full, and it can wait when it comes
+  from a distant server over HTTP/1.1.
+- The default of `server.max_in_flight_body_bytes` is lower on a gateway with less than
+  4 GiB, or less than 5 GiB with a response cache in memory. A value that you set stays as
+  it is.
+
+| Gateway             | Default | Default with the memory cache |
+| ------------------- | ------- | ----------------------------- |
+| 512 MiB container   | 16 MiB  | 16 MiB                        |
+| `GOMEMLIMIT=768MiB` | 46 MiB  | 22 MiB                        |
+| 2 GiB container     | 130 MiB | 92 MiB                        |
+| 4 GiB container     | 256 MiB | 206 MiB                       |
+| 5 GiB and more      | 256 MiB | 256 MiB                       |
+
+Proof: `TestSmallAnswersDoNotWaitForLargeOnes`, `TestSmallAnswersHaveMemoryOfTheirOwn`,
+`TestOneCallerLeavesRoomForTheSmallAnswersOfOthers`,
+`TestALargeTextLeavesTheRoomForSmallAnswers`,
+`TestMaxInFlightBodyBytesDefaultFollowsTheMemoryLimit`,
+`TestMaxInFlightBodyBytesDefaultLeavesRoomForTheCaches`,
+`TestTheDefaultPartsFitTheMemory`.
+
+**Who notices:** organizations that get small and large answers at the same moment.
+**What to do:** nothing in most cases. If large request bodies get more
+`503 server_overloaded` than before, give the gateway more memory.
 
 ### Long lists count for the memory they use
 
