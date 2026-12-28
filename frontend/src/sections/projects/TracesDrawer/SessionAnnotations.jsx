@@ -10,6 +10,7 @@ import {
   valueProblem,
 } from "src/sections/annotations/queues/utils/label-rules";
 import { isLabelValueEmpty } from "src/sections/annotations/queues/utils/label-value";
+import { isSecondClick } from "./doubleClick";
 import { Press } from "./reader/ReaderParts";
 import { inWords } from "./reader/words";
 import { kbdSx } from "./screenStyles";
