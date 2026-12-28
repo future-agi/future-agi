@@ -2296,7 +2296,10 @@ class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
         base.write_bytes((co.root / 'docker-compose.yml').read_bytes())
         overlay.write_text('services: {}\n')
         custom = co.root / 'deploy/prod custom.env'
-        custom.write_bytes(co.env_bytes())
+        # Production Compose calls take an owner-only env file with the admin token.
+        token = f'AGENTCC_ADMIN_TOKEN={e2e.E2E_OPERATOR_GATEWAY_ADMIN_TOKEN}\n'.encode()
+        custom.write_bytes(co.env_bytes() + token)
+        custom.chmod(0o600)
         args = ['--env-file', str(custom.relative_to(co.root)), '-f', str(base), '-f', str(overlay)]
         e2e.run([*H.compose, *args, 'up', '-d', '--wait', '--wait-timeout', '120'],
                 cwd=co.root, env=e2e.clean_environ(), timeout=180)
@@ -2311,6 +2314,7 @@ class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
             inst.check_ownership()
             other = co.root / 'deploy/other.env'
             other.write_bytes(custom.read_bytes())
+            other.chmod(0o600)
             wrong = Installation(co.root, production=True, env_file=other, environ=e2e.clean_environ(), compose=H.compose)
             with self.assertRaisesRegex(InstallError, 'environment_file'):
                 wrong.check_ownership()
@@ -2318,7 +2322,7 @@ class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
             # Older Compose without this provenance cannot prove which production env file owns the stack.
             with self.assertRaisesRegex(InstallError, 'environment_file'):
                 inst.check_ownership()
-        self.assertEqual(co.env_bytes(), custom.read_bytes())
+        self.assertEqual(co.env_bytes() + token, custom.read_bytes())
 
 
     def test_legacy_install_without_pepper_skips_failed_backup_and_stage_then_rotates_on_apply(self):
