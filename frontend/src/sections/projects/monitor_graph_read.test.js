@@ -24,8 +24,8 @@ describe("monitor graph bounded reads", () => {
       signal: controller.signal,
       timeout: MONITOR_GRAPH_CLIENT_TIMEOUT_MS,
       params: {
-        start_date: "2026-08-01T00:00:00Z",
-        end_date: "2026-08-02T00:00:00Z",
+        start_date: "2026-08-01T00:00:00.000Z",
+        end_date: "2026-08-02T00:00:00.000Z",
         bucket_seconds: 900,
       },
     });
@@ -66,6 +66,40 @@ describe("monitor graph bounded reads", () => {
       ),
     ).toBe(86400); // 90D -> 1d buckets
     expect(selectMonitorGraphBucketSeconds(undefined, undefined)).toBeUndefined();
+  });
+
+  it("converts local preset strings and Date bounds to UTC ISO instants", () => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      expect(new Date("2026-12-23T08:00:00Z").getTimezoneOffset()).toBe(480);
+      expect(
+        monitorGraphRequestConfig({
+          dateFilter: {
+            dateFilter: ["2026-12-23 00:00:00", "2026-12-24 00:00:00"],
+          },
+        }).params,
+      ).toEqual({
+        start_date: "2026-12-23T08:00:00.000Z",
+        end_date: "2026-12-24T08:00:00.000Z",
+        bucket_seconds: 900,
+      });
+
+      const start = new Date("2026-12-23T08:00:00.000Z");
+      const end = new Date("2026-12-24T08:00:00.000Z");
+      expect(
+        monitorGraphRequestConfig({
+          dateFilter: { dateFilter: [start, end] },
+        }).params,
+      ).toEqual({
+        start_date: "2026-12-23T08:00:00.000Z",
+        end_date: "2026-12-24T08:00:00.000Z",
+        bucket_seconds: 900,
+      });
+    } finally {
+      if (previousZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousZone;
+    }
   });
 
   it("omits bucket_seconds when date bounds are absent", () => {

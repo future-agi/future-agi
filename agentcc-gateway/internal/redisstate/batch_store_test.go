@@ -457,9 +457,9 @@ func TestBatchStoreFinalWriteTakesThousandsOfResults(t *testing.T) {
 	}
 }
 
-// Oversized batch records and item results are refused before any Redis call,
-// and transport failures on the state stores' own breaker leave the main
-// circuit breaker closed.
+// Oversized batch records are refused before any Redis call, and transport
+// failures on the state stores' own breaker leave the main circuit breaker
+// closed.
 func TestBatchStoreRefusesOversizedPayloadWithoutTouchingMainBreaker(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
 	mainClient := &Client{rdb: rdb, breaker: newCircuitBreaker(3, time.Minute)}
@@ -478,11 +478,6 @@ func TestBatchStoreRefusesOversizedPayloadWithoutTouchingMainBreaker(t *testing.
 	bigRecordWrite.Record = oversized
 	if kept, err := store.Save(ctx, bigRecordWrite); kept || !errors.Is(err, ErrBatchPayloadTooLarge) {
 		t.Fatalf("Save with oversized record = %v, %v; want false, ErrBatchPayloadTooLarge", kept, err)
-	}
-
-	bigResultWrite := testBatchWrite("batch-big", "completed", 1, true, map[int][]byte{0: oversized})
-	if kept, err := store.Save(ctx, bigResultWrite); kept || !errors.Is(err, ErrBatchPayloadTooLarge) {
-		t.Fatalf("Save with oversized item result = %v, %v; want false, ErrBatchPayloadTooLarge", kept, err)
 	}
 
 	if !stateClient.Available() {
@@ -531,12 +526,13 @@ func TestBatchStoreSaveSplitsLargeResultsAcrossBoundedCalls(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("Load after chunked Save = found %v, %v", found, err)
 	}
-	if len(stored.Results) != 20 {
-		t.Fatalf("stored %d results, want 20", len(stored.Results))
+	read, next, err := stored.ResultsFrom(ctx, 0, 20)
+	if err != nil || next != 20 || len(read) != 20 {
+		t.Fatalf("read %d results up to %d, %v; want 20", len(read), next, err)
 	}
 	for i, want := range results {
-		if !bytes.Equal(stored.Results[i], want) {
-			t.Fatalf("result %d mismatch: got %q, want %q", i, stored.Results[i], want)
+		if !bytes.Equal(read[i], want) {
+			t.Fatalf("result %d mismatch: got %q, want %q", i, read[i], want)
 		}
 	}
 	if stored.LeaseHeld {

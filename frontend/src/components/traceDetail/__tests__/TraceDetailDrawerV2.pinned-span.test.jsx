@@ -1,7 +1,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 
 // TH-4804: an evaluation opens its trace pinned to the evaluated span. A
 // display filter the user saved for this project in Observe (here: only `llm`
@@ -153,5 +153,91 @@ describe("TraceDetailDrawerV2 pinned initial span", () => {
     const tree = mocks.treeProps.mock.lastCall[0];
     expect(ids(tree.spans)).toEqual(["root-llm", "llm-2"]);
     expect(mocks.spanPaneProps).not.toHaveBeenCalled();
+  });
+
+  it("applies panel snake_case node_type filter with in operator and keeps pinned span", () => {
+    mocks.storage.set(
+      SAVED_KEY,
+      JSON.stringify({
+        viewMode: "tree",
+        spanTypeFilter: null,
+        filters: [{ field: "node_type", operator: "in", value: ["llm"] }],
+      }),
+    );
+
+    renderDrawer({ keepInitialSpanVisible: true });
+    expect(ids(mocks.treeProps.mock.lastCall[0].spans)).toEqual([
+      "root-llm",
+      "tool-1",
+      "llm-2",
+    ]);
+
+    renderDrawer({ keepInitialSpanVisible: false });
+    expect(ids(mocks.treeProps.mock.lastCall[0].spans)).toEqual([
+      "root-llm",
+      "llm-2",
+    ]);
+  });
+
+  it("ignores eval rows without emptying the tree and marks only ignored chips", () => {
+    mocks.storage.set(
+      SAVED_KEY,
+      JSON.stringify({
+        viewMode: "tree",
+        spanTypeFilter: null,
+        filters: [
+          {
+            field: "eval_quality",
+            operator: "in",
+            value: ["pass"],
+            apiColType: "EVAL_METRIC",
+          },
+        ],
+      }),
+    );
+
+    renderDrawer();
+    expect(ids(mocks.treeProps.mock.lastCall[0].spans)).toEqual([
+      "root-llm",
+      "tool-1",
+      "llm-2",
+    ]);
+    expect(
+      screen.getByText("1 filter can't be applied inside a trace and is ignored"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTitle("Can't be applied inside a trace; ignored"),
+    ).toBeInTheDocument();
+  });
+
+  it("marks only the eval chip ignored when combined with a valid node_type filter", () => {
+    mocks.storage.set(
+      SAVED_KEY,
+      JSON.stringify({
+        viewMode: "tree",
+        spanTypeFilter: null,
+        filters: [
+          { field: "node_type", operator: "in", value: ["llm"] },
+          {
+            field: "eval_quality",
+            operator: "in",
+            value: ["pass"],
+            apiColType: "EVAL_METRIC",
+          },
+        ],
+      }),
+    );
+
+    renderDrawer();
+    expect(ids(mocks.treeProps.mock.lastCall[0].spans)).toEqual([
+      "root-llm",
+      "llm-2",
+    ]);
+    expect(
+      screen.getByText("1 filter can't be applied inside a trace and is ignored"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getAllByTitle("Can't be applied inside a trace; ignored"),
+    ).toHaveLength(1);
   });
 });

@@ -281,7 +281,7 @@ func (a *InternalServiceAuth) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		ctx := context.WithValue(r.Context(), internalServicePrincipalKey{}, internalServicePrincipal{org: org, workspace: workspace})
-		ctx = context.WithValue(ctx, keyIdentityContextKey{}, auth.Identity{KeyID: "internal-service", OrgID: org})
+		ctx = withKeyIdentity(ctx, auth.Identity{KeyID: "internal-service", OrgID: org})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -460,10 +460,14 @@ func (w *internalServiceWriter) Write(data []byte) (int, error) {
 }
 
 func (w *internalServiceWriter) Flush() {
+	_ = w.FlushError()
+}
+
+func (w *internalServiceWriter) FlushError() error {
 	if w.status == 0 {
 		w.WriteHeader(http.StatusOK)
 	}
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 func (w *internalServiceWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }

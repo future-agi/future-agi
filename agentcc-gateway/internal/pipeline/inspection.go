@@ -61,6 +61,25 @@ func (e *Engine) AdmitSelectedRequest(ctx context.Context, rc *models.RequestCon
 	return nil
 }
 
+// secondModelAdmission asks the rules of the organization and of the gateway's
+// configuration about a model that a request goes to after another one failed.
+type secondModelAdmission interface {
+	AdmitSecondModel(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError
+}
+
+// AdmitSecondModel is the refusal of such a rule for the model with these names, or nil.
+func (e *Engine) AdmitSecondModel(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if admission, ok := p.(secondModelAdmission); ok {
+			if err := admission.AdmitSecondModel(ctx, rc, names...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // AdmitSelectedOutput checks a nonbillable stored read using the current reader
 // bound to Inspection, without replaying provider accounting/post observers.
 func (e *Engine) AdmitSelectedOutput(ctx context.Context, rc *models.RequestContext) *models.APIError {

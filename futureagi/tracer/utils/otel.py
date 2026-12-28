@@ -22,7 +22,9 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.choices import OwnerChoices, StatusType
 from model_hub.models.custom_models import (  # noqa: E402 - imports below the logger
     CustomAIModel,
+    CustomAIModelPrice,
     custom_model_pricing_cache_key,
+    effective_index,
     model_name_hash,
 )
 from model_hub.models.evals_metric import EvalTemplate
@@ -914,6 +916,38 @@ def _as_count(field: str, value: Any) -> int | None:
     return count
 
 
+def total_or_sum(
+    total: int | None,
+    prompt: int | None,
+    completion: int | None,
+) -> int | None:
+    """Return the reported total, else prompt + completion when both are known."""
+    if total is not None or prompt is None or completion is None:
+        return total
+    return _as_count("total_tokens", prompt + completion)
+
+
+def fill_total_tokens(row: dict[str, Any], stored: Any = None) -> None:
+    """Set ``row["total_tokens"]`` using ``total_or_sum``.
+
+    A count omitted from *row* is read from *stored* (for partial updates). A
+    stored total is kept only when *row* changes neither prompt nor completion
+    tokens.
+    """
+
+    def count(field: str) -> int | None:
+        value = row[field] if field in row else getattr(stored, field, None)
+        return _as_count(field, value)
+
+    counts_changed = "prompt_tokens" in row or "completion_tokens" in row
+    total = (
+        None if "total_tokens" not in row and counts_changed else count("total_tokens")
+    )
+    row["total_tokens"] = total_or_sum(
+        total, count("prompt_tokens"), count("completion_tokens")
+    )
+
+
 # A span's events must be a list, or absent; the message names the field only.
 EVENTS_NOT_A_LIST = "events must be a list"
 
@@ -1098,8 +1132,10 @@ def convert_otel_span_to_observation_span(
         raw_completion_tokens = get_attribute(attributes, "output_tokens")
         prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
         completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
-        total_tokens = _as_count(
-            "total_tokens", get_attribute(attributes, "total_tokens")
+        total_tokens = total_or_sum(
+            _as_count("total_tokens", get_attribute(attributes, "total_tokens")),
+            prompt_tokens,
+            completion_tokens,
         )
         dropped_token_count = (
             bool(otel_span.get("_dropped_token_count"))
@@ -1908,7 +1944,11 @@ def _convert_single_span(
     raw_completion_tokens = get_attribute(attributes, "output_tokens")
     prompt_tokens = _as_count("prompt_tokens", raw_prompt_tokens)
     completion_tokens = _as_count("completion_tokens", raw_completion_tokens)
-    total_tokens = _as_count("total_tokens", get_attribute(attributes, "total_tokens"))
+    total_tokens = total_or_sum(
+        _as_count("total_tokens", get_attribute(attributes, "total_tokens")),
+        prompt_tokens,
+        completion_tokens,
+    )
     dropped_token_count = (
         bool(otel_span.get("_dropped_token_count"))
         or bool(attributes.pop(DROPPED_TOKEN_COUNT_KEY, False))
@@ -2411,7 +2451,9 @@ def _in_organization(workspace, organization_id) -> bool:
         return False
 
 
-def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
+def _custom_model_pricing(
+    organization_id, workspace, model, at: datetime | None = None
+) -> dict | None:
     """The organization's rate for ``model`` as visible from ``workspace``.
 
     The query and both hit and miss cache entries use the workspace's
@@ -2438,21 +2480,35 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
         custom_pricing = None
     if custom_pricing is None:
         try:
-            # Read only the two rates: building the model would decrypt its
+            # Read only the rate fields: building the model would decrypt its
             # saved credentials, which pricing never needs.
-            rates = (
+            row = (
                 CustomAIModel.no_workspace_objects.filter(
                     workspace_scope_q(CustomAIModel, workspace),
                     organization_id=organization_id,
                     user_model_id=model,
                 )
-                .values("input_token_cost", "output_token_cost")
+                .values("id", "input_token_cost", "output_token_cost")
                 .get()
             )
-            custom_pricing = {
-                "input_cost": float(rates["input_token_cost"] or 0),
-                "output_cost": float(rates["output_token_cost"] or 0),
-            }
+            history = list(
+                CustomAIModelPrice.objects.filter(custom_model_id=row["id"])
+                .order_by("effective_from")
+                .values_list("effective_from", "input_token_cost", "output_token_cost")
+            )
+            if history:
+                custom_pricing = {
+                    "froms": [effective_from for effective_from, _, _ in history],
+                    "rates": [
+                        [float(in_cost or 0), float(out_cost or 0)]
+                        for _, in_cost, out_cost in history
+                    ],
+                }
+            else:
+                custom_pricing = {
+                    "input_cost": float(row["input_token_cost"] or 0),
+                    "output_cost": float(row["output_token_cost"] or 0),
+                }
         except CustomAIModel.DoesNotExist:
             logger.warning(
                 "custom_model_pricing_not_found",
@@ -2466,7 +2522,13 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
             logger.warning("custom_model_pricing_cache_write_failed", error=str(e))
     if custom_pricing.get("not_found"):
         return None
-    return custom_pricing
+    if "froms" not in custom_pricing:
+        return custom_pricing
+    idx = effective_index(custom_pricing["froms"], at or timezone.now())
+    if idx is None:
+        return None
+    input_cost, output_cost = custom_pricing["rates"][idx]
+    return {"input_cost": input_cost, "output_cost": output_cost}
 
 
 # Repo-owned archive of per-token rates for retired/older model IDs that
@@ -2752,7 +2814,7 @@ def calculate_cost_from_tokens(
     ):
         return unavailable
 
-    custom_pricing = _custom_model_pricing(organization_id, workspace, model)
+    custom_pricing = _custom_model_pricing(organization_id, workspace, model, at)
     if custom_pricing is not None:
         # The UI quotes prices per million. Preserve legacy units outside Observe
         # only for names the catalogue does not price.

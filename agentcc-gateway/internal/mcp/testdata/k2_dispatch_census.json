@@ -15,6 +15,14 @@
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: warnEvictableGrantCounters runs one CONFIG GET maxmemory-policy on the gateway's own budget Redis at start-up to warn when grant counters can be evicted; it sends no caller, provider or platform credential to any host. Exact function/count only."
   },
+  "cmd/agentcc/wiring_quota.go|newQuotaPlugin|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: newQuotaPlugin opens the Redis of redis.quota_url, whose address and password are the operator's, to read usage pauses and free request counts by organization id; it carries no caller, provider or platform credential. Exact function/count only."
+  },
+  "cmd/agentcc/wiring_quota.go|newSpendPauseClient|NewClient": {
+    "count": 1,
+    "reason": "Redis client constructor, not an HTTP or MCP sender: newSpendPauseClient opens two more connections to the Redis of redis.quota_url, as newQuotaPlugin does, to read by organization id whether its spend is paused before a call to one of its own tools; it carries no caller, provider or platform credential. Exact function/count only."
+  },
   "cmd/credit-reconciler/main.go|run|NewClient": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
@@ -106,6 +114,10 @@
   "internal/alerting/alerting.go|*WebhookChannel.Deliver|Do": {
     "count": 1,
     "reason": "Alert webhook delivery; moved from Send, which now wraps Deliver so a test notification can report the destination status. Still the one sender."
+  },
+  "internal/answer/near.go|near.RoundTrip|RoundTrip": {
+    "count": 1,
+    "reason": "Passes each request on to the transport below, with a trace that bounds what the connection holds; adds no header and is no sender of its own."
   },
   "internal/auth/sync.go|SyncKeysFromControlPlane|AuthorizationSet": {
     "count": 1,
@@ -511,10 +523,6 @@
     "count": 1,
     "reason": "Anthropic provider OAuth bearer authentication sets Authorization header for account pool OAuth credentials"
   },
-  "internal/providers/azure/azure.go|*Provider.ChatCompletion|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
   "internal/providers/azure/azure.go|*Provider.CreateEmbedding|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -532,10 +540,6 @@
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
   "internal/providers/azure/azure.go|*Provider.ListModels|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/providers/azure/azure.go|*Provider.StreamChatCompletion|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -562,6 +566,10 @@
   "internal/providers/bedrock/converse.go|*Provider.streamChatCompletionConverse|DoStream": {
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
+  },
+  "internal/providers/bedrock/named_files.go|*namedFile.download|Do": {
+    "count": 1,
+    "reason": "Loads a file that a chat request names by address; a plain GET to public addresses only, with no provider, customer or platform credential (was client.Get in translate.go, which this census does not count)."
   },
   "internal/providers/cohere/cohere.go|*Provider.ChatCompletion|Do": {
     "count": 1,
@@ -647,6 +655,10 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
+  "internal/providers/gemini/vertex_partner.go|vertexCall.RoundTrip|RoundTrip": {
+    "count": 2,
+    "reason": "The call for a partner model of Vertex AI, over the provider's own transport with the provider's own credential. The second one follows a redirect of it, with every credential taken off."
+  },
   "internal/providers/openai/decisions.go|*Provider.CreateDecision|AuthorizationSet": {
     "count": 1,
     "reason": "c2.6 existing OpenAI Decisions provider credential attachment, not an MCP connector credential; exact function/count only."
@@ -663,7 +675,7 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/openai/openai.go|*Provider.ChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.sendChat|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -711,7 +723,7 @@
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
-  "internal/providers/openai/openai.go|*Provider.StreamChatCompletion|AuthorizationSet": {
+  "internal/providers/openai/openai.go|*Provider.openChatStream|AuthorizationSet": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
   },
@@ -797,11 +809,7 @@
   },
   "internal/redisstate/batch_store.go|*BatchStore.Load|Do": {
     "count": 1,
-    "reason": "Redis client/callback owner, not an MCP HTTP sender: Load reads one batch's record, results and lease in one MULTI on the gateway's own Redis; it sends no caller credential to any host. Exact function/count only."
-  },
-  "internal/redisstate/batch_store.go|*BatchStore.Renew|Do": {
-    "count": 1,
-    "reason": "Redis client/callback owner, not an MCP HTTP sender: Renew runs one MULTI on the gateway's own Redis extending a batch owner's lease (SET XX), reading its cancel request and extending its keys' TTL; it sends no caller credential to any host. Exact function/count only."
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: Load reads one batch's record and lease in one MULTI on the gateway's own Redis; it sends no caller credential to any host. Exact function/count only."
   },
   "internal/redisstate/batch_store.go|*BatchStore.RequestCancel|Do": {
     "count": 1,
@@ -815,9 +823,17 @@
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: listSet reads one org's or every org's batch ids, then their records and leases in one MULTI on the gateway's own Redis, and drops expired ids from the set; it sends no caller credential to any host. Exact function/count only."
   },
+  "internal/redisstate/batch_store.go|*BatchStore.resultsFrom|Do": {
+    "count": 1,
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: resultsFrom runs one script on the gateway's own Redis that reads a part of one batch's results; it sends no caller credential to any host. Exact function/count only."
+  },
   "internal/redisstate/budget.go|*BudgetStore.CheckAndRecordSpend|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
+  },
+  "internal/redisstate/budget.go|*BudgetStore.ExtendHold|Do": {
+    "count": 1,
+    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/budget.go|*BudgetStore.GetSpend|Do": {
     "count": 1,
@@ -827,7 +843,7 @@
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
   },
-  "internal/redisstate/budget.go|*BudgetStore.RecordSpend|Do": {
+  "internal/redisstate/budget.go|*BudgetStore.recordSpend|Do": {
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
@@ -858,18 +874,6 @@
   "internal/redisstate/client.go|NewResilientClient|NewClient": {
     "count": 1,
     "reason": "Redis resilient client constructor; not an HTTP or MCP sender."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.Deregister|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.Heartbeat|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
-  },
-  "internal/redisstate/cluster.go|*ClusterStore.ListNodes|Do": {
-    "count": 1,
-    "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
   "internal/redisstate/connector_triggers.go|*ConnectorTriggerStore.do|Do": {
     "count": 1,
@@ -1203,13 +1207,13 @@
     "count": 1,
     "reason": "Redis client constructor, no caller credential: NewSingle builds a Redis client from the redis.Options its caller passes (the operator's Redis address and auth); it never carries a caller credential and has no non-test caller at 91521bfe. Exact function/count only."
   },
-  "internal/tenant/spend_sync.go|fetchSpendSummaryPage|AuthorizationSet": {
+  "internal/tenant/spend_sync.go|spendQuery.page|AuthorizationSet": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from fetchSpendSummaryPage: paged control-plane spend read; same single sender)"
   },
-  "internal/tenant/spend_sync.go|fetchSpendSummaryPage|Do": {
+  "internal/tenant/spend_sync.go|spendQuery.page|Do": {
     "count": 1,
-    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved by 79a88acd: paged control-plane spend read; same single sender)"
+    "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review. (moved from fetchSpendSummaryPage: paged control-plane spend read; same single sender)"
   },
   "internal/tenant/sync.go|fetchOrgConfigPage|AuthorizationSet": {
     "count": 1,
@@ -1254,5 +1258,25 @@
   "internal/video/store_redis.go|*RedisStore.do|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; keys and values only, no provider, customer or platform credential; read for credential custody at the line tip."
+  },
+  "internal/providers/azure/azure.go|*Provider.chatOnChat|Do": {
+    "count": 1,
+    "reason": "Azure chat requests: chatOnChat posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/azure.go|*Provider.streamOnChat|DoStream": {
+    "count": 1,
+    "reason": "Azure chat requests: streamOnChat posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/over_responses.go|*Provider.createResponse|Do": {
+    "count": 1,
+    "reason": "Azure chat requests: createResponse posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/over_responses.go|*Provider.streamResponse|DoStream": {
+    "count": 1,
+    "reason": "Azure chat requests: streamResponse posts to the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
+  },
+  "internal/providers/azure/responses.go|*Provider.GetResponse|Do": {
+    "count": 1,
+    "reason": "Azure Responses API: GetResponse reads a background response from the resource of this provider entry with the key or token of the same entry (setAuth). It carries no personal MCP credential."
   }
 }

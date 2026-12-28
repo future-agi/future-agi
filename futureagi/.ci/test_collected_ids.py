@@ -434,7 +434,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # scripts/omega-hub/teardown_bucket.py is present.
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 577)
+        self.assertEqual(self.MEASURED["total"], 576)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -515,7 +515,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # other rules, so the skip itself, by file and reason, must be
         # unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 399)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 400)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -529,7 +529,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 399)
+        self.assertEqual(len(report["tests"]), 400)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):

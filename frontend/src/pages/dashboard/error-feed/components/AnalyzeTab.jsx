@@ -21,6 +21,7 @@ import remarkGfm from "remark-gfm";
 import ReactMarkdown from "src/utils/safe-markdown";
 import Iconify from "src/components/iconify";
 import { useErrorFeedRcaTrace } from "src/api/errorFeed/error-feed";
+import { useCanTriageErrorFeed } from "src/utils/errorFeedPermissions";
 import { useErrorFeedStore } from "../store";
 import { hydrateTrailFromCache } from "../clusterAnalyzeSocket";
 import { useFollowUpRunner } from "../useAnalyzeRunner";
@@ -1456,8 +1457,10 @@ StoredAnalysis.propTypes = {
 
 export default function AnalyzeTab({ error }) {
   const clusterId = error?.cluster_id;
-  // A shared issue shows its saved analysis read-only: no runs, no follow-ups.
-  const readOnly = !!useSharedIssue();
+  // Shared links and workspace Viewers see the saved analysis read-only: no runs, no follow-ups.
+  const shared = !!useSharedIssue();
+  const canTriage = useCanTriageErrorFeed();
+  const readOnly = shared || !canTriage;
   const thread = useErrorFeedStore(
     (s) => s.analyzeThreadsByCluster[clusterId] ?? null,
   );
@@ -1470,9 +1473,10 @@ export default function AnalyzeTab({ error }) {
   const { runFollowUp } = useFollowUpRunner(clusterId, error);
 
   // Lazily fetch the persisted investigation trail only when this tab mounts
-  // on an authenticated issue that already has a cached synthesis.
+  // on an authenticated issue that already has a cached synthesis (GET is
+  // permitted for workspace Viewers too).
   const shouldFetchRcaTrace =
-    !readOnly && Boolean(clusterId && error?.rca?.synthesis);
+    !shared && Boolean(clusterId && error?.rca?.synthesis);
   const { data: rcaTrace } = useErrorFeedRcaTrace(clusterId, {
     enabled: shouldFetchRcaTrace,
   });

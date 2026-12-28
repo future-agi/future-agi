@@ -92,6 +92,10 @@ class RlUiRunRowSerializer(serializers.Serializer):
     credits = serializers.CharField(allow_null=True)
     credits_partial = serializers.BooleanField()
     held_out = RlUiHeldOutSummarySerializer(allow_null=True)
+    reward_versions = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one.",
+    )
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
 
@@ -299,7 +303,7 @@ class RlUiCompareScenarioSerializer(serializers.Serializer):
 class RlUiCompareSerializer(serializers.Serializer):
     runs = RlUiCompareRunSerializer(many=True)
     reward_versions_differ = serializers.BooleanField(
-        help_text="Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on the side that differs: its verdict is null, and counts are zero when training differs."
+        help_text="Whether two of the compared runs name different reward definitions on their training attempts or on their held-out trials (a run that names none differs from none). No call is made on a side where the first and the last run differ: its verdict is null, and counts are zero when that side is training."
     )
     headline = RlUiCompareHeadlineSerializer()
     counts = RlUiCompareCountsSerializer()

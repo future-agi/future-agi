@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -482,6 +483,40 @@ def test_a_run_of_the_same_name_on_another_environment_is_not_found(trainer, two
     assert not RlEvaluation.no_workspace_objects.exists()
 
 
+def test_finish_by_a_name_two_environments_bear_takes_the_sessions_run_first(
+    trainer, two_runs, monkeypatch
+):
+    """``ENV`` names one environment to a session and, here, another to ``POST /runs``."""
+    run, elsewhere = two_runs["returns-run-a"], uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_runs._authored_lock",
+        lambda *args, **kwargs: SimpleNamespace(environment_id=elsewhere),
+    )
+    for name in ("agent-run", run.name):
+        RlTrainingRun.no_workspace_objects.create(
+            organization=run.organization,
+            workspace=run.workspace,
+            target_key=f"env:{elsewhere}",
+            name=name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=run.api_key,
+        )
+
+    for name in ("agent-run", run.name):
+        finished = trainer.post(
+            f"{BASE}/training_runs/finish",
+            data=json.dumps({"env_name": ENV, "training_run": name}),
+            content_type="application/json",
+        )
+        assert finished.status_code == 200, finished.content
+
+    assert set(
+        RlTrainingRun.no_workspace_objects.filter(
+            state=RlTrainingRun.State.FINISHED
+        ).values_list("name", "target_key")
+    ) == {("agent-run", f"env:{elsewhere}"), (run.name, run.target_key)}
+
+
 _HOSTED = {
     "mode": "hosted_agent",
     "policy": {"base_url": "https://checkpoint.example.com/v1", "api_key": KEY},
@@ -515,6 +550,36 @@ def test_a_hosted_evaluation_is_saved_on_the_agent_run_it_names(
     )
 
 
+@pytest.mark.parametrize(
+    ("agent", "env"), [("chat_agent", ENV), ("released_chat_agent", RELEASED)]
+)
+def test_finish_finds_an_agent_run_on_the_environments_start_accepts(
+    request, trainer, started, agent, env
+):
+    """The same two environments: finish names them as ``POST /runs`` does."""
+    request.getfixturevalue(agent)
+    run = _start(trainer, {"env_name": env, "training_run": "agent-run"})
+    assert run.status_code == 201, run.content
+
+    def finish(env_name):
+        return trainer.post(
+            f"{BASE}/training_runs/finish",
+            data=json.dumps({"env_name": env_name, "training_run": "agent-run"}),
+            content_type="application/json",
+        )
+
+    # A name no start accepts keeps the refusal a session's start gives.
+    unknown = finish("no-such-environment")
+    assert (unknown.status_code, unknown.json()["error"]) == (
+        404,
+        "environment_not_found",
+    )
+    assert "published for training" in unknown.json()["message"]
+    finished = finish(env)
+    assert finished.status_code == 200, finished.content
+    assert finished.json()["state"] == "finished"
+
+
 def test_an_evaluation_of_the_other_kind_is_refused_for_a_run(
     trainer, released_chat_agent, provider, started, settings
 ):
@@ -538,11 +603,15 @@ def test_an_evaluation_of_the_other_kind_is_refused_for_a_run(
     assert not RlEvaluation.no_workspace_objects.exists()
 
 
+@pytest.mark.parametrize(
+    ("agent", "env"), [("chat_agent", ENV), ("released_chat_agent", RELEASED)]
+)
 def test_finish_with_a_policy_is_refused_for_a_run_that_trains_an_agent(
-    trainer, released_chat_agent, provider, started, settings
+    request, trainer, provider, started, settings, agent, env
 ):
     settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
-    _start(trainer, {"env_name": RELEASED, "training_run": "agent-run"})
+    request.getfixturevalue(agent)
+    _start(trainer, {"env_name": env, "training_run": "agent-run"})
 
     refused = _finish(trainer, "agent-run")
 

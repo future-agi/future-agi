@@ -5,6 +5,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { useGetTraceDetail } from "../trace-detail";
+import {
+  isSpanLimitTraceError,
+  shouldRetryTraceDetail,
+} from "../trace-detail-error";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
@@ -154,4 +158,46 @@ it("does not reuse a fresh coverage-blind trace detail cache entry", async () =>
     wrapper: ({ children }) => React.createElement(QueryClientProvider, { client: queryClient }, children),
   });
   await waitFor(() => expect(result.current.data?.capture_coverage).toEqual(capture));
+});
+
+describe("trace detail span-limit non-retryable guard", () => {
+  it("identifies span-limit 503 responses and disables automatic retries", async () => {
+    const spanLimitErr = {
+      statusCode: 503,
+      code: "service_unavailable",
+      result:
+        "This trace has more than 1,000 spans, which is more than trace details can open.",
+    };
+    const transientErr = {
+      statusCode: 503,
+      code: "service_unavailable",
+      result: "Trace details are temporarily unavailable. Please retry.",
+    };
+
+    expect(isSpanLimitTraceError(spanLimitErr)).toBe(true);
+    expect(isSpanLimitTraceError(transientErr)).toBe(false);
+    expect(shouldRetryTraceDetail(0, spanLimitErr)).toBe(false);
+    expect(shouldRetryTraceDetail(0, transientErr)).toBe(true);
+    expect(shouldRetryTraceDetail(3, transientErr)).toBe(false);
+    expect(shouldRetryTraceDetail(0, { statusCode: 403 })).toBe(false);
+
+    axios.get.mockReset();
+    axios.get.mockRejectedValue(spanLimitErr);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    });
+    const { result } = renderHook(
+      () => useGetTraceDetail("trace-oversized", { projectId: "p" }),
+      {
+        wrapper: ({ children }) =>
+          React.createElement(
+            QueryClientProvider,
+            { client: queryClient },
+            children,
+          ),
+      },
+    );
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
 });

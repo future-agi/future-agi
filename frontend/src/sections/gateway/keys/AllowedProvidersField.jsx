@@ -54,7 +54,7 @@ const AllowedProvidersField = ({
           {...params}
           label={label}
           placeholder="Pick or type a provider"
-          helperText="Press Enter or leave the field to add a typed ID. Leave empty to allow all providers."
+          helperText="Press Enter or leave the field to add a typed ID. Supports * wildcards and leading - to exclude. Leave empty to allow all providers."
           InputLabelProps={{
             ...params.InputLabelProps,
             style: LABEL_ABOVE_STYLE,

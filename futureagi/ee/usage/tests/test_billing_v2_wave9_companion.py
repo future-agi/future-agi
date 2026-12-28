@@ -106,6 +106,9 @@ class _FakeContractQuerySet:
     def __iter__(self):
         return iter(self._rows)
 
+    def select_related(self, *fields: str):
+        return self
+
     def values_list(self, field_name: str, flat: bool = False):
         vals = [getattr(r, field_name) for r in self._rows]
         return SimpleNamespace(distinct=lambda: list(dict.fromkeys(vals)))
@@ -153,10 +156,16 @@ class TestOME1608AdminBulkContractSync:
             "ee.cloud.billing.entitlements_v2",
             {"bulk_update_contracts_and_sync": fake_bulk_update_contracts_and_sync},
         )
+        _install_fake_cloud_module(
+            monkeypatch,
+            "ee.cloud.billing.existing_companies",
+            {"count_contract": None, "contract_is_undecided": lambda org_id: False},
+        )
 
         contract = SimpleNamespace(
             pk="c-1",
             organization_id="org-1",
+            organization=SimpleNamespace(pk="org-1", name="One"),
             status=ContractStatusChoices.PENDING_PAYMENT,
             observe_retention_days=365,
         )
@@ -193,11 +202,13 @@ class TestOME1608AdminBulkContractSync:
         c1 = SimpleNamespace(
             pk="c-1",
             organization_id="org-a",
+            organization=SimpleNamespace(pk="org-a", name="A"),
             status=ContractStatusChoices.PENDING_PAYMENT,
         )
         c2 = SimpleNamespace(
             pk="c-2",
             organization_id="org-b",
+            organization=SimpleNamespace(pk="org-b", name="B"),
             status=ContractStatusChoices.PENDING_PAYMENT,
         )
         qs = _FakeContractQuerySet([c1, c2])

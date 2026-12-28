@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/mcp/tenancy"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // mcpTestStateKey is a fixed MCP state key in the required format (at least 32
@@ -25,7 +26,7 @@ import (
 const mcpTestStateKey = "m1-test-state-key-000000000000000000000000"
 
 // newMCPTestServer builds a gateway with MCP on or off.
-func newMCPTestServer(t *testing.T, enabled bool, mutate func(*config.Config)) *Server {
+func newMCPTestServer(t *testing.T, enabled bool, mutate func(*config.Config), redis ...*redisstate.Client) *Server {
 	t.Helper()
 	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
 	cfg := config.DefaultConfig()
@@ -39,7 +40,7 @@ func newMCPTestServer(t *testing.T, enabled bool, mutate func(*config.Config)) *
 	if err != nil {
 		t.Fatalf("creating registry: %v", err)
 	}
-	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil, redis...)
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 	t.Cleanup(func() {

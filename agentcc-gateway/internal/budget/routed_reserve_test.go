@@ -1,6 +1,7 @@
 package budget
 
 import (
+	"context"
 	"math"
 	"testing"
 
@@ -16,7 +17,7 @@ func perModelKey(perModel map[string]float64) *Tracker {
 // runs counts against the same limit as one that has ended.
 func TestRoutedCallIsHeldUnderTheModelItIsBookedUnder(t *testing.T) {
 	reserve := func(tr *Tracker) (CheckResult, *Reservation) {
-		return tr.ReserveBudgetUsersRouted("", nil, "ci", "asked", "sent", nil, 3)
+		return tr.ReserveBudgetUsersRouted(context.Background(), "", nil, "ci", "asked", "sent", nil, 3)
 	}
 	for _, tc := range []struct {
 		name     string
@@ -47,15 +48,15 @@ func TestRoutedCallIsHeldUnderTheModelItIsBookedUnder(t *testing.T) {
 func TestNameWithProviderIsHeldAgainstTheModelsLimit(t *testing.T) {
 	for _, routed := range []string{"", "m"} {
 		tr := perModelKey(map[string]float64{"m": 5})
-		first, hold := tr.ReserveBudgetUsersRouted("", nil, "ci", "openai/m", routed, nil, 3)
+		first, hold := tr.ReserveBudgetUsersRouted(context.Background(), "", nil, "ci", "openai/m", routed, nil, 3)
 		if !first.Allowed {
 			t.Fatalf("routed %q: the first call was refused: %s", routed, first.BlockMsg)
 		}
-		if second, _ := tr.ReserveBudgetUsersRouted("", nil, "ci", "openai/m", routed, nil, 3); second.Allowed {
+		if second, _ := tr.ReserveBudgetUsersRouted(context.Background(), "", nil, "ci", "openai/m", routed, nil, 3); second.Allowed {
 			t.Errorf("routed %q: $3 + $3 admitted at once under the model's $5 limit", routed)
 		}
 		hold.Release()
-		if third, _ := tr.ReserveBudgetUsersRouted("", nil, "ci", "openai/m", routed, nil, 3); !third.Allowed {
+		if third, _ := tr.ReserveBudgetUsersRouted(context.Background(), "", nil, "ci", "openai/m", routed, nil, 3); !third.Allowed {
 			t.Errorf("routed %q: refused after the first call ended: %s", routed, third.BlockMsg)
 		}
 	}
@@ -65,7 +66,7 @@ func TestRoutedCallWithAnInvalidEstimateIsRefusedByEitherLimit(t *testing.T) {
 	for _, limited := range []string{"asked", "sent"} {
 		tr := NewTracker(config.BudgetsConfig{Enabled: true, Keys: map[string]config.BudgetLevelConfig{
 			"ci": {PerModel: map[string]float64{limited: 5}, Period: "monthly", Hard: boolPtr(true)}}})
-		if res, _ := tr.ReserveBudgetUsersRouted("", nil, "ci", "asked", "sent", nil, math.NaN()); res.Allowed {
+		if res, _ := tr.ReserveBudgetUsersRouted(context.Background(), "", nil, "ci", "asked", "sent", nil, math.NaN()); res.Allowed {
 			t.Errorf("limit on %q: a call with no valid estimate was admitted", limited)
 		}
 	}

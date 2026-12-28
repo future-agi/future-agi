@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // Common injection patterns to detect in MCP tool arguments.
@@ -137,14 +139,32 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	// Check request tools and tool calls.
 	if input.Request != nil {
 		// Check tool definitions in the request.
-		offered, readable := input.Request.OfferedTools()
+		var reader models.ToolReader
+		offered, readable := reader.Offered(input.Request)
 		if !readable && len(g.blockedTools) > 0 {
-			violations = append(violations, "the functions this request offers cannot be read: each needs a name")
+			violations = append(violations, fmt.Sprintf("the functions this request offers cannot be read: each needs a name, and all of them can have up to %d members", models.MaxToolsMembers))
 		}
 		for _, tool := range offered {
-			name := tool.Function.Name
-			if g.isBlockedTool(name) {
-				violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+			if len(g.blockedTools) == 0 {
+				break
+			}
+			readings, clear := reader.Read(tool)
+			if !clear {
+				violations = append(violations, fmt.Sprintf("a tool that this request offers cannot be read: it has a member twice, or more than %d, or all tools have more than %d", models.MaxToolMembers, models.MaxToolsMembers))
+				break
+			}
+			var names []string
+			for _, read := range readings {
+				for _, name := range []string{read.OwnName(), read.Function.Name} {
+					if !slices.Contains(names, name) {
+						names = append(names, name)
+					}
+				}
+			}
+			for _, name := range names {
+				if g.isBlockedTool(name) {
+					violations = append(violations, fmt.Sprintf("blocked tool: %s", name))
+				}
 			}
 		}
 
@@ -178,6 +198,9 @@ func (g *MCPSecGuardrail) Check(ctx context.Context, input *guardrails.CheckInpu
 	if input.Response != nil {
 		for _, choice := range input.Response.Choices {
 			for _, call := range choice.Message.FunctionCalls() {
+				if strings.TrimSpace(call.Name) == "" && call.Arguments != "" && len(g.blockedTools) > 0 {
+					violations = append(violations, "the calls this answer makes cannot be read: each needs a name")
+				}
 				if g.isBlockedTool(call.Name) {
 					violations = append(violations, fmt.Sprintf("blocked response tool call: %s", call.Name))
 				}

@@ -1,6 +1,10 @@
 package server
 
-import "github.com/futureagi/agentcc-gateway/internal/models"
+import (
+	"context"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // latestStreamAttempt freezes the owner once stream admission has succeeded.
 // Callers must retain this ID while consuming terminal/error events.
@@ -24,6 +28,21 @@ func bindStreamEvidence(rc *models.RequestContext, attemptID string, generation 
 			}
 			a.Usage = &copyUsage
 		}
+	})
+}
+
+// markUnfinishedStream marks attemptID when it is on Future AGI credits and its
+// stream, now ended, was cut before the upstream reported its usage
+// (Attempt.UnfinishedStream), and whether its caller stopped it. Call it after
+// bindStreamEvidence.
+func markUnfinishedStream(ctx context.Context, rc *models.RequestContext, attemptID string, upstreamEnded, clientWriteFailed bool) {
+	if upstreamEnded || isServerShutdown(ctx) {
+		return
+	}
+	rc.UpdateAttempt(attemptID, func(a *models.Attempt) {
+		unmeasured := a.Usage.NeedsTokenEstimate() || a.UsageEstimated
+		a.UnfinishedStream = a.CredentialType == models.CredentialManaged && unmeasured
+		a.CallerStopped = a.UnfinishedStream && callerStoppedStream(ctx, clientWriteFailed)
 	})
 }
 

@@ -181,6 +181,19 @@ def _policy_target(request, env_name: str | None) -> _Target:
 # --- POST /rl/v1/evaluations -----------------------------------------------------------------
 
 
+def _require_run_kind(training_run, mode: str) -> None:
+    """Refuse an evaluation of the other kind as a run's held-out test."""
+    if training_run is not None and (training_run.trains == "agent") != (
+        mode == HOSTED_AGENT
+    ):
+        raise _refuse(
+            "training_run_kind_mismatch",
+            f"Training run '{training_run.name}' trains {training_run.trains}; a {mode}"
+            " evaluation is not its held-out test.",
+            409,
+        )
+
+
 def _digest(
     body: Mapping[str, Any], target_key: str = "", workspace_id: Any = None
 ) -> str:
@@ -388,6 +401,8 @@ def start_evaluation(
             headers={},
         )
     )
+    # A run finish or the run page resolved: its kind is refused before its environment is.
+    _require_run_kind(training_run, mode)
     if mode == HOSTED_AGENT:
         target = _hosted_target(target_request, resolved_env_name, harness=harness)
     else:
@@ -400,16 +415,7 @@ def start_evaluation(
         training_run = training_run_of(
             target_request, run_name, target_key=target.run_target_key
         )
-    # Whoever resolved the run: the route, finish or the run page.
-    if training_run is not None and (training_run.trains == "agent") != (
-        mode == HOSTED_AGENT
-    ):
-        raise _refuse(
-            "training_run_kind_mismatch",
-            f"Training run '{training_run.name}' trains {training_run.trains}; a {mode}"
-            " evaluation is not its held-out test.",
-            409,
-        )
+        _require_run_kind(training_run, mode)
     if not target.test_keys:
         raise _refuse(
             "evaluation_no_test_tasks",

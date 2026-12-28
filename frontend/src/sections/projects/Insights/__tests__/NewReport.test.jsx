@@ -258,6 +258,56 @@ describe("NewReport in the Insights hub", () => {
     expect(screen.queryByText(/handed over$/)).toBeNull();
   });
 
+  it("forwards sourceWindow into fixed scope for handed-over users and sessions, and ignores topic window", async () => {
+    const sourceWindow = ["2026-12-16T00:00:00Z", "2026-12-23T00:00:00Z"];
+    const normalized = [
+      "2026-12-16T00:00:00.000Z",
+      "2026-12-23T00:00:00.000Z",
+    ];
+
+    for (const unit of ["users", "sessions"]) {
+      const { unmount } = renderForm({
+        seed: {
+          unit,
+          population: [{ id: unit === "users" ? "U1" : "S1" }],
+          sourceWindow,
+          source: "Weekly",
+        },
+      });
+      const run = await screen.findByRole("button", { name: "Run report" });
+      await waitFor(() => expect(run).toBeEnabled());
+      const before = postsTo("/tracer/insights/runs/").length;
+      fireEvent.click(run);
+      await waitFor(() =>
+        expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+      );
+      const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+      expect(body.scope.preset).toBe("fixed");
+      expect(body.scope.window).toEqual(normalized);
+      unmount();
+    }
+
+    renderForm({
+      seed: {
+        unit: "sessions",
+        population: [{ id: "S2" }],
+        window: sourceWindow,
+        dateOption: "Custom",
+        source: "Topics: Refunds",
+      },
+    });
+    const run = await screen.findByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    const before = postsTo("/tracer/insights/runs/").length;
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(before + 1),
+    );
+    const [, body] = postsTo("/tracer/insights/runs/").at(-1);
+    expect(body.scope.preset).toBe("fixed");
+    expect(body.scope).not.toHaveProperty("window");
+  });
+
   it("picks the sample from one big number and runs with it", async () => {
     renderForm();
     const picker = await screen.findByRole("button", {
@@ -495,6 +545,111 @@ describe("NewReport in the Insights hub", () => {
     expect(
       postsTo("/tracer/insights/estimate/").map(([, body]) => body.unit),
     ).not.toContain("users");
+  });
+
+  it("explains when none of the sampled examples could be read during Draft with AI", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Generic draft",
+          question: "What are users asking?",
+          attributes: [],
+          examples_read: 0,
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "None of the sampled examples could be read, so this draft is generic. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Drafted from 5/)).toBeNull();
+  });
+
+  it("shows the server examples_read count after Draft with AI", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Sampled draft",
+          question: "Where did the agent fail?",
+          attributes: [],
+          examples_read: 3,
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "Drafted from 3 real examples. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to DRAFT_EXAMPLES when examples_read is omitted", async () => {
+    mocks.post.mockImplementation((url, body) => {
+      if (url === "/tracer/insights/estimate/") {
+        return ok({
+          population: body.population_size || 108,
+          population_is_lower_bound: false,
+          sample_size: Math.min(
+            body.sample_size || 300,
+            body.population_size || 108,
+          ),
+        });
+      }
+      if (url === "/tracer/insights/draft/") {
+        return ok({
+          name: "Legacy draft",
+          question: "Where did the agent fail?",
+          attributes: [],
+        });
+      }
+      return ok({ run_id: "run-1", config_id: "config-1" });
+    });
+    renderForm();
+    const draftButton = await screen.findByRole("button", {
+      name: "Draft with AI",
+    });
+    await waitFor(() => expect(draftButton).toBeEnabled());
+    fireEvent.click(draftButton);
+    expect(
+      await screen.findByText(
+        "Drafted from 5 real examples. Review the fields before running.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 
