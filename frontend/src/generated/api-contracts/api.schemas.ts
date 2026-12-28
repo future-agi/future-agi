@@ -84940,6 +84940,7 @@ export interface SharedLinkListApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkListApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
@@ -85023,6 +85024,7 @@ export interface SharedLinkDetailApi {
   readonly resource_id?: string;
   /** @minLength 1 */
   readonly token?: string;
+  readonly token_revision?: number;
   readonly access_type?: SharedLinkDetailApiAccessType;
   readonly is_active?: boolean;
   readonly expires_at?: string;
