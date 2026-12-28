@@ -8,11 +8,14 @@ in the catalogue uses, and the server would get what that app gets. So such a
 server needs the organization's own OAuth app.
 """
 
+from __future__ import annotations
+
 import posixpath
 import re
 import time
 import unicodedata
 from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING
 from urllib.parse import SplitResult, unquote, urlsplit
 
 import idna
@@ -23,6 +26,9 @@ from agentcc.services.connector_oauth_discovery import (
     ConnectRefused,
     is_canonical_endpoint_url,
 )
+
+if TYPE_CHECKING:
+    from agentcc.services.mcp_upstream_oauth import Discovery
 
 logger = structlog.get_logger(__name__)
 
@@ -36,9 +42,9 @@ class _DiscoveryMemo:
 
     def __init__(self, budget_seconds: float = DISCOVERY_BUDGET_SECONDS) -> None:
         self._deadline = time.monotonic() + budget_seconds
-        self._cache: dict[str, object | None] = {}
+        self._cache: dict[str, Discovery | None] = {}
 
-    def discover(self, url: str) -> object | None:
+    def discover(self, url: str) -> Discovery | None:
         if url in self._cache:
             return self._cache[url]
         if time.monotonic() >= self._deadline:

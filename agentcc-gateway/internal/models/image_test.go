@@ -229,11 +229,12 @@ func TestImageUsageSplitOutputTokensDetails(t *testing.T) {
 		}
 	})
 
-	t.Run("malformed output_tokens_details fails closed", func(t *testing.T) {
+	t.Run("malformed output_tokens_details falls back without partial leak", func(t *testing.T) {
 		for name, raw := range map[string]string{
-			"invalid json": `{not-json`,
-			"wrong type":   `{"text_tokens":"bad"}`,
-			"array":        `[1,2]`,
+			"invalid json":  `{not-json`,
+			"string value":  `"none"`,
+			"partial error": `{"text_tokens":50,"image_tokens":"bad"}`,
+			"array":         `[1,2]`,
 		} {
 			u := &ImageUsage{
 				InputTokens:  10,
@@ -242,8 +243,8 @@ func TestImageUsageSplitOutputTokensDetails(t *testing.T) {
 					"output_tokens_details": json.RawMessage(raw),
 				},
 			}
-			if ti, ii, to, io, ok := u.Split(); ok || ti != 0 || ii != 0 || to != 0 || io != 0 {
-				t.Fatalf("%s: Split() = (%d, %d, %d, %d, %t), want (0, 0, 0, 0, false)", name, ti, ii, to, io, ok)
+			if ti, ii, to, io, ok := u.Split(); !ok || ti != 10 || ii != 0 || to != 0 || io != 200 {
+				t.Fatalf("%s: Split() = (%d, %d, %d, %d, %t), want (10, 0, 0, 200, true)", name, ti, ii, to, io, ok)
 			}
 		}
 	})

@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"log/slog"
+)
 
 // ImageRequest represents an OpenAI-compatible image generation request.
 type ImageRequest struct {
@@ -144,9 +147,14 @@ func (u *ImageUsage) Split() (textIn, imageIn, textOut, imageOut int, ok bool) {
 		in = *u.InputTokensDetails
 	}
 	// Kept as it came: only newer models write it, and nobody else has to.
+	// Unmarshal into a fresh struct so a non-object placeholder or partial
+	// error falls back to zeroed details without discarding output token billing.
 	if raw := u.Extra["output_tokens_details"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return 0, 0, 0, 0, false
+		var parsed ImageInputDetails
+		if err := json.Unmarshal(raw, &parsed); err != nil {
+			slog.Debug("ignoring malformed image output_tokens_details", "err", err)
+		} else {
+			out = parsed
 		}
 	}
 	if min(in.TextTokens, in.ImageTokens, out.TextTokens, out.ImageTokens) < 0 {

@@ -142,6 +142,7 @@ def effective_org_budget(budgets: Any) -> dict[str, Any] | None:
     """
     if not isinstance(budgets, dict):
         return None
+    level: str | None
     marked = marked_org_budget(budgets)
     if marked is not None:
         level = marked[0]

@@ -23,6 +23,9 @@ import structlog
 from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.entitlements import Entitlements
 
+# Cloud overlay compatibility for tests patching rate_limiter.get_redis.
+get_redis = get_request_redis
+
 logger = structlog.get_logger(__name__)
 
 # Rate limit types → (PlanEntitlement feature key, window_seconds, strftime format)

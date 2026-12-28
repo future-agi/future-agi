@@ -155,12 +155,12 @@ def test_privacy_checks_bypass_replica_routing(observe_project, monkeypatch):
     assert pipeline.stop_requested(str(running.id)) is False
     monkeypatch.setattr(
         entitlements,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(side_effect=AssertionError("privacy Redis access")),
     )
     monkeypatch.setattr(
         metering,
-        "get_redis",
+        "get_request_redis",
         mock.Mock(side_effect=AssertionError("privacy plan Redis access")),
     )
     monkeypatch.setattr(

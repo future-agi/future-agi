@@ -195,16 +195,16 @@ def _merge_stricter_budget_entry(target_entry: Any, source_entry: Any) -> Any:
         if rpm is not None:
             merged["throttle_rpm"] = rpm
 
-    if isinstance(target.get("per_model"), dict) or isinstance(
-        source.get("per_model"), dict
-    ):
-        t_models = (
-            target.get("per_model") if isinstance(target.get("per_model"), dict) else {}
+    raw_t_models = target.get("per_model")
+    raw_s_models = source.get("per_model")
+    if isinstance(raw_t_models, dict) or isinstance(raw_s_models, dict):
+        t_models: dict[str, Any] = (
+            raw_t_models if isinstance(raw_t_models, dict) else {}
         )
-        s_models = (
-            source.get("per_model") if isinstance(source.get("per_model"), dict) else {}
+        s_models: dict[str, Any] = (
+            raw_s_models if isinstance(raw_s_models, dict) else {}
         )
-        combined_models = copy.deepcopy(t_models)
+        combined_models: dict[str, Any] = copy.deepcopy(t_models)
         for model, limit in s_models.items():
             if model in combined_models:
                 combined_models[model] = _stricter_positive(

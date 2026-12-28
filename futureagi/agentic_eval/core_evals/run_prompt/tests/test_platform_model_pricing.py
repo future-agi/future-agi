@@ -89,10 +89,7 @@ def _per_1m(per_token: float) -> float:
 def _oss_only_model_pricing() -> Any:
     """Load an isolated model_pricing module over OSS_AVAILABLE_MODELS only."""
     catalogue: Any = types.ModuleType("oss_only_catalogue")
-    from agentic_eval.core_evals.run_prompt.available_models import RETIRED_MODELS
-
     catalogue.AVAILABLE_MODELS = OSS_AVAILABLE_MODELS
-    catalogue.RETIRED_MODELS = RETIRED_MODELS
     spec = importlib.util.spec_from_file_location(
         "model_pricing_oss_only_platform_check",
         RUN_PROMPT_DIR / "model_pricing.py",
