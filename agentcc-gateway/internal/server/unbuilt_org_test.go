@@ -148,7 +148,7 @@ func TestUnbuiltOrgIsServedByNoProvider(t *testing.T) {
 		rc.Metadata["key_type"] = keyType
 		return rc
 	}
-	_, err := h.resolveOpenAIProvider(context.Background(), orgRC("synthetic-org", "internal"))
+	_, _, err := h.resolveOpenAIProvider(context.Background(), orgRC("synthetic-org", "internal"))
 	requireUnbuiltOrgRefusal(t, "assistants provider for an internal key", err)
 	_, _, _, err = h.resolveSpeechRelayProvider(context.Background(), orgRC("synthetic-org", "byok"), "synthetic-org", unbuilt, "deepgram")
 	requireUnbuiltOrgRefusal(t, "speech relay provider", err)
@@ -158,7 +158,7 @@ func TestUnbuiltOrgIsServedByNoProvider(t *testing.T) {
 	requireUnbuiltOrgRefusal(t, "locked provider for an internal key", err)
 	// Embeddings, images, audio, rerank, OCR, search and responses resolve
 	// with no org config of their own: the org's state is read from the store.
-	_, _, err = h.resolveProvider(context.Background(), orgRC("synthetic-org", "internal"), "synthetic-model")
+	_, _, err = h.resolveProvider(context.Background(), orgRC("synthetic-org", "internal"), nil, "synthetic-model")
 	requireUnbuiltOrgRefusal(t, "provider resolved without an org config for an internal key", err)
 
 	// An org built without providers is not affected: its internal key is
@@ -167,10 +167,10 @@ func TestUnbuiltOrgIsServedByNoProvider(t *testing.T) {
 		t.Fatalf("org built without providers: status=%d last call=%q body=%s", status, lastCall(), body)
 	}
 	want, _ := h.registry.GetProvider("openai")
-	if p, err := h.resolveOpenAIProvider(context.Background(), orgRC("synthetic-plain", "internal")); err != nil || p != want {
+	if p, _, err := h.resolveOpenAIProvider(context.Background(), orgRC("synthetic-plain", "internal")); err != nil || p != want {
 		t.Fatalf("org built without providers: assistants provider %v, err %v; want the configured one", p, err)
 	}
-	if p, _, err := h.resolveProvider(context.Background(), orgRC("synthetic-plain", "internal"), "synthetic-model"); err != nil || p == nil {
+	if p, _, err := h.resolveProvider(context.Background(), orgRC("synthetic-plain", "internal"), nil, "synthetic-model"); err != nil || p == nil {
 		t.Fatalf("org built without providers: provider resolved without an org config %v, err %v; want the configured one", p, err)
 	}
 

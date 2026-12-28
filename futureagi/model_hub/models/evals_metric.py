@@ -511,20 +511,32 @@ def tombstone_feedback_vectors(feedback_id):
     Best-effort — a CH outage must not block the Postgres delete.
     """
     try:
-        from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
-
-        db_client = ClickHouseVectorDB()
-        try:
-            db_client.mark_deleted_by_metadata(
-                "feedbacks",
-                {"feedback_id": str(feedback_id)},
-            )
-        finally:
-            db_client.close()
+        revoke_feedback_vectors([feedback_id])
     except Exception:
         logger.exception(
             "feedback_vector_tombstone_failed", feedback_id=str(feedback_id)
         )
+
+
+def revoke_feedback_vectors(feedback_ids):
+    """Tombstone the vectors of these Feedback records over one connection."""
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
+
+    db_client = ClickHouseVectorDB()
+    try:
+        for feedback_id in feedback_ids:
+            db_client.mark_deleted_by_metadata(
+                "feedbacks",
+                {"feedback_id": str(feedback_id)},
+            )
+    except ServerException as exc:
+        # The first stored vector creates the table: without it there are none.
+        if exc.code != ErrorCodes.UNKNOWN_TABLE:
+            raise
+    finally:
+        db_client.close()
 
 
 class EvalSettings(ModelBaseModel):

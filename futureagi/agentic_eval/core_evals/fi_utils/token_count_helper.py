@@ -1,6 +1,7 @@
 import math
 from collections.abc import Mapping
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -205,6 +206,45 @@ def optional_usage_count(value: object) -> int | None:
         return None
 
 
+def _reported_count(value: object) -> int | float | None:
+    """``value`` as a token count, or None when it is not one."""
+    if isinstance(value, str):
+        return optional_usage_count(value)
+    if isinstance(value, Decimal):
+        value = float(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def billable_count(value: object) -> int | float:
+    """A reported token count that cost arithmetic can use: 0 unless it is a
+    positive, finite number."""
+    return _reported_count(value) or 0
+
+
+def cached_prompt_tokens(usage: Any) -> int:
+    """The cache-read input tokens in ``usage``, a mapping or an object, under
+    whichever name the provider or LiteLLM gave them.
+
+    ``cached_input_tokens``, when it is a count (0 included), wins. Callers
+    cap the result at their prompt count.
+    """
+
+    def field(source: Any, name: str) -> Any:
+        if isinstance(source, Mapping):
+            return source.get(name)
+        return getattr(source, name, None)
+
+    own = _reported_count(field(usage, "cached_input_tokens"))
+    if own is not None:
+        return int(own)
+    return int(
+        billable_count(field(usage, "cache_read_input_tokens"))
+        or billable_count(field(field(usage, "prompt_tokens_details"), "cached_tokens"))
+    )
+
+
 def optional_audio_seconds(value: object) -> float | None:
     """Parse a reported non-negative audio duration in seconds."""
     if not isinstance(value, (int, str, float)) or isinstance(value, bool):
@@ -317,6 +357,7 @@ def calculate_total_cost(
     *,
     custom_endpoint: bool = False,
     at: datetime | None = None,
+    warn_missing: bool = True,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -345,6 +386,9 @@ def calculate_total_cost(
             a catalogue entry that only matches the endpoint's name.
         at: The instant the usage happened, timezone-aware; catalogue prices
             are those in force then. None means now.
+        warn_missing: Log a warning for a model that is not in the catalogue.
+            A caller that prices many requests turns it off and reports the
+            models once.
 
     Returns:
         Dict with keys:
@@ -401,11 +445,12 @@ def calculate_total_cost(
             pricing = DEFAULT_STT_FALLBACK_PRICING
             fallback_type = "default_stt"
         else:
-            logger.warning(
-                "unknown_model_pricing",
-                model=model_name,
-                fallback_type="unknown",
-            )
+            if warn_missing:
+                logger.warning(
+                    "unknown_model_pricing",
+                    model=model_name,
+                    fallback_type="unknown",
+                )
             return {
                 "total_cost": None,
                 "prompt_cost": None,
@@ -413,11 +458,12 @@ def calculate_total_cost(
                 "pricing_source": "unknown",
             }
 
-        logger.warning(
-            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
-            model=model_name,
-            fallback_type=fallback_type,
-        )
+        if warn_missing:
+            logger.warning(
+                f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
+                model=model_name,
+                fallback_type=fallback_type,
+            )
         pricing_source = "fallback" if fallback_pricing else "default"
 
     # Detect pricing type and calculate accordingly
@@ -452,11 +498,9 @@ def calculate_total_cost(
         else:
             # Provider usage includes cache reads in prompt_tokens. Price that subset at
             # the model's cache-read rate when the catalog declares one.
-            prompt_tokens = token_usage.get("prompt_tokens") or 0
-            completion_tokens = token_usage.get("completion_tokens") or 0
-            cached_input_tokens = min(
-                max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
-            )
+            prompt_tokens = billable_count(token_usage.get("prompt_tokens"))
+            completion_tokens = billable_count(token_usage.get("completion_tokens"))
+            cached_input_tokens = min(cached_prompt_tokens(token_usage), prompt_tokens)
             if cached_input_rate is None:
                 prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
             else:

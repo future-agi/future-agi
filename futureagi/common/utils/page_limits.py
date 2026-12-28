@@ -1,6 +1,6 @@
 """Shared page-size caps, refusals, and clamping helpers for list endpoints.
 
-A list endpoint answers at most ``API_MAX_PAGE_SIZE`` rows per page (200 by
+A list endpoint answers at most ``API_MAX_PAGE_SIZE`` rows per page (1,000 by
 default; the ``API_MAX_PAGE_SIZE`` environment variable can change it) when
 clamping, while explicit refusal helpers (``enforce_page_size``,
 ``PageSizeIntegerField``, ``page_bounds``) enforce ``tfc.utils.pagination.MAX_PAGE_SIZE``.
@@ -11,7 +11,9 @@ import os
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 
-DEFAULT_API_MAX_PAGE_SIZE = 200
+# Clamping shortens the answer without an error, so the default stays above the
+# page sizes scripts commonly ask for (500 and 1,000).
+DEFAULT_API_MAX_PAGE_SIZE = 1_000
 
 
 def _configured_cap() -> int:

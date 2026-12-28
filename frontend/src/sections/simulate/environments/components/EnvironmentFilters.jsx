@@ -43,6 +43,7 @@ const SEARCH_DEBOUNCE_MS = 300;
 const MENU_MAX_HEIGHT = 320;
 // The Agent menu lists the first page of connected agents.
 const AGENT_OPTIONS_LIMIT = 100;
+const AGENT_OPTIONS_STALE_MS = 5 * 60 * 1000;
 
 const compactInputSx = {
   "& .MuiInputBase-root": { typography: "s2", height: 32 },
@@ -64,7 +65,16 @@ const labelOf = (options, all) => (value) =>
   options.find((o) => o.value === value)?.label || all;
 
 // One single-value select, "All …" sending nothing.
-function FilterSelect({ label, all, value, options, onChange, count }) {
+function FilterSelect({
+  label,
+  all,
+  value,
+  options,
+  onChange,
+  count,
+  onOpen,
+  notice,
+}) {
   return (
     <TextField
       select
@@ -75,6 +85,7 @@ function FilterSelect({ label, all, value, options, onChange, count }) {
         displayEmpty: true,
         renderValue: labelOf(options, all),
         SelectDisplayProps: { "aria-label": label },
+        ...(onOpen && { onOpen }),
         // A long list (dozens of agents) scrolls inside the menu.
         MenuProps: { PaperProps: { sx: { maxHeight: MENU_MAX_HEIGHT } } },
       }}
@@ -90,6 +101,11 @@ function FilterSelect({ label, all, value, options, onChange, count }) {
           {count?.(o.value)}
         </MenuItem>
       ))}
+      {notice && (
+        <MenuItem disabled sx={{ typography: "s2" }}>
+          {notice}
+        </MenuItem>
+      )}
     </TextField>
   );
 }
@@ -103,6 +119,8 @@ FilterSelect.propTypes = {
   ).isRequired,
   onChange: PropTypes.func.isRequired,
   count: PropTypes.func,
+  onOpen: PropTypes.func,
+  notice: PropTypes.string,
 };
 
 /**
@@ -117,10 +135,27 @@ export default function EnvironmentFilters({
   shown,
   trailing = null,
 }) {
-  const { data: agents } = useConnectedAgents({
-    page: 0,
-    pageSize: AGENT_OPTIONS_LIMIT,
-  });
+  const [agentMenuOpened, setAgentMenuOpened] = useState(false);
+  const {
+    data: agents,
+    isLoading: agentsLoading,
+    isError: agentsFailed,
+    refetch: refetchAgents,
+  } = useConnectedAgents(
+    { page: 0, pageSize: AGENT_OPTIONS_LIMIT, optionsOnly: true },
+    {
+      enabled: agentMenuOpened || Boolean(value.agentId),
+      staleTime: AGENT_OPTIONS_STALE_MS,
+    },
+  );
+  const agentsNotice =
+    (agentsLoading && "Loading agents…") ||
+    (agentsFailed && !agents && "Couldn't load agents. Reopen to try again.") ||
+    null;
+  const openAgentMenu = () => {
+    setAgentMenuOpened(true);
+    if (agentsFailed) refetchAgents();
+  };
   const agentOptions = (agents?.items || []).map((a) => ({
     value: a.id,
     label: a.name,
@@ -210,6 +245,8 @@ export default function EnvironmentFilters({
         value={value.agentId}
         options={agentOptions}
         onChange={set("agentId")}
+        onOpen={openAgentMenu}
+        notice={agentsNotice}
       />
       {filtering && (
         <Button

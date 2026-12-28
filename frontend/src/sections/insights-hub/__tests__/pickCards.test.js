@@ -6,7 +6,7 @@ describe("the pick page's cards", () => {
     const support = { id: "s", name: "support-agent", kind: "chat" };
     expect(pickTip(support, "ask")).toBe("Open Ask for support-agent · Chat");
     expect(pickTip({ ...support, description: "Retail chat" }, "reports")).toBe(
-      "Open Reports for support-agent · Retail chat",
+      "Open Insights for support-agent · Retail chat",
     );
   });
 

@@ -34,6 +34,7 @@ from jinja2.sandbox import SandboxedEnvironment
 from redis.exceptions import RedisError
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -49,7 +50,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -59,7 +63,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
-    scheduled_rates,
+    price_changes,
 )
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
@@ -93,6 +97,7 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.decision_models import (
     DecisionModelGroupSerializer,
     ModelListQuerySerializer,
@@ -117,6 +122,7 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
 from model_hub.services.run_prompt_ownership import (
     OwnershipLostError,
@@ -281,7 +287,7 @@ def _request_run_prompter_queryset(request):
 
 _CATALOGUE_BY_NAME = {
     model["model_name"]: model
-    for model in AVAILABLE_MODELS
+    for model in (*RETIRED_MODELS, *AVAILABLE_MODELS)
     if isinstance(model, dict) and isinstance(model.get("model_name"), str)
 }
 
@@ -300,9 +306,9 @@ def _display_pricing(model: dict) -> Any:
     entry = _CATALOGUE_BY_NAME.get(name)
     if entry is None or not pricing or pricing != entry.get("pricing"):
         return pricing
-    # Only a scheduled name's price changes with the date; for the rest the
+    # Few names have a price that changes with the date; for the rest the
     # catalogue's pricing is already in force, so the list skips the lookup.
-    if scheduled_rates(name) is None:
+    if not price_changes(name):
         return pricing
     return get_model_pricing(name)
 
@@ -4131,11 +4137,12 @@ class DatasetRunPromptStatsView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
         responses={
             200: DatasetRunPromptStatsResponseSerializer,
             **MODEL_HUB_ERROR_RESPONSES,
-        }
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -4148,6 +4155,10 @@ class DatasetRunPromptStatsView(APIView):
                 or dataset.organization_id != organization.id
             ):
                 return self._gm.not_found("Dataset not found")
+
+            # None covers every row; a list (possibly empty) is the union of
+            # the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all run prompt columns for this dataset
             prompt_ids = request.query_params.get("prompt_ids", "")
@@ -4172,10 +4183,14 @@ class DatasetRunPromptStatsView(APIView):
                     dataset_id=dataset_id, deleted=False
                 )
 
-            response = get_prompt_stats(run_prompters, dataset_id)
+            response = get_prompt_stats(run_prompters, dataset_id, row_ids=row_ids)
 
             return self._gm.success_response(response)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             error_message = get_specific_error_message(e)
             logger.warning("invalid_run_prompt_stats_request", error=error_message)
@@ -4254,13 +4269,21 @@ class LiteLLMModelListView(APIView):
             workspace_id=getattr(workspace, "id", None),
         )
 
+        # The rows the model manager lists and runs in this workspace: its own
+        # and the organization's rows saved without a workspace.
+        custom_models = (
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         valid_providers.update(
-            CustomAIModel.objects.filter(organization=organization).values_list(
+            custom_models.filter(organization=organization).values_list(
                 "provider", flat=True
             )
         )
 
-        workspace = getattr(request, "workspace", None)
         workspace_id = getattr(workspace, "id", None)
 
         from model_hub.services.gateway_provider_keys import (
@@ -4463,6 +4486,8 @@ class LiteLLMModelVoicesView(APIView):
                 ),
                 None,
             )
+            if model_info is None:
+                model_info = model_manager.find_hidden_model(model_name)
 
             if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")

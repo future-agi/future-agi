@@ -358,6 +358,27 @@ def test_picked_segments_use_current_span_and_trace_values(ch, settings):
     assert segments(ch, query) == [(1, "chat", 0, 0.0, 1, 100.0)]
 
 
+def test_a_corrected_start_replaces_its_old_row_within_the_reach_only(ch):
+    project = uuid.uuid4()
+    reach = why_decompose.VERSION_REACH
+    ch.execute(
+        "INSERT INTO spans (project_id, id, start_time, service_name, _version) VALUES",
+        [
+            (project, "earlier", H0, "checkout", 1),
+            (project, "earlier", BEFORE[0] - reach, "checkout", 2),
+            (project, "later", H0, "checkout", 1),
+            (project, "later", AFTER[1] + reach - MIN, "checkout", 2),
+            # Moved further than any read looks: its old row still counts.
+            (project, "far", H0, "checkout", 1),
+            (project, "far", AFTER[1] + reach, "checkout", 2),
+        ],
+    )
+    query = why_decompose.span_segments_query(
+        project, "error_rate", BEFORE, AFTER, "service_name"
+    )
+    assert segments(ch, query) == [(1, "checkout", 0, 0.0, 1, 0.0)]
+
+
 def test_small_segments_past_the_largest_fold_into_one_remainder_row(ch):
     sql, params = why_decompose.span_segments_query(
         PROJECT, "error_rate", BEFORE, AFTER, "attr:channel"

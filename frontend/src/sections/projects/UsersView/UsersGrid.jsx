@@ -6,11 +6,12 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Box, useTheme } from "@mui/material";
+import { Box, Button, useTheme } from "@mui/material";
 import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
+import { isUnsupportedUsersAttributeKey } from "./userAttributeFilter";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import {
   getUsersColumnConfig,
@@ -33,7 +34,7 @@ import {
   loadExactListPage,
   retryServerSideCursorLoad,
   resumePendingListPage,
-} from "../LLMTracing/listCursorPagination";
+} from "src/utils/listCursorPagination";
 import {
   boundObserveListRow,
   compactObserveListResponse,
@@ -59,6 +60,11 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
+import {
+  ATTRIBUTE_KEY_BUDGET_MESSAGE,
+  getRequestedTraceAttributeKeys,
+  isAttributeKeyBudgetError,
+} from "../LLMTracing/traceAttributeRequest";
 
 const getUsersGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -80,7 +86,14 @@ const userRowIdentity = (row) => {
 
 const UsersGrid = React.forwardRef(
   (
-    { hasActiveFilter, setHasData, setIsLoading, setSearchState, cellHeight },
+    {
+      hasActiveFilter,
+      setHasData,
+      setIsLoading,
+      setSearchState,
+      cellHeight,
+      onEditCustomColumns,
+    },
     ref,
   ) => {
     const theme = useTheme();
@@ -328,7 +341,7 @@ const UsersGrid = React.forwardRef(
       return result;
     }, [columns, includeProject]);
 
-    const requestedProjection = useMemo(() => {
+    const projectionKey = useMemo(() => {
       // Zustand starts with an empty list and is hydrated in an effect. AG Grid
       // may ask its initial datasource for rows before that effect-driven store
       // update is visible, so derive the first projection from the canonical
@@ -344,17 +357,23 @@ const UsersGrid = React.forwardRef(
       const visible = projectionColumns.filter(
         (column) => column?.isVisible !== false,
       );
-      return {
+      return JSON.stringify({
         requestedColumns: visible
           .filter((column) => column?.groupBy !== "Custom Columns")
           .map((column) => column.id)
-          .filter(Boolean),
-        attributeKeys: visible
-          .filter((column) => column?.groupBy === "Custom Columns")
-          .map((column) => column.id)
-          .filter(Boolean),
-      };
+          .filter(Boolean)
+          .sort(),
+        attributeKeys: getRequestedTraceAttributeKeys(columns)
+          .filter((key) => !isUnsupportedUsersAttributeKey(key))
+          .sort(),
+      });
     }, [columns, includeProject]);
+
+    // Column order is display-only; the server projection is a set.
+    const requestedProjection = useMemo(
+      () => JSON.parse(projectionKey),
+      [projectionKey],
+    );
 
     const dataSource = useMemo(() => {
       cursorPagination.current.reset();
@@ -738,7 +757,14 @@ const UsersGrid = React.forwardRef(
               );
               syncContinuationNotice();
             }
-            setReadError(QUERY_FAILED_RETRY_MESSAGE);
+            setReadError(
+              isAttributeKeyBudgetError(error)
+                ? {
+                    detail: ATTRIBUTE_KEY_BUDGET_MESSAGE,
+                    kind: "attribute_key_budget",
+                  }
+                : { detail: QUERY_FAILED_RETRY_MESSAGE, kind: "query" },
+            );
             readFailed = true;
             setSearchState("error");
             failServerSideGridRead({ ...params, fail: finishRequest });
@@ -989,8 +1015,24 @@ const UsersGrid = React.forwardRef(
           <ErrorState
             role="alert"
             title="Couldn't load users"
-            detail={readError}
-            onRetry={retryUsersRead}
+            detail={readError.detail}
+            onRetry={
+              readError.kind === "attribute_key_budget"
+                ? undefined
+                : retryUsersRead
+            }
+            action={
+              readError.kind === "attribute_key_budget" && onEditCustomColumns ? (
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onEditCustomColumns}
+                >
+                  Edit custom columns
+                </Button>
+              ) : undefined
+            }
             sx={{ flex: 1 }}
           />
         )}
@@ -1065,6 +1107,7 @@ UsersGrid.propTypes = {
   setIsLoading: PropTypes.func,
   setSearchState: PropTypes.func,
   cellHeight: PropTypes.string,
+  onEditCustomColumns: PropTypes.func,
 };
 
 export default React.memo(UsersGrid);

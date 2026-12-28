@@ -291,3 +291,57 @@ def test_session_label_multi_project_scope_reaches_ch_and_overlay(monkeypatch):
         {"trace_session_id__in": {SESSION_ID}},
         {"project_id__in": {PROJECT_ID, second_project_id}},
     ]
+
+
+class _RecordingClient:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.calls = []
+
+    def query(self, sql, parameters=None, settings=None):
+        self.calls.append((sql, parameters, settings))
+        return SimpleNamespace(result_rows=self.rows)
+
+
+def test_session_lookups_read_only_the_ids_asked(monkeypatch):
+    client = _RecordingClient()
+    monkeypatch.setattr(trace_session_dict_reader, "_get_client", lambda: client)
+
+    assert trace_session_dict_reader.session_exists(PROJECT_ID, SESSION_ID) is False
+    assert trace_session_dict_reader.resolve_session_fields([SESSION_ID]) == {}
+
+    exists, fields = client.calls
+    for sql, params, settings in (exists, fields):
+        # The table is read for the resolved ids, not joined whole, and only the
+        # remap groups those ids touch are expanded.
+        assert "ts.trace_session_id IN (SELECT resolved_id FROM r)" in sql
+        assert "OVER (PARTITION BY" not in sql
+        # Bound once, so the ids a statement can hold do not shrink.
+        assert sql.count("%(ids)s") == 1
+        assert params["ids"] == [SESSION_ID]
+        assert settings["use_skip_indexes_if_final"] == 1
+        assert settings["optimize_move_to_prewhere_if_final"] == 0
+    assert "ts.project_id = %(pid)s" in exists[0]
+    assert exists[1]["pid"] == PROJECT_ID
+    assert "ts.project_id = " not in fields[0]
+
+
+def test_a_project_scope_too_large_to_bind_is_applied_to_the_rows(monkeypatch):
+    other_project_id = "00000000-0000-4000-8000-000000000009"
+    first_seen = datetime(2026, 8, 1, tzinfo=UTC)
+    client = _RecordingClient(
+        [(SESSION_ID, SESSION_ID, "external-session", first_seen, other_project_id)]
+    )
+    monkeypatch.setattr(trace_session_dict_reader, "_get_client", lambda: client)
+    monkeypatch.setattr(trace_session_dict_reader, "_MAX_BOUND_PROJECT_IDS", 1)
+
+    assert (
+        trace_session_dict_reader.resolve_session_fields(
+            [SESSION_ID],
+            project_ids=[PROJECT_ID, "00000000-0000-4000-8000-000000000003"],
+        )
+        == {}
+    )
+    ((sql, params, _settings),) = client.calls
+    assert set(params) == {"ids"}
+    assert "ts.project_id IN" not in sql

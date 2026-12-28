@@ -276,6 +276,18 @@ _CLICKHOUSE_QUERY_EVENTS = frozenset(
         "ClickHouse read query failed",
     }
 )
+# Events of the ClickHouse client that carry a driver error as ``error``.
+_CLICKHOUSE_ERROR_EVENTS = frozenset(
+    {
+        "ClickHouse query failed",
+        "ClickHouse read query failed",
+        "ClickHouse insert failed",
+        "ClickHouse ping failed",
+        "CDC lag check failed",
+    }
+)
+# How the driver starts the text of an error that has a server code.
+_CLICKHOUSE_ERROR_CODE_RE = re.compile(r"Code: (\d+)\.")
 _SQL_TOKEN_RE = re.compile(r"'(?:\\.|''|[^'\\])*'|--[^\n]*|/\*[\s\S]*?\*/")
 _SQL_NUMBER_LITERAL_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
 _SQL_WHITESPACE_RE = re.compile(r"\s+")
@@ -293,9 +305,24 @@ def _strip_sql_comments_and_strings(query: str) -> str:
     )
 
 
+def _drop_clickhouse_error_text(event_dict: dict) -> None:
+    """Keep only the server's error code of a driver error.
+
+    The error text can quote the statement and the values bound into it, and the
+    driver writes those values into the statement before sending it.
+    """
+    error = event_dict.pop("error", None)
+    match = _CLICKHOUSE_ERROR_CODE_RE.match(error) if isinstance(error, str) else None
+    if match:
+        event_dict.setdefault("error_code", int(match.group(1)))
+
+
 def redact_clickhouse_query_sql(logger, method_name: str, event_dict: dict) -> dict:
-    """Replace raw ClickHouse SQL text in log events with a fingerprint and tables."""
+    """Replace raw ClickHouse SQL text in log events with a fingerprint and tables,
+    and a driver error's text with its code."""
     del logger, method_name
+    if event_dict.get("event") in _CLICKHOUSE_ERROR_EVENTS:
+        _drop_clickhouse_error_text(event_dict)
     if event_dict.get("event") not in _CLICKHOUSE_QUERY_EVENTS:
         return event_dict
     raw_query = event_dict.get("query")

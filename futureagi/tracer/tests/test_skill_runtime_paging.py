@@ -379,6 +379,75 @@ def test_observed_files_page_past_one_replay_batch(skill_query_client, runtime_s
     )
 
 
+def _latest_skill_load(project):
+    return SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    ).build_latest_load(
+        resource_id=evidence.SKILL, kind="skill", version_ids=[evidence.VERSION]
+    )
+
+
+def test_latest_load_ignores_1025_loads_of_other_skills(
+    skill_query_client, runtime_session
+):
+    project = str(uuid4())
+    other = evidence.span_row(project, "other")
+    other["span_attributes"]["fi.skill.id"] = str(uuid4())
+    selected = evidence.span_row(project, "selected")
+    evidence.insert_rows(
+        skill_query_client,
+        [*({**other, "id": f"{i:016x}"} for i in range(1025)), selected],
+    )
+    statement = _latest_skill_load(project)
+    rows = read_runtime_statement(runtime_session, statement, max_rows=1)
+    assert [row["span_id"] for row in rows] == [selected["id"]]
+    # The one-batch statement answered; no key page was read.
+    assert len(runtime_session.service.calls) == 1
+
+    # The old revision still nominates this key, but the load now belongs to
+    # the other skill, so it is no load of this one.
+    evidence.insert_rows(
+        skill_query_client,
+        [
+            {
+                **selected,
+                "span_attributes": other["span_attributes"],
+                "observation_type": "corrected",
+                "created_at": evidence.END,
+            }
+        ],
+    )
+    assert read_runtime_statement(runtime_session, statement, max_rows=1) == []
+
+
+@pytest.mark.parametrize("newest", [0, 1024], ids=["first-key-page", "last-key-page"])
+def test_latest_load_pages_past_one_replay_batch(
+    skill_query_client, runtime_session, newest
+):
+    project = str(uuid4())
+    # One trace, so the key pages follow the span ids, not the load times.
+    rows = [
+        evidence.span_row(
+            project,
+            "busy",
+            id=f"{i:016x}",
+            start_time=evidence.START + timedelta(minutes=1 if i == newest else 0),
+        )
+        for i in range(1025)
+    ]
+    evidence.insert_rows(skill_query_client, rows)
+    latest = read_runtime_statement(
+        runtime_session, _latest_skill_load(project), max_rows=1
+    )
+    assert [row["span_id"] for row in latest] == [rows[newest]["id"]]
+    replayed = [
+        len(call["skill_replay_keys"])
+        for call in runtime_session.service.calls
+        if "skill_replay_keys" in call
+    ]
+    assert sum(replayed) == 1025
+
+
 @pytest.mark.parametrize("mode", ["verified", "mismatch", "failed"])
 def test_usage_charges_only_requested_loads_before_replay(
     skill_query_client, runtime_session, monkeypatch, mode

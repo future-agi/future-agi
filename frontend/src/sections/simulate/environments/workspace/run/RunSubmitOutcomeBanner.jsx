@@ -6,6 +6,17 @@ import {
 } from "./liveRunPlan.constants";
 import { formatRunNotCreatedMessage } from "./runErrors";
 
+/**
+ * @typedef {object} RunSubmitOutcomeBannerProps
+ * @property {object | null} [notCreatedError] The failed request, when the server says it created no run.
+ * @property {import("./unconfirmedSubmissionStore").UnconfirmedSubmission | null} [unconfirmedSubmission]
+ * @property {boolean} [findingSubmittedRun]
+ * @property {{ statusCode?: number } | null} [findSubmittedRunError]
+ * @property {(idempotencyKey: string) => void} [onFindSubmittedRun]
+ * @property {() => void} [onOpenRunsTab]
+ */
+
+/** @param {RunSubmitOutcomeBannerProps} props */
 export default function RunSubmitOutcomeBanner({
   notCreatedError = null,
   unconfirmedSubmission = null,

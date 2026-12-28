@@ -72,7 +72,7 @@ runs:
       run: |
         set -euo pipefail
         fetch() { # url sha256 -> file in $RUNNER_TEMP
-          curl -fsSL -o "$RUNNER_TEMP/${1##*/}" "$1"
+          curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors -o "$RUNNER_TEMP/${1##*/}" "$1"
           echo "$2  $RUNNER_TEMP/${1##*/}" | sha256sum -c -
         }
         on_path=""
@@ -100,7 +100,32 @@ runs:
           echo "$RUNNER_TEMP/kubeconform" >> "$GITHUB_PATH"
         fi
 
-    - if: inputs.cosign == 'true'
+    - id: cosign_install_1
+      if: inputs.cosign == 'true'
+      continue-on-error: true
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-version }}
+
+    - if: inputs.cosign == 'true' && steps.cosign_install_1.outcome != 'success'
+      name: Wait before retrying cosign install (attempt 2)
+      shell: bash
+      run: sleep 5
+
+    - id: cosign_install_2
+      if: inputs.cosign == 'true' && steps.cosign_install_1.outcome != 'success'
+      continue-on-error: true
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-version }}
+
+    - if: inputs.cosign == 'true' && steps.cosign_install_1.outcome != 'success' && steps.cosign_install_2.outcome != 'success'
+      name: Wait before retrying cosign install (attempt 3)
+      shell: bash
+      run: sleep 15
+
+    - id: cosign_install_3
+      if: inputs.cosign == 'true' && steps.cosign_install_1.outcome != 'success' && steps.cosign_install_2.outcome != 'success'
       uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
       with:
         cosign-release: ${{ inputs.cosign-version }}

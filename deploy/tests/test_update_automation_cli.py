@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
 from deploy.tests import test_update_public_status as pub  # noqa: E402
 from deploy.tests import test_update_runner as runners  # noqa: E402
 from deploy.tests import test_update_install_cli as installs  # noqa: E402
+from deploy.update.host_facts import DOCKER_CONTEXT_INVALID, PATH_WRITABLE  # noqa: E402
 from deploy.update import host_facts  # noqa: E402
 from deploy.update import __main__ as cli  # noqa: E402
 from deploy.update.contracts import validate_public_status  # noqa: E402
@@ -272,11 +273,37 @@ class WrapperRegressionTests(unittest.TestCase):
         self.assertFalse(self.docker_log.exists(), 'Docker was invoked')
 
     def test_empty_docker_context_is_a_documented_refusal_not_a_traceback(self):
-        self.assert_typed(self.run_update('schedule', 'init', '--docker-context', ''), 3, 'ownership_unconfirmed')
+        self.assert_typed(self.run_update('schedule', 'init', '--docker-context', ''), 3,
+                          'ownership_unconfirmed\nFailing check: ' + DOCKER_CONTEXT_INVALID + '.')
         self.assertFalse((self.checkout / '.futureagi-updates' / 'registration.json').exists())
 
     def test_whitespace_docker_context_is_refused_the_same_way(self):
-        self.assert_typed(self.run_update('schedule', 'init', '--docker-context', 'two words'), 3, 'ownership_unconfirmed')
+        self.assert_typed(self.run_update('schedule', 'init', '--docker-context', 'two words'), 3,
+                          'ownership_unconfirmed\nFailing check: ' + DOCKER_CONTEXT_INVALID + '.')
+
+    def test_every_command_names_the_check_that_a_group_writable_checkout_fails(self):
+        # What a clone made with umask 0002 is, the default of a login on Ubuntu. Setup alone used to say more
+        # than the code. The codes and the exit codes stay.
+        self.checkout.chmod(0o775)
+        self.addCleanup(self.checkout.chmod, 0o755)
+        check = '\nFailing check: ' + PATH_WRITABLE + '.'
+        for words, code, reason in (
+                (('run',), 3, 'ownership_unconfirmed'), (('disable',), 3, 'ownership_unconfirmed'),
+                (('schedule', 'init', '--docker-context', 'default'), 3, 'ownership_unconfirmed'),
+                (('schedule', 'render', '--backend', 'cron'), 2, 'control_invalid'),
+                (('status', '--export-public'), 2, 'control_invalid'), (('download',), 2, 'control_invalid')):
+            with self.subTest(words=words):
+                result = self.run_update(*words)
+                self.assert_typed(result, code, reason + check)
+                self.assertNotIn(str(self.checkout), result.stdout + result.stderr)
+
+    def test_check_names_the_folder_and_not_the_reporting_when_the_folder_is_what_fails(self):
+        self.checkout.chmod(0o775)
+        self.addCleanup(self.checkout.chmod, 0o755)
+        result = self.run_update('check', '--manifest', str(self.base / 'none.json'))
+        self.assertIn('status_reporting_unavailable; public report not recorded\nFailing check: ' + PATH_WRITABLE + '.\n',
+                      result.stderr)
+        self.assertNotIn('inspect host reporting registration', result.stderr)
 
     def test_pause_timestamps_that_overflow_utc_normalization_are_control_invalid(self):
         for value in ('9999-12-31T23:59:59-23:59', '0001-01-01T00:00:00+23:59'):
@@ -863,7 +890,8 @@ class ScheduleTests(CliCase):
             for context in contexts:
                 with self.subTest(context=context):
                     self.assertEqual(self.call('schedule', 'init', '--docker-context', context),
-                                     (3, '', 'bin/update: ownership_unconfirmed\n'))
+                                     (3, '', 'bin/update: ownership_unconfirmed\nFailing check: '
+                                      + DOCKER_CONTEXT_INVALID + '.\n'))
         self.assertEqual((self.store.read_registration(), self.store.read_control()), before)
 
     def test_enrollment_helper_refuses_an_unusable_context_itself(self):

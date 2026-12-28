@@ -2,6 +2,8 @@
  * Step 9, diff (SPEC §4.2 row 9): for an update, what changed since the previous approved version.
  * The diff is for the reviewer only; it never reaches a public surface.
  */
+import { isPicture } from "./unpack.mjs";
+
 export const DIFF_BUDGET = 200 * 1024;
 
 /** A unified line diff (LCS), bounded; returns null when the files are too big to diff cheaply. */
@@ -38,7 +40,11 @@ export function manifestChanges(before, after) {
   return keys.filter((key) => !same(before?.[key], after?.[key])).map((key) => ({ field: key, before: before?.[key] ?? null, after: after?.[key] ?? null }));
 }
 
-/** `{ previous, files: {added, removed, changed}, manifest, highlights, text }` or null for a new entry. */
+/**
+ * `{ previous, files: {added, removed, changed}, manifest, highlights, text }` or null for a new entry.
+ * `files` names every file; `text` holds lines for text files only. A picture has no lines, and its bytes
+ * read as text would put NUL characters in the report, which the registry's database cannot store.
+ */
 export function diffVersions(previous, current) {
   if (!previous) return null;
   const added = [...current.files.keys()].filter((rel) => !previous.files.has(rel)).sort();
@@ -61,7 +67,7 @@ export function diffVersions(previous, current) {
   if (newFlags.length) highlights.push(`new scan flags: ${newFlags.map((item) => `${item.rule} in ${item.file}`).join(", ")}`);
   let budget = DIFF_BUDGET;
   const text = {};
-  for (const rel of [...changed, ...added]) {
+  for (const rel of [...changed, ...added].filter((name) => !isPicture(name))) {
     const before = previous.files.get(rel)?.toString("utf8") ?? "";
     const chunk = unifiedDiff(before, current.files.get(rel).toString("utf8"), rel);
     if (chunk.length > budget) {

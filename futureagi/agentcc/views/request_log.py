@@ -61,6 +61,11 @@ from agentcc.services.cost_pricing import (
     effective_cost_expression,
 )
 from agentcc.services.export import MAX_EXPORT_ROWS, export_csv, export_json
+from agentcc.services.failed_attempts import (
+    failed_provider_matches,
+    with_failed_attempts,
+)
+from agentcc.services.read_time_limit import limit_read_time
 from agentcc.services.request_log_metadata import TAG_SEPARATOR, get_metadata_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -110,6 +115,25 @@ def _metadata_matches_any(key, values):
     return match
 
 
+def _custom_property_names(organization):
+    """The organization's custom properties, in name order; application and
+    service have fields of their own."""
+    return (
+        AgentccCustomPropertySchema.no_workspace_objects.filter(
+            organization=organization
+        )
+        .exclude(name__in=[tag.value for tag in RequestLogTag])
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+
+
+def _number_property_names(organization):
+    return _custom_property_names(organization).filter(
+        property_type=AgentccCustomPropertySchema.TYPE_NUMBER
+    )
+
+
 # Query param: column of the log entry v2 list filters.
 V2_LIST_FILTERS = {
     "credential_type": "credential_type",
@@ -139,7 +163,7 @@ def _error_class_q(error_classes):
     return match
 
 
-def _apply_search(queryset, raw_query):
+def _apply_search(queryset, raw_query, request, since):
     """Apply request-log search semantics shared by list/search/export paths."""
     q = (raw_query or "").strip()
     if len(q) < 2:
@@ -152,6 +176,7 @@ def _apply_search(queryset, raw_query):
         | Q(request_id__icontains=q)
         | Q(user_id__icontains=q)
         | Q(session_id__icontains=q)
+        | failed_provider_matches(q, get_request_organization(request), since)
     )
 
 
@@ -327,11 +352,12 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(cost_source_match)
 
         # Date range filters
+        since = None
         started_after = params.get("started_after")
         if started_after:
-            dt = parse_datetime(started_after)
-            if dt:
-                queryset = queryset.filter(started_at__gte=dt)
+            since = parse_datetime(started_after)
+            if since:
+                queryset = queryset.filter(started_at__gte=since)
 
         started_before = params.get("started_before")
         if started_before:
@@ -381,7 +407,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             queryset = queryset.filter(total_tokens__lte=max_tokens)
 
         search_query = params.get("q") or params.get("search")
-        queryset = _apply_search(queryset, search_query)
+        queryset = _apply_search(queryset, search_query, self.request, since)
 
         # Ordering
         ordering = params.get("ordering")
@@ -426,6 +452,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         query_serializer=GatewayRequestLogQuerySerializer,
         auto_schema=ExplicitQueryAutoSchema,
     )
+    @limit_read_time
     def list(self, request, *args, **kwargs):
         self._status_codes = request.validated_query_data.get("status_code")
         try:
@@ -458,6 +485,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             return self._gm.not_found("Request log not found")
 
     @action(detail=False, methods=["get"])
+    @limit_read_time
     def search(self, request):
         """Full-text search across model, provider, error_message, request_id."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -494,18 +522,14 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         url_path="metadata-values",
         pagination_class=None,
     )
+    @limit_read_time
     def metadata_values(self, request):
         """Provider, model, application, service and custom tags seen in recent requests."""
         try:
-            tag_keys = (
-                AgentccCustomPropertySchema.no_workspace_objects.filter(
-                    organization=get_request_organization(request)
-                )
-                .exclude(name__in=[tag.value for tag in RequestLogTag])
-                .order_by("name")
-                .values_list("name", flat=True)
+            values = get_metadata_values(
+                super().get_queryset(),
+                _custom_property_names(get_request_organization(request)),
             )
-            values = get_metadata_values(super().get_queryset(), tag_keys)
             return self._gm.success_response(
                 AgentccRequestLogMetadataValuesSerializer(values).data
             )
@@ -522,6 +546,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         },
     )
     @action(detail=False, methods=["get"], pagination_class=None)
+    @limit_read_time
     def volume(self, request):
         """Requests, errors and refusals per time bucket, under the list's own filters."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -548,6 +573,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             return self._gm.bad_request("Could not count requests over time")
 
     @action(detail=False, methods=["get"])
+    @limit_read_time
     def sessions(self, request):
         """Aggregate request logs by session_id."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -585,18 +611,26 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             )
             if ordering == "total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").asc(nulls_last=True), "-last_request_at"
+                    F("total_cost").asc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             elif ordering == "-total_cost":
                 sessions = sessions_qs.order_by(
-                    F("total_cost").desc(nulls_last=True), "-last_request_at"
+                    F("total_cost").desc(nulls_last=True),
+                    "-last_request_at",
+                    "session_id",
                 )
             else:
-                sessions = sessions_qs.order_by(ordering)
+                sessions = sessions_qs.order_by(ordering, "session_id")
 
-            page = self.paginate_queryset(list(sessions))
+            # Page on the ids, so only the sort key is computed for every session
+            # and the other columns only for the sessions of the page.
+            page = self.paginate_queryset(sessions.values_list("session_id", flat=True))
             if page is not None:
-                serializer = AgentccSessionSerializer(page, many=True)
+                serializer = AgentccSessionSerializer(
+                    sessions.filter(session_id__in=page), many=True
+                )
                 return self.get_paginated_response(serializer.data)
 
             result = list(sessions)
@@ -613,6 +647,7 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
         methods=["get"],
         url_path=r"sessions/(?P<session_id>[^/.]+)",
     )
+    @limit_read_time
     def session_detail(self, request, session_id=None):
         """Get all logs for a specific session."""
         self._status_codes = self._validated_status_codes(request.query_params)
@@ -670,18 +705,30 @@ class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelVi
             fmt = request.query_params.get("export_format", "csv").lower()
             # The export stops once the requester leaves the organization.
             organization = get_request_organization(request)
+            property_names = list(_custom_property_names(organization))
+            queryset = with_failed_attempts(queryset)
 
             if fmt == "json":
                 response = IncrementalStreamingHttpResponse(
-                    stream_while_member(export_json(queryset), request, organization),
-                    content_type="application/x-ndjson",
+                    stream_while_member(
+                        export_json(queryset, property_names), request, organization
+                    ),
+                    content_type="application/json",
                 )
                 response["Content-Disposition"] = (
                     'attachment; filename="agentcc-logs.json"'
                 )
             else:
                 response = IncrementalStreamingHttpResponse(
-                    stream_while_member(export_csv(queryset), request, organization),
+                    stream_while_member(
+                        export_csv(
+                            queryset,
+                            property_names,
+                            number_names=set(_number_property_names(organization)),
+                        ),
+                        request,
+                        organization,
+                    ),
                     content_type="text/csv",
                 )
                 response["Content-Disposition"] = (

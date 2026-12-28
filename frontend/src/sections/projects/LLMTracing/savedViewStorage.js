@@ -4,10 +4,11 @@ export const savedViewStorageKeys = (
   workspaceId,
   observeId,
   userDetailId,
+  list,
 ) => {
   if (!userId || !workspaceId || !(observeId || userDetailId))
     return { display: null, filters: null };
-  const prefix = userDetailId ? "user" : "observe";
+  const prefix = `${userDetailId ? "user" : "observe"}${list ? `-${list}` : ""}`;
   const scope = `${userId}-${workspaceId}-${userDetailId ?? observeId}`;
   return {
     display: `${prefix}-display-${scope}`,

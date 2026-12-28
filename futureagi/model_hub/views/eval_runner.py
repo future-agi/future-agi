@@ -15,7 +15,7 @@ import structlog
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework.exceptions import APIException
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -26,10 +26,6 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
-from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
-)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -38,11 +34,21 @@ from analytics.utils import (
 )
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.billing import (  # noqa: E402
+    OWN_KEY_EVENT_PROPERTIES,
+    eval_llm_cost,
+    paid_with_own_key,
+)
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import log_unreadable_step
+from evaluations.usage_step import (
+    activity_event_id,
+    log_unreadable_step,
+    scheduled_activity,
+    usage_event_id_kwargs,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -70,6 +76,7 @@ from model_hub.serializers.contracts import (
     DatasetEvalStatsResponseSerializer,
     ModelHubStringResultResponseSerializer,
 )
+from model_hub.serializers.dataset_summary import DatasetSummaryQuerySerializer
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
@@ -77,6 +84,7 @@ from model_hub.serializers.eval_runner import (
     EvalUserTemplateSerializer,
 )
 from model_hub.services import eval_template_audit
+from model_hub.services.dataset_summary_scope import resolve_summary_row_ids
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -1127,6 +1135,11 @@ class EvaluationRunner:
     # that measures that message before sending turns them off.
     examples_from_feedback = True
     actor_user_id: str | uuid.UUID | None = None
+    # The scheduled activity that evaluates the rows, and the column that gets the
+    # results. The rows run in threads that do not see the activity, so whoever
+    # starts them sets it. Without it a cell's usage event has no id of its own.
+    usage_scope: tuple[str, str] | None = None
+    usage_column_id: str | uuid.UUID = ""
 
     def __init__(
         self,
@@ -1815,6 +1828,20 @@ class EvaluationRunner:
             input_type[key] = detect_input_type(value)
         return input_type
 
+    def _cell_usage_event_id(self, row) -> str | None:
+        """The id of the usage event of ``row``'s cell. None unless the task that
+        evaluates the rows is known: see ``usage_scope``."""
+        if self.usage_scope is None:
+            return None
+        return activity_event_id(
+            self.usage_scope,
+            "cell_eval",
+            self.user_eval_metric_id,
+            self.replace_column_id or "",
+            self.usage_column_id,
+            row.id,
+        )
+
     def _emit_cell_usage(self, eval_instance, api_call_log_row, row):
         """Bill one evaluated cell. Billing never fails the cell, but a lost
         charge is logged."""
@@ -1842,8 +1869,10 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(
+            own_key = paid_with_own_key(eval_instance)
+            llm_cost, cost_unknown = eval_llm_cost(
                 eval_cost,
+                eval_instance,
                 model=getattr(self.user_eval_metric, "model", None),
                 eval_id=(
                     str(self.user_eval_metric.id)
@@ -1877,18 +1906,14 @@ class EvaluationRunner:
                 "eval_cost_breakdown",
                 eval_id=str(self.user_eval_metric.id),
                 model=self.user_eval_metric.model,
-                llm_cost=llm_cost,
+                llm_cost=eval_cost.get("total_cost") if own_key else llm_cost,
                 per_run_fee=per_run_fee,
                 actual_cost=actual_cost,
                 fallback_calculated_cost=_fallback_cost,
+                **(OWN_KEY_EVENT_PROPERTIES if own_key else {}),
                 token_usage=getattr(eval_instance, "token_usage", {}),
             )
 
-            credits = (
-                billing_config.calculate_ai_credits(actual_cost)
-                if billing_config
-                else 0
-            )
             emit_org_id = str(
                 self.organization_id
                 or (
@@ -1957,19 +1982,25 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        # Every plan counts the evaluation of a row as one run.
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
                         **token_usage_properties(_token_usage),
                     }
-                    # The amount charged is recorded either way (the per-run fee
+                    # The model cost is recorded either way (the per-run fee
                     # alone on an unpriced model); an unknown price is flagged.
                     event_props["raw_cost_usd"] = str(actual_cost)
-                    if cost_is_unknown(eval_cost):
+                    if cost_unknown:
                         event_props["pricing_source"] = "unknown"
+                    if own_key:
+                        event_props.update(OWN_KEY_EVENT_PROPERTIES)
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=credits,
+                            amount=1,
                             properties=event_props,
+                            **usage_event_id_kwargs(self._cell_usage_event_id(row)),
                         )
                     )
         except Exception:
@@ -4201,6 +4232,8 @@ class EvaluationRunner:
 
         # Rows the usage limiter declined; the row threads add to it.
         self._usage_declined_row_ids: set[str] = set()
+        self.usage_scope = scheduled_activity()
+        self.usage_column_id = column.id
 
         # Increase max_workers for more parallelism
         success = 0
@@ -6040,8 +6073,12 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
-    @swagger_auto_schema(
-        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    @validated_request(
+        query_serializer=DatasetSummaryQuerySerializer,
+        responses={
+            200: DatasetEvalStatsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
     )
     def get(self, request, dataset_id):
         try:
@@ -6051,6 +6088,10 @@ class DatasetEvalStatsView(APIView):
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if dataset is None:
                 return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            # None covers every live row; a list (possibly empty) is the
+            # union of the selected splits' live rows.
+            row_ids = resolve_summary_row_ids(dataset, request.validated_query_data)
 
             # Get all evaluation columns for this dataset
             organization_id = dataset.organization_id
@@ -6100,6 +6141,7 @@ class DatasetEvalStatsView(APIView):
                             template,
                             str(dataset.id),
                             user_eval_metric_ids,
+                            row_ids=row_ids,
                             organization_id=organization_id,
                         ),
                         templates,
@@ -6115,6 +6157,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except APIException as e:
+            # Scope refusals: an unknown split or version, or a saved version
+            # whose historical results are not kept.
+            return self._gm.custom_error_response(e.status_code, str(e.detail))
         except (ValidationError, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

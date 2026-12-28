@@ -304,7 +304,7 @@ def embedding_stubs(monkeypatch):
     monkeypatch.setattr(
         TraceErrorAnalysisDB,
         "_embedding_exists_for_detail",
-        lambda self, error_detail_id, table_name: False,
+        lambda self, error_detail_id, table_name, *, project_id: False,
     )
     return SimpleNamespace(texts=embedded_texts, db_client=manager.db_client)
 
@@ -333,6 +333,25 @@ def test_ingest_embeddings_embed_only_the_projects_details(
     assert MARKERS[side]["root_cause"] in embedding_stubs.texts[0]
     for text in _marker_texts(_other(side)):
         assert text not in embedding_stubs.texts[0]
+
+
+def test_embedding_check_reads_only_the_projects_embeddings(monkeypatch):
+    """The table is sorted by ``eval_id``, which holds the project id: the check
+    must name it, or it reads every project's embeddings."""
+    from agentic_eval.core.database import ch_vector
+
+    vector_db = MagicMock()
+    vector_db.return_value.execute_read.return_value = [(1,)]
+    monkeypatch.setattr(ch_vector, "ClickHouseVectorDB", vector_db)
+    detail_id, project_id = uuid.uuid4(), uuid.uuid4()
+
+    assert TraceErrorAnalysisDB()._embedding_exists_for_detail(
+        detail_id, "error_embeddings", project_id=project_id
+    )
+
+    sql, params = vector_db.return_value.execute_read.call_args.args
+    assert "eval_id = %(project_id)s" in sql
+    assert params == {"project_id": str(project_id), "detail_id": str(detail_id)}
 
 
 def _make_error_score(trace, project, pinned_to, name):

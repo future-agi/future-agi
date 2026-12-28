@@ -54,6 +54,7 @@ const TOOLS = [
   },
 ];
 vi.mock("../hooks/useMCPConfig", () => ({
+  useMCPStatus: () => ({ data: { features: {} } }),
   useMCPTools: () => query,
   useTestMCPTool: () => ({ mutate: testMutate, isPending: false }),
 }));

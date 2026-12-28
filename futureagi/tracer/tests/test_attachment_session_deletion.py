@@ -21,7 +21,10 @@ from tracer.models.trace_session import TraceSession, TraceSessionOverlay
 from tracer.services.attachments import lifecycle, occurrences, playback, retention
 from tracer.services.attachments.authority import LiveAuthority
 from tracer.services.attachments.interfaces import ObjectIdentity
-from tracer.services.attachments.session_deletion import sweep_deleted_sessions
+from tracer.services.attachments.session_deletion import (
+    deleted_survivor_ids,
+    sweep_deleted_sessions,
+)
 from tracer.tests import test_attachment_core as core
 from tracer.tests import test_attachment_lifecycle as life
 from tracer.tests import test_attachment_playback as media
@@ -367,6 +370,60 @@ def test_cleanup_checks_trace_identity_not_only_span_id(
     assert not AttachmentOutbox.objects.filter(event="erase").exists()
     # Read-time check still has the exact authoritative source identity.
     assert media.response(r, method="HEAD").status_code == 404
+
+
+def test_recent_deleted_pg_session_ids_are_the_projects_newest_deletions(
+    observe_project, project
+):
+    from tracer.services.attachments.session_deletion import (
+        recent_deleted_pg_session_ids,
+    )
+
+    now = timezone.now()
+
+    def stored(owner, **fields):
+        return TraceSession._base_manager.create(
+            project=owner, name="session", **fields
+        ).id
+
+    older = stored(observe_project, deleted=True, deleted_at=now - timedelta(hours=1))
+    newer = stored(observe_project, deleted=True, deleted_at=now)
+    stored(observe_project)
+    stored(project, deleted=True, deleted_at=now)
+
+    owner = observe_project.id
+    assert recent_deleted_pg_session_ids(owner) == [str(newer), str(older)]
+    assert recent_deleted_pg_session_ids(owner, limit=1) == [str(newer)]
+
+
+def test_deleted_survivor_ids_reads_both_markers_of_the_given_projects(
+    observe_project, project
+):
+    mine, other = observe_project, project
+
+    def marked(owner, *, deleted=True):
+        session_id = uuid.uuid4()
+        TraceSessionOverlay._base_manager.create(
+            project_id=owner.id, trace_session_id=session_id, deleted=deleted
+        )
+        return session_id
+
+    def stored(owner, *, deleted=True):
+        return TraceSession._base_manager.create(
+            project=owner, name="session", deleted=deleted
+        ).id
+
+    gone = {marked(mine), stored(mine)}
+    rest = {
+        marked(mine, deleted=False),
+        stored(mine, deleted=False),
+        marked(other),
+        stored(other),
+        uuid.uuid4(),
+    }
+    ids = [str(value) for value in (*gone, *rest)]
+    assert deleted_survivor_ids([mine.id], ids) == {str(value) for value in gone}
+    assert deleted_survivor_ids([mine.id], []) == set()
 
 
 def test_recent_deleted_overlay_ids_are_the_projects_newest_markers():

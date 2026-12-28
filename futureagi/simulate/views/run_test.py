@@ -1023,6 +1023,20 @@ class CreateRunTestView(APIView):
             if eval_templates is None:
                 return self.gm.not_found("Evaluation template not found.")
 
+            evaluations_config = validated_data.get("evaluations_config", [])
+            try:
+                runtime_configs = [
+                    normalize_eval_runtime_config(
+                        eval_templates[str(entry["template_id"])].config,
+                        entry.get("config", {}),
+                    )
+                    if entry.get("template_id")
+                    else None
+                    for entry in evaluations_config
+                ]
+            except ValueError as exc:
+                return self.gm.bad_request(str(exc))
+
             # Create the RunTest
             with transaction.atomic():
                 # simulator_agent = SimulatorAgent.objects.get(
@@ -1051,12 +1065,13 @@ class CreateRunTestView(APIView):
                 run_test.scenarios.set(scenarios)
 
                 # Handle evaluations - create SimulateEvalConfig instances
-                evaluations_config = validated_data.get("evaluations_config", [])
                 eval_config_ids = validated_data.get("eval_config_ids", [])
 
                 # Create SimulateEvalConfig instances from evaluations_config
                 if evaluations_config:
-                    for eval_config_data in evaluations_config:
+                    for eval_config_data, runtime_config in zip(
+                        evaluations_config, runtime_configs, strict=True
+                    ):
                         # Get EvalTemplate by ID if template_id is provided (converted from templateId by middleware)
                         template_id = eval_config_data.get("template_id")
                         group_id = eval_config_data.get("eval_group")
@@ -1071,10 +1086,7 @@ class CreateRunTestView(APIView):
                                 name=eval_config_data.get(
                                     "name", f"Eval-{template_id}"
                                 ),
-                                config=normalize_eval_runtime_config(
-                                    eval_template.config,
-                                    eval_config_data.get("config", {}),
-                                ),
+                                config=runtime_config,
                                 mapping=eval_config_data.get("mapping", {}),
                                 run_test=run_test,
                                 filters=eval_config_data.get("filters", []),
@@ -1083,6 +1095,7 @@ class CreateRunTestView(APIView):
                                 ),
                                 model=eval_config_data.get("model", None),
                                 eval_group=eval_group,
+                                kb_id_id=eval_config_data.get("kb_id") or None,
                             )
 
                 # Add existing evaluation configs if provided
@@ -1484,7 +1497,10 @@ class RunTestExecutionView(APIView):
                     return Response(
                         HostedHarnessError(
                             "run_limit_unavailable",
-                            "Run credit limits are not enforced on this execution path.",
+                            "This voice simulation cannot have a credit limit."
+                            if is_voice_agent
+                            else "Text simulations cannot have a credit limit. "
+                            "Limits hold for environment runs and voice simulations.",
                             status_code=422,
                         ).as_dict(),
                         status=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1560,6 +1576,8 @@ class RunTestExecutionView(APIView):
 
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
+        It runs every live row of each scenario's dataset, so the run test's saved
+        row selection (``dataset_row_ids``) neither stops the run nor skips a row.
         """
         from simulate.services.alk_simulate_ingestion import (
             NATIVE_TEMPORAL_RESULT_SINK,
@@ -1576,28 +1594,6 @@ class RunTestExecutionView(APIView):
 
         test_execution = None
         try:
-            from simulate.services.test_executor import (
-                SAVED_ROWS_NONE_LEFT,
-                TestExecutor,
-            )
-
-            selected_row_ids, skipped_row_count = TestExecutor(
-                initialize_voice_service=False
-            )._saved_row_selection(run_test)
-            if skipped_row_count:
-                logger.warning(
-                    "saved_dataset_rows_skipped",
-                    run_test_id=str(run_test.id),
-                    skipped_row_count=skipped_row_count,
-                    remaining_row_count=len(selected_row_ids),
-                )
-                if not selected_row_ids:
-                    return {
-                        "success": False,
-                        "error": SAVED_ROWS_NONE_LEFT,
-                        "run_test_id": str(run_test.id),
-                    }
-
             # Get simulator agent if provided
             simulator_agent = None
             if simulator_id:
@@ -1617,8 +1613,6 @@ class RunTestExecutionView(APIView):
                 {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
                 NATIVE_TEMPORAL_RESULT_SINK,
             )
-            if selected_row_ids:
-                exec_metadata["skipped_dataset_row_count"] = skipped_row_count
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1664,7 +1658,6 @@ class RunTestExecutionView(APIView):
                 "status": "started",
                 "total_scenarios": len(scenario_ids),
                 "total_calls": 0,  # Will be set by workflow after setup
-                "skipped_dataset_row_count": skipped_row_count,
             }
 
         except Exception as e:
@@ -5924,6 +5917,7 @@ class AddEvalConfigView(APIView):
                         filters=eval_config_data.get("filters", []),
                         error_localizer=eval_config_data.get("error_localizer", False),
                         model=eval_config_data.get("model", None),
+                        kb_id_id=eval_config_data.get("kb_id") or None,
                     )
 
                     # Add the new name to existing_names to prevent duplicates within the same request
@@ -6737,8 +6731,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
 
 MAX_EXECUTION_IDS = 100
 # Summary rows are small, and the runs filter index reads them 500 at a time
-# (frontend RUN_INDEX_PAGE_SIZE), so they keep a cap above the global one.
-EXECUTION_SUMMARY_MAX_PAGE_SIZE = 500
+# (frontend RUN_INDEX_PAGE_SIZE), so a lower API_MAX_PAGE_SIZE does not apply here.
+EXECUTION_SUMMARY_MAX_PAGE_SIZE = 1_000
 
 
 def _execution_summaries(request, run_test, status_filter: str) -> Response:
@@ -9043,7 +9037,14 @@ class CallExecutionRerunView(APIView):
                 from simulate.services.native_run_budget import (
                     resume_native_voice_run,
                 )
+                from simulate.services.run_limit_unit import (
+                    refuse_limit_from_outdated_page,
+                )
 
+                try:
+                    refuse_limit_from_outdated_page(request, requested_max_credits)
+                except HostedHarnessError as exc:
+                    return Response(exc.as_dict(), status=exc.status_code)
                 if resumable_job(test_execution) is None and native_has_usage_refusal(
                     test_execution
                 ):

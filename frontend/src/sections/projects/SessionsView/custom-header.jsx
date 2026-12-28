@@ -211,7 +211,14 @@ const CustomHeader = (props) => {
     {
       label: "Hide column",
       icon: "solar:eye-closed-linear",
-      run: act((grid, id) => grid.setColumnsVisible([id], false)),
+      run: act((grid, id) => {
+        const hide = props.onHideColumn || props.context?.onHideColumn;
+        if (hide) {
+          hide(id);
+        } else {
+          grid.setColumnsVisible([id], false);
+        }
+      }),
     },
     {
       label: "Reset columns",
@@ -326,6 +333,10 @@ CustomHeader.propTypes = {
   group: PropTypes.bool,
   showColumnMenu: PropTypes.func.isRequired,
   progressSort: PropTypes.func,
+  onHideColumn: PropTypes.func,
+  context: PropTypes.shape({
+    onHideColumn: PropTypes.func,
+  }),
 };
 
 export default CustomHeader;

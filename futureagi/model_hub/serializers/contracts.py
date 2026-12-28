@@ -365,8 +365,9 @@ class _TokenPriceField(serializers.FloatField):
 
 
 class CustomAIModelPriceRequestSerializer(serializers.Serializer):
-    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
-    the input rate and a null reasoning rate the output rate."""
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
 
     effective_from = serializers.DateTimeField()
     input_token_cost = _TokenPriceField()
@@ -3688,6 +3689,15 @@ class DatasetUpdateColumnNameRequestSerializer(serializers.Serializer):
 
 class DatasetBehaviorRequestSerializer(serializers.Serializer):
     dataset_name = serializers.CharField(required=False, allow_blank=True)
+    # Same limits as the Dataset settings dialog. Omitted means unchanged.
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
+    tags = serializers.ListField(
+        child=serializers.RegexField(r"^[a-z0-9][a-z0-9._-]{0,29}$"),
+        required=False,
+        max_length=20,
+    )
     column_order = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,

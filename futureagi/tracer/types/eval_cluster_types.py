@@ -4,7 +4,7 @@ Typed dataclasses for the eval clustering pipeline.
 Mirrors scan_types.py — single source of truth for eval clustering.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 
@@ -51,6 +51,10 @@ class EvalClusteringSummary:
     # written when a session is already a member — so the fetchable set strictly
     # shrinks.
     fetched: int = 0
+    # The eval results the database refused a value of. Trying again gives the
+    # same answer, so the drain leaves them out of its next batches: at the head
+    # of an oldest-first window they would else hold back every row behind them.
+    refused: list[str] = field(default_factory=list)
 
 
 @dataclass

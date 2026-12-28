@@ -19,6 +19,7 @@ import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources
 import EvalsTabView from "src/components/traceDetail/EvalsTabView";
 import EvalRollupBreakdown from "src/components/traceDetail/EvalRollupSection/EvalRollupBreakdown";
 import { openFixWithFalcon } from "src/sections/falcon-ai/helpers/openFixWithFalcon";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import VoiceLogsView from "./VoiceLogsView";
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
 import {
@@ -57,10 +58,12 @@ const VoiceRightPanel = ({
   onCompareBaseline,
   onAction,
   hiddenActionIds = [],
+  hideStatusChip = false,
   hideAnnotationTab,
   showFixWithFalcon = true,
   initialEvalFocus = false,
 }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const evalFocusSeededRef = useRef(false);
   useEffect(() => {
@@ -236,6 +239,7 @@ const VoiceRightPanel = ({
     () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
     [isSimulate, data],
   );
+  const isPreScaledObserveOutput = !isSimulate && Boolean(data?.eval_outputs);
 
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
@@ -253,9 +257,13 @@ const VoiceRightPanel = ({
       let scoreItems;
 
       if (typeof rawValue === "number") {
-        // Numbers in [0, 1] → percent. Numbers already in [0, 100] → as-is.
-        score =
-          rawValue <= 1 ? Math.round(rawValue * 100) : Math.round(rawValue);
+        // Observe `eval_outputs` is pre-scaled to 0..100 by the backend;
+        // do not re-multiply values <= 1 by 100.
+        score = isPreScaledObserveOutput
+          ? Math.round(rawValue * 100) / 100
+          : rawValue <= 1
+            ? Math.round(rawValue * 100)
+            : Math.round(rawValue);
       } else if (typeof rawValue === "boolean") {
         score = rawValue ? 100 : 0;
         scoreLabel = rawValue ? "Pass" : "Fail";
@@ -335,7 +343,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows, passedById]);
+  }, [evalRows, passedById, isPreScaledObserveOutput]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -386,6 +394,7 @@ const VoiceRightPanel = ({
         data={data}
         onAction={onAction}
         hiddenActionIds={hiddenActionIds}
+        hideStatusChip={hideStatusChip}
       />
 
       {unavailableSides.length > 0 && (
@@ -540,7 +549,7 @@ const VoiceRightPanel = ({
               openQueueItemOnRowClick={!isSimulate}
               title=""
               renderActions={
-                onAction ? (
+                onAction && canEdit ? (
                   <Button
                     size="small"
                     variant="outlined"
@@ -574,6 +583,7 @@ VoiceRightPanel.propTypes = {
   onCompareBaseline: PropTypes.func,
   onAction: PropTypes.func,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
+  hideStatusChip: PropTypes.bool,
   hideAnnotationTab: PropTypes.bool,
   showFixWithFalcon: PropTypes.bool,
   initialEvalFocus: PropTypes.bool,

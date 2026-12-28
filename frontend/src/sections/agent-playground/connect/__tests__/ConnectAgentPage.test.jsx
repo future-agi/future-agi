@@ -10,6 +10,10 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import {
+  CONNECTING_AGENT,
+  saveReturnToTopic,
+} from "src/sections/simulate/environments/workspace/returnToTopic";
 import ConnectAgentPage from "../ConnectAgentPage";
 import {
   CATALOG_ITEMS,
@@ -140,6 +144,32 @@ describe("ConnectAgentPage", () => {
       isError: false,
     });
     mockBranches.mockReturnValue({ data: [], isFetching: false });
+  });
+
+  it("names the project it is for and leads back to the topic that asked", () => {
+    saveReturnToTopic({
+      href: "/dashboard/insights/p1/topics/want/t1?period=7",
+      name: "Refund status",
+      environmentId: CONNECTING_AGENT,
+      waits: true,
+      filtered: false,
+      units: "sessions",
+    });
+    renderPage(
+      "/dashboard/agents/connect?projectId=p1&projectName=Support%20bot",
+    );
+    expect(
+      screen.getByText(
+        "Connect the one that sends Support bot's traces, from where it runs today.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("return-to-topic-banner")).toHaveTextContent(
+      "Once your agent is connected, go back to “Refund status” to build its environment.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to topic" }));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/dashboard/insights/p1/topics/want/t1?period=7&action=simulate",
+    );
   });
 
   it("opens on Code: GitHub, cloud SDK/CLI boilerplate, 9 supported + 10 coming-soon frameworks, and folder drop", () => {

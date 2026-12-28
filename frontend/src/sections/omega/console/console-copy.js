@@ -23,6 +23,10 @@ const MINT_FAILURE_COPY = {
     title: "Viewers can't use Omega Console",
     body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
   },
+  [MINT_STATE.OPERATOR]: {
+    title: "Operators can't use Omega Console",
+    body: "Ask a workspace owner or admin for member access, or switch to another workspace.",
+  },
   [MINT_STATE.NO_WORKSPACE]: {
     title: "No workspace access",
     body: "You don't have access to a workspace in this organization yet. Ask an organization owner or admin to add you to a workspace.",
@@ -54,10 +58,11 @@ const BROWSER_CAUSES = new Set([
   DIAGNOSIS.brave,
 ]);
 
-// Every other cause: nothing at the frame's address said hello in time. A
+// Every other cause: nothing at the frame's address said hello in time, and
+// the address did not answer like a Console either (console-answer.js). A
 // deployment that does not route that address to the Console (a 404, often
 // one that refuses to be framed) looks the same from here as a Console that
-// is down or slow, so the words claim neither. An admin gets the address and
+// is down, so the words claim neither. An admin gets the address and
 // what to check there; anyone else is asked to tell their admin.
 const UNREACHABLE_TITLE = "Omega Console isn't reachable from this deployment";
 
@@ -74,8 +79,23 @@ const unreachableCopy = (where, admin) => ({
   body: admin ? unreachableAdminBody(where) : UNREACHABLE_MEMBER_BODY,
 });
 
-const diagnosisCopy = (where, admin) => (cause) =>
-  BROWSER_CAUSES.has(cause) ? undefined : unreachableCopy(where, admin);
+// The Console is there, and still did not load in all that time.
+const TOO_SLOW_COPY = {
+  title: "Omega Console is taking too long to load",
+  body: "Your connection may be slow, or part of the Console didn't arrive. Try again.",
+};
+
+// The opening panel once it takes long: nothing is wrong yet.
+const SLOW_COPY = {
+  note: "This is taking longer than usual.",
+  retry: "Try again",
+};
+
+const diagnosisCopy = (where, admin) => (cause) => {
+  if (BROWSER_CAUSES.has(cause)) return undefined;
+  if (cause === DIAGNOSIS.tooSlow) return TOO_SLOW_COPY;
+  return unreachableCopy(where, admin);
+};
 
 /**
  * @param {string | null} mintFailure  a MINT_STATE value, or null
@@ -90,6 +110,7 @@ export function consoleGateCopy(
 ) {
   return {
     connecting: "Opening Omega Console…",
+    slow: SLOW_COPY,
     needsKey: MINT_FAILURE_COPY[mintFailure] || NEEDS_KEY_COPY,
     refused: REFUSED_COPY,
     diagnosis: diagnosisCopy(consoleAddress(src), admin === true),
@@ -103,6 +124,17 @@ export const VIEWER_COPY = Object.freeze({
   check: "Check again",
   checking: "Checking…",
   still: "You're still a viewer in this workspace.",
+  failed:
+    "Future AGI couldn't check your access just now. Try again in a moment.",
+});
+
+// An operator, by the organization or the workspace role.
+export const OPERATOR_COPY = Object.freeze({
+  title: "Operators can't use Omega Console",
+  body: "Your role in this workspace is Operator. Ask a workspace owner or admin for member access, or switch to another workspace.",
+  check: "Check again",
+  checking: "Checking…",
+  still: "Your role in this workspace is still Operator.",
   failed:
     "Future AGI couldn't check your access just now. Try again in a moment.",
 });

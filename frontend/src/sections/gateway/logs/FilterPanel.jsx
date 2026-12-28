@@ -32,6 +32,10 @@ import {
 import { MANAGED_PROVIDER_LABEL } from "../utils/providerLabel";
 import { ERROR_CATEGORIES, categoryLabel } from "./enforcement";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import {
+  smallFieldSx,
+  transparentBackdropModalProps,
+} from "../components/frame/fieldRow";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -384,9 +388,13 @@ const FilterPanel = ({
       anchor="right"
       open={open}
       onClose={onClose}
+      ModalProps={transparentBackdropModalProps}
       sx={{
         ...coveredDrawerSx(covered),
-        "& .MuiDrawer-paper": { width: { xs: "100%", sm: PANEL_WIDTH } },
+        "& .MuiDrawer-paper": {
+          width: { xs: "100%", sm: PANEL_WIDTH },
+          ...smallFieldSx,
+        },
       }}
     >
       {/* ---- Header ---- */}

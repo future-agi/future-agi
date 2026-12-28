@@ -2,6 +2,7 @@ import React, { useState, useCallback, useMemo, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import FormSearchSelectFieldState from "src/components/FromSearchSelectField/FormSearchSelectFieldState";
 import { LoadingButton } from "@mui/lab";
 import {
@@ -80,7 +81,7 @@ export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { user } = useAuthContext();
+  const { user, role } = useAuthContext();
   const [filters, setFilters] = useState({
     status: ALL_STATUS_VALUES,
     source_type: ALL_SOURCE_VALUES,
@@ -146,6 +147,13 @@ export default function QueueDetailView() {
   }, [queue, user, currentUserId]);
 
   const isManager = hasQueueRole(myQueueMembership, QUEUE_ROLES.MANAGER);
+  // Workspace write gate mirrors annotation-queue-table.jsx; default to true
+  // only when role is absent (e.g. partial auth mocks in unit tests).
+  const canWriteWorkspace =
+    role == null
+      ? true
+      : Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role]);
+  const canManageWorkspaceQueue = isManager && canWriteWorkspace;
   const canAnnotateQueue =
     hasQueueRole(myQueueMembership, QUEUE_ROLES.ANNOTATOR) || isManager;
   const canViewSubmissions =
@@ -201,12 +209,12 @@ export default function QueueDetailView() {
     () =>
       [
         "items",
-        isManager && "settings",
+        canManageWorkspaceQueue && "settings",
         "analytics",
         "agreement",
-        isManager && "rules",
+        canManageWorkspaceQueue && "rules",
       ].filter(Boolean),
-    [isManager],
+    [canManageWorkspaceQueue],
   );
 
   const currentTab = tabLabels[activeTab] || "items";
@@ -219,17 +227,30 @@ export default function QueueDetailView() {
     navigate(paths.dashboard.annotations.queues);
   }, [currentTab, navigate]);
 
-  const handleFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+  const clearSelectedItems = useCallback(() => {
+    gridRef.current?.api?.deselectAll();
+    setSelectedIds(new Set());
   }, []);
 
-  const handleMultiFilterChange = useCallback((field, value) => {
-    setFilters((prev) => ({
-      ...prev,
-      [field]: Array.isArray(value) ? value : [],
-      page: 0,
-    }));
-  }, []);
+  const handleFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+    },
+    [clearSelectedItems],
+  );
+
+  const handleMultiFilterChange = useCallback(
+    (field, value) => {
+      clearSelectedItems();
+      setFilters((prev) => ({
+        ...prev,
+        [field]: Array.isArray(value) ? value : [],
+        page: 0,
+      }));
+    },
+    [clearSelectedItems],
+  );
 
   const handleSelectToggle = useCallback((id) => {
     setSelectedIds((prev) => {
@@ -253,11 +274,6 @@ export default function QueueDetailView() {
     },
     [queueId, removeItem],
   );
-
-  const clearSelectedItems = useCallback(() => {
-    gridRef.current?.api?.deselectAll();
-    setSelectedIds(new Set());
-  }, []);
 
   const handleBulkRemove = useCallback(() => {
     if (selectedIds.size === 0 || isBulkRemoving) return;
@@ -322,9 +338,13 @@ export default function QueueDetailView() {
     );
   }, [allAssigneesSelected, queueAnnotators]);
 
-  const handleAddedSortChange = useCallback((direction) => {
-    setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
-  }, []);
+  const handleAddedSortChange = useCallback(
+    (direction) => {
+      clearSelectedItems();
+      setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
+    },
+    [clearSelectedItems],
+  );
 
   const handleDownloadExport = useCallback(() => {
     setExportMenuAnchor(null);
@@ -432,7 +452,7 @@ export default function QueueDetailView() {
         </Typography>
         {queue?.status && <StatusBadge status={queue.status} />}
         <Box sx={{ flex: "1 1 auto", minWidth: 0 }} />
-        {isManager && queue?.status && queue.status !== "active" && (
+        {canManageWorkspaceQueue && queue?.status && queue.status !== "active" && (
           <Button
             variant="outlined"
             disabled={isUpdatingStatus}
@@ -460,10 +480,12 @@ export default function QueueDetailView() {
             <Iconify icon="solar:download-minimalistic-linear" sx={{ mr: 1 }} />
             Download
           </MenuItem>
-          <MenuItem onClick={handleOpenDatasetExport}>
-            <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
-            Export to Dataset
-          </MenuItem>
+          {canWriteWorkspace && (
+            <MenuItem onClick={handleOpenDatasetExport}>
+              <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
+              Export to Dataset
+            </MenuItem>
+          )}
         </Menu>
         {canOpenSubmissions && (
           <Button
@@ -562,10 +584,10 @@ export default function QueueDetailView() {
           }}
         >
           <Tab label="Items" />
-          {isManager && <Tab label="Settings" />}
+          {canManageWorkspaceQueue && <Tab label="Settings" />}
           <Tab label="Analytics" />
           <Tab label="Agreement" />
-          {isManager && <Tab label="Rules" />}
+          {canManageWorkspaceQueue && <Tab label="Rules" />}
         </Tabs>
       </Box>
 
@@ -725,16 +747,18 @@ export default function QueueDetailView() {
                     >
                       Assign Selected ({selectedIds.size})
                     </LoadingButton>
-                    <LoadingButton
-                      color="error"
-                      variant="outlined"
-                      size="medium"
-                      onClick={handleBulkRemove}
-                      loading={isBulkRemoving}
-                      disabled={isAssigningItems}
-                    >
-                      Remove Selected ({selectedIds.size})
-                    </LoadingButton>
+                    {canWriteWorkspace && (
+                      <LoadingButton
+                        color="error"
+                        variant="outlined"
+                        size="medium"
+                        onClick={handleBulkRemove}
+                        loading={isBulkRemoving}
+                        disabled={isAssigningItems}
+                      >
+                        Remove Selected ({selectedIds.size})
+                      </LoadingButton>
+                    )}
                   </>
                 )}
                 {canViewSubmissions && selectedReviewableItems.length > 0 && (
@@ -749,7 +773,7 @@ export default function QueueDetailView() {
                     Approve Selected ({selectedReviewableItems.length})
                   </LoadingButton>
                 )}
-                {isManager && (
+                {canManageWorkspaceQueue && (
                   <Button
                     variant="contained"
                     color="primary"
@@ -775,7 +799,9 @@ export default function QueueDetailView() {
             >
               <QueueItemsEmpty
                 onAddClick={
-                  isManager ? () => setAddDialogOpen(true) : undefined
+                  canManageWorkspaceQueue
+                    ? () => setAddDialogOpen(true)
+                    : undefined
                 }
               />
             </Box>
@@ -791,7 +817,7 @@ export default function QueueDetailView() {
               selectedIds={selectedIds}
               onSelectToggle={handleSelectToggle}
               onSelectAll={handleSelectAll}
-              onRemove={isManager ? handleRemove : undefined}
+              onRemove={canManageWorkspaceQueue ? handleRemove : undefined}
               onItemClick={(item) => {
                 const assignedUsers = item?.assigned_users || [];
                 const assignedToOther =

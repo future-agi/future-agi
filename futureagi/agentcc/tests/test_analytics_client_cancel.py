@@ -35,6 +35,7 @@ def test_overview_kpis_passes_499_exclusion_filter():
         "total_requests": 5,
         "priced_requests": 5,
         "unpriced_requests": 0,
+        "estimated_cost_requests": 0,
         "total_tokens": 100,
         "total_cost": 0,
         "avg_latency_ms": 100.0,

@@ -29,6 +29,7 @@ import { paths } from "../../paths";
 import CapabilityGate from "src/components/capability-gate";
 import HarnessToEnvironment from "../../components/harness-to-environment";
 import LegacyMetricsRedirect from "../../components/legacy_metrics_redirect";
+import RoleProtection from "../../components/role-protection";
 import { dashboardRoutes } from "../dashboard";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
@@ -111,6 +112,27 @@ describe("dashboard route registry", () => {
     const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
     const observeRoute = findChildRoute(dashboardRoute, "observe/:observeId");
     expect(observeRoute?.element?.type).toBe(ObserveToHub);
+  });
+
+  // A link somebody was sent opens the session, not the project's tabs.
+  it("gives a session a page of its own beside the project page", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const address = paths.dashboard.observeSession("p-1", "s-1");
+    expect(address).toBe("/dashboard/observe/p-1/session/s-1");
+    expect(
+      paths.dashboard.observeSession("p-1", "s-1", {
+        traceId: "t-1",
+        turn: 12,
+      }),
+    ).toBe(`${address}?trace=t-1&turn=12`);
+    const matched = matchRoutes([dashboardRoute], address);
+    expect(matched?.at(-1)?.route.path).toBe(
+      "observe/:observeId/session/:sessionId",
+    );
+    expect(matched?.at(-1)?.params).toMatchObject({
+      observeId: "p-1",
+      sessionId: "s-1",
+    });
   });
 
   // The Insights hub mounts the same pages in the same gates as Observe.
@@ -737,6 +759,41 @@ describe("Gateway billing redirect route", () => {
       "/dashboard/gateway/billing",
     )?.at(-1)?.route;
     expect(cloudMemberLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+  });
+});
+
+// Usage & Billing, open to everybody, links to these pages.
+describe("Billing pages for a member without a billing role", () => {
+  const settingsLeaf = (path, isCloud) =>
+    matchRoutes(
+      dashboardRoutes(
+        {
+          organization_role: "Member",
+          default_workspace_role: "workspace_member",
+        },
+        "workspace_member",
+        { isCloud },
+      ),
+      path,
+    )?.at(-1)?.route;
+
+  it.each([paths.dashboard.settings.billing, paths.dashboard.settings.pricing])(
+    "%s says whom to ask instead of a 404",
+    (path) => {
+      const { element } = settingsLeaf(path, true);
+      expect(element.type).toBe(RoleProtection);
+      expect(element.props.allowedRoles).toEqual([
+        "Owner",
+        "Admin",
+        "workspace_admin",
+      ]);
+    },
+  );
+
+  it("does not exist on a self-hosted install", () => {
+    expect(settingsLeaf(paths.dashboard.settings.billing, false)).toBe(
+      undefined,
+    );
   });
 });
 

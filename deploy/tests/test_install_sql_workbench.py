@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -91,11 +92,17 @@ class SqlWorkbenchProvisioningTests(unittest.TestCase):
         docker.chmod(0o700)
         self.state_path = self.base / "state.json"
 
-    def _run_block(self, *, user_exists: bool = False, actually_create: bool = True):
+    def _run_block(
+        self,
+        *,
+        user_exists: bool = False,
+        actually_create: bool = True,
+        ch_password: str = "super-secret-clickhouse-admin-password",
+    ):
         (self.repo / ".env").write_text(
             "SQL_WORKBENCH_CH_USER=futureagi_sql_service\n"
             "SQL_WORKBENCH_CH_PASSWORD=super-secret-workbench-password-123456\n"
-            "CH_PASSWORD=super-secret-clickhouse-admin-password\n",
+            f"CH_PASSWORD={ch_password}\n",
             encoding="utf-8",
         )
         self.state_path.write_text(
@@ -169,6 +176,30 @@ class SqlWorkbenchProvisioningTests(unittest.TestCase):
         )
         self.assertIn("was not found in system.users", result.stdout)
         self.assertFalse(state["password_in_argv"])
+
+    def test_provisions_when_clickhouse_has_no_password(self) -> None:
+        # Installs made before the installer generated CH_PASSWORD keep it empty.
+        result, state = self._run_block(ch_password="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "OK Provisioned ClickHouse SQL Workbench principal (futureagi_sql_service)",
+            result.stdout,
+        )
+        self.assertNotIn("WARN", result.stdout)
+        clients = [call for call in state["calls"] if "clickhouse-client" in call]
+        self.assertEqual(len(clients), 3)
+        for call in clients:
+            self.assertEqual(
+                call[:5], ["compose", "exec", "-T", "clickhouse", "clickhouse-client"]
+            )
+
+    def test_the_password_arguments_expand_when_empty_on_bash_3(self) -> None:
+        # bash before 4.4 (macOS has 3.2) fails on "${a[@]}" of an empty array
+        # under `set -u`. Newer ones accept it, so running the block on them
+        # cannot show it: check how the script writes the expansion.
+        block = _extract_sql_workbench_block()
+        self.assertIn('${ch_env_args[@]+"${ch_env_args[@]}"}', block)
+        self.assertEqual(re.findall(r'(?<!\+)"\$\{ch_env_args\[@\]\}"', block), [])
 
 
 if __name__ == "__main__":

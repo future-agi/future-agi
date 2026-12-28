@@ -23,7 +23,7 @@ INITIAL_SECRET_NAMES=(SECRET_KEY FI_API_SECRET_PEPPER AGENTCC_INTERNAL_API_KEY A
   PEERDB_SERVER_PASSWORD PEERDB_UI_PASSWORD PEERDB_UI_NEXTAUTH_SECRET
   PROPERTY_CATALOG_API_PASSWORD
   PROPERTY_CATALOG_CONSUMER_PASSWORD OPENAI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
-  INTEGRATION_ENCRYPTION_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
+  INTEGRATION_ENCRYPTION_KEY GATEWAY_POOL_MASTER_KEY EE_LICENSE_KEY RECAPTCHA_SECRET_KEY MAILGUN_API_KEY
   AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY FUTURE_AGI_CLOUD_API_KEY
   GOOGLE_APPLICATION_CREDENTIALS CODE_EXECUTOR_API_TOKEN FI_COLLECTOR_ADMIN_TOKEN)
 
@@ -133,6 +133,15 @@ setting_missing() { # NAME
   [[ -z "$raw" || "$raw" == '""' || "$raw" == "''" ]]
 }
 
+# Whether ENV_FILE has a NAME=... line at all, even an empty one.
+setting_assigned() { # NAME
+  local line pattern="^[[:space:]]*(export[[:space:]]+)?${1}[[:space:]]*="
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ $pattern ]]; then return 0; fi
+  done < "$ENV_FILE"
+  return 1
+}
+
 setting_literal() { # NAME
   local raw value
   local single="^'([^'\\\\]*)'[[:space:]]*(#.*)?$" double='^"([^"\\$]*)"[[:space:]]*(#.*)?$'
@@ -167,6 +176,9 @@ retired_with() { # RETIRED VALUE
   done
   printf '%s' "$list"
 }
+
+# 32 random bytes, URL-safe base64, as bin/install makes it (bin/lib/secrets.sh, gen_fernet_key).
+new_pool_key() { python3 -I -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
 
 append_setting() { # NAME VALUE
   if [[ -s "$ENV_FILE" && -n "$(tail -c 1 "$ENV_FILE")" ]]; then printf '\n' >> "$ENV_FILE"; fi
@@ -203,15 +215,22 @@ if [[ -f "$ENV_FILE" ]]; then
     ok "Added the missing CODE_EXECUTOR_API_TOKEN to $ENV_FILE; every other setting is unchanged."
     added=1
   fi
+  if setting_missing GATEWAY_POOL_MASTER_KEY; then
+    append_setting GATEWAY_POOL_MASTER_KEY "${GATEWAY_POOL_MASTER_KEY:-$(new_pool_key)}"
+    ok "Added the missing GATEWAY_POOL_MASTER_KEY to $ENV_FILE, so accounts connected in the LLM gateway can be read after a restart; every other setting is unchanged."
+    added=1
+  fi
   if (( ! added )); then
     say "Keeping existing $ENV_FILE unchanged; reuse its installed credentials."
   fi
   say "Other missing settings must be added explicitly; apart from a published API secret pepper, setup never rotates retained credentials."
   # Releases up to v1.68.0 published the UI and gateway on every interface; the
   # compose files now default both binds to 127.0.0.1. Say so; never write them.
+  # That default is for an unset bind only: set to empty, in the file or the
+  # shell, it is every interface.
   unset_binds="" unset_ports=""
   for name in FI_UI_BIND FI_GATEWAY_BIND; do
-    if setting_missing "$name" && [[ -z "${!name:-}" ]]; then
+    if ! setting_assigned "$name" && [[ -z "${!name+x}" ]]; then
       unset_binds+="${unset_binds:+ and }$name"
       if [[ "$name" == FI_UI_BIND ]]; then port="the UI (3000)"; else port="the LLM gateway (8090)"; fi
       unset_ports+="${unset_ports:+ and }$port"
@@ -263,6 +282,8 @@ else
   AGENTCC_WEBHOOK_SECRET=${AGENTCC_WEBHOOK_SECRET:-$(openssl rand -hex 32)}
   # Shared by code-executor and the backends; code-executor runs nothing without it.
   CODE_EXECUTOR_API_TOKEN=${CODE_EXECUTOR_API_TOKEN:-$(openssl rand -hex 32)}
+  # Encrypts the accounts people connect in the LLM gateway; without it they are lost at every start.
+  GATEWAY_POOL_MASTER_KEY=${GATEWAY_POOL_MASTER_KEY:-$(new_pool_key)}
   # Required for fi-collector /metrics and detailed /healthz endpoints.
   FI_COLLECTOR_ADMIN_TOKEN=${FI_COLLECTOR_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   PG_PASSWORD=${PG_PASSWORD:-$(openssl rand -hex 24)}

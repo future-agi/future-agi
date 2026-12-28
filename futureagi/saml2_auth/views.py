@@ -24,7 +24,10 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
-from accounts.authentication import generate_encrypted_message
+from accounts.authentication import (
+    access_token_cache_digest,
+    generate_encrypted_message,
+)
 from accounts.gcp_marketplace_utils import (
     onboarding_open as marketplace_onboarding_open,
 )
@@ -346,7 +349,10 @@ def _issue_oauth_access_token(user_model, *, auth_origin: str):
         )
         cache.set(
             f"access_token_{str(access_token.id)}",
-            {"token": access_token_encrypted, "user": user_model},
+            {
+                "token_digest": access_token_cache_digest(access_token_encrypted),
+                "user": user_model,
+            },
             timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
         )
     return access_token_encrypted

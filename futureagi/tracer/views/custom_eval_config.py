@@ -5,8 +5,8 @@ from typing import Any, cast
 
 import structlog
 from django.conf import settings
-from django.db import close_old_connections
-from django.db.models import Q
+from django.db import close_old_connections, transaction
+from django.db.models import Q, QuerySet
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -21,6 +21,7 @@ from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.eval_task import EvalTask, EvalTaskStatus
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
@@ -37,6 +38,11 @@ from tracer.serializers.custom_eval_config import (
 from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
+)
+from tracer.services.eval_tasks.dataset_source import (
+    SOURCE_TYPE_DATASET,
+    resolve_dataset_task_project,
+    unique_eval_config_name,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
@@ -125,10 +131,82 @@ def _missing_required_mapping_error(eval_template, mapping, config):
     return None
 
 
+def live_linked_task_ids(config_id, exclude_task_id=None) -> QuerySet:
+    qs = (
+        EvalTask.evals.through.objects.using("default")
+        .filter(
+            customevalconfig_id=config_id,
+            evaltask__deleted=False,
+        )
+        .exclude(evaltask__status=EvalTaskStatus.DELETED)
+    )
+    if exclude_task_id:
+        qs = qs.exclude(evaltask_id=exclude_task_id)
+    return qs.values_list("evaltask_id", flat=True)
+
+
+def validated_config_update(
+    request, config: CustomEvalConfig, data: Any
+) -> tuple[CustomEvalConfigSerializer | None, str | dict | None]:
+    payload = data.copy() if hasattr(data, "copy") else dict(data)
+    if isinstance(payload.get("config"), dict):
+        payload["config"] = dict(payload["config"])
+
+    raw_template = payload.get("eval_template")
+    eval_template_id = str(raw_template) if raw_template else None
+    eval_template: EvalTemplate | None = None
+    if eval_template_id:
+        try:
+            eval_template = _scoped_eval_template(request, eval_template_id)
+        except EvalTemplate.DoesNotExist:
+            return (
+                None,
+                f"Eval template with id {eval_template_id} does not exist.",
+            )
+
+        if eval_template.name == "tone" and isinstance(payload.get("config"), dict):
+            payload["config"]["choices"] = eval_template.choices
+
+    serializer = CustomEvalConfigSerializer(
+        config, data=payload, partial=True, context={"request": request}
+    )
+    if not serializer.is_valid():
+        return None, serializer.errors
+
+    resolved_template = (
+        eval_template if eval_template is not None else config.eval_template
+    )
+    if "mapping" in serializer.validated_data:
+        mapping = dict(serializer.validated_data["mapping"])
+        optional_keys = (resolved_template.config or {}).get("optional_keys", [])
+        for key in optional_keys:
+            if key in mapping and (mapping[key] is None or mapping[key] == ""):
+                mapping.pop(key)
+        serializer.validated_data["mapping"] = mapping
+
+    # Check the mapping the config will run with when this edit
+    # changes the mapping or the template. Edits to other fields leave
+    # an older config's mapping as it was saved.
+    if "mapping" in serializer.validated_data or eval_template_id:
+        missing_error = _missing_required_mapping_error(
+            resolved_template,
+            serializer.validated_data.get("mapping", config.mapping),
+            serializer.validated_data.get("config", config.config),
+        )
+        if missing_error:
+            return None, missing_error
+
+    return serializer, None
+
+
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = CustomEvalConfigSerializer
+    _LINKED_TASK_UPDATE_ERROR = (
+        "This evaluator is used by an evaluation task. "
+        "Change it from the task and save the task."
+    )
 
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
@@ -163,7 +241,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         try:
-            data = request.data
+            if hasattr(request.data, "copy"):
+                data = request.data.copy()
+            else:
+                data = dict(request.data)
 
             eval_template_id = str(data.get("eval_template"))
             try:
@@ -176,6 +257,20 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             if eval_template.name == "tone":
                 choices = eval_template.choices
                 data["config"]["choices"] = choices
+
+            dataset_mode = (
+                not data.get("project")
+                and data.get("source_type") == SOURCE_TYPE_DATASET
+            )
+            if dataset_mode:
+                host = resolve_dataset_task_project(request)
+                if host is None:
+                    return self._gm.bad_request(
+                        "A project in your workspace is required to create "
+                        "an eval task."
+                    )
+                data["project"] = str(host.id)
+                data["name"] = unique_eval_config_name(host, data.get("name"))
 
             serializer = self.get_serializer(data=data)
             if not serializer.is_valid():
@@ -198,7 +293,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()
 
-            return self._gm.success_response({"id": str(custom_eval_config.id)})
+            return self._gm.success_response(
+                {
+                    "id": str(custom_eval_config.id),
+                    "name": custom_eval_config.name,
+                }
+            )
 
         except Exception as e:
             traceback.print_exc()
@@ -207,76 +307,59 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in creating custom eval config: {str(e)}"
             )
 
-    def partial_update(self, request, *args, **kwargs):
-        try:
-            custom_eval_config_id = kwargs.get("pk")
+    def _lock_config(self, request, config_id) -> CustomEvalConfig:
+        return (
+            CustomEvalConfig.objects.using("default")
+            .select_for_update(of=("self",))
+            .get(
+                public_eval_config_scope(request),
+                id=config_id,
+                deleted=False,
+            )
+        )
+
+    def update(self, request, *args, **kwargs):
+        if kwargs.get("partial", False):
+            return super().update(request, *args, **kwargs)
+        custom_eval_config_id = kwargs.get("pk")
+        with transaction.atomic():
             try:
-                # Primary: the task panel edits an eval moments after creating
-                # it, and the whole row loaded here is saved back, so a stale
-                # copy would 400 or undo the previous edit.
-                custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                    public_eval_config_scope(request),
-                    id=custom_eval_config_id,
-                    deleted=False,
-                )
+                custom_eval_config = self._lock_config(request, custom_eval_config_id)
             except CustomEvalConfig.DoesNotExist:
                 return self._gm.bad_request(
                     f"Custom eval config with id {custom_eval_config_id} does not exist."
                 )
+            if live_linked_task_ids(custom_eval_config.id).exists():
+                return self._gm.bad_request(self._LINKED_TASK_UPDATE_ERROR)
+            return super().update(request, *args, **kwargs)
 
-            data = request.data
-
-            eval_template_id = str(data.get("eval_template", "")) or None
-            if eval_template_id:
+    def partial_update(self, request, *args, **kwargs):
+        try:
+            custom_eval_config_id = kwargs.get("pk")
+            with transaction.atomic():
                 try:
-                    eval_template = _scoped_eval_template(request, eval_template_id)
-                except EvalTemplate.DoesNotExist:
+                    # Primary: the task panel edits an eval moments after creating
+                    # it, and the whole row loaded here is saved back, so a stale
+                    # copy would 400 or undo the previous edit.
+                    custom_eval_config = self._lock_config(
+                        request, custom_eval_config_id
+                    )
+                except CustomEvalConfig.DoesNotExist:
                     return self._gm.bad_request(
-                        f"Eval template with id {eval_template_id} does not exist."
+                        f"Custom eval config with id {custom_eval_config_id} "
+                        "does not exist."
                     )
 
-                if eval_template.name == "tone" and "config" in data:
-                    choices = eval_template.choices
-                    data["config"]["choices"] = choices
+                if live_linked_task_ids(custom_eval_config.id).exists():
+                    return self._gm.bad_request(self._LINKED_TASK_UPDATE_ERROR)
 
-            serializer = self.get_serializer(
-                custom_eval_config, data=data, partial=True
-            )
-            if not serializer.is_valid():
-                return self._gm.bad_request(serializer.errors)
-
-            if "mapping" in serializer.validated_data:
-                mapping = serializer.validated_data["mapping"]
-                resolved_template = (
-                    eval_template
-                    if eval_template_id
-                    else custom_eval_config.eval_template
+                serializer, error = validated_config_update(
+                    request, custom_eval_config, request.data
                 )
-                optional_keys = resolved_template.config.get("optional_keys", [])
-                for key in optional_keys:
-                    if key in mapping and (mapping[key] is None or mapping[key] == ""):
-                        mapping.pop(key)
-                serializer.validated_data["mapping"] = mapping
+                if error is not None or serializer is None:
+                    return self._gm.bad_request(error)
 
-            # Check the mapping the config will run with when this edit
-            # changes the mapping or the template. Edits to other fields leave
-            # an older config's mapping as it was saved.
-            if "mapping" in serializer.validated_data or eval_template_id:
-                missing_error = _missing_required_mapping_error(
-                    (
-                        eval_template
-                        if eval_template_id
-                        else custom_eval_config.eval_template
-                    ),
-                    serializer.validated_data.get(
-                        "mapping", custom_eval_config.mapping
-                    ),
-                    serializer.validated_data.get("config", custom_eval_config.config),
-                )
-                if missing_error:
-                    return self._gm.bad_request(missing_error)
-
-            serializer.save()
+                serializer.save()
 
             return self._gm.success_response({"id": str(custom_eval_config.id)})
 

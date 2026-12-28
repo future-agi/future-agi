@@ -1,5 +1,6 @@
 """Exact skill evidence reads at the SQL, row and request-window boundaries."""
 
+import json
 from datetime import UTC, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -425,8 +426,8 @@ def test_picker_paged_fallback_failure_stays_a_typed_503(monkeypatch, error, cod
 
 
 def test_skill_graph_replay_overflow_is_a_typed_graph_error(monkeypatch):
-    # The skill-version graph is not paged: above one replay batch it must
-    # reach the Observe graph view as its typed 503, not an unhandled 500.
+    # The skill-version graph is not paged: above its key limit it must reach
+    # the Observe graph view as its typed 503, not an unhandled 500.
     from tracer.services.clickhouse import skill_graph
     from tracer.services.clickhouse.bounded_graph_reads import BoundedGraphReadError
     from tracer.services.clickhouse.skill_replay_errors import (
@@ -636,6 +637,54 @@ def test_native_eval_replay_bounds_both_identifier_sets(
     assert (
         len(observed) == len(set(observed)) == len(config_batches) * len(trace_batches)
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
+def test_eval_read_prunes_by_the_eval_table_sorting_key(
+    skill_query_client, settings, table
+):
+    from conftest import _ch_test_native_client
+    from tracer.tests._ch_seed import _ensure_ch_eval_logger_table
+
+    # The v2 schema has no legacy table; that one is still the default source.
+    _ensure_ch_eval_logger_table(skill_query_client)
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    project = str(uuid4())
+    trace, config, other_trace, other_config = (str(uuid4()) for _ in range(4))
+    # The trace leads one table's key and the config the other's, so the other
+    # row differs in both. It has its own month, so no merge can put both rows
+    # in one granule.
+    earlier = evidence.START - timedelta(days=60)
+    for config_id, trace_id, when in (
+        (config, trace, evidence.START),
+        (other_config, other_trace, earlier),
+    ):
+        skill_query_client.insert(
+            table,
+            [(uuid4(), config_id, trace_id, 0.5, when, when)],
+            column_names=[
+                "id",
+                "custom_eval_config_id",
+                "trace_id",
+                "output_float",
+                "created_at",
+                "updated_at",
+            ],
+        )
+    sql, params = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    ).build_usage_evals(config_ids=[config], members=[(project, trace)])
+    with _ch_test_native_client(database=skill_query_client.database) as native:
+        rows = native.execute(sql, params)
+        lines = native.execute(f"EXPLAIN indexes=1, json=1 {sql}", params)
+    assert rows == [(trace, None, config, 0.5, None, None)]
+    plan = json.loads("\n".join(line for (line,) in lines))[0]["Plan"]
+    assert any(
+        index["Type"] == "PrimaryKey"
+        and index["Selected Granules"] < index["Initial Granules"]
+        for index in evidence._scan_indexes(plan)
+    ), plan
 
 
 @pytest.mark.integration

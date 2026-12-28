@@ -23,6 +23,17 @@ def _resolve_base_url(base_url: str | None = None) -> str:
     return str(resolve_gateway_internal_url()).rstrip("/")
 
 
+def _resolve_admin_base_url(base_url: str | None = None) -> str | None:
+    """The dedicated admin address; ``None`` sends admin routes to the base URL.
+
+    An explicit ``base_url`` serves every route itself.
+    """
+    if base_url:
+        return None
+    configured = getattr(settings, "AGENTCC_ADMIN_URL", "") or ""
+    return str(configured) or os.environ.get("AGENTCC_ADMIN_URL") or None
+
+
 def _resolve_admin_token(admin_token: str | None = None) -> str:
     if admin_token is not None:
         return admin_token
@@ -41,6 +52,7 @@ class GatewayAdminClient:
         admin_token: str | None = None,
     ) -> None:
         self.base_url = _resolve_base_url(base_url)
+        self.admin_base_url = _resolve_admin_base_url(base_url)
         self.admin_token = _resolve_admin_token(admin_token)
 
     def request(
@@ -51,7 +63,9 @@ class GatewayAdminClient:
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        client = GatewayClient(self.base_url, self.admin_token)
+        client = GatewayClient(
+            self.base_url, self.admin_token, admin_base_url=self.admin_base_url
+        )
         result = client._request(method, path, params=params, json_body=json)
         return result if isinstance(result, dict) else {}
 

@@ -1,6 +1,6 @@
 """Unit and webhook ingestion tests for AgentccToolCall and mcp-tool-call-v1."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -9,6 +9,10 @@ from rest_framework import status
 
 from accounts.models import Organization
 from agentcc.models import AgentccRequestLog, AgentccToolCall
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services import mcp_credentials
+from agentcc.services.credential_manager import encrypt_token
 from agentcc.services.log_ingestion import ingest_request_logs
 
 
@@ -210,13 +214,28 @@ class TestMcpToolCallIngestion:
         )
         assert inserted == 1
         row = AgentccToolCall.objects.get(organization=organization, event_id=long_evt)
-        assert len(row.error_message) == 512
+        assert row.error_message == "x" * 511 + "…"
         assert row.latency_ms is None
         assert row.api_key_id == long_id
         assert str(row) == f"{long_evt} slack/post_message denied"
         assert AgentccRequestLog.no_workspace_objects.filter(
             organization=organization, request_id=f"mcp_{long_evt}"
         ).exists()
+
+    def test_an_error_message_of_exactly_the_limit_is_not_cut(self, organization):
+        record = _tool_call_event(
+            event_id="evt_exact",
+            org_id=str(organization.id),
+            started_at=timezone.now(),
+            outcome="error",
+            error_message="x" * 512,
+            content_mode="full",
+        )
+        assert ingest_request_logs([record]) == 1
+        row = AgentccToolCall.objects.get(
+            organization=organization, event_id="evt_exact"
+        )
+        assert row.error_message == "x" * 512
 
     @pytest.mark.parametrize(
         ("content_mode", "keeps_message"),
@@ -262,6 +281,72 @@ class TestMcpToolCallIngestion:
             assert log.error_message == "upstream_error"
             assert canary not in str(log.metadata)
             assert canary not in str(row.arguments)
+
+    def test_only_a_guardrail_block_is_a_guardrail_match_in_the_request_log(
+        self, auth_client, organization
+    ):
+        """An access rule and a guardrail are both denied_by policy."""
+        now = timezone.now()
+        lists = {"checked": [], "blocked": [], "masked": [], "shadow": []}
+        named = {**lists, "checked": ["blocked_tools"], "blocked": ["blocked_tools"]}
+        refusals = {
+            "access": ("policy", "tool_denied", lists),
+            "approval": ("policy", "approval_required", lists),
+            "limit": ("rate_limit", "tool_rate_limited", lists),
+            "call": ("policy", "tool_call_blocked", named),
+            "result": (
+                "policy",
+                "tool_result_blocked",
+                {**lists, "blocked": ["validate_outputs"]},
+            ),
+            "old_gateway": ("policy", "tool_call_blocked", lists),
+        }
+        records = []
+        for event_id, (denied_by, error_code, guardrail) in refusals.items():
+            record = _tool_call_event(
+                event_id=event_id,
+                org_id=str(organization.id),
+                started_at=now,
+                outcome="denied",
+                denied_by=denied_by,
+                error_code=error_code,
+            )
+            record["guardrail"] = guardrail
+            records.append(record)
+        assert ingest_request_logs(records) == len(refusals)
+
+        def result_of(path):
+            response = auth_client.get(path)
+            assert response.status_code == status.HTTP_200_OK
+            return response.json()
+
+        logs = AgentccRequestLog.no_workspace_objects.filter(organization=organization)
+        assert set(logs.values_list("error_category", flat=True)) == {"denied"}
+        listed = result_of("/agentcc/request-logs/?guardrail_triggered=true")
+        rule_and_action = {
+            row["request_id"]: (
+                row["metadata"].get("guardrail_name"),
+                row["metadata"].get("guardrail_action"),
+            )
+            for row in listed["results"]
+        }
+        assert rule_and_action == {
+            "mcp_call": ("blocked_tools", "blocked"),
+            "mcp_result": ("validate_outputs", "blocked"),
+            "mcp_old_gateway": (None, "blocked"),
+        }
+        access = logs.get(request_id="mcp_access")
+        assert access.guardrail_results is None
+        assert "guardrail_action" not in access.metadata
+        overview = result_of("/agentcc/analytics/guardrail-overview/")["result"]
+        assert overview["total_requests"] == len(refusals)
+        assert overview["guardrail_triggered"] == 3
+        assert overview["block_count"] == 2
+        rules = result_of("/agentcc/analytics/guardrail-rules/")["result"]["rules"]
+        assert {rule["rule"]: rule["avg_latency_ms"] for rule in rules} == {
+            "blocked_tools": None,
+            "validate_outputs": None,
+        }
 
     def test_webhook_gateway_id_envelope_applies_only_when_unset(
         self, api_client, organization
@@ -318,3 +403,87 @@ class TestMcpToolCallIngestion:
         assert "gateway_id" not in (
             AgentccToolCall.objects.get(event_id="evt_env_3").evidence or {}
         )
+
+
+VAULT_URL = "https://vault.example.com/mcp"
+
+
+def _stored(organization, server_id="vault", state="active", **more):
+    """A token stored for a server, with the active settings that send it."""
+    row = AgentccMCPCredential.objects.create(
+        organization=organization,
+        server_id=server_id,
+        scope=AgentccMCPCredential.Scope.SHARED,
+        kind=AgentccMCPCredential.Kind.BEARER,
+        encrypted_secret=encrypt_token("synthetic-token"),
+        origin=mcp_credentials.origin_of(VAULT_URL),
+        **more,
+    )
+    reference = {"mode": "shared", "credential_id": str(row.pk), "state": state}
+    server = {"url": VAULT_URL, "credential": reference}
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=True,
+        mcp={"enabled": True, "servers": {server_id: server}},
+    )
+    return row
+
+
+def _used(row, event_id, at, **record):
+    call = _tool_call_event(
+        event_id=event_id,
+        org_id=str(row.organization_id),
+        started_at=at,
+        server_id=row.server_id,
+        credential_type="none",
+    )
+    assert ingest_request_logs([{**call, "dispatched": True, **record}]) == 1
+    row.refresh_from_db()
+    return row.last_used_at
+
+
+@pytest.mark.django_db
+class TestLastUseOfAStoredCredential:
+    def test_it_is_the_newest_call_that_was_sent(self, organization):
+        row = _stored(organization)
+        at = timezone.now() + timedelta(seconds=1)
+        with patch.object(timezone, "now", return_value=at + timedelta(hours=1)):
+            assert _used(row, "refused", at, dispatched=False) is None
+            assert _used(row, "own", at, credential_source="user") is None
+            assert _used(row, "first", at) == at
+            # A busy credential is not written for every call, and never goes back.
+            assert _used(row, "soon", at + timedelta(seconds=59)) == at
+            assert _used(row, "late", at - timedelta(minutes=5)) == at
+            later = at + timedelta(minutes=2)
+            assert _used(row, "later", later) == later
+
+    def test_a_clock_that_is_ahead_does_not_count(self, organization):
+        row = _stored(organization)
+        used = _used(row, "ahead", timezone.now() + timedelta(days=9))
+        assert used <= timezone.now()
+
+    def test_a_call_from_before_it_was_stored_does_not_count(self, organization):
+        row = _stored(organization)
+        assert _used(row, "before", row.created_at - timedelta(minutes=1)) is None
+
+    @pytest.mark.parametrize("state", ["revoked", "expired"])
+    def test_one_that_is_sent_nowhere_is_not_used(self, organization, state):
+        row = _stored(organization, state=state)
+        assert _used(row, "sent", timezone.now()) is None
+
+    def test_another_organizations_server_of_the_same_name(self, organization):
+        row = _stored(organization)
+        other = _stored(Organization.objects.create(name="Another organization"))
+        assert _used(row, "mine", timezone.now()) is not None
+        other.refresh_from_db()
+        assert other.last_used_at is None
+
+    def test_an_error_there_does_not_send_the_calls_again(self, organization):
+        row = _stored(organization)
+        broken = patch.object(
+            mcp_credentials, "note_shared_use", side_effect=RuntimeError("no")
+        )
+        with broken:
+            assert _used(row, "stored", timezone.now()) is None
+        assert AgentccToolCall.objects.filter(event_id="stored").exists()

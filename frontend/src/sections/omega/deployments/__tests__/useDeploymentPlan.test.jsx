@@ -27,19 +27,22 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 
 function PlanProbe({ overridePlan = null }) {
   const plan = useDeploymentPlan(overridePlan);
-  return <div data-testid="resolved-plan">{plan}</div>;
+  return <div data-testid="resolved-plan">{plan ?? "none"}</div>;
 }
 
 PlanProbe.propTypes = {
   overridePlan: PropTypes.string,
 };
 
-function renderWithQuery(ui) {
+/** `mode` is what the server says it is; without one it is asked. */
+function renderWithQuery(ui, { mode = "cloud" } = {}) {
   const client = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
     },
   });
+  if (mode)
+    client.setQueryData(["deployment-info"], { data: { result: { mode } } });
   function Wrapper({ children }) {
     return (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -61,8 +64,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("useDeploymentPlan fail-safe resolution", () => {
-  it("fails safe to developer while plans-and-addons is loading and resolves asynchronously to team", async () => {
+describe("useDeploymentPlan resolution", () => {
+  it("names no plan while plans-and-addons is loading and resolves asynchronously to team", async () => {
     let resolveFetch;
     axiosGet.mockReturnValue(
       new Promise((resolve) => {
@@ -71,7 +74,7 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     );
 
     renderWithQuery(<PlanProbe />);
-    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("developer");
+    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
     expect(axiosGet).toHaveBeenCalledWith(endpoints.settings.v2.plansAndAddons);
 
     resolveFetch({ data: { result: { current_plan: "team" } } });
@@ -80,17 +83,49 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     );
   });
 
-  it("fails safe to developer when plans-and-addons request errors", async () => {
-    axiosGet.mockRejectedValue(new Error("network down"));
+  it.each([
+    ["a failed request", () => Promise.reject(new Error("network down"))],
+    ["a null payload", async () => ({ data: null })],
+    ["an answer without a plan", async () => ({ data: { result: {} } })],
+  ])("names no plan on %s, as on a self-hosted server", async (_label, get) => {
+    axiosGet.mockImplementation(get);
 
     renderWithQuery(<PlanProbe />);
     await waitFor(() => expect(axiosGet).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("developer");
+    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
+  });
+
+  it("does not ask a server that has no plans", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === endpoints.settings.v2.deploymentInfo)
+        return { data: { result: { mode: "oss" } } };
+      throw new Error("There is no such page.");
+    });
+    renderWithQuery(<PlanProbe />, { mode: null });
+    await waitFor(() => expect(axiosGet).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosGet).not.toHaveBeenCalledWith(
+      endpoints.settings.v2.plansAndAddons,
+    );
+    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
+  });
+
+  it("asks a server that does not say what it is", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === endpoints.settings.v2.deploymentInfo)
+        throw Object.assign(new Error("Not now."), { statusCode: 404 });
+      return { data: { result: { current_plan: "team" } } };
+    });
+    renderWithQuery(<PlanProbe />, { mode: null });
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("resolved-plan")).toHaveTextContent("team"),
+      { timeout: 4000 },
+    );
   });
 
   it.each([
-    ["null payload", { data: null }],
-    ["empty object", { data: { result: {} } }],
     [
       "unrecognized plan string",
       { data: { result: { current_plan: "mystery-tier" } } },
@@ -107,8 +142,11 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     axiosGet.mockResolvedValue(response);
 
     renderWithQuery(<PlanProbe />);
-    await waitFor(() => expect(axiosGet).toHaveBeenCalledTimes(1));
-    expect(screen.getByTestId("resolved-plan")).toHaveTextContent("developer");
+    await waitFor(() =>
+      expect(screen.getByTestId("resolved-plan")).toHaveTextContent(
+        "developer",
+      ),
+    );
   });
 
   it.each([
@@ -165,7 +203,7 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     expect(axiosGet).toHaveBeenCalledTimes(1);
   });
 
-  it("syncs untouched wizard default scaling from fail-safe 2 to 5 when workspace plan resolves to team", async () => {
+  it("moves the untouched default from the server's own 1 to 5 when the plan resolves to team", async () => {
     let resolvePlans;
     axiosGet.mockImplementation((url) => {
       if (url === endpoints.settings.v2.plansAndAddons) {
@@ -187,11 +225,10 @@ describe("useDeploymentPlan fail-safe resolution", () => {
     await screen.findByTestId("bundle-summary");
     await userEvent.click(screen.getByTestId("wizard-continue"));
 
-    // While plans-and-addons is still pending, wizard fails safe to developer cap (2)
-    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(2);
-    expect(screen.getByTestId("scaling-max-replicas")).toHaveAttribute(
+    // No limit is known yet, so none is shown as the customer's own.
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(1);
+    expect(screen.getByTestId("scaling-max-replicas")).not.toHaveAttribute(
       "max",
-      "2",
     );
 
     // Once workspace resolves to team, untouched default scaling upgrades cleanly to 5 (cap 10)

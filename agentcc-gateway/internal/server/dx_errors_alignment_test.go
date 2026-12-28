@@ -22,7 +22,7 @@ func TestDXAlignmentKnownExcludedModel(t *testing.T) {
 		{"/v1/completions", `{"model":"gpt-4o-mini","prompt":"hi"}`, openai},
 		{"/v1/chat/completions", chatBody("gpt-4o-mini"), openai},
 		{"/v1/messages", managedMessagesBody("gpt-4o-mini", false, ""), `{"type":"error","error":{"type":"permission_error","message":` + string(encoded) + `,"code":"model_not_permitted"}}`},
-		{"/v1beta/models/gpt-4o-mini:generateContent", `{"contents":[{"parts":[{"text":"hi"}]}]}`, `{"error":{"code":403,"message":` + string(encoded) + `,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"agentcc-gateway","reason":"model_not_permitted"}]}}`},
+		{"/v1beta/models/gpt-4o-mini:generateContent", `{"contents":[{"parts":[{"text":"hi"}]}]}`, `{"error":{"code":403,"message":` + string(encoded) + `,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","domain":"agentcc-gateway","metadata":{"reason":"key_model_denied"},"reason":"model_not_permitted"}]}}`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			g := newAsstGateway(t, asstKeyOpts{models: []string{"gpt-4o"}}, false)

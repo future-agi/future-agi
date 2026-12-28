@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 // blocksPreStagePlugin builds a plugin with one static pre rule named "rule"
@@ -104,17 +105,148 @@ func TestProcessRequestRefusesUninspectableMessagesOnStaticBlock(t *testing.T) {
 	}
 }
 
-func TestProcessRequestDoesNotRefuseOtherEndpointTypes(t *testing.T) {
-	p := blocksPreStagePlugin("sync", "block", nil)
-	rc := models.AcquireRequestContext()
-	defer rc.Release()
-	rc.EndpointType = "embeddings"
-	rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
-	rc.Request = nil
-	rc.GuardrailRequest = nil
+func orgPreStagePlugin(action string) *GuardrailPlugin {
+	registry := map[string]Guardrail{
+		"rule": &mockGuardrail{name: "rule", stage: StagePre, result: &CheckResult{Pass: true}},
+	}
+	store := tenant.NewStore()
+	store.Set("org-1", &tenant.OrgConfig{
+		Guardrails: &tenant.GuardrailConfig{
+			Checks: map[string]*tenant.GuardrailCheck{
+				"rule": {
+					Enabled:             true,
+					Action:              action,
+					ConfidenceThreshold: 0.8,
+				},
+			},
+		},
+	})
+	return NewPlugin(nil, registry, nil, nil, store)
+}
 
-	res := p.ProcessRequest(context.Background(), rc)
-	if res.Error != nil && res.Error.Code == "input_guardrail_unsupported" && res.Error.Message == "input_guardrail_unsupported: "+rc.GuardrailInputUnsupported {
-		t.Fatalf("embeddings was refused by the Messages-only branch: %v", res.Error)
+var uninspectableRouteCases = []struct {
+	endpoint string
+	reason   string
+}{
+	{endpoint: "anthropic_messages", reason: "Messages input contains content without a complete text projection"},
+	{endpoint: "embedding", reason: "embedding input is not text; token IDs and unsupported input forms cannot be inspected"},
+	{endpoint: "completion", reason: "completion prompt is not inspectable text"},
+	{endpoint: "genai_generate", reason: "GenAI input contains content without a complete text projection"},
+	{endpoint: "responses", reason: "Responses input contains content without a complete text projection"},
+	{endpoint: "ocr", reason: "OCR document input cannot be inspected as text"},
+	{endpoint: "transcription", reason: "audio input without prompt cannot be inspected as text"},
+}
+
+func TestProcessRequestRefusesUninspectableInputAcrossRoutesOnStaticBlock(t *testing.T) {
+	for _, tc := range uninspectableRouteCases {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			p := blocksPreStagePlugin("sync", "block", nil)
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.EndpointType = tc.endpoint
+			rc.GuardrailInputUnsupported = tc.reason
+			rc.Request = nil
+			rc.GuardrailRequest = nil
+			rc.PassThrough = nil
+
+			calls := 0
+			err := pipeline.NewEngine(p).Process(context.Background(), rc, func(context.Context, *models.RequestContext) error {
+				calls++
+				return nil
+			})
+			apiErr, ok := err.(*models.APIError)
+			if !ok || apiErr.Code != "input_guardrail_unsupported" || apiErr.Status != 403 {
+				t.Fatalf("endpoint %s: error = %v, want 403 input_guardrail_unsupported", tc.endpoint, err)
+			}
+			if apiErr.Message != "input_guardrail_unsupported: "+tc.reason {
+				t.Fatalf("endpoint %s: message = %q, want fixed reason message", tc.endpoint, apiErr.Message)
+			}
+			if calls != 0 {
+				t.Fatalf("endpoint %s: provider step ran %d times after refusal", tc.endpoint, calls)
+			}
+			if !rc.Flags.GuardrailTriggered || !rc.Flags.GuardrailRefused {
+				t.Fatalf("endpoint %s: expected GuardrailTriggered and GuardrailRefused to be true", tc.endpoint)
+			}
+		})
+	}
+}
+
+func TestProcessRequestRefusesUninspectableInputAcrossRoutesOnOrgBlock(t *testing.T) {
+	for _, tc := range uninspectableRouteCases {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			p := orgPreStagePlugin("block")
+			rc := models.AcquireRequestContext()
+			defer rc.Release()
+			rc.EndpointType = tc.endpoint
+			rc.Metadata["org_id"] = "org-1"
+			rc.GuardrailInputUnsupported = tc.reason
+			rc.Request = nil
+			rc.GuardrailRequest = nil
+			rc.PassThrough = nil
+
+			calls := 0
+			err := pipeline.NewEngine(p).Process(context.Background(), rc, func(context.Context, *models.RequestContext) error {
+				calls++
+				return nil
+			})
+			apiErr, ok := err.(*models.APIError)
+			if !ok || apiErr.Code != "input_guardrail_unsupported" || apiErr.Status != 403 {
+				t.Fatalf("endpoint %s: error = %v, want 403 input_guardrail_unsupported", tc.endpoint, err)
+			}
+			if calls != 0 {
+				t.Fatalf("endpoint %s: provider step ran %d times after refusal", tc.endpoint, calls)
+			}
+			if !rc.Flags.GuardrailTriggered || !rc.Flags.GuardrailRefused {
+				t.Fatalf("endpoint %s: expected GuardrailTriggered and GuardrailRefused to be true", tc.endpoint)
+			}
+		})
+	}
+}
+
+func TestProcessRequestForwardsUninspectableInputWhenNonBlocking(t *testing.T) {
+	nonBlockingSetups := []struct {
+		name      string
+		plugin    func() *GuardrailPlugin
+		reqPolicy string
+	}{
+		{name: "static warn", plugin: func() *GuardrailPlugin { return blocksPreStagePlugin("sync", "warn", nil) }},
+		{name: "static log", plugin: func() *GuardrailPlugin { return blocksPreStagePlugin("sync", "log", nil) }},
+		{name: "static async block", plugin: func() *GuardrailPlugin { return blocksPreStagePlugin("async", "block", nil) }},
+		{name: "static block with request log-only", plugin: func() *GuardrailPlugin { return blocksPreStagePlugin("sync", "block", nil) }, reqPolicy: "log-only"},
+		{name: "org warn", plugin: func() *GuardrailPlugin { return orgPreStagePlugin("warn") }},
+		{name: "org log", plugin: func() *GuardrailPlugin { return orgPreStagePlugin("log") }},
+	}
+
+	for _, setup := range nonBlockingSetups {
+		for _, tc := range uninspectableRouteCases {
+			t.Run(setup.name+"/"+tc.endpoint, func(t *testing.T) {
+				p := setup.plugin()
+				rc := models.AcquireRequestContext()
+				defer rc.Release()
+				rc.EndpointType = tc.endpoint
+				rc.Metadata["org_id"] = "org-1"
+				rc.Metadata["auth_key_id"] = "key-1"
+				if setup.reqPolicy != "" {
+					rc.Metadata["x-guardrail-policy"] = setup.reqPolicy
+					rc.Metadata["key_allow_policy_override"] = "true"
+				}
+				rc.GuardrailInputUnsupported = tc.reason
+				rc.Request = nil
+				rc.GuardrailRequest = nil
+				rc.PassThrough = nil
+
+				calls := 0
+				err := pipeline.NewEngine(p).Process(context.Background(), rc, func(context.Context, *models.RequestContext) error {
+					calls++
+					return nil
+				})
+				if err != nil {
+					t.Fatalf("%s/%s: unexpected error %v", setup.name, tc.endpoint, err)
+				}
+				if calls != 1 {
+					t.Fatalf("%s/%s: provider step ran %d times, want 1", setup.name, tc.endpoint, calls)
+				}
+			})
+		}
 	}
 }

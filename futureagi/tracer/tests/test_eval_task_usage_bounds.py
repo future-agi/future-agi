@@ -562,7 +562,6 @@ def test_usage_endpoint_does_not_widen_empty_period_or_iterate_log_queryset():
 
 def test_sampled_summary_page_metadata_uses_published_lower_bound():
     count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
-        include_summary=True,
         runs_period=5_000,
         period_sampled=True,
         page_number=1,
@@ -578,7 +577,6 @@ def test_sampled_summary_page_metadata_uses_published_lower_bound():
 
 def test_exact_summary_count_stays_exact_while_page_has_more():
     count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
-        include_summary=True,
         runs_period=70,
         period_sampled=False,
         page_number=1,
@@ -594,8 +592,7 @@ def test_exact_summary_count_stays_exact_while_page_has_more():
 
 def test_log_only_terminal_partial_page_publishes_exact_count():
     count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
-        include_summary=False,
-        runs_period=0,
+        runs_period=70,
         period_sampled=False,
         page_number=2,
         page_size=50,
@@ -610,7 +607,6 @@ def test_log_only_terminal_partial_page_publishes_exact_count():
 
 def test_exact_summary_empty_deep_page_never_fabricates_count():
     count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
-        include_summary=True,
         runs_period=1,
         period_sampled=False,
         page_number=100,
@@ -624,17 +620,35 @@ def test_exact_summary_empty_deep_page_never_fabricates_count():
     assert count_is_lower_bound is False
 
 
-def test_log_only_empty_deep_page_is_rejected_as_out_of_range():
-    with pytest.raises(ValueError, match="out of range"):
-        _usage_logs_page_metadata(
-            include_summary=False,
-            runs_period=0,
-            period_sampled=False,
-            page_number=100,
-            page_size=50,
-            page_row_count=0,
-            more_rows_exist=False,
-        )
+def test_exact_count_with_lookahead_is_not_lower_bound():
+    count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
+        runs_period=120,
+        period_sampled=False,
+        page_number=1,
+        page_size=50,
+        page_row_count=50,
+        more_rows_exist=True,
+    )
+
+    assert count == 120
+    assert total_pages == 3
+    assert count_is_lower_bound is False
+
+
+def test_exact_count_clamps_total_pages_at_page_limit():
+    count, total_pages, count_is_lower_bound = _usage_logs_page_metadata(
+        runs_period=3_000,
+        period_sampled=False,
+        page_number=100,
+        page_size=25,
+        page_row_count=25,
+        more_rows_exist=True,
+        page_limit_reached=True,
+    )
+
+    assert count == 3_000
+    assert total_pages == 100
+    assert count_is_lower_bound is False
 
 
 def test_usage_log_projection_excludes_heavy_json_columns():

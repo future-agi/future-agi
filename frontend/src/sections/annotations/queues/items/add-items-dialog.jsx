@@ -575,7 +575,9 @@ export function buildSimulationSelectorFilterFields(columnOrder = []) {
 // ---------------------------------------------------------------------------
 // Fetch all row IDs from a dataset (paginating through all pages)
 // ---------------------------------------------------------------------------
-const MAX_PAGINATION_PAGES = 100;
+export const DATASET_ENUMERATION_PAGE_SIZE = 500;
+export const DATASET_ENUMERATION_MAX_ROWS = 10_000;
+const DATASET_ENUMERATION_MAX_PAGES = 1_000;
 
 export const assertExactEnumerationComplete = ({ hasMore, sourceLabel }) => {
   if (!hasMore) return;
@@ -595,17 +597,34 @@ const parseDatasetEnumerationPage = (response) => {
   if (!Array.isArray(result.table)) {
     throw new Error("Dataset list response is missing table rows");
   }
+  const metadata = result.metadata;
   if (
-    !result.metadata ||
-    !Number.isInteger(result.metadata.total_rows) ||
-    result.metadata.total_rows < 0
+    !metadata ||
+    !Number.isInteger(metadata.total_rows) ||
+    metadata.total_rows < 0
   ) {
     throw new Error("Dataset list response is missing an exact row count");
   }
-  return { rows: result.table, totalRows: result.metadata.total_rows };
+  if (
+    typeof metadata.has_more !== "boolean" ||
+    !Number.isInteger(metadata.page_size) ||
+    metadata.page_size <= 0
+  ) {
+    throw new Error("Dataset list response is missing pagination metadata");
+  }
+  const nextPageIndex = Number.isInteger(metadata.next_page_index)
+    ? metadata.next_page_index
+    : null;
+  return {
+    rows: result.table,
+    totalRows: metadata.total_rows,
+    pageSize: metadata.page_size,
+    hasMore: metadata.has_more,
+    nextPageIndex,
+  };
 };
 
-async function fetchAllDatasetRowIds(
+export async function fetchAllDatasetRowIds(
   queryClient,
   datasetId,
   excludedIds,
@@ -616,38 +635,95 @@ async function fetchAllDatasetRowIds(
     .filter(validateFilter)
     .map(transformFilter);
   const allIds = [];
+  const seenRowIds = new Set();
   let page = 0;
+  let pagesFetched = 0;
   let hasMore = true;
+  let expectedTotalRows = null;
 
-  while (hasMore && page < MAX_PAGINATION_PAGES) {
-    const queryOptions = getDatasetQueryOptions(
+  while (hasMore && pagesFetched < DATASET_ENUMERATION_MAX_PAGES) {
+    const baseOptions = getDatasetQueryOptions(
       datasetId,
       page,
       validFilters,
       [],
       search || "",
-      { enabled: true, staleTime: 30000, pageSize: DATASET_ROWS_LIMIT },
+      {
+        enabled: true,
+        staleTime: 0,
+        pageSize: DATASET_ENUMERATION_PAGE_SIZE,
+      },
     );
+    const queryOptions = {
+      ...baseOptions,
+      queryKey: [
+        ...baseOptions.queryKey,
+        "enumerate",
+        DATASET_ENUMERATION_PAGE_SIZE,
+      ],
+    };
     const data = await queryClient.fetchQuery(queryOptions);
-    const { rows, totalRows } = parseDatasetEnumerationPage(data);
+    const {
+      rows,
+      totalRows,
+      pageSize,
+      hasMore: pageHasMore,
+      nextPageIndex,
+    } = parseDatasetEnumerationPage(data);
+
+    if (expectedTotalRows === null) {
+      expectedTotalRows = totalRows;
+      if (expectedTotalRows > DATASET_ENUMERATION_MAX_ROWS) {
+        assertExactEnumerationComplete({
+          hasMore: true,
+          sourceLabel: "dataset rows",
+        });
+      }
+    } else if (totalRows !== expectedTotalRows) {
+      assertExactEnumerationComplete({
+        hasMore: true,
+        sourceLabel: "dataset rows",
+      });
+    }
+
+    if (pageHasMore && rows.length === 0) {
+      throw new Error("Dataset list pagination did not make progress");
+    }
+    if (pageHasMore && rows.length < pageSize) {
+      assertExactEnumerationComplete({
+        hasMore: true,
+        sourceLabel: "dataset rows",
+      });
+    }
 
     rows.forEach((row) => {
       if (typeof row?.row_id !== "string" || row.row_id.length === 0) {
         throw new Error("Dataset list returned a row without an identity");
       }
+      seenRowIds.add(row.row_id);
       if (!excludedIds.has(row.row_id)) {
         allIds.push(row.row_id);
       }
     });
 
-    page += 1;
-    hasMore = page * DATASET_ROWS_LIMIT < totalRows;
-    if (hasMore && rows.length === 0) {
-      throw new Error("Dataset list pagination did not make progress");
+    pagesFetched += 1;
+    hasMore = pageHasMore;
+    if (hasMore) {
+      const nextPage = nextPageIndex !== null ? nextPageIndex : page + 1;
+      if (nextPage <= page) {
+        throw new Error("Dataset list pagination did not make progress");
+      }
+      page = nextPage;
     }
   }
 
   assertExactEnumerationComplete({ hasMore, sourceLabel: "dataset rows" });
+  if (expectedTotalRows !== null && seenRowIds.size !== expectedTotalRows) {
+    assertExactEnumerationComplete({
+      hasMore: true,
+      sourceLabel: "dataset rows",
+    });
+  }
   return allIds;
 }
 

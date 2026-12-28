@@ -82,6 +82,31 @@ func TestDimensionalLyriaAudioIsNotASongCounter(t *testing.T) {
 	}
 }
 
+// An answer part that the client gets as an image, or that is a file, is never
+// evidence of an answer with no image.
+func TestDimensionalGeminiEachImageShapeIsSeen(t *testing.T) {
+	inline := func(mime string) geminiPart {
+		return geminiPart{InlineData: &geminiInlineData{MimeType: mime, Data: imageFixture(t)}}
+	}
+	for name, tc := range map[string]struct {
+		part          geminiPart
+		images, audio int
+	}{
+		"no type":        {inline(""), 1, 0},
+		"capitals":       {inline("IMAGE/PNG"), 1, 0},
+		"another type":   {inline("application/octet-stream"), 1, 0},
+		"audio capitals": {inline("Audio/L16"), 0, 1},
+		"a file":         {geminiPart{FileData: &geminiFileData{MimeType: "image/png", FileURI: "https://img.test/1.png"}}, 1, 0},
+		"an audio file":  {geminiPart{FileData: &geminiFileData{MimeType: "audio/wav", FileURI: "https://img.test/1.wav"}}, 0, 1},
+		"text":           {geminiPart{Text: "hi"}, 0, 0},
+	} {
+		m := collectMedia(&geminiResponse{Candidates: []geminiCandidate{{FinishReason: "STOP", Content: geminiContent{Parts: []geminiPart{tc.part}}}}}, false)
+		if m.ObservedImageParts != tc.images || m.ObservedAudioParts != tc.audio {
+			t.Errorf("%s: %+v, want %d images, %d audio", name, m, tc.images, tc.audio)
+		}
+	}
+}
+
 func TestDimensionalGeminiInvalidImageIsUnknown(t *testing.T) {
 	for _, data := range []string{"", "not base64", "YWJj"} {
 		resp := &geminiResponse{Candidates: []geminiCandidate{{FinishReason: "STOP", Content: geminiContent{Parts: []geminiPart{{InlineData: &geminiInlineData{MimeType: "image/png", Data: data}}}}}}}

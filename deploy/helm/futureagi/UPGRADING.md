@@ -108,7 +108,7 @@ or a ClusterIP gateway directly, and that every Host your clients send is
 
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
-Review four release changes before upgrading an existing release:
+Review each of these release changes before upgrading an existing release:
 
 1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
    supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
@@ -173,6 +173,76 @@ Review four release changes before upgrading an existing release:
    change saved by an old pod on that webhook is not used. Avoid editing webhooks
    until every old pod has exited. After a rollback to such a release, enter the
    headers and secret of webhooks changed since the upgrade again.
+
+### The gateway keeps places for the other organizations
+
+The chart used to set `agentccGateway.config.server.max_in_flight: 1024` and no share,
+so one organization could hold every place of a gateway. An install that sets neither
+limit now gets:
+
+| Setting                           | Before | Now   |
+| --------------------------------- | ------ | ----- |
+| `server.max_in_flight`            | 1,024  | 1,536 |
+| `server.max_in_flight_per_org`    | none   | 1,024 |
+| `providers.openai.max_concurrent` | 1,024  | 1,536 |
+
+One organization can hold as many places as before, and 512 stay free for the others.
+This protects against one busy organization. With several of them, set a lower
+`max_in_flight_per_org`.
+
+- **Your own limits stay.** If you set one of the two limits, in
+  `agentccGateway.config.server` or in `agentccGateway.extraEnv`, nothing changes: the
+  chart adds no share, and `max_in_flight` is 1,024 where you do not set it.
+- **A copied `max_in_flight: 1024` counts as your own limit.** The example files for
+  medium and large installs had this line. Remove it to get the new numbers.
+- **`agentccGateway.extraEnvFrom` counts as your own limit,** because the chart cannot
+  see the variables in it. To get the new numbers, set all three in
+  `agentccGateway.config`.
+- **A `max_concurrent` that you set stays,** also for OpenAI, and a provider that you
+  added has 1,024 by default if it is a remote one. Raise it if several organizations
+  share that provider.
+- **Memory:** a full gateway runs up to 1,536 requests at once. To keep the old limit,
+  set `max_in_flight: 1024`.
+
+### Service provider error rate alerts
+
+The **Service provider error rates** alert metric is now the share of providers
+that had at least one error, as the alert pages describe it. v1.68 and earlier
+measured the share that had none. What happens to a saved alert depends on the
+release it was created on:
+
+- **Before v1.68, with a static threshold:** the bootstrap job's migration
+  converts it, and it fires as before. The alert shows the opposite operator
+  and 1 minus the saved number: `less than 0.9` becomes `greater than 0.1`.
+- **Before v1.68, with a percentage-change or anomaly threshold, or a static
+  one that has no exact conversion:** it keeps its numbers, is still judged on
+  the share with no errors, and fires as before.
+- **On a v1.68 release, duplicates included:** it keeps its numbers and is now
+  judged on the share with errors. An alert tuned to the values that release
+  charted can fire all the time or never. Review the threshold of each of these
+  after the upgrade.
+
+The bootstrap job's log says how many alerts the last case covers, deleted ones
+included. It has no such line when there are none:
+
+```text
+[convert_provider_thresholds] service-provider error-rate monitors already current, now read on the share with errors: <count>
+```
+
+Until every old pod has exited, an old worker can judge a converted alert the
+wrong way, and a threshold saved through an old pod is saved in the old
+meaning. Do not change thresholds on this metric during the rollout.
+
+### Hugging Face dataset imports
+
+Dataset imports use only the Hugging Face key the organization has saved under
+**Settings › AI Providers**. `HUGGINGFACE_API_TOKEN` no longer has any effect. If
+your values or Secret set it, save a key in every organization that imports
+gated or private datasets before you upgrade.
+
+Do not start a Hugging Face import until every worker runs the new release. An
+import that a new backend pod queues can fail on a v1.68 or earlier worker and
+leave the dataset with empty rows. Repeat an import started during the rollout.
 
 ### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
 
@@ -269,6 +339,7 @@ resumes on the next run from the columns already added.
   Keeping the same user and password through the upgrade avoids this. When
   the native schema step cannot read or change what it needs, the job fails,
   and the upgrade stops before any Deployment is rolled.
+
 - The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
   empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
   other than `off`, because this release's collector refuses it at startup.
@@ -278,6 +349,29 @@ resumes on the next run from the columns already added.
   v1.60.0 refuse a `spans` table with these columns, and `helm rollback` does not
   remove them, so going back to one of those needs the pre-upgrade ClickHouse
   backup restored.
+
+### The Omega Hub search index
+
+The pre-upgrade bootstrap job runs the migration
+`omega_hub.0003_entry_search_vector`, which rewrites the table of Hub entries.
+Every request that reads an entry waits until it ends: one to two and a half
+milliseconds per entry, so about a minute with 50,000 entries.
+
+- A long query or a running `pg_dump` that holds this table for more than 20
+  seconds stops the migration with `canceling statement due to lock timeout`.
+  Nothing is changed then. When every attempt of the job meets the same query,
+  the upgrade stops before any Deployment is rolled: let the query or the dump
+  end and run `helm upgrade` again.
+- The migration drops the index that earlier releases (v1.68.1 and older) search
+  with. From then until the rollout has ended, and after a `helm rollback` that
+  leaves the database as it is, their Pods still find the right entries, but a
+  search takes seconds instead of milliseconds in a Hub with several thousand
+  entries.
+- To have the old index back after a rollback, run step 2 of
+  [Restoring API key secrets before a rollback](#restoring-api-key-secrets-before-a-rollback)
+  once more, before step 3, with the command
+  `["python", "manage.py", "migrate", "omega_hub", "0002_repair_pre_squash_schema"]`.
+  The note there on `postgres.pooler.enabled=true` applies to it too.
 
 ## Prepare a signed release without changing the cluster
 

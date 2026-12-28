@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -23,7 +22,7 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 	rc.EndpointType = "search"
 	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
-	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
+	body, err := takeBody(r, h.maxBodySize)
 	if err != nil {
 		models.WriteError(w, bodyReadRefusal(err, "read_error", "Failed to read request body"))
 		return
@@ -85,9 +84,13 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
 	// Resolve provider using search_provider as the provider key.
-	provider, _, err := h.resolveProvider(ctx, rc, req.SearchProvider)
+	provider, _, err := h.resolveProvider(ctx, rc, orgCfg, req.SearchProvider)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 			if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.SearchProvider); orgP != nil {
@@ -105,6 +108,10 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 		provider = h.overrideWithOrgKey(rc, orgID, orgCfg, provider)
 	}
 	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.orgPolicyRefusal(rc, orgCfg, rc.Provider, req.SearchProvider, provider); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
 		return
 	}
@@ -143,5 +150,5 @@ func (h *Handlers) Search(w http.ResponseWriter, r *http.Request) {
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.SearchResponse)
+	writeAnswer(ctx, w, rc.SearchResponse)
 }

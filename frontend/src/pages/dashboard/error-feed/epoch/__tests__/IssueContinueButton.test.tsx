@@ -72,16 +72,16 @@ describe("IssueEpochAction continue flow", () => {
     api.get.mockReset();
   });
 
-  it("opens continue popover for out_of_time even at max 50,000 credits and submits in place", async () => {
+  it("opens continue popover for out_of_time even at max 500 credits and submits in place", async () => {
     const baseFix = fixtureFixRun("fix-out-of-budget");
     const epoch = {
       ...baseFix,
       state: "out_of_time",
       continuable: true,
-      spent_credits: 12000,
-      lineage_spent_credits: 12000,
-      lineage_budget_credits: 50000,
-      request: { ...baseFix.request, budget_credits: 50000 },
+      spent_credits: 120,
+      lineage_spent_credits: 120,
+      lineage_budget_credits: 500,
+      request: { ...baseFix.request, budget_credits: 500 },
     };
     issueState.status = {
       jobId: "job-1",
@@ -100,7 +100,7 @@ describe("IssueEpochAction continue flow", () => {
 
     expect(screen.getByTestId("issue-continue-popover")).toBeInTheDocument();
     expect(
-      screen.getByText(/Budget already at max 50,000 credits/i),
+      screen.getByText(/Budget already at max 500 credits/i),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("issue-continue-submit"));

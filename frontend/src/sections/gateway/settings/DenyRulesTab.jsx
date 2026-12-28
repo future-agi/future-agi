@@ -25,7 +25,11 @@ import { paths } from "src/routes/paths";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { gatewayAdminWhere } from "../constants/gatewayAdmin";
 import { useGatewayContext } from "../context/useGatewayContext";
-import { buildConfigPatch, useConfigPatch } from "../hooks/useConfigPatch";
+import {
+  buildConfigPatch,
+  isConfigConflict,
+  useConfigPatch,
+} from "../hooks/useConfigPatch";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import { GATEWAY_MONO } from "../utils/fonts";
@@ -241,6 +245,8 @@ export default function DenyRulesTab() {
     action: "Saving access rules",
     successMessage: "Access rules saved",
   });
+  // Each keeps the config it was opened from: a newer read can hold another
+  // rule at the same place in the list.
   const [dialog, setDialog] = useState(null);
   const [removal, setRemoval] = useState(null);
 
@@ -254,18 +260,27 @@ export default function DenyRulesTab() {
       ? servers.find((s) => s.slug === vsParam || (s.id && s.id === vsParam))
       : null;
 
-  const push = (nextMcp, callbacks) =>
+  const push = (from, nextMcp, callbacks) =>
     save.mutate(
       {
         gatewayId,
-        patch: buildConfigPatch(config, { ...config, mcp: nextMcp }, ["mcp"]),
-        saved: config,
+        patch: buildConfigPatch(from, { ...from, mcp: nextMcp }, ["mcp"]),
+        saved: from,
       },
       callbacks,
     );
 
-  const saveRules = (slug, rules, callbacks) =>
-    push(withRules(mcp, slug, rules), callbacks);
+  // Saves the rules `change` makes of the ones `opened` was opened on.
+  const saveRules = (opened, change, close) => {
+    const from = opened.config;
+    const { rules } = virtualServerEntries(from.mcp).find(
+      (s) => s.slug === opened.slug,
+    );
+    push(from, withRules(from.mcp, opened.slug, change(rules)), {
+      onSuccess: close,
+      onError: (err) => isConfigConflict(err) && close(),
+    });
+  };
 
   if (isLoading) return <DenyRulesSkeleton />;
   if (error) {
@@ -290,6 +305,7 @@ export default function DenyRulesTab() {
   }
 
   const closeDialog = () => setDialog(null);
+  const closeRemoval = () => setRemoval(null);
 
   return (
     <Stack spacing={3} data-testid="deny-rules-tab">
@@ -310,7 +326,7 @@ export default function DenyRulesTab() {
                 value={accessDefault}
                 disabled={save.isPending}
                 onChange={(event) =>
-                  push(withAccessDefault(mcp, event.target.value))
+                  push(config, withAccessDefault(mcp, event.target.value))
                 }
                 sx={{ minWidth: 200 }}
               >
@@ -404,6 +420,7 @@ export default function DenyRulesTab() {
                   variant="outlined"
                   onClick={() =>
                     setDialog({
+                      config,
                       slug: server.slug,
                       index: null,
                       title: `Add rule to ${server.title || server.slug}`,
@@ -470,6 +487,7 @@ export default function DenyRulesTab() {
                             size="small"
                             onClick={() =>
                               setDialog({
+                                config,
                                 slug: server.slug,
                                 index,
                                 title: `Edit rule #${index + 1}`,
@@ -483,7 +501,7 @@ export default function DenyRulesTab() {
                             variant="outlined"
                             size="small"
                             onClick={() =>
-                              setRemoval({ slug: server.slug, index })
+                              setRemoval({ config, slug: server.slug, index })
                             }
                           >
                             Remove
@@ -511,14 +529,18 @@ export default function DenyRulesTab() {
           initial={dialog.initial}
           saving={save.isPending}
           onClose={closeDialog}
-          onSave={(form) => {
-            const rules = [
-              ...servers.find((s) => s.slug === dialog.slug).rules,
-            ];
-            if (dialog.index === null) rules.push(ruleFromForm(form));
-            else rules[dialog.index] = ruleFromForm(form, rules[dialog.index]);
-            saveRules(dialog.slug, rules, { onSuccess: closeDialog });
-          }}
+          onSave={(form) =>
+            saveRules(
+              dialog,
+              (rules) =>
+                dialog.index === null
+                  ? [...rules, ruleFromForm(form)]
+                  : rules.map((rule, i) =>
+                      i === dialog.index ? ruleFromForm(form, rule) : rule,
+                    ),
+              closeDialog,
+            )
+          }
         />
       )}
       <ConfirmDialog
@@ -528,15 +550,14 @@ export default function DenyRulesTab() {
         confirmLabel="Remove rule"
         confirmColor="error"
         isLoading={save.isPending}
-        onClose={() => setRemoval(null)}
-        onConfirm={() => {
-          const rules = servers
-            .find((s) => s.slug === removal.slug)
-            .rules.filter((_, i) => i !== removal.index);
-          saveRules(removal.slug, rules, {
-            onSuccess: () => setRemoval(null),
-          });
-        }}
+        onClose={closeRemoval}
+        onConfirm={() =>
+          saveRules(
+            removal,
+            (rules) => rules.filter((_, i) => i !== removal.index),
+            closeRemoval,
+          )
+        }
       />
     </Stack>
   );

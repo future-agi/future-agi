@@ -131,7 +131,7 @@ def _record_side_effects(monkeypatch):
         return lambda *args, **kwargs: queued.append(name)
 
     monkeypatch.setattr(
-        f"{CREATE_VIEWS}.create_synthetic_dataset.delay", record("create")
+        f"{CREATE_VIEWS}.create_synthetic_dataset.apply_async", record("create")
     )
     monkeypatch.setattr(f"{CREATE_VIEWS}.generate_new_rows.delay", record("rows"))
     monkeypatch.setattr(f"{CREATE_VIEWS}.generate_new_columns.delay", record("cols"))

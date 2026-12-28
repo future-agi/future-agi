@@ -4,13 +4,15 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
 import RunsSection from "../RunsSection";
 import RunDetailSection from "../RunDetailSection";
+import { readRun } from "../runModel";
+import { runsApi, serverRuns } from "../testing/runsApi";
 
 // g24d: float-noise costs and card durations.
 // Dates A13/X-3: the runs list's Last call and the run page's Started /
@@ -22,8 +24,15 @@ vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
 vi.mock("../../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -32,8 +41,6 @@ vi.mock("../../shell/page-status", async (importOriginal) => ({
 
 // "Today" is 2026-11-24 12:00 local.
 const NOW = new Date(2026, 10, 24, 12, 0, 0);
-const FIRST = new Date(2026, 10, 20, 10, 0, 12, 345);
-const LAST = new Date(2026, 10, 24, 6, 41, 30, 678);
 
 const row = (over) => ({
   request_id: `req-${over.id}`,
@@ -107,9 +114,10 @@ afterEach(() => vi.useRealTimers());
 
 describe("Runs numbers (g24d)", () => {
   it("run detail prints no float noise in KPI, timeline or steps", async () => {
-    mockGet.mockResolvedValue({ data: { count: 3, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     const { container } = renderAt("/dashboard/gateway/runs/run-1");
     await screen.findByRole("group", { name: "Summary" });
+    await screen.findByRole("list", { name: "Run timeline" });
     expect(container.textContent).not.toMatch(/\d{9,}/);
     expect(container.textContent).toContain("$0.026");
     expect(container.textContent).toContain("$0.018");
@@ -118,8 +126,7 @@ describe("Runs numbers (g24d)", () => {
 
   it("run cards print a rounded spend and a human duration", async () => {
     const { default: RunCards } = await import("../RunCards");
-    const { groupRuns } = await import("../runModel");
-    const runs = groupRuns(ROWS);
+    const runs = serverRuns(ROWS).map(readRun);
     const { container } = render(
       <MemoryRouter>
         <ThemeProvider
@@ -136,7 +143,7 @@ describe("Runs numbers (g24d)", () => {
   });
 
   it("the runs grid prints the rounded spend", async () => {
-    mockGet.mockResolvedValue({ data: { count: 3, results: ROWS } });
+    mockGet.mockImplementation(runsApi(ROWS));
     renderAt("/dashboard/gateway/runs");
     await screen.findAllByRole("link", { name: "Open run" });
     expect(screen.getByTestId("ag-grid").textContent).toContain("$0.12");

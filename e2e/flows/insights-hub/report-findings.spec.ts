@@ -44,7 +44,7 @@ const PICKER = 'Project';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs");
 // components/observe-tabs/FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
-const REPORTS_TAB = 'Reports';
+const REPORTS_TAB = 'Insights';
 // projects/Insights/ReportRail.jsx: <nav aria-label="Reports">, expanded at >= 1440 px; a report's
 // card is a link named "Open report <name>", aria-current="page" while it is the open report.
 const RAIL = 'Reports';
@@ -127,7 +127,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
       'sign in through the sign-in page',
       'open Insights from the sidebar',
       'pick the seeded project in the hub\'s Project picker',
-      'choose Reports in the hub\'s tab row',
+      'choose Insights in the hub\'s tab row',
       'read the collapsed findings',
       'open the details of the finding that has no headline',
       'open "How this report was made"',
@@ -139,7 +139,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
     ],
     browserChecks: [
       'the sidebar\'s Insights links to /dashboard/insights and, with no remembered project, opens the "Pick a project" page',
-      'with the project picked, the tab row\'s Reports shows /dashboard/insights/:id/reports with the project\'s newest report open unasked: the URL names it, and its rail card "Open report <question>" is the current one (aria-current page)',
+      'with the project picked, the tab row\'s Insights shows /dashboard/insights/:id/reports with the project\'s newest report open unasked: the URL names it, and its rail card "Open report <question>" is the current one (aria-current page)',
       'the findings list the high-severity finding first',
       'collapsed, the finding with no headline shows its first sentence and not the rest',
       'clicking its row opens the rest',
@@ -150,7 +150,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
 }, async ({ page, actor, probe }, testInfo) => {
   // Nine UI_READY browser stages 540 s: the sign-in, counted twice (its goto under the default
   // timeout and signInThroughPage's own wait); the sidebar to the pick page; the picker; the tab
-  // row's Reports; the findings list; the collapsed finding; its row; "How this report was
+  // row's Insights; the findings list; the collapsed finding; its row; "How this report was
   // made". The run read is armed just before the picker with 2 * UI_READY: the page makes it as
   // the report opens after the pick, so it has to answer within the picker and tab row stages'
   // two budgets, and what is left of its window at the findings stage is time those two stages
@@ -201,7 +201,7 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
 
   // Armed before the pick: with no report in the URL the hub opens the newest report and reads its
   // latest run unasked (InsightsView.jsx, ReportPage.jsx). Two UI_READY: it spans the pick and the
-  // tab row's Reports.
+  // tab row's Insights.
   const read = armed(browserRead(page, runRead(seeded.runId), 2 * UI_READY));
 
   await test.step('UI: the hub\'s Project picker opens the seeded project', async () => {
@@ -213,9 +213,9 @@ test('INSIGHTSHUB-E2E-021: read a completed report\'s findings in the Insights h
 
   const rail = page.getByRole('navigation', { name: RAIL, exact: true });
 
-  await test.step('UI: the tab row\'s Reports shows the project\'s newest report, its rail card the current one', async () => {
-    // Where the pick already opened Reports, this click changes nothing (HubFrame.jsx handleTab
-    // returns on the open tab); where it opened Topics, it opens Reports.
+  await test.step('UI: the tab row\'s Insights shows the project\'s newest report, its rail card the current one', async () => {
+    // Where the pick already opened that tab, this click changes nothing (HubFrame.jsx handleTab
+    // returns on the open tab); where it opened Topics, it opens Insights.
     await page.getByRole('navigation', { name: TAB_ROW, exact: true })
       .getByRole('button', { name: REPORTS_TAB, exact: true }).click();
     await ui(page).toHaveURL(

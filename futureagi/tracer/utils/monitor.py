@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, NamedTuple, Optional
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     )
 
 import structlog
+from clickhouse_driver.errors import ErrorCodes
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -23,9 +24,12 @@ from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.redaction import http_client_span_url_scope
+from tfc.utils.slack import escape_slack_text
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
@@ -35,6 +39,11 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.clickhouse.read_budget import (
+    clickhouse_error_code,
+    clickhouse_read_error_cause,
+    is_read_budget_error,
+)
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryHydrationUnavailable,
 )
@@ -42,10 +51,18 @@ from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
-# Pruned monitor queries scale with the window, not table size; 30s covers the
-# historical window crossing the hot/cold TTL boundary.
-MONITOR_QUERY_TIMEOUT_MS = 30_000
-MONITOR_CH_SETTINGS = {"max_threads": 4, "max_bytes_in_set": 500_000_000}
+# How long ClickHouse may spend on one statement of a check: the statement's
+# ``max_execution_time``, sent as ``server_execution_cap_ms`` because application
+# reads carry no other server deadline. It is shorter than the 60 s between two
+# ``check_alerts`` runs.
+MONITOR_QUERY_TIMEOUT_MS = 50_000
+# Memory for one monitor statement. The application read policy lowers it to its
+# own ceiling when that is smaller, and turns the other per-statement caps off.
+MONITOR_CH_SETTINGS = {"max_threads": 4, "max_memory_usage": 8 * 1024**3}
+
+# A check stopped at its time limit waits for the monitor's next check when that
+# is at most this far away, and is retried within the task otherwise.
+_NEXT_CHECK_SOON_MINUTES = 60
 
 # The eval template stores the EvalOutputType value ("score"/"Pass/Fail"/
 # "choices"); the CH builder branches on these normalized keys.
@@ -116,6 +133,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
     if monitor.metric_type in TOPIC_METRIC_TYPES:
         raise MonitorConfigError("Topic alerts are drawn on their topic page.")
+    if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+        raise MonitorConfigError(UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE)
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -161,17 +180,21 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(f"Invalid monitor filters: {e}") from e
 
 
-def get_interval_kind(monitor: UserAlertMonitor) -> str:
-    """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
-    interval = timedelta(minutes=monitor.alert_frequency)
-
+def _metric_window_duration(monitor: UserAlertMonitor) -> timedelta:
+    """Measured trailing window for a monitor's metric type."""
     if monitor.metric_type in (
         MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
         MonitorMetricTypeChoices.DAILY_COST,
     ):
-        interval = timedelta(days=1)
-    elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
-        interval = timedelta(days=30)
+        return timedelta(days=1)
+    if monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
+        return timedelta(days=30)
+    return timedelta(minutes=monitor.alert_frequency)
+
+
+def get_interval_kind(monitor: UserAlertMonitor) -> str:
+    """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
+    interval = _metric_window_duration(monitor)
 
     if interval.days >= 30:
         return "month"
@@ -182,7 +205,33 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
     return "minute"
 
 
-def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) -> None:
+class AlertTold(NamedTuple):
+    """What an alert says beside its message where it is not about a metric of
+    the Alerts page: the page it leads to, and whether it is good news (a
+    failure that came to its end), which no reader should take for an alarm."""
+
+    headline: str
+    url: str
+    action: str
+    hint: str
+    good: bool = False
+
+
+def _alert_title(
+    monitor: UserAlertMonitor, alert_type: str, told: AlertTold | None = None
+) -> str:
+    """The subject of an alert's email and the header of its Slack message."""
+    if told is not None and told.good:
+        return told.headline
+    return f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
+
+
+def _send_alert_email(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    told: AlertTold | None = None,
+) -> None:
     """Sends an email notification for an alert."""
     # Re-read the recipients: the monitor was loaded before the metric query,
     # and someone may have unsubscribed (or been removed) since.
@@ -200,14 +249,26 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
         return
     if not monitor.notification_emails:
         return
+    page = {}
+    if told is not None:
+        page = {
+            "alert_name": told.headline if told.good else monitor.name,
+            "alert_good": told.good,
+            "alert_url": told.url,
+            "alert_action": told.action,
+            "alert_hint": told.hint,
+            # The button leads there.
+            "alert_message": message.removesuffix(told.url).rstrip(),
+        }
     try:
         email_helper(
-            mail_subject=f"[{alert_type.upper()}] Alert Triggered: {monitor.name}",
+            mail_subject=_alert_title(monitor, alert_type, told),
             template_name="alert_user.html",
             template_data={
                 "alert_name": monitor.name,
                 "alert_message": message,
                 "alert_type": alert_type,
+                **page,
             },
             to_email_list=list(monitor.notification_emails),
             notification_category=MONITOR_ALERTS,
@@ -255,7 +316,10 @@ def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
 
 
 def _send_slack_notification(
-    monitor: UserAlertMonitor, message: str, alert_type: str
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    told: AlertTold | None = None,
 ) -> None:
     """Sends a Slack notification for an alert."""
     url = monitor.slack_webhook_url
@@ -267,14 +331,19 @@ def _send_slack_notification(
         logger.warning("monitor_slack_destination_invalid", monitor_id=str(monitor.id))
         return
 
-    title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
+    sign = ":white_check_mark:" if told is not None and told.good else ":bell:"
+    # Slack refuses a header over 150 characters.
+    title = f"{sign} {_alert_title(monitor, alert_type, told)}"[:150]
 
     blocks = [
         {
             "type": "header",
-            "text": {"type": "plain_text", "text": f":bell: {title}", "emoji": True},
+            "text": {"type": "plain_text", "text": title, "emoji": True},
         },
-        {"type": "section", "text": {"type": "mrkdwn", "text": message}},
+        {
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": escape_slack_text(message)},
+        },
     ]
 
     if monitor.slack_notes:
@@ -284,7 +353,7 @@ def _send_slack_notification(
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*Notes:*\n{monitor.slack_notes}",
+                    "text": f"*Notes:*\n{escape_slack_text(monitor.slack_notes)}",
                 },
             }
         )
@@ -474,6 +543,7 @@ def _handle_alert_trigger(
     now: datetime | None = None,
     current_value: float | None = None,
     threshold_value: float | None = None,
+    told: AlertTold | None = None,
 ) -> None:
     """Handles the actions when an alert is triggered."""
     # Re-check mute status and window uniqueness under a row lock so a
@@ -517,8 +587,13 @@ def _handle_alert_trigger(
         metric_type=monitor.metric_type,
         alert_type=str(alert_type),
     )
-    _send_alert_email(monitor, message, alert_type)
-    _send_slack_notification(monitor, message, alert_type)
+    words = () if told is None else (told,)
+    if told is not None and told.good:
+        # The log keeps its two types; what is sent to people and to other
+        # tools is no alarm.
+        alert_type = "info"
+    _send_alert_email(monitor, message, alert_type, *words)
+    _send_slack_notification(monitor, message, alert_type, *words)
     _send_webhook_notification(
         monitor, message, alert_type, current_value, threshold_value
     )
@@ -573,7 +648,15 @@ def _record_skipped_check(monitor: UserAlertMonitor, code: str) -> None:
 def check_alerts() -> None:
     """
     Periodically checks all active monitors for alert conditions.
+
+    A monitor has one check at a time: its task id is fixed, so a start is
+    refused while an earlier check is queued, running or being retried. The
+    refused monitor stays due, and the next run starts its check.
     """
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
+
     now = timezone.now()
     logger.info(f"Starting alert check job at {now}")
 
@@ -588,15 +671,29 @@ def check_alerts() -> None:
         )
     )
 
-    monitor_ids = list(monitors_to_check.values_list("id", flat=True))
-    UserAlertMonitor.objects.filter(id__in=monitor_ids).update(last_checked_at=now)
+    previous_checks = dict(monitors_to_check.values_list("id", "last_checked_at"))
+    UserAlertMonitor.objects.filter(id__in=list(previous_checks)).update(
+        last_checked_at=now
+    )
 
-    for monitor_id in monitor_ids:
-        # Isolate dispatch failures so one bad delay() doesn't drop the rest of
+    for monitor_id, previous_check in previous_checks.items():
+        # Isolate dispatch failures so one bad start doesn't drop the rest of
         # the batch (they're already stamped and won't re-dispatch this cycle).
         try:
-            process_monitor_task.delay(monitor_id, now.isoformat())
+            process_monitor_task.apply_async(
+                args=(monitor_id, now.isoformat()),
+                task_id=f"process_monitor_task-{monitor_id}",
+                id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+            )
         except Exception as e:
+            if is_workflow_already_started(e):
+                UserAlertMonitor.objects.filter(
+                    id=monitor_id, last_checked_at=now
+                ).update(last_checked_at=previous_check)
+                logger.warning(
+                    "monitor_check_still_running", monitor_id=str(monitor_id)
+                )
+                continue
             logger.error(
                 "monitor_dispatch_failed", monitor_id=str(monitor_id), error=str(e)
             )
@@ -606,7 +703,9 @@ def check_alerts() -> None:
 
 @temporal_activity(
     max_retries=3,
-    time_limit=3600,
+    # At most two statements and the notifications. The monitor's next check
+    # cannot start before this one closes, so a hung attempt is given up here.
+    time_limit=600,
     queue="tasks_l",
 )
 def process_monitor_task(monitor_id: str, now_iso: str) -> None:
@@ -655,6 +754,28 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
         _record_skipped_check(monitor, e.code)
         return
     except Exception as e:
+        if is_read_budget_error(e):
+            # ClickHouse gave no value, so nothing is compared: no alert fires
+            # and the alert log stays as it is (an open entry would show the
+            # monitor as triggered). A statement stopped at its time limit is
+            # likely to need as long again; other refusals, such as memory
+            # pressure, can pass within the task's retries.
+            error_code = clickhouse_error_code(clickhouse_read_error_cause(e))
+            retry = (
+                error_code != ErrorCodes.TIMEOUT_EXCEEDED
+                or monitor.alert_frequency > _NEXT_CHECK_SOON_MINUTES
+            )
+            logger.warning(
+                "monitor_check_not_evaluated",
+                monitor_id=str(monitor.id),
+                metric_type=monitor.metric_type,
+                error_type=type(e).__name__,
+                error_code=error_code,
+                retry=retry,
+            )
+            if retry:
+                raise
+            return
         logger.error(
             "monitor_check_failed",
             monitor_id=str(monitor.id),
@@ -682,7 +803,7 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
 
         return process_derived_monitor(monitor, now)
 
-    time_window_start = now - timedelta(minutes=monitor.alert_frequency)
+    time_window_start = now - _metric_window_duration(monitor)
 
     # An eval whose own version change someone marked as expected (the
     # explainer's "Mark as expected") stepped because of it: no alert on
@@ -764,6 +885,7 @@ def _get_metric_value(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if hasattr(builder, "validate_result"):
@@ -793,6 +915,7 @@ def _get_historical_stats(
         query,
         params,
         timeout_ms=MONITOR_QUERY_TIMEOUT_MS,
+        server_execution_cap_ms=MONITOR_QUERY_TIMEOUT_MS,
         settings=MONITOR_CH_SETTINGS,
     )
     if result.data:

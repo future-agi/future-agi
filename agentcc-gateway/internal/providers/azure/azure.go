@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
@@ -26,6 +27,9 @@ const (
 	// minAPIVersionMaxCompletionTokens is the first Azure api-version that accepts
 	// max_completion_tokens. Earlier ones reject it.
 	minAPIVersionMaxCompletionTokens = "2024-09-01"
+	// minAPIVersionSchemas is the first that takes the schema of an answer:
+	// https://learn.microsoft.com/en-us/azure/ai-foundry/openai/how-to/structured-outputs
+	minAPIVersionSchemas = "2024-08-01-preview"
 )
 
 // Provider implements the Provider interface for Azure OpenAI.
@@ -39,6 +43,9 @@ type Provider struct {
 	headers    common.HeaderDefaults
 	httpClient *http.Client
 	slots      *admission.Limiter
+	tools      learnedRoutes
+
+	passUnknownOptions bool // MediaOptions
 }
 
 // New creates a new Azure OpenAI provider.
@@ -65,17 +72,19 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		apiVersion = defaultAPIVersion
 	}
 
-	transport := &http.Transport{
+	var tlsConfig *tls.Config
+	if cfg.SkipTLS {
+		tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+		slog.Warn("TLS verification disabled for provider", "provider", id)
+	}
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
-	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
-		slog.Warn("TLS verification disabled for provider", "provider", id)
-	}
+		TLSClientConfig:     tlsConfig,
+	})
 
 	authType := cfg.Headers["auth-type"]
 	if authType == "" {
@@ -95,10 +104,15 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			CheckRedirect: common.ProviderCheckRedirect(cfg.Headers),
 		},
 		slots: admission.New(id, cfg.MaxConcurrent, cfg.QueueTimeout),
+
+		passUnknownOptions: cfg.PassUnknownOptions,
 	}, nil
 }
 
 func (p *Provider) ID() string { return p.id }
+
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
 
 // UpstreamModelName is the deployment every call names for model
 // (providers.UpstreamModelNamer).
@@ -116,8 +130,8 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
@@ -164,6 +178,12 @@ func (p *Provider) normalizeMaxTokens(req *models.ChatCompletionRequest) {
 	req.MaxTokens = nil
 }
 
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas, for Azure's own
+// hosts and an api-version that has structured outputs.
+func (p *Provider) DocumentsAnswerSchemas() bool {
+	return p.apiVersion >= minAPIVersionSchemas && p.OutputLimitVendor() != ""
+}
+
 // supportsMaxCompletionTokens reports whether an Azure api-version accepts
 // max_completion_tokens. Azure api-versions are date-ordered strings, so a
 // lexicographic compare is sufficient; the newer non-date labels ("preview", "v1")
@@ -172,18 +192,17 @@ func supportsMaxCompletionTokens(apiVersion string) bool {
 	return apiVersion >= minAPIVersionMaxCompletionTokens
 }
 
-// ChatCompletion sends a non-streaming chat completion request.
-func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+// chatOnChat sends a non-streaming request to chat completions.
+func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
 	if policyErr != nil {
 		return nil, policyErr
 	}
 	req = prepared
 
-	if err := p.acquireSemaphore(ctx); err != nil {
+	if err := place.take(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
 
 	deployment := resolveDeployment(req.Model)
 
@@ -215,164 +234,153 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading provider response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ChatCompletionResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing provider response: %v", err))
 	}
 
 	return &result, nil
 }
 
-// StreamChatCompletion sends a streaming chat completion request.
-func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	// Capture routing fields before returning, not after the goroutine waits
-	// for admission. Nested payloads remain read-only for the call's lifetime.
-	snapshot := *req
-	req = &snapshot
-	chunks := make(chan models.StreamChunk, 64)
-	errs := make(chan error, 1)
+// streamOnChat streams a request on chat completions to chunks. An error before the
+// first chunk is Azure's answer to the request itself.
+func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.ChatCompletionRequest, chunks chan<- models.StreamChunk) error {
+	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
+	if policyErr != nil {
+		return policyErr
+	}
+	req = prepared
 
-	go func() {
-		defer close(chunks)
-		defer close(errs)
+	if err := place.take(ctx); err != nil {
+		return err
+	}
 
-		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "azure", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
-		if policyErr != nil {
-			errs <- policyErr
-			return
+	deployment := resolveDeployment(req.Model)
+	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Stream = true
+	// Azure tells the usage of a stream only when asked, and not every API of the
+	// gateway asks. An api-version before the one that brought stream_options, with
+	// max_completion_tokens, refuses the request for it.
+	if supportsMaxCompletionTokens(p.apiVersion) {
+		reqCopy.StreamOptions = &models.StreamOptions{IncludeUsage: true}
+	}
+	p.normalizeMaxTokens(&reqCopy)
+
+	body, err := json.Marshal(&reqCopy)
+	if err != nil {
+		return models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
+	}
+
+	url := p.deploymentURL(deployment, "chat/completions")
+	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	if err != nil {
+		return models.ErrInternal(fmt.Sprintf("creating request: %v", err))
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	p.setAuth(httpReq)
+
+	resp, err := common.DoStream(p.httpClient, httpReq)
+	if err != nil {
+		if common.TimedOut(ctx, err) {
+			return models.ErrGatewayTimeout("provider request timed out")
 		}
-		req = prepared
+		return models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+	}
+	defer resp.Body.Close()
 
-		if err := p.acquireSemaphore(ctx); err != nil {
-			errs <- err
-			return
+	if resp.StatusCode != http.StatusOK {
+		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		if readErr != nil {
+			return models.ErrUpstreamProvider(resp.StatusCode,
+				fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		defer p.releaseSemaphore()
+		return p.refusal(resp, respBody)
+	}
 
-		deployment := resolveDeployment(req.Model)
-		reqCopy := common.ChatRequestForUpstream(req, false)
-		reqCopy.Stream = true
-		p.normalizeMaxTokens(&reqCopy)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var sawFinishReason, sawOutput bool
 
-		body, err := json.Marshal(&reqCopy)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			return nil
+		}
+		if err := answer.Check(data); err != nil {
+			return common.ReadError(err, 0, "stream read")
+		}
+
+		var chunk, evidence models.StreamChunk
+		var failure *models.APIError
+		var err error
+		answer.EventInTurn(ctx, len(data), func() {
+			if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey); failure == nil {
+				err = json.Unmarshal([]byte(data), &chunk)
+			}
+		})
+		if failure != nil {
+			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
+				select {
+				case chunks <- evidence:
+				case <-ctx.Done():
+					return nil
+				}
+			}
+			return failure
+		}
 		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
-			return
+			slog.Warn("failed to parse stream chunk",
+				models.ErrorTypeAttr(err), "provider", p.id)
+			continue
 		}
-
-		url := p.deploymentURL(deployment, "chat/completions")
-		httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-		if err != nil {
-			errs <- models.ErrInternal(fmt.Sprintf("creating request: %v", err))
-			return
-		}
-
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-		p.setAuth(httpReq)
-
-		resp, err := p.httpClient.Do(httpReq)
-		if err != nil {
-			if common.TimedOut(ctx, err) {
-				errs <- models.ErrGatewayTimeout("provider request timed out")
-				return
+		for _, c := range chunk.Choices {
+			if c.FinishReason != nil && *c.FinishReason != "" {
+				sawFinishReason = true
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
-			return
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-			if readErr != nil {
-				errs <- models.ErrUpstreamProvider(resp.StatusCode,
-					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
-				return
-			}
-			errs <- parseProviderError(resp.StatusCode, respBody, p.apiKey)
-			return
-		}
-
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-		var sawFinishReason, sawOutput bool
-
-		for scanner.Scan() {
-			line := scanner.Text()
-			if line == "" {
-				continue
-			}
-			if !strings.HasPrefix(line, "data: ") {
-				continue
-			}
-			data := strings.TrimPrefix(line, "data: ")
-			if data == "[DONE]" {
-				return
-			}
-
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey); failure != nil {
-				if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
-					select {
-					case chunks <- evidence:
-					case <-ctx.Done():
-						return
-					}
-				}
-				errs <- failure
-				return
-			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				slog.Warn("failed to parse stream chunk",
-					models.ErrorTypeAttr(err), "provider", p.id)
-				continue
-			}
-			for _, c := range chunk.Choices {
-				if c.FinishReason != nil && *c.FinishReason != "" {
-					sawFinishReason = true
-				}
-				if (c.Delta.Content != nil && *c.Delta.Content != "") ||
-					(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
-					(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
-					len(c.Delta.Images) > 0 {
-					sawOutput = true
-				}
-				for _, tc := range c.Delta.ToolCalls {
-					if tc.Function != nil && (tc.Function.Name != "" || tc.Function.Arguments != "") {
-						sawOutput = true
-						break
-					}
-				}
-			}
-
-			select {
-			case chunks <- chunk:
-			case <-ctx.Done():
-				return
+			if (c.Delta.Content != nil && *c.Delta.Content != "") ||
+				(c.Delta.Refusal != nil && *c.Delta.Refusal != "") ||
+				(c.Delta.ReasoningContent != nil && *c.Delta.ReasoningContent != "") ||
+				len(c.Delta.Images) > 0 || c.Delta.CallBytes() > 0 {
+				sawOutput = true
 			}
 		}
 
-		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "stream read")
-			}
-			return
+		select {
+		case chunks <- chunk:
+		case <-ctx.Done():
+			return nil
 		}
-		if ctx.Err() == nil && sawOutput && !sawFinishReason {
-			errs <- models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
-		}
-	}()
+		answer.Taken(ctx, chunks, len(data))
+	}
 
-	return chunks, errs
+	if err := scanner.Err(); err != nil {
+		if ctx.Err() == nil {
+			return common.ReadError(err, 0, "stream read")
+		}
+		return nil
+	}
+	if ctx.Err() == nil && sawOutput && !sawFinishReason {
+		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
+	}
+	return nil
 }
 
 // ListModels returns available models from Azure OpenAI.
@@ -395,7 +403,7 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 	}
 
 	var result models.ModelListResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, common.MaxModelListBytes, &result); err != nil {
 		return nil, err
 	}
 
@@ -405,12 +413,16 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // EmbeddingModelName identifies the deployment selected by the URL, not the body.
 func (p *Provider) EmbeddingModelName(model string) string { return resolveDeployment(model) }
 
+// EmbeddingPriceTableName qualifies the deployment name for provenance only,
+// even when the gateway registers this Azure adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "azure" }
+
 // CreateEmbedding sends an embedding request to Azure OpenAI.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 
@@ -437,17 +449,17 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading embedding response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.EmbeddingResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing embedding response: %v", err))
 	}
 
@@ -459,7 +471,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 
@@ -486,17 +498,17 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading image response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
 	var result models.ImageResponse
-	if err := json.Unmarshal(respBody, &result); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &result); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing image response: %v", err))
 	}
 
@@ -514,23 +526,23 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	body, err := json.Marshal(req)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("marshaling speech request: %v", err))
 	}
 
 	url := p.deploymentURL(deployment, "audio/speech")
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, "", models.ErrInternal(fmt.Sprintf("creating speech request: %v", err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAuth(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
@@ -539,13 +551,13 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
 		if readErr != nil {
 			return nil, "", models.ErrUpstreamProvider(resp.StatusCode,
 				fmt.Sprintf("speech error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 		}
-		return nil, "", parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, "", p.refusal(resp, respBody)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -554,7 +566,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	// Wrap the body to release semaphore on close.
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, contentType, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: func() { p.releaseSemaphore(ctx) }}, contentType, nil
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -574,7 +586,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	deployment := resolveDeployment(req.Model)
 
@@ -614,6 +626,11 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	for _, granularity := range req.TimestampGranularities {
 		writer.WriteField("timestamp_granularities[]", granularity)
 	}
+	for _, name := range req.Options.Names() {
+		for _, value := range req.Options[name] {
+			writer.WriteField(name, value)
+		}
+	}
 
 	if err := writer.Close(); err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("closing multipart writer: %v", err))
@@ -637,16 +654,19 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "reading transcription response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody, p.apiKey)
+		return nil, p.refusal(resp, respBody)
 	}
 
-	result, err := models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	var result *models.TranscriptionResponse
+	answer.InTurn(ctx, len(respBody), func() {
+		result, err = models.NewTranscriptionResponse(respBody, resp.Header.Get("Content-Type"))
+	})
 	if err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("parsing transcription response: %v", err))
 	}
@@ -658,6 +678,14 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+// refusal is resp, an answer of Azure's with an error status, and its body as an error,
+// with the time to wait that Azure names.
+func (p *Provider) refusal(resp *http.Response, body []byte) *models.APIError {
+	e := parseProviderError(resp.StatusCode, body, p.apiKey)
+	e.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+	return e
 }
 
 func parseProviderError(status int, body []byte, secrets ...string) *models.APIError {
@@ -673,6 +701,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 			UpstreamStatus: status,
 			ProviderStatus: status,
 		}
+		if errResp.Error.Param != nil {
+			e.ProviderParam = *errResp.Error.Param
+		}
 		// A provider may not answer with one of the gateway's own codes.
 		models.ReserveGatewayCode(e)
 		return e
@@ -683,6 +714,11 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	if common.IsRefusedRequest(status, body) {
+		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+	} else if common.IsRateLimited(status, body) {
+		e.Status, e.Type = status, models.ErrTypeRateLimit
+	}
 	return e
 }
 
@@ -705,4 +741,9 @@ func mapProviderStatus(status int) int {
 	default:
 		return http.StatusBadGateway
 	}
+}
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	return common.VendorAt(p.baseURL, "openai", common.AzureHosts...)
 }

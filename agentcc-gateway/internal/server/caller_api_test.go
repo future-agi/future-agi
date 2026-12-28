@@ -25,7 +25,13 @@ import (
 
 func newCallerAPITestServer(t *testing.T, upstreamURL string) (*Server, *auth.KeyStore, *tenant.Store) {
 	t.Helper()
-	cfg := config.DefaultConfig()
+	return newCallerAPITestServerWith(t, upstreamURL, config.DefaultConfig())
+}
+
+// newCallerAPITestServerWith is newCallerAPITestServer on settings of the
+// test's own.
+func newCallerAPITestServerWith(t *testing.T, upstreamURL string, cfg *config.Config) (*Server, *auth.KeyStore, *tenant.Store) {
+	t.Helper()
 	cfg.Auth.Enabled = true
 	cfg.Admin.Token = "admin-caller-api-token"
 	cfg.Providers["openai"] = config.ProviderConfig{

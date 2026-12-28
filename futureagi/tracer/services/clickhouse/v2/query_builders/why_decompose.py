@@ -19,7 +19,8 @@ are approximate. A read with more than ``MAX_SEGMENTS`` rows is cut off at
 ``MAX_SEGMENTS + 1`` for the caller to refuse.
 
 Segment reads use the latest span version for both the observation and its
-trace attribute, then apply the deletion and window predicates.
+trace attribute, then apply the deletion and window predicates. A newer
+version is looked for up to ``VERSION_REACH`` outside the rows a read counts.
 """
 
 from datetime import timedelta
@@ -62,6 +63,10 @@ MAX_RESULT_BYTES = 4 * 1024**2
 # start before its eval rows are written, and a span's trace can start before
 # the span does. An eval row on a trace older than this is not set.
 TRACE_LOOKBACK = timedelta(days=1)
+# How far outside the rows a segment read counts it looks for a newer version
+# of one of them. A version keeps its span's start time, or a corrected one
+# close to it; one that moved further than this does not replace the old row.
+VERSION_REACH = timedelta(days=1)
 # System metric -> the value of one span; the metric is its mean over the spans
 # in each window. The series reads hourly states over whole hours, deleted
 # spans included, so a split's own totals can differ slightly from it.
@@ -155,13 +160,21 @@ def _params(project_id, before, after) -> dict:
     params["kept_segments"] = KEPT_SEGMENTS
     params["min_units"] = MIN_UNITS
     params["segment_rows"] = MAX_SEGMENTS + 1
+    trace_start = before[0] - TRACE_LOOKBACK
+    params["trace_start"] = naive_utc(trace_start)
+    params["start_reach"] = naive_utc(before[0] - VERSION_REACH)
+    params["trace_start_reach"] = naive_utc(trace_start - VERSION_REACH)
+    params["end_reach"] = naive_utc(after[1] + VERSION_REACH)
     return params
 
 
 def _latest_spans(value, has_value, start, trace_filter=""):
     # Out-of-window versions can supersede a window row, but need no payload.
     # Sort versions together rather than building a set of all span identities.
+    # Only VERSION_REACH either side is read for them: a project's whole
+    # history would pass the read's byte cap however short the window is.
     window = f"start_time >= %({start})s AND start_time < %(end)s"
+    nearby = f"start_time >= %({start}_reach)s AND start_time < %(end_reach)s"
     project = f"project_id = %(project_id)s {trace_filter}"
     return f"""
         SELECT trace_id, start_time, status, own_seg, own_flag
@@ -176,7 +189,7 @@ def _latest_spans(value, has_value, start, trace_filter=""):
                 UNION ALL
                 SELECT trace_id, id, _version, start_time, '' AS status,
                     1 AS is_deleted, '' AS own_seg, 0 AS own_flag
-                FROM spans PREWHERE {project} AND NOT ({window})
+                FROM spans PREWHERE {project} AND {nearby} AND NOT ({window})
             )
         )
         WHERE version_rank = 1 AND is_deleted = 0
@@ -230,7 +243,6 @@ def span_segments_query(
         GROUP BY set_flag, seg
     """  # noqa: S608 - fragments built in code; values are bound
     params = _params(project_id, before, after)
-    params["trace_start"] = naive_utc(before[0] - TRACE_LOOKBACK)
     return _folded(grouped), {**params, **key_params}
 
 
@@ -365,5 +377,4 @@ def eval_segments_query(
     """  # noqa: S608 - fragments built in code; values are bound
     params = _params(project_id, before, after)
     params["config_id"] = str(config_id)
-    params["trace_start"] = naive_utc(before[0] - TRACE_LOOKBACK)
     return _folded(grouped), {**params, **key_params}

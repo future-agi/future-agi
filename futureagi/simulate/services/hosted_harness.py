@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from functools import partial
-from typing import TYPE_CHECKING, Any, TypeGuard
+from typing import TYPE_CHECKING, Any, Literal, TypeGuard
 
 import structlog
 from django.conf import settings
@@ -299,6 +299,27 @@ class HostedHarnessError(Exception):
         ) and retry_after:
             return {"Retry-After": str(int(retry_after))}
         return {}
+
+
+def still_stopping_error(
+    kind: Literal["build", "customization"], message: str
+) -> HostedHarnessError:
+    """409 for an attempt or workflow that is still exiting; the client retries."""
+    return HostedHarnessError(
+        f"{kind}_still_stopping", message, status_code=409, retryable=True
+    )
+
+
+class SchedulerUnavailable(HostedHarnessError):
+    """Admission failed in storage or the scheduler; retrying the same request is safe."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        )
 
 
 def is_harness_refusal(error: BaseException) -> TypeGuard[HostedHarnessError]:

@@ -82,6 +82,33 @@ class TestLicenseValidatorAdapter:
 
         assert state.get_snapshot().state == LicenseState.MISSING
 
+    def test_self_hosted_licensed_seat_limit_preserved_without_cloud_free_cap(self):
+        # Missing license on self-hosted returns None (no invented Free seat cap).
+        assert LicenseValidator.get_cached_license() is None
+
+        # Active commercial license preserves its instance-wide max_users limit.
+        state.set_snapshot(
+            LicenseSnapshot(
+                state=LicenseState.ACTIVE,
+                band="enterprise",
+                features=frozenset({"scim", "audit_logs"}),
+                limits={
+                    "traces_monthly": 50_000_000,
+                    "gateway_requests_monthly": 10_000_000,
+                    "max_users": 75,
+                },
+                issued_to="Self-Hosted Enterprise Co",
+                validated_at=datetime.now(UTC),
+            )
+        )
+
+        result = LicenseValidator.get_cached_license()
+        assert result is not None
+        assert result.valid is True
+        assert result.max_users == 75
+        assert result.max_traces_monthly == 50_000_000
+        assert result.max_gateway_monthly == 10_000_000
+
 
 @pytest.mark.unit
 class TestUnifiedFeatureCheck:

@@ -12,8 +12,7 @@ import {
   terminalStages,
   stages,
   completedStageCount,
-} from "src/pages/dashboard/harness/harnessShared";
-import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
+} from "src/api/simulate-environments/harnessJob";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -23,25 +22,25 @@ import {
   SOURCE_NEEDS_REPAIR_STAGE,
   ENV_STATUS,
   PARKED_REFETCH_MS,
-} from "src/sections/simulate/environments/myEnvironments.constants";
+} from "src/api/simulate-environments/environmentStatus";
 import {
   VOICE_CONNECTORS,
   buildStatusFor,
   jobStatusFor,
-} from "src/sections/simulate/environments/helpers/harnessJobToRow";
+} from "src/api/simulate-environments/harnessJobToRow";
+import { harnessJobKeys } from "src/api/simulate-environments/harnessJobKeys";
 import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
 import { automaticRunOutcome } from "./automaticRun";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
-import { useDesignBuild } from "./designBuild";
-import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
-import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
+import { isDesignEnvId } from "./designDrafts";
 import {
   ENVIRONMENT_UPDATE_RESOURCE,
   MIN_FALLBACK_POLL_MS,
   useEnvironmentStatusSocket,
 } from "src/hooks/useEnvironmentStatusSocket";
+import { registerUserStoreReset } from "src/utils/auth/userStoreResets";
 
 // The §6 environment-detail endpoint is implemented on the backend branch but not
 // yet merged/served (see environments-api-contracts §6). Until it lands and the
@@ -53,6 +52,7 @@ export const HARNESS_DETAIL_ENABLED = true;
 
 const REFETCH_MS = MIN_FALLBACK_POLL_MS;
 const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
+const ENVIRONMENT_DETAIL_STALE_TIME_MS = 30_000;
 
 // A READY env is terminal, so without the conversation check a chat reply would
 // never poll in. Poll fast while the agent has a turn in flight; otherwise stop
@@ -65,6 +65,7 @@ const REFETCH_ACTIVE_MS = MIN_FALLBACK_POLL_MS;
 // As long as the server holds Save for that publish (PUBLISH_GRACE in drafts.py).
 export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
+registerUserStoreReset("environment-chat-grace", () => lastBusyAt.clear());
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
   // Sealing an automatic adaptation and recording its run are separate writes.
@@ -118,14 +119,14 @@ const isJobNotFound = (error) => errorStatus(error) === 404;
 
 // Read the job with only the chat events newer than the ones held, a page at a
 // time until caught up.
-const readNewer = async (envId, { conversation_id, events: held }) => {
+const readNewer = async (envId, { conversation_id, events: held }, signal) => {
   let after = held.at(-1).sequence;
   let events = [];
   for (;;) {
-    const job = await getHarnessJob(envId, { eventsAfter: after });
+    const job = await getHarnessJob(envId, { eventsAfter: after, signal });
     // Another conversation, so the cursor was not one of its events.
     if (job.conversation?.conversation_id !== conversation_id) {
-      return getHarnessJob(envId);
+      return getHarnessJob(envId, { signal });
     }
     const page = job.conversation.events ?? [];
     events = [...events, ...page];
@@ -139,8 +140,8 @@ const readNewer = async (envId, { conversation_id, events: held }) => {
 // A design's progress comes from its whole chat, but a plain read holds only the
 // newest events, so a design's first read takes the rest from the start. A finished
 // design shows no progress, so it skips this. If it fails, the newest events show.
-const readFirst = async (envId) => {
-  const job = await getHarnessJob(envId);
+const readFirst = async (envId, signal) => {
+  const job = await getHarnessJob(envId, { signal });
   const { conversation } = job;
   if (
     !designOf(job.job?.metadata) ||
@@ -149,22 +150,27 @@ const readFirst = async (envId) => {
   )
     return job;
   try {
-    return await readNewer(envId, {
-      conversation_id: conversation.conversation_id,
-      events: [{ sequence: 0 }],
-    });
+    return await readNewer(
+      envId,
+      {
+        conversation_id: conversation.conversation_id,
+        events: [{ sequence: 0 }],
+      },
+      signal,
+    );
   } catch {
     return job;
   }
 };
 
-const readHarnessJob = async (envId, held) => {
+const readHarnessJob = async (envId, held, signal) => {
   try {
-    if (!held?.conversation?.events?.length) return await readFirst(envId);
-    return await readNewer(envId, held.conversation);
+    if (!held?.conversation?.events?.length)
+      return await readFirst(envId, signal);
+    return await readNewer(envId, held.conversation, signal);
   } catch (error) {
     // Only the hosted provider reads from a cursor.
-    if (errorStatus(error) === 501) return getHarnessJob(envId);
+    if (errorStatus(error) === 501) return getHarnessJob(envId, { signal });
     throw error;
   }
 };
@@ -195,9 +201,13 @@ export const harnessJobQuery = (
   envId,
   { enabled = true, queryClient, refetchInterval } = {},
 ) => ({
-  queryKey: ["harness-job", envId],
-  queryFn: () =>
-    readHarnessJob(envId, queryClient?.getQueryData(["harness-job", envId])),
+  queryKey: harnessJobKeys.detail(envId),
+  queryFn: ({ signal }) =>
+    readHarnessJob(
+      envId,
+      queryClient?.getQueryData(harnessJobKeys.detail(envId)),
+      signal,
+    ),
   structuralSharing: keepChat,
   enabled: Boolean(envId) && enabled,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
@@ -217,6 +227,7 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
   const isEnabled = Boolean(envId) && (enabled ?? true);
   const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
+    dedupeKey: harnessJobKeys.detail(envId),
     matches: (event) => {
       if (
         event.resource !== ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
@@ -229,7 +240,7 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
       return event.job_id === targetId || event.environment_id === targetId;
     },
     onInvalidate: () => {
-      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: harnessJobKeys.detail(envId) });
     },
   });
   return useQuery(
@@ -257,8 +268,9 @@ export const harnessEnvironmentKey = (envId) => ["harness-environment", envId];
 
 export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
-  queryFn: () => getHarnessEnvironment(envId),
+  queryFn: ({ signal }) => getHarnessEnvironment(envId, { signal }),
   enabled: Boolean(envId) && enabled,
+  staleTime: ENVIRONMENT_DETAIL_STALE_TIME_MS,
   refetchOnWindowFocus: false,
   retry: (failureCount, error) => !isJobNotFound(error) && failureCount < 3,
 });
@@ -478,7 +490,7 @@ export const canRunHeader = (
 // Overlay only the keys `extra` actually defines onto `base`, so a real §6 field
 // (or a new structured field like amendments) wins while an absent one leaves the
 // job-poll value in place rather than blanking it with undefined.
-const overlayDefined = (base, extra) => {
+export const overlayDefined = (base, extra) => {
   const merged = { ...base };
   for (const [key, value] of Object.entries(extra)) {
     if (value !== undefined) merged[key] = value;
@@ -509,41 +521,20 @@ const withEarlyDetail = (env, detailEnv) => {
   return { ...env, ...early };
 };
 
-// A design draft's id opens the environment its approved build makes, read
-// from this browser (designEnvironment.js), never fetched. Its scenarios are
-// written into the per-env state as the build writes them.
-function useDesignEnvironment(envId) {
+/**
+ * Client records and prebuilt templates resolve locally. Other ids go to the
+ * harness backend; a 404 there means the environment was not found. The caller
+ * passes what only this browser holds: the client record, or a design draft's
+ * environment.
+ * @param {string} envId
+ * @param {{ clientEnv?: object | null, designEnv?: object | null }} [options]
+ */
+export function useEnvironment(
+  envId,
+  { clientEnv = null, designEnv = null } = {},
+) {
   const isDesign = isDesignEnvId(envId);
-  const draft = useDesignDraftStore((s) => (isDesign ? s.drafts[envId] : null));
-  const build = useDesignBuild(isDesign ? envId : null);
-  const view = useMemo(
-    () => (isDesign ? designEnvironmentOf(draft) : null),
-    // The build's polls move the view on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isDesign, draft, build],
-  );
-  const patchEnvState = useEnvironmentsStore((s) => s.patchEnvState);
-  const scenarios = view?.envState?.scenarios || null;
-  const queryClient = useQueryClient();
-  const written = `${draft?.build?.startedAt}:${scenarios?.length ?? "none"}:${build?.status}:${draft?.connectedAgent?.id}`;
-  useEffect(() => {
-    if (!isDesign || !draft?.build) return;
-    patchEnvState(envId, view?.envState || { scenarios: [] });
-    // The stubbed reads (drafts, review, versions, scenarios) answer from the
-    // draft, so they're asked again as the build moves on.
-    queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
-    queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDesign, envId, written]);
-  return { isDesign, env: view?.env || null };
-}
-
-// Client records and prebuilt templates resolve locally. Other ids go to the
-// harness backend; a 404 there means the environment was not found.
-export function useEnvironment(envId) {
-  const clientEnv = useEnvironmentsStore((s) => s.workspaceEnvs[envId]);
   const prebuilt = usePrebuiltEnvironments();
-  const design = useDesignEnvironment(envId);
   const templateEnv = useMemo(
     () => prebuilt.data?.find((tpl) => tpl.id === envId) || null,
     [prebuilt.data, envId],
@@ -552,7 +543,7 @@ export function useEnvironment(envId) {
   // Catalogue entries have no job. Resolve the local catalogue before issuing
   // either backend lookup, including on a cold workspace load.
   const lookupJob =
-    !design.isDesign && !clientEnv && !prebuilt.isPending && !templateEnv;
+    !isDesign && !clientEnv && !prebuilt.isPending && !templateEnv;
   const jobQuery = useHarnessJob(envId, { enabled: lookupJob });
 
   // §6 detail (gated by HARNESS_DETAIL_ENABLED). The job poll stays the live
@@ -650,12 +641,12 @@ export function useEnvironment(envId) {
     [jobQuery.data],
   );
 
-  if (design.isDesign) {
+  if (isDesign) {
     return {
-      env: design.env,
-      source: design.env ? "client" : null,
+      env: designEnv,
+      source: designEnv ? "client" : null,
       bootstrapState: undefined,
-      notFound: !design.env,
+      notFound: !designEnv,
       isLoading: false,
     };
   }
