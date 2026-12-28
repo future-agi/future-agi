@@ -447,6 +447,7 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "created_by", "created_at", "updated_at"]
         extra_kwargs = {
+            "height": {"min_value": 1, "max_value": DASHBOARD_WIDGET_MAX_HEIGHT},
             "query_config": {
                 "help_text": (
                     "Saved query in the same shape as the dashboard query request: "
@@ -475,13 +476,6 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_width(self, value):
         if value < 1 or value > 12:
             raise serializers.ValidationError("Width must be between 1 and 12.")
-        return value
-
-    def validate_height(self, value: int) -> int:
-        if value < 1 or value > DASHBOARD_WIDGET_MAX_HEIGHT:
-            raise serializers.ValidationError(
-                f"Height must be between 1 and {DASHBOARD_WIDGET_MAX_HEIGHT}."
-            )
         return value
 
     def validate_query_config(self, value):

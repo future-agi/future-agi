@@ -162751,9 +162751,7 @@ export const tracerDashboardWidgetsListResponseResultsItemWidthMin =
   -2147483648;
 export const tracerDashboardWidgetsListResponseResultsItemWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsListResponseResultsItemHeightMin =
-  -2147483648;
-export const tracerDashboardWidgetsListResponseResultsItemHeightMax = 2147483647;
+export const tracerDashboardWidgetsListResponseResultsItemHeightMax = 10000;
 
 export const TracerDashboardWidgetsListResponse = zod.object({
   count: zod.number(),
@@ -162780,7 +162778,7 @@ export const TracerDashboardWidgetsListResponse = zod.object({
         .optional(),
       height: zod
         .number()
-        .min(tracerDashboardWidgetsListResponseResultsItemHeightMin)
+        .min(1)
         .max(tracerDashboardWidgetsListResponseResultsItemHeightMax)
         .optional(),
       query_config: zod
@@ -162814,8 +162812,7 @@ export const tracerDashboardWidgetsCreateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsCreateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsCreateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsCreateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsCreateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsCreateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsCreateBody = zod.object({
   name: zod
@@ -162836,7 +162833,7 @@ export const TracerDashboardWidgetsCreateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsCreateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsCreateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -163743,8 +163740,7 @@ export const tracerDashboardWidgetsReorderBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsReorderBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsReorderBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsReorderBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsReorderBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsReorderBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsReorderBody = zod.object({
   name: zod
@@ -163765,7 +163761,7 @@ export const TracerDashboardWidgetsReorderBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsReorderBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsReorderBodyHeightMax)
     .optional(),
   query_config: zod
@@ -163795,8 +163791,7 @@ export const tracerDashboardWidgetsReadResponsePositionMax = 2147483647;
 export const tracerDashboardWidgetsReadResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsReadResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsReadResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsReadResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsReadResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -163818,7 +163813,7 @@ export const TracerDashboardWidgetsReadResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsReadResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsReadResponseHeightMax)
     .optional(),
   query_config: zod
@@ -163851,8 +163846,7 @@ export const tracerDashboardWidgetsUpdateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsUpdateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsUpdateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsUpdateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsUpdateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsUpdateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsUpdateBody = zod.object({
   name: zod
@@ -163873,7 +163867,7 @@ export const TracerDashboardWidgetsUpdateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsUpdateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsUpdateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -163898,8 +163892,7 @@ export const tracerDashboardWidgetsUpdateResponsePositionMax = 2147483647;
 export const tracerDashboardWidgetsUpdateResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsUpdateResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsUpdateResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsUpdateResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsUpdateResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -163921,7 +163914,7 @@ export const TracerDashboardWidgetsUpdateResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsUpdateResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsUpdateResponseHeightMax)
     .optional(),
   query_config: zod
@@ -163954,8 +163947,7 @@ export const tracerDashboardWidgetsPartialUpdateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsPartialUpdateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsPartialUpdateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsPartialUpdateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsPartialUpdateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsPartialUpdateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
   name: zod
@@ -163976,7 +163968,7 @@ export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsPartialUpdateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsPartialUpdateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -164002,8 +163994,7 @@ export const tracerDashboardWidgetsPartialUpdateResponsePositionMax = 2147483647
 export const tracerDashboardWidgetsPartialUpdateResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsPartialUpdateResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsPartialUpdateResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsPartialUpdateResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsPartialUpdateResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -164025,7 +164016,7 @@ export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsPartialUpdateResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsPartialUpdateResponseHeightMax)
     .optional(),
   query_config: zod
@@ -164066,8 +164057,7 @@ export const tracerDashboardWidgetsDuplicateWidgetBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsDuplicateWidgetBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsDuplicateWidgetBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
   name: zod
@@ -164088,7 +164078,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsDuplicateWidgetBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsDuplicateWidgetBodyHeightMax)
     .optional(),
   query_config: zod
