@@ -19,6 +19,9 @@ import { studioPageHref } from "../lib/reach";
 import { useAccessToken } from "../lib/useAccessToken";
 import DeployIcon from "./DeployIcon";
 
+const TOKEN_OR_NEW =
+  "this deployment's access token. If you no longer have it, make a new one under Settings.";
+
 /**
  * "Open in Studio": the Studio tab, connected to this deployment's server
  * with its access token, handed over in memory (lib/links.js openInStudio),
@@ -34,7 +37,7 @@ import DeployIcon from "./DeployIcon";
  * That page is on the deployment's own origin and reads its access token only
  * from its own address, and no token goes into a URL
  * (OD-21). So the link opens the page's key gate, and the line beside it says
- * so: copy the token from Access token above, or rotate it under Settings
+ * so: copy the token from Access token above, or make a new one under Settings
  * when this tab no longer holds it (DEMO-FIX-2 item 1).
  */
 /**
@@ -46,9 +49,7 @@ function gateLine({ token, openToo, page }) {
   if (!page) {
     // No Studio page link (a host-only deployment): only a disabled Open in
     // Studio needs a word, and only while this tab holds no token.
-    return token || !openToo
-      ? null
-      : "Open in Studio needs the access token shown when this deployment was created. Rotate it under Settings to get a new one.";
+    return token || !openToo ? null : `Open in Studio needs ${TOKEN_OR_NEW}`;
   }
   if (token) {
     return "The Studio page asks for this deployment's access token: copy it from Access token above.";
@@ -56,7 +57,7 @@ function gateLine({ token, openToo, page }) {
   const asks = openToo
     ? "Open in Studio and the Studio page need"
     : "The Studio page asks for";
-  return `${asks} the access token shown when this deployment was created. Rotate it under Settings to get a new one.`;
+  return `${asks} ${TOKEN_OR_NEW}`;
 }
 
 export default function OpenInStudio({

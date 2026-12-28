@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/meter"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/telemetry"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
@@ -108,8 +109,12 @@ func (t *toolTracer) Start(cc *CallContext) func() {
 					if body := telemetry.Content(cc.Args, mode, r); body != "" {
 						attrs["gen_ai.tool.call.arguments"] = body
 					}
-					if body := telemetry.Content(cc.Result, mode, r); body != "" {
-						attrs["gen_ai.tool.call.result"] = body
+					if mode == meter.ModeFull {
+						var body string
+						answer.InTurn(cc.Context(), len(cc.Result), func() { body = telemetry.Content(cc.Result, mode, r) })
+						if body != "" {
+							attrs["gen_ai.tool.call.result"] = body
+						}
 					}
 				}
 			}

@@ -41,7 +41,12 @@ vi.mock("src/hooks/useDashboards", () => ({
   useDashboardFilterValues: () => ({ data: [] }),
 }));
 vi.mock("../EvaluatorBinding", () => ({ default: () => null }));
-vi.mock("../usePreview", () => ({ default: () => ({ state: "idle" }) }));
+vi.mock("../usePreview", () => ({
+  default: (args) => {
+    state.previewArgs = args;
+    return { state: "idle" };
+  },
+}));
 vi.mock("../api", () => ({
   useMetricDetail: () => ({
     data: state.metric,
@@ -339,5 +344,58 @@ describe("metric builder page", () => {
     // PROPERTY_CATALOG_MAX_PAGE_SIZE defaults to 50; larger pages are a 400.
     expect(state.catalogArgs.params).toMatchObject({ cursor_mode: true });
     expect(state.catalogArgs.params.page_size).toBeLessThanOrEqual(50);
+  });
+  it("disables live preview requests for user-level metrics and keeps conversation preview enabled", async () => {
+    state.metric = {
+      id,
+      project_id: id,
+      name: "Resolved users",
+      description: "",
+      current_version: 2,
+      definition: {
+        kind: "share",
+        level: "user",
+        selection_unit: "user",
+        user_rule: "any",
+        inputs: [
+          {
+            alias: "value_1",
+            source: "span",
+            field: "attribute_bool",
+            attribute_key: "resolved",
+            value_type: "boolean",
+            reducer: "latest",
+          },
+        ],
+        field_spec: {
+          conditions: [{ alias: "value_1", operator: "eq", value: true }],
+        },
+        value_format: "percent",
+        value_labels: {},
+        filters: [],
+        weighting: "none",
+      },
+      draft_definition: null,
+    };
+    const { unmount } = renderPage(`/dashboard/metrics/${id}/edit`);
+    await screen.findByDisplayValue("Resolved users");
+    expect(state.previewArgs.enabled).toBe(false);
+    expect(
+      screen.getByText(
+        "Live preview isn’t available for user-level metrics yet. Save the metric to calculate values.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    unmount();
+
+    state.metric = null;
+    renderPage();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Choose a source" }),
+      ).toBeTruthy(),
+    );
+    choose("Choose a source", "Resolved");
+    expect(state.previewArgs.enabled).toBe(true);
   });
 });

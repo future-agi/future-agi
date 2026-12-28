@@ -14,9 +14,13 @@ The live value the rows show is stubbed.
 
 from __future__ import annotations
 
+import threading
 import uuid
+from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.utils import timezone
 from rest_framework import status
 
 from tracer.models.monitor import UserAlertMonitor
@@ -42,7 +46,7 @@ def topics_on(_keep_service_state, settings, monkeypatch):
 @pytest.fixture(autouse=True)
 def values(monkeypatch):
     """Resolution 61% over the last day, from 100 units a day."""
-    monkeypatch.setattr(alerts, "current_value", lambda *args, **kwargs: 0.61)
+    monkeypatch.setattr(alerts, "current_reading", lambda *args, **kwargs: (0.61, 100))
     monkeypatch.setattr(alerts, "unit_count", lambda *args, **kwargs: 100)
 
 
@@ -100,9 +104,36 @@ def test_an_alert_is_an_observe_monitor(auth_client, observe_project):
     assert row["status"] == "on"
     assert row["disabled_reason"] is None
     assert row["frequency_min"] == 60
-    assert row["send_to"] == {"slack": True, "emails": []}
+    assert row["send_to"] == {"slack": True, "emails": [], "other": False}
     assert row["last_value"] == 0.61
     assert row["fires_now"] is True
+
+
+def test_a_row_says_when_nobody_is_told_any_more(auth_client, observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    made = create(
+        auth_client,
+        observe_project,
+        topic_id=str(refunds.id),
+        slack_webhook_url=None,
+        emails=["ops@example.com"],
+    ).json()["result"]["alert"]
+    monitor = UserAlertMonitor.objects.get(id=made["id"])
+
+    def send_to():
+        [row] = listed(auth_client, observe_project).json()["result"]["alerts"]
+        assert row["status"] == "on"
+        return row["send_to"]
+
+    # The link in its mails takes an address off (email_unsubscribe).
+    monitor.notification_emails = []
+    monitor.save()
+    assert send_to() == {"slack": False, "emails": [], "other": False}
+    # Set by the API, not by a form of Topics.
+    monitor.pagerduty_routing_key = "routing-key"
+    monitor.save()
+    assert send_to() == {"slack": False, "emails": [], "other": True}
 
 
 def test_a_second_alert_for_the_same_condition_updates_the_first(
@@ -130,6 +161,71 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
     # No webhook on the second call keeps the saved one.
     assert monitor.slack_webhook_url == SLACK
     assert monitor.name.endswith("below 80%")
+
+
+def test_an_alert_on_another_measure_leaves_the_first(auth_client, observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first, second = (
+        create(
+            auth_client,
+            observe_project,
+            topic_id=str(refunds.id),
+            kind="measure_above",
+            measure=measure,
+            threshold=threshold,
+        ).json()["result"]["alert"]
+        for measure, threshold in (("resolution_rate", 0.9), ("ended_badly", 0.2))
+    )
+
+    assert first["id"] != second["id"]
+    kept = UserAlertMonitor.objects.get(id=first["id"])
+    assert kept.filters["measure"] == "resolution_rate"
+    assert kept.critical_threshold_value == 0.9
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_saves_at_once_make_one_alert(auth_client, observe_project, monkeypatch):
+    """Both look for the topic's alert before either has saved it, unless the
+    second waits for the first."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    both = threading.Barrier(2)
+    named = alerts._unique_name
+
+    def name_together(*args, **kwargs):
+        try:
+            both.wait(timeout=1)
+        except threading.BrokenBarrierError:
+            pass
+        return named(*args, **kwargs)
+
+    monkeypatch.setattr(alerts, "_unique_name", name_together)
+
+    def save():
+        try:
+            alerts.save_alert(
+                observe_project,
+                organization=observe_project.organization,
+                workspace=observe_project.workspace,
+                user=None,
+                topic=refunds,
+                lens="want",
+                kind="measure_above",
+                measure="resolution_rate",
+                threshold=0.9,
+                emails=["owner@example.com"],
+            )
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=save) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert UserAlertMonitor.objects.filter(project=observe_project).count() == 1
 
 
 def test_one_monitor_per_condition(auth_client, observe_project):
@@ -447,6 +543,74 @@ def test_alert_for_topic_prefers_below_then_above_then_growth(observe_project):
     assert picked["threshold"] == 0.85
     assert picked["measure"] == "resolution_rate"
     assert alerts.alert_for_topic(observe_project, uuid.uuid4()) is None
+
+
+def test_what_an_alert_would_judge_is_told_before_it_is_saved(
+    auth_client, organization, workspace, observe_project, monkeypatch
+):
+    """The same answer the saved alert's row gives: value, days, or too few."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    where = {"project_id": str(observe_project.id), "topic_id": str(refunds.id)}
+
+    def asked(client=auth_client, **query):
+        return client.get(f"{ALERTS}level/", {**where, **query})
+
+    response = asked(viewer(organization, workspace), kind="measure_above")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    judged = {
+        "judged": True,
+        "units": 100,
+        "needed": 30,
+        "days": 1,
+        "judged_from": None,
+        "line": None,
+        "margin_over": None,
+        "margin_under": None,
+    }
+    # With no line yet: a goal to start one from, a step on from today.
+    assert response.json()["result"] == {
+        "value": 0.61,
+        "level": judged,
+        "goal": 0.65,
+        "behind": False,
+    }
+    # With one: how far from it 100 sessions must be to be past it. Coming from
+    # 61% they are over it sooner, for that is a change.
+    lined = asked(kind="measure_above", threshold=0.85).json()["result"]
+    margins = {"margin_over": 0.0152, "margin_under": 0.1071}
+    assert lined["level"] == {**judged, **margins}
+    assert (lined["goal"], lined["behind"]) == (None, None)
+    assert asked(kind="measure_above", threshold=1.4).status_code == 400
+    saved = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
+    assert saved["result"]["alert"]["level"] == lined["level"]
+
+    monkeypatch.setattr(alerts, "all_units", lambda *args: 100)
+    monkeypatch.setattr(alerts, "unit_count", lambda *args: 9)
+    counted = asked(kind="volume_below", threshold=2).json()["result"]
+    assert counted["value"] is None
+    assert counted["level"] == {**judged, "judged": False, "units": 9, "days": 14}
+    # A project whose traffic only began says from when a count is judged.
+    began = timezone.now() - timedelta(days=2)
+    monkeypatch.setattr(alerts, "traffic_began", lambda *args: began)
+    early = asked(kind="volume_below", threshold=60).json()["result"]["level"]
+    assert early["judged"] is False
+    assert early["judged_from"] == (began + timedelta(days=8)).isoformat()
+
+    assert asked(kind="volume_below", threshold=0).status_code == 400
+    assert asked(kind="new_topic").status_code == 400
+    other = topic(observe_project, "Gone")
+    other.delete()
+    assert asked(kind="measure_above", topic_id=str(other.id)).status_code == 404
+
+
+def test_a_row_names_who_made_the_alert(auth_client, observe_project, user):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    row = create(auth_client, observe_project, topic_id=str(refunds.id)).json()
+
+    assert row["result"]["alert"]["made_by"] == {"id": str(user.id), "name": user.name}
 
 
 def test_hiding_and_unhiding_mutes_and_restores(observe_project):

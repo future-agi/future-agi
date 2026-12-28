@@ -26,7 +26,8 @@ func (p *Plugin) SetStatedCostProviders(f func(rc *models.RequestContext) bool) 
 
 // prepaidKey reports whether rc's key is a managed key with its own prepaid
 // balance, told apart as credits managedKey does. Credits debits it the
-// request's cost in any billing mode, so the fallbacks never price its calls.
+// request's cost in any billing mode, so neither the second price list nor a cost
+// that a response states prices its calls. The list price does (priceAtListPrice).
 func prepaidKey(rc *models.RequestContext) bool {
 	return rc.Metadata["key_type"] == "managed" && rc.Metadata["auth_key_id"] != ""
 }
@@ -56,7 +57,7 @@ func (p *Plugin) priceAfterMiss(rc *models.RequestContext, a *models.Attempt, us
 	c.reportedUSD = usd * p.aliasFactor(rc)
 	c.upstream = usdToMicros(c.reportedUSD)
 	c.billed, c.landed = c.upstream, 0
-	c.source, c.priced = models.CostSourceProviderReported, true
+	c.source, c.priced, c.unpricedTier = models.CostSourceProviderReported, true, ""
 	rc.Metadata[MetadataReportedUnit] = UnitUSD
 	rc.Metadata[MetadataFallback] = FallbackResponse
 	return true
@@ -105,17 +106,43 @@ func (p *Plugin) secondPricer(rc *models.RequestContext, a *models.Attempt, moda
 	}
 	if modality {
 		// A unit price of 0 an operator set reads as no price, so here any
-		// entry in the first list counts as its answer.
+		// entry in the first list counts as its answer. A managed provider's
+		// listing is not one: it has no price for these units.
 		for _, model := range modelCandidates(rc, a.Model) {
-			if _, listed := p.pricer().modelDB().ForProvider(a.Provider, model); listed {
+			if _, listed := p.pricer().modelDB().WithoutManaged().ForProvider(a.Provider, model); listed {
 				return nil
 			}
 		}
 	}
-	db := p.fallbackDB()
-	second := New(true, func() *modeldb.ModelDB { return db }, nil, p.aliasCostFactors)
-	second.priceTables = p.priceTables
-	return second
+	return p.pricerOn(p.fallbackDB())
+}
+
+// priceAtListPrice prices into c the BYOK attempt a that has no price for its
+// provider, not in the second list nor in its response, at the list price of the
+// model's vendor (modeldb.WithListPrices). Left unpriced, the call would count
+// nothing toward a budget or a key's spend limit. It returns false, and leaves c
+// as it was, when the list has no such price.
+func (p *Plugin) priceAtListPrice(rc *models.RequestContext, a *models.Attempt, usage *models.Usage, serving bool, c *attemptCost) bool {
+	lender, priced := p.listPricer(), *c
+	card, source := lender.cardFor(rc, a, serving, false, usage)
+	if priced.priced = lender.priceTokens(rc, a, usage, card, source, false, &priced); !priced.priced {
+		return false
+	}
+	*c = priced
+	return true
+}
+
+// listPricer is a plugin that prices from the price list with the list prices
+// of other vendors than the provider.
+func (p *Plugin) listPricer() *Plugin {
+	return p.pricerOn(p.modelDB().WithoutManaged().WithListPrices())
+}
+
+// pricerOn is a plugin that prices from db as p does, without the org's prices.
+func (p *Plugin) pricerOn(db *modeldb.ModelDB) *Plugin {
+	other := New(true, func() *modeldb.ModelDB { return db }, nil, p.aliasCostFactors)
+	other.priceTables, other.vendors = p.priceTables, p.vendors
+	return other
 }
 
 // responseCost is the cost in USD that a's response states in usage.cost, a

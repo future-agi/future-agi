@@ -78,6 +78,7 @@ type VideoJob struct {
 	TariffRevision       string              `json:"-" store:"tariff_revision"`
 	SettlementState      string              `json:"-" store:"settlement_state"`
 	Reservations         []BudgetReservation `json:"-" store:"reservations_json"`
+	BudgetModel          string              `json:"-" store:"budget_model"` // BudgetReservation.BookedModel
 	Artifacts            []Artifact          `json:"-" store:"artifacts_json"`
 	DeletedAt            *time.Time          `json:"-" store:"deleted_at"`
 	IdempotencyExpiresAt time.Time           `json:"-" store:"idempotency_expires_at"`

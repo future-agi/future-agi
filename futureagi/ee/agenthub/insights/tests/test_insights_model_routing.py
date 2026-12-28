@@ -9,6 +9,7 @@ gateway, and an OSS install never gets as far as a model call.
 import re
 import threading
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -118,6 +119,19 @@ def test_self_hosted_calls_turing_through_the_managed_service(deployment):
         llm.call_cost("turing_large", 0.0, 1000, 200)
     )
     assert spend.cost_usd > 0
+
+
+def test_a_call_priced_by_its_tokens_keeps_the_held_price(settings, monkeypatch):
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    settings.PLATFORM_AI_PRICES_AT = None
+    current = llm.call_cost("gemini-3.7-flash", 0.0, 1_000_000, 0)
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+
+    assert 0 < llm.call_cost("gemini-3.7-flash", 0.0, 1_000_000, 0) < current
 
 
 def test_self_hosted_calls_its_own_models_on_its_gateway(deployment, settings):
@@ -501,3 +515,34 @@ def test_two_calls_that_learn_it_together_warn_once(own_model, monkeypatch):
 
     assert warnings.count("insight_model_refused_temperature") == 1
     assert model in llm._NO_TEMPERATURE
+
+
+@pytest.mark.parametrize(
+    ("reply", "read"),
+    [
+        ('{"a": {"b": 1}}', {"a": {"b": 1}}),
+        # A whole answer with a bracket too many, as small models write it.
+        ('{"a": {"b": 1}}}', {"a": {"b": 1}}),
+        ('```json\n{"a": 1}\n}\n```', {"a": 1}),
+        ('Here it is: {"a": 1}\nAnything else?', {"a": 1}),
+        ("[1, 2]]", [1, 2]),
+    ],
+)
+def test_a_reply_is_read_past_stray_closing_brackets(reply, read):
+    assert llm.parse_json(reply) == read
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # Closed early: the first object is only part of the answer.
+        '{"lenses": {"want": 1}}, "outcome": "resolved"}',
+        '{"a": 1} {"a": 2}',
+        '{"a": {"b": 1}',
+        '{"a": "cut o',
+        "no answer",
+    ],
+)
+def test_a_reply_that_is_partial_or_double_is_refused(reply):
+    with pytest.raises(ValueError):
+        llm.parse_json(reply)

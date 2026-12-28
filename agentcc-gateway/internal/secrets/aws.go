@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -101,7 +102,7 @@ func (a *AWSBackend) Resolve(uri string) (string, error) {
 	var result struct {
 		SecretString string `json:"SecretString"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := answer.Decode(resp.Body, 1<<20, &result); err != nil {
 		return "", fmt.Errorf("aws: decode response: %w", err)
 	}
 

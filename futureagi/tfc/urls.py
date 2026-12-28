@@ -154,6 +154,7 @@ urlpatterns = [
     path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
     path("", include("agentcc.urls_mcp_wellknown")),
+    path("", include("agentcc.urls_hosted_connect_public")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
     path("webhooks/ops/", include("webhooks.ops_urls")),

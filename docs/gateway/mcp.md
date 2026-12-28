@@ -64,15 +64,15 @@ organization's upstream.
 ## What the first listing trusts
 
 By default, the gateway trusts the first list of tools from a server with no
-pins. The tools do not wait for admin review: the next revision sync records
-the definitions listed then as the baseline. If the server is already
+pins. The tools do not wait for admin review: the next revision sync, which
+runs every minute, records the definitions listed then as the baseline. If the server is already
 compromised when you add it, its definitions are trusted before anyone reviews
 them. Once the baseline is pinned, the default policy holds any new tool or
 changed definition (such as a changed description or schema) for an Owner or
 Admin to review.
 
-In **AI Gateway > Providers, tools and keys > MCP tools > Tool revisions**,
-look under **Accepted pins** to see which revision is pinned for each tool.
+In **Connectors & MCP > Security & approvals > Tool trust**, look under
+**Accepted pins** to see which revision is pinned for each tool.
 **Reviewed definitions** shows accepted definitions when available. Under
 **Pending review**, compare a proposed definition and approve or reject it.
 
@@ -159,11 +159,46 @@ mcp:
   egress:
     private_allow:
       - "10.0.0.0/8" # only for upstreams on your own network
+  # fair_use: # limits on tool calls; 0 or unset is no limit
+  #   org_rpm: 600
+  #   key_rpm: 300
+  #   max_concurrent: 32
 ```
 
 - **Organizations' servers** come from the platform: with a control plane
   set (`control_plane.url`), the gateway serves each organization the
   servers in the config the platform pushes for it.
+- **Fair use limits.** `mcp.fair_use` limits the tool calls of every
+  organization on the gateway: `org_rpm` is an organization's calls a minute,
+  `key_rpm` one key's calls a minute, and `max_concurrent` an organization's
+  calls running at once. Each is off at `0`, the default. A call over a limit
+  is refused with `tool_rate_limited` before it reaches the tool server. The
+  limits an organization sets on its own virtual servers apply as well, so it can
+  lower these limits and never raise them.
+  - Only a call that is sent to a tool server counts, here and for the calls a
+    minute of a virtual server. One that a limit, the Run guard, a budget or a
+    guardrail refuses counts until then and gives its minute back, unless that
+    minute has ended. A call takes its place among the
+    running ones after the Run guard and the budgets, and holds it while the
+    guardrails check its arguments.
+  - All workspaces of an organization share `org_rpm` and `max_concurrent`.
+  - They hold for tool calls over MCP and for calls through
+    `/v1/connectors/{serverId}/proxy`, which share the counts. On that route a call
+    over a limit gets 429 with the code `tool_rate_limited` and a `Retry-After`.
+    Tool tests in the platform have the same limits with counts of their own.
+  - Keys without an organization share the limits of one.
+  - With Redis the minute slides: the calls of the last 60 seconds count, weighted,
+    so room comes back little by little. Without Redis each minute starts fresh, so
+    up to twice the limit can come within 60 seconds where one ends and the next
+    begins.
+  - With Redis the replicas share the counters. Without Redis each replica counts
+    for itself, so set `mcp.ratelimit.replicas` to how many run and each applies
+    its share, at least 1; a refusal then names the share. While Redis does not
+    answer, most calls are refused, because their key cannot be checked; what does
+    get through counts on its replica, with the whole limit. A call that ends in
+    that time can hold its place for about half a minute longer.
+  - `POST /-/reload` applies changed limits, except on a hosted gateway, which
+    needs a restart.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or
   cloud-metadata address is refused (`egress_refused`) unless
   `mcp.egress.private_allow` lists it. A cloud-metadata address is refused
@@ -176,7 +211,10 @@ mcp:
   another app's path, a query, a redirect, or another host name for the same
   address is refused as private egress is. It is not a `private_allow` entry
   and opens nothing else, so the hosted profile accepts it. Cloud-metadata
-  addresses are refused. Off unless set.
+  addresses are refused. Off unless set. The backend needs the same runtime as a
+  URL, `AGENTCC_CONNECTORS_RUNTIME_URL=http://<host:port>`, to add these
+  connectors. For connectors that people sign in to, it must be an https URL, or
+  http on the machine itself (`localhost`).
 - **Admin routes.** `GET /-/mcp/status`, `/-/mcp/tools`, `/-/mcp/resources`
   and `/-/mcp/prompts` take the organization as `org_id` in the query, and
   `POST /-/mcp/test` in its body; they need the admin token. Without
@@ -222,6 +260,79 @@ vault remain available. A static-credential app has no OAuth control while upstr
 OAuth is OFF. K2 OAuth apps need **both** K2 and upstream OAuth enabled, but neither
 switch enables the other. Core platform MCP OAuth is a separate service; these
 gates apply to the gateway's `/agentcc/mcp-oauth` authorization server.
+
+### The Call log switch
+
+The Call log (Connectors & MCP, Analytics & tool calls) lists the recorded tool
+calls: all of the organization for an Owner or Admin, and only their own for
+everyone else. It is on by default, also when a switch is empty. The backend reads
+the two switches, not the gateway:
+
+| Environment variable                     | What `false` does                                                                         |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED` | The Call log page says that the log is off, and `/agentcc/mcp/tool-calls/` answers `404`. |
+| `AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED` | The log cannot be exported as CSV or JSON. The page stays.                                |
+
+With Compose, set them in the `.env` file next to the Compose file and run
+`docker compose up -d`; a `restart` keeps the old values. In Production, set them in
+the file you pass with `--env-file` and run your usual production command. With
+Helm, set them in `config.extraEnv`.
+
+Calls are recorded even when the log is off, and MCP analytics still shows its
+totals and its recent calls. Stop and Resume for one agent run are on the run's own
+page (AI Gateway > Runs), and on the Call log page. A run without tool calls can be
+stopped too, up to seven days after its last request, once its first request has
+ended and when the organization stores its request logs. The gateway needs Redis for
+it. A stopped run gets 402 `agent_run_stopped` for tool calls and for every call that
+sets a model to work. A call that is under way at the stop is finished, but it is not
+tried again and goes to no fallback model. A batch is not refused for a run in the
+header of its submit, only for one in the body of an item. When the calls of a run have
+several budget scopes, a stop reaches them all, and each is resumed by itself: put a `~`
+before its name, `/agentcc/mcp/runs/~<budget scope>/resume/`. Otherwise the API is
+`/agentcc/mcp/runs/<run scope>/stop/` and `/resume/`. Transcription, translation and runs
+of the Assistants API read the run from a header only. The stop of a run is for the whole
+organization, also when it is asked for with a key that is bound to one workspace.
+
+### Apps that people sign in to
+
+Some catalogue apps take a sign-in at the vendor instead of a key. An Owner or Admin
+sets such an app up once, in one of two ways:
+
+- **With your organization's own OAuth app.** You create it at the vendor and paste
+  its Client ID and client secret.
+- **By letting the vendor register Future AGI.** Nothing is created by hand. The page
+  names the address that Future AGI registers at and asks first.
+
+The second way is off on every deployment, Cloud and self-hosted, until an operator
+turns it on. The backend reads the switch, not the gateway:
+
+| Environment variable                   | Default | What `true` does                                                                                     |
+| -------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| `AGENTCC_MCP_APP_REGISTRATION_ENABLED` | off     | An Owner or Admin can set up an app whose vendor registers Future AGI, or reads its client document. |
+
+It also needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Turned off again, no new sign-in
+starts for an app that was set up this way; accounts that are connected go on working
+until they are disconnected. Set it where you set the Call log switches above.
+
+A sign-in works only when the deployment can finish it and use the account. If
+something is missing, the sign-in does not start and says so:
+
+- **An https address.** The vendor sends people back to `BASE_URL`, so that must be
+  `https://`, or `http://localhost` on your own machine.
+- **The gateway's way to the accounts.** Set `AGENTCC_MCP_DJANGO_SECRET` for the
+  backend and the gateway, and `AGENTCC_MCP_DJANGO_BASE_URL` for the gateway.
+
+If a proxy lets only some paths through, let through everything below
+`/agentcc/mcp/connect/callback/`, and `/agentcc/mcp/connect/client.json` with everything
+below `/agentcc/mcp/connect/client/`. A vendor that does not name itself in its answer
+has an address of its own there, so that no other vendor's answer is taken for its own.
+
+Not every vendor works with every install:
+
+- Some send people back to public https addresses only.
+- Some read Future AGI's client document, so they must reach your `BASE_URL` from the
+  internet.
+- Some admit only apps they have approved. The page says so before the set-up.
 
 ### Known issues when a gate ships OFF
 

@@ -213,7 +213,7 @@ MoreItem.propTypes = {
 
 /**
  * The group panel's footer: Why different? on the left, then ⋯ (Rename,
- * Split, Merge into, Ask about these, Explain in Reports, Open in
+ * Split, Merge into, Ask about these, Explain in Insights, Open in
  * Sessions), then the main action: Open topic, or Ask about these for a
  * group with no topic page. A failing part offers Split and Select it.
  */
@@ -291,7 +291,7 @@ export function PanelFooter({
     routed && go && ["solar:chat-round-line-linear", "Ask about these", ask],
     go && [
       "solar:stars-minimalistic-linear",
-      "Explain in Reports",
+      "Explain in Insights",
       () => handoffs.report(points),
     ],
     go && [

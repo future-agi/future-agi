@@ -418,6 +418,11 @@ def start_create_script_scenario_workflow_sync(
     return workflow_id
 
 
+def create_graph_scenario_workflow_id(scenario_id: str) -> str:
+    """Canonical Temporal workflow id for graph scenario creation."""
+    return f"create-graph-scenario-{scenario_id}"
+
+
 async def start_create_graph_scenario_workflow(
     validated_data: Dict[str, Any],
     scenario_id: str,
@@ -435,7 +440,7 @@ async def start_create_graph_scenario_workflow(
     Returns:
         Workflow ID
     """
-    workflow_id = f"create-graph-scenario-{scenario_id}"
+    workflow_id = create_graph_scenario_workflow_id(scenario_id)
 
     await start_workflow_async(
         CreateGraphScenarioWorkflow,
@@ -458,7 +463,7 @@ def start_create_graph_scenario_workflow_sync(
     task_queue: str = "tasks_xl",
 ) -> str:
     """Synchronous version of start_create_graph_scenario_workflow."""
-    workflow_id = f"create-graph-scenario-{scenario_id}"
+    workflow_id = create_graph_scenario_workflow_id(scenario_id)
 
     start_workflow_sync(
         CreateGraphScenarioWorkflow,
@@ -475,6 +480,7 @@ def start_create_graph_scenario_workflow_sync(
 
 
 __all__ = [
+    "create_graph_scenario_workflow_id",
     # Scenario Generation
     "start_scenario_generation_workflow",
     "start_scenario_generation_workflow_sync",

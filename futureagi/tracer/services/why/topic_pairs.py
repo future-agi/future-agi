@@ -27,7 +27,10 @@ The failing session's turn is the reply of the exchange the session broke
 on (its ``broke_turn``), else its last reply; the other session's reply to
 the same tool the failing reply answers (else its reply of that same
 exchange) is marked as the one it differs from, and a pair whose other
-session got that tool's reply is preferred. Each side keeps at
+session got that tool's reply is preferred. A recorded call is one exchange
+of many replies, the last often only a goodbye: the failing one's turn is the
+reply its reading quotes and the other's the reply to the same tool, and a
+pair where one of the two isn't known is no example. Each side keeps at
 most ``pairs.MAX_TURNS`` turns around the marked one. Only some sessions keep
 their spans, so up to ``MAX_TRIES`` worse pairs are read for one whose two
 transcripts can both be shown. Each side names its trace (the trace of the
@@ -53,7 +56,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_api_read_unavailable_error,
 )
 from tracer.services.clickhouse.v2.query_builders import why_behaviour
-from tracer.services.topics import measures, transcript
+from tracer.services.topics import measures, store, transcript
 from tracer.services.why import events, pairs, topic_compare, topic_series
 from tracer.services.why.lanes import utc
 
@@ -268,7 +271,15 @@ def _texts(project, unit: str, unit_ids: list[str]) -> dict[str, Any]:
     }
 
 
-def _messages(text, unit: str, broke_turn) -> list[dict] | None:
+def _quotes(project, unit: str, unit_ids: set[str]) -> dict[str, list]:
+    """What each unit's reading quoted, by unit id."""
+    if not unit_ids:
+        return {}
+    facts = store.facts(project, unit=unit, unit_ids=unit_ids)
+    return dict(facts.values_list("unit_id", "quotes"))
+
+
+def _messages(text, unit: str, broke_turn, quotes=None) -> list[dict] | None:
     """A unit's messages, each speaker's words masked; None when its text
     cannot be shown."""
     if text is None or getattr(text, "content_unavailable", False):
@@ -277,22 +288,26 @@ def _messages(text, unit: str, broke_turn) -> list[dict] | None:
     if not content.strip():
         return None
     found = []
-    for message in transcript.parse_turns(content, unit=unit, broke_turn=broke_turn):
+    for message in transcript.parse_turns(
+        content, unit=unit, broke_turn=broke_turn, quotes=quotes
+    ):
         words = pairs._read(str, message["text"])
         if words and message["role"] in ROLES:
             found.append({**message, "text": words})
     return found or None
 
 
-def _marked(messages: list[dict], exchange: int | None) -> int | None:
-    """Where the turn to mark is: the reply that broke, else the last reply
-    of ``exchange``, else the last reply."""
+def _marked(messages: list[dict], exchange: int | None, call: bool) -> int | None:
+    """Where the turn to mark is: the reply that broke, else, unless it is a
+    ``call``, the last reply of ``exchange``, else the last reply."""
     replies = [i for i, m in enumerate(messages) if m["role"] == "agent"]
     if not replies:
         return None
     broke = [i for i in replies if messages[i].get("broke")]
     if broke:
         return broke[0]
+    if call:
+        return None
     if exchange is not None:
         own = [i for i in replies if messages[i].get("turn") == exchange]
         if own:
@@ -450,21 +465,29 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
             raise
         return None
     one = measures.unit_words(project, unit)["one"]
+    calls = {
+        unit_id
+        for unit_id, text in texts.items()
+        if transcript.holds_call(getattr(text, "content", ""))
+    }
+    quotes = _quotes(project, unit, calls & {str(p["b"]["unit_id"]) for p in tries})
     readable = []
     for pair in tries:
         a, b = pair["a"], pair["b"]
-        failed = _messages(texts.get(str(b["unit_id"])), unit, b.get("broke_turn"))
-        passed = _messages(texts.get(str(a["unit_id"])), unit, None)
+        a_id, b_id = str(a["unit_id"]), str(b["unit_id"])
+        failed = _messages(texts.get(b_id), unit, b.get("broke_turn"), quotes.get(b_id))
+        passed = _messages(texts.get(a_id), unit, None)
         if failed is None or passed is None:
             continue
-        at_b = _marked(failed, None)
+        at_b = _marked(failed, None, b_id in calls)
         if at_b is None:
             continue
         # The other session's reply to the same tool, when it got one, is
         # the turn the failing reply differs from; else its reply of the
         # same exchange.
-        same = _answer_to(passed, _tool_answered(failed, at_b))
-        at_a = same if same is not None else _marked(passed, failed[at_b].get("turn"))
+        at_a = same = _answer_to(passed, _tool_answered(failed, at_b))
+        if same is None:
+            at_a = _marked(passed, failed[at_b].get("turn"), a_id in calls)
         if at_a is None:
             continue
         readable.append((same is None, a, b, failed, passed, at_a, at_b))

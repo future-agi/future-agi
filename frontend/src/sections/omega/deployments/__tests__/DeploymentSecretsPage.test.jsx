@@ -128,6 +128,22 @@ describe("Secrets page", () => {
     expect(screen.getByTestId("add-secret")).toBeInTheDocument();
   });
 
+  it("never says of a secret that was read that nothing used it yet", async () => {
+    const api = fakeApi({
+      credentials: vi.fn(async () => [
+        credential({ bindingCount: 0, lastUsedAt: at(10) }),
+      ]),
+    });
+    render(api);
+    const row = await screen.findByTestId("secret-row");
+    expect(row).toHaveTextContent("last read 10 min ago");
+    expect(row).toHaveTextContent("Not used now");
+    await userEvent.click(within(row).getByTestId("delete-secret"));
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent("Nothing uses it now.");
+    expect(document.body).not.toHaveTextContent(/used? it yet|used yet/);
+  });
+
   it("adds a secret once, keyed, then forgets the value", async () => {
     const vault = vaultFake();
     const api = fakeApi({
@@ -530,7 +546,7 @@ describe("Secrets page", () => {
     );
     expect(
       await screen.findByTestId("deployment-error-state"),
-    ).toHaveTextContent("Only workspace owners and admins can do this");
+    ).toHaveTextContent("Only owners and admins of the organization can do this");
     expect(screen.queryByTestId("secrets-empty")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Add secret" }),

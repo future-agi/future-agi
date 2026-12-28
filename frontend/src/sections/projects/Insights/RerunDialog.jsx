@@ -120,13 +120,13 @@ function RerunForm({
     "The report could not be started.",
     "Couldn't start right now. Try again in a moment.",
   );
-  const run = () =>
-    starting.run(async () => {
-      // The server reads the rows a scope of filters matches, its preset
-      // window moved to the moment the run starts.
-      const runScope = sameRows ? base : storedScope(reanchorScope(scope));
-      const population = sameRows ? remembered : undefined;
-      const created = await startRun(
+  const run = async () => {
+    // The server reads the rows a scope of filters matches, its preset
+    // window moved to the moment the run starts.
+    const runScope = sameRows ? base : storedScope(reanchorScope(scope));
+    const population = sameRows ? remembered : undefined;
+    const created = await starting.run((signal) =>
+      startRun(
         buildRerunPayload({
           projectId,
           configId: config.id,
@@ -135,15 +135,17 @@ function RerunForm({
           sampleSize,
           resetTaxonomy: rediscover,
         }),
-      );
-      if (sameRows) rememberPopulation(config.id, population);
-      queryClient.invalidateQueries({
-        queryKey: insightsKeys.config(config.id),
-      });
-      queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
-      onStarted(created.config_id, created.run_id);
-      return created;
+        signal,
+      ),
+    );
+    if (!created) return;
+    if (sameRows) rememberPopulation(config.id, population);
+    queryClient.invalidateQueries({
+      queryKey: insightsKeys.config(config.id),
     });
+    queryClient.invalidateQueries({ queryKey: ["insights", "configs"] });
+    onStarted(created.config_id, created.run_id);
+  };
 
   const busy = starting.state.status === "busy";
   // What the run costs, and whether the credits left pay for it.

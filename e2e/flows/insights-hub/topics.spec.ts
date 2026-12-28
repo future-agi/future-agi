@@ -24,7 +24,7 @@ test('INSIGHTSHUB-E2E-003: Insights opens Topics first and protects unlicensed r
     ],
     browserChecks: [
       'The picker opens at /dashboard/insights/topics and the selected project shows Upgrade to use Topics.',
-      'Topics, Ask and Reports remain visible and marked Enterprise.',
+      'The Topics, Ask and Insights tabs remain visible and marked Enterprise.',
       'No requests fetch reports, Topics data or change explanations.',
     ],
   }),
@@ -62,9 +62,9 @@ test('INSIGHTSHUB-E2E-003: Insights opens Topics first and protects unlicensed r
     // (routes/sections/dashboard.jsx, CapabilityGate preview="topics").
     await ui(page.getByRole('heading', { name: 'Upgrade to use Topics', exact: true })).toBeVisible();
     await ui(page).toHaveURL(url => url.pathname === topicsPath(project.id));
-    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Reports), Enterprise feature$/ });
+    const buttons = insightsTabs(page).getByRole('button', { name: /^(Topics|Ask|Insights), Enterprise feature$/ });
     await ui(buttons).toHaveCount(3);
-    for (const [index, label] of ['Topics', 'Ask', 'Reports'].entries()) {
+    for (const [index, label] of ['Topics', 'Ask', 'Insights'].entries()) {
       await ui(buttons.nth(index)).toHaveAccessibleName(`${label}, Enterprise feature`);
     }
     await ui(buttons.first()).toHaveAttribute('aria-pressed', 'true');

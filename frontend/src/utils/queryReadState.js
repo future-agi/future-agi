@@ -33,6 +33,16 @@ export const ATTRIBUTE_LOOKUP_UNAVAILABLE_MESSAGE =
 export const QUERY_FAILED_RETRY_MESSAGE =
   "We couldn't load this data. Please retry in a moment.";
 
+// A chart or Agent graph of a topic with more sessions than it can show is
+// refused: a retry cannot help, a shorter time range can.
+const TOPIC_TOO_LARGE_CODE = "topic_too_large";
+
+/** The server's words for a chart it refuses for good; null for any other error. */
+export const getChartRefusalMessage = (error) => {
+  const body = error?.response?.data ?? error;
+  return body?.code === TOPIC_TOO_LARGE_CODE ? body.message || null : null;
+};
+
 export const AGGREGATION_PREPARING_MESSAGE = "Loading results…";
 
 export const AGGREGATION_POLLING_PAUSED_MESSAGE =

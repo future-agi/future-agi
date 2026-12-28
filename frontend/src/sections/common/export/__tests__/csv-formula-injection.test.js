@@ -49,4 +49,31 @@ describe("CSV formula injection neutralization (OME-1854)", () => {
     expect(dataLine).toContain(",-42.5,");
     expect(dataLine).toContain(",normal text");
   });
+
+  const written = (text) =>
+    toCsv([{ v: text }], ["v"]).slice("v\r\n".length, -"\r\n".length);
+
+  it.each(["-0.5", "+4915123456", "-3", "-.5", "-1e-3", "-5%", "+2.", "-"])(
+    "keeps %s, a number or a lone sign that a cell holds as text",
+    (text) => {
+      expect(written(text)).toBe(text);
+    },
+  );
+
+  it("keeps a number with thousands separators or a line break after it", () => {
+    expect(written("-1,234.50")).toBe('"-1,234.50"');
+    expect(written("-0.5\n")).toBe('"-0.5\n"');
+  });
+
+  it.each([
+    "- first point",
+    "-1+cmd|calc",
+    "+1 555 0100",
+    "-A1",
+    "--5",
+    "=5",
+    "@handle",
+  ])("still marks %s, which starts a formula", (text) => {
+    expect(written(text)).toBe(`'${text}`);
+  });
 });

@@ -246,3 +246,110 @@ describe("a refused schedule request shows the server's reason", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(REFUSAL);
   });
 });
+
+const validation = (message, attr = "private_key") => ({
+  statusCode: 400,
+  type: "validation_error",
+  code: "invalid",
+  detail: message,
+  message,
+  result: message,
+  details: { [attr]: [message] },
+  attr,
+});
+
+const snowflakeSchedule = {
+  ...daily,
+  id: "sched-sf-1",
+  format: "parquet",
+  destination: {
+    type: "snowflake",
+    account: "acme-xy12345",
+    user: "export_bot",
+    warehouse: "compute_wh",
+    database: "analytics",
+    schema: "public",
+    table: "observe_rows",
+  },
+};
+
+describe("a validation error on a schedule mutation shows the API field message", () => {
+  it("on warehouse edit with interceptor spread shape", async () => {
+    const serverMessage =
+      "private_key: Paste the RSA private key (PEM) registered for the Snowflake user.";
+    get.mockResolvedValueOnce({ data: { results: [snowflakeSchedule] } });
+    renderButton();
+    fireEvent.click(screen.getByRole("button", { name: "Manage schedules" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Export schedules",
+    });
+    await within(dialog).findByText(
+      /snowflake:\/\/acme-xy12345\/analytics\.public\.observe_rows/,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Edit / }));
+    const keyField = await screen.findByLabelText("Private key (PEM)");
+    fireEvent.change(keyField, { target: { value: "not a key" } });
+    patch.mockRejectedValueOnce(validation(serverMessage));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(serverMessage);
+    expect(alert).not.toHaveTextContent("Check the destination and retry.");
+  });
+
+  it("on S3 edit with raw Axios response shape", async () => {
+    const serverMessage =
+      "destination: bucket: This value does not match the required pattern.";
+    const dialog = await openSchedules();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Edit / }));
+    const bucket = await screen.findByLabelText("Bucket");
+    fireEvent.change(bucket, { target: { value: "AB" } });
+    patch.mockRejectedValueOnce({
+      response: { status: 400, data: { message: serverMessage } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(serverMessage);
+  });
+
+  it("on the enable toggle", async () => {
+    const serverMessage = "fields: Unknown export field: removed_col";
+    const dialog = await openSchedules();
+    patch.mockRejectedValueOnce(validation(serverMessage, "fields"));
+    fireEvent.click(within(dialog).getByRole("switch", { name: /enabled/i }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(serverMessage);
+    expect(alert).not.toHaveTextContent("Please retry.");
+  });
+
+  it("on create", async () => {
+    const serverMessage =
+      "destination: bucket: This value does not match the required pattern.";
+    renderScheduleDialog();
+    await screen.findByLabelText("Trace Name");
+    fill([
+      ["Bucket", "AB"],
+      ["Region", "us-east-1"],
+      ["Access key ID", "key-id"],
+      ["Secret access key", "key-value"],
+    ]);
+    post.mockRejectedValueOnce(validation(serverMessage, "destination"));
+    fireEvent.click(screen.getByRole("button", { name: "Create schedule" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(serverMessage);
+  });
+
+  it("keeps the generic fallback for 5xx responses with internal details", async () => {
+    const dialog = await openSchedules();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Edit / }));
+    const prefix = await screen.findByLabelText("Prefix");
+    fireEvent.change(prefix, { target: { value: "walk/next/" } });
+    patch.mockRejectedValueOnce({
+      statusCode: 500,
+      result: "Code: 159. DB::Exception: Query exceeded memory limit",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Could not update export schedule. Check the destination and retry.",
+    );
+    expect(alert).not.toHaveTextContent("DB::Exception");
+  });
+});

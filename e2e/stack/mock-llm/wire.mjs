@@ -47,11 +47,31 @@ const start = (res) =>
 const event = (res, type, body) =>
   res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...body })}\n\n`);
 
+// The Omega runtime tells its model the time in a line of its own: in front of a
+// person's message and behind a step's result, or as a text part there. No person
+// wrote it, so the mock answers as if it was not there.
+const CLOCK_LINE =
+  /^\[Clock of the app, [^\]\n]*\]\n\n|\n\n\[Clock of the app, [^\]\n]*\]$/g;
+const CLOCK_PART = /^\[Clock of the app, [^\]\n]*\]$/;
+
+/** A message's content as it was written; the same value when it has no such line. */
+export function withoutClock(content) {
+  if (typeof content === "string") return content.replace(CLOCK_LINE, "");
+  if (!Array.isArray(content)) return content;
+  return content
+    .filter((part) => part?.type !== "text" || !CLOCK_PART.test(part.text))
+    .map((part) =>
+      part?.type === "tool_result"
+        ? { ...part, content: withoutClock(part.content) }
+        : part,
+    );
+}
+
 export function nativeReply(req, res, path, body, options = {}) {
   const { usage: mode, thinking, image, cost, served } = options;
   if (path === "/v1/messages") {
     const model = served ?? body.model ?? "claude-fixture";
-    const text = `echo: ${JSON.stringify(body.messages?.at(-1)?.content ?? "")}`;
+    const text = `echo: ${JSON.stringify(withoutClock(body.messages?.at(-1)?.content) ?? "")}`;
     const usage = usageFields("anthropic", mode, false, cost);
     const message = {
       id: "msg-e2e",
