@@ -55,15 +55,37 @@ SCORE_ANSWER_KEYS_BY_TYPE = {
     "categorical": ("selected",),
     "text": ("text", "value"),
 }
-# The words a stored thumbs answer is up or down by, matched lowercased.
+# The words a stored thumbs answer is up or down by, matched as ``thumbs_word``
+# gives them (SQL readers trim THUMBS_TRIM with BTRIM, then lowercase).
+# TODO: public_query.scores.normalize_score_value still keeps its own sets,
+# which also take yes/no.
 THUMBS_UP_WORDS = frozenset({"up", "true", "1"})
 THUMBS_DOWN_WORDS = frozenset({"down", "false", "0"})
+THUMBS_TRIM = " \t\n\r\x0b\x0c"
 SCORE_ANSWER_TYPES = frozenset(SCORE_ANSWER_KEYS_BY_TYPE)
 SCORE_ANSWER_KEYS = frozenset({"filter_type", "filter_op", "filter_value"})
 # A histogram bar is a closed lower and an open upper bound.
 SCORE_ANSWER_MAX_CONDITIONS = 2
 # Scores on Observe objects; dataset rows, prompt runs and calls are not here.
 OBSERVE_SCORE_SOURCE_TYPES = ("trace", "observation_span", "trace_session")
+
+
+def thumbs_word(answer: str) -> str:
+    """A stored thumbs word as the word sets are matched: trimmed, lowercased."""
+    return answer.strip(THUMBS_TRIM).lower()
+
+
+def thumb_of(answer: Any) -> str | None:
+    """A stored thumbs answer as "up" or "down" (true is up), else None."""
+    if isinstance(answer, bool):
+        return "up" if answer else "down"
+    if isinstance(answer, str):
+        word = thumbs_word(answer)
+        if word in THUMBS_UP_WORDS:
+            return "up"
+        if word in THUMBS_DOWN_WORDS:
+            return "down"
+    return None
 
 
 def _instant(value: Any, field: str) -> datetime:

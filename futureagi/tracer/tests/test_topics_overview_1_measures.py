@@ -14,8 +14,10 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
+from model_hub.models.choices import AnnotationTypeChoices
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import TopicConfig, TopicSessionFact
+from tracer.services import score_analytics
 from tracer.services.topics import measures, store
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
@@ -330,7 +332,9 @@ def test_the_database_pick_counts_both_forms_of_a_key(observe_project, monkeypat
         # Catches an up/down swap of any one word set.
         (["False", "0", "down", "true"], (0.75, 4)),
         # Stored text that is not a vote word is no vote.
-        (["False", "0", "down", "true", "no", " down"], (0.75, 4)),
+        (["False", "0", "down", "true", "no", "yes", "do wn"], (0.75, 4)),
+        # Padded words are trimmed, as score analytics reads them.
+        (["False", "0", "down", "true", " down", "UP\n"], (4 / 6, 6)),
     ],
 )
 def test_the_span_drawers_stored_shapes_are_votes(observe_project, stored, expected):
@@ -342,6 +346,24 @@ def test_the_span_drawers_stored_shapes_are_votes(observe_project, stored, expec
         pytest.approx(rate),
         n,
     )
+
+
+def test_a_padded_word_vote_is_found_past_the_sample(observe_project, monkeypatch):
+    facts = votes_on(observe_project, "annotation.Thumbs", [" down", "Up\t"])
+    monkeypatch.setattr(measures, "SAMPLE_SIZE", 0)
+    assert measures._voted_key(facts.order_by("-started_at")) == "annotation.Thumbs"
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [True, False, "up", "DOWN", " down", "Up\n", "1", "0", "yes", "no", "maybe", 3],
+)
+def test_topics_votes_read_thumbs_as_score_analytics_does(stored):
+    thumb = score_analytics.categorical_values(
+        {"value": stored}, AnnotationTypeChoices.THUMBS_UP_DOWN.value
+    )
+    vote = measures.vote_of(stored)
+    assert thumb == ([] if vote is None else ["down" if vote == 1.0 else "up"])
 
 
 def test_non_vote_values_and_keys_are_not_votes(observe_project):

@@ -26,11 +26,7 @@ from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
-from tracer.utils.score_filter import (
-    SCORE_ANSWER_KEYS_BY_TYPE,
-    THUMBS_DOWN_WORDS,
-    THUMBS_UP_WORDS,
-)
+from tracer.utils.score_filter import SCORE_ANSWER_KEYS_BY_TYPE, thumb_of
 
 _eval_agreement_stats: Any
 try:
@@ -243,22 +239,10 @@ def text_value(value):
     return text if stats.nonblank(text) else None
 
 
-def _thumb(answer):
-    if isinstance(answer, bool):
-        return "up" if answer else "down"
-    if isinstance(answer, str):
-        lowered = answer.strip().lower()
-        if lowered in THUMBS_UP_WORDS:
-            return "up"
-        if lowered in THUMBS_DOWN_WORDS:
-            return "down"
-    return None
-
-
 def categorical_values(value, label_type):
     """Every chosen value of one answer (a multi-choice answer has several)."""
     if label_type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
-        thumb = _thumb(held_answer(value, "thumbs"))
+        thumb = thumb_of(held_answer(value, "thumbs"))
         return [thumb] if thumb else []
     selected = held_answer(value, "categorical")
     if isinstance(selected, str):

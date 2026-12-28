@@ -52,7 +52,13 @@ from django.db.models.lookups import Exact
 from django.utils import timezone
 
 from tracer.services.topics import freshness
-from tracer.utils.score_filter import THUMBS_DOWN_WORDS, THUMBS_UP_WORDS
+from tracer.utils.score_filter import (
+    THUMBS_DOWN_WORDS,
+    THUMBS_TRIM,
+    THUMBS_UP_WORDS,
+    thumb_of,
+    thumbs_word,
+)
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -88,8 +94,8 @@ ATTR_PREFIX = "attr:"
 # The resolved id of a thumbs annotation's votes (``votes_id``): never
 # accepted from a request (``parse_id``), only from ``votes_measure``.
 VOTES_PREFIX = "thumbs:"
-# A thumbs annotation's stored word as a vote, matched lowercased and
-# untrimmed in SQL and Python alike: 1.0 down, 0.0 up.
+# A thumbs annotation's stored word as a vote, matched as ``thumbs_word``
+# gives it in SQL and Python alike: 1.0 down, 0.0 up.
 VOTE_WORDS: dict[str, float] = {
     **dict.fromkeys(sorted(THUMBS_DOWN_WORDS), 1.0),
     **dict.fromkeys(sorted(THUMBS_UP_WORDS), 0.0),
@@ -556,7 +562,7 @@ def vote_value(key: str, prefix: str):
             Exact(_typeof(value), Value("string")),
             then=Case(
                 *(
-                    When(Exact(Lower(text), Value(word)), then=Value(vote))
+                    When(Exact(_thumbs_word(text), Value(word)), then=Value(vote))
                     for word, vote in VOTE_WORDS.items()
                 ),
                 default=Value(None),
@@ -568,13 +574,17 @@ def vote_value(key: str, prefix: str):
     )
 
 
+def _thumbs_word(text):
+    """``thumbs_word`` in SQL."""
+    return Lower(
+        Func(text, Value(THUMBS_TRIM), function="BTRIM", output_field=CharField())
+    )
+
+
 def vote_of(raw: Any) -> float | None:
     """One unit's thumbs annotation vote from its stored value: true is up."""
-    if isinstance(raw, bool):
-        return 0.0 if raw else 1.0
-    if isinstance(raw, str):
-        return VOTE_WORDS.get(raw.lower())
-    return None
+    thumb = thumb_of(raw)
+    return None if thumb is None else (1.0 if thumb == "down" else 0.0)
 
 
 def _eval_entry(eval_id: str, prefix: str):
@@ -820,7 +830,7 @@ def _vote_form(value: Any) -> str | None:
     else None."""
     if isinstance(value, bool):
         return "bool"
-    if isinstance(value, str) and value.lower() in VOTE_WORDS:
+    if isinstance(value, str) and thumbs_word(value) in VOTE_WORDS:
         return "word"
     return None
 
@@ -967,12 +977,12 @@ def _voted_key(newest) -> str | None:
     looked = newest.filter(started_at__gte=edge[0]) if edge else newest
     sql, params = store.sql_of(looked.order_by().values(v_attrs=F("attrs")))
     thumb = "%thumb%"
-    # The value's form, as ``_vote_form`` gives it (the words come first:
-    # they are bound in the select list, before the facts' query).
+    # The value's form, as ``_vote_form`` gives it (the trim and the words
+    # come first: they are bound in the select list, before the facts' query).
     form = (
         "CASE WHEN jsonb_typeof(e.value) = 'boolean' THEN 'bool' "
         "WHEN jsonb_typeof(e.value) = 'string' "
-        "AND LOWER(e.value #>> '{}') = ANY(%s) THEN 'word' END"
+        "AND LOWER(BTRIM(e.value #>> '{}', %s)) = ANY(%s) THEN 'word' END"
     )
     with connections[newest.db].cursor() as cursor:
         cursor.execute(
@@ -983,7 +993,7 @@ def _voted_key(newest) -> str | None:
             "AND jsonb_typeof(e.value) IN ('boolean', 'string') "
             "AND e.key ILIKE %s "
             "GROUP BY 1, 2",
-            (list(VOTE_WORDS), *params, thumb, thumb),
+            (THUMBS_TRIM, list(VOTE_WORDS), *params, thumb, thumb),
         )
         found = cursor.fetchall()
     # A key's two forms are two rows: summed, never one kept over the other.
