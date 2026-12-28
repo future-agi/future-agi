@@ -122,7 +122,10 @@ describe("Round-five publisher action state", () => {
         ).toBeDisabled(),
       );
       expect(other).toHaveValue("Other field draft");
-      expect(posted()[0].data).toEqual({ note: "This action's text." });
+      expect(posted()[0].data).toEqual({
+        note: "This action's text.",
+        ...(action === "unsuspend" ? { shownEntries: [] } : {}),
+      });
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     },
   );

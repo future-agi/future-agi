@@ -65,7 +65,13 @@ function Actions({ publisher }) {
   const blocked = publisher.blockedFromComingBack || [];
   const tooLate = publisher.tooLateToBringBack || [];
   const yanked = publisher.blockedYankedVersions || [];
-  const free = publisher.freeAfterThis || [];
+  const elsewhere = publisher.waitingElsewhere || [];
+  const free =
+    (bringBack ? publisher.freeAfterThis : publisher.freeIfLeftRemoved) || [];
+  // Those that wait on, because leaving these removed keeps their files blocked.
+  const held = (publisher.freeAfterThis || []).filter(
+    (name) => !free.includes(name),
+  );
   const box = CONFIRM[confirming];
   const disabled = !note.trim() || act.isPending;
   const verificationDisabled = !message.trim() || act.isPending;
@@ -83,6 +89,7 @@ function Actions({ publisher }) {
         handle: publisher.handle,
         action,
         note: value,
+        ...(action === "unsuspend" ? { shownEntries: removed } : {}),
         ...(action === "unsuspend" && removed.length
           ? { restoreEntries: bringBack }
           : {}),
@@ -178,7 +185,9 @@ function Actions({ publisher }) {
               variant="outlined"
               disabled={disabled}
               onClick={() => {
-                if (!removed.length && !blocked.length && !tooLate.length) {
+                if (
+                  ![removed, blocked, tooLate, elsewhere].some((l) => l.length)
+                ) {
                   run("unsuspend");
                   return;
                 }
@@ -235,6 +244,14 @@ function Actions({ publisher }) {
                 {`${blocked.length === 1 ? "One entry stays" : `${blocked.length} entries stay`} removed, because ${blocked.length === 1 ? "its" : "their"} files are on the blocklist: ${named(blocked)}. Look at the block on the Blocklist page and lift it only when it is wrong. Otherwise restore ${blocked.length === 1 ? "the entry on its page" : "each on its page"} later: a blocked version stays off the Hub then.`}
               </Typography>
             )}
+            {confirming === "unsuspend" && elsewhere.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`${elsewhere.length === 1 ? "One entry was" : `${elsewhere.length} entries were`} moved to a publisher that is suspended too: ${named(elsewhere)}. You can bring ${elsewhere.length === 1 ? "it" : "them"} back when that suspension ends.`}
+              </Typography>
+            )}
             {confirming === "unsuspend" && removed.length > 0 && (
               <Box sx={{ mt: 1 }}>
                 <FormControlLabel
@@ -268,12 +285,23 @@ function Actions({ publisher }) {
                     {`Yanked ${yanked.length === 1 ? "version" : "versions"} with files on the blocklist: ${named(yanked)}. ${yanked.length === 1 ? "It stays" : "They stay"} off the Hub until the block is lifted.`}
                   </Typography>
                 )}
-                {bringBack && free.length > 0 && (
-                  <Typography typography="s2" sx={{ mt: 1, overflowWrap: "anywhere" }}>
-                    {`${free.length === 1 ? "One entry" : `${free.length} entries`} with the same files stayed removed only because of this suspension: ${named(free)}. After this, restore ${free.length === 1 ? "it on its page" : "each on its page"}.`}
-                  </Typography>
-                )}
               </Box>
+            )}
+            {confirming === "unsuspend" && free.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`${free.length === 1 ? "One entry" : `${free.length} entries`} with the same files stayed removed only because of this suspension: ${named(free)}. After this, restore ${free.length === 1 ? "it on its page" : "each on its page"}.`}
+              </Typography>
+            )}
+            {confirming === "unsuspend" && held.length > 0 && (
+              <Typography
+                typography="s2"
+                sx={{ mt: 1, overflowWrap: "anywhere" }}
+              >
+                {`The files of ${held.length === 1 ? "one other entry" : `${held.length} other entries`} stay blocked while ${removed.length === 1 ? "the entry above stays" : "the entries above stay"} removed: ${named(held)}.`}
+              </Typography>
             )}
             {actionError}
           </>

@@ -98849,6 +98849,13 @@
                                 "restoreEntries": {
                                     "description": "Bring back the entries that this suspension removed, as they were",
                                     "type": "boolean"
+                                },
+                                "shownEntries": {
+                                    "description": "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
                                 }
                             }
                         }

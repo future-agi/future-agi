@@ -85539,6 +85539,12 @@ export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
     .describe(
       "Bring back the entries that this suspension removed, as they were",
     ),
+  shownEntries: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+    ),
 });
 
 export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({

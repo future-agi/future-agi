@@ -104759,6 +104759,8 @@ export type OmegaHubV1ReviewPublishersUnsuspendCreateBody = {
   note: string;
   /** Bring back the entries that this suspension removed, as they were */
   restoreEntries?: boolean;
+  /** The removedBySuspension of the page that was decided on. Refused with 409 when it has changed */
+  shownEntries?: string[];
 };
 
 export type OmegaHubV1ReviewPublishersUnverifyCreateBody = {
