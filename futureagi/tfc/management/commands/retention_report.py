@@ -3,6 +3,7 @@
 Usage:
     python manage.py retention_report
     python manage.py retention_report --json
+    python manage.py retention_report --recording-files
 
 Changes nothing, whether ``RETENTION_DELETES_DATA`` is on or off: what a look-up stores on
 its way, such as a first free subscription, is rolled back. ``hidden`` logs, eval results
@@ -13,6 +14,10 @@ Insight report that still holds its text is counted under ``rows``: its text wou
 contract of the organization promises. By such a line nothing may be deleted, unless the
 fewer days were saved in the product.
 
+``--recording-files`` also asks the storage for the recordings of hidden calls that
+are older than the days: how many files there are and their size, for each
+organization. No job takes these files, and this command does not either.
+
 Only the report goes to the output; the log goes to the error output (``manage.py``).
 """
 
@@ -20,12 +25,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
+from urllib3 import Retry, Timeout
 
 from tfc.retention_switch import Expired
 
@@ -90,6 +99,134 @@ def _all_expired(failed: set[str]) -> Iterator[Expired]:
     yield from expired_org_data(failed)
 
 
+_FILES_BATCH_SIZE = 500
+# The storage is not asked again after so many failures in a row.
+_STORAGE_FAILURES = 3
+_GB = 1_000_000_000
+
+
+@dataclass
+class RecordingFiles:
+    """The files of the hidden recordings of one organization past its ``days``."""
+
+    organization_id: str
+    days: int
+    files: int = 0
+    size_bytes: int = 0
+    # Files the storage did not answer for. They are not in the numbers above.
+    unread: int = 0
+    # Not in the numbers above either: a record that is not hidden has the same file.
+    still_used: int = 0
+    # Addresses that are not a file of this organization in our own storage.
+    not_ours: int = 0
+
+
+class _Storage:
+    """Asks for the size of files, and stops asking a storage that is away."""
+
+    def __init__(self) -> None:
+        from tfc.utils.storage_client import build_storage_client, storage_http_client
+
+        # The shared client waits for minutes, and tries five times.
+        self._client = build_storage_client(
+            storage_http_client(
+                timeout=Timeout(connect=5, read=30), retries=Retry(total=1)
+            )
+        )
+        self._failures = 0
+
+    def size(self, bucket: str, key: str) -> int | None:
+        """The bytes of the file, 0 when there is none, None when nobody can say."""
+        from minio.error import S3Error
+
+        if self._failures >= _STORAGE_FAILURES:
+            return None
+        try:
+            size = self._client.stat_object(bucket, key).size
+        except Exception as exc:  # noqa: BLE001 - the other files are still counted
+            if isinstance(exc, S3Error) and exc.code == "NoSuchKey":
+                self._failures = 0
+                return 0
+            logger.warning("retention_recording_size_unread", exc_info=True)
+            self._failures += 1
+            return None
+        self._failures = 0
+        return size
+
+
+def _hidden_recording_files(
+    org_id: str, days: int, storage: _Storage
+) -> RecordingFiles:
+    """Only reads. A file counts once, however many hidden records name it."""
+    from ee.usage.services.data_retention_enforcement import (
+        _expired_calls,
+        _expired_snapshots,
+        _has_recording_url_q,
+        is_owned_recording_object_key,
+        storage_target_from_recording_url,
+    )
+    from simulate.models.test_execution import CallExecution, CallExecutionSnapshot
+
+    found = RecordingFiles(org_id, days)
+    cutoff = timezone.now() - timedelta(days=days)
+    targets: set[tuple[str, str]] = set()
+    not_ours: set[str] = set()
+    hidden: tuple[tuple[Any, Any, tuple[str, ...]], ...] = (
+        (CallExecution, _expired_calls(org_id, cutoff), ("id", "call_metadata")),
+        (
+            CallExecutionSnapshot,
+            _expired_snapshots(org_id, cutoff),
+            ("call_execution_id", "call_execution__call_metadata"),
+        ),
+    )
+    addresses = ("recording_url", "stereo_recording_url")
+    for model, expired, call in hidden:
+        rows = model._base_manager.filter(expired, deleted=True).order_by()
+        for call_id, metadata, *urls in rows.values_list(*call, *addresses).iterator(
+            chunk_size=_FILES_BATCH_SIZE
+        ):
+            for url in filter(None, urls):
+                target = storage_target_from_recording_url(url)
+                if target is not None and is_owned_recording_object_key(
+                    target[1], org_id=org_id, call_id=call_id, call_metadata=metadata
+                ):
+                    targets.add(target)
+                else:
+                    not_ours.add(url)
+    found.not_ours = len(not_ours)
+    if not targets:
+        return found
+
+    used: set[tuple[str, str]] = set()
+    for model, organization in (
+        (CallExecution, "test_execution__run_test__organization_id"),
+        (
+            CallExecutionSnapshot,
+            "call_execution__test_execution__run_test__organization_id",
+        ),
+    ):
+        shown = model._base_manager.filter(
+            _has_recording_url_q(), deleted=False, **{organization: org_id}
+        ).order_by()
+        for urls in shown.values_list(*addresses).iterator(
+            chunk_size=_FILES_BATCH_SIZE
+        ):
+            for url in filter(None, urls):
+                target = storage_target_from_recording_url(url)
+                if target in targets:
+                    used.add(target)
+    found.still_used = len(used)
+
+    for bucket, key in sorted(targets - used):
+        size = storage.size(bucket, key)
+        if size is None:
+            found.unread += 1
+        elif size:
+            found.files += 1
+            found.size_bytes += size
+    return found
+
+
 def _live_view_turns() -> Expired:
     from simulate.services.live_view_retention import count_expired_live_view_turns
 
@@ -103,13 +240,99 @@ class Command(BaseCommand):
         parser.add_argument(
             "--json", action="store_true", help="One JSON object for each line"
         )
+        parser.add_argument(
+            "--recording-files",
+            action="store_true",
+            help="Also count the stored files of hidden recordings and their size",
+        )
 
     def handle(self, *args, **options):
         with transaction.atomic():
-            self._report(options)
+            recordings = self._report(options)
             transaction.set_rollback(True)
+        # Outside the transaction: the storage can take long to answer.
+        if options["recording_files"]:
+            self._report_files(recordings, options)
 
-    def _report(self, options) -> None:
+    def _report_files(self, recordings: list[Expired], options) -> None:
+        storage = _Storage()
+        columns = "{:<38}{:>6}{:>10}{:>14}{:>10}{:>12}{:>10}"
+        if not options["json"]:
+            self._line(
+                "Stored files of recordings that are hidden and older than the days. No "
+                "job takes them, and nothing was deleted now. Traces, evaluations and "
+                "exports that name such a file were not looked at."
+            )
+            self._line(
+                columns.format(
+                    "organization",
+                    "days",
+                    "files",
+                    "GB",
+                    "unread",
+                    "still used",
+                    "not ours",
+                )
+            )
+        total = RecordingFiles("", 0)
+        failed: set[str] = set()
+        for expired in recordings:
+            org_id = expired.organization_id
+            try:
+                found = _hidden_recording_files(org_id, expired.days, storage)
+            except Exception:  # noqa: BLE001 - the other organizations are still shown
+                logger.exception("retention_recording_files_unread", org_id=org_id)
+                failed.add(org_id)
+                if options["json"]:
+                    self._line(
+                        json.dumps(
+                            {
+                                "organization_id": org_id,
+                                "data": "hidden_recording_files",
+                                "unread": True,
+                            }
+                        )
+                    )
+                continue
+            total.files += found.files
+            total.size_bytes += found.size_bytes
+            total.unread += found.unread
+            if options["json"]:
+                self._line(
+                    json.dumps({"data": "hidden_recording_files", **asdict(found)})
+                )
+            else:
+                self._line(
+                    columns.format(
+                        org_id,
+                        found.days,
+                        found.files,
+                        f"{found.size_bytes / _GB:.3f}",
+                        found.unread,
+                        found.still_used,
+                        found.not_ours,
+                    )
+                )
+        if options["json"]:
+            return
+        at_least = "AT LEAST " if total.unread or failed else ""
+        self._line(
+            f"{at_least}{total.files} files, {total.size_bytes / _GB:.3f} GB."
+            + (
+                f" The storage did not answer for {total.unread} more."
+                if total.unread
+                else ""
+            )
+        )
+        if failed:
+            self._line(
+                "The files of these organizations could not be counted: "
+                + ", ".join(sorted(failed))
+            )
+
+    def _report(self, options) -> list[Expired]:
+        """Returns the lines of recordings that have hidden ones, or may have."""
+        recordings: list[Expired] = []
         failed: set[str] = set()
         windows = 0
         total = 0
@@ -138,6 +361,8 @@ class Command(BaseCommand):
             )
         for expired in _all_expired(failed):
             windows += 1
+            if expired.data == "simulation_recordings" and expired.hidden != 0:
+                recordings.append(expired)
             promised = None
             are_saved = False
             try:
@@ -165,7 +390,7 @@ class Command(BaseCommand):
         if options["json"]:
             for org_id in sorted(failed):
                 self._line(json.dumps({"organization_id": org_id, "unread": True}))
-            return
+            return recordings
         if given_up:
             self._line(
                 f"AT LEAST {total} rows would go. {given_up} of {windows} counts were "
@@ -195,6 +420,7 @@ class Command(BaseCommand):
                 "For these organizations some days cannot be read. What is not listed "
                 "above would stay: " + ", ".join(sorted(failed))
             )
+        return recordings
 
     def _show(self, expired: Expired, promised, are_saved: bool, options) -> None:
         oldest = expired.oldest.date().isoformat() if expired.oldest else None
