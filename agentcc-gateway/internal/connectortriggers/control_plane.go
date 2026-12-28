@@ -13,9 +13,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -717,6 +719,58 @@ func (c *ControlPlane) Resolve(ctx context.Context, scope Scope, connector, even
 		}
 	}
 	return b, nil
+}
+
+// ConnectedApp is a connection of an org whose events can start an agent.
+type ConnectedApp struct {
+	ConnectorID string     `json:"connectorId"`
+	Title       string     `json:"title"`
+	Events      []AppEvent `json:"events"`
+}
+
+// AppEvent is one event of a ConnectedApp. Delivery is "poll" when the gateway
+// fetches it, and "webhook" when the app has to send it here.
+type AppEvent struct {
+	EventDescriptor
+	Delivery string `json:"delivery"`
+}
+
+// ConnectedApps runs after admin authentication, like AdminScope, and lists
+// the connections of org that are signed in and have events, by their id. A
+// personal connection is not among them: it belongs to one person, and the
+// list is the org's.
+func (c *ControlPlane) ConnectedApps(ctx context.Context, r *http.Request, org string) ([]ConnectedApp, error) {
+	if c == nil || c.tenants == nil {
+		return nil, unavailable
+	}
+	if !c.authorizeAdminRequest(r) || !validSafeSegment(org) {
+		return nil, notFound
+	}
+	cfg, err := c.settings(org)
+	if err != nil {
+		return nil, err
+	}
+	out := []ConnectedApp{}
+	for _, id := range slices.Sorted(maps.Keys(cfg.MCP.Servers)) {
+		b, err := c.Resolve(ctx, Scope{Org: org}, id, "", "")
+		if errors.Is(err, notFound) {
+			continue // Switched off, personal, or without events.
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !b.Active {
+			continue
+		}
+		app := ConnectedApp{ConnectorID: id, Title: b.App.Name}
+		for _, e := range manifest.TriggerEvents(b.App, b.Provider, b.AdapterAuthorized) {
+			app.Events = append(app.Events, AppEvent{EventDescriptor{e.Event, e.Description, e.FilterSchema}, e.Delivery})
+		}
+		if len(app.Events) != 0 {
+			out = append(out, app)
+		}
+	}
+	return out, nil
 }
 
 // VendorVerificationKey returns the dedicated 32-byte vendor webhook HMAC key
