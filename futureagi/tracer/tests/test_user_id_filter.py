@@ -317,6 +317,29 @@ class EndUserAndIdColumnFilterTests(unittest.TestCase):
         self.assertNotIn("span_attr_str", sql)
         self.assertEqual(b._params.get("col_1"), "hash-abc")
 
+    def test_user_id_hash_null_ops_test_the_hash_on_the_dimension(self):
+        for op, outer in (
+            ("is_not_null", "trace_id IN ("),
+            ("is_null", "trace_id NOT IN ("),
+        ):
+            with self.subTest(op=op):
+                b = ClickHouseFilterBuilder(
+                    table="spans", project_id="11111111-1111-4111-8111-111111111111"
+                )
+                sql = b._build_condition(
+                    col_id="user_id_hash",
+                    col_type=ClickHouseFilterBuilder.SYSTEM_METRIC,
+                    filter_type="text",
+                    filter_op=op,
+                    filter_value=None,
+                )
+                self.assertIsNotNone(sql)
+                self.assertTrue(sql.startswith(outer))
+                self.assertIn("FROM tracer_enduser", sql)
+                self.assertIn("project_id = %(project_id)s", sql)
+                self.assertIn("notEmpty(ifNull(user_id_hash, ''))", sql)
+                self.assertNotIn("00000000-0000-0000-0000-000000000000", sql)
+
     def test_trace_id_in_multi_value(self):
         b = self._build()
         sql = b._build_condition(

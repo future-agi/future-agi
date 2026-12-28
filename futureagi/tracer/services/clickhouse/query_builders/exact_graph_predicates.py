@@ -560,7 +560,11 @@ def _compile_end_user_filter(
     filter_type = config.get("filter_type") or config.get("filterType") or "text"
     filter_op = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
     filter_value = config.get("filter_value", config.get("filterValue"))
-    if filter_op in {"is_null", "is_not_null"}:
+    null_op = filter_op in {"is_null", "is_not_null"}
+    optional_column = (
+        dimension_column in ClickHouseFilterBuilderV2._ENDUSER_OPTIONAL_COLUMNS
+    )
+    if null_op and not optional_column:
         has_end_user = (
             f"NOT isNull(end_user_id) AND end_user_id != toUUID('{_ZERO_UUID}')"
         )
@@ -579,12 +583,17 @@ def _compile_end_user_filter(
         score_date_scope=False,
         span_date_scope=False,
     )
-    dimension_condition = builder._build_column_condition(  # noqa: SLF001
-        dimension_column,
-        str(filter_type),
-        positive_op,
-        filter_value,
-    )
+    if null_op:
+        dimension_condition = ClickHouseFilterBuilderV2._enduser_column_present(
+            dimension_column
+        )
+    else:
+        dimension_condition = builder._build_column_condition(  # noqa: SLF001
+            dimension_column,
+            str(filter_type),
+            positive_op,
+            filter_value,
+        )
     if not dimension_condition:
         raise UnsupportedFilterShapeError(
             f"end-user filter {column_id!r} did not produce a predicate"
@@ -610,6 +619,8 @@ def _compile_end_user_filter(
         "AND eu.is_deleted = 0 "
         f"AND ({dimension_condition}) GROUP BY eu.end_user_id))"
     )
+    if null_op:
+        return membership, filter_op == "is_not_null", params
     if filter_op in negative_to_positive:
         # Required=false makes trace mode compute ``max(membership) = 0`` and
         # span mode apply ``membership = 0``.  Negating the row predicate first

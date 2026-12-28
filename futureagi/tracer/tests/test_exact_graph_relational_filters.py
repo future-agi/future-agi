@@ -454,6 +454,36 @@ def test_null_end_user_filter_uses_direct_presence_without_relation_scan():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "filter_op,required", [("is_not_null", True), ("is_null", False)]
+)
+def test_user_id_hash_null_ops_test_the_hash_on_end_users(filter_op, required):
+    null_filter = {
+        "column_id": "user_id_hash",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": filter_op,
+            "filter_value": None,
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), null_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    assert plan.required_matches == (required,)
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM end_users AS eu FINAL") == 1
+    assert "notEmpty(ifNull(user_id_hash, ''))" in predicate
+    assert "NOT isNull(end_user_id)" not in predicate
+    assert plan.params["graph_filter_1_relation_project_id"] == PROJECT_ID
+
+
+@pytest.mark.unit
 def test_negative_global_annotator_is_existence_and_no_match_requirements():
     annotator_filter = {
         "column_id": "annotator",
