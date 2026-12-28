@@ -546,7 +546,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     overview=_spec(
-        {"events_over_time", "representative_total"},
+        {"events_over_time", "representative_total", "users_in_window"},
         pattern_summary=_spec({"insights"}, key_moments=_each(_spec())),
         representative_traces=_each(
             _spec(

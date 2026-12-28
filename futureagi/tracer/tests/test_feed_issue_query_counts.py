@@ -23,6 +23,7 @@ from tracer.serializers.feed import OverviewResponseSerializer
 from tracer.tests.test_feed_voice_provider import _make_cluster, _make_voice_project
 from tracer.tests.test_grouping_snapshot import _saved_report
 from tracer.types.feed_types import FeedListResponse, TrendPoint
+from tracer.utils import shared_trace_projection
 
 
 @pytest.fixture
@@ -146,6 +147,29 @@ def test_overview_counts_distinct_users_per_day_and_once_in_window(issue):
     # u1 is hit on both days: the window counts them once (2, not 3).
     assert overview.users_in_window == 2
     assert OverviewResponseSerializer(overview).data["users_in_window"] == 2
+
+
+def test_shared_overview_keeps_users_in_window_under_hide_io(issue, monkeypatch):
+    project = str(issue.project_id)
+    users = _seed_members_on_two_days(issue)
+    with (
+        patch.object(feed, "_passing_baseline_trace_ids", return_value=[]),
+        patch.object(feed, "_root_input_texts", return_value={}),
+        patch.object(feed, "get_reader") as get_reader,
+    ):
+        _users_reader(get_reader, users, project)
+        overview = feed.get_overview(issue.cluster_id, [project])
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: "hide_io")
+
+    shared = shared_trace_projection.project_shared_feed_payload(
+        {"overview": OverviewResponseSerializer(overview).data}, project
+    )
+
+    # A structural count, like the per-day users it sums: never hidden.
+    users_in_window = shared["overview"]["users_in_window"]
+    assert isinstance(users_in_window, int)
+    assert users_in_window == 2
+    assert [p["users"] for p in shared["overview"]["events_over_time"]] == [1, 2]
 
 
 def test_overview_and_trends_users_agree(issue):

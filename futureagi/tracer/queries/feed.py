@@ -1798,7 +1798,9 @@ def _fetch_events_over_time(
         .annotate(errors=Count("id", distinct=False))
         .order_by("bucket")
     )
-    users_by_day, users_in_window = _users_by_day(cluster_id, project_id, since)
+    users_by_day = _users_by_day(cluster_id, project_id, since)
+    window_traces, _ = _window_traces(cluster_id, project_id, since)
+    users_in_window = _users_affected_in_window(window_traces, project_id)
     points = [
         EventsOverTimePoint(
             date=row["bucket"].isoformat() if row["bucket"] else "",
@@ -3997,6 +3999,20 @@ def _member_ids_in_window(
     return trace_ids, session_ids
 
 
+def _window_traces(
+    cluster_id: str,
+    project_id: str,
+    since: datetime,
+    until: datetime | None = None,
+) -> tuple[list[str], list[str]]:
+    """(trace ids, session ids) in a window; session members add their rep trace."""
+    trace_ids, session_ids = _member_ids_in_window(
+        cluster_id, since, until, project_id=project_id
+    )
+    rep_traces = _session_rep_trace_map(session_ids, project_id).values()
+    return trace_ids + list(rep_traces), session_ids
+
+
 def _users_affected_in_window(
     trace_ids: list[str], project_id: str | None = None
 ) -> int:
@@ -4008,21 +4024,14 @@ def _users_affected_in_window(
         users_by_trace = reader.distinct_end_users_by_trace_ids(
             [str(t) for t in trace_ids], [project_id] if project_id else None
         )
-    return _distinct_users(users_by_trace)
-
-
-def _distinct_users(users_by_trace: dict) -> int:
-    """Distinct end users across a ``{trace_id: {end_user_id}}`` map."""
     all_users: set = set()
     for users in users_by_trace.values():
         all_users.update(users)
     return len(all_users)
 
 
-def _users_by_day(
-    cluster_id: str, project_id: str, since: datetime
-) -> tuple[dict, int]:
-    """(distinct end users per local day, distinct end users in the window).
+def _users_by_day(cluster_id: str, project_id: str, since: datetime) -> dict:
+    """Distinct end users per local day in the window.
 
     Cross-store: member rows (PG) give the (trace, day) pairs in the window,
     CH gives each trace's end users. A trace can have several current
@@ -4040,7 +4049,7 @@ def _users_by_day(
         .values_list("trace_id", "trace_session_id", "occurrence_at")
     )
     if not ect_rows_in_window:
-        return {}, 0
+        return {}
     # timezone.localtime matches TruncDate (active timezone), so these day
     # keys line up with the error and passing buckets.
     window_session_ids = [str(s) for t, s, _ in ect_rows_in_window if s and not t]
@@ -4069,10 +4078,7 @@ def _users_by_day(
             for bucket in buckets:
                 users_by_day.setdefault(bucket, set()).add(uid)
 
-    return (
-        {bucket: len(users) for bucket, users in users_by_day.items()},
-        _distinct_users(users_by_trace),
-    )
+    return {bucket: len(users) for bucket, users in users_by_day.items()}
 
 
 def _avg_eval_score(
@@ -4173,17 +4179,9 @@ def _fetch_trend_metrics(
     cur_start = now - window
     prev_start = cur_start - window
 
-    cur_trace_members, cur_sessions = _member_ids_in_window(
-        cluster_id, cur_start, project_id=project_id
-    )
-    prev_trace_members, prev_sessions = _member_ids_in_window(
-        cluster_id, prev_start, cur_start, project_id=project_id
-    )
-    cur_traces = cur_trace_members + list(
-        _session_rep_trace_map(cur_sessions, project_id).values()
-    )
-    prev_traces = prev_trace_members + list(
-        _session_rep_trace_map(prev_sessions, project_id).values()
+    cur_traces, cur_sessions = _window_traces(cluster_id, project_id, cur_start)
+    prev_traces, prev_sessions = _window_traces(
+        cluster_id, project_id, prev_start, cur_start
     )
 
     cur_total = _project_scope_total(project_id, cluster_source, cur_start, omega=omega)
@@ -4255,7 +4253,7 @@ def _fetch_events_over_time_with_passing(
     )
     errors_by_day: dict = {row["bucket"]: row["errors"] for row in err_rows}
 
-    users_by_day, _ = _users_by_day(cluster_id, project_id, since)
+    users_by_day = _users_by_day(cluster_id, project_id, since)
 
     # Project-wide passing investigations per day — context for
     # the dual-axis chart
