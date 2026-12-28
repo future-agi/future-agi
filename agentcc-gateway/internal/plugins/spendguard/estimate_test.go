@@ -101,8 +101,10 @@ func TestSpendGuardEstimateMatchesCreditsHold(t *testing.T) {
 			if res := credits.ProcessRequest(bg, held); res.Error != nil {
 				t.Fatalf("credits reserve: %v", res.Error)
 			}
-			if got <= 0 || got != held.Billing.HoldMicros {
-				t.Fatalf("spend guard estimate %d, credits hold %d", got, held.Billing.HoldMicros)
+			// The hold itself is the most the call can cost; the estimate is what
+			// a call without an answer is charged.
+			if estimate := models.NewAttemptPricing(&held.Billing).WithoutUsage(); got <= 0 || got != estimate || held.Billing.HoldMicros < got {
+				t.Fatalf("spend guard estimate %d, credits estimate %d and hold %d", got, estimate, held.Billing.HoldMicros)
 			}
 			if guarded.Billing.ReservePrice != nil || guarded.Metadata["billing_alert"] != "" {
 				t.Fatalf("the estimate wrote the request: reserve price %v, billing_alert %q",
@@ -163,5 +165,39 @@ func TestSpendGuardCountsAnUnpricedModelTheCreditsPluginRefuses(t *testing.T) {
 	if guarded.Billing.ReservePrice != nil || guarded.Metadata["billing_alert"] != "" {
 		t.Fatalf("the estimate wrote the request: reserve price %v, billing_alert %q",
 			guarded.Billing.ReservePrice, guarded.Metadata["billing_alert"])
+	}
+}
+
+// The credits plugin's larger default output limit does not count toward the
+// guard's caps: a request with no max_tokens counts as its smallest estimate.
+func TestSpendGuardDoesNotCountTheLargerDefaultLimit(t *testing.T) {
+	card := models.PriceCard{Prompt: 2e-6, Completion: 10e-6}
+	prices := func(string, string, string) (models.PriceCard, bool) { return card, true }
+	settings := creditsplugin.DefaultSettings()
+	hold := func(s creditsplugin.Settings) (held, estimate int64) {
+		ledger := creditsplugin.NewOrgLedger(billing.NewMemoryLedger())
+		ledger.SetMicros("org-e", 1<<40)
+		credits := creditsplugin.New(true, auth.NewKeyStore(config.AuthConfig{}))
+		credits.SetOrgLedger(ledger, true)
+		credits.SetSettings(s)
+		credits.SetPrices(prices)
+		credits.SetMaxOutput(func(string, string) int { return 128_000 })
+		rc := managedRC("org-e", "key_a", "hold", 380)
+		defer rc.Release()
+		rc.Request.MaxTokens = nil
+		if res := credits.ProcessRequest(bg, rc); res.Error != nil {
+			t.Fatal(res.Error)
+		}
+		return rc.Billing.HoldMicros, models.NewAttemptPricing(&rc.Billing).WithoutUsage()
+	}
+	larger, _ := hold(settings)
+	est := &Estimator{Prices: prices, Settings: settings}
+	settings.DefaultMaxOutputTokens = 0
+	_, smallest := hold(settings)
+	rc := managedRC("org-e", "key_a", "guard", 380)
+	defer rc.Release()
+	rc.Request.MaxTokens = nil
+	if got := est.Estimate(rc); got != smallest || larger <= smallest {
+		t.Fatalf("guard counts %d; want the smallest estimate %d, below the default's %d", got, smallest, larger)
 	}
 }

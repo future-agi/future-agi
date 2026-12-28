@@ -18,11 +18,12 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { panel, titleStyle } from "../TopicAttention";
-import { compactCount } from "./liveModel";
+import { compactCount, otherRow, otherTip } from "./liveModel";
 import {
   FEELINGS,
   averageAt,
   feelHow,
+  feelPool,
   feelRows,
   feelingColour,
   feelingTotals,
@@ -182,6 +183,44 @@ function FeelLegend({ one = "session" }) {
 }
 FeelLegend.propTypes = { one: PropTypes.string };
 
+// One request's row: a link to its page, or (`to` null) plain cells.
+function FeelRow({ to, label, title, children }) {
+  const sx = { ...columns, width: "100%", py: 0.75, textAlign: "left" };
+  if (!to)
+    return (
+      <Box
+        data-testid="feel-other"
+        title={title}
+        sx={{ ...sx, color: "text.secondary" }}
+      >
+        {children}
+      </Box>
+    );
+  return (
+    <ButtonBase
+      component={RouterLink}
+      to={to}
+      aria-label={label}
+      sx={{
+        ...sx,
+        "&:hover": { bgcolor: "action.hover" },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+        },
+      }}
+    >
+      {children}
+    </ButtonBase>
+  );
+}
+FeelRow.propTypes = {
+  to: PropTypes.string,
+  label: PropTypes.string.isRequired,
+  title: PropTypes.string,
+  children: PropTypes.node,
+};
+
 export default function LiveFeelView({
   feelings,
   feelTopics = [],
@@ -189,15 +228,26 @@ export default function LiveFeelView({
   share,
   sort = "measure",
   units = { one: "session", many: "sessions" },
+  matched,
   topicPath,
 }) {
   const totals = feelingTotals(feelings, feelTopics);
   const data = read?.data;
   const average = data?.totals?.measure?.value;
-  const rows = feelRows(data?.topics, share, average);
+  // The sessions in none of the requests are a row too, so the rows add up
+  // to the bar over them.
+  const other = otherRow(data);
+  const rows = feelRows(
+    [...(data?.topics ?? []), ...(other ? [other] : [])],
+    share,
+    average,
+  );
   const line = averageAt(share, average);
   const word = share.feeling;
-  const how = feelHow(share, sort, average, units.many);
+  // The bars and shares are of the sessions a feeling was read in: where that
+  // is not all of them, each count says so.
+  const pool = feelPool(totals.total, matched, units.many);
+  const how = feelHow(share, sort, average, units.many, pool.words);
   let body;
   if (read?.isError)
     body = (
@@ -247,22 +297,14 @@ export default function LiveFeelView({
         </Box>
         <Box sx={{ pb: 1 }}>
           {rows.map((row) => (
-            <ButtonBase
+            <FeelRow
               key={row.topic.id}
-              component={RouterLink}
-              to={topicPath(row.topic)}
-              aria-label={`${row.topic.name}: ${formatPercent(row.value)} ${word}`}
-              sx={{
-                ...columns,
-                width: "100%",
-                py: 0.75,
-                textAlign: "left",
-                "&:hover": { bgcolor: "action.hover" },
-                "&.Mui-focusVisible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                },
-              }}
+              // Those in none of the requests have no page to open.
+              to={row.topic === other ? null : topicPath(row.topic)}
+              label={`${row.topic.name}: ${formatPercent(row.value)} ${word}`}
+              title={
+                row.topic === other ? otherTip("want", units.many) : undefined
+              }
             >
               <Stack
                 direction="row"
@@ -273,8 +315,20 @@ export default function LiveFeelView({
                 <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
                   {row.topic.name}
                 </Typography>
-                <Typography variant="s3" color="text.secondary">
-                  {compactCount(row.topic.sessions)}
+                <Typography
+                  variant="s3"
+                  color="text.secondary"
+                  data-testid="feel-count"
+                  title={
+                    row.read < row.topic.sessions
+                      ? `${formatCount(row.read)} of these ${formatCount(row.topic.sessions)} ${units.many} have a feeling: the bar and its share are of those`
+                      : undefined
+                  }
+                  sx={{ whiteSpace: "nowrap" }}
+                >
+                  {row.read < row.topic.sessions
+                    ? `${compactCount(row.read)} of ${compactCount(row.topic.sessions)}`
+                    : compactCount(row.topic.sessions)}
                 </Typography>
               </Stack>
               <FeelBar
@@ -297,7 +351,7 @@ export default function LiveFeelView({
                 {row.callOut !== null && (
                   <Tooltip
                     arrow
-                    title={`${row.callOut} points ${share.feeling === "satisfied" ? "below" : "above"} the average across all ${units.many} (${formatPercent(average)})`}
+                    title={`${row.callOut} points ${share.feeling === "satisfied" ? "below" : "above"} the average across ${pool.words} (${formatPercent(average)})`}
                   >
                     <Box
                       component="span"
@@ -308,12 +362,13 @@ export default function LiveFeelView({
                         color: "status.danger.fg",
                       }}
                     >
-                      {`${share.feeling === "satisfied" ? "↓" : "↑"}${row.callOut}`}
+                      {/* No arrow: those are changes since last week. */}
+                      {`${share.feeling === "satisfied" ? "−" : "+"}${row.callOut} vs avg`}
                     </Box>
                   </Tooltip>
                 )}
               </Stack>
-            </ButtonBase>
+            </FeelRow>
           ))}
         </Box>
       </>
@@ -358,8 +413,8 @@ export default function LiveFeelView({
           sx={{ ...columns, py: 1, borderBottom: 1, borderColor: "divider" }}
           data-testid="feel-all"
         >
-          <Typography variant="s1" sx={{ fontWeight: 600 }}>
-            {`All ${formatCount(totals.total)} ${units.many}`}
+          <Typography variant="s1" title={pool.tip} sx={{ fontWeight: 600 }}>
+            {pool.label}
           </Typography>
           <FeelBar
             parts={totals.parts}
@@ -388,6 +443,8 @@ LiveFeelView.propTypes = {
   // The sort in use (feelSortId): "measure", "sessions" or "name".
   sort: PropTypes.string,
   units: PropTypes.object,
+  // Every session in scope, with a feeling or without.
+  matched: PropTypes.number,
   // (topic) => its live page.
   topicPath: PropTypes.func.isRequired,
 };

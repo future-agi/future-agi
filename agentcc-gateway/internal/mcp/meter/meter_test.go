@@ -113,6 +113,7 @@ func TestClassify(t *testing.T) {
 		{"upstream timeout attribution", Input{Denied: true, Code: "upstream_error", Attribution: "timeout"}, Class{OutcomeTimeout, "timeout", OriginUpstream, "upstream_error"}},
 		{"upstream time budget used", Input{Denied: true, Code: "upstream_error", Attribution: "upstream", TimedOut: true}, Class{OutcomeTimeout, "timeout", OriginUpstream, "upstream_error"}},
 		{"client went away", Input{Denied: true, Code: "upstream_error", Cancelled: true, TimedOut: true}, Class{OutcomeCancelled, "cancelled", OriginClient, "upstream_error"}},
+		{"an answer that the gateway could not take", Input{Denied: true, Code: "upstream_error", Attribution: "gateway", TimedOut: true}, Class{OutcomeError, "unknown", OriginGateway, "upstream_error"}},
 		{"network", Input{Denied: true, Code: "upstream_error", Attribution: "network"}, Class{OutcomeError, "network", OriginNetwork, "upstream_error"}},
 		{"upstream failure", Input{Denied: true, Code: "upstream_error", Attribution: "upstream"}, Class{OutcomeError, "unknown", OriginUpstream, "upstream_error"}},
 		{"cancelled before any answer", Input{Cancelled: true}, Class{OutcomeCancelled, "cancelled", OriginClient, ""}},

@@ -20,6 +20,8 @@ from datetime import UTC, datetime, timedelta
 import structlog
 from django.core.cache import cache
 
+from tracer.services.topics import freshness
+
 logger = structlog.get_logger(__name__)
 
 SEEN_PREFIX = "topics-detail-seen:v1"
@@ -158,11 +160,14 @@ def biggest(project, now: datetime) -> list[dict]:
     return out
 
 
+@freshness.fresh()
 def warm(project, now: datetime) -> int:
     """Reads every topic page of ``project`` read lately, and its biggest
     topics' pages (``biggest``), over the hour's windows; how many reads
-    ran. A topic gone, hidden into another or merged since is skipped, and
-    one read that fails skips only itself."""
+    ran. Each read leaves the page as it is now in the cache, never the
+    build before it (``freshness.fresh``). A topic gone, hidden into another
+    or merged since is skipped, and one read that fails skips only
+    itself."""
     from tracer.models.topics import Topic, TopicStatus
     from tracer.services.topics import org_overview, topic_detail
 

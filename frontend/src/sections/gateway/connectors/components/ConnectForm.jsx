@@ -377,6 +377,19 @@ function restRuntimeRefusal(error) {
   return null;
 }
 
+// The sentence for an add that could not list the app's tools; null for any
+// other error.
+function notListedText(error, appName) {
+  switch (error?.code || error?.response?.data?.code) {
+    case "connector_tool_listing_failed":
+      return `${appName} could not list its tools. Try connecting again.`;
+    case "gateway_unreachable":
+      return "The gateway could not be reached. Try connecting again.";
+    default:
+      return null;
+  }
+}
+
 function keyWriteFailure(error, appName) {
   if (turnOnRefusal(error))
     return { state: "blocked", text: "An admin must turn connectors on." };
@@ -393,26 +406,20 @@ function keyWriteFailure(error, appName) {
   if (runtimeRefusal) {
     return { state: "blocked", text: runtimeRefusal };
   }
+  const notListed = notListedText(error, appName);
+  if (notListed) {
+    return { state: "retry", text: notListed };
+  }
   switch (error?.code || error?.response?.data?.code) {
     case "connector_credential_rejected":
       return { state: "refused" };
     case "connector_credential_invalid":
     case "invalid_mcp_credential":
       return { state: "format" };
-    case "connector_tool_listing_failed":
-      return {
-        state: "retry",
-        text: `${appName} could not list its tools. Try connecting again.`,
-      };
     case "connector_tool_listing_not_supported":
       return {
         state: "blocked",
         text: `${appName} does not offer a tool list this catalog can use.`,
-      };
-    case "gateway_unreachable":
-      return {
-        state: "retry",
-        text: "The gateway could not be reached. Try connecting again.",
       };
     case "connector_already_added":
       return { state: "duplicate" };
@@ -848,10 +855,11 @@ export default function ConnectForm({
             setError(runtimeRefusal);
             return;
           }
+          const notListed =
+            (isManaged || isUnreadyManaged) && notListedText(err, app.name);
           const managedFailure =
             (isManaged || isUnreadyManaged) &&
             (err?.code === "connector_credential_rejected" ||
-              err?.code === "connector_tool_listing_failed" ||
               err?.code === "vendor_key_not_configured" ||
               err?.code === "managed_vendor_key_not_configured" ||
               err?.statusCode === 502 ||
@@ -861,7 +869,9 @@ export default function ConnectForm({
                 ? "This managed connector is not available on this deployment. Try connecting with your own API key instead."
                 : "This managed connector is not available on this deployment."
               : null;
-          setError(turnOnRefusal(err) || managedFailure || messageOf(err));
+          setError(
+            turnOnRefusal(err) || notListed || managedFailure || messageOf(err),
+          );
         }
         return;
       }

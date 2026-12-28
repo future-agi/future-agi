@@ -310,7 +310,7 @@ describe("Delete", () => {
   });
 });
 
-describe("Explain in Reports", () => {
+describe("Explain in Insights", () => {
   it("opens a report on the No answers of a Yes/No question", async () => {
     http.get.mockImplementation((url, { params }) =>
       Promise.resolve(
@@ -321,7 +321,7 @@ describe("Explain in Reports", () => {
     );
     renderRun(runOf());
     openMenu();
-    await act(async () => fireEvent.click(item("Explain “No” in Reports")));
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
     await waitFor(() =>
       expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
     );
@@ -359,7 +359,7 @@ describe("Explain in Reports", () => {
     };
     renderRun(run);
     openMenu();
-    await act(async () => fireEvent.click(item("Explain “No” in Reports")));
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
     await waitFor(() =>
       expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
     );
@@ -392,9 +392,9 @@ describe("Explain in Reports", () => {
       renderRun(runOf({ questions: [question] }));
       openMenu();
       expect(
-        screen.queryByRole("menuitem", { name: "Explain “No” in Reports" }),
+        screen.queryByRole("menuitem", { name: "Explain “No” in Insights" }),
       ).toBeNull();
-      await act(async () => fireEvent.click(item("Explain “Yes” in Reports")));
+      await act(async () => fireEvent.click(item("Explain “Yes” in Insights")));
       await waitFor(() =>
         expect(handoff().path).toBe("/dashboard/insights/project-1/reports"),
       );
@@ -424,7 +424,7 @@ describe("Explain in Reports", () => {
     };
     renderRun(run);
     openMenu();
-    expect(item("Explain “Refund” in Reports")).toBeInTheDocument();
+    expect(item("Explain “Refund” in Insights")).toBeInTheDocument();
     await waitFor(() => expect(http.get).toHaveBeenCalled());
   });
 
@@ -433,7 +433,7 @@ describe("Explain in Reports", () => {
     run.summary = { ...run.summary, counts: { [CONFIG]: { Yes: 53 } } };
     renderRun(run);
     openMenu();
-    expect(item("Explain “No” in Reports")).toHaveAttribute(
+    expect(item("Explain “No” in Insights")).toHaveAttribute(
       "aria-disabled",
       "true",
     );

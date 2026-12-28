@@ -76,7 +76,8 @@ Dot.propTypes = { tone: PropTypes.string, pulse: PropTypes.bool };
  * says "Stopped" whatever its status, one with a `suspended` record (`paused`)
  * "Paused", or "Updating" while it is being paused or started again (the raw
  * status stays in `data-status`). `label` and `role` replace the status word
- * where it alone would be wrong (listStatusOf).
+ * where it alone would be wrong (listStatusOf). `wrap` breaks a long one into
+ * lines where the place is narrow; it is cut off without it.
  */
 export function StatusChip({
   status,
@@ -86,6 +87,7 @@ export function StatusChip({
   paused,
   label: ownLabel,
   role: ownRole,
+  wrap,
 }) {
   const theme = useTheme();
   const isStopped = Boolean(stopped);
@@ -107,6 +109,11 @@ export function StatusChip({
         borderColor: colors.border,
         maxWidth: "100%",
         overflow: "hidden",
+        ...(wrap && {
+          height: "auto",
+          minHeight: dsSize.badge.md,
+          whiteSpace: "normal",
+        }),
       }}
       data-testid={testId}
       data-status={status}
@@ -134,6 +141,7 @@ StatusChip.propTypes = {
   paused: PropTypes.object,
   label: PropTypes.string,
   role: PropTypes.string,
+  wrap: PropTypes.bool,
 };
 
 export function HealthChip({ status }) {

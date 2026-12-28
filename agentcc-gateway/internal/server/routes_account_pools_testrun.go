@@ -369,12 +369,12 @@ func (s *Server) handleAccountPoolTest(w http.ResponseWriter, r *http.Request) {
 				writePoolTestError(w, http.StatusBadGateway, "upstream_error", poolTestNoAnswerMessage(upstreamStatus), extra)
 				return
 			}
-			// When the tracker rests the account after this failure, a test before
+			// When the tracker rests the account or the model after this failure, a test before
 			// the rest ends is refused here, whatever time the provider gave.
 			providerGaveTime := failure.retryAfter > 0
 			if sel != nil && sel.Account != nil {
-				if until := s.accountPoolMgr.Quota().Snapshot(sel.Account).CooldownUntil; until != nil {
-					failure.retryAfter = max(failure.retryAfter, wholeSeconds(time.Until(*until)))
+				if wait := time.Until(s.accountPoolMgr.Quota().RestUntil(sel.Account.ID, sel.ModelKey)); wait > 0 {
+					failure.retryAfter = max(failure.retryAfter, wholeSeconds(wait))
 				}
 			}
 			if failure.errorType != "" {

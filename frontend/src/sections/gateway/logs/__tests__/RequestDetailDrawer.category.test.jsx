@@ -62,10 +62,7 @@ const expectLabelAboveMessage = (label, message) => {
 describe("a 429's drawer names its category above the message", () => {
   it("reads Budget exceeded for a budget category", () => {
     openDrawer({ ...LIMITED, error_category: "budget" });
-    expectLabelAboveMessage(
-      "Budget exceeded",
-      "budget exceeded for this key",
-    );
+    expectLabelAboveMessage("Budget exceeded", "budget exceeded for this key");
     expect(drawerText()).not.toContain("Refused by the gateway");
   });
 
@@ -96,7 +93,7 @@ describe("a 429's drawer names its category above the message", () => {
       "Rate limit reached for requests",
     );
     expect(drawerText()).not.toContain("Rate limited by your gateway");
-    expect(drawerText()).not.toContain("Error from openai");
+    expect(drawerText()).not.toContain("Error from OpenAI");
   });
 });
 
@@ -128,7 +125,7 @@ describe("a 429 without a category keeps today's label", () => {
       error_message: "Rate limit reached for requests",
     });
     expect(screen.getByTestId("error-source")).toHaveTextContent(
-      /^Error from openai$/,
+      /^Error from OpenAI$/,
     );
     expect(drawerText()).not.toContain("Provider error");
   });

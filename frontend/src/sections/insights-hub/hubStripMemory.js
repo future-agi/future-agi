@@ -4,9 +4,8 @@
 // storage when storage is blocked. HubFirstVisitStrip reads and writes it.
 export const pageLoad = new Map();
 
-// The strip's × button tip.
-export const HUB_STRIP_HIDE_TIP =
-  "Hide. The ⓘ next to Insights brings it back.";
+// The strip's × button tip. "the title", not its name: a tab has it too.
+export const HUB_STRIP_HIDE_TIP = "Hide. The ⓘ by the title brings it back.";
 
 /** Forgets this page load's state, as a reload does. For tests. */
 export function resetHubFirstVisitStrip() {

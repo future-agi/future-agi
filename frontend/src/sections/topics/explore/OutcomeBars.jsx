@@ -9,7 +9,12 @@ import {
 } from "src/sections/projects/Insights/insightsFormat";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import { Legend, Swatch } from "src/sections/projects/Insights/parts";
-import { FEELINGS, colourIntro, feelingColour } from "./live/feelModel";
+import {
+  FEELINGS,
+  colourIntro,
+  feelIntro,
+  feelingColour,
+} from "./live/feelModel";
 
 // A topic's sessions as one bar: its length is the sessions, its fill the
 // outcomes. A lens that records no outcomes draws a plain bar. Live Topics
@@ -131,7 +136,7 @@ export function FeelingsMeaning({ one = "session" }) {
     >
       <Typography variant="m3">{LEGEND_LABEL}</Typography>
       <Typography variant="s1" color="text.secondary">
-        {colourIntro(one)}
+        {feelIntro(one)}
       </Typography>
       {FEELINGS.map(({ id, label, meaning }) => (
         <Stack key={id} direction="row" spacing={1} alignItems="flex-start">

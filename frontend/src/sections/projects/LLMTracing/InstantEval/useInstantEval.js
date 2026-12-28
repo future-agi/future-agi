@@ -153,7 +153,8 @@ export async function resolveEvaluators({ projectId, questions, reads, unit }) {
         }),
       );
       const templateId = result(template)?.id;
-      const name = configName(text, taken);
+      // Named by its question, or by a short name the asker gives it.
+      const name = configName(question.name || text, taken);
       const config = await axios.post(
         endpoints.project.createEvalTaskConfig(),
         {
@@ -374,7 +375,8 @@ export function askError(error) {
  * handed over by id, and start the run. The view's date option and label
  * are kept with the run, so it can be asked again over a window moved to
  * now. With `topic` ({lens, topic_id}) the server reads every unit of the
- * topic in the window, a sample of them or all.
+ * topic in the window, a sample of them or all; with `reuseExisting` it
+ * hands back a run that just started with the same question instead.
  */
 export async function startAskRun({
   projectId,
@@ -392,6 +394,7 @@ export async function startAskRun({
   datePreset,
   label,
   origin,
+  reuseExisting = false,
 }) {
   // A topic is read like a view, by its window alone: never rows by id.
   const handed = topic?.topic_id ? null : ids;
@@ -424,6 +427,9 @@ export async function startAskRun({
       // Where the question came from: the run's way back, its split by
       // version and what it checks.
       ...(origin ? { origin } : {}),
+      // On a topic: the run another tab just started with this question is
+      // handed back, so the topic is read (and charged) once.
+      ...(reuseExisting ? { reuse_existing: true } : {}),
     });
   } catch (error) {
     const known = askError(error);
@@ -434,7 +440,13 @@ export async function startAskRun({
   if (!started?.task_id) throw new Error("The run could not be started.");
   return {
     taskId: started.task_id,
-    questions: saved,
+    // A run handed back asks the evaluators its own start saved.
+    questions: started.reused
+      ? saved.map((item, i) => ({
+          ...item,
+          configId: started.config_ids?.[i] ?? item.configId,
+        }))
+      : saved,
     rows: started.rows_requested,
     population: started.population,
     isSample: Boolean(started.is_sample),
@@ -912,9 +924,17 @@ export async function stopLiveTask(taskId) {
   }
 }
 
-/** Start a stopped live task answering new rows again. */
-export async function resumeLiveTask(taskId) {
-  await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+/**
+ * Start a stopped live task answering new rows again. It goes back over what
+ * came while it was stopped, and what it still had to answer, unless
+ * `fromNow` leaves both out.
+ */
+export async function resumeLiveTask(taskId, { fromNow = false } = {}) {
+  await axios.post(
+    endpoints.project.resumeEvalTask(taskId),
+    {},
+    ...(fromNow ? [{ params: { from_now: true } }] : []),
+  );
 }
 
 /** Delete a run: it leaves History, and its answers go with it. */

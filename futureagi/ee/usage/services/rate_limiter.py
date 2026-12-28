@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 
 import structlog
 
-from ee.usage.services.emitter import get_redis
+from ee.usage.services.emitter import get_request_redis as get_redis
 from ee.usage.services.entitlements import Entitlements
 
 logger = structlog.get_logger(__name__)

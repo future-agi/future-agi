@@ -848,3 +848,74 @@ def test_remote_browser_credential_alias_with_inline_credential_values_gets_brow
         ref = ser.validated_data["agent"]["secret_refs"]["BROWSERBASE_API_KEY"]
         assert ref["purpose"] == "browser_provider"
         assert resolve_platform_browser_provider_secrets(ser.validated_data) == {}
+
+
+@pytest.mark.django_db
+def test_hosted_provider_create_and_preflight_fail_fast_without_remote_browser_and_replay_survives(
+    organization, user, workspace, settings, monkeypatch
+) -> None:
+    from simulate.services.harness_provider import HostedHarnessProvider
+
+    for env_name in (settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV or {}).values():
+        monkeypatch.delenv(str(env_name), raising=False)
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+    settings.HARNESS_VERSIONING_ENABLED = False
+
+    payload = _website_job_payload(
+        website={
+            "url": "https://app.example.com/dashboard",
+            "mode": "replay",
+            "authorization_attested": True,
+        }
+    )
+    provider = HostedHarnessProvider()
+    req = SimpleNamespace(
+        user=user,
+        headers={"Idempotency-Key": "website-no-rb-1"},
+        META={},
+        data=payload,
+        validated_data=payload,
+        build_absolute_uri=lambda path="/": f"https://platform.example.com{path}",
+    )
+
+    with (
+        patch(
+            "simulate.services.harness_provider.request_organization",
+            return_value=organization,
+        ),
+        patch(
+            "simulate.services.harness_provider.request_workspace",
+            return_value=workspace,
+        ),
+        patch(
+            "simulate.services.hosted_harness_ingress._public_base_url",
+            return_value="https://platform.example.com",
+        ),
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+            return_value=None,
+        ),
+    ):
+        preflight_resp = provider.preflight(req)
+        assert preflight_resp.status_code == 422
+        assert preflight_resp.data["error"] == "website_capture_requires_remote_browser"
+
+        create_resp = provider.create(req)
+        assert create_resp.status_code == 422
+        assert create_resp.data["error"] == "website_capture_requires_remote_browser"
+
+        # Now configure platform remote browser, create succeeds, then remove env and replay still succeeds.
+        monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-key-test")
+        req.headers = {"Idempotency-Key": "website-replay-1"}
+        created = provider.create(req)
+        assert created.status_code in (200, 201, 202), created.data
+        created_id = created.data["job"]["job_id"]
+
+        monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+        replayed = provider.create(req)
+        assert replayed.status_code in (200, 201, 202), replayed.data
+        assert replayed.data["job"]["job_id"] == created_id

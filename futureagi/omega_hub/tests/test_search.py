@@ -80,3 +80,17 @@ def test_kind_facet_ignores_selected_kind_but_keeps_the_search_predicate(two):
     assert none["results"] == []
     assert none["facets"]["kinds"]["agent"] == 1
     assert none["facets"]["kinds"]["plugin"] == 0
+
+
+def test_a_search_reads_the_stored_words_and_follows_a_changed_text(two):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from omega_hub.models import Entry
+
+    Entry.objects.filter(name="notes-plugin").update(search_text="Meeting minutes")
+    with CaptureQueriesContext(connection) as captured:
+        assert refs_of(two.c, "?q=minute") == ["future-agi/notes-plugin"]
+    asked = [query["sql"] for query in captured if "omega_hub_entry" in query["sql"]]
+    # Taking the text of every match apart again is what made a common word slow.
+    assert asked and not any("to_tsvector" in sql for sql in asked)

@@ -1,6 +1,7 @@
 """Request and response shapes of topic alerts (E39–E42).
 
 E39  GET    /tracer/topics/alerts/
+     GET    /tracer/topics/alerts/level/
 E40  POST   /tracer/topics/alerts/
 E41  PATCH  /tracer/topics/alerts/{alert_id}/
 E42  DELETE /tracer/topics/alerts/{alert_id}/
@@ -13,7 +14,9 @@ new_topic 0.
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from tracer.serializers.topics_loop import TopicMakerSerializer
 from tracer.services.topics.alerts import (
+    JUDGED_KINDS,
     KINDS,
     TOPIC_ONLY_KINDS,
     threshold_problem,
@@ -114,8 +117,70 @@ class TopicAlertUpdateRequestSerializer(serializers.Serializer):
 
 
 class TopicAlertSendToSerializer(serializers.Serializer):
+    """Where an alert sends to. With nothing here it is still judged, but nobody
+    is told: an address takes itself off by the link in its mail."""
+
     slack = serializers.BooleanField()
     emails = serializers.ListField(child=serializers.CharField())
+    # A webhook, PagerDuty or Dynatrace, which no form of Topics sets.
+    other = serializers.BooleanField()
+
+
+class TopicAlertLevelSerializer(serializers.Serializer):
+    """Whether the topic holds enough units to judge a measure's level: its
+    ``units`` of the last ``days`` against the ``needed``."""
+
+    judged = serializers.BooleanField()
+    units = serializers.IntegerField()
+    needed = serializers.IntegerField()
+    days = serializers.IntegerField()
+    # When a count is judged at the earliest: it takes a full week of the
+    # project's units before the days it reads. Null once there is one.
+    judged_from = serializers.CharField(allow_null=True)
+    # What a count is held against now: its line, less while the project has
+    # fewer units than usual. Null for a measure, or where none is judged.
+    line = serializers.FloatField(allow_null=True)
+    # How far over its line, or under it, a rate must be to be past it: chance
+    # moves the rate of so few units by less. Null for a count, and without a
+    # line.
+    margin_over = serializers.FloatField(allow_null=True)
+    margin_under = serializers.FloatField(allow_null=True)
+
+
+class TopicAlertLevelQuerySerializer(serializers.Serializer):
+    """What a new alert would judge, asked before it is saved."""
+
+    project_id = serializers.UUIDField()
+    topic_id = serializers.UUIDField()
+    kind = serializers.ChoiceField(choices=JUDGED_KINDS)
+    measure = serializers.CharField(max_length=128, default="resolution_rate")
+    # The alert's line: units a day, or a share. Without one (0) the measure is
+    # read by itself, and a goal for it is suggested; a count needs one.
+    threshold = serializers.FloatField(required=False, default=0)
+
+    def validate(self, attrs):
+        if attrs["kind"] == "volume_below" or attrs["threshold"]:
+            problem = threshold_problem(attrs["kind"], attrs["threshold"])
+            if problem:
+                raise serializers.ValidationError({"threshold": problem})
+        return attrs
+
+
+class TopicAlertNowSerializer(serializers.Serializer):
+    # The measure as the check reads it now (units a day for a count), or null
+    # where there are too few units to judge.
+    value = serializers.FloatField(allow_null=True)
+    level = TopicAlertLevelSerializer()
+    # For a rate asked for without a line: the goal the pages would suggest
+    # from the days the check reads, and whether the topic is behind. Null
+    # otherwise, and where there is none.
+    goal = serializers.FloatField(allow_null=True)
+    behind = serializers.BooleanField(allow_null=True)
+
+
+class TopicAlertNowResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = TopicAlertNowSerializer()
 
 
 class TopicAlertRowSerializer(serializers.Serializer):
@@ -133,6 +198,9 @@ class TopicAlertRowSerializer(serializers.Serializer):
     send_to = TopicAlertSendToSerializer()
     last_value = serializers.FloatField(allow_null=True)
     fires_now = serializers.BooleanField()
+    # Null for a condition that sets no level, or when it was not read.
+    level = TopicAlertLevelSerializer(allow_null=True)
+    made_by = TopicMakerSerializer(allow_null=True)
     created_at = serializers.CharField(allow_null=True)
 
 

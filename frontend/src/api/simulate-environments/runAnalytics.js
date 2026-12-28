@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
+import { readBlobJson } from "src/utils/readBlob";
 
 /**
  * The reliability payload in the shape the run page reads: the scenario counts
@@ -112,21 +113,7 @@ export function exportBody({ search = "", filters = {} } = {}, options) {
 
 async function readExportErrorPayload(data) {
   if (typeof Blob !== "undefined" && data instanceof Blob) {
-    try {
-      const raw =
-        typeof data.text === "function"
-          ? await data.text()
-          : await new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result ?? ""));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsText(data);
-            });
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : null;
-    } catch {
-      return null;
-    }
+    return readBlobJson(data);
   }
   return data && typeof data === "object" ? data : null;
 }

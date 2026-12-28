@@ -19,6 +19,7 @@ const (
 const (
 	finishContentFilter = "content_filter"
 	finishToolCalls     = "tool_calls"
+	finishFunctionCall  = "function_call" // the legacy form
 )
 
 // Classify sorts a final response into ok, empty or content_filter. The
@@ -40,13 +41,13 @@ func Classify(resp *models.ChatCompletionResponse) (Class, bool) {
 		if c.FinishReason == finishContentFilter {
 			finish = finishContentFilter
 		}
-		toolCalls = toolCalls || len(c.Message.ToolCalls) > 0
+		toolCalls = toolCalls || c.Message.HasCalls()
 		hasText = hasText || hasContent(c.Message.Content)
 	}
 	if finish == finishContentFilter {
 		return ClassContentFilter, true
 	}
-	if toolCalls || finish == finishToolCalls {
+	if toolCalls || finish == finishToolCalls || finish == finishFunctionCall {
 		return ClassOK, true
 	}
 	switch {

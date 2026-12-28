@@ -207,6 +207,7 @@ export default function ProviderDetailDrawer({
                 sx={{
                   display: "inline-flex",
                   flexDirection: "column",
+                  alignItems: "flex-start",
                   gap: 0.5,
                 }}
               >
@@ -282,6 +283,11 @@ export default function ProviderDetailDrawer({
               <DetailRow label="Connection pool">
                 {row.connPoolSize ?? "—"}
               </DetailRow>
+              {row.passUnknownOptions && (
+                <DetailRow label="Picture and sound options">
+                  All are sent
+                </DetailRow>
+              )}
             </Box>
           </DetailSection>
 

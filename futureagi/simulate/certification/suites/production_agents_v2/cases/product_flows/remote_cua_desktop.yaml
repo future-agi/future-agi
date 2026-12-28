@@ -1,0 +1,16 @@
+case_key: remote_cua_desktop
+name: Remote CUA desktop endpoint (cert-echo)
+tiers:
+- full
+source:
+  kind: remote
+  endpoint: ${PRODUCTION_CERTIFICATION_ECHO_BASE_URL}/cua/turn?case=desktop
+agent:
+  connector: cua_endpoint
+  credentials:
+  - remote-cua-echo
+  hints:
+    surface_works_by: screen
+authorization: futureagi
+expect:
+  outcome: completed

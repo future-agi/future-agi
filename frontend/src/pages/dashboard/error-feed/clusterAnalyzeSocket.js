@@ -341,9 +341,19 @@ function buildMessagesFromFrames(frames, clusterId) {
         category: "",
         instant: true, // replayed from cache — no typewriter
       });
+      const sug = suggestionsMessage(`h-sug-${clusterId}`, f.suggested_questions);
+      if (sug) messages.push(sug);
     }
   }
   return messages;
+}
+
+// The agent's grounded "Try asking" set; null when it returned none.
+function suggestionsMessage(id, raw) {
+  const items = Array.isArray(raw) ? raw.filter(Boolean) : [];
+  return items.length
+    ? { id, type: MESSAGE_TYPE.SUGGESTIONS, items }
+    : null;
 }
 
 // ── Hydrate from cache ───────────────────────────────────────────────────────
@@ -607,9 +617,10 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
     }
 
     if (type === RCA_FRAME.SYNTHESIS) {
-      const suggestions = Array.isArray(data.suggested_questions)
-        ? data.suggested_questions.filter(Boolean)
-        : [];
+      const sug = suggestionsMessage(
+        `sug-${Date.now()}`,
+        data.suggested_questions,
+      );
       patchThread(clusterId, (t) => ({
         ...t,
         messages: [
@@ -622,17 +633,7 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
             confidence: data.confidence,
             category: CONF_CATEGORY[data.confidence] ?? "",
           },
-          // The agent's grounded "Try asking" set — the compose area reads the
-          // latest suggestions message. Omitted when the agent returned none.
-          ...(suggestions.length
-            ? [
-                {
-                  id: `sug-${Date.now()}`,
-                  type: MESSAGE_TYPE.SUGGESTIONS,
-                  items: suggestions,
-                },
-              ]
-            : []),
+          ...(sug ? [sug] : []),
         ],
       }));
       return;
