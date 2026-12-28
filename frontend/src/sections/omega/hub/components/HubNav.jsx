@@ -5,6 +5,7 @@ import Button from "@mui/material/Button";
 import IconButton from "@mui/material/IconButton";
 import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
+import Typography from "@mui/material/Typography";
 import { useLocation } from "react-router-dom";
 
 import { RouterLink } from "src/routes/components";
@@ -13,6 +14,7 @@ import { hubPaths } from "../constants";
 import { useHubMe } from "../api/queries";
 
 import HubIcon from "./HubIcon";
+import HubPreviewBadge from "./HubPreviewBadge";
 import { TAB_ROW_PROPS, TAB_ROW_SCROLL_SX } from "./tabRow";
 
 const MAIN = [
@@ -131,6 +133,28 @@ export default function HubNav({ section = "main", counts = {} }) {
         borderColor: "divider",
       }}
     >
+      {/* Before the tabs, away from Publish: there it would read as an action. */}
+      {section === "main" && (
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 0.75,
+            flexShrink: 0,
+          }}
+        >
+          <Typography
+            component="span"
+            typography="s1"
+            fontWeight="fontWeightSemiBold"
+            color="text.primary"
+            sx={{ display: { xs: "none", sm: "inline" } }}
+          >
+            Hub
+          </Typography>
+          <HubPreviewBadge />
+        </Box>
+      )}
       <Tabs
         value={current}
         {...TAB_ROW_PROPS}
