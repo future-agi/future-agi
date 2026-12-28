@@ -144842,9 +144842,14 @@ export type tracerBulkExportsCreateResponse404 = {
   status: 404;
 };
 
+export type tracerBulkExportsCreateResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
 export type tracerBulkExportsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404>;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 401 | 403 | 404 | 429>;
 };
 
 export type tracerBulkExportsCreateResponseSuccess =
@@ -144856,6 +144861,7 @@ export type tracerBulkExportsCreateResponseError = (
   | tracerBulkExportsCreateResponse401
   | tracerBulkExportsCreateResponse403
   | tracerBulkExportsCreateResponse404
+  | tracerBulkExportsCreateResponse429
   | tracerBulkExportsCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
