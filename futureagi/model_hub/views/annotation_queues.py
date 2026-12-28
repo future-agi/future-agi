@@ -1456,9 +1456,7 @@ def _reopen_items_missing_required_labels(queue, item_ids=None):
     work_done = Q(status=QueueItemStatus.COMPLETED.value)
     if item_ids is not None:
         # Items an answer was taken back from: one up for review is short too.
-        work_done = (work_done | Q(review_status="pending_review")) & Q(
-            id__in=item_ids
-        )
+        work_done = (work_done | Q(review_status="pending_review")) & Q(id__in=item_ids)
     completed_qs = QueueItem.objects.filter(work_done, queue=queue, deleted=False)
     completed_items = list(completed_qs.select_related("queue"))
     scores_by_item = _scores_for_queue_items(completed_items, required_label_ids)
