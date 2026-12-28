@@ -206,19 +206,6 @@ function formatCategoryChip(code, index, labels) {
   return { code, shortLabel, fullLabel };
 }
 
-const AWAITING_PAYMENT = ["sent", "open", "pending", "pending_transfer"];
-// A marketplace collects its invoices itself.
-const MARKETPLACE_RAILS = ["aws_marketplace", "gcp_marketplace"];
-
-// An invoice that was sent is overdue from the day after its due date, in UTC.
-const invoiceStatus = ({ status, due_date: dueDate, payment_rail: rail }) =>
-  AWAITING_PAYMENT.includes(status) &&
-  !MARKETPLACE_RAILS.includes(rail) &&
-  dueDate &&
-  dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10)
-    ? "overdue"
-    : status;
-
 function formatLimitEntries(customLimits) {
   if (!customLimits || typeof customLimits !== "object") return [];
   return Object.entries(customLimits)
@@ -840,7 +827,7 @@ export default function CustomContractAndCreditsCard({
                       </TableCell>
                       <TableCell align="right">
                         <ContractStatusBadge
-                          status={invoiceStatus(inv)}
+                          status={inv.status}
                           map={INVOICE_STATUS_META}
                         />
                       </TableCell>
