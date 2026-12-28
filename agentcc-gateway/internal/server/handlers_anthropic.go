@@ -313,6 +313,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if effort := anthropictrans.MessagesEffort(body); effort != "" {
 		rc.Metadata["messages_effort"] = effort
 	}
+	if intent.SentEffort && len(canonicalReq.Extra["reasoning_effort"]) == 0 {
+		drops = append(drops, effortDrop)
+	}
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops
@@ -1233,7 +1236,8 @@ func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID 
 		wantThinkingDrop = intent.FirstHadThinkingDrop
 	}
 	changed := setReasoningEffort(req, level)
-	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+	setTranslationDrop(rc, "thinking_unsupported", wantThinkingDrop)
+	setTranslationDrop(rc, effortDrop, intent.SentEffort && level == "")
 	return changed
 }
 
@@ -1267,17 +1271,20 @@ func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
 	return true
 }
 
-func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {
-	has := slices.Contains(rc.TranslationDrops, "thinking_unsupported")
+// effortDrop names an output_config.effort that the model is not sent.
+const effortDrop = "effort_unsupported"
+
+func setTranslationDrop(rc *models.RequestContext, name string, want bool) {
+	has := slices.Contains(rc.TranslationDrops, name)
 	if want == has {
 		return
 	}
 	if want {
-		rc.TranslationDrops = append(rc.TranslationDrops, "thinking_unsupported")
+		rc.TranslationDrops = append(rc.TranslationDrops, name)
 	} else {
 		out := make([]string, 0, len(rc.TranslationDrops))
 		for _, d := range rc.TranslationDrops {
-			if d != "thinking_unsupported" {
+			if d != name {
 				out = append(out, d)
 			}
 		}

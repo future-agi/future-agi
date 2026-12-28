@@ -396,6 +396,10 @@ func TestAnthropicMessages_Gemini3EffortMatrix(t *testing.T) {
 				if hasDrop != tc.wantThinkingDrop {
 					t.Fatalf("x-agentcc-translation-drops=%q (has thinking_unsupported=%v), want %v", dropsHeader, hasDrop, tc.wantThinkingDrop)
 				}
+				wantEffortDrop := strings.Contains(tc.extra, `"effort"`) && tc.wantLevel == ""
+				if got := strings.Contains(dropsHeader, "effort_unsupported"); got != wantEffortDrop {
+					t.Fatalf("x-agentcc-translation-drops=%q (has effort_unsupported=%v), want %v", dropsHeader, got, wantEffortDrop)
+				}
 			})
 		}
 	}
@@ -2061,8 +2065,8 @@ func TestAnthropicMessages_FallbackRetainsTranslationDropsMetadataOnNonGemini3(t
 			if gotMeta := recDrops.last(); !strings.Contains(gotMeta, "thinking_unsupported") {
 				t.Fatalf("rc.Metadata[translation_drops]=%q, want thinking_unsupported preserved on non-Gemini-3 fallback", gotMeta)
 			}
-			if gotHdr := rec.Header().Get("x-agentcc-translation-drops"); !strings.Contains(gotHdr, "thinking_unsupported") {
-				t.Fatalf("x-agentcc-translation-drops=%q, want thinking_unsupported", gotHdr)
+			if gotHdr := rec.Header().Get("x-agentcc-translation-drops"); !strings.Contains(gotHdr, "thinking_unsupported") || !strings.Contains(gotHdr, "effort_unsupported") {
+				t.Fatalf("x-agentcc-translation-drops=%q, want thinking_unsupported and effort_unsupported", gotHdr)
 			}
 		})
 	}
