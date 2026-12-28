@@ -58,3 +58,16 @@ export async function readEvalTaskLogs(requestLogs, upstreamSignal) {
 
   return result;
 }
+
+const isCountsSampled = (result) =>
+  result?.counts_sampled === true && result?.counts_row_limit != null;
+
+/** "Newest N runs" when the counts cover only the newest entries, else "". */
+export const countsWindowLabel = (result) =>
+  isCountsSampled(result)
+    ? `Newest ${result.counts_row_limit.toLocaleString()} runs`
+    : "";
+
+/** Marks a windowed count as a lower bound of the whole history. */
+export const windowedCount = (result, value) =>
+  isCountsSampled(result) ? `${value}+` : value;

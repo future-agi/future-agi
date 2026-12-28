@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   readEvalTaskLogs: vi.fn(),
 }));
 
-vi.mock("../task_log_read", () => ({
+vi.mock("../task_log_read", async (importOriginal) => ({
+  ...(await importOriginal()),
   readEvalTaskLogs: mocks.readEvalTaskLogs,
 }));
 
@@ -514,6 +515,10 @@ describe("TaskLogsView continuous logs", () => {
         "Newest 100,000 runs: 2 / 2 evaluation runs completed without errors",
       ),
     ).toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2+Completed runs");
+    expect(await statCardText("Errors")).toBe("0+Errors");
+    expect(await statCardText("Total Spans")).toBe("1+Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2+Eval Runs");
   });
 
   it.each([
@@ -528,5 +533,8 @@ describe("TaskLogsView continuous logs", () => {
       await screen.findByText("2 / 2 evaluation runs completed without errors"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Newest/)).not.toBeInTheDocument();
+    expect(await statCardText("Completed runs")).toBe("2Completed runs");
+    expect(await statCardText("Total Spans")).toBe("1Total Spans");
+    expect(await statCardText("Eval Runs")).toBe("2Eval Runs");
   });
 });

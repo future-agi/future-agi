@@ -8,7 +8,11 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { ShowComponent } from "src/components/show";
 import { formatTraceTimestamp, toValidDate } from "src/utils/format-time";
-import { readEvalTaskLogs } from "../task_log_read";
+import {
+  countsWindowLabel,
+  readEvalTaskLogs,
+  windowedCount,
+} from "../task_log_read";
 import {
   warningMessage,
   warningTypeLabel,
@@ -128,6 +132,7 @@ const TaskLogs = ({ evalTaskId }) => {
   };
   const warningGroups = data?.warning_groups || data?.warningGroups || [];
   const warningsCount = data?.warnings_count ?? data?.warningsCount ?? 0;
+  const windowLabel = countsWindowLabel(data);
 
   if (isError && !data) {
     return (
@@ -191,6 +196,11 @@ const TaskLogs = ({ evalTaskId }) => {
           gap: 1,
         }}
       >
+        {windowLabel && (
+          <Typography fontSize="11px" color="text.secondary" mt={2}>
+            {windowLabel}
+          </Typography>
+        )}
         {/* First Row */}
         <Box
           sx={{
@@ -199,7 +209,8 @@ const TaskLogs = ({ evalTaskId }) => {
           }}
         >
           <Typography fontSize="11px" minWidth={"200px"}>
-            Success: {data?.success_count ?? data?.successCount}
+            Success:{" "}
+            {windowedCount(data, data?.success_count ?? data?.successCount)}
           </Typography>
           <Typography fontSize="11px">
             Task Run:{" "}
@@ -217,7 +228,8 @@ const TaskLogs = ({ evalTaskId }) => {
             Skips: 0
           </Typography>
           <Typography fontSize="11px">
-            Errors: {data?.errors_count ?? data?.errorsCount}
+            Errors:{" "}
+            {windowedCount(data, data?.errors_count ?? data?.errorsCount)}
           </Typography>
         </Box>
         {warningsCount > 0 && (

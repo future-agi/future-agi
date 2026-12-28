@@ -19,7 +19,11 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { format, formatDistanceToNow, differenceInSeconds } from "date-fns";
 import { enrichErrorGroups } from "./classifyTaskError";
-import { readEvalTaskLogs } from "./task_log_read";
+import {
+  countsWindowLabel,
+  readEvalTaskLogs,
+  windowedCount,
+} from "./task_log_read";
 import { warningMessage, warningTypeLabel } from "./warningTypes";
 import ContentSkeleton from "src/components/content-skeleton";
 
@@ -654,13 +658,10 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     run_type: runType,
     status: responseStatus,
     failure_reason: failureReason,
-    counts_row_limit: countsRowLimit,
   } = data;
   // Continuous tasks count their newest entries only; name the window.
-  const countsWindow =
-    data.counts_sampled === true && countsRowLimit != null
-      ? `Newest ${countsRowLimit.toLocaleString()} runs: `
-      : "";
+  const windowLabel = countsWindowLabel(data);
+  const countsWindow = windowLabel ? `${windowLabel}: ` : "";
   const effectiveStatus = String(responseStatus ?? taskStatus).toLowerCase();
   const isFailed = effectiveStatus === "failed";
   const isRunning = effectiveStatus === "running";
@@ -800,14 +801,14 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
         <StatCard
           icon="solar:check-circle-linear"
           label="Completed runs"
-          value={successCount ?? 0}
+          value={windowedCount(data, successCount ?? 0)}
           color="success.main"
           bgColor={alpha(theme.palette.success.main, 0.1)}
         />
         <StatCard
           icon="solar:close-circle-linear"
           label="Errors"
-          value={errorsCount ?? 0}
+          value={windowedCount(data, errorsCount ?? 0)}
           color="error.main"
           bgColor={alpha(theme.palette.error.main, 0.1)}
         />
@@ -832,7 +833,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
         <StatCard
           icon="solar:layers-linear"
           label={totalLabel}
-          value={targetCount ?? 0}
+          value={windowedCount(data, targetCount ?? 0)}
           color="info.main"
           bgColor={alpha(theme.palette.info.main, 0.1)}
         />
@@ -840,7 +841,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
           <StatCard
             icon="solar:clipboard-list-linear"
             label="Eval Runs"
-            value={totalCount ?? 0}
+            value={windowedCount(data, totalCount ?? 0)}
             color="info.main"
             bgColor={alpha(theme.palette.info.main, 0.1)}
           />
