@@ -94,7 +94,7 @@ func TestStreamChatCompletion_ChunkEventData(t *testing.T) {
 	const body = ": heartbeat\n\n" +
 		`data:{"candidates":[{"content":{"parts":[{"text":"one"}]}}]}` + "\n\n" +
 		`data: {"candidates":` + "\r\nid: 2\r\n" +
-		`data:[{"content":{"parts":[{"text":"two"}]}}]}`
+		`data:[{"content":{"parts":[{"text":"two"}]},"finishReason":"STOP"}]}`
 	chunks, err := readChatStream(t, body)
 	if err != nil || len(chunks) != 2 {
 		t.Fatalf("expected two chunks through EOF, got %d, error %v", len(chunks), err)

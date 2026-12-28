@@ -49,6 +49,12 @@ export const WEBHOOK_EVENTS = [
     produced: true,
   },
   {
+    value: "budget.warning",
+    label: "Budget warning",
+    description: "A budget crossed a configured warning threshold.",
+    produced: true,
+  },
+  {
     value: "batch.completed",
     label: "Batch completed",
     description: "A batch job finished.",
@@ -106,6 +112,16 @@ function failedAttempt(event) {
     event.status === "pending" &&
     ((event.attempts ?? 0) > 0 || Boolean(event.last_error))
   );
+}
+
+export function isAwaitingDelivery(event) {
+  return event?.status === "pending";
+}
+
+export function withoutEarlierAttempt(event) {
+  return isAwaitingDelivery(event) && !failedAttempt(event)
+    ? { ...event, last_response_code: null, last_attempt_at: null }
+    : event;
 }
 
 export function deliveryState(event) {

@@ -60,6 +60,10 @@ vi.mock("src/api/shared-links", async (importOriginal) => ({
   useSharedIssueTrace: (...args) => mocks.sharedIssueTrace(...args),
 }));
 
+vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
+  default: () => ({ canEdit: true, canDelete: true }),
+}));
+
 vi.mock("../DrawerToolbar", () => ({
   default: () => null,
 }));

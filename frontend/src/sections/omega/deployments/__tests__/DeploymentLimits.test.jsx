@@ -11,6 +11,7 @@ import { referenceableSecrets, secretRefsProblem } from "../lib/settingsForm";
 import {
   ID,
   detailView,
+  questionIsRead,
   realApi,
   renderDeployments,
   revisionView,
@@ -41,6 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   focusManager.setFocused(undefined);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -65,11 +67,12 @@ const NOT_OFFERED = [
  * The real client over an engine that says its `limits`, or says nothing: for a
  * new deployment beside the plan's table, for an existing one in its detail.
  * `state.limits` changes both later; `silent` leaves out one of them, and
- * `refused` is the whole answer about a new one, `asked` how often it was asked.
+ * `state.refused` is the whole answer about a new one, `asked` how often it was
+ * asked.
  */
 function engineWith({ limits, refusal, detail, silent, refused } = {}) {
   const creates = [];
-  const state = { limits, asked: 0 };
+  const state = { limits, refused, asked: 0 };
   const { api } = realApi((route, init = {}) => {
     const method = String(init.method || "GET").toUpperCase();
     if (route === "/workspace/deployments" && method === "POST") {
@@ -82,7 +85,9 @@ function engineWith({ limits, refusal, detail, silent, refused } = {}) {
       state.limits && silent !== where ? { [name]: state.limits } : {};
     if (route === "/workspace/deployments/limits") {
       state.asked += 1;
-      return refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }];
+      return (
+        state.refused || [200, { ...PLAN_TABLE, ...said("server", "answer") }]
+      );
     }
     if (route === `/workspace/deployments/${ID}` && detail)
       return [200, { ...detail, ...said("limits", "detail") }];
@@ -115,9 +120,16 @@ async function addVariable(index, name, value) {
   type(screen.getByLabelText(`Variable ${index} value`), value);
 }
 
-async function deploy(engine) {
+/** `lowers`: the new version may have fewer replicas, which is asked first. */
+async function deploy(engine, { lowers = false } = {}) {
   await userEvent.click(next());
   await userEvent.click(screen.getByTestId("deploy-submit"));
+  if (lowers) {
+    const yes = { name: "Deploy and lower the maximum" };
+    const button = await screen.findByRole("button", yes);
+    questionIsRead();
+    await userEvent.click(button);
+  }
   await waitFor(() => expect(engine.creates).toHaveLength(1));
   return engine.creates[0];
 }
@@ -192,7 +204,7 @@ describe("How many replicas the form allows", () => {
 
   it("reads an existing deployment's limits from its detail, and a new name's from the server", async () => {
     const engine = engineWith({
-      limits: { maxReplicas: 3 },
+      limits: { maxReplicas: 3, limitedBy: "server" },
       detail: detailView({ redeploy: { keepEnv: true } }),
       silent: "answer",
     });
@@ -230,23 +242,124 @@ describe("How many replicas the form allows", () => {
     },
   );
 
+  describe("of an old deployment that kept 8 replicas", () => {
+    const kept = (limits) =>
+      detailView({
+        redeploy: { keepEnv: true },
+        scale: { min: 1, max: 8, generation: 3 },
+        limits,
+      });
+    const openIt = async (limits, saidForNew) => {
+      const engine = engineWith({
+        limits: saidForNew,
+        detail: kept(limits),
+        silent: "detail",
+      });
+      await openSettings(engine, `${NEW}?deployment=${ID}`);
+      await waitFor(() => expect(maxBox()).toHaveValue(8));
+      return engine;
+    };
+
+    it.each([
+      ["the plan", "plan", 8, "This deployment may have"],
+      ["the server's own limit", "server", 3, "This server allows"],
+    ])(
+      "takes the number that the server gives for it, with %s as the reason",
+      async (_case, limitedBy, max, who) => {
+        // The plan that the page reads is smaller, and does not count here.
+        plan.current = "developer";
+        const engine = await openIt({ maxReplicas: max, limitedBy });
+        expect(maxBox()).toHaveAccessibleDescription(`${who} up to ${max}`);
+        type(maxBox(), String(max + 1));
+        expect(maxBox()).toHaveAccessibleDescription(
+          `${who} at most ${max} replicas.`,
+        );
+        expect(next()).toBeDisabled();
+        type(maxBox(), "3");
+        const sent = await deploy(engine, { lowers: true });
+        expect(sent.scale).toMatchObject({ max: 3 });
+      },
+    );
+
+    it("does not take a number without that word for the server's limit", async () => {
+      const engine = await openIt({ maxReplicas: 2 });
+      expect(maxBox()).toHaveAccessibleDescription(
+        "The server checks this number when you send it.",
+      );
+      type(maxBox(), "6");
+      expect(maxBox()).toHaveAttribute("aria-invalid", "false");
+      const sent = await deploy(engine, { lowers: true });
+      expect(sent.scale).toMatchObject({ max: 6 });
+    });
+
+    it("holds it to what the server says for all, when its detail has only a number", async () => {
+      await openIt({ maxReplicas: 2 }, { maxReplicas: 4 });
+      type(maxBox(), "5");
+      expect(maxBox()).toHaveAccessibleDescription(
+        "This server allows at most 4 replicas.",
+      );
+      expect(next()).toBeDisabled();
+      type(maxBox(), "4");
+      expect(next()).toBeEnabled();
+    });
+  });
+
+  const KNOWS_NO_PATH = [404, { error: "not_found" }];
+  const comeBack = async (queryClient) => {
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  };
+
   it.each([
-    ["the path is not offered to the app", NOT_OFFERED],
-    ["the server does not know the path", [404, { error: "not_found" }]],
+    ["the path is not offered to the app", NOT_OFFERED, 1],
+    ["the server does not know the path", KNOWS_NO_PATH, 1],
+    [
+      "but does after another refusal",
+      [NOT_OFFERED[0], { ...NOT_OFFERED[1], reason: "role_below_floor" }],
+      4,
+    ],
   ])(
     "does not ask again each time the person comes back to the tab: %s",
-    async (_case, refused) => {
+    async (_case, refused, asked) => {
       const engine = engineWith({ refused });
       const { queryClient } = await openSettings(engine);
       await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-      for (let visit = 0; visit < 3; visit += 1) {
-        act(() => {
-          focusManager.setFocused(false);
-          focusManager.setFocused(true);
-        });
-        await waitFor(() => expect(queryClient.isFetching()).toBe(0));
-      }
-      expect(engine.state.asked).toBe(1);
+      for (let visit = 0; visit < 3; visit += 1) await comeBack(queryClient);
+      expect(engine.state.asked).toBe(asked);
+    },
+  );
+
+  it.each([
+    ["the path is not offered to the app", NOT_OFFERED],
+    ["the server does not know the path", KNOWS_NO_PATH],
+  ])(
+    "keeps a limit it has read when one later read is refused: %s",
+    async (_case, refused) => {
+      const engine = engineWith({ limits: { maxReplicas: 3 } });
+      const { queryClient } = await openSettings(engine);
+      const form = () => [
+        screen.getByTestId("scaling-min-replicas").value,
+        maxBox().value,
+        screen.queryByText("This server allows up to 3") !== null,
+      ];
+      await waitFor(() => expect(form()).toEqual(["0", "3", true]));
+
+      const later = Date.now() + 61_000;
+      vi.spyOn(Date, "now").mockImplementation(() => later);
+      engine.state.refused = refused;
+      await comeBack(queryClient);
+      expect(engine.state.asked).toBe(2);
+      expect(form()).toEqual(["0", "3", true]);
+
+      // Not kept as an answer: the next return to the tab asks again.
+      engine.state.refused = undefined;
+      engine.state.limits = { maxReplicas: 2 };
+      await comeBack(queryClient);
+      expect(engine.state.asked).toBe(3);
+      await waitFor(() => expect(maxBox()).toHaveValue(2));
     },
   );
 

@@ -138,7 +138,7 @@ describe("BP2-06 batch job recovery", () => {
     expect(await within(details()).findByText("Recovered answer")).toBeInTheDocument();
     fireEvent.click(within(details()).getByRole("button", { name: "Close batch details" }));
     expect(screen.getByText("Jobs submitted in this view")).toBeInTheDocument();
-    expect(screen.getByText("No batch jobs yet")).toBeInTheDocument();
+    expect(screen.getByText("No jobs submitted in this browser tab")).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -456,7 +456,7 @@ describe("BP2-06 batch job recovery", () => {
     expect(get).toHaveBeenCalledTimes(1);
     setGateway("gateway-2");
     expect(screen.queryByRole("button", { name: "Actions for this batch job" })).not.toBeInTheDocument();
-    expect(screen.getByText("No batch jobs yet")).toBeInTheDocument();
+    expect(screen.getByText("No jobs submitted in this browser tab")).toBeInTheDocument();
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][0]).toBe("/agentcc/gateways/gateway-1/submit-batch/");
   });

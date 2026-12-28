@@ -15,7 +15,9 @@ const BookmarkCell = ({ data, node, context }) => {
     (bookmarked) => {
       const row = node?.data || data;
       if (!row || typeof node?.setData !== "function") return;
-      node.setData({ ...row, bookmarked });
+      // The row itself, not a copy: the list's kept page holds this object.
+      row.bookmarked = bookmarked;
+      node.setData(row);
     },
     [data, node],
   );

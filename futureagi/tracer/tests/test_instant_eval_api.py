@@ -379,6 +379,34 @@ def test_a_finished_runs_history_line_is_kept_a_month(monkeypatch):
     assert instant_eval.HISTORY_TALLY_TTL == 30 * 24 * 60 * 60
 
 
+def test_a_kept_history_line_the_cache_wont_give_back_is_counted_again(monkeypatch):
+    """A copy signed with a key since replaced reads as None, not as a copy."""
+    kept = {}
+
+    class Cache:
+        def get_many(self, keys):
+            return dict.fromkeys(keys)
+
+        def set(self, key, value, timeout):
+            kept[key] = value
+
+    monkeypatch.setattr(instant_eval, "cache", Cache())
+    monkeypatch.setattr("django.db.connection", SimpleNamespace(cursor=_FakeCursor))
+    monkeypatch.setattr(
+        instant_eval,
+        "_answer_tally",
+        lambda ids, out: [out.setdefault(i, [0, 3, None, {}, 0]) for i in ids],
+    )
+    stamp = datetime(2026, 10, 20, 9)
+    done = SimpleNamespace(id="t-done", status="completed", updated_at=stamp)
+    run = SimpleNamespace(
+        answers_version=2, cancelled_at=None, answers_synced=True, unit="traces"
+    )
+    tally = instant_eval._history_tally([(done, run, ["c1"])])
+    assert tally["t-done"][:2] == (3, 3)
+    assert list(kept) == [f"ie-history:v2:t-done:2:{stamp.timestamp()}"]
+
+
 def test_paused_and_cancelled_runs_with_in_flight_answers_are_not_cached(monkeypatch):
     kept = {}
     counts_by_call = [

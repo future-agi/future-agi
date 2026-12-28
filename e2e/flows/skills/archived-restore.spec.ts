@@ -1,15 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { test, expect as baseExpect } from '../../lib/scope-actors';
+import { test, expect } from '../../lib/scope-actors';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { awaitPageRead, isArchivedRead, isLibraryRead, UI_READY } from '../../lib/skills-runtime-read';
 
 // frontend/src/routes/paths.js:skills; model_hub/urls_skills_hub.py (archived endpoints, A8).
 // Integration-only: it needs the archived-skills backend and regenerated API contracts.
 const LIBRARY = '/dashboard/skills';
 const SKILLS = '/model-hub/skills/';
-const UI_READY = 60_000;
-// page.setDefaultTimeout covers actions and navigations only; an assertion after a page load needs the same budget.
-const expect = baseExpect.configure({ timeout: UI_READY });
 
 type Envelope<T> = { status: boolean; result: T };
 type Label = { name: string; version: number; version_id: string };
@@ -70,7 +68,7 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   page.setDefaultTimeout(UI_READY);
 
   // 1. Archive from the row menu: it leaves the library.
-  await page.goto(`${LIBRARY}?search=${name}`);
+  await awaitPageRead(page, isLibraryRead, 'skills-014.library', () => page.goto(`${LIBRARY}?search=${name}`));
   await expect(page.getByRole('link', { name, exact: true })).toBeVisible();
   await page.getByRole('button', { name: `Actions for ${name}` }).click();
   await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
@@ -88,7 +86,8 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
 
   // 2. More -> Archived skills -> Restore, with the explicit acknowledgment.
   await page.getByRole('button', { name: 'More Skills pages' }).click();
-  await page.getByRole('menuitem', { name: 'Archived skills' }).click();
+  await awaitPageRead(page, isArchivedRead, 'skills-014.archived',
+    () => page.getByRole('menuitem', { name: 'Archived skills' }).click());
   await expect(page.getByRole('heading', { name: 'Archived skills' })).toBeVisible();
   const row = page.getByRole('row', { name: new RegExp(name) });
   await expect(row.getByText('Production v1')).toBeVisible();
@@ -118,13 +117,14 @@ test('SKILLS-E2E-014: an admin archives a skill and restores it with its version
   const memberContext = await scopeActors.openContext(browser, member);
   const memberPage = await memberContext.newPage();
   memberPage.setDefaultTimeout(UI_READY);
-  await memberPage.goto(LIBRARY);
+  await awaitPageRead(memberPage, isLibraryRead, 'skills-014.member-library', () => memberPage.goto(LIBRARY));
   await expect(memberPage.getByRole('heading', { name: 'Skills', exact: true })).toBeVisible();
-  const more = memberPage.getByRole('button', { name: 'More Skills pages' });
-  if (await more.count()) {
-    await more.click();
-    await expect(memberPage.getByRole('menuitem', { name: 'Archived skills' })).toHaveCount(0);
-  }
-  await memberPage.goto(`${LIBRARY}/archived`);
+  // The page offers New skill once it knows the member's role (SkillsLibraryView.jsx canWrite); from then
+  // on the menu is the member's own, with the allowance and without the pages for admins.
+  await expect(memberPage.getByRole('button', { name: 'New skill', exact: true })).toBeVisible();
+  await memberPage.getByRole('button', { name: 'More Skills pages' }).click();
+  await expect(memberPage.getByRole('menuitem')).toHaveText(['Workspace allowance']);
+  await awaitPageRead(memberPage, isArchivedRead, 'skills-014.member-archived',
+    () => memberPage.goto(`${LIBRARY}/archived`), 403);
   await expect(memberPage.getByText('Only workspace or organization admins can see archived skills.')).toBeVisible();
 });

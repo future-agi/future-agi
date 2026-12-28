@@ -241,6 +241,7 @@ def hurt_cache(monkeypatch):
             set=lambda key, value, timeout: stored.append(key),
         ),
     )
+    monkeypatch.setattr(hurt, "data_stamp", lambda project, lens: "stamp")
     return stored
 
 

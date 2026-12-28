@@ -146,7 +146,7 @@ func TestAuthenticatedAcceptedUsageTransportParity(t *testing.T) {
 					if values["event_type"] != "observe_add" || values["org_id"] != calOrg || values["amount"] != strconv.FormatInt(wantBytes, 10) {
 						t.Errorf("usage = %v, want accepted semantic protobuf bytes=%d", values, wantBytes)
 					}
-					wantProps := fmt.Sprintf(`{"spans":1,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d}`, wantBytes, wantBytes, wantBytes)
+					wantProps := fmt.Sprintf(`{"spans":1,"source":"fi-collector","payload_bytes":%d,"raw_bytes":%d,"stored_bytes":%d,"workspace_id":%q}`, wantBytes, wantBytes, wantBytes, calWS)
 					if values["properties"] != wantProps {
 						t.Errorf("rejected span included in usage properties: got %v, want %v", values["properties"], wantProps)
 					}

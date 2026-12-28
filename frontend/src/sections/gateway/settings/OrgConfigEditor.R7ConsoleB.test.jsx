@@ -527,6 +527,31 @@ describe("NG-15: the Cache tab", () => {
     expect(savedConfig.cache.semantic).toEqual(STORED.cache.semantic);
   });
 
+  it("saves another setting beside a stored threshold that nobody can enter any more", async () => {
+    gatewayConfig.current = { org_sections_enforced: ["cache"] };
+    const { onClose } = renderEditor({
+      defaultTab: "cache",
+      initialConfig: {
+        ...STORED,
+        cache: {
+          ...STORED.cache,
+          semantic: { enabled: true, threshold: 0.25 },
+        },
+      },
+    });
+    fireEvent.change(await screen.findByLabelText(/Default TTL/), {
+      target: { value: "1h" },
+    });
+    const save = screen.getByRole("button", { name: "Save and activate" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].cache).toEqual({
+      default_ttl: "1h",
+      semantic: { threshold: 0.95 },
+    });
+  });
+
   it("keeps an unsaved edit and sends it if the gateway report flips off", async () => {
     gatewayConfig.current = { org_sections_enforced: ["cache"] };
     const { onClose } = renderEditor({ defaultTab: "cache" });

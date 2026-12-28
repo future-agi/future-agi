@@ -46,3 +46,30 @@ def test_the_price_instant_is_the_events_timestamp(monkeypatch):
     assert float(event.properties["raw_cost_usd"]) == pytest.approx(
         expected["total_cost"]
     )
+
+
+def test_a_held_price_stays_after_the_change(settings, monkeypatch):
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+    monkeypatch.setattr(evaluate_with_agent.timezone, "now", lambda: AFTER_THE_CHANGE)
+    events = []
+    with (
+        patch("ee.usage.services.emitter.emit", side_effect=events.append),
+        patch(
+            "ee.usage.services.config.BillingConfig.get",
+            return_value=SimpleNamespace(calculate_ai_credits=lambda usd: usd),
+        ),
+    ):
+        evaluate_with_agent._charge_ai_credits(
+            SimpleNamespace(organization_id="org-1"),
+            SimpleNamespace(source_id="span-1", input_scope="span"),
+            [{"model": MODEL, **TOKENS, "total_tokens": sum(TOKENS.values())}],
+        )
+
+    (event,) = events
+    assert event.timestamp == AFTER_THE_CHANGE
+    before = calculate_total_cost(MODEL, dict(TOKENS), at=BEFORE_THE_CHANGE)
+    after = calculate_total_cost(MODEL, dict(TOKENS), at=AFTER_THE_CHANGE)
+    assert before["total_cost"] < after["total_cost"]
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(
+        before["total_cost"]
+    )

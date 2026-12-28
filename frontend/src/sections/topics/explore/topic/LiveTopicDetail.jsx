@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { QueryClientContext } from "@tanstack/react-query";
 import {
   Link as RouterLink,
+  useLocation,
   useNavigate,
   useOutletContext,
   useParams,
@@ -40,9 +41,11 @@ import {
 } from "src/sections/projects/observeHandoff";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
-import { startExplanation } from "../../why/whyApi";
+import { useModelSwitches } from "../../why/modelSwitches";
+import { FEW_ROWS, startExplanation } from "../../why/whyApi";
 import {
   filteredWhyTip,
+  foundNoMove,
   refLine,
   releaseCompareRequest,
   seeWhyTip,
@@ -50,6 +53,7 @@ import {
 } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
+import { ALL, BADLY, partIn } from "../../conversation/useConversationWalk";
 import { useTopicsConfig } from "../api/configApi";
 import { useLiveRead } from "../live/liveApi";
 import {
@@ -62,11 +66,19 @@ import {
   PERIODS,
   liveTopicPath,
   periodOfWindow,
+  readingsOf,
   reportWindow,
   settledDays,
 } from "../live/liveModel";
-import { useLiveCohort } from "../live/liveCohort";
-import { deltaText, metric, shortDay } from "../exploreModel";
+import { useLiveCohort, withoutCohort } from "../live/liveCohort";
+import {
+  deltaText,
+  greyTip,
+  metric,
+  shortDay,
+  signedChange,
+} from "../exploreModel";
+import { isTested } from "../measures";
 import { panel, titleStyle } from "../TopicAttention";
 import { Choice, NoMatches, ScopeChips, ScopeFilter } from "../TopicsScope";
 import TopicTimeline from "../TopicTimeline";
@@ -78,7 +90,7 @@ import {
   valueSlice,
 } from "../topicSessionsLink";
 import LiveCloseLoop from "./loop/LiveCloseLoop";
-import { fixPlanTip } from "./loop/loopModel";
+import { COUNT_KIND, fixPlanTip } from "./loop/loopModel";
 import { useLoopSteps } from "./loop/useLoopSteps";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
@@ -116,6 +128,13 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// Fix plan, in the page's header and in a conversation: Close the loop comes
+// into view, and the keyboard goes on from there.
+function goToPlan() {
+  const card = document.getElementById(CLOSE_LOOP_ID);
+  card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  card?.focus?.({ preventScroll: true });
+}
 // How long a rename (or its Undo) shows its name over the page's reads.
 const RENAME_HOLD_MS = 10000;
 // The next whole hour, where the page's own windows end.
@@ -124,8 +143,6 @@ const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The states ?state= previews on this page.
 const TOPIC_PREVIEWS = ["loading", "error", "empty"];
-// Under filters, the fewest units a day needs for its rate to be drawn.
-const FILTERED_DAY_MIN = 5;
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -146,10 +163,12 @@ function againstOf(compared, compare) {
 // A metric's change as a short chip, written as the topic lists write it
 // (deltaText): points for a rate ("↓ 31 pp"), the amount itself for money,
 // time and scores ("↑ $0.0070"), and the relative change for a count
-// ("↑ 6%"), so every chip carries its unit. Colour only when the server
-// calls the move significant; the colour says better or worse, not up or
-// down.
-function changeOf(cell, against, fresh = false) {
+// ("↑ 6%"), so every chip carries its unit. An arrow and a colour only when
+// the server calls the move significant (else a sign, "+6%"); the colour
+// says better or worse, not up or down. Money, time and a score are not
+// tested: their change is grey, with its arrow. `row` is the topic's reading
+// of its measure, for that measure's cell: it says whether it was tested.
+function changeOf(cell, against, fresh = false, row = null) {
   if (!cell) return null;
   // Nothing to compare with: a topic new in this time range says so where
   // its change would be.
@@ -197,20 +216,39 @@ function changeOf(cell, against, fresh = false) {
     : amountMoved != null && cell.unit !== "usd"
       ? deltaText(amountMoved, cell.unit)
       : `${down ? "↓" : "↑"} ${size}%`;
+  const tested = isTested(row, points ? "pct" : cell.unit);
+  // A count is no measure: how many sessions there were has a rule of its own.
+  const amounts = !tested && cell.unit !== "count";
+  const proven = moved && Boolean(cell.significant) && !amounts;
+  const arrow = proven || amounts;
+  const tip = `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`;
+  // The page calls a change of its own rates one from 3 points; that of the
+  // topic's measure is judged as its row in the list is. Of a count, whose
+  // rule is another (Grew, Fewer), the tip says the figures alone.
+  const why =
+    moved &&
+    !proven &&
+    (tested || amounts) &&
+    greyTip(
+      { delta: cell.delta, q: row?.q, significant: false },
+      points ? "pct" : cell.unit,
+      row ? undefined : 0.03,
+    );
   return {
-    label: moved ? label : "–",
-    color:
-      moved && cell.significant ? (worse ? "error" : "success") : "default",
+    label: moved ? (arrow ? label : signedChange(label)) : "–",
+    color: proven ? (worse ? "error" : "success") : "default",
     moved,
-    tip: `${moved ? `${down ? "Down" : "Up"} ${amount}${share}` : "No change"} vs ${against}${before}`,
+    tip: why ? `${tip}. ${why}` : tip,
   };
 }
 
 // The header's way into an explanation that already exists. A move for the
 // better reads "Why it improved", as on the landing; a move for the worse
 // keeps its literal words. With no direction known, the move is named as it
-// went. On the short lens fewer sessions falling short is the better way.
-function whyLabel(lens, metrics) {
+// went. On the short lens fewer sessions falling short is the better way. One
+// that found no move is offered as the question its page asks.
+function whyLabel(lens, metrics, why) {
+  if (foundNoMove(why)) return "Did it change?";
   const cell = (metrics ?? []).find(
     (m) => m.id === (lens === "short" ? "sessions" : "measure"),
   );
@@ -256,16 +294,17 @@ const expectedLabel = (name) =>
 
 // The chart draws a dashed line for every group after the first. Only the
 // releases this topic is clearly worse on are drawn, each on the day it
-// shipped, and every change marked as expected, as a break named so. The
-// groups carry no counts, so the chart keeps its before and after reading
-// instead of a per-version comparison.
+// shipped, and every change marked as expected, as a break named so, as is a
+// model that took another's place (`switches`, useModelSwitches): it reached
+// every topic that day. The groups carry no counts, so the chart keeps its
+// before and after reading instead of a per-version comparison.
 // `opener(item)` gives a release's way into its explanation, or null.
-function releaseMarker(markers, series, opener = () => null) {
-  if (!Array.isArray(markers) || series.length < 2) return null;
+function releaseMarker(markers, series, opener = () => null, switches = []) {
+  if (series.length < 2) return null;
   const days = new Map(series.map((point) => [dayKey(point.day), point.day]));
   const seen = new Set();
   const releases = [];
-  markers.forEach((item) => {
+  (Array.isArray(markers) ? markers : []).forEach((item) => {
     const expected = item?.kind === EXPECTED_KIND;
     if (!item?.attributed && !expected) return;
     const day = days.get(dayKey(item.at));
@@ -282,6 +321,21 @@ function releaseMarker(markers, series, opener = () => null) {
       ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });
+  });
+  switches.forEach((change) => {
+    const day = days.get(dayKey(new Date(change.t).toISOString()));
+    if (!day) return;
+    // A day already marked names both.
+    const marked = releases.find((item) => item.date === day);
+    if (marked) marked.label = `${marked.label} + ${change.name}`;
+    else {
+      releases.push({
+        date: day,
+        label: change.name,
+        release: true,
+        expected: true,
+      });
+    }
   });
   if (!releases.length) return null;
   releases.sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
@@ -557,6 +611,7 @@ export default function LiveTopicDetail() {
     next.set("start", span.start);
     next.set("end", span.end);
     next.delete("example");
+    next.delete("only");
     next.delete("goal");
     setParams(next);
   };
@@ -568,6 +623,7 @@ export default function LiveTopicDetail() {
       if (key) next.set("cohort", key);
       else next.delete("cohort");
       next.delete("example");
+      next.delete("only");
       next.delete("goal");
       setParams(next);
     } catch {
@@ -580,7 +636,12 @@ export default function LiveTopicDetail() {
   if (missing)
     return (
       <Alert severity="warning" sx={{ m: 3 }}>
-        This selection is unavailable.{" "}
+        This selection is unavailable. Filters stay in the tab they were set in,
+        until it is reloaded.{" "}
+        <Link component={RouterLink} to={{ search: withoutCohort(params) }}>
+          Open the whole topic
+        </Link>
+        {" · "}
         <Link
           component={RouterLink}
           to={
@@ -671,9 +732,11 @@ function ScopedTopic({
 }) {
   const { observeId: projectId, topicId, lens } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const range = { start, end, ...(cohort ? { cohort, filters } : {}) };
   const why = useWhyInTopics();
+  const switches = useModelSwitches(why.on ? projectId : null);
   const config = useTopicsConfig(projectId);
   const basic =
     config.data?.reading_mode === "basic" ||
@@ -724,9 +787,7 @@ function ScopedTopic({
   const loopSteps = useLoopSteps({
     projectId,
     route: data?.route ?? null,
-    unit: data?.unit || undefined,
     askDenied: denied,
-    canAsk: true,
   });
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
@@ -778,16 +839,14 @@ function ScopedTopic({
   useEffect(() => {
     if (openExample || !fixPlanPending.current) return undefined;
     fixPlanPending.current = false;
-    const timer = setTimeout(() => {
-      const card = document.getElementById(CLOSE_LOOP_ID);
-      card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
-      card?.focus?.({ preventScroll: true });
-    }, DRAWER_CLOSE_MS);
+    const timer = setTimeout(goToPlan, DRAWER_CLOSE_MS);
     return () => clearTimeout(timer);
   }, [openExample]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
+  // Where the open conversation was opened from (`open` below).
+  const [readFrom, setReadFrom] = useState({ row: null, times: 0 });
   // The read-only alert view the Alert on chip opens.
   const [alertView, setAlertView] = useState(false);
   // The Track drawer Alert me and Edit alert open.
@@ -1008,6 +1067,11 @@ function ScopedTopic({
     rateGoal != null && Number.isFinite(data.goal)
       ? data.goal_why || null
       : null;
+  // Whether the topic is behind (worse than where it was or the project), as
+  // the server says with its goal; undefined when it did not say.
+  const goalBehind = Number.isFinite(data.goal)
+    ? data.goal_behind ?? undefined
+    : undefined;
   // The window the changes are measured against, as the server names it
   // ("Previous 7 days", "Same day last week").
   const comparedWith =
@@ -1022,11 +1086,41 @@ function ScopedTopic({
     data.metrics?.find((m) => m.id === measure);
   const unit = value?.unit ?? "pct";
   const example = params.get("example");
-  const open = (id) => {
+  // A link to a conversation can name one of its turns: by its trace, with its
+  // number where it is far down, or by that alone in links sent before.
+  const exampleTrace = params.get("trace");
+  const exampleTurn = Number(params.get("turn")) || null;
+  // The part of the topic's list Next goes through stands beside it, so that a
+  // reload, Back and a copied link go on in the same one.
+  const examplePart = partIn(params.get("only"));
+  // The drawer covers a phone, where Back is how one closes it: opening one
+  // from the page adds a step to the history, going on to the next replaces
+  // it, and closing takes it back. One opened by its own link has none.
+  const open = (id, part = ALL) => {
+    const stepped = location.state?.conversation;
+    if (!id && stepped) {
+      navigate(-1);
+      return;
+    }
     const next = new URLSearchParams(params);
     if (id) next.set("example", id);
     else next.delete("example");
-    setParams(next, { replace: true });
+    if (id && part !== ALL) next.set("only", part);
+    else next.delete("only");
+    next.delete("turn");
+    next.delete("trace");
+    const adds = Boolean(id) && !example;
+    setParams(next, {
+      replace: !adds,
+      state: adds ? { ...location.state, conversation: true } : location.state,
+    });
+  };
+  // Opened from the page, also while another one is open: Next goes through all
+  // of them, but from the list of those that ended badly through that one.
+  // `row`: what the card or list it is opened from knows of it.
+  const openFromPage = (id, row, { endedBadly = false } = {}) => {
+    setReadFrom((was) => ({ row: row ?? null, times: was.times + 1 }));
+    open(id, endedBadly ? BADLY : ALL);
   };
   // Where Ask and Reports lead back to, and the question Ask starts with.
   const backToTopic = {
@@ -1214,7 +1308,7 @@ function ScopedTopic({
     switch (body.op) {
       case "rename":
         return edit(body, {
-          message: `Renamed to "${body.name}" everywhere.`,
+          message: `Renamed to "${body.name}" in Insights and in its alerts.`,
           optimistic: {
             apply: () =>
               setRenamed({ id: topic.id, name: body.name, held: true }),
@@ -1279,13 +1373,22 @@ function ScopedTopic({
         onUndone: () => navigate(path(topicId)),
       },
     );
-  // Alert me and Edit alert open the Track drawer (topic.js:661-714); Close
-  // the loop keeps its own Watch after release step.
-  const openAlert = () => {
+  // Alert me and Edit alert open the Track drawer (topic.js:661-714), which
+  // holds rates and growth. A count a day is made and changed in Close the
+  // loop's own Track step.
+  const openAlert = (alert = data.alert) => {
     setAlertView(false);
-    setTracking(true);
+    if (alert?.kind !== COUNT_KIND) {
+      setTracking(true);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.set("action", "watch");
+    next.set("alert", alert.id);
+    setParams(next, { replace: true });
   };
-  const alertable = canRun && !cohort && topic.sessions > 0;
+  const alertable =
+    canRun && !cohort && (topic.sessions > 0 || Boolean(data.alert));
   // Moving a conversation out keeps the cards in place (their read is left
   // as it is) so its card can say "Moved out" while the counts refresh.
   const forget = (unitId) =>
@@ -1316,6 +1419,7 @@ function ScopedTopic({
       projectId,
       lens,
       editId,
+      unitIds: [unitId],
       onUndone: () => forget(unitId),
     });
   };
@@ -1346,14 +1450,13 @@ function ScopedTopic({
     subject: { topic: true, name: topic.name, lens },
     ...(cohort && filters?.length ? { filters } : {}),
   };
-  // A topic first seen in this time range has nothing before it to compare.
-  const firstSeen = Date.parse(topic.first_seen_at);
-  const fresh =
-    compare !== "none" &&
-    ((topic.chips ?? []).includes("new") ||
-      (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
+  // A new topic has nothing before it to compare. The server says which is:
+  // where the project's own sessions start in this time range too, a topic
+  // first seen in it is only as old as they are.
+  const fresh = compare !== "none" && (topic.chips ?? []).includes("new");
   const strip = (data.metrics ?? []).map((cell) => {
-    const change = changeOf(cell, against, fresh);
+    const row = cell === value ? topic.measure : null;
+    const change = changeOf(cell, against, fresh, row);
     // Under filters a saved explanation opens unfiltered, and says so.
     const explained =
       why.on && change?.moved && cell.why?.explanation_id
@@ -1377,14 +1480,28 @@ function ScopedTopic({
       value: metric(cell.value, cell.unit),
       tooltip: cell.hint || undefined,
       hint: change ? (
-        <ChangeChip
-          change={change}
-          to={explained}
-          state={whyState}
-          why={cell.why}
-          onStart={create ? () => startWhy(create) : null}
-          unfilteredUnits={cohort ? units : null}
-        />
+        <>
+          <ChangeChip
+            change={change}
+            to={explained}
+            state={whyState}
+            why={cell.why}
+            onStart={create ? () => startWhy(create) : null}
+            unfilteredUnits={cohort ? units : null}
+          />
+          {/* What every session together did meanwhile, beside the topic's
+              own change: "all sessions +65%". */}
+          {cell.id === "sessions" && cell.hint && (
+            <Typography
+              component="span"
+              variant="s3"
+              color="text.secondary"
+              sx={{ ml: 0.75, whiteSpace: "nowrap" }}
+            >
+              {cell.hint}
+            </Typography>
+          )}
+        </>
       ) : undefined,
     };
   });
@@ -1393,12 +1510,17 @@ function ScopedTopic({
     date: d.date,
     value: d.measure,
     sessions: d.sessions,
+    // How many of them the measure was read from: an eval may have scored
+    // two of forty.
+    readings: readingsOf(d, d.sessions),
   }));
   // Any rate draws as the design's "<Measure> over time": its line over the
   // daily sessions (the chart's `resolution` is the measure's daily rate).
-  // Under filters a day with only a few sessions draws its volume and no
-  // rate: one session reads 0% or 100%, which the line would show as a swing.
-  const fewest = cohort ? FILTERED_DAY_MIN : 1;
+  // A day whose rate was read from only a few of them draws its volume and no
+  // rate, as the explainer's chart does: one session reads 0% or 100%, which
+  // the line would show as a swing.
+  const isThin = (entry) =>
+    entry.readings < FEW_ROWS && Number.isFinite(entry.value);
   const dailyResolution =
     unit === "pct"
       ? entries
@@ -1407,15 +1529,27 @@ function ScopedTopic({
             day: entry.date,
             sessions: entry.sessions,
             resolution:
-              entry.sessions >= fewest &&
+              !isThin(entry) &&
               Number.isFinite(entry.value) &&
               entry.value >= 0 &&
               entry.value <= 1
                 ? entry.value
                 : null,
+            ...(isThin(entry) && { thin: true }),
           }))
       : [];
-  const marker = releaseMarker(data.markers, dailyResolution, openRelease);
+  const thinDays = dailyResolution.some((day) => day.thin);
+  // Of a measure read from some of the sessions, the count that is too small
+  // is theirs, not the day's.
+  const fewOf = entries.some((d) => isThin(d) && d.sessions > d.readings)
+    ? `${units} with a reading`
+    : units;
+  const marker = releaseMarker(
+    data.markers,
+    dailyResolution,
+    openRelease,
+    switches,
+  );
   // What the Track drawer watches: the page's rate with its 14 days and
   // goal; on a measure that is not a rate, the topic's resolution rate.
   const resolvedShare =
@@ -1430,6 +1564,7 @@ function ScopedTopic({
           higherIsBetter: value?.higher_is_better !== false,
           now: value?.value,
           goal: Number.isFinite(goal) ? goal : undefined,
+          behind: goalBehind,
           series: dailyResolution,
           marker,
         }
@@ -1445,29 +1580,24 @@ function ScopedTopic({
           label: `Alert below ${metric(data.alert.threshold, "pct")}`,
         }
       : null;
-  // The sessions that ended badly, per day, for the card under a
-  // transcript: the server's count, or the measure itself on Ended badly.
-  const badDays = (data.series ?? [])
-    .filter((point) => Number.isFinite(Date.parse(point.date)))
-    .map((point) => ({
-      date: point.date,
-      count: Number.isFinite(point.ended_badly)
-        ? point.ended_badly
-        : measure === "ended_badly" && Number.isFinite(point.measure)
-          ? Math.round(point.measure * point.sessions)
-          : null,
-    }));
-  const endedBadly = badDays.some((day) => day.count != null)
+  // The way from a conversation that broke to the topic's fix plan: the
+  // suggested fix, and how many of the range ended badly, as the page's bar
+  // of outcomes adds up. The page's own cards show them per day.
+  const { unresolved, escalated } = topic.outcomes ?? {};
+  const suggested = cohort ? "" : String(topic.root_cause?.fix || "").trim();
+  const badly = Number.isFinite(unresolved)
+    ? unresolved + (escalated ?? 0)
+    : null;
+  const fixPlan = suggested
     ? {
-        days: badDays.map((day) => ({ ...day, count: day.count ?? 0 })),
-        release: marker?.cohorts?.[1] ?? null,
-        fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
-        onFixPlan: () => {
+        fix: /[.!?]$/.test(suggested) ? suggested : `${suggested}.`,
+        endedBadly: badly
+          ? `${formatCount(badly)} ${badly === 1 ? data.unit_label?.one || "session" : units} of this topic ended badly in this time range.`
+          : "",
+        onOpen: () => {
           fixPlanPending.current = true;
           open(null);
         },
-        openAll,
-        units,
       }
     : null;
   const series = [
@@ -1477,6 +1607,11 @@ function ScopedTopic({
       sparkline: entries.map((d) => ({ date: d.date, value: d.sessions })),
     },
   ];
+  // The topic's sessions its sub-topics leave out: the read lists every
+  // sub-topic, over the same days.
+  const inNoSub =
+    topic.sessions -
+    (data.subtopics ?? []).reduce((sum, sub) => sum + sub.sessions, 0);
   const parts = {
     time:
       dailyResolution.length > 1 ? (
@@ -1496,6 +1631,8 @@ function ScopedTopic({
           />
           <Box sx={{ ...subtitle, mt: 0.75 }} data-testid="topic-chart-span">
             Daily · last {seriesDays} days
+            {thinDays &&
+              ` · days of fewer than ${FEW_ROWS} ${fewOf} are too few for a rate`}
           </Box>
         </Box>
       ) : (
@@ -1524,6 +1661,7 @@ function ScopedTopic({
         key={basic ? "errors" : "resolution"}
         goal={rateGoal}
         goalWhy={rateWhy}
+        behind={rateGoal != null ? goalBehind : undefined}
         countGoal={data.count_goal ?? null}
         route={data.route ?? null}
         errors={Number.isFinite(data.errors) ? data.errors : null}
@@ -1531,7 +1669,6 @@ function ScopedTopic({
         silent={data.story === "silent" || Boolean(topic.silent_failure)}
         alert={data.alert}
         askDenied={denied}
-        onAsk={() => handoff(true)}
       />
     ),
     cause: !cohort && (
@@ -1540,7 +1677,7 @@ function ScopedTopic({
         why={topic.why}
         whyHref={whyHref}
         whyState={whyState}
-        onOpenExample={open}
+        onOpenExample={(id) => openFromPage(id)}
       />
     ),
     // Each sub-topic opens its sessions in Sessions ("Topic › sub-topic");
@@ -1560,6 +1697,7 @@ function ScopedTopic({
           <Box sx={{ flex: 1 }} />
           <OutcomeLegend
             topics={data.subtopics}
+            soft
             live
             labels={data.outcome_labels}
           />
@@ -1596,10 +1734,14 @@ function ScopedTopic({
                   {sub.name}
                 </Typography>
                 <Box sx={subtitle}>{formatCount(sub.sessions)}</Box>
-                <Box sx={{ opacity: sub.worse ? 1 : 0.55, minWidth: 0 }}>
+                {/* In the Topics list's colours, paler where the sub-topic is
+                    not worse than the rest. */}
+                <Box sx={{ minWidth: 0 }}>
                   <OutcomeBar
                     topic={sub}
                     max={topic.sessions}
+                    soft
+                    muted={!sub.worse}
                     labels={data.outcome_labels}
                     units={data.unit_label}
                   />
@@ -1615,6 +1757,13 @@ function ScopedTopic({
             </Tooltip>
           );
         })}
+        {inNoSub > 0 && (
+          <Box sx={{ ...subtitle, px: 0.5, pt: 0.5 }}>
+            {inNoSub === 1
+              ? `1 ${data.unit_label?.one || "session"} is in none of them`
+              : `${formatCount(inNoSub)} ${units} are in none of them`}
+          </Box>
+        )}
       </Stack>
     ),
     bd: (
@@ -1713,7 +1862,7 @@ function ScopedTopic({
                   startIcon={<Iconify icon="solar:stars-minimalistic-linear" />}
                   data-testid="why-topic-header"
                 >
-                  {whyLabel(lens, data.metrics)}
+                  {whyLabel(lens, data.metrics, topic.why)}
                 </Button>
               </Tooltip>
             ) : (
@@ -1724,6 +1873,8 @@ function ScopedTopic({
                 measure={measure}
                 name={topic.name}
                 {...range}
+                // The change the page shows is against these days.
+                compare={data.compare}
               />
             ))}
           {/* Without explanations, the header keeps the design's Explain:
@@ -1760,11 +1911,7 @@ function ScopedTopic({
                 variant="contained"
                 color="primary"
                 startIcon={<Iconify icon="solar:routing-2-linear" />}
-                onClick={() =>
-                  document
-                    .getElementById(CLOSE_LOOP_ID)
-                    ?.scrollIntoView({ behavior: "smooth" })
-                }
+                onClick={goToPlan}
               >
                 {data.route ? "Cut the cost" : "Fix plan"}
               </Button>
@@ -1786,7 +1933,7 @@ function ScopedTopic({
             askDenied={denied}
             onAsk={() => handoff(true)}
             onReport={() => handoff(false)}
-            onAlert={openAlert}
+            onAlert={() => openAlert()}
             onEdit={editTopic}
             onRemove={unsorted ? removeTopic : undefined}
             openOnMount={editing}
@@ -1796,6 +1943,7 @@ function ScopedTopic({
       <TopicFacts
         topic={topic}
         configStatus={config.data?.status}
+        coverageRate={config.data?.coverage_rate}
         units={units}
         chips={chips}
         onAlert={alertable ? () => setAlertView(true) : undefined}
@@ -1834,20 +1982,25 @@ function ScopedTopic({
           onRemove={canRun ? removeTopic : undefined}
         />
       ) : !topic.sessions ? (
-        <Alert
-          severity="info"
-          action={
-            unsorted && canRun ? (
-              <Button color="inherit" size="small" onClick={removeTopic}>
-                Remove topic
-              </Button>
-            ) : undefined
-          }
-        >
-          {unsorted
-            ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
-            : `No sorted ${units} in this time range.`}
-        </Alert>
+        <>
+          <Alert
+            severity="info"
+            action={
+              unsorted && canRun ? (
+                <Button color="inherit" size="small" onClick={removeTopic}>
+                  Remove topic
+                </Button>
+              ) : undefined
+            }
+          >
+            {unsorted
+              ? `Topics couldn't match this topic to your ${units}, so nothing was sorted into it. Add it again from example ${units}, or remove it.`
+              : `No sorted ${units} in this time range.`}
+          </Alert>
+          {/* A topic goes quiet once it is fixed: what was made for it, its
+              alert above all, stays within reach. */}
+          {parts.loop}
+        </>
       ) : (
         <>
           {strip.length > 0 && (
@@ -1877,18 +2030,19 @@ function ScopedTopic({
               ))}
               <TopicConversations
                 projectId={projectId}
+                lens={lens}
                 topicId={topicId}
                 range={range}
                 units={units}
                 unitOne={data.unit_label?.one || "session"}
                 labels={data.outcome_labels}
-                open={open}
+                open={openFromPage}
                 moved={moved}
                 onRemove={removeConversation}
                 onUndo={undoMove}
                 canEdit={canRun}
                 openAll={openAll}
-                brokeTip={lens === "short" ? topic.name : null}
+                opened={example}
               />
               {parts.map || null}
               <TopicExploreFold
@@ -1942,16 +2096,25 @@ function ScopedTopic({
           projectId={projectId}
           lens={lens}
           id={example}
+          open={open}
           close={() => open(null)}
           topicId={topicId}
           topicName={topic.name}
+          range={range}
+          known={readFrom.row?.unit_id === example ? readFrom.row : null}
+          turn={exampleTurn}
+          trace={exampleTrace}
+          only={examplePart}
+          openedTimes={readFrom.times}
           unitOne={data.unit_label?.one || "session"}
           labels={data.outcome_labels}
           canEdit={canRun}
           onRemove={removeConversation}
+          moved={moved}
+          onUndo={undoMove}
           listName={listName}
           openAll={openAll}
-          endedBadly={endedBadly}
+          fixPlan={fixPlan}
         />
       )}
       {alertView && (

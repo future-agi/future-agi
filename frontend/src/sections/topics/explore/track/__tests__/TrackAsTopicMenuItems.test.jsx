@@ -43,7 +43,8 @@ vi.mock("src/sections/topics/explore/api/topicsKeys", () => ({
 vi.mock("src/sections/topics/topicsTabFlag", () => ({
   useTopicsTabEnabled: () => state.topicsTab,
 }));
-vi.mock("src/sections/projects/runPermission", () => ({
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
   useCanStartRuns: () => state.canRun,
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));

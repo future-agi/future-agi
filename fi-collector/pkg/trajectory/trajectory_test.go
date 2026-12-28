@@ -435,9 +435,14 @@ func TestSeenStoreTTLExpiryAndProjectInvalidation(t *testing.T) {
 	store := NewSeenStore(nil, 100, 1*time.Hour, 24*time.Hour)
 	store.nowFn = func() time.Time { return now }
 
-	projItem := Item{ProjectID: "p1", ScopeID: ProjectScopeID, ItemHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Content: "sys"}
-	sessItem := Item{ProjectID: "p1", ScopeID: "sess-1", ItemHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Content: "msg"}
-	otherItem := Item{ProjectID: "p2", ScopeID: ProjectScopeID, ItemHash: "cccccccccccccccccccccccccccccccc", Content: "other"}
+	const (
+		pid1 = "11111111-1111-4111-8111-111111111111"
+		pid2 = "22222222-2222-4222-8222-222222222222"
+		pid3 = "33333333-3333-4333-8333-333333333333"
+	)
+	projItem := Item{ProjectID: pid1, ScopeID: ProjectScopeID, ItemHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Content: "sys"}
+	sessItem := Item{ProjectID: pid1, ScopeID: "sess-1", ItemHash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Content: "msg"}
+	otherItem := Item{ProjectID: pid2, ScopeID: ProjectScopeID, ItemHash: "cccccccccccccccccccccccccccccccc", Content: "other"}
 
 	newItems, reused, _ := store.FilterNew(context.Background(), []Item{projItem, sessItem, otherItem})
 	if len(newItems) != 3 || reused != 0 {
@@ -465,13 +470,13 @@ func TestSeenStoreTTLExpiryAndProjectInvalidation(t *testing.T) {
 		t.Fatalf("after projectTTL: new=%d reused=%d", len(newItems), reused)
 	}
 
-	// Project invalidation evicts ONLY p1 entries, keeping p2 cached.
-	evicted := store.InvalidateProject("p1")
+	// Project invalidation evicts ONLY pid1 entries, keeping pid2 cached.
+	evicted := store.InvalidateProject(pid1)
 	if evicted != 2 {
-		t.Fatalf("InvalidateProject(p1) evicted=%d, want 2", evicted)
+		t.Fatalf("InvalidateProject(pid1) evicted=%d, want 2", evicted)
 	}
 	newItems, reused, _ = store.FilterNew(context.Background(), []Item{projItem, otherItem})
-	if len(newItems) != 1 || newItems[0].ProjectID != "p1" || reused != 1 {
+	if len(newItems) != 1 || newItems[0].ProjectID != pid1 || reused != 1 {
 		t.Fatalf("after InvalidateProject: new=%+v reused=%d", newItems, reused)
 	}
 
@@ -479,7 +484,7 @@ func TestSeenStoreTTLExpiryAndProjectInvalidation(t *testing.T) {
 	// generations old is a Refresh (written again, credited); four or more
 	// generations old it is New (billed).
 	ctx := context.Background()
-	turn := Item{ProjectID: "p3", ScopeID: "sess-9", ItemHash: "dddddddddddddddddddddddddddddddd", Content: "turn"}
+	turn := Item{ProjectID: pid3, ScopeID: "sess-9", ItemHash: "dddddddddddddddddddddddddddddddd", Content: "turn"}
 	store.Commit(ctx, []Item{turn}, SeenStamp{Committer: SeenCommitterToken("trace-1")})
 	if res := store.Check(ctx, []Item{turn}, SeenCommitterToken("trace-2")); res.Decisions[0].Class != SeenReuseOther {
 		t.Fatalf("same generation: class=%s, want reuse_other", res.Decisions[0].Class)
@@ -499,8 +504,8 @@ func TestSeenStoreTTLExpiryAndProjectInvalidation(t *testing.T) {
 	// Invalidation is per project and repeatable: p3 keeps its entries when p1
 	// is invalidated again, and a recommitted p1 item is counted afresh.
 	store.Commit(ctx, []Item{turn, projItem}, SeenStamp{Committer: SeenCommitterToken("trace-1")})
-	if n := store.InvalidateProject("p1"); n != 1 {
-		t.Fatalf("second InvalidateProject(p1)=%d, want 1 (the recommitted item)", n)
+	if n := store.InvalidateProject(pid1); n != 1 {
+		t.Fatalf("second InvalidateProject(pid1)=%d, want 1 (the recommitted item)", n)
 	}
 	if res := store.Check(ctx, []Item{turn, projItem}, SeenCommitterToken("trace-2")); res.Decisions[0].Class != SeenReuseOther || res.Decisions[1].Class != SeenNew {
 		t.Fatalf("after second invalidation: classes=%s,%s, want reuse_other,new", res.Decisions[0].Class, res.Decisions[1].Class)
@@ -518,9 +523,10 @@ func TestSeenStoreCheckNewIsReadOnlyUntilMarkCommitted(t *testing.T) {
 	ctx := context.Background()
 	tokA, tokB := SeenCommitterToken("trace-A"), SeenCommitterToken("trace-B")
 
+	const pid = "11111111-1111-4111-8111-111111111111"
 	items := []Item{
-		{ProjectID: "p1", ScopeID: "sess-1", ItemHash: "11111111111111111111111111111111", Content: "m1"},
-		{ProjectID: "p1", ScopeID: ProjectScopeID, ItemHash: "22222222222222222222222222222222", Content: "sys"},
+		{ProjectID: pid, ScopeID: "sess-1", ItemHash: "11111111111111111111111111111111", Content: "m1"},
+		{ProjectID: pid, ScopeID: ProjectScopeID, ItemHash: "22222222222222222222222222222222", Content: "sys"},
 	}
 	seenKeys := func() []string {
 		var out []string

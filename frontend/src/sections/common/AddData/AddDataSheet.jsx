@@ -1681,6 +1681,14 @@ const AddDataSheet = () => {
             backgroundColor: "background.paper",
           },
         }}
+        // Like the other dataset drawers (Add rows, New dataset): the page
+        // stays visible behind the sheet, not dimmed.
+        ModalProps={{
+          BackdropProps: {
+            "data-testid": "add-data-sheet-backdrop",
+            style: { backgroundColor: "transparent" },
+          },
+        }}
       >
         {snap.current ? (
           <Body

@@ -13,6 +13,12 @@ export const FILTER_CONTRACT = Object.freeze({
     totalStringMaxUtf8Bytes: 229376,
     serializedMaxUtf8Bytes: 1441792,
     configMaxUtf8Bytes: 131072,
+    attributeKeys: {
+      maxKeys: 100,
+      maxKeyChars: 512,
+      totalMaxUtf8Bytes: 2048,
+      overBudgetCode: "attribute_keys_over_budget",
+    },
   },
   operators: {
     noValue: ["is_null", "is_not_null"],
@@ -120,6 +126,7 @@ export const FILTER_CONTRACT = Object.freeze({
         "is_null",
         "is_not_null",
       ],
+      score: ["equals"],
       array: ["contains", "not_contains", "is_null", "is_not_null"],
     },
   },
@@ -146,6 +153,7 @@ export const FILTER_CONTRACT = Object.freeze({
       thumbs: "thumbs",
       thumbs_up_down: "thumbs",
       annotator: "annotator",
+      score: "score",
       array: "array",
       list: "array",
       json: "array",

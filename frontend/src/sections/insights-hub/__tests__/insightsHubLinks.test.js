@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { paths } from "src/routes/paths";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   PROJECT_KIND_LABELS,
   defaultHubTab,
@@ -49,6 +50,13 @@ describe("Insights hub links", () => {
     expect(isHubTab("reports")).toBe(true);
     expect(isHubTab("insights")).toBe(false);
     expect(isHubTab("p1")).toBe(false);
+  });
+
+  it("names the third tab Insights and keeps its address", () => {
+    expect(
+      hubTabsFor("observe", true).map((tab) => HUB_TAB_LABELS[tab]),
+    ).toEqual(["Topics", "Ask", "Insights"]);
+    expect(HUB_TABS.REPORTS).toBe("reports");
   });
 
   it("puts Topics first, and opens on it, only with its flag on", () => {

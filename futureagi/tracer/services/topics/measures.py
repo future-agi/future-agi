@@ -20,10 +20,14 @@ lookup path.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 from collections import Counter
-from datetime import timedelta
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
+from datetime import datetime, timedelta
+from typing import Any, TypeVar, cast
 
 import structlog
 from django.core.cache import cache
@@ -47,9 +51,12 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
+from tracer.services.topics import freshness
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
+
+_Read = TypeVar("_Read", bound=Callable[..., Any])
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
 MEASURE_GROUPS: list[dict] = [
@@ -68,6 +75,9 @@ CACHE_SECONDS = 300
 CACHE_PREFIX = "topics-measures"
 SAMPLE_DAYS = 30
 SAMPLE_SIZE = 2000
+# The newest units looked through for thumbs-down votes when the sample holds
+# none: as many as a split reads (``split.SPLIT_MAX_UNITS``).
+VOTES_MAX_UNITS = 200_000
 MAX_EVALS = 30
 MAX_ATTRIBUTES = 40
 MAX_KEY_LENGTH = 200
@@ -100,6 +110,8 @@ BUCKET_OF = {
     "unclear": "unclear",
 }
 FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
+# What the reader is told to answer where the agent fell short of nothing.
+NO_PROBLEM_ANSWER = "none"
 SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
 # Attributes every fact carries for Split by, not for measuring.
 SYSTEM_DIMS = frozenset(
@@ -477,6 +489,21 @@ def _flag(value_expr, text_expr):
     )
 
 
+def _count_typed(value_expr, *types: str):
+    """How many units hold a JSON value of one of the ``types``: the units
+    ``_number`` (a number) and ``_flag`` (a boolean) give a reading of, told
+    from its type alone, as reading each value again to count it took a
+    grouped read of a million units 6 to 12% longer."""
+    kind = _typeof(value_expr)
+    return Count(
+        Case(
+            *(When(Exact(kind, Value(name)), then=Value(1)) for name in types),
+            default=Value(None),
+            output_field=IntegerField(),
+        )
+    )
+
+
 def _attr_value(key: str, prefix: str):
     """A unit's value of an attribute: a yes/no as 1 or 0, a number as
     itself, anything else NULL (split.py's reading)."""
@@ -535,6 +562,14 @@ def _error_q(prefix: str) -> Q:
     )
 
 
+def no_problem_q(prefix: str = "") -> Q:
+    """The reading found nothing the agent did wrong: Where it falls short is
+    answered with nothing, or with the word the reader is told to say then,
+    whichever a stored reading kept. ``hour_counts._CLEAN`` is the same in SQL."""
+    answer = f"{prefix}lens_readings__short__answer"
+    return Q(**{answer: ""}) | Q(**{f"{answer}__iexact": NO_PROBLEM_ANSWER})
+
+
 # Shared with analytics' grouped reads.
 count_if = _count_if
 signal_q = _signal_q
@@ -561,9 +596,12 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     ``prefix`` ("" on a fact queryset, "fact__" from assignments):
 
     - rate: ``m_k`` counted and ``m_n`` out of;
-    - eval: ``m_k``/``m_n`` (passed) and ``m_s`` (mean score);
-    - mean and percentile: ``m_v``.
+    - eval: ``m_k``/``m_n`` (passed), ``m_s`` (mean score) and ``m_sn`` (scored);
+    - mean and percentile: ``m_v``, over the ``m_n`` units with a reading;
+    - attribute: ``m_v`` and ``m_n``, and how many of those answer yes or no
+      (``m_b``).
 
+    ``readings`` and ``rate_counts`` say how many units a value is over.
     ``thumbs_down_rate`` names no attribute by itself: resolve it to its
     ``attr:`` id first (``resolve_thumbs``)."""
     measure_id = parse_id(measure_id)
@@ -577,25 +615,47 @@ def aggregates(measure_id: str, prefix: str = "") -> dict:
     if kind == EVAL:
         eval_id = measure_id[len(EVAL_PREFIX) :]
         passed = _eval_passed(eval_id, prefix)
+        score = KeyTransform("score", _eval_entry(eval_id, prefix))
         return {
             "m_k": Sum(passed),
             "m_n": Count(passed),
             "m_s": Avg(_eval_score(eval_id, prefix)),
+            "m_sn": _count_typed(score, "number"),
         }
     if measure_id == "cost_per_session":
-        return {"m_v": Avg(_json_number("cost_usd", _f(prefix, "metrics")))}
+        # Counted as every grouped read counts it: one aggregate for both.
+        cost = _json_number("cost_usd", _f(prefix, "metrics"))
+        return {"m_v": Avg(cost), "m_n": Count(cost)}
     if measure_id == "sentiment_avg":
-        return {"m_v": Avg(Cast(F(_f(prefix, "sentiment")), FloatField()))}
+        sentiment = Cast(F(_f(prefix, "sentiment")), FloatField())
+        return {"m_v": Avg(sentiment), "m_n": Count(sentiment)}
     if kind == PCTL:
         percentile = BUILTIN[measure_id]["percentile"]
+        metrics = _f(prefix, "metrics")
         return {
-            "m_v": PercentileCont(
-                _json_number("latency_ms", _f(prefix, "metrics")), percentile
-            )
+            "m_v": PercentileCont(_json_number("latency_ms", metrics), percentile),
+            "m_n": _count_typed(KeyTransform("latency_ms", metrics), "number"),
         }
     if measure_id.startswith(ATTR_PREFIX):
-        return {"m_v": Avg(_attr_value(measure_id[len(ATTR_PREFIX) :], prefix))}
+        key = measure_id[len(ATTR_PREFIX) :]
+        held = KeyTransform(key, _f(prefix, "attrs"))
+        return {
+            "m_v": Avg(_attr_value(key, prefix)),
+            "m_n": _count_typed(held, "boolean", "number"),
+            "m_b": _count_typed(held, "boolean"),
+        }
     raise ValueError("Choose a measure of this project.")
+
+
+def held_under(measure_id: str) -> tuple[str, str] | None:
+    """The fact's field, and the key in it, that a measure's reading of a
+    unit is stored under (an attribute's, an eval's): a unit without the key
+    has no reading of it, and counts for none of ``aggregates``. None for a
+    measure every unit may have a reading of."""
+    for prefix, field in ((ATTR_PREFIX, "attrs"), (EVAL_PREFIX, "evals")):
+        if measure_id.startswith(prefix):
+            return field, measure_id[len(prefix) :]
+    return None
 
 
 def _finite(value) -> float | None:
@@ -619,19 +679,46 @@ def from_aggregates(measure_id: str, row: dict) -> float | None:
     return _finite(row.get("m_v"))
 
 
+def readings(measure_id: str, row: dict) -> int:
+    """How many units ``from_aggregates`` of the row is over: those with a
+    reading of the measure, which may be few of the row's units (a vote, an
+    eval, a cost). What a change is tested on and a minimum size counts. 0
+    for a row that does not say (a copy kept before it did)."""
+    n = int(row.get("m_n") or 0)
+    if n == 0 and kind_of(measure_id) == EVAL:
+        return int(row.get("m_sn") or 0)
+    return n
+
+
 def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
-    """(k, n) of a rate measure from its aggregates; None for other kinds
-    (and an eval read by its mean score)."""
+    """(k, n) of a rate from its aggregates: a rate measure, an eval's passes
+    or an attribute that only answers yes or no (a thumbs-down vote). None
+    for any other (an eval read by its mean score, a number)."""
     kind = kind_of(measure_id)
+    n = int(row.get("m_n") or 0)
+    if measure_id.startswith(ATTR_PREFIX):
+        if not n or int(row.get("m_b") or 0) != n:
+            return None
+        return int(round(float(row.get("m_v") or 0) * n)), n
     if kind not in (RATE, EVAL):
         return None
-    n = int(row.get("m_n") or 0)
     if kind == EVAL and n == 0:
         return None
     return int(round(float(row.get("m_k") or 0))), n
 
 
 # ── thumbs_down_rate ────────────────────────────────────────────────────────
+# The rate's ``attr:`` id for every read inside ``one_votes_measure``, found
+# when first asked for.
+_shared_votes: ContextVar[Callable[[], str | None] | None] = ContextVar(
+    "topics_shared_votes", default=None
+)
+# The days the reads of the page being read reach over (``page_days``).
+_page_days: ContextVar[tuple[datetime, datetime] | None] = ContextVar(
+    "topics_page_days", default=None
+)
+
+
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
     sample of facts' ``attrs``; None when the project sends none. A key whose
@@ -641,15 +728,22 @@ def thumbs_key(attrs_rows) -> str | None:
         if not isinstance(attrs, dict):
             continue
         for key, value in attrs.items():
-            if not isinstance(value, bool) or not isinstance(key, str):
-                continue
-            if reserved_value_key(key):
-                continue
-            lowered = key.lower()
-            if _THUMBS_DOWN.search(key) or (
-                lowered.startswith("annotation.") and "thumb" in lowered
-            ):
+            if isinstance(value, bool) and isinstance(key, str) and _votes(key):
                 seen[key] += 1
+    return _most_held(seen)
+
+
+def _votes(key: str) -> bool:
+    """Whether an attribute key names thumbs-down votes, and may be read."""
+    if reserved_value_key(key):
+        return False
+    lowered = key.lower()
+    return bool(_THUMBS_DOWN.search(key)) or (
+        lowered.startswith("annotation.") and "thumb" in lowered
+    )
+
+
+def _most_held(seen: Mapping[str, int]) -> str | None:
     if not seen:
         return None
     return sorted(seen.items(), key=lambda pair: (-pair[1], pair[0]))[0][0]
@@ -657,24 +751,139 @@ def thumbs_key(attrs_rows) -> str | None:
 
 def resolve_thumbs(measure_id: str, facts_qs) -> str | None:
     """``thumbs_down_rate`` as the ``attr:`` id it reads (None when the
-    project has no thumbs-down attribute); any other id unchanged."""
+    project has no thumbs-down attribute); any other id unchanged. Inside
+    ``one_votes_measure`` it is the window's, else the one these facts hold
+    (``votes_measure``)."""
     if measure_id != "thumbs_down_rate":
         return measure_id
-    rows = facts_qs.order_by().values_list("attrs", flat=True)[:SAMPLE_SIZE]
-    key = thumbs_key(rows)
+    shared = _shared_votes.get()
+    return votes_measure(facts_qs) if shared is None else shared()
+
+
+def shared_votes() -> str | None:
+    """The id ``one_votes_measure`` found; None outside it, or for none."""
+    shared = _shared_votes.get()
+    return None if shared is None else shared()
+
+
+def one_votes_measure(read: _Read) -> _Read:
+    """A read of a window's topics whose thumbs-down rates all come from the
+    one attribute found for the whole window (``analytics.window_votes``),
+    whichever topic, subtopic, side of a release or window before it a rate
+    is over. Each would otherwise look for its own, and where few sessions
+    vote that is a pass over up to VOTES_MAX_UNITS facts. Every copy a rate
+    is kept in is as old as the attribute it reads (``freshness``), though
+    only the first of them looked for it. The read takes the project first,
+    and ``window`` and ``measure_id`` by name (and ``compare``, where it has
+    one). On any measure, its reads also know the days they reach over
+    together (``page_days``)."""
+
+    @functools.wraps(read)
+    def reading(project, *args, window, measure_id, **kwargs):
+        from tracer.services.topics import analytics
+
+        def body():
+            days = _page_days.get() or analytics.days_of(window, kwargs.get("compare"))
+            token = _page_days.set(days)
+            try:
+                return read(
+                    project, *args, window=window, measure_id=measure_id, **kwargs
+                )
+            finally:
+                _page_days.reset(token)
+
+        if measure_id != "thumbs_down_rate" or _shared_votes.get() is not None:
+            return body()
+
+        @functools.cache
+        def found() -> dict:
+            with freshness.building() as made_of:
+                votes = analytics.window_votes(project, window)
+            entry: dict = made_of.entry(value=votes)
+            return entry
+
+        def shared() -> str | None:
+            votes = found()
+            freshness.note_kept(votes, freshness.MAX_AGE_S)
+            return cast(str | None, votes["value"])
+
+        token = _shared_votes.set(shared)
+        try:
+            return body()
+        finally:
+            _shared_votes.reset(token)
+
+    return cast(_Read, reading)
+
+
+def page_days(window) -> tuple[datetime, datetime]:
+    """The days of the page being read when they hold ``window``, else the
+    window: what its reads can each narrow a look over them to."""
+    days = _page_days.get()
+    if days is None or window[0] < days[0] or window[1] > days[1]:
+        return window[0], window[1]
+    return days
+
+
+def votes_measure(facts_qs) -> str | None:
+    """The ``attr:`` id of the attribute the facts' thumbs-down votes are
+    under. It is found in the newest facts, as the catalog that offers the
+    measure finds it: rows taken in no order come in the table's, which puts
+    a session written again since it was read, as a voted one is, after
+    every other. When few sessions vote, and none of those does, it is
+    looked for in the newest VOTES_MAX_UNITS."""
+    newest = facts_qs.order_by("-started_at")
+    key = thumbs_key(newest.values_list("attrs", flat=True)[:SAMPLE_SIZE])
+    if key is None:
+        key = _voted_key(newest)
     return f"{ATTR_PREFIX}{key}" if key and _ATTR_KEY.match(key) else None
 
 
+def _voted_key(newest) -> str | None:
+    """``thumbs_key`` of the first VOTES_MAX_UNITS facts of ``newest`` (and
+    of any that began with the last of them), their keys counted in the
+    database. The facts are bounded by when they began, not by a LIMIT, so
+    Postgres shares them between its workers, and only those whose attributes
+    name a thumb anywhere are taken apart: 0.7 s for all of them, where the
+    LIMIT and every key of each took 2.8, measured."""
+    from django.db import connections
+
+    from tracer.services.topics import store
+
+    last = VOTES_MAX_UNITS - 1
+    edge = list(newest.values_list("started_at", flat=True)[last : last + 1])
+    looked = newest.filter(started_at__gte=edge[0]) if edge else newest
+    sql, params = store.sql_of(looked.order_by().values(v_attrs=F("attrs")))
+    thumb = "%thumb%"
+    with connections[newest.db].cursor() as cursor:
+        cursor.execute(
+            f"SELECT e.key, COUNT(*) FROM ({sql}) AS u CROSS JOIN LATERAL "
+            """jsonb_each(CASE WHEN jsonb_typeof(u."v_attrs") = 'object' """
+            """THEN u."v_attrs" ELSE '{}'::jsonb END) AS e """
+            """WHERE u."v_attrs"::text ILIKE %s """
+            "AND jsonb_typeof(e.value) = 'boolean' AND e.key ILIKE %s "
+            "GROUP BY 1",
+            (*params, thumb, thumb),
+        )
+        found = cursor.fetchall()
+    return _most_held({key: int(n) for key, n in found if _votes(key)})
+
+
 # ── One number ──────────────────────────────────────────────────────────────
+def reading(measure_id: str, facts_qs) -> tuple[float | None, int]:
+    """``value`` over a queryset of facts, with how many of them have a
+    reading of the measure (``readings``)."""
+    resolved = resolve_thumbs(parse_id(measure_id), facts_qs)
+    if resolved is None:
+        return None, 0
+    row = facts_qs.order_by().aggregate(**aggregates(resolved, ""))
+    return from_aggregates(resolved, row), readings(resolved, row)
+
+
 def value(measure_id: str, facts_qs) -> float | None:
     """The measure over a queryset of facts, or None when nothing counts
     (no units, or none carries what it reads)."""
-    measure_id = parse_id(measure_id)
-    resolved = resolve_thumbs(measure_id, facts_qs)
-    if resolved is None:
-        return None
-    row = facts_qs.order_by().aggregate(**aggregates(resolved, ""))
-    return from_aggregates(resolved, row)
+    return reading(measure_id, facts_qs)[0]
 
 
 # ── The same over dicts (the bridge) ───────────────────────────────────────
@@ -745,27 +954,31 @@ def _percentile(values: list[float], q: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def reduce_python(measure_id: str, rows: list[dict]) -> float | None:
-    """The measure over plain fact-like dicts (``store.report_facts``)."""
+def reading_python(measure_id: str, rows: list[dict]) -> tuple[float | None, int]:
+    """``reading`` over plain fact-like dicts (``store.report_facts``)."""
     measure_id = parse_id(measure_id)
     if measure_id == "thumbs_down_rate":
         key = thumbs_key(row.get("attrs") for row in rows or [])
         if not key:
-            return None
+            return None, 0
         measure_id = f"{ATTR_PREFIX}{key}"
-    readings = [_unit_value(measure_id, row) for row in rows or []]
+    read = [_unit_value(measure_id, row) for row in rows or []]
     if measure_id.startswith(EVAL_PREFIX):
-        passed = [r[0] for r in readings if r and r[0] is not None]
-        if passed:
-            return math.fsum(passed) / len(passed)
-        scores = [r[1] for r in readings if r and r[1] is not None]
-        return math.fsum(scores) / len(scores) if scores else None
-    numbers = [r for r in readings if r is not None]
+        passed = [r[0] for r in read if r and r[0] is not None]
+        numbers = passed or [r[1] for r in read if r and r[1] is not None]
+    else:
+        numbers = [r for r in read if r is not None]
     if not numbers:
-        return None
+        return None, 0
     if measure_id in ("latency_p50", "latency_p95"):
-        return _percentile(numbers, BUILTIN[measure_id]["percentile"])
-    return math.fsum(numbers) / len(numbers)
+        percentile = BUILTIN[measure_id]["percentile"]
+        return _percentile(numbers, percentile), len(numbers)
+    return math.fsum(numbers) / len(numbers), len(numbers)
+
+
+def reduce_python(measure_id: str, rows: list[dict]) -> float | None:
+    """The measure over plain fact-like dicts (``store.report_facts``)."""
+    return reading_python(measure_id, rows)[0]
 
 
 def rate_counts_python(measure_id: str, rows: list[dict]) -> tuple[int, int] | None:

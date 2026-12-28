@@ -4,7 +4,9 @@ Discovery runs through connector_oauth_discovery.discover (mcp_safe_fetch
 with allow_redirects=False and finite timeouts). No upstream token is minted
 here. Manual client credentials are stored encrypted at rest in the organization
 vault via mcp_credentials.create_oauth_client inside the same transactional
-org-config write.
+org-config write. An app that registers clients by itself stores the
+registration host the admin confirmed in that write; the client is registered
+before it, so that a slow vendor never holds the organization's lock.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from collections.abc import Mapping
 from typing import TypedDict
 
 from accounts.models import Organization, User
+from agentcc import mcp_features
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.serializers.org_config import (
@@ -26,6 +29,7 @@ from agentcc.services import connector_oauth_clients as clients
 from agentcc.services import connector_oauth_discovery as oauth
 from agentcc.services import connector_org_app_oauth as org_app
 from agentcc.services import mcp_credentials as vault
+from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.org_config_writer import (
     is_gateway_synced,
     write_config_version_with,
@@ -38,6 +42,7 @@ class OAuthAppConfiguration(TypedDict, total=False):
     configured: bool
     mode: str
     registration: str
+    app_registration_off: bool
     has_secret: bool
     discovery_url: str
     redirect_uri: str
@@ -106,7 +111,10 @@ def configuration(org: Organization, app_id: str) -> OAuthAppConfiguration:
             status=AgentccMCPCredential.Status.ACTIVE,
         ).exists()
     )
-    manual = has_secret or catalog.oauth2_by_org_app(plan.provider_record)
+    own_app_only = catalog.oauth2_by_org_app(plan.provider_record)
+    # The only way left where the vendor would otherwise register us by itself.
+    switched_off = not own_app_only and not mcp_features.app_registration_enabled()
+    manual = has_secret or own_app_only or (switched_off and not configured)
     mode = "per_user" if "user" in plan.modes else "shared"
     if configured and entry is not None:
         cred = entry.get("credential")
@@ -121,9 +129,10 @@ def configuration(org: Organization, app_id: str) -> OAuthAppConfiguration:
         configured=configured,
         mode=mode,
         registration="manual" if manual else "dcr",
+        app_registration_off=switched_off,
         has_secret=has_secret,
         discovery_url=discovery_url,
-        redirect_uri=oauth.callback_url(),
+        redirect_uri=connect.callback_url(),
     )
 
 
@@ -160,17 +169,41 @@ def test_discovery(app_id: str, data: Mapping[str, object]) -> OAuthDiscoverySum
             issuer=declared.issuer,
             dcr_supported=False,
             pkce_s256=True,
-            redirect_uri=oauth.callback_url(),
+            redirect_uri=connect.callback_url(),
             registration_host=None,
         )
-    found = oauth.discover(url)
+    found = connect.discover(url)
+    host = connect.takes_us_by_itself(found)
     return OAuthDiscoverySummary(
         issuer=found.issuer,
-        dcr_supported=bool(found.registration_endpoint),
+        dcr_supported=host is not None,
         pkce_s256=True,
-        redirect_uri=oauth.callback_url(),
-        registration_host=oauth.registration_host(found.registration_endpoint),
+        redirect_uri=connect.callback_url(),
+        registration_host=host,
     )
+
+
+def _register(url: str, data: Mapping[str, object]) -> connect.Discovery:
+    """What the vendor says now, once it is known to register at the host the
+    admin confirmed and has registered the client that sign-ins need."""
+    connect.require_app_registration()
+    found = connect.discover(url)
+    host = connect.takes_us_by_itself(found)
+    if host is None:
+        raise oauth.ConnectRefused(
+            "dcr_unavailable",
+            "This authorization server does not support dynamic registration. Use a manual client.",
+            409,
+        )
+    confirmed_host = str(data.get("registration_host") or "").lower()
+    if host != confirmed_host:
+        raise oauth.ConnectRefused(
+            "registration_host_changed",
+            "The vendor's registration address changed after you confirmed. Check it again and confirm the new address.",
+            409,
+        )
+    connect.register_shared_client(found)
+    return found
 
 
 def configure(
@@ -224,6 +257,8 @@ def configure(
             f"Connector '{app_id}' is already configured. Disconnect it before changing OAuth settings.",
         )
 
+    registered = _register(url, data) if registration == "dcr" else None
+
     credential_block: dict[str, object] = {"mode": mode}
     if mode == "shared":
         credential_block["kind"] = "oauth"
@@ -276,26 +311,10 @@ def configure(
                 actor=actor,
             )
             return bool(config_push.push_org_config(str(org.pk), config))
+        if registered is not None:
+            connect.confirm_registration_host(org, app_id, registered, actor)
+            return bool(config_push.push_org_config(str(org.pk), config))
         found = oauth.discover(url)
-        if registration == "dcr":
-            if not found.registration_endpoint:
-                raise oauth.ConnectRefused(
-                    "dcr_unavailable",
-                    "This authorization server does not support dynamic registration. Use a manual client.",
-                    409,
-                )
-            confirmed_host = str(data.get("registration_host") or "").lower()
-            if oauth.registration_host(found.registration_endpoint) != confirmed_host:
-                raise oauth.ConnectRefused(
-                    "registration_host_changed",
-                    "The vendor's registration address changed after you confirmed. Check it again and confirm the new address.",
-                    409,
-                )
-            raise oauth.ConnectRefused(
-                "dcr_not_yet_available",
-                "Dynamic client registration requires the upstream OAuth connect runtime; use manual client credentials.",
-                409,
-            )
         if oauth.confidential_auth_method(found.auth_methods) is None:
             raise oauth.ConnectRefused(
                 "manual_client_unavailable",

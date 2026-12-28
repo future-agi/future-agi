@@ -106,3 +106,37 @@ func TestUSDToMicrosRoundsHalfUp(t *testing.T) {
 		}
 	}
 }
+
+// The legacy functions cost the provider's input tokens as tools do; the
+// estimates differ by the wrapper each tool has.
+func TestEstimateCountsLegacyFunctions(t *testing.T) {
+	card := models.PriceCard{Prompt: 1e-6}
+	without := EstimateWorstCaseMicros(helloRequest(intp(1)), card, 0, 0)
+	const function = `{"name":"lookup","description":"find a record by its id in the archive"}`
+	legacy := helloRequest(intp(1))
+	legacy.Extra = map[string]json.RawMessage{"functions": json.RawMessage(`[` + function + `]`)}
+	tools := helloRequest(intp(1))
+	if err := json.Unmarshal([]byte(`[{"type":"function","function":`+function+`}]`), &tools.Tools); err != nil {
+		t.Fatal(err)
+	}
+	l, w := EstimateWorstCaseMicros(legacy, card, 0, 0), EstimateWorstCaseMicros(tools, card, 0, 0)
+	if l <= without || l > w || w-l > 10 {
+		t.Errorf("functions %d micros, tools %d, neither %d; want functions a little under tools", l, w, without)
+	}
+}
+
+func TestEstimateResponseUsageCountsTheLegacyFunctionCall(t *testing.T) {
+	call := models.FunctionCall{Name: "lookup", Arguments: `{"id":"record-1234567890"}`}
+	usage := func(m models.Message) int {
+		u := EstimateResponseUsage(helloRequest(nil), &models.ChatCompletionResponse{Choices: []models.Choice{{Message: m}}})
+		if u == nil {
+			t.Fatal("no estimate")
+		}
+		return u.CompletionTokens
+	}
+	legacy := usage(models.Message{FunctionCall: &call})
+	tools := usage(models.Message{ToolCalls: []models.ToolCall{{Function: call}}})
+	if legacy != tools || legacy <= usage(models.Message{}) {
+		t.Errorf("function_call %d output tokens, tool_calls %d; want them equal and above none", legacy, tools)
+	}
+}

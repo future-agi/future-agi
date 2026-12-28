@@ -127,7 +127,200 @@ describe("Failure and recovery", () => {
   it("reports incomplete data rather than guessing a cause", () => {
     view([{ ...loss, changes: [], stable: [], quality: "too_large" }]);
     expect(screen.getByText(/Too many records/)).toBeVisible();
+    // The page has no control that narrows a saved explanation's days.
+    expect(screen.queryByText(/narrower/)).toBeNull();
     expect(screen.queryByText("What changed at recovery")).toBeNull();
+  });
+  it("says when the versions were read from the records nearest the change", () => {
+    view([{ ...loss, read: { before: 180, after: 120 } }]);
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(screen.getByTestId("why-journey-nearest")).toHaveTextContent(
+      "Versions read from the 300 records nearest the change.",
+    );
+    // The symptoms are counted in those records, not in every one.
+    expect(panel).toHaveTextContent("6 / 180 → 126 / 120");
+  });
+  it("says nothing of it when every record was read", () => {
+    view([loss]);
+    expect(screen.queryByTestId("why-journey-nearest")).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Failure and recovery" }),
+    ).toHaveTextContent("6 / 300 → 126 / 300");
+  });
+  it("gives an older snapshot's change the level its title names", () => {
+    // Saved when the period after the change ran on to the recovery: 58 is
+    // the mean of all of it, 41 the level the number moved to first.
+    const at = (day) => `2026-11-${day}T00:00:00Z`;
+    view([loss, gain], {
+      result: {
+        series: {
+          unit: "%",
+          points: [
+            { t: at(15), value: 98, n: 40 },
+            { t: at(16), value: 40, n: 30 },
+            { t: at(17), value: 42, n: 20 },
+            { t: at(18), value: 66, n: 70 },
+          ],
+        },
+        change: {
+          segments: [
+            { start: at(10), end: at(15), mean: 98 },
+            { start: at(16), end: at(17), mean: 41 },
+            { start: at(18), end: at(21), mean: 66 },
+          ],
+        },
+        change_journey: {
+          transitions: [
+            { ...loss, after: { ...incident, end: at(22) } },
+            { ...gain, before: { ...incident, end: at(22) } },
+          ],
+        },
+      },
+    });
+    expect(screen.getByText("41%")).toBeVisible();
+    expect(screen.queryByText("58%")).toBeNull();
+    expect(screen.getByText("96%")).toBeVisible();
+  });
+  it("starts from the levels and the days of the title, over whole stretches", () => {
+    // A topic's two weeks, split inside Dec 16: the snapshot's periods are
+    // the means of the whole days either side of it.
+    const periods = [
+      { start: "2026-12-09T00:00:00Z", end: "2026-12-16T00:00:00Z" },
+      { start: "2026-12-17T00:00:00Z", end: "2026-12-20T00:00:00Z" },
+    ];
+    const [before, after] = [
+      { ...periods[0], value: 81.9, n: 10821 },
+      { ...periods[1], value: 55.6, n: 5434 },
+    ];
+    const explanation = {
+      request: {
+        window: {
+          bucket: "day",
+          start: "2026-12-09T16:30:00Z",
+          end: "2026-12-23T16:30:00Z",
+        },
+        metric: { type: "topic_measure" },
+      },
+      result: {
+        series: { unit: "%" },
+        change: {
+          onset: { t: "2026-12-16T16:30:00Z", delta: -22.2 },
+          segments: [
+            {
+              start: "2026-12-09T16:30:00Z",
+              end: "2026-12-16T16:29:59Z",
+              mean: 78.3,
+              n: 12100,
+            },
+            {
+              start: "2026-12-16T16:30:00Z",
+              end: "2026-12-23T16:29:59Z",
+              mean: 56.1,
+              n: 6900,
+            },
+          ],
+        },
+        change_journey: {
+          transitions: [
+            {
+              ...loss,
+              at: "2026-12-16T16:30:00Z",
+              before,
+              after,
+              read: { before: 10821, after: 5434 },
+            },
+          ],
+        },
+      },
+    };
+    view([], explanation);
+    expect(screen.getByTestId("why-journey-nearest")).toHaveTextContent(
+      "Versions read from the 16,255 records of the whole days nearest the change.",
+    );
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent("Baseline78.3%Dec 9–16 · n=12,100");
+    expect(panel).toHaveTextContent("Regression56.1%Dec 17–23 · n=6,900");
+    expect(panel).not.toHaveTextContent("81.9");
+    // The page chose the day between the two stretches: nothing was detected.
+    // They meet inside Dec 16, and the later one is named from Dec 17 on.
+    expect(panel).toHaveTextContent("Dec 17 · Later period starts");
+    expect(panel).not.toHaveTextContent("Change detected");
+  });
+  it("writes a small cost's levels apart, as the title does", () => {
+    const levels = [
+      { ...baseline, value: 0.0252 },
+      { ...incident, value: 0.0002 },
+    ];
+    const [before, after] = levels;
+    view([], {
+      result: {
+        series: { unit: "USD" },
+        change_journey: {
+          transitions: [{ ...loss, kind: "improvement", before, after }],
+        },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent("Baseline$0.0252");
+    expect(panel).toHaveTextContent("Improved$0.0002");
+  });
+  it("says what the symptoms are counted in beside a same-days cause", () => {
+    const some = { ...loss, changes: [], read: { before: 180, after: 120 } };
+    const result = {
+      series: { unit: "%" },
+      verdict: { kind: "cause" },
+      checks: [{ id: "same_days", state: "pass" }],
+    };
+    const { unmount } = view([], {
+      result: { ...result, change_journey: { transitions: [some] } },
+    });
+    expect(
+      screen.getByRole("region", { name: "Failure and recovery" }),
+    ).toHaveTextContent("6 / 180 → 126 / 120");
+    expect(screen.getByTestId("why-journey-nearest")).toHaveTextContent(
+      "Counted in the 300 records nearest the change.",
+    );
+    unmount();
+    // With no symptom there is no count to explain.
+    view([], {
+      result: {
+        ...result,
+        change_journey: { transitions: [{ ...some, symptoms: [] }] },
+      },
+    });
+    expect(screen.queryByTestId("why-journey-nearest")).toBeNull();
+  });
+  it("starts an older snapshot's change from the level it moved from", () => {
+    // Saved when the baseline averaged every level before the change.
+    const at = (day) => `2026-11-${day}T00:00:00Z`;
+    const points = [40, 40, 10, 10, 58].map((value, i) => ({
+      t: at(12 + i),
+      value,
+      n: 20 + i,
+    }));
+    view([], {
+      result: {
+        series: { unit: "%", points },
+        change: {
+          segments: [
+            { start: at(14), end: at(15), mean: 10 },
+            { start: at(16), end: at(16), mean: 58 },
+          ],
+        },
+        change_journey: {
+          transitions: [
+            {
+              ...loss,
+              before: { start: at(12), end: at(16), value: 25, n: 86 },
+              after: { start: at(16), end: at(17), value: 58, n: 24 },
+            },
+          ],
+        },
+      },
+    });
+    const panel = screen.getByRole("region", { name: "Failure and recovery" });
+    expect(panel).toHaveTextContent("Baseline10%Nov 14 – Nov 15 · n=45");
+    expect(panel).toHaveTextContent("Regression58%Nov 16 · n=24");
   });
   it("does not doubt a cause the same-days check compared", () => {
     // The verdict's cause passed the same-days check; the journey's own

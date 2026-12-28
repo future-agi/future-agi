@@ -530,7 +530,6 @@ const LabelPanel = forwardRef(function LabelPanel(
         return annotation;
       });
     if (annotationsList.length > 0) {
-      onDirtyChange?.(false);
       onSubmit({ annotations: annotationsList, itemNotes });
     }
   }, [
@@ -538,7 +537,6 @@ const LabelPanel = forwardRef(function LabelPanel(
     labelNotes,
     onSubmit,
     labels,
-    onDirtyChange,
     readOnly,
     detailBelongsToItem,
   ]);
