@@ -6,7 +6,12 @@ from simulate.models.scenarios import Scenarios
 from simulate.serializers.requests.scenarios import SCENARIO_ROWS_MAX
 from tracer.models.project import Project
 from tracer.models.replay_session import ReplaySession, ReplayType
+from tracer.serializers.filters import session_bounded_filter_list_field
 from tracer.utils.workspace_scope import project_queryset_for_request
+
+STALE_SELECT_ALL_MESSAGE = (
+    "This page is out of date. Reload it and select the sessions again."
+)
 
 
 class AgentDefinitionNestedSerializer(serializers.ModelSerializer):
@@ -97,6 +102,7 @@ class ReplaySessionResponseSerializer(serializers.ModelSerializer):
     run_test_id = serializers.UUIDField(
         source="run_test.id", read_only=True, allow_null=True
     )
+    selected_count = serializers.SerializerMethodField()
 
     class Meta:
         model = ReplaySession
@@ -111,6 +117,7 @@ class ReplaySessionResponseSerializer(serializers.ModelSerializer):
             "agent_definition_latest_version_id",
             "scenario_id",
             "run_test_id",
+            "selected_count",
         ]
 
     def get_agent_definition_latest_version_id(self, obj):
@@ -119,6 +126,13 @@ class ReplaySessionResponseSerializer(serializers.ModelSerializer):
             latest_version = obj.agent_definition.latest_version
             return latest_version.id if latest_version else None
         return None
+
+    def get_selected_count(self, obj: ReplaySession) -> int | None:
+        """How many sessions/traces the replay reads; unknown for a legacy
+        select-all row, whose ids are the rows left out."""
+        if obj.select_all:
+            return None
+        return len(obj.ids or [])
 
 
 class ReplaySessionListSerializer(serializers.ModelSerializer):
@@ -150,8 +164,13 @@ class CreateReplaySessionSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         required=False,
         default=list,
+        help_text=(
+            "The picked ids; with select_all, the rows left out of the selection."
+        ),
     )
     select_all = serializers.BooleanField(default=False)
+    # The sessions grid's own filter rules, so a replay takes what the grid does.
+    filters = session_bounded_filter_list_field(required=False)
 
     def validate(self, attrs):
         """Validate that either ids or select_all is provided."""
@@ -162,6 +181,17 @@ class CreateReplaySessionSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Either 'ids' must be provided or 'select_all' must be True."
             )
+        session_select_all = (
+            select_all and attrs.get("replay_type") == ReplayType.SESSION
+        )
+        if "filters" in attrs and not session_select_all:
+            raise serializers.ValidationError(
+                {"filters": "Filters apply only to a session select_all."}
+            )
+        # A session select-all is the grid's filtered set; without the filters
+        # it would be the whole project.
+        if session_select_all and "filters" not in attrs:
+            raise serializers.ValidationError(STALE_SELECT_ALL_MESSAGE)
 
         return attrs
 

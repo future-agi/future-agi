@@ -1,7 +1,7 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 import { OBSERVE_WRITE_NOTICE } from "../../LLMTracing/bulkActionPermissions";
 import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
@@ -17,6 +17,10 @@ const harness = vi.hoisted(() => ({
   toolbarProps: [],
   user: {},
   grid: { toggledNodes: [], selectAll: false },
+  validatedFilters: [],
+  gridProps: null,
+  gridSetState: vi.fn(),
+  createReplay: vi.fn(),
   observeHeader: {
     activeViewConfig: null,
     registerGetViewConfig: vi.fn(),
@@ -53,7 +57,7 @@ vi.mock("src/sections/projects/LLMTracing/useLLMTracingFilters", async () => {
       return {
         filters,
         setFilters,
-        validatedFilters: [],
+        validatedFilters: harness.validatedFilters,
         dateFilter,
         setDateFilter,
       };
@@ -75,7 +79,12 @@ vi.mock("src/sections/projects/LLMTracing/SelectAllBanner", () => ({
 vi.mock("src/sections/projects/LLMTracing/CustomColumnDialog", () => ({
   default: () => null,
 }));
-vi.mock("../Session-grid", () => ({ default: () => null }));
+vi.mock("../Session-grid", () => ({
+  default: (props) => {
+    harness.gridProps = props;
+    return null;
+  },
+}));
 vi.mock(
   "src/sections/project-detail/ColumnDropdown/ColumnConfigureDropDown",
   () => ({ default: () => null }),
@@ -111,7 +120,10 @@ vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
     }),
   useSessionsGridStore: Object.assign(
     (selector) => selector({ toggledNodes: [], setToggledNodes: vi.fn() }),
-    { getState: () => ({ setToggledNodes: vi.fn() }) },
+    {
+      getState: () => ({ setToggledNodes: vi.fn() }),
+      setState: (...args) => harness.gridSetState(...args),
+    },
   ),
   useSessionsGridStoreShallow: (selector) =>
     selector({ ...harness.grid, setToggledNodes: vi.fn() }),
@@ -123,7 +135,10 @@ vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
   },
 }));
 vi.mock("src/api/project/replay-sessions", () => ({
-  useCreateReplaySessions: () => ({ mutate: vi.fn(), isPending: false }),
+  useCreateReplaySessions: () => ({
+    mutate: (...args) => harness.createReplay(...args),
+    isPending: false,
+  }),
 }));
 vi.mock("src/api/project/saved-views", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -308,5 +323,135 @@ describe("Sessions create environment test", () => {
       harness.orgRole = "Admin";
       harness.wsRole = "workspace_admin";
     }
+  });
+});
+
+describe("Sessions Replay selection", () => {
+  beforeEach(() => {
+    harness.toolbarProps = [];
+    harness.user = { restrict_simulate_to_environments: false };
+    harness.createReplay = vi.fn();
+    harness.gridSetState = vi.fn();
+    harness.handoffProps = null;
+    harness.validatedFilters = [];
+  });
+  afterEach(() => {
+    harness.validatedFilters = [];
+  });
+
+  const runReplay = async () => {
+    await lastBulkActions();
+    act(() => harness.toolbarProps.at(-1).onBulkAction("replay", {}));
+    await waitFor(() => expect(harness.createReplay).toHaveBeenCalled());
+    return harness.createReplay.mock.calls.at(-1)[0];
+  };
+
+  const evidenceFilter = async () => {
+    act(() =>
+      harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID, {
+        currentTarget: document.createElement("button"),
+      }),
+    );
+    await waitFor(() => expect(harness.handoffProps).toBeTruthy());
+    return harness.handoffProps.selection.filter;
+  };
+
+  it("posts a select-all as the grid's filters minus the rows left out", async () => {
+    harness.grid = { toggledNodes: ["s7"], selectAll: true };
+    // Grid filters as the filter panel holds them, UI-only keys included.
+    harness.validatedFilters = [
+      {
+        id: "chip-1",
+        column_id: "created_at",
+        filter_config: {
+          filter_type: "datetime",
+          filter_op: "between",
+          filter_value: ["2026-12-21T00:00:00Z", "2026-12-28T00:00:00Z"],
+        },
+      },
+      {
+        id: "chip-2",
+        registryId: "session.total_cost",
+        col_type: "SYSTEM_METRIC",
+        column_id: "total_cost",
+        filter_config: {
+          col_type: "SYSTEM_METRIC",
+          filter_type: "number",
+          filter_op: "in",
+          filter_value: [0.5, 1],
+        },
+      },
+    ];
+    renderView();
+    const payload = await runReplay();
+    expect(payload).toEqual({
+      project_id: "project-1",
+      replay_type: "session",
+      select_all: true,
+      ids: ["s7"],
+      filters: [
+        {
+          column_id: "created_at",
+          filter_config: {
+            filter_type: "datetime",
+            filter_op: "between",
+            filter_value: ["2026-12-21T00:00:00Z", "2026-12-28T00:00:00Z"],
+          },
+        },
+        {
+          property_id: "session.total_cost",
+          column_id: "total_cost",
+          filter_config: {
+            col_type: "SYSTEM_METRIC",
+            filter_type: "number",
+            filter_op: "in",
+            filter_value: [0.5, 1],
+          },
+        },
+      ],
+    });
+    // Same filter serialisation the evidence handoff sends for a select-all.
+    expect(payload.filters).toEqual(await evidenceFilter());
+  });
+
+  it("posts no exclusions for a select-all with nothing unticked", async () => {
+    harness.grid = { toggledNodes: [], selectAll: true };
+    renderView();
+    const payload = await runReplay();
+    expect(payload).toMatchObject({ select_all: true, ids: [] });
+    expect(payload.filters).toEqual(expect.any(Array));
+  });
+
+  it("posts picked sessions without filters", async () => {
+    harness.grid = { toggledNodes: ["s1", "s2"], selectAll: false };
+    renderView();
+    const payload = await runReplay();
+    expect(payload).toEqual({
+      project_id: "project-1",
+      replay_type: "session",
+      select_all: false,
+      ids: ["s1", "s2"],
+    });
+  });
+
+  it("stores an empty exclusion list for a select-all, not the loaded rows", async () => {
+    harness.grid = { toggledNodes: [], selectAll: false };
+    renderView();
+    await waitFor(() => expect(harness.gridProps).toBeTruthy());
+    act(() =>
+      harness.gridProps.onSelectionChanged({
+        api: {
+          getServerSideSelectionState: () => ({
+            selectAll: true,
+            toggledNodes: [],
+          }),
+          getSelectedNodes: () => [{ data: { session_id: "s1" } }],
+          totalRowCount: 5,
+        },
+      }),
+    );
+    expect(harness.gridSetState).toHaveBeenCalledWith(
+      expect.objectContaining({ toggledNodes: [], selectAll: true }),
+    );
   });
 });

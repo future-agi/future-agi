@@ -1435,3 +1435,62 @@ class TestGetTranscriptsLimit:
             str(traces[-2].id),
             str(traces[-3].id),
         }
+
+
+@pytest.mark.unit
+class TestResolveReplaySessionIds:
+    """A select-all resolves through the shared session resolver."""
+
+    def test_returns_resolver_ids_as_strings_with_cap_and_no_workspace(self):
+        from model_hub.services.bulk_selection import ResolveResult
+        from tracer.utils.replay_session import (
+            MAX_REPLAY_SELECT_ALL_SESSIONS,
+            resolve_replay_session_ids,
+        )
+
+        project = MagicMock(id=uuid.uuid4())
+        user = MagicMock()
+        found = [uuid.uuid4(), uuid.uuid4()]
+        filters = [
+            {
+                "column_id": "created_at",
+                "filter_config": {
+                    "filter_type": "datetime",
+                    "filter_op": "between",
+                    "filter_value": ["2026-12-01T00:00:00Z", "2026-12-08T00:00:00Z"],
+                },
+            }
+        ]
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_session_ids",
+            return_value=ResolveResult(ids=found, total_matching=2, truncated=False),
+        ) as resolver:
+            ids = resolve_replay_session_ids(
+                project=project, filters=filters, exclude_ids=["x"], user=user
+            )
+
+        assert ids == [str(one) for one in found]
+        kwargs = resolver.call_args.kwargs
+        assert kwargs["project_id"] == project.id
+        assert kwargs["filters"] == filters
+        assert kwargs["exclude_ids"] == ["x"]
+        assert kwargs["organization"] is project.organization
+        assert kwargs["workspace"] is None
+        assert kwargs["cap"] == MAX_REPLAY_SELECT_ALL_SESSIONS
+        assert kwargs["user"] is user
+        assert kwargs["deadline"] is not None
+
+
+@pytest.mark.unit
+class TestSelectedCount:
+    def test_counts_stored_ids(self):
+        from tracer.serializers.replay_session import ReplaySessionResponseSerializer
+
+        row = MagicMock(select_all=False, ids=["a", "b", "c"])
+        assert ReplaySessionResponseSerializer().get_selected_count(row) == 3
+
+    def test_is_unknown_for_a_legacy_select_all_row(self):
+        from tracer.serializers.replay_session import ReplaySessionResponseSerializer
+
+        row = MagicMock(select_all=True, ids=["excluded"])
+        assert ReplaySessionResponseSerializer().get_selected_count(row) is None

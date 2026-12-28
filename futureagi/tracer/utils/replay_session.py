@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 import structlog
+from django.conf import settings
 from django.db.models import Max, QuerySet
+from rest_framework.exceptions import ValidationError
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition
@@ -35,6 +37,13 @@ logger = structlog.get_logger(__name__)
 # across however many intents there are.
 MAX_REPLAY_TRANSCRIPTS = 50
 MAX_REPLAY_TRANSCRIPT_CHARS = 20_000
+# A session select-all resolves to at most the bulk-selection maximum.
+MAX_REPLAY_SELECT_ALL_SESSIONS: int = getattr(
+    settings, "BULK_SELECTION_MAX_CAP", 10_000
+)
+_REPLAY_SELECT_ALL_WALL_MS: int = getattr(
+    settings, "INTERACTIVE_READ_DEFAULT_WALL_MS", 30_000
+)
 
 
 def _build_trace_query(
@@ -267,6 +276,64 @@ def get_agent_suggestions(
         },
         None,
     )
+
+
+def resolve_replay_session_ids(
+    project: Project,
+    filters: list[dict],
+    exclude_ids: list[str],
+    user,
+) -> list[str]:
+    """The sessions a select-all replays: what the grid's filter matches in
+    ``project`` now, minus the rows left out. A selection that is empty, over
+    the cap or not fully readable is refused."""
+    from model_hub.services.bulk_selection import (
+        BulkSelectionAmbiguousIdentity,
+        BulkSelectionReadIncomplete,
+        resolve_filtered_session_ids,
+    )
+    from tracer.services.clickhouse.read_budget import (
+        ReadDeadline,
+        ReadDeadlineExceeded,
+    )
+
+    try:
+        found = resolve_filtered_session_ids(
+            project_id=project.id,
+            filters=filters,
+            exclude_ids=exclude_ids,
+            organization=project.organization,
+            # The project is already scope-checked by the request serializer.
+            workspace=None,
+            cap=MAX_REPLAY_SELECT_ALL_SESSIONS,
+            user=user,
+            deadline=ReadDeadline.start(_REPLAY_SELECT_ALL_WALL_MS),
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+    except (
+        BulkSelectionReadIncomplete,
+        BulkSelectionAmbiguousIdentity,
+        ReadDeadlineExceeded,
+    ) as exc:
+        logger.warning(
+            "replay_select_all_resolve_incomplete",
+            project_id=str(project.id),
+            error=type(exc).__name__,
+        )
+        raise ValidationError(
+            "The selection could not be read completely. Narrow the filters or "
+            "the time range and try again."
+        ) from exc
+
+    if found.truncated:
+        raise ValidationError(
+            f"A replay takes up to {MAX_REPLAY_SELECT_ALL_SESSIONS:,} sessions. "
+            "Narrow the filters."
+        )
+    if not found.ids:
+        raise ValidationError("No sessions match this selection.")
+    return [str(one) for one in found.ids]
 
 
 def _update_agent_definition(
