@@ -270,6 +270,7 @@ def test_gemini_2_5_pro_has_the_gemini_api_rates_and_vertex_keeps_its_own():
         "gemini-2.5-pro",
         "google/gemini-2.5-pro",
         "openrouter/google/gemini-2.5-pro",
+        "vertex/gemini-2.5-pro",
     ):
         assert model_pricing.get_model_pricing(name) == {
             "input_per_1M_tokens": 1.5,

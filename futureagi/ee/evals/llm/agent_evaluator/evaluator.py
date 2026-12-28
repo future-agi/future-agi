@@ -2993,6 +2993,8 @@ class AgentEvaluator:
             agent = AgentLoop(tool_context, conversation)
             agent.MAX_ITERATIONS = 15
 
+        # The name the token prices are looked up by.
+        priced_model = self._model
         # Override the default LLM when inputs require a more capable model.
         if llm_override:
             agent.llm_client = EvalLLMClient(**llm_override)
@@ -3020,6 +3022,10 @@ class AgentEvaluator:
                         derived, raw_model
                     )
                     _model, _client_kwargs = resolved
+                    if "vertex_credentials" in _client_kwargs:
+                        # Vertex AI runs it, and a bare name's price is the
+                        # Gemini API's.
+                        priced_model = f"vertex_ai/{_model.removeprefix('google/')}"
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -3584,9 +3590,8 @@ class AgentEvaluator:
 
             # Cost lookup keyed on the configured alias only — never on
             # a gateway-resolved underlying name.
-            cost_model = self._model
             _calculated = calculate_total_cost(
-                cost_model, self.token_usage, at=platform_price_instant()
+                priced_model, self.token_usage, at=platform_price_instant()
             )
 
             # Gateway cost (accumulated across iterations, already factored by

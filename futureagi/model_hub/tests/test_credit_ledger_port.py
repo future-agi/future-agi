@@ -4271,3 +4271,24 @@ def test_a_hold_covers_a_call_settled_with_cached_input(monkeypatch, model, cost
 
     assert settled == Decimal(cost)
     assert cl.estimate_call_cost(model, messages, max_tokens=10_000) >= settled
+
+
+@pytest.mark.parametrize(
+    ("requested", "cost"),
+    [("vertex_ai/gemini-2.5-pro", "0.135"), ("gemini/gemini-2.5-pro", "0.1575")],
+)
+def test_an_answer_with_a_bare_model_name_keeps_the_requested_provider(
+    monkeypatch, requested, cost
+):
+    import litellm
+
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    after = model_pricing.TOKEN_PRICES_FROM + timedelta(days=1)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: after)
+    usage = litellm.Usage(
+        prompt_tokens=100_000, completion_tokens=1_000, total_tokens=101_000
+    )
+    response = SimpleNamespace(model="gemini-2.5-pro", usage=usage, _hidden_params={})
+
+    assert cl.cost_from_response(requested, response) == Decimal(cost)
