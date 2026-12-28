@@ -31,14 +31,12 @@ from ee.usage.models.retention_policy import (
 )
 from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services.retention_policy import (
+    USER_CHOSEN_RECORDINGS_FEATURE,
     RecordingStorageDeleteError,
-    _active_contract_retention_bounds,
     _days_are_in_force,
-    _min_allowed_days,
-    _resolve_plan_config_for_org_id,
-    _resolve_stream_included_days,
     _runs_cloud,
-    chosen_window_days,
+    chosen_cloud_recordings_days,
+    effective_chosen_policy_days,
     get_effective_retention_days,
     plan_windows_enforced,
     resolve_entitlement_retention_days,
@@ -92,30 +90,9 @@ def _effective_days_for_policy_row(
         )
         if effective is not None:
             return effective
-    days = chosen_window_days(row, now)
-    if days is None:
-        return None
-    if _runs_cloud():
-        plan_cfg = _resolve_plan_config_for_org_id(
-            str(row.organization_id), row=row, strict=True
-        )
-        if plan_cfg is not None:
-            plan_floor = (
-                min(plan_cfg.allowed_windows)
-                if plan_cfg.allow_custom_days and plan_cfg.allowed_windows
-                else plan_cfg.included_days
-            )
-            if (
-                days < plan_floor
-                and _active_contract_retention_bounds(str(row.organization_id))
-                is not None
-            ):
-                included = _resolve_stream_included_days(
-                    str(row.organization_id), str(row.data_type), plan_cfg, strict=True
-                )
-                if days < _min_allowed_days(plan_cfg, included):
-                    return None
-    return days
+    return effective_chosen_policy_days(
+        row, now=now, strict=True, is_cloud=_runs_cloud()
+    )
 
 
 _RETENTION_ENTITLEMENT_FEATURES: dict[str, str] = {
@@ -257,6 +234,35 @@ def active_retention_days_by_org(
         if days is not None:
             prev = windows.get(org_id)
             windows[org_id] = days if prev is None else min(prev, days)
+    if (
+        data_type == RetentionDataTypeChoices.SIMULATION_RECORDINGS
+        and _runs_cloud()
+    ):
+        cloud_org_ids = (
+            PlanEntitlement.objects.filter(
+                plan="custom",
+                deleted=False,
+                organization_id__isnull=False,
+                feature=USER_CHOSEN_RECORDINGS_FEATURE,
+                value_int=1,
+            )
+            .values_list("organization_id", flat=True)
+            .distinct()
+        )
+        for raw_org_id in cloud_org_ids:
+            org_id = str(raw_org_id)
+            try:
+                cloud_days = chosen_cloud_recordings_days(
+                    org_id, now=current_time, is_cloud=True
+                )
+            except Exception:  # noqa: BLE001 - one org must not stop the others
+                _note_failed_lookup(failed, org_id, data_type)
+                continue
+            if cloud_days is not None:
+                prev = windows.get(org_id)
+                windows[org_id] = (
+                    cloud_days if prev is None else min(prev, cloud_days)
+                )
     return {
         org_id: days for org_id, days in windows.items() if org_id not in (failed or ())
     }
@@ -630,11 +636,17 @@ def purge_expired_simulation_recordings(
         failed=failed,
     )
     delete_fn = delete_object_fn or delete_managed_recording_object
+    # Use _base_manager so already soft-deleted calls/snapshots whose rerun audio
+    # later ages past the chosen cutoff (or that were hidden before a window was
+    # chosen) still have their expired audio scrubbed.
     call_manager = (
-        getattr(CallExecution, "no_workspace_objects", None) or CallExecution.objects
+        getattr(CallExecution, "_base_manager", None)
+        or getattr(CallExecution, "no_workspace_objects", None)
+        or CallExecution.objects
     )
     snapshot_manager = (
-        getattr(CallExecutionSnapshot, "no_workspace_objects", None)
+        getattr(CallExecutionSnapshot, "_base_manager", None)
+        or getattr(CallExecutionSnapshot, "no_workspace_objects", None)
         or CallExecutionSnapshot.objects
     )
 

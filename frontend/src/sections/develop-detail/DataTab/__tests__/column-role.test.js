@@ -143,7 +143,7 @@ describe("grid footer", () => {
         { id: "c1", name: "question", role: null },
         { id: "c2", name: "answer", role: null },
       ]),
-    ).toBe("mark an input and an expected column to run experiments");
+    ).toBe("mark an expected column to compare answers with it");
     expect(
       help([
         { id: "c1", name: "question", role: "input" },

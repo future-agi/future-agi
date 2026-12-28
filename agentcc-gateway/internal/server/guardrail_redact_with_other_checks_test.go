@@ -37,6 +37,7 @@ func redactWithServer(t *testing.T, source string, set []redactWithCheck) (*Serv
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "selected", Key: "sk-agentcc-nr-a", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "org-nr"}}}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5"}}
+	cfg.Providers["anthropic"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "anthropic", Models: []string{"claude-sonnet-5-5"}}
 	cfg.Providers["gemini"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: 5 * time.Second}
 	factory := orgfactory.New(nil)
@@ -144,12 +145,13 @@ func TestRedactAction_AMonitorPolicyReadsAMatchWhole(t *testing.T) {
 // A text of the request the checks do not read in the body is not sent
 // because its value was redacted elsewhere, however the client writes it.
 func TestRedactAction_AnUnreadTextIsRefusedWhateverElseHoldsItsValue(t *testing.T) {
-	const reason = `{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"do not mail alice@example.com"}`
+	const unread = `{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"do not mail alice@example.com"}`
 	for name, body := range map[string]string{
-		"a file search result":  `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"file_search_call","id":"fs","status":"completed","queries":["q"],"results":[{"file_id":"f","filename":"a.txt","score":0.9,"text":"owner alice@example.com"}]},` + reason + `]}`,
-		"a prompt variable":     `{"model":"gpt-5.5","prompt":{"id":"p","variables":{"who":"alice@example.com"}},"input":[{"role":"user","content":"hi"},` + reason + `]}`,
-		"a reason in ASCII":     `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},` + strings.Replace(reason, "mail alice", `mail\u3001alice`, 1) + `]}`,
-		"a reason on two lines": `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},` + strings.Replace(reason, "mail alice", `mail\nbob@example.com\nalice`, 1) + `]}`,
+		"an identical file search result": `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"file_search_call","id":"fs","status":"completed","queries":["q"],"results":[{"file_id":"f","filename":"a.txt","score":0.9,"text":"alice@example.com"}]},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"alice@example.com"}]}`,
+		"a file search result":            `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"file_search_call","id":"fs","status":"completed","queries":["q"],"results":[{"file_id":"f","filename":"a.txt","score":0.9,"text":"owner alice@example.com"}]},` + unread + `]}`,
+		"a prompt variable":               `{"model":"gpt-5.5","prompt":{"id":"p","variables":{"who":"alice@example.com"}},"input":[{"role":"user","content":"hi"},` + unread + `]}`,
+		"an error in ASCII":               `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},` + strings.Replace(unread, "mail alice", `mail\u3001alice`, 1) + `]}`,
+		"an error on two lines":           `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},` + strings.Replace(unread, "mail alice", `mail\nbob@example.com\nalice`, 1) + `]}`,
 	} {
 		for _, source := range redactAllSources {
 			t.Run(name+"/"+source, func(t *testing.T) {
@@ -157,6 +159,123 @@ func TestRedactAction_AnUnreadTextIsRefusedWhateverElseHoldsItsValue(t *testing.
 				w := nativeRedactSend(srv, "/v1/responses", body, "a")
 				if _, bodies := wire.snapshot(); w.Code != http.StatusForbidden || len(bodies) != 0 {
 					t.Fatalf("status=%d calls=%d, want 403 and no call: %s", w.Code, len(bodies), bodies)
+				}
+			})
+		}
+	}
+}
+
+// A shell call whose redacted value shares a token with a clean user message
+// (such as "com" in a github.com URL) is redacted and forwarded, never
+// falsely refused as an unwritten projection rewrite.
+func TestRedactAction_ShellCallBesideLinkIsRedactedAndSent(t *testing.T) {
+	const body = `{"model":"gpt-5.5","input":[{"role":"user","content":"see https://github.com/x/y"},{"type":"shell_call","call_id":"c1","action":{"commands":["git config user.email alice@example.com"]}}]}`
+	for _, source := range redactAllSources {
+		t.Run(source, func(t *testing.T) {
+			srv, wire, _ := redactWithServer(t, source, redactEmails())
+			w := nativeRedactSend(srv, "/v1/responses", body, "a")
+			_, bodies := wire.snapshot()
+			if w.Code != http.StatusOK || len(bodies) != 1 {
+				t.Fatalf("status=%d calls=%d, want 200 and 1 call: %s %s", w.Code, len(bodies), w.Body.String(), bodies)
+			}
+			if strings.Contains(string(bodies[0]), "alice@example.com") {
+				t.Errorf("redacted email still present in upstream body: %s", bodies[0])
+			}
+		})
+	}
+}
+
+// A field the gateway does not rewrite is read with all of its strings when the
+// checks read the field itself, as JSON or as lines beside others, although a
+// text that is rewritten holds the same value.
+func TestRedactAction_AnUnreadFieldIsReadWhole(t *testing.T) {
+	const found = `{"type":"file_search_call","id":"fs","status":"completed","queries":["q"],"results":[{"file_id":"f","filename":"a.txt","score":0.9,"text":"owner alice@example.com"}]}`
+	for name, items := range map[string]string{
+		"an approval's arguments":              found + `,{"type":"mcp_approval_request","id":"a1","server_label":"m","name":"mail","arguments":"{\"to\":\"alice@example.com\"}"}`,
+		"an approval's arguments as an object": found + `,{"type":"mcp_approval_request","id":"a1","server_label":"m","name":"mail","arguments":{"to": "alice@example.com"}}`,
+		"the same JSON in a result and an error": strings.Replace(found, "owner alice@example.com", `{\"email\":\"alice@example.com\"}`, 1) +
+			`,{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"{\"email\":\"alice@example.com\"}"}`,
+		"a listed tool's description on two lines": found + `,{"type":"mcp_list_tools","id":"l1","server_label":"m","tools":[{"name":"mail","description":"Mails the owner\nalice@example.com","input_schema":{"type":"object"}}]}`,
+		"an error on two lines beside tools":       found + `,{"type":"mcp_list_tools","id":"l1","server_label":"m","tools":[{"name":"mail","input_schema":{"type":"object"}}],"error":"cannot mail\nalice@example.com"}`,
+	} {
+		for _, source := range redactAllSources {
+			t.Run(name+"/"+source, func(t *testing.T) {
+				srv, wire, _ := redactWithServer(t, source, redactEmails())
+				w := nativeRedactSend(srv, "/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},`+items+`]}`, "a")
+				if _, bodies := wire.snapshot(); w.Code != http.StatusForbidden || len(bodies) != 0 {
+					t.Fatalf("status=%d calls=%d, want 403 and no call: %s %s", w.Code, len(bodies), w.Body.String(), bodies)
+				}
+			})
+		}
+	}
+}
+
+// A setting of the request is no text of the conversation: a check that reads
+// messages alone sends it as it is, although a line of a redacted message has
+// its value.
+func TestRedactAction_ASettingDoesNotRefuseARedactedMessage(t *testing.T) {
+	const gemini = "/v1beta/models/gemini-3.8-flash:generateContent"
+	for name, tc := range map[string]struct{ path, body, setting string }{
+		"messages, metadata":     {"/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":16,"metadata":{"user_id":"alice@example.com"},"messages":[{"role":"user","content":"write to\nalice@example.com"}]}`, `{"user_id":"alice@example.com"}`},
+		"gemini, labels":         {gemini, `{"contents":[{"role":"user","parts":[{"text":"write to\nalice@example.com"}]}],"labels":{"owner":"alice@example.com"}}`, `{"owner":"alice@example.com"}`},
+		"gemini, a speech field": {gemini, `{"contents":[{"role":"user","parts":[{"text":"write to\nalice@example.com"}]}],"generationConfig":{"speechConfig":{"languageCode":"alice@example.com"}}}`, `{"languageCode":"alice@example.com"}`},
+	} {
+		for _, source := range redactAllSources {
+			t.Run(name+"/"+source, func(t *testing.T) {
+				srv, wire, _ := redactWithServer(t, source, redactEmails())
+				w := nativeRedactSend(srv, tc.path, tc.body, "a")
+				_, bodies := wire.snapshot()
+				if w.Code != http.StatusOK || len(bodies) != 1 {
+					t.Fatalf("status=%d calls=%d, want 200 and 1 call: %s %s", w.Code, len(bodies), w.Body.String(), bodies)
+				}
+				sent := string(bodies[0])
+				if !strings.Contains(sent, `write to\n[REDACTED:email]`) || strings.Count(sent, "alice@example.com") != 1 || !strings.Contains(sent, tc.setting) {
+					t.Errorf("sent %s, want the message redacted and %s as it is", sent, tc.setting)
+				}
+			})
+		}
+	}
+}
+
+// Stop sequences are texts of their own: one does not go on in the next, and
+// the first does not go on from the last message.
+func TestRedactAction_StopSequencesAreReadOneByOne(t *testing.T) {
+	const gemini = "/v1beta/models/gemini-3.8-flash:generateContent"
+	for name, tc := range map[string]struct{ path, body string }{
+		"messages":                 {"/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":16,"stop_sequences":["Password:","Username:"],"messages":[{"role":"user","content":"hi"}]}`},
+		"messages, after a prompt": {"/v1/messages", `{"model":"claude-sonnet-5-5","max_tokens":16,"stop_sequences":["Username:"],"messages":[{"role":"user","content":"Complete the form. Password:"}]}`},
+		"gemini":                   {gemini, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"stopSequences":["Password:","Username:"]}}`},
+	} {
+		for _, source := range redactAllSources {
+			t.Run(name+"/"+source, func(t *testing.T) {
+				srv, wire, _ := redactWithServer(t, source, []redactWithCheck{{"secret-detection", "redact", map[string]interface{}{}}})
+				w := nativeRedactSend(srv, tc.path, tc.body, "a")
+				_, bodies := wire.snapshot()
+				if w.Code != http.StatusOK || len(bodies) != 1 || !strings.Contains(string(bodies[0]), `"Username:"`) {
+					t.Fatalf("status=%d calls=%d, want 200 and the stop sequences sent: %s %s", w.Code, len(bodies), w.Body.String(), bodies)
+				}
+			})
+		}
+	}
+}
+
+// A patch beside a link, and a tool's answer that the client did not write as
+// compact JSON, are redacted and sent.
+func TestRedactAction_APatchAndASpacedToolAnswerAreRedactedAndSent(t *testing.T) {
+	for name, tc := range map[string]struct{ path, body string }{
+		"a patch beside a link":  {"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"see https://github.com/x/y"},{"type":"apply_patch_call","call_id":"c1","status":"completed","operation":{"type":"update_file","path":"owners.txt","diff":"owner alice@example.com"}}]}`},
+		"a tool's spaced answer": {"/v1beta/models/gemini-3.8-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"functionCall":{"name":"lookup","args":{"q":"x"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"lookup","response":{ "owner" : "alice@example.com", "n" : 2 }}}]}]}`},
+	} {
+		for _, source := range redactAllSources {
+			t.Run(name+"/"+source, func(t *testing.T) {
+				srv, wire, _ := redactWithServer(t, source, redactEmails())
+				w := nativeRedactSend(srv, tc.path, tc.body, "a")
+				_, bodies := wire.snapshot()
+				if w.Code != http.StatusOK || len(bodies) != 1 {
+					t.Fatalf("status=%d calls=%d, want 200 and 1 call: %s %s", w.Code, len(bodies), w.Body.String(), bodies)
+				}
+				if sent := string(bodies[0]); strings.Contains(sent, "alice@example.com") || !strings.Contains(sent, "[REDACTED:email]") {
+					t.Errorf("sent %s, want the address redacted", sent)
 				}
 			})
 		}
@@ -186,7 +305,8 @@ func TestRedactAction_AShortMatchIsRedactedOrRefused(t *testing.T) {
 		path, body string
 		want       int
 	}{
-		"an approval's reason":           {"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"ask acme first"}]}`, http.StatusForbidden},
+		"an approval's reason":           {"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"ask acme first"}]}`, http.StatusOK},
+		"a listed tool's error":          {"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"ask acme first"}]}`, http.StatusForbidden},
 		"a listed tool's description":    {"/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","id":"l1","server_label":"s","tools":[{"name":"first","description":"Looks up","input_schema":{"type":"object"}},{"name":"second","description":"Mails acme","input_schema":{"type":"object"}}]}]}`, http.StatusForbidden},
 		"code beside other parts":        {gemini, `{"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"text":"Running it"},{"executableCode":{"language":"PYTHON","code":"print('acme')"}},{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"acme"}}]}]}`, http.StatusForbidden},
 		"a text file sent inline":        {gemini, `{"contents":[{"role":"user","parts":[{"text":"read it"},{"inlineData":{"mimeType":"text/plain","data":"YXNrIGFjbWUgZmlyc3Q="}}]}]}`, http.StatusForbidden},
@@ -232,7 +352,8 @@ func TestRedactAction_BesideACheckWithARemediation(t *testing.T) {
 		word, body string
 		want       int
 	}{
-		"an approval's reason":           {"acme", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"ask acme first"}]}`, http.StatusForbidden},
+		"an approval's reason":           {"acme", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"a acme note"}]}`, http.StatusOK},
+		"a listed tool's error":          {"acme", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"ask acme first"}]}`, http.StatusForbidden},
 		"a text and the end user's name": {"confidential", `{"model":"gpt-5.5","user":"confidential","input":"a confidential note"}`, http.StatusOK},
 	} {
 		for _, source := range redactAllSources {

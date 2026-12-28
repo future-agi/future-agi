@@ -240,6 +240,8 @@
     "POST /model-hub/prompt-labels/{template_id}/{label_id}/assign-label-by-id/",
     "POST /model-hub/prompt-templates/",
     "POST /model-hub/prompt-templates/create-draft/",
+    "POST /model-hub/prompt-templates/generate-prompt/",
+    "POST /model-hub/prompt-templates/improve-prompt/",
     "POST /model-hub/prompt-templates/{id}/add-new-draft/",
     "POST /model-hub/prompt-templates/{id}/commit/",
     "POST /model-hub/prompt-templates/{id}/run_template/",

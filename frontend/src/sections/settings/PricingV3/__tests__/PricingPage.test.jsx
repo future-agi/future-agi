@@ -1426,6 +1426,22 @@ describe("PricingPage", () => {
       expect(screen.getByTestId("upgrade-proration-preview")).toHaveTextContent(
         "$121.00",
       );
+
+      // Nor does the first window take the price along once it has faded out.
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("button", {
+            name: "Keep my current plan",
+            hidden: true,
+          }),
+        ).not.toBeInTheDocument(),
+      );
+      expect(screen.getByTestId("upgrade-proration-preview")).toHaveTextContent(
+        "$121.00",
+      );
+      expect(
+        screen.getByRole("button", { name: "Confirm upgrade", hidden: true }),
+      ).toBeEnabled();
     });
 
     it("sells Team and Business by name to a Pay-as-you-go organization", async () => {

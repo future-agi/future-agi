@@ -233,7 +233,10 @@ func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 					if p.sent != "" && m.name == "redact" {
 						refusedCode = "remediation_unavailable"
 					} else if p.sent != "" && m.name == "own mask, block" && (slices.ContainsFunc(chatDefinitionPlaces, func(c definitionPlace) bool { return c.name == p.name && c.sent != "" }) ||
-						slices.Contains([]string{"messages, enum", "messages, stop", "responses, enum", "gemini, enum", "gemini, stop"}, p.name)) {
+						slices.Contains([]string{
+							"messages, enum", "messages, stop", "responses, enum", "gemini, enum", "gemini, stop",
+							"gemini, responseSchema", "gemini, response_schema", "gemini, responseJsonSchema", "gemini, response_json_schema",
+						}, p.name)) {
 						refusedCode = "content_blocked"
 					}
 					if refusedCode != "" {

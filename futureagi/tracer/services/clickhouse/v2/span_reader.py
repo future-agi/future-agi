@@ -317,7 +317,7 @@ def _active_select_sql(
         sim_resource_expr
         if col == "toJSONString(resource_attrs) AS resource_attrs"
         else ("''" if col in _HEAVY_COLUMNS else col)
-        for col in cols
+        for col in _READ_COLUMNS
     )
 
 
@@ -2705,9 +2705,10 @@ class CHSpanReader:
             f" FROM spans WHERE {scope} AND is_deleted = 0 "
             " GROUP BY trace_id"
             ") AS t LEFT JOIN ("
-            " SELECT trace_id, max(latest_lat) AS lat FROM ("
+            " SELECT trace_id, argMax(latest_lat, (latest_start_time, id)) AS lat FROM ("
             "  SELECT project_id, trace_id, id, "
             "  argMax(latency_ms, _version) AS latest_lat, "
+            "  argMax(start_time, _version) AS latest_start_time, "
             "  argMax(parent_span_id, _version) AS latest_parent, "
             "  argMax(is_deleted, _version) AS latest_is_deleted "
             f"  FROM spans WHERE {scope} AND id IN ("

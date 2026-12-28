@@ -1,9 +1,6 @@
-// W4 (walk 1111, row 9): an experiment's Data page on first open. Both
-// evaluations read `Not scored · no expected value` though the run's own
-// evaluator had failed (Toxicity needs no expected answer), and an
-// experiment with no Expected answers column said only `No expected value`.
-// The score cell now says the evaluation failed; the Expected cell says
-// which column to choose and where.
+// W4 (walk 1111, row 9): an experiment's Data page on first open. A missing
+// expected value is reported only when the evaluator definition explicitly
+// requires one. Unknown evaluator reasons retain the no-score fallback.
 /* eslint-disable react/prop-types */
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -54,8 +51,9 @@ describe("notScoredReason", () => {
       "the prompt that was sent is not stored",
     );
     expect(why("evaluator_stopped")).toBe("the evaluation was stopped");
-    // One this page has no words for is not shown raw.
-    expect(why("a_new_code")).toBe("no expected value");
+    // An unknown server reason does not establish that this evaluator needs
+    // an expected answer, so preserve the documented no-score fallback.
+    expect(why("a_new_code")).toBe("the eval returned no score");
   });
 
   it("keeps the earlier reasons first", () => {

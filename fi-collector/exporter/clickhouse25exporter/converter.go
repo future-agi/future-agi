@@ -1511,6 +1511,7 @@ func detectForwardedSimulationHeader(
 	}
 	return false, "", "invalid_value"
 }
+
 // detailedUsageKeys lists cache and reasoning token keys that prevent two-count
 // estimation on qualified spans. Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS
 // in futureagi/tracer/utils/otel.py.

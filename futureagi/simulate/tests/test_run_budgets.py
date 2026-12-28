@@ -682,6 +682,42 @@ class TestCreatorsPolicyAndIdempotency:
         child = HostedHarnessJob.no_workspace_objects.get(id=explicit.json()["job_id"])
         assert child.max_credits == 150
 
+        # Non-binary-exact credit limits must replay with 202 (not 409) for both
+        # legacy cent callers (120 -> $1.20) and usd_1 callers (1.2 -> $1.20).
+        cent_first = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 120},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-replay-cent-120",
+        )
+        assert cent_first.status_code == 202, cent_first.content
+        cent_replay = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 120},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-replay-cent-120",
+        )
+        assert cent_replay.status_code == 202, cent_replay.content
+        assert cent_replay.json()["job_id"] == cent_first.json()["job_id"]
+
+        usd_first = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 1.2},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-replay-usd-1-2",
+            HTTP_X_FI_CREDIT_UNIT="usd_1",
+        )
+        assert usd_first.status_code == 202, usd_first.content
+        usd_replay = auth_client.post(
+            f"/simulate/api/harness-environments/{env.id}/run/",
+            {"scenario_ids": ["scenario-a"], "max_credits": 1.2},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-replay-usd-1-2",
+            HTTP_X_FI_CREDIT_UNIT="usd_1",
+        )
+        assert usd_replay.status_code == 202, usd_replay.content
+        assert usd_replay.json()["job_id"] == usd_first.json()["job_id"]
+
     def test_a_limit_above_the_ceiling_is_refused(self, user, workspace, cloud_billing):
         policy = SimulationRunPolicy.no_workspace_objects.create(
             organization=user.organization,

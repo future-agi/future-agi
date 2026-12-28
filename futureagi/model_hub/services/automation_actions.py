@@ -361,16 +361,15 @@ def merge_tags(existing, tags):
 def add_trace_tags(project, trace_id, tags):
     """Add tags where the trace API keeps them and where Observe shows them.
 
-    A PostgreSQL trace saves its JSON tags first and mirrors the committed row
-    to ClickHouse. Observe reads ClickHouse: the trace's saved-tags row when it
-    has one, else its ``traces`` row. The tags are added to the one it shows. A
-    failed read or write raises, so the trace gets no receipt and the next run
-    adds what is still missing; only the mirror of a PostgreSQL trace that has
-    no ``traces`` row is best effort.
+    A PostgreSQL trace saves its JSON tags first. Observe reads ClickHouse: the
+    trace's saved-tags row when it has one, else its ``traces`` row. The tags are
+    added to the one it shows. A ``traces`` row that is not added to itself is
+    mirrored from the committed PostgreSQL trace, once and only when its tags
+    changed. A failed read or write raises, so the trace gets no receipt and the
+    next run adds what is still missing; only the mirror is best effort.
     """
     from tracer.models.trace import Trace
     from tracer.services import trace_tags
-    from tracer.services.clickhouse.v2 import trace_writer
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.saved_tags_writer import (
         ENTITY_TRACE,
@@ -383,7 +382,21 @@ def add_trace_tags(project, trace_id, tags):
         if _is_uuid(trace_id)
         else None
     )
-    if trace is not None:
+    analytics = V2AnalyticsQueryService()
+
+    def shown_tags():
+        """The saved tags, else those of the ``traces`` row; None for no row."""
+        saved = _saved_trace_tags(analytics, project, trace_id)
+        if saved is not None:
+            return saved, None
+        return None, trace_tags.read_collector_trace_tags(
+            analytics, trace_id=str(trace_id), project_id=str(project.pk)
+        )
+
+    changed = False
+    if trace is None:
+        saved, current = shown_tags()
+    else:
         # Re-read under a row lock so a concurrent tag edit is merged, not lost.
         with transaction.atomic():
             trace = (
@@ -395,13 +408,19 @@ def add_trace_tags(project, trace_id, tags):
                 # Deleted since the first read: never fall through to the
                 # collector copy of a trace the user just removed.
                 raise trace_tags.TraceTagsNotFound
+            # Before the save: a failed read leaves the trace as it was, so the
+            # next run still sees a change to mirror.
+            saved, current = shown_tags()
             merged = merge_tags(trace.tags, tags)
             if merged != list(trace.tags or []):
                 trace.tags = merged
                 trace.save(update_fields=["tags", "updated_at"])
-                trace_writer.mirror_traces_on_commit([trace.id])
-    analytics = V2AnalyticsQueryService()
-    saved = _saved_trace_tags(analytics, project, trace_id)
+                changed = True
+    if changed and current is None:
+        # The ``traces`` row is missing, or saved tags are shown over it: the
+        # usual mirror writes the whole trace. It never raises and does nothing
+        # while the mirror is switched off.
+        mirror_traces_to_clickhouse([trace.pk])
     if saved is not None:
         merged = merge_tags(saved, tags)
         if merged != saved:
@@ -414,15 +433,9 @@ def add_trace_tags(project, trace_id, tags):
                 workspace_id=project.workspace_id,
             )
         return
-    current = trace_tags.read_collector_trace_tags(
-        analytics, trace_id=str(trace_id), project_id=str(project.pk)
-    )
     if current is None:
         if trace is None:
             raise trace_tags.TraceTagsNotFound
-        # No ``traces`` row to add to: the usual mirror writes the whole trace.
-        # It never raises and does nothing while the mirror is switched off.
-        mirror_traces_to_clickhouse([trace.pk])
         return
     merged = merge_tags(current, tags)
     if merged != current:

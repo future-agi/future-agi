@@ -773,8 +773,8 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
-    // Read now: writing the selected versions into the URL below drops
-    // location.state, long before the first edit creates the draft.
+    // Read now: location.state is dropped once the selected versions are in
+    // the URL, long before the first edit creates the draft.
     promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
@@ -816,6 +816,18 @@ const WorkbenchProvider = ({ children }) => {
     ]);
     setVariableData({});
   }, [isNewPromptDraft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What a page handed over in the router state (the window to open, the folder,
+  // a row's values) is used once. useUrlState keeps that state when it writes
+  // the address, so it is dropped here once the open version is in it: a reload,
+  // Back or a switch of tabs must not apply it again.
+  useEffect(() => {
+    if (!location.state || !selectedVersions.length) return;
+    navigate(
+      { search: window.location.search },
+      { replace: true, state: null },
+    );
+  }, [location.state, navigate, selectedVersions.length]);
 
   const ensurePromptDraft = useCallback(
     async (overrides = {}) => {

@@ -182,17 +182,21 @@ def run_preview(input: TopicSetupInput, discover) -> dict:
             raise _failure(NO_MODEL_CODE) from None
         raise _failure("model_unavailable") from None
     if config is not None and not config.basic_only:
-        from ee.agenthub.topics import billing
-
-        # Before the result is kept: a preview kept is never run again. The id
-        # follows the preview, so a retried step is charged once.
-        billing.charge_units(
-            project.organization,
-            project,
-            found["summarised"],
-            spend,
-            f"preview:{input.preview_id}",
-        )
+        try:
+            from ee.agenthub.topics import billing
+        except ImportError:
+            # Nothing is billed without the billing module (``enable._charge``).
+            pass
+        else:
+            # Before the result is kept: a preview kept is never run again. The
+            # id follows the preview, so a retried step is charged once.
+            billing.charge_units(
+                project.organization,
+                project,
+                found["summarised"],
+                spend,
+                f"preview:{input.preview_id}",
+            )
     setup_preview.finish(
         input.preview_id,
         found,

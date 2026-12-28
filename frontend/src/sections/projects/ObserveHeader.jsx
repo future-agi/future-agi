@@ -928,11 +928,13 @@ const ObserveHeader = ({
             </CustomTooltip>
 
             {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation).
-                The Trace page's own toolbar exports every row, except on a
-                voice project: only there is this one offered on it. */}
+                The Trace tab has its own full export. Keep this bounded action
+                for voice calls and for the non-voice Spans tab. */}
             {(text === "Sessions" ||
               (text === "LLM Tracing" &&
-                projectDetail?.source === PROJECT_SOURCE.SIMULATOR)) && (
+                (projectDetail?.source === PROJECT_SOURCE.SIMULATOR ||
+                  activeObserveTab === "spans" ||
+                  activeObserveTab === "span"))) && (
               <CustomTooltip
                 show
                 title={

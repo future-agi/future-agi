@@ -1789,11 +1789,18 @@ DimensionDetail.propTypes = {
 
 function DimensionDetail({ dimensions, period, periodEnd, loading }) {
   const theme = useTheme();
-  const [selectedDim, setSelectedDim] = useState(dimensions[0]?.key || "");
+  const chartableDimensions = dimensions.filter(
+    (d) => d?.key !== "earlier_plan_usage",
+  );
+  const [selectedDim, setSelectedDim] = useState(
+    chartableDimensions[0]?.key || "",
+  );
   const [selectedSourceKey, setSelectedSourceKey] = useState("");
 
   const selected =
-    dimensions.find((d) => d.key === selectedDim) || dimensions[0] || null;
+    chartableDimensions.find((d) => d.key === selectedDim) ||
+    chartableDimensions[0] ||
+    null;
   if (!selected) return null;
 
   const sourceDims =
@@ -1825,7 +1832,7 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
         flexWrap="wrap"
         useFlexGap
       >
-        {dimensions.map((dim) => {
+        {chartableDimensions.map((dim) => {
           const dc = DIMENSION_CONFIG[dim.key] || {};
           const isActive = dim.key === selected.key;
           return (

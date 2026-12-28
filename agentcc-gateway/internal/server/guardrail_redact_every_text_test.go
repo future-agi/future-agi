@@ -185,7 +185,7 @@ func TestRedactAction_WhatCannotBeRewrittenIsNotSent(t *testing.T) {
 		{"a tool definition", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object","properties":{"a":{"type":"string","enum":["$T"]}}}}}]}`},
 		{"a field passed on", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"}],"provider_note":"$T"}`},
 		{"arguments nested too deep", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"},{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"` + strings.Repeat("[", 70) + `\"$T\"` + strings.Repeat("]", 70) + `"}}]},{"role":"tool","tool_call_id":"c1","content":"ok"}]}`},
-		{"an approval's reason", "/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_approval_response","approval_request_id":"a1","approve":false,"reason":"$T"}]}`},
+		{"a listed tool's error", "/v1/responses", `{"model":"gpt-5.5","input":[{"role":"user","content":"hi"},{"type":"mcp_list_tools","server_label":"m","tools":[],"error":"$T"}]}`},
 		{"input that is not text", "/v1/embeddings", `{"model":"text-embedding-3-small","input":[1,2,3]}`},
 	} {
 		for _, source := range redactAllSources {

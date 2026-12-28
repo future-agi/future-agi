@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from accounts.models.audit_log import AuditAction
 from model_hub.models.dataset_share import DatasetPublicLink
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
-from model_hub.models.develop_dataset import Row
+from model_hub.models.develop_dataset import Dataset, Row
 from model_hub.serializers.dataset_share import (
     DatasetPublicLinkInputSerializer,
     DatasetPublicLinkSerializer,
@@ -505,7 +505,12 @@ def reissue(request, link):
         sharing.fail(404, "Dataset link not found")
     if link.access_type != AccessType.PUBLIC:
         sharing.fail(400, "Only public links made before versioning can be reissued.")
-    if DatasetPublicLink.objects.filter(link_id=link.pk).exists():
+    existing_payload = (
+        DatasetPublicLink.objects.filter(link_id=link.pk)
+        .values_list("payload", flat=True)
+        .first()
+    )
+    if dataset_public_link.has_chosen_columns(existing_payload):
         sharing.fail(400, "Only links made before versioning can be reissued.")
     if link.deleted or not link.is_active or link.revoked_at is not None:
         sharing.fail(409, "This link was already turned off or reissued.")
@@ -522,8 +527,15 @@ def reissue(request, link):
     days = policy["default_expiry_days"]
     now = timezone.now()
     with transaction.atomic():
-        # Re-check under a row lock so two concurrent reissues of the same
-        # legacy link cannot both create a replacement.
+        # Lock the dataset first (matching create's lock order) so concurrent
+        # create/reissue requests cannot both create an active public link.
+        locked_dataset = (
+            Dataset.no_workspace_objects.select_for_update(of=("self",), no_key=True)
+            .filter(pk=dataset.pk, deleted=False)
+            .first()
+        )
+        if locked_dataset is None:
+            sharing.fail(404, "Dataset not found")
         link = (
             SharedLink.no_workspace_objects.select_for_update(of=("self",))
             .filter(pk=link.pk)
@@ -531,10 +543,20 @@ def reissue(request, link):
         )
         if link is None:
             sharing.fail(404, "Dataset link not found")
-        if DatasetPublicLink.objects.filter(link_id=link.pk).exists():
+        locked_payload = (
+            DatasetPublicLink.objects.filter(link_id=link.pk)
+            .values_list("payload", flat=True)
+            .first()
+        )
+        if dataset_public_link.has_chosen_columns(locked_payload):
             sharing.fail(400, "Only links made before versioning can be reissued.")
         if link.deleted or not link.is_active or link.revoked_at is not None:
             sharing.fail(409, "This link was already turned off or reissued.")
+        policy_obj = dataset_public_link._policy(workspace.pk)
+        if dataset_public_link._has_open_current_link(locked_dataset, policy_obj, now):
+            sharing.fail(
+                409, "This dataset already has a public link. Turn it off first."
+            )
         new_link = SharedLink.no_workspace_objects.create(
             resource_type=ResourceType.DATASET.value,
             resource_id=str(dataset.pk),

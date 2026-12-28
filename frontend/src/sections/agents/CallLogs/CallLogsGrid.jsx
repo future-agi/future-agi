@@ -279,7 +279,7 @@ const CallLogsGrid = React.forwardRef(function CallLogsGrid(
             }}
             onRowClicked={(params) => {
               // A grey placeholder names no call to open.
-              if (showLoadingSkeletons) return;
+              if (calls.showLoadingSkeletons) return;
               onRowClicked(params, page, pageLimit);
             }}
             onSelectionChanged={

@@ -492,6 +492,31 @@ class TestCloud:
             assert gw_retention.resolve_org_gateway_log_policy_days(str(org.pk)) == 730
             assert _ages_left_after_the_night(org) == [2, 20, 400]
 
+    @pytest.mark.parametrize("plan_windows", [False, True])
+    def test_a_business_contract_above_plan_max_is_not_shortened(
+        self, org, plan_windows
+    ):
+        """A Business contract agreeing 730 gateway_logs days keeps 400-day logs
+        even beside an older 90-day gateway_logs row (never clamped to Business 365d)."""
+        OrganizationBillingContract.objects.create(
+            organization=org,
+            plan_key="business",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=timezone.now().date() - timedelta(days=30),
+            extra_limits={"retention_days": {"gateway_logs": 730}},
+        )
+        OrganizationRetentionPolicy.objects.create(
+            organization=org,
+            data_type="gateway_logs",
+            retention_days=90,
+            gateway_log_storage_mode="raw_050",
+        )
+
+        with _plan_windows(plan_windows):
+            assert rp.days_promised_by_contract(str(org.pk), "gateway_logs") == 730
+            assert gw_retention.resolve_org_gateway_log_policy_days(str(org.pk)) == 730
+            assert _ages_left_after_the_night(org) == [2, 20, 400]
+
     @pytest.mark.parametrize("grandfathered", [False, True])
     def test_the_choice_of_a_storage_mode_leaves_the_days_as_they_are(
         self, org, grandfathered

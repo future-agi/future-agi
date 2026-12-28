@@ -1570,8 +1570,23 @@ def _resolve_plan_config_for_org_id(
         return None
 
 
+def _per_stream_contract_value(per_type: Any, data_type: str) -> Any:
+    """Look up ``data_type`` in a contract's ``extra_limits.retention_days`` map,
+    accepting both canonical (``simulation_recordings``) and internal
+    (``sim_recordings``) aliases."""
+    if not isinstance(per_type, Mapping):
+        return None
+    canonical = normalize_retention_data_type(data_type) or data_type
+    if canonical in per_type:
+        return per_type.get(canonical)
+    for raw_key, raw_val in per_type.items():
+        if normalize_retention_data_type(str(raw_key)) == canonical:
+            return raw_val
+    return None
+
+
 def _active_contract_retention_bounds(
-    org_id: str,
+    org_id: str, *, strict: bool = False
 ) -> tuple[PlanRetentionConfig, dict[str, int]] | None:
     """Return ``(contract_plan_cfg, per_stream_agreed_days)`` for an active,
     non-expired billing contract, or None when no such contract exists."""
@@ -1603,7 +1618,9 @@ def _active_contract_retention_bounds(
         )
     except ImportError:
         return None
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
+    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+        if strict:
+            raise
         logger.debug("retention_contract_lookup_failed", exc_info=True)
         return None
     if contract is None:
@@ -1774,10 +1791,15 @@ def _resolve_active_contract_retention_days(
     instead of returning None.
 
     - Orders active contracts deterministically by ``(-contract_start_date, -created_at)``.
-    - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream.
+    - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream
+      (normalizing aliases such as ``sim_recordings`` / ``simulation_recordings``).
     - Applies ``observe_retention_days`` only to ``traces`` (never non-trace streams).
-    - Clamps the resolved window strictly to the organization's plan ceiling.
+    - Returns agreed days up to ``MAX_ENTERPRISE_CUSTOM_DAYS`` (matching
+      ``contract_retention_days``; never shortens a contract's agreed window to
+      a lower plan maximum).
     """
+    _ = plan_cfg
+    canonical = normalize_retention_data_type(data_type) or data_type
     try:
         from django.db.models import Q
 
@@ -1800,12 +1822,9 @@ def _resolve_active_contract_retention_days(
         )
         if contract is None:
             return None
-        raw_days = None
         extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
-        per_type = extra.get("retention_days")
-        if isinstance(per_type, dict) and data_type in per_type:
-            raw_days = per_type.get(data_type)
-        if raw_days is None and data_type == RetentionDataTypeChoices.TRACES:
+        raw_days = _per_stream_contract_value(extra.get("retention_days"), canonical)
+        if raw_days is None and canonical == RetentionDataTypeChoices.TRACES:
             raw_days = contract.observe_retention_days
             if raw_days is None:
                 raw_days = extra.get("observe_retention_days")
@@ -1817,13 +1836,6 @@ def _resolve_active_contract_retention_days(
                     raise
                 return None
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
-                resolved_plan = (
-                    plan_cfg
-                    if plan_cfg is not None
-                    else _resolve_plan_config_for_org_id(str(org_id), strict=strict)
-                )
-                if resolved_plan is not None:
-                    parsed = min(parsed, _max_allowed_days(resolved_plan))
                 return parsed
     except ImportError:
         return None
@@ -1959,14 +1971,27 @@ def contract_retention_days(org_id: str, data_type: str) -> int:
     runs = contract.status == ContractStatusChoices.ACTIVE and not is_over
 
     extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
-    per_type = extra.get("retention_days")
+    per_stream_agreed = _per_stream_contract_value(
+        extra.get("retention_days"), canonical
+    )
     agreed = (
-        (per_type.get(canonical) if isinstance(per_type, dict) else None)
+        per_stream_agreed
         or contract.observe_retention_days
         or extra.get("observe_retention_days")
     )
     if agreed is not None and int(agreed) > 0:
-        return int(agreed) if runs else 0
+        if runs:
+            return int(agreed)
+        # Per-stream contract windows need the same seven-day protection as a
+        # plan window when the contract ends, so a saved older choice cannot
+        # become deletable on the first day after expiry.
+        if per_stream_agreed is not None:
+            ended_on = (
+                end if end is not None and is_over else contract.updated_at.date()
+            )
+            if today <= ended_on + timedelta(days=SHORTENING_GRACE_DAYS):
+                return int(agreed)
+        return 0
     if not runs:
         # Nothing says when a contract was stopped before its last day. It was saved then.
         ended_on = end if end is not None and is_over else contract.updated_at.date()
@@ -2038,9 +2063,9 @@ def get_effective_retention_days(
     plan_cfg = _call_with_strict(
         _resolve_plan_config_for_org_id, str(org_id), row=row, strict=strict
     )
-    if plan_cfg is not None:
-        effective = min(effective, _max_allowed_days(plan_cfg))
     if canonical == RetentionDataTypeChoices.GATEWAY_LOGS:
+        if plan_cfg is not None:
+            effective = min(effective, _max_allowed_days(plan_cfg))
         agreed = _call_with_strict(
             _resolve_active_contract_retention_days,
             str(org_id),
@@ -2055,20 +2080,24 @@ def get_effective_retention_days(
         ):
             return agreed
     elif plan_cfg is not None:
-        plan_floor = (
-            min(plan_cfg.allowed_windows)
-            if plan_cfg.allow_custom_days and plan_cfg.allowed_windows
-            else plan_cfg.included_days
+        has_contract = (
+            _active_contract_retention_bounds(str(org_id), strict=strict) is not None
         )
-        if (
-            effective < plan_floor
-            and _active_contract_retention_bounds(str(org_id)) is not None
-        ):
-            included = _resolve_stream_included_days(
-                str(org_id), canonical, plan_cfg, strict=strict
-            )
+        if has_contract:
+            try:
+                included = _resolve_stream_included_days(
+                    str(org_id), canonical, plan_cfg, strict=strict
+                )
+            except (TypeError, ValueError):
+                if strict:
+                    raise
+                included = plan_cfg.included_days
+            max_allowed = max(_max_allowed_days(plan_cfg), included)
+            effective = min(effective, max_allowed)
             if effective < _min_allowed_days(plan_cfg, included):
                 effective = included
+        else:
+            effective = min(effective, _max_allowed_days(plan_cfg))
     return int(effective) if effective is not None else None
 
 
@@ -2254,21 +2283,154 @@ def _recorded_at(row) -> datetime | None:
     return max(times, default=None)
 
 
-def _chosen_recordings_cutoff(org_id: str) -> datetime | None:
-    """Audio made before this is past the window the org chose; None: no window."""
+_CLOUD_RECORDINGS_DAYS_FEATURE = "retention_sim_recordings_days"
+_CLOUD_RECORDINGS_PENDING_FEATURE = "retention_sim_recordings_pending_days"
+_CLOUD_RECORDINGS_GRACE_FEATURE = "retention_sim_recordings_grace_until_day"
+USER_CHOSEN_RECORDINGS_FEATURE = "retention_sim_recordings_user_chosen"
+_CONTRACT_RETENTION_MARKER_FEATURE = "contract_retention_override_days"
+
+
+def effective_chosen_policy_days(
+    row: OrganizationRetentionPolicy,
+    *,
+    now: datetime,
+    strict: bool = True,
+    is_cloud: bool | None = None,
+) -> int | None:
+    """Return the chosen retention window of ``row``, or ``None`` if not in force
+    or below an active Cloud contract's minimum allowed window."""
+    if not _days_are_in_force(row):
+        return None
+    days = chosen_window_days(row, now)
+    if days is None:
+        return None
+    on_cloud = _runs_cloud() if is_cloud is None else is_cloud
+    if on_cloud:
+        bounds = _active_contract_retention_bounds(
+            str(row.organization_id), strict=strict
+        )
+        if bounds is not None:
+            contract_cfg, contract_stream_days = bounds
+            canonical = (
+                normalize_retention_data_type(str(row.data_type))
+                or str(row.data_type)
+            )
+            agreed = contract_stream_days.get(canonical)
+            floor_days = (
+                agreed
+                if agreed is not None
+                else _min_allowed_days(contract_cfg, contract_cfg.included_days)
+            )
+            if days < floor_days:
+                return None
+    return days
+
+
+def chosen_cloud_recordings_days(
+    org_id: str,
+    *,
+    now: datetime | None = None,
+    is_cloud: bool | None = None,
+) -> int | None:
+    """Return the recordings window an org explicitly chose on the Cloud Billing
+    page (marked with ``USER_CHOSEN_RECORDINGS_FEATURE``), honoring active grace
+    periods and active contracts. Returns ``None`` outside Cloud or when no
+    explicit Billing-page recordings choice exists (automatic plan/contract sync
+    rows without the marker never authorize permanent audio deletion)."""
+    on_cloud = _runs_cloud() if is_cloud is None else is_cloud
+    if not on_cloud:
+        return None
+    from ee.usage.models.usage import PlanEntitlement
+
+    current_time = now or timezone.now()
+    rows = dict(
+        PlanEntitlement.objects.filter(
+            organization_id=org_id,
+            plan="custom",
+            deleted=False,
+            feature__in=(
+                _CLOUD_RECORDINGS_DAYS_FEATURE,
+                _CLOUD_RECORDINGS_PENDING_FEATURE,
+                _CLOUD_RECORDINGS_GRACE_FEATURE,
+                USER_CHOSEN_RECORDINGS_FEATURE,
+                _CONTRACT_RETENTION_MARKER_FEATURE,
+            ),
+        )
+        .order_by("created_at")
+        .values_list("feature", "value_int")
+    )
+    if rows.get(USER_CHOSEN_RECORDINGS_FEATURE) != 1:
+        return None
+    current_days = rows.get(_CLOUD_RECORDINGS_DAYS_FEATURE)
+    pending_days = rows.get(_CLOUD_RECORDINGS_PENDING_FEATURE)
+    grace_until_day = rows.get(_CLOUD_RECORDINGS_GRACE_FEATURE)
+    contract_marker_days = rows.get(_CONTRACT_RETENTION_MARKER_FEATURE)
+
+    today = int(current_time.timestamp() // 86_400)
+    days: int | None = None
+    has_matured_pending = (
+        isinstance(pending_days, int)
+        and pending_days > 0
+        and isinstance(grace_until_day, int)
+        and grace_until_day <= today
+    )
+    if has_matured_pending:
+        days = pending_days
+    elif isinstance(current_days, int) and current_days > 0:
+        if (
+            isinstance(contract_marker_days, int)
+            and current_days == contract_marker_days
+            and pending_days is None
+        ):
+            return None
+        days = current_days
+    if days is None:
+        return None
+    contract_days = contract_retention_days(
+        str(org_id), RetentionDataTypeChoices.SIMULATION_RECORDINGS
+    )
+    if contract_days > 0:
+        days = max(days, contract_days)
+    return days
+
+
+def chosen_recordings_days(
+    org_id: str,
+    *,
+    now: datetime | None = None,
+    is_cloud: bool | None = None,
+) -> int | None:
+    """The recordings window the org chose (from ``OrganizationRetentionPolicy``
+    or an explicitly marked Cloud Billing-page ``PlanEntitlement``), or ``None``
+    if no chosen window applies."""
     if not saved_retention_is_enforced():
         return None
-    now = timezone.now()
+    current_time = now or timezone.now()
     row = OrganizationRetentionPolicy.objects.filter(
         organization_id=org_id,
         data_type=RetentionDataTypeChoices.SIMULATION_RECORDINGS,
         deleted=False,
     ).first()
-    days = (
-        chosen_window_days(row, now)
-        if row is not None and _days_are_in_force(row)
+    policy_days = (
+        effective_chosen_policy_days(
+            row, now=current_time, strict=True, is_cloud=is_cloud
+        )
+        if row is not None
         else None
     )
+    cloud_days = chosen_cloud_recordings_days(
+        str(org_id), now=current_time, is_cloud=is_cloud
+    )
+    candidates = [d for d in (policy_days, cloud_days) if d is not None]
+    return min(candidates) if candidates else None
+
+
+def _chosen_recordings_cutoff(
+    org_id: str, *, is_cloud: bool | None = None
+) -> datetime | None:
+    """Audio made before this is past the window the org chose; None: no window."""
+    now = timezone.now()
+    days = chosen_recordings_days(org_id, now=now, is_cloud=is_cloud)
     return now - timedelta(days=days) if days is not None else None
 
 
@@ -2278,6 +2440,8 @@ def scrub_expired_recording_urls(
     *,
     org_id: str | None = None,
     cutoff: datetime | None = None,
+    failed_row_ids: set[Any] | None = None,
+    is_cloud: bool | None = None,
 ) -> dict[str, int]:
     """Delete stored audio objects and clear recording_url / stereo_recording_url.
 
@@ -2302,7 +2466,7 @@ def scrub_expired_recording_urls(
     )
 
     if org_id is not None and cutoff is None:
-        cutoff = _chosen_recordings_cutoff(org_id)
+        cutoff = _chosen_recordings_cutoff(org_id, is_cloud=is_cloud)
         if cutoff is None:
             call_rows = []
     if cutoff is not None:
@@ -2328,6 +2492,7 @@ def scrub_expired_recording_urls(
             continue
 
         cleared_fields: list[str] = []
+        row_failed = False
         for field, url in non_empty_fields:
             removed = False
             if delete_object_fn is not None:
@@ -2337,6 +2502,7 @@ def scrub_expired_recording_urls(
                     )
                 except RecordingStorageDeleteError:
                     failed_objects += 1
+                    row_failed = True
                     logger.warning(
                         "recording_retention_url_preserved_after_storage_error",
                         row_id=str(getattr(row, "id", "")),
@@ -2349,6 +2515,7 @@ def scrub_expired_recording_urls(
                 deleted_objects += 1
             elif is_own_bucket_recording_url(url):
                 kept_objects += 1
+                row_failed = True
                 logger.warning(
                     "recording_retention_url_kept_object_not_removed",
                     row_id=str(getattr(row, "id", "")),
@@ -2358,6 +2525,11 @@ def scrub_expired_recording_urls(
                 continue
             setattr(row, field, "")
             cleared_fields.append(field)
+
+        if row_failed and failed_row_ids is not None:
+            row_id = getattr(row, "id", None)
+            if row_id is not None:
+                failed_row_ids.add(row_id)
 
         if cleared_fields:
             if hasattr(row, "save"):

@@ -2077,6 +2077,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						break
 					}
 					var apiErr *models.APIError
+					platformFallbackRefused := false
 					h.withKeyIdentity(rc, func() {
 						if !h.keyProviderAllowed(rc, fbProviderID) {
 							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
@@ -2095,11 +2096,14 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						if apiErr == nil && platformRunOutsideOrgRules(rc, orgCfg) {
 							// The route's own check leaves the provider of a
 							// platform run as it is, so a fallback is judged here.
-							apiErr = h.orgPolicyRefusal(rc, orgCfg, fbProviderID, upstreamModel, fbP)
+							if err := h.orgPolicyRefusal(rc, orgCfg, fbProviderID, upstreamModel, fbP); err != nil {
+								apiErr = err
+								platformFallbackRefused = true
+							}
 						}
 					})
 					if apiErr != nil {
-						if refused == nil {
+						if refused == nil && !platformFallbackRefused {
 							refused = apiErr
 						}
 						before.restore(rc)

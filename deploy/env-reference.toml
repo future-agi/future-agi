@@ -2445,6 +2445,12 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     text = "Open connections each OTLP listener (gRPC and HTTP) accepts. Helm: `fiCollector.maxConnections`."
 
     [[part.section.row]]
+    keys = ["FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "When `true`, the collector checks ClickHouse before each flush and drops in-flight spans for traces deleted in the last 10 minutes. Set `false` to skip the ClickHouse lookup on flush."
+
+    [[part.section.row]]
     keys = ["FI_INGEST_MAX_WAIT"]
     default = "`2s`"
     setups = ["S", "D", "H"]
@@ -3377,7 +3383,7 @@ at container start (or when its image is built).
     keys = ["ASK_VERSION_SPLIT"]
     default = "`off`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) keeps the prompt version of each row an Instant eval run reads, so a question asked from the change explainer compares that version's answers with the others'. Off, it compares the answers before and after the change. Only runs started while it is on have versions. Set it on the API and workers. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, which reads the `askVersionSplit` flag instead."
+    text = "`on` (or `true`, `1`) keeps the prompt version of each row an Instant eval run reads, so a question asked from the change explainer compares that version's answers with the others'. Off, it compares the answers before and after the change. Only runs started while it is on have versions. Set it on the API and workers. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, which reads the `askVersionSplit` flag instead. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TOPICS_MAX_UNITS_PER_DAY"]
@@ -3444,12 +3450,6 @@ at container start (or when its image is built).
     default = "`off`"
     setups = ["S", "D", "H"]
     text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
-
-    [[part.section.row]]
-    keys = ["ASK_VERSION_SPLIT"]
-    default = "`off`"
-    setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) lets an Instant eval question split its answers by prompt version: each run stores the prompt version of every row it reads. Runs made while it is off have no version to split by. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["WHY_EXPLAINER"]

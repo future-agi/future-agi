@@ -255,7 +255,7 @@ describe("W3-6 B2 · dataset export model", () => {
     expect(file.data).toBe(
       [
         "Reply,delta,Tone,phone,Tone-reason,Old-reason",
-        "'- first point,-0.5,Failed,+4915123456,rude,kept",
+        "- first point,-0.5,Failed,+4915123456,rude,kept",
         "",
       ].join("\r\n"),
     );

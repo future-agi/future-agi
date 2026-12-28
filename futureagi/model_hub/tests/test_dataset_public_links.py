@@ -652,3 +652,50 @@ def test_live_table_opens_chosen_columns_in_order_and_skips_archived_rows(
     assert found("beta") == 1
     assert found("Customer data") == 0
     assert found(str(question.pk)) == 0
+
+
+def test_dev_record_without_column_ids_counts_as_legacy_and_reissue_refuses_duplicate(
+    auth_client, api_client, dataset, workspace, user
+):
+    add_table(dataset, "Original")
+    allow_public_links(workspace)
+    dev_legacy = SharedLink.no_workspace_objects.create(
+        resource_type="dataset",
+        resource_id=str(dataset.pk),
+        access_type="public",
+        organization=workspace.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    DatasetPublicLink.objects.create(
+        link_id=dev_legacy.pk,
+        dataset=dataset,
+        payload={
+            "version": "latest",
+            "include": {"rows": True, "experiments": False, "feedback": False},
+            "expires_in_days": 7,
+        },
+    )
+    # Dev-style record without column_ids never opens and shows as legacy/reissuable.
+    assert api_client.get(f"/tracer/shared/{dev_legacy.token}/").status_code == 404
+    listed = auth_client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
+    ).json()["result"]
+    row = next(item for item in listed if item["id"] == str(dev_legacy.pk))
+    assert row["legacy"] is True
+    assert row["opens"] is False
+    assert row["reissuable"] is True
+
+    # Does not block creating a current link, and once a current link exists,
+    # reissuing the legacy link is refused with 409 (preventing two open links).
+    created = create_link(auth_client, dataset)
+    assert created.status_code == 201, created.content
+    conflict = auth_client.post(f"{LINKS}{dev_legacy.pk}/reissue/", {}, format="json")
+    assert conflict.status_code == 409, conflict.content
+
+    # After turning off the current link, reissuing the dev-style legacy link succeeds.
+    current_id = created.json()["result"]["id"]
+    SharedLink.no_workspace_objects.filter(pk=current_id).update(is_active=False)
+    reissued = auth_client.post(f"{LINKS}{dev_legacy.pk}/reissue/", {}, format="json")
+    assert reissued.status_code == 201, reissued.content
+    assert reissued.json()["result"]["opens"] is True

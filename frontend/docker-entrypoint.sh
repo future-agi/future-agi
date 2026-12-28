@@ -232,10 +232,6 @@ check_port() {
     echo "[entrypoint] $1 must be a port from 1 to 65535" >&2
     exit 1
   fi
-  # Overrides written up to v1.68 still set 80 and 443.
-  if [ "$2" -lt 1024 ]; then
-    echo "[entrypoint] warning: $1 is $2, but this image now listens on 8080 (HTTP) and 8443 (HTTPS) by default and the shipped Compose files publish 8080: nothing answers on a published port whose container port differs" >&2
-  fi
 }
 
 if [ "$http_enabled" = true ]; then check_port FRONTEND_HTTP_PORT "$http_port"; fi
@@ -259,10 +255,6 @@ if [ "$tls_enabled" = true ]; then
     esac
     if [ ! -s "$path" ] || [ ! -r "$path" ]; then
       echo "[entrypoint] TLS file missing, empty or unreadable: $path" >&2
-      # Up to v1.68 this image ran as root and read a root-owned key.
-      if [ -e "$path" ] && [ ! -r "$path" ]; then
-        echo "[entrypoint] this image runs as uid $(id -u), no longer as root: on the host, make the file mounted at $path readable to that uid (chown $(id -u))" >&2
-      fi
       exit 1
     fi
   done
@@ -307,14 +299,6 @@ fi
     for port in "$http_port" $old_http_port; do
       printf 'listen %s;\nlisten [::]:%s;\n' "$port" "$port"
     done
-  fi
-  # Compose files up to v1.68 publish container port 80: answer there too
-  # where the runtime lets any uid bind it (Docker sets
-  # ip_unprivileged_port_start to 0).
-  if [ "$http_enabled" = true ] && [ "$http_port" -ne 80 ] \
-    && { [ "$tls_enabled" != true ] || [ "$tls_port" -ne 80 ]; } \
-    && [ "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)" -le 80 ]; then
-    printf 'listen 80;\nlisten [::]:80;\n'
   fi
   if [ "$tls_enabled" = true ]; then
     for port in "$tls_port" $old_tls_port; do

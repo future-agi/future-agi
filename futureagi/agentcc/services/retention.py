@@ -203,8 +203,8 @@ def save_entered_retention(
 
 def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     """What the settings page says beside the days: whether logs are deleted by them,
-    and when the oldest log is from. On Cloud they are gone for the customer each night,
-    also while the rows wait for ``RETENTION_DELETES_DATA``."""
+    and when the oldest log is from. The page follows the same deletion switch as the
+    nightly job, so an unset Cloud switch does not claim that rows are being hidden."""
     from agentcc.models import AgentccRequestLog
 
     oldest = (
@@ -218,7 +218,7 @@ def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     return {
         "days": extract_privacy_request_log_days(privacy),
         "deletes": entered_log_days(org.pk, privacy) is not None
-        and (retention_deletes(entered=True) or runs_cloud()),
+        and retention_deletes(entered=True),
         "oldest_log_at": oldest.isoformat() if oldest is not None else None,
     }
 

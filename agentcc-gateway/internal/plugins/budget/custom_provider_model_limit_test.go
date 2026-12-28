@@ -133,9 +133,10 @@ func TestOrgPerModelLimitMatchesCustomConnectionAcrossLevels(t *testing.T) {
 			for _, sp := range spellings {
 				t.Run(lc.name+"/"+sp.name, func(t *testing.T) {
 					cfg := lc.makeCfg(&tenant.BudgetLevelConfig{
-						Limit:    ownLimit,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{sp.limitKey: 5},
+						Limit:         ownLimit,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{sp.limitKey: 5},
+						PerModelAlone: ownLimit == 0,
 					})
 					p := New(nil, testPricing(), false, testTenantStoreWithProviders(orgID, cfg, sp.providers...))
 					mk := func() *models.RequestContext {

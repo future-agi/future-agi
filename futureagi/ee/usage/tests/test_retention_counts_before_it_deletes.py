@@ -279,13 +279,16 @@ def test_a_late_record_is_kept_while_nothing_is_deleted(
     assert _retention_cutoff(org) is not None
 
 
-def test_the_page_of_cloud_says_what_the_customer_sees(billing, cloud):  # noqa: F811
-    """Cloud takes such logs out of sight each night, with the switch on or off."""
+def test_the_page_of_cloud_says_what_the_customer_sees(
+    billing, cloud, settings  # noqa: F811
+):
+    """Cloud does not claim logs are hidden until the deletion switch is on."""
+    settings.RETENTION_DELETES_DATA = None
     org = _company("page")[0]
     _enter_days(org, 100)
     privacy = {"retention": {"request_log_days": 100}}
 
-    assert gw_retention.log_retention_state(org, privacy)["deletes"] is True
+    assert gw_retention.log_retention_state(org, privacy)["deletes"] is False
 
 
 def _report(*args) -> str:
@@ -345,19 +348,45 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
     billing,  # noqa: F811
     cloud,
 ):
-    """Recording audio is deleted only by a window the organization chose, never
-    by plan windows or the Cloud job's shorter plan days."""
+    """Recording audio is deleted only by a window the organization explicitly
+    chose (saved OrganizationRetentionPolicy or Billing-page custom
+    PlanEntitlement with USER_CHOSEN_RECORDINGS_FEATURE), never by automatic
+    plan-sync custom rows or the Cloud job's shorter plan days."""
     from ee.usage.tasks import retention as cloud_job
 
-    saved, plain = _company("saved"), _company("plain")
-    rp.OrganizationRetentionPolicy.objects.filter(organization=plain[0]).delete()
+    saved, billing_chosen, plain = (
+        _company("saved"),
+        _company("billing-chosen"),
+        _company("plain"),
+    )
+    rp.OrganizationRetentionPolicy.objects.filter(
+        organization__in=[billing_chosen[0], plain[0]]
+    ).delete()
+    # Explicit Billing-page choice (marked with USER_CHOSEN_RECORDINGS_FEATURE) counts.
+    PlanEntitlement.objects.create(
+        organization=billing_chosen[0],
+        plan="custom",
+        feature="retention_sim_recordings_days",
+        value_int=30,
+    )
+    PlanEntitlement.objects.create(
+        organization=billing_chosen[0],
+        plan="custom",
+        feature=rp.USER_CHOSEN_RECORDINGS_FEATURE,
+        value_int=1,
+    )
+    # Automatic plan-sync row (plan="custom" WITHOUT user-chosen marker) MUST NOT count.
     PlanEntitlement.objects.create(
         organization=plain[0],
         plan="custom",
         feature="retention_sim_recordings_days",
         value_int=14,
     )
-    days = {str(saved[0].pk): 90, str(plain[0].pk): 14}
+    days = {
+        str(saved[0].pk): 90,
+        str(billing_chosen[0].pk): 30,
+        str(plain[0].pk): 14,
+    }
     with patch.object(
         cloud_job,
         "days_by_org",
@@ -371,7 +400,73 @@ def test_the_report_goes_by_the_shorter_days_of_the_job_of_cloud(
         for line in lines
         if line.get("data") == "simulation_recordings"
     }
-    assert found == {str(saved[0].pk): (365, 2)}
+    assert found == {
+        str(saved[0].pk): (365, 2),
+        str(billing_chosen[0].pk): (30, 4),
+    }
+
+
+@pytest.mark.parametrize("stream_key", ["simulation_recordings", "sim_recordings"])
+def test_business_per_stream_recordings_contract_ignores_stale_90d_policy_on_public_side(
+    billing,  # noqa: F811
+    cloud,
+    stream_key,
+):
+    """A Business contract agreeing 730 recording days (under either canonical
+    or internal key spelling) prevents a stale 90d OrganizationRetentionPolicy
+    row from deleting recordings on the public side."""
+    org = _company("biz-730-rec")[0]
+    rp.OrganizationRetentionPolicy.objects.filter(organization=org).delete()
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        status=ContractStatusChoices.ACTIVE,
+        plan_key="business",
+        contract_start_date=timezone.now().date() - timedelta(days=30),
+        extra_limits={"retention_days": {stream_key: 730}},
+    )
+    row = rp.OrganizationRetentionPolicy.objects.create(
+        organization=org,
+        data_type="simulation_recordings",
+        retention_days=90,
+        days_saved_at=timezone.now(),
+    )
+
+    assert (
+        rp.contract_retention_days(str(org.pk), "simulation_recordings") == 730
+    )
+    assert (
+        rp.effective_chosen_policy_days(
+            row, now=timezone.now(), strict=True, is_cloud=True
+        )
+        is None
+    )
+    assert (
+        rp.chosen_recordings_days(str(org.pk), now=timezone.now(), is_cloud=True)
+        is None
+    )
+
+
+def test_per_stream_recordings_contract_keeps_its_window_during_end_grace(
+    billing,  # noqa: F811
+):
+    """A per-stream recording contract protects its days for the seven-day
+    renewal window after the contract ends, then releases them."""
+    org = _company("biz-recordings-end-grace")[0]
+    today = timezone.now().date()
+    contract = OrganizationBillingContract.objects.create(
+        organization=org,
+        status=ContractStatusChoices.ACTIVE,
+        plan_key="business",
+        contract_start_date=today - timedelta(days=30),
+        contract_end_date=today - timedelta(days=1),
+        extra_limits={"retention_days": {"simulation_recordings": 730}},
+    )
+
+    assert rp.contract_retention_days(str(org.pk), "simulation_recordings") == 730
+
+    contract.contract_end_date = today - timedelta(days=8)
+    contract.save(update_fields=["contract_end_date"])
+    assert rp.contract_retention_days(str(org.pk), "simulation_recordings") == 0
 
 
 @pytest.mark.parametrize("days", [30, 730])

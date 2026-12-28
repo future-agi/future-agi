@@ -38,6 +38,13 @@ export const conditionPayload = (condition = {}) => {
 export const conditionToForm = (condition) => {
   if (!condition || typeof condition !== "object") return null;
   const { value } = condition;
+  // A fail condition has no visible value field and its wire representation is
+  // explicitly null. Preserve that value while hydrating the form so a read
+  // remains an exact round trip.
+  if (condition.operator === "fail" && (value === null || value === undefined))
+    return { ...condition, value: null };
+  // A text field shows a number as it is, and a save sends it as it is.
+  if (typeof value === "number") return { ...condition };
   let text = "";
   if (typeof value === "string")
     text = isPlainValue(parsedOrNull(value)) ? JSON.stringify(value) : value;

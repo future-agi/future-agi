@@ -8,6 +8,7 @@ long they may last, closes the links made before too.
 
 import hashlib
 from datetime import timedelta
+from uuid import UUID
 
 import structlog
 from django.core.cache import cache
@@ -105,6 +106,46 @@ def visible_links(queryset, request):
     )
 
 
+def has_chosen_columns(payload) -> bool:
+    """Return True for a current dataset public-link record storing valid chosen column_ids."""
+    if not isinstance(payload, dict) or "column_ids" not in payload:
+        return False
+    col_ids = payload.get("column_ids")
+    if not isinstance(col_ids, list):
+        return False
+    for col_id in col_ids:
+        if not isinstance(col_id, str) or not col_id.strip():
+            return False
+        try:
+            UUID(col_id)
+        except ValueError:
+            return False
+    return True
+
+
+def _has_open_current_link(dataset, policy, now) -> bool:
+    earlier = list(
+        SharedLink.no_workspace_objects.using("default").filter(
+            resource_type=ResourceType.DATASET,
+            resource_id=str(dataset.pk),
+            organization=dataset.organization,
+        )
+    )
+    if not earlier:
+        return False
+    payloads = dict(
+        DatasetPublicLink.objects.using("default")
+        .filter(link_id__in=[link.pk for link in earlier])
+        .values_list("link_id", "payload")
+    )
+    return any(
+        has_chosen_columns(payloads.get(link.pk))
+        and not _off(link)
+        and closes_at(link, policy) > now
+        for link in earlier
+    )
+
+
 @transaction.atomic
 def create(request, data):
     """Make the one public link of a dataset. Refuses by ``SharingRefusal``."""
@@ -129,18 +170,8 @@ def create(request, data):
     days = data["expires_in_days"]
     if days > policy.max_days:
         fail(400, f"Public links last at most {policy.max_days} days here.")
-    earlier = SharedLink.no_workspace_objects.using("default").filter(
-        Exists(
-            DatasetPublicLink.objects.using("default").filter(
-                link_id=OuterRef("pk")
-            )
-        ),
-        resource_type=ResourceType.DATASET,
-        resource_id=str(dataset.pk),
-        organization=dataset.organization,
-    )
     now = timezone.now()
-    if any(not _off(link) and closes_at(link, policy) > now for link in earlier):
+    if _has_open_current_link(dataset, policy, now):
         fail(409, "This dataset already has a public link. Turn it off first.")
     # What a person hides in their own view is known to their browser only, so
     # the link holds the columns they chose and never gains one by itself.
@@ -219,7 +250,12 @@ def describe(links):
             workspace_id__in={link.workspace_id for link in links}
         )
     }
-    chosen = {key for data in payloads.values() for key in data.get("column_ids", [])}
+    chosen = {
+        key
+        for data in payloads.values()
+        if has_chosen_columns(data)
+        for key in data.get("column_ids", [])
+    }
     names = {
         str(column_id): name
         for column_id, name in Column.no_workspace_objects.filter(
@@ -232,7 +268,7 @@ def describe(links):
         policy = policies.get(link.workspace_id)
         closes = closes_at(link, policy)
         state = "revoked" if _off(link) else "expired" if closes <= now else "active"
-        if link.pk not in payloads:
+        if not has_chosen_columns(payloads.get(link.pk)):
             result[str(link.pk)] = {
                 "url_path": "",
                 "expires_at": closes.isoformat(),
@@ -291,13 +327,17 @@ def shared_dataset(link):
         or not workspace.is_active
     ):
         return None, False
-    record_dataset_id = (
+    record = (
         DatasetPublicLink.objects.using("default")
         .filter(link_id=link.pk)
-        .values_list("dataset_id", flat=True)
+        .values_list("dataset_id", "payload")
         .first()
     )
-    if record_dataset_id is None or str(record_dataset_id) != str(link.resource_id):
+    if (
+        record is None
+        or str(record[0]) != str(link.resource_id)
+        or not has_chosen_columns(record[1])
+    ):
         return None, False
     policy = _policy(workspace.pk)
     if policy is None or not policy.public_links:

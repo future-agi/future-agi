@@ -903,12 +903,12 @@ and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
 `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
 `unconfined` in `deploy/.env.production`.
 
-The API now accepts browsers only from `FRONTEND_URL`, `APP_URL`,
-`EXTRA_CSRF_ORIGINS` and its own address, or from exactly the origins in
-`CORS_ALLOWED_ORIGINS` when that is set; releases up to v1.68 accepted every
-web page. Write the full `https://` URL people open, and add any other address
-to `deploy/.env.production` before the `up` below. The overlay passes these
-settings to the backend from this release on.
+Upgraded installs keep accepting browser requests from every origin by default.
+To restrict browser origins to `FRONTEND_URL`, `APP_URL`, `EXTRA_CSRF_ORIGINS`,
+and the API's own address — or to the exact origins in `CORS_ALLOWED_ORIGINS`
+when set — set `CORS_RESTRICT_TO_UI=true` alongside those values in
+`deploy/.env.production` before the `up` below. Without `CORS_RESTRICT_TO_UI=true`,
+`CORS_ALLOWED_ORIGINS` and `EXTRA_CSRF_ORIGINS` are not passed to the backend.
 
 If you serve HTTPS from the UI image itself
 ([Native HTTPS](#native-https-for-the-gateway-and-dashboard-compose)): it now

@@ -364,7 +364,14 @@ def test_a_schedule_that_keeps_timing_out_takes_turns(
 def test_a_schedule_with_stale_settings_can_be_switched_off_but_not_on(
     auth_client, observe_project, user
 ):
-    schedule = _schedule(observe_project, user, fields=["removed-column"])
+    # A stored window the query no longer takes. Stored columns are not checked
+    # again (test_export_schedule_stale_fields.py): a removed one exports empty.
+    schedule = _schedule(
+        observe_project,
+        user,
+        fields=["removed-column"],
+        filters={"filters": [], "relative_window": {"lookback_seconds": 0}},
+    )
     path = f"{SCHEDULES}{schedule.id}/"
 
     response = auth_client.patch(path, {"enabled": False}, format="json")
@@ -382,6 +389,7 @@ def test_a_schedule_with_stale_settings_can_be_switched_off_but_not_on(
 
     response = auth_client.patch(path, {"enabled": True}, format="json")
     assert response.status_code == 400, response.content
+    assert "relative_window" in response.content.decode()
     schedule.refresh_from_db()
     assert schedule.enabled is False
 

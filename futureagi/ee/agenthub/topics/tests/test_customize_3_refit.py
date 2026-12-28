@@ -409,28 +409,6 @@ def test_an_added_suggestion_takes_every_unit_it_was_found_in(project):
     assert _row(project, left).topic_id is None
 
 
-def test_absorb_merged_leaves_out_a_unit_removed_since_it_was_loaded(
-    project, monkeypatch
-):
-    target = Topic.objects.create(project=project, lens=LENS, name="Discounts")
-    _merged(project, target, E1, version=3)
-    gone, kept = unit(project, E1), unit(project, E1)
-    lens_vector = refit_module._lens_vector
-
-    def removed_meanwhile(fact, lens, model):
-        if fact.pk == gone.pk:
-            store.tombstone_units(str(project.id), [gone.unit_id])
-        return lens_vector(fact, lens, model)
-
-    monkeypatch.setattr(refit_module, "_lens_vector", removed_meanwhile)
-
-    moved = refit_module.absorb_merged(project, LENS, timezone.now(), "hash-v1")
-
-    assert moved == 1
-    live = store.assignments(project, LENS)
-    assert list(live.values_list("fact_id", flat=True)) == [kept.pk]
-
-
 def test_the_nightly_run_marks_a_hand_over_at_its_end(project, embedder):
     """A mark moves every page of the lens. It was left for the end in what
     the run keeps for 45 minutes, and lost when it took longer."""

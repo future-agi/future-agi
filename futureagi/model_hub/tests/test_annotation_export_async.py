@@ -1167,6 +1167,31 @@ def test_csv_export_sanitizes_leading_formula_characters(
         assert exact["notes"] == notes_value
         assert exact["annotator_name"] == "=Alice"
         assert exact["review_notes"] == "-cmd"
+
+        # Background CSV export for API-key callers passes sanitize=False so the
+        # background bytes match the direct download byte-for-byte.
+        with (
+            override_settings(ANNOTATION_EXPORT_SYNC_MAX=0),
+            mock.patch(
+                "tfc.temporal.drop_in.runner.start_activity_sync",
+                return_value="wf-bg-api-key",
+            ) as start_act,
+        ):
+            bg_resp = api_client.get(
+                EXPORT_URL.format(queue_id=queue.id)
+                + "?export_format=csv&background=true"
+            )
+        assert bg_resp.status_code == status.HTTP_202_ACCEPTED
+        assert start_act.call_args.kwargs["kwargs"]["sanitize"] is False
+        bg_job = AnnotationExportJob.objects.get(
+            id=start_act.call_args.kwargs["kwargs"]["job_id"]
+        )
+        fileobj, _bg_count, _bg_size = render_export(bg_job, sanitize=False)
+        try:
+            bg_body = fileobj.read().decode("utf-8")
+        finally:
+            fileobj.close()
+        assert bg_body == key_resp.content.decode("utf-8")
     finally:
         user.name = original_name
         user.save(update_fields=["name"])

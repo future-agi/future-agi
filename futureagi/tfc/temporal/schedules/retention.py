@@ -7,11 +7,22 @@ logger = structlog.get_logger(__name__)
 
 
 def _start_due_retention_windows() -> None:
-    """Start the shorter windows whose waiting time has ended.
+    """Start the shorter windows whose waiting time has ended, and end
+    single sign-on whose post-Security-Pack grace has expired.
 
-    Storage is charged by the window in force, so a customer's choice of a shorter
-    one counts from its day, also while no data is deleted.
+    Storage is charged by the window in force, and Security Pack end notices
+    name a date, so both take effect on their day also while no data is deleted.
     """
+    try:
+        from ee.cloud.billing.entitlements_v2 import end_due_single_sign_on
+    except ImportError:
+        end_due_single_sign_on = None
+    if end_due_single_sign_on is not None:
+        try:
+            end_due_single_sign_on()
+        except Exception:  # noqa: BLE001 - tried again the next night
+            logger.exception("single_sign_on_after_the_pack_not_ended")
+
     try:
         from ee.cloud.billing.billing_v2_views import promote_due_retention_changes
     except ImportError:

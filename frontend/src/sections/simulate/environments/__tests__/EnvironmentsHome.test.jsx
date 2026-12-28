@@ -18,7 +18,10 @@ import {
   useEnvironmentsStore,
 } from "../store/useEnvironmentsStore";
 
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 // The test setup lets everyone edit; here the role decides.
 vi.unmock("src/sections/simulate/environments/hooks/useSimulationAccess");
 

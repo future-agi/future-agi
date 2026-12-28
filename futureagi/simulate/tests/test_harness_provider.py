@@ -5709,55 +5709,6 @@ def test_newer_model_keys_form_no_choice_beside_a_given_one(reads):
     assert readiness["report"]["credential_choices"] == []
 
 
-@pytest.mark.parametrize("listed_by_the_agent_reading", [False, True])
-def test_a_newer_model_key_only_the_code_reads_is_optional_beside_a_given_one(
-    listed_by_the_agent_reading,
-):
-    from simulate.services.harness_provider import _connector_credential_readiness
-
-    name = "PERPLEXITY_API_KEY"
-    readiness = _connector_credential_readiness(
-        _auto_readiness_payload(
-            secret_refs={"OPENAI_API_KEY": agent_version_secret_ref("OPENAI_API_KEY")}
-        ),
-        source_api_keys=["OPENAI_API_KEY", name],
-        scan_required_envs=[name] if listed_by_the_agent_reading else [],
-    )
-
-    if listed_by_the_agent_reading:
-        assert readiness["missing"] == [name]
-        assert _readiness_rows(readiness, [name]) == {name: (True, "missing")}
-    else:
-        assert readiness["missing"] == []
-        assert _readiness_rows(readiness, [name]) == {name: (False, "optional")}
-
-
-@pytest.mark.parametrize(
-    "reads",
-    [
-        {"optional_source_api_keys": ["OPENAI_API_KEY", "PERPLEXITY_API_KEY"]},
-        {
-            "source_api_keys": ["PERPLEXITY_API_KEY", "XAI_API_KEY"],
-            "nullable_source_api_keys": ["PERPLEXITY_API_KEY", "XAI_API_KEY"],
-        },
-    ],
-)
-def test_newer_model_keys_form_no_choice_beside_a_given_one(reads):
-    from simulate.services.harness_provider import _connector_credential_readiness
-
-    readiness = _connector_credential_readiness(
-        _auto_readiness_payload(
-            secret_refs={
-                "ANTHROPIC_API_KEY": agent_version_secret_ref("ANTHROPIC_API_KEY")
-            }
-        ),
-        **reads,
-    )
-
-    assert readiness["missing"] == []
-    assert readiness["report"]["credential_choices"] == []
-
-
 def test_required_wins_when_merging_scan_gate_and_gateway_detectors():
     from simulate.services.harness_provider import _connector_credential_readiness
 
@@ -6231,13 +6182,15 @@ def test_source_upload_keeps_source_in_build_dist_and_target_folders():
     data = QueryDict("", mutable=True)
     data.setlist("paths", sent)
     data["name"] = "agent"
+    org = SimpleNamespace(id="org-1")
     request = SimpleNamespace(
         META={},
         FILES=MultiValueDict(
             {"files": [SimpleUploadedFile(f"f{i}", b"x") for i in range(len(sent))]}
         ),
         data=data,
-        user=SimpleNamespace(organization=SimpleNamespace(id="org-1")),
+        organization=org,
+        user=SimpleNamespace(organization=org),
     )
 
     with patch(

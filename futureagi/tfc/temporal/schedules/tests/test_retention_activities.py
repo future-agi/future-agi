@@ -154,6 +154,19 @@ def test_a_window_that_cannot_start_does_not_fail_the_night(cloud_job, settings)
     retention.logger.exception.assert_called_once_with("retention_due_windows_failed")
 
 
+def test_unset_switch_still_ends_due_single_sign_on(cloud_job, monkeypatch, settings):
+    settings.RETENTION_DELETES_DATA = None
+    _hide, _start_windows = cloud_job
+    end_single_sign_on = MagicMock()
+    entitlements = ModuleType("ee.cloud.billing.entitlements_v2")
+    entitlements.end_due_single_sign_on = end_single_sign_on
+    monkeypatch.setitem(sys.modules, entitlements.__name__, entitlements)
+
+    retention._start_due_retention_windows()
+
+    end_single_sign_on.assert_called_once_with()
+
+
 def test_the_job_starts_the_windows_itself_when_deletion_is_on(cloud_job, settings):
     settings.RETENTION_DELETES_DATA = True
     hide, start_windows = cloud_job

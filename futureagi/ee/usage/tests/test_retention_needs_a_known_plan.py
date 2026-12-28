@@ -305,16 +305,37 @@ def test_a_contract_that_cannot_be_read_cuts_nothing(billing, contract):
         extra_limits=limits,
     )
 
-    # The contract's days for one kind matter only for the logs here: a year that the
-    # company saved for the two others holds beside any contract.
-    only_logs = "retention_days" in limits
-    evals = [20, 200] if only_logs else list(AGES)
-    assert _night()[:2] == (True, not only_logs)
+    # An unreadable contract override must fail closed for both logs and evals
+    # so a malformed per-stream value can never shorten a purge cutoff.
+    assert _night()[:2] == (True, True)
     # Recordings expire only by the org's chosen window, never cut by a contract.
-    assert _ages_left(company) == (list(AGES), evals, [20, 200])
+    assert _ages_left(company) == (list(AGES), list(AGES), [20, 200])
 
     # Somebody corrects it.
     row.plan_key, row.extra_limits = "business", {}
     row.save(update_fields=["plan_key", "extra_limits"])
     assert _night()[:2] == (False, False)
     assert _ages_left(company) == ([20, 200],) * 3
+
+
+def test_a_malformed_contract_override_never_shortens_a_longer_saved_window(billing):
+    """A 730-day saved policy under a malformed contract override fails closed
+    instead of falling back to the plan ceiling (365d) and deleting 400d data."""
+    company = _company("long-saved-malformed-contract")
+    org = company[0]
+    OrganizationRetentionPolicy.objects.filter(
+        organization=org, data_type="eval_results"
+    ).update(retention_days=730)
+    OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key="business",
+        status=ContractStatusChoices.ACTIVE,
+        contract_start_date=timezone.now().date() - timedelta(days=30),
+        extra_limits={"retention_days": {"eval_results": "two years"}},
+    )
+
+    with pytest.raises((TypeError, ValueError)):
+        rp.get_effective_retention_days(str(org.pk), "eval_results", strict=True)
+
+    assert _night()[1] is True
+    assert _ages_left(company)[1] == list(AGES)

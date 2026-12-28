@@ -871,7 +871,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       h.projectDetail = {
         id: "project-1",
         name: "billing-prod",
-        source: "simulator",
+        source: "traces",
       };
       render(
         <ObserveHeader

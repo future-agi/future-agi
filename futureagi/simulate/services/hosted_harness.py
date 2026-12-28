@@ -754,7 +754,9 @@ def create_selected_harness_run(
     if split is not None:
         request["split"] = split
     if max_credits is not None:
-        request["max_credits"] = max_credits
+        from simulate.services.harness_usage import json_credit_value
+
+        request["max_credits"] = json_credit_value(max_credits)
     if persona_id is not None:
         request["persona_id"] = str(persona_id)
     same_key = HostedHarnessJob.no_workspace_objects.filter(

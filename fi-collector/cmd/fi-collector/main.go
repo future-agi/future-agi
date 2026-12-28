@@ -218,7 +218,11 @@ func main() {
 		}
 		opts = append(opts, server.WithTraceNotifier(traceNotifications))
 	}
-	opts = append(opts, server.WithDeletedTraceLookup(writer))
+	if deletedTraceFilterEnabled(os.Getenv) {
+		opts = append(opts, server.WithDeletedTraceLookup(writer))
+	} else {
+		log.Warn("deleted-trace lookup disabled via FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")
+	}
 	srv := server.New(cfg.Server, writer, authenticator, usageEmitter, metering, opts...)
 
 	// Admin HTTP server — internal only: /healthz and /metrics.
@@ -608,6 +612,21 @@ func withIngest(body map[string]any, ingest ingestReporter) map[string]any {
 		body["ingest"] = ingest.IngestStats()
 	}
 	return body
+}
+
+// deletedTraceFilterEnabled reads FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED: the
+// deleted-trace lookup is on unless the value is 0, false, no or off.
+func deletedTraceFilterEnabled(getenv func(string) string) bool {
+	raw := strings.TrimSpace(strings.ToLower(getenv("FI_COLLECTOR_DELETED_TRACE_FILTER_ENABLED")))
+	if raw == "" {
+		return true
+	}
+	switch raw {
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return true
+	}
 }
 
 // buildInfo identifies the running binary so a benchmark report can name the

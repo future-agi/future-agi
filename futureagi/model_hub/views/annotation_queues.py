@@ -4745,10 +4745,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             or None,
         )
 
+        activity_kwargs: dict[str, Any] = {"job_id": str(job.id)}
+        if (
+            requested_format == AnnotationExportFormat.CSV.value
+            and wants_exact_csv_values(request)
+        ):
+            activity_kwargs["sanitize"] = False
+
         try:
             workflow_id = start_activity_sync(
                 activity_name="export_annotation_queue_async",
-                kwargs={"job_id": str(job.id)},
+                kwargs=activity_kwargs,
                 queue="tasks_l",
                 task_id=f"annotation-export-{job.pk}",
             )

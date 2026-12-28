@@ -1463,6 +1463,8 @@ export default function PricingPage() {
   // Counts the previews asked for. A slower answer for a plan opened earlier
   // must not price the plan that is confirmed now.
   const previewRequest = useRef(0);
+  // That count when the downgrade window was closed.
+  const downgradeClosedAt = useRef(0);
 
   const fetchPlanPreview = useCallback(async (targetPlan, interval) => {
     const previewEndpoint = getBillingV2Endpoint("planPreview");
@@ -1680,10 +1682,18 @@ export default function PricingPage() {
           }
           if (handlePaymentConfirmation(result, bought)) return;
           endBankPayment(result);
-          enqueueSnackbar("Plan upgraded successfully!", {
-            variant: "success",
-          });
-          isLimitSaid = announceNewSpendLimit(result);
+          if (
+            result?.checkout_ended ||
+            result?.plan === "free" ||
+            result?.plan === "developer"
+          ) {
+            stopWaiting();
+          } else {
+            enqueueSnackbar("Plan upgraded successfully!", {
+              variant: "success",
+            });
+            isLimitSaid = announceNewSpendLimit(result);
+          }
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
@@ -2038,6 +2048,24 @@ export default function PricingPage() {
     });
   };
 
+  const closeDowngradeDialog = () => {
+    previewRequest.current += 1;
+    downgradeClosedAt.current = previewRequest.current;
+    setDowngradeOpen(false);
+  };
+
+  // Runs once the window has faded out. A window opened meanwhile has asked for
+  // its own preview, which must stay.
+  const clearDowngradePreview = () => {
+    if (previewRequest.current !== downgradeClosedAt.current) return;
+    setPreviewState({
+      loading: false,
+      data: null,
+      error: null,
+      unavailable: false,
+    });
+  };
+
   const canConfirmPreview =
     !previewState.loading &&
     !previewState.error &&
@@ -2063,7 +2091,7 @@ export default function PricingPage() {
     } else if (planKey !== "free" && planKey !== "developer") {
       downgradeMutation.mutate();
     }
-    setDowngradeOpen(false);
+    closeDowngradeDialog();
   };
 
   // The plan preview prices plans, never add-ons: it reads "boost" as Business.
@@ -3454,19 +3482,9 @@ export default function PricingPage() {
 
       <ConfirmDowngrade
         open={downgradeOpen}
-        onClose={() => {
-          previewRequest.current += 1;
-          setDowngradeOpen(false);
-        }}
+        onClose={closeDowngradeDialog}
         // Not before: the title and the text would change while it closes.
-        onExited={() =>
-          setPreviewState({
-            loading: false,
-            data: null,
-            error: null,
-            unavailable: false,
-          })
-        }
+        onExited={clearDowngradePreview}
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
         preview={previewState.data}

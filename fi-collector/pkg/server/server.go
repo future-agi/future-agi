@@ -1330,7 +1330,9 @@ func (s *Server) filterDeletedTraces(
 	for pid, tids := range byProject {
 		hit, err := s.deletedTraces.DeletedTraces(lookupCtx, pid, tids)
 		if err != nil {
-			s.log.Warn("deleted-trace lookup failed; keeping batch", "project_id", pid, "error", err)
+			if s.writeLog.Allow("deleted_trace_lookup_error", time.Now()) {
+				s.log.Warn("deleted-trace lookup failed; keeping batch", "project_id", pid, "error", err)
+			}
 			continue
 		}
 		if len(hit) > 0 {

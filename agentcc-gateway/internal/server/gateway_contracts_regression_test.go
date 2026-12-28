@@ -507,8 +507,8 @@ func TestAnyGuardrailPolicyPassesWithoutStaticRules(t *testing.T) {
 	const chatBody = `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`
 
 	for _, tc := range []struct {
-		name              string
-		withEmptyPlugin   bool
+		name            string
+		withEmptyPlugin bool
 	}{
 		{"guardrail plugin disabled", false},
 		{"guardrail plugin enabled with zero static rules", true},

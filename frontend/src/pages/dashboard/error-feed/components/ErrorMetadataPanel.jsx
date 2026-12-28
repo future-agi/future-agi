@@ -1337,7 +1337,7 @@ export default function ErrorMetadataPanel({ error, onHide, hideButtonRef }) {
         borderStyle: "solid",
         borderWidth: { xs: "1px 0 0", md: "0 0 0 1px" },
         borderColor: "divider",
-        overflowY: { xs: "visible", md: "auto" },
+        overflowY: "auto",
         // Long values truncate inside their rows; the panel never scrolls
         // sideways (TH-16385).
         overflowX: "hidden",

@@ -2478,6 +2478,11 @@ never `FUTURE_AGI_VERSION`; see [Verifying an image](https://docs.futureagi.com/
 
 ### Upgrading to this release
 
+- **Prompt generation and improvement REST endpoints.** The legacy REST routes
+  `POST /model-hub/prompt-templates/generate-prompt/` and
+  `POST /model-hub/prompt-templates/improve-prompt/` return `503`
+  (`prompt_job_unavailable`) in this release; prompt generation and improvement
+  run through the Prompt Workbench UI socket flow instead.
 - **Self-hosted billing and Stripe startup guard.** Self-hosted deployments
   bill through enterprise license keys and contracts managed in Django admin,
   not Stripe. Starting a self-hosted deployment (without `CLOUD_DEPLOYMENT`)
