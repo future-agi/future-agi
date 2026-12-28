@@ -118,11 +118,19 @@ export function assertImmutableAttachmentFacts(before: readonly AttachmentRow[],
 
 // CH pins: spans is ReplacingMergeTree; trace_id is dashed String, project_id UUID,
 // id is the 16-hex source span. No actor/API serializer participates in these reads.
-export function readAttachmentRefs(probe: AttachmentReader, project: string, trace: string) {
-  return probe.ch<{ id: string; refs: string }>(
-    `SELECT id, attrs_string['fi.attachment.refs'] AS refs FROM spans FINAL
-      WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 AND refs != '' ORDER BY id`,
+/** Every live span of the trace, with the fi.attachment.* keys any of its attribute columns holds.
+ * A span that holds none is listed with [], so an unwritten span is never read as one without keys. */
+export async function readAttachmentAttributeKeys(probe: AttachmentReader, project: string, trace: string) {
+  const rows = await probe.ch<{ id: string; map_keys: string[]; extra: string }>(
+    `SELECT id, arrayConcat(mapKeys(attrs_string), mapKeys(attrs_number), mapKeys(attrs_bool)) AS map_keys,
+            toString(attributes_extra) AS extra FROM spans FINAL
+      WHERE project_id={p:UUID} AND trace_id={t:String} AND is_deleted=0 ORDER BY id`,
     { p: project, t: trace });
+  return rows.map(({ id, map_keys, extra }) => ({
+    id,
+    keys: [...map_keys, ...Object.keys(JSON.parse(extra || '{}') as Record<string, unknown>)]
+      .filter(key => key.toLowerCase().startsWith('fi.attachment.')).sort(),
+  }));
 }
 export function readAttachmentRoots(probe: AttachmentReader, project: string, trace: string) {
   return probe.ch<{ id: string; name: string; observation_type: string }>(
