@@ -14167,6 +14167,9 @@ export interface QueueExportToDatasetResultApi {
   dataset_name: string;
   rows_created: number;
   columns: string[];
+  /** Items not written because their full input or output is unavailable (only a preview is stored). */
+  rows_refused: number;
+  refused_item_ids: string[];
 }
 
 export interface QueueExportToDatasetResponseApi {
