@@ -206,6 +206,22 @@ function formatCategoryChip(code, index, labels) {
   return { code, shortLabel, fullLabel };
 }
 
+const UNPAID_INVOICE_STATUSES = [
+  "draft",
+  "sent",
+  "open",
+  "pending",
+  "pending_transfer",
+];
+
+// An unpaid invoice is overdue from the day after its due date, in UTC.
+const invoiceStatus = ({ status, due_date: dueDate }) =>
+  UNPAID_INVOICE_STATUSES.includes(status) &&
+  dueDate &&
+  dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10)
+    ? "overdue"
+    : status;
+
 function formatLimitEntries(customLimits) {
   if (!customLimits || typeof customLimits !== "object") return [];
   return Object.entries(customLimits)
@@ -781,6 +797,7 @@ export default function CustomContractAndCreditsCard({
                   <TableCell>Invoice</TableCell>
                   <TableCell>PO #</TableCell>
                   <TableCell>Period</TableCell>
+                  <TableCell>Due</TableCell>
                   <TableCell align="right">Amount</TableCell>
                   <TableCell align="right">Status</TableCell>
                 </TableRow>
@@ -814,6 +831,11 @@ export default function CustomContractAndCreditsCard({
                           {period}
                         </Typography>
                       </TableCell>
+                      <TableCell>
+                        <Typography typography="s1" color="text.secondary">
+                          {formatUtcDate(inv.due_date) || "—"}
+                        </Typography>
+                      </TableCell>
                       <TableCell align="right">
                         <Typography typography="s1" sx={TABULAR}>
                           {usd(inv.amount_usd ?? inv.amount)}
@@ -821,7 +843,7 @@ export default function CustomContractAndCreditsCard({
                       </TableCell>
                       <TableCell align="right">
                         <ContractStatusBadge
-                          status={inv.status}
+                          status={invoiceStatus(inv)}
                           map={INVOICE_STATUS_META}
                         />
                       </TableCell>
