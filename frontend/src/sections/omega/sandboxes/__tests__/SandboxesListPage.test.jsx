@@ -1038,4 +1038,41 @@ describe("Sandboxes list: search, filters, sorting, ids and times", () => {
       expect(screen.queryByTestId("sandboxes-stale-banner")).toBeNull(),
     );
   });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open list", async () => {
+    let expired = false;
+    const api = fakeApi({
+      list: vi.fn(async () => {
+        if (expired) {
+          throw new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          });
+        }
+        return {
+          sandboxes: [sandboxView()],
+          caps: CAPS,
+          provider: PROVIDER,
+        };
+      }),
+    });
+    const { queryClient } = renderSandboxes(<SandboxesListPage />, { api });
+    expect(await screen.findByTestId("sandbox-row")).toBeInTheDocument();
+
+    expired = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const banner = await screen.findByTestId("sandboxes-stale-banner");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(within(banner).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByTestId("sandbox-row")).toBeInTheDocument();
+  });
 });

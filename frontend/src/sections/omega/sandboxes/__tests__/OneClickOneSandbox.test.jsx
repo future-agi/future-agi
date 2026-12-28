@@ -954,6 +954,9 @@ describe("a create that was pressed in one workspace", () => {
     await giveUp();
     expect(create).toHaveBeenCalledTimes(2);
     const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
     expect(error).toHaveTextContent("may have been made all the same");
     expect(error).not.toHaveTextContent("nothing was changed");
   });

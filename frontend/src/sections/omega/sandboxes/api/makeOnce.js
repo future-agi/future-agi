@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSnackbar } from "notistack";
 
-import { OMEGA_STATE } from "../../shared/omegaStates";
+import { OMEGA_STATE, OmegaError } from "../../shared/omegaStates";
 import { formatDateTime } from "../lib/format";
 import { waitsForKey, wasNotSent, wouldWait } from "../lib/notSent";
 import { isSandboxMachineDown, sandboxErrorText } from "../lib/offerCopy";
@@ -261,8 +261,29 @@ export function useMakeOnce(
         return await send();
       } catch (error) {
         if (error?.signInExpired) request.signInExpired = true;
-        if (!turnedBack(error) || !isUnanswered(request.failure))
+        if (!turnedBack(error) || !isUnanswered(request.failure)) {
           request.failure = error;
+        } else if (error?.signInExpired && !request.failure?.signInExpired) {
+          const prev = request.failure;
+          request.failure =
+            prev instanceof OmegaError
+              ? new OmegaError({
+                  state: prev.state,
+                  status: prev.status,
+                  code: prev.code,
+                  reason: prev.reason,
+                  title: prev.title,
+                  message: prev.message,
+                  retryAfter: prev.retryAfter,
+                  detail: prev.detail,
+                  signInExpired: true,
+                })
+              : Object.assign(
+                  Object.create(Object.getPrototypeOf(prev)),
+                  prev,
+                  { signInExpired: true },
+                );
+        }
         throw request.failure;
       }
     },

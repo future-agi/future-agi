@@ -17,6 +17,7 @@ import {
   resetSignInProbe,
 } from "../index";
 import { makeErrorText, maySendAgain } from "../../sandboxes/api/makeOnce";
+import { sandboxErrorText } from "../../sandboxes/lib/offerCopy";
 import SandboxErrorState from "../../sandboxes/components/SandboxErrorState";
 import DeploymentErrorState from "../../deployments/components/DeploymentErrorState";
 
@@ -350,12 +351,13 @@ describe("omegaStream with signInExpired", () => {
   });
 });
 
-describe("makeOnce when a retry meets expired sign-in", () => {
-  it("stops retrying immediately on signInExpired and keeps the lost-answer copy helper intact", () => {
-    const lostAnswer = new OmegaError({
+describe("makeOnce and sandboxErrorText when sign-in expires", () => {
+  it("stops retrying immediately on signInExpired and uses the expired sign-in words while keeping may-have-been-made", () => {
+    const expiredLost = new OmegaError({
       state: OMEGA_STATE.UNAVAILABLE,
       status: null,
       code: "network_error",
+      signInExpired: true,
     });
     const expiredSignIn = new OmegaError({
       state: OMEGA_STATE.ERROR,
@@ -364,12 +366,26 @@ describe("makeOnce when a retry meets expired sign-in", () => {
       signInExpired: true,
     });
     expect(maySendAgain(0, expiredSignIn, 0)).toBe(false);
+    expect(sandboxErrorText(expiredLost)).toBe(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(sandboxErrorText(expiredSignIn)).toBe(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
     expect(
-      makeErrorText(lostAnswer, {
+      makeErrorText(expiredSignIn, {
         what: "The new sandbox",
         where: "the list of sandboxes",
       }),
-    ).toContain("may have been made all the same");
+    ).toBe("Your sign-in to this site has expired. Reload the page.");
+    const lostText = makeErrorText(expiredLost, {
+      what: "The new sandbox",
+      where: "the list of sandboxes",
+    });
+    expect(lostText).toContain(
+      "Your sign-in to this site has expired. Reload the page.",
+    );
+    expect(lostText).toContain("may have been made all the same");
   });
 });
 
