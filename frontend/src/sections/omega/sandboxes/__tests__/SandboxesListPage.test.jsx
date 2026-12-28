@@ -605,6 +605,54 @@ describe("Sandboxes list page when only the gateway check fails", () => {
     expect(screen.queryByText(/Omega isn't responding/)).toBeNull();
   });
 
+  it("lists the sandboxes when both /readyz and /healthz answer 401 and the sandbox list answers 200", async () => {
+    const fetchImpl = vi.fn(async (url) => {
+      if (url === `${BASE}/readyz` || url === `${BASE}/healthz`) {
+        return new Response("", { status: 401 });
+      }
+      if (url === `${BASE}/workspace/sandboxes`) {
+        return json(200, { sandboxes: [sandboxView()] });
+      }
+      throw new TypeError(`Unexpected request to ${url}`);
+    });
+    await probeFails(fetchImpl);
+    renderSandboxes(<SandboxesListPage />, { api: realApi(fetchImpl) });
+    expect(await screen.findAllByTestId("sandbox-row")).toHaveLength(1);
+    expect(screen.queryByTestId("sandbox-error-state")).toBeNull();
+    expect(
+      screen.queryByText("Your sign-in to this site has expired"),
+    ).toBeNull();
+  });
+
+  it("shows the expired sign-in words and Reload page when opened with sign-in already gone", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, init) => {
+        if (url === `${BASE}/healthz` && init?.redirect === "manual") {
+          return { type: "opaqueredirect", status: 0, ok: false };
+        }
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    try {
+      Object.assign(session, {
+        state: "unavailable",
+        code: "session_exchange_unavailable",
+        title: "Omega isn't available here",
+        message: "Omega isn't responding right now.",
+      });
+      renderSandboxes(<SandboxesListPage />, { api: fakeApi() });
+      expect(
+        await screen.findByText("Your sign-in to this site has expired"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Reload page" }),
+      ).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says Sandboxes can't be reached when the sandbox call gets no answer either, and Try again asks again", async () => {
     Object.assign(session, {
       state: "unavailable",

@@ -11,12 +11,15 @@ import {
   isWaitRetry,
   retryAfterSeconds,
 } from "./omegaReasons";
+import { checkSignInExpired as defaultCheckSignInExpired } from "./signInProbe";
 
 /**
  * Data client for the Omega customer gateway, mounted same-origin at
  * /omega/api (services/omega-gateway). Each request carries a freshly minted
- * customer assertion and nothing else: no FutureAGI token, no cookies, no
- * workspace headers (the assertion carries the scope).
+ * customer assertion with `credentials: "same-origin"` so an outer sign-in
+ * proxy recognizes this site's session; the gateway itself drops cookies
+ * before Omega and never forwards or logs them. No FutureAGI token or
+ * workspace headers are sent (the assertion carries the scope).
  */
 export const DEFAULT_OMEGA_API_BASE = "/omega/api";
 export const MALFORMED_RESPONSE = "malformed_response";
@@ -99,6 +102,25 @@ function isRetrySafe(method, headers) {
   );
 }
 
+function isHtmlResponse(response, parsed) {
+  const type = (response?.headers?.get?.("content-type") || "").toLowerCase();
+  if (type.includes("text/html")) return true;
+  return typeof parsed === "string" && /^\s*<(?:!doctype|html)\b/i.test(parsed);
+}
+
+function isOldWorkerOffline(response, parsed) {
+  if (response?.status !== 503) return false;
+  const type = (response?.headers?.get?.("content-type") || "").toLowerCase();
+  if (type.includes("json")) return false;
+  return typeof parsed === "string" && parsed.trim() === "Offline";
+}
+
+function noGatewayJsonAnswer(response, parsed) {
+  return (
+    isHtmlResponse(response, parsed) || isOldWorkerOffline(response, parsed)
+  );
+}
+
 /**
  * @param {{ basePath?: string, fetchImpl?: typeof fetch, mintAssertion?: () => Promise<{token: string}> }} [deps]
  */
@@ -107,6 +129,7 @@ export function createOmegaClient({
   fetchImpl = (...args) => globalThis.fetch(...args),
   mintAssertion = createAssertionMinter(),
   sleep = pause,
+  checkSignInExpired = () => defaultCheckSignInExpired({ fetchImpl, basePath }),
 } = {}) {
   /**
    * omegaFetch(path, init) never throws for HTTP or network failures; it
@@ -160,8 +183,17 @@ export function createOmegaClient({
           rest.signal,
         );
       } catch (error) {
-        if (error instanceof OmegaError)
-          return { ok: false, ...fieldsOf(error) };
+        if (error instanceof OmegaError) {
+          const fields = fieldsOf(error);
+          if (
+            !fields.signInExpired &&
+            (error.status === null ||
+              error.code === "invalid_session_exchange_response")
+          ) {
+            if (await checkSignInExpired()) fields.signInExpired = true;
+          }
+          return { ok: false, ...fields };
+        }
         throw error;
       }
       let response;
@@ -171,15 +203,17 @@ export function createOmegaClient({
           ...rest,
           method,
           body,
-          credentials: "omit",
+          credentials: "same-origin",
           headers: { ...headers, Authorization: `Bearer ${assertion.token}` },
         });
       } catch (error) {
         if (error?.name === "AbortError") throw error;
+        const signInExpired = await checkSignInExpired();
         return failure({
           status: null,
           code: "network_error",
           fallbackState: OMEGA_STATE.UNAVAILABLE,
+          signInExpired,
         });
       }
       onAnswer?.(response);
@@ -192,12 +226,17 @@ export function createOmegaClient({
             response,
           };
         const data = await readBody(response);
-        if (data === MALFORMED_BODY)
+        if (data === MALFORMED_BODY) {
+          const signInExpired = isHtmlResponse(response, null)
+            ? await checkSignInExpired()
+            : false;
           return failure({
             status: response.status,
             code: MALFORMED_RESPONSE,
             fallbackState: OMEGA_STATE.ERROR,
+            signInExpired,
           });
+        }
         return {
           ok: true,
           status: response.status,
@@ -228,6 +267,9 @@ export function createOmegaClient({
         if (rest.signal?.aborted) throw abortError();
         continue;
       }
+      const signInExpired = noGatewayJsonAnswer(response, parsed)
+        ? await checkSignInExpired()
+        : false;
       return failure({
         status,
         code,
@@ -237,6 +279,7 @@ export function createOmegaClient({
         serverMessage: message,
         fallbackState: stateForStatus(status),
         retryAfter,
+        signInExpired,
       });
     }
   }
@@ -261,6 +304,7 @@ export function failure({
   serverMessage = null,
   fallbackState,
   retryAfter = null,
+  signInExpired = false,
 }) {
   const copy = customerCopy({
     status,
@@ -281,6 +325,7 @@ export function failure({
     message: copy.message,
     retryAfter: retryAfter ?? null,
     ...(rawDetail ? { detail: rawDetail } : {}),
+    ...(signInExpired ? { signInExpired: true } : {}),
   };
 }
 
@@ -305,6 +350,7 @@ function fieldsOf(error) {
     message: error.message,
     retryAfter: error.retryAfter ?? null,
     ...(error.detail ? { detail: error.detail } : {}),
+    ...(error.signInExpired ? { signInExpired: true } : {}),
   };
 }
 

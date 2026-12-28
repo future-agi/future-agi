@@ -81,7 +81,7 @@ describe("askGateway", () => {
     expect(url).toBe(gatewayProbeUrl());
     expect(init).toMatchObject({
       method: "GET",
-      credentials: "omit",
+      credentials: "same-origin",
       cache: "no-store",
     });
     // The browser's default Accept (*/*): Vite's dev server answers its SPA
@@ -262,18 +262,22 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
 
   it("asks again by itself after a lost question, and turns on when the gateway answers", async () => {
     vi.useFakeTimers();
-    const fetchMock = vi
-      .fn(async () => gatewayLive())
-      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    let offline = true;
+    const fetchMock = vi.fn(async () => {
+      if (offline) throw new TypeError("Failed to fetch");
+      return gatewayLive();
+    });
     vi.stubGlobal("fetch", fetchMock);
     await settleOmegaConsoleSwitch();
     expect(gatewayProbeState()).toBe(GATEWAY_STATE.SILENT);
     expect(isOmegaConsoleEnabled()).toBe(false);
+    offline = false;
     await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
     expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
     expect(isOmegaConsoleEnabled()).toBe(true);
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // Initial normal + manual sign-in check while offline, then 1 live probe.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("gives a later question time for a slow server", async () => {
@@ -317,8 +321,14 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
   it("asks at once when the person tries again, one question at a time", async () => {
     vi.useFakeTimers();
     const { fetchMock, respond } = deferredFetch();
+    const wrapped = vi.fn((url, init) => {
+      if (init?.redirect === "manual") {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return fetchMock(url, init);
+    });
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", wrapped);
     await settleOmegaConsoleSwitch();
     const again = askGatewayNow();
     askGatewayNow();
@@ -328,6 +338,37 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     await vi.advanceTimersByTimeAsync(300_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("reports SIGN_IN_EXPIRED on a proxy redirect or 401/403 and keeps asking until signed in", async () => {
+    vi.useFakeTimers();
+    let expired = true;
+    const fetchMock = vi.fn(async (_url, init) => {
+      if (!expired) return gatewayLive();
+      if (init?.redirect === "manual") {
+        return { type: "opaqueredirect", status: 0, ok: false };
+      }
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await settleOmegaConsoleSwitch();
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+    expect(isOmegaConsoleEnabled()).toBe(false);
+    expired = false;
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_AGAIN_MS[0]);
+    expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+    expect(isOmegaConsoleEnabled()).toBe(true);
+  });
+
+  it.each([401, 403])(
+    "reports SIGN_IN_EXPIRED on a direct %s from /healthz",
+    async (status) => {
+      await expect(
+        askGateway({
+          fetchImpl: async () => answer(status, "Sign in", "text/html"),
+        }),
+      ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
+    },
+  );
 
   it("settles off with no fetch at all", async () => {
     vi.stubGlobal("fetch", undefined);

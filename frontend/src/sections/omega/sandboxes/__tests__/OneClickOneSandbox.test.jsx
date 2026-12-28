@@ -931,6 +931,33 @@ describe("a create that was pressed in one workspace", () => {
     expect(error).not.toHaveTextContent("nothing was changed");
   });
 
+  it("still says the first send may have worked when the repeat hits an expired sign-in", async () => {
+    const create = vi.fn(async () => {
+      if (create.mock.calls.length === 1) throw lost();
+      throw new OmegaError({
+        state: OMEGA_STATE.ERROR,
+        status: 200,
+        code: "malformed_response",
+        signInExpired: true,
+      });
+    });
+    renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={() => {}}
+        onCreated={() => {}}
+      />,
+      { api: fakeApi({ create }) },
+    );
+    fireEvent.submit(await screen.findByTestId("create-sandbox-drawer"));
+    await giveUp();
+    expect(create).toHaveBeenCalledTimes(2);
+    const error = await screen.findByTestId("create-error");
+    expect(error).toHaveTextContent("may have been made all the same");
+    expect(error).not.toHaveTextContent("nothing was changed");
+  });
+
   it("is not sent there with a new sign-in key either", async () => {
     const fetchImpl = vi.fn(async () => {
       common["X-Workspace-Id"] = "two";

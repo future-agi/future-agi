@@ -63,6 +63,7 @@ const placeChanged = (error) => error?.message === PLACE_CHANGED;
  * many" can come from both: the server's own is `rate_limited`.
  */
 const turnedBack = (error) =>
+  Boolean(error?.signInExpired) ||
   placeChanged(error) ||
   TURNED_BACK_STATUS.has(error?.status) ||
   TURNED_BACK_CODES.has(error?.code) ||
@@ -132,6 +133,7 @@ export const sendAgainDelay = (count) =>
  * knows the key.
  */
 export function maySendAgain(count, error, sinceSentMs) {
+  if (error?.signInExpired) return false;
   if (sinceSentMs + sendAgainDelay(count) > SAME_REQUEST_MS) return false;
   if (isStillWorking(error)) return true;
   if (connectionLost(error)) return count < SENDS_WHEN_LOST;
@@ -258,6 +260,7 @@ export function useMakeOnce(
         });
         return await send();
       } catch (error) {
+        if (error?.signInExpired) request.signInExpired = true;
         if (!turnedBack(error) || !isUnanswered(request.failure))
           request.failure = error;
         throw request.failure;
@@ -268,6 +271,7 @@ export function useMakeOnce(
       // the connection, because only the server can say what became of it.
       networkMode: "offlineFirst",
       retry: (count, error) =>
+        !last.current.signInExpired &&
         !wouldWait(error) &&
         maySendAgain(count, error, Date.now() - last.current.sentAt),
       retryDelay: sendAgainDelay,
