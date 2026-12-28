@@ -45,6 +45,7 @@ import useObserveProjectPermissions from "src/sections/project/useObserveProject
 import ConfigureProject from "../project-detail/ConfigureProject";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import ProjectChangesLink from "src/sections/topics/why/ProjectChangesLink";
+import { topicParamOf } from "src/sections/topics/explore/topicFilterStore";
 import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
@@ -480,6 +481,13 @@ const ObserveHeader = ({
     const params = { project_id: observeId };
     if (normalizedFilters.length > 0) {
       params.filters = JSON.stringify(normalizedFilters);
+    }
+    // The Sessions and Trace lists are narrowed to the URL's topic; Spans is not.
+    const topic = isSpansExport
+      ? null
+      : topicParamOf(location.search || window.location.search);
+    if (topic) {
+      params.topic = topic;
     }
 
     setIsExportingCsv(true);

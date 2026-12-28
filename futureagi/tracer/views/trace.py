@@ -90,6 +90,7 @@ from tracer.serializers.filters import (
     PageDepthExceededErrorSerializer,
 )
 from tracer.serializers.topics_assignments import (
+    TraceExportTopicQuerySerializer,
     TraceListTopicQuerySerializer,
     TraceObserveListTopicQuerySerializer,
     TraceVoiceCallListTopicQuerySerializer,
@@ -106,7 +107,6 @@ from tracer.serializers.trace import (
     TraceDetailResponseSerializer,
     TraceEvalNamesQuerySerializer,
     TraceEvalNamesResponseSerializer,
-    TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
     TraceListTableRowSerializer,
@@ -256,6 +256,7 @@ from tracer.services.simulation_visibility import (
     resolve_simulation_filter,
 )
 from tracer.services.topics.observe_filter import (
+    TOPIC_NOT_APPLIED_MESSAGE,
     TRACE_LIST_MAX_IDS,
     TopicTooLarge,
     apply_topic_filter,
@@ -264,6 +265,7 @@ from tracer.services.topics.observe_filter import (
     holds_topic,
     project_of_query,
     project_of_version,
+    topic_not_applied,
 )
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
@@ -5824,7 +5826,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Trace navigation could not be loaded")
 
     @validated_request(
-        query_serializer=TraceExportQuerySerializer,
+        query_serializer=TraceExportTopicQuerySerializer,
         responses={
             200: openapi.Response(
                 "Bounded trace or voice-call CSV export; a terminal comment "
@@ -5842,6 +5844,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         try:
             read_deadline = ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
             validated_data = request.validated_query_data
+            topic = validated_data.get("topic")
             project_id = str(validated_data["project_id"])
 
             project = (
@@ -5867,6 +5870,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 if page_response.status_code != status.HTTP_200_OK:
                     return page_response
+                if topic_not_applied(topic, page_response):
+                    return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
                 result = page_response.data or {}
                 export_rows, fieldnames = _voice_call_export_projection(
                     result.get("results"),
@@ -5891,6 +5896,8 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if page_response.status_code != status.HTTP_200_OK:
                 return page_response
+            if topic_not_applied(topic, page_response):
+                return self._gm.bad_request(TOPIC_NOT_APPLIED_MESSAGE)
             result = page_response.data.get("result", {})
             table = result.get("table") or []
             fieldnames = list(dict.fromkeys(key for row in table for key in row))

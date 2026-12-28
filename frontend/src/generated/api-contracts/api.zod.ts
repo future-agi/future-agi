@@ -205409,6 +205409,7 @@ export const tracerTraceSessionGetTraceSessionExportDataQueryCursorMax = 4096;
 
 export const tracerTraceSessionGetTraceSessionExportDataQueryCursorModeDefault =
   false;
+export const tracerTraceSessionGetTraceSessionExportDataQueryTopicMax = 128;
 
 export const TracerTraceSessionGetTraceSessionExportDataQueryParams =
   zod.object({
@@ -205466,6 +205467,13 @@ export const TracerTraceSessionGetTraceSessionExportDataQueryParams =
       .optional()
       .describe(
         "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+      ),
+    topic: zod
+      .string()
+      .max(tracerTraceSessionGetTraceSessionExportDataQueryTopicMax)
+      .optional()
+      .describe(
+        "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
       ),
   });
 
@@ -206976,6 +206984,8 @@ export const TracerTraceGetPropertiesResponse = zod.object({
  */
 export const tracerTraceGetTraceExportDataQueryFiltersDefault = `[]`;
 
+export const tracerTraceGetTraceExportDataQueryTopicMax = 128;
+
 export const TracerTraceGetTraceExportDataQueryParams = zod.object({
   page: zod
     .number()
@@ -206995,6 +207005,13 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .optional()
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
+    ),
+  topic: zod
+    .string()
+    .max(tracerTraceGetTraceExportDataQueryTopicMax)
+    .optional()
+    .describe(
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
     ),
 });
 
