@@ -1009,3 +1009,19 @@ def test_bridge_overview_groups_the_report_units(observe_project, monkeypatch):
     )
     assert narrowed["totals"]["matched_sessions"] == 1
     assert narrowed["topics"][0]["measure"]["value"] == pytest.approx(1.0)
+    # A numeric attribute takes the project catalog's unit, not a rate's.
+    monkeypatch.setattr(
+        analytics.measures,
+        "describe",
+        lambda project, measure_id, lens="want": {
+            "id": measure_id,
+            "label": "Tokens",
+            "unit": "score",
+            "higher_is_better": True,
+        },
+    )
+    tokens = analytics.bridge_overview(
+        observe_project, run, "want", WINDOW, "attr:tokens", None, None
+    )
+    assert tokens["measure"]["unit"] == "score"
+    assert tokens["measure"]["label"] == "Tokens"

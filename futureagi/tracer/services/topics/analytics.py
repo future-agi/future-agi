@@ -3813,6 +3813,7 @@ def bridge_overview(
             }
         )
     hib = measures.higher_is_better(measure_id)
+    meta = measures.describe(project, measure_id, lens)
     sample = {
         "n": getattr(run, "sample_size", None)
         or getattr(run, "analysed_count", None)
@@ -3833,8 +3834,8 @@ def bridge_overview(
         "outcome_labels": measures.outcome_words(project, "sessions"),
         "measure": {
             "id": measure_id,
-            "label": measures.describe(project, measure_id, lens)["label"],
-            "unit": measures.unit_of(measure_id),
+            "label": meta["label"],
+            "unit": meta["unit"],
             "higher_is_better": hib,
         },
         "compare": {
