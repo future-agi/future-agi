@@ -43,6 +43,7 @@ from accounts.tests.omega_test_support import (
     make_member,
     remove_rollout,
 )
+from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.django_db
@@ -59,6 +60,9 @@ def no_rollout(monkeypatch):
 
 
 URL = "/accounts/omega/session-exchange/"
+STEP_UP_STATUS_URL = "/accounts/step-up/status/"
+STEP_UP_PASSWORD_URL = "/accounts/step-up/password/"
+PASSWORD = "testpassword123"
 
 
 @pytest.fixture
@@ -191,6 +195,86 @@ class TestBrowserSession:
         assert response.status_code == 401
         assert code_of(response) == "omega_reauthentication_required"
         assert rollout.calls == []
+
+    def test_a_password_check_renews_an_old_session_in_place(
+        self, client, user, workspace, signer, rollout
+    ):
+        # What the web app does on this refusal: ask how, check, exchange again.
+        token, _ = browser_token(user, checked_at=timezone.now() - timedelta(hours=13))
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        refused = exchange(client, user.organization, workspace, **headers)
+        assert refused.status_code == 401
+        assert code_of(refused) == "omega_reauthentication_required"
+
+        how = client.get(STEP_UP_STATUS_URL, **headers)
+        assert how.status_code == 200, how.content
+        assert how.json()["methods"]["password"] is True
+        checked = client.post(
+            STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
+        )
+        assert checked.status_code == 200, checked.content
+
+        renewed = exchange(client, user.organization, workspace, **headers)
+        assert renewed.status_code == 200, renewed.content
+
+    def test_a_saml_session_cannot_renew_itself_but_the_members_password_opens_omega(
+        self, client, user, workspace, signer, rollout
+    ):
+        idp = SAMLMetadataModel.no_workspace_objects.create(
+            organization=user.organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state=f"omega-relay-{user.organization.pk}",
+            is_enabled=True,
+            meta="<EntityDescriptor />",
+        )
+        idp.refresh_from_db()
+        token, _ = browser_token(
+            user,
+            auth_origin=AuthTokenOrigin.SAML.value,
+            scoped_organization=user.organization,
+            origin_idp=idp,
+            origin_idp_generation=idp.security_generation,
+        )
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        refused = exchange(client, user.organization, workspace, **headers)
+        assert refused.status_code == 401
+        assert code_of(refused) == "omega_reauthentication_required"
+        for answer in (
+            client.get(STEP_UP_STATUS_URL, **headers),
+            client.post(
+                STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
+            ),
+        ):
+            assert answer.status_code == 403
+            assert code_of(answer) == "saml_scoped_session"
+
+        with patch("accounts.views.user.verify_recaptcha", return_value=True):
+            signed_in = client.post(
+                "/accounts/token/",
+                {"email": user.email, "password": PASSWORD},
+                format="json",
+            )
+        assert signed_in.status_code == 200, signed_in.content
+        response = exchange(
+            client,
+            user.organization,
+            workspace,
+            HTTP_AUTHORIZATION=f"Bearer {signed_in.json()['access']}",
+        )
+        assert response.status_code == 200, response.content
+
+    def test_an_organization_bound_session_is_refused_even_after_a_password_check(
+        self, client, user, workspace, signer, rollout
+    ):
+        token, _ = browser_token(user, scoped_organization=user.organization)
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        checked = client.post(
+            STEP_UP_PASSWORD_URL, {"password": PASSWORD}, format="json", **headers
+        )
+        assert checked.status_code == 200, checked.content
+        response = exchange(client, user.organization, workspace, **headers)
+        assert response.status_code == 401
+        assert code_of(response) == "omega_reauthentication_required"
 
     def test_max_age_is_configurable(
         self, client, user, workspace, signer, rollout, monkeypatch
