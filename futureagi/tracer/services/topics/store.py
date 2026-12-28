@@ -879,6 +879,13 @@ def _expand_merged(project, lens: str, topic_ids) -> list[str]:
     return sorted(wanted)
 
 
+def in_topics(project, lens: str, topic_ids) -> Q:
+    """Units in the given topics, as topic or subtopic, with every topic
+    merged into them."""
+    ids = _expand_merged(project, lens, topic_ids)
+    return Q(topic_id__in=ids) | Q(sub_topic_id__in=ids)
+
+
 def assignments(
     project,
     lens: str,
@@ -900,8 +907,7 @@ def assignments(
     if unit_ids is not None and _narrows(unit_ids, window):
         qs = of_units(qs, unit_ids)
     if topic_ids is not None:
-        ids = _expand_merged(project, lens, topic_ids)
-        qs = qs.filter(Q(topic_id__in=ids) | Q(sub_topic_id__in=ids))
+        qs = qs.filter(in_topics(project, lens, topic_ids))
     if not include_other:
         qs = qs.filter(topic__isnull=False)
     return qs
