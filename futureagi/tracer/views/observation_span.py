@@ -72,6 +72,7 @@ from model_hub.services.annotation_label_archive import (
     LabelInUseError,
     archive_label,
 )
+from model_hub.utils.eval_list import derive_output_type
 from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     build_span_context,
@@ -4908,7 +4909,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     timeout_ms=read_deadline.remaining_ms(5_000),
                 )
                 external_map = SpanListQueryBuilder.pivot_eval_results(
-                    eval_result.data, key_by_trace=True
+                    eval_result.data,
+                    key_by_trace=True,
+                    # Same type source as the trace list and session detail.
+                    output_types={
+                        str(config.id): (
+                            derive_output_type(config.eval_template)
+                            if config.eval_template
+                            else None
+                        )
+                        for config in eval_configs
+                    },
                 )
                 eval_map = {
                     app_identity: values
