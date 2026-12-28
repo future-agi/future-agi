@@ -588,23 +588,38 @@ def _stray_replay_agent(project, workspace):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("with_provider", "production", "editable"),
-    [(False, True, False), (True, False, True), (True, True, True)],
-    ids=["production-only", "provider-only", "hosted-production"],
+    ("owner", "with_provider", "production", "editable"),
+    [
+        (None, False, True, False),
+        (None, True, False, True),
+        (None, True, True, True),
+        ("environment", True, False, False),
+        ("environment", True, True, False),
+    ],
+    ids=[
+        "production-only",
+        "provider-only",
+        "hosted-production",
+        "environment-provider-only",
+        "environment-hosted-production",
+    ],
 )
 def test_replay_session_recognises_linked_agent(
     auth_client,
     observe_project,
     trace_session,
     workspace,
+    owner,
     with_provider,
     production,
     editable,
 ):
+    # An agent an environment manages is never editable here: generate-scenario
+    # refuses it with 409 managed_by_environment.
     agent = _linked_agent(
         observe_project,
         workspace,
-        owner=None,
+        owner=owner,
         with_provider=with_provider,
         production=production,
     )

@@ -112,6 +112,7 @@ def get_system_prompt(
 
 def _resolve_agent_definition_for_project(
     project: Project,
+    refuse_managed: bool = False,
 ) -> tuple[AgentDefinition | None, bool]:
     """The agent replay uses for ``project``, and whether replay may update it.
 
@@ -123,6 +124,10 @@ def _resolve_agent_definition_for_project(
     displace another replay agent, are reused unchanged. Sessions already
     pointing at the linked agent are ignored, so attaching it does not flip the
     answer between create and generate-scenario.
+
+    An agent an environment manages is never updated from here: where replay
+    would otherwise update it, the answer is False, and with ``refuse_managed``
+    it is refused with 409 managed_by_environment instead.
     """
     replay_sessions = ReplaySession.objects.filter(
         project=project,
@@ -130,14 +135,29 @@ def _resolve_agent_definition_for_project(
         agent_definition__deleted=False,
     )
     linked = linked_agents(project.id, project.organization_id).first()
+    agent: AgentDefinition | None
     if linked is not None:
         if not getattr(linked, "live_provider_link", False):
             return linked, False
-        displaced = replay_sessions.exclude(agent_definition_id=linked.pk).exists()
-        return linked, not displaced
-    replay_session = replay_sessions.select_related("agent_definition").first()
-    replay_agent = replay_session.agent_definition if replay_session else None
-    return replay_agent, replay_agent is not None
+        agent = linked
+        may_update = not replay_sessions.exclude(
+            agent_definition_id=linked.pk
+        ).exists()
+    else:
+        replay_session = replay_sessions.select_related("agent_definition").first()
+        agent = replay_session.agent_definition if replay_session else None
+        may_update = agent is not None
+    if may_update and agent is not None and environment_owned(agent.pk):
+        # An environment made this agent and decides its versions; a change from
+        # here would rewrite it outside that environment.
+        if refuse_managed:
+            raise HostedHarnessError(
+                "managed_by_environment",
+                "An environment manages this agent; change it from there",
+                status_code=409,
+            )
+        may_update = False
+    return agent, may_update
 
 
 def _get_next_replay_scenario_version(
@@ -204,8 +224,9 @@ def get_agent_suggestions(
                 "agent_type": agent_def.agent_type,
                 "scenario_name": scenario_name,
                 "version_name": version_name,
-                # False when replay reuses the agent unchanged: the name and
-                # description sent back are ignored.
+                # False when replay will not update the agent: the name and
+                # description sent back are ignored, and an agent an
+                # environment manages is refused at generate-scenario.
                 "agent_editable": may_update,
             },
             agent_def,
@@ -261,17 +282,9 @@ def _update_agent_definition(
     voice_config: dict | None = None,
 ) -> None:
     """Update agent definition fields if any have changed.
-    Creates a new version only when something actually changed. An agent an
-    environment manages is refused with 409 managed_by_environment.
+    Creates a new version only when something actually changed. Callers only
+    pass an agent ``_resolve_agent_definition_for_project`` allowed to update.
     """
-    # An environment made this agent and decides its versions; a change from here
-    # would rewrite it outside that environment.
-    if environment_owned(agent_def.pk):
-        raise HostedHarnessError(
-            "managed_by_environment",
-            "An environment manages this agent; change it from there",
-            status_code=409,
-        )
     desired = {
         "agent_name": agent_name,
         "description": agent_description,
@@ -316,7 +329,9 @@ def get_or_create_agent_definition(
     """
     is_voice = original_voice_config and agent_type == AgentTypeChoices.VOICE
 
-    existing, may_update = _resolve_agent_definition_for_project(project)
+    existing, may_update = _resolve_agent_definition_for_project(
+        project, refuse_managed=True
+    )
     if existing and not may_update:
         return existing
     if existing:
