@@ -238,11 +238,8 @@ func (h *holder) read(ctx context.Context, resp *http.Response, max int64, decod
 	var sent int64
 	defer func() { h.end(share, sent) }()
 
-	length := resp.ContentLength
-	if resp.Uncompressed {
-		length = -1
-	}
-	a := arrival{holder: h, start: h.newStart(length, resp.ProtoMajor == 2)}
+	length := lengthOf(resp)
+	a := arrival{holder: h, start: h.newStart(mostSmall(resp, length))}
 	defer a.start.close()
 	if h.memory != nil {
 		most := max

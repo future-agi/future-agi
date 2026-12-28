@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -56,6 +57,12 @@ func holds(t *testing.T, r *room.Room, caller string, n int64) (free func()) {
 	return share.Close
 }
 
+// onBounded is resp, of the call of ctx, on a connection whose buffer cannot grow.
+func onBounded(ctx context.Context, resp *http.Response) *http.Response {
+	resp.Request = new(http.Request).WithContext(context.WithValue(ctx, boundedKey{}, true))
+	return resp
+}
+
 // http2 is resp over HTTP/2.
 func http2(resp *http.Response) *http.Response {
 	resp.ProtoMajor = 2
@@ -70,7 +77,11 @@ func stalls(size int, end chan struct{}) *http.Response {
 // tool reads an answer of a tool as the gateway does, in pieces, and gives the events that
 // hold its memory.
 func tool(ctx context.Context, events bool, length int64) (*Events, func(text string) error) {
-	e := NewAnswerEvents(ctx, events, length, noPause)
+	return toolOf(ctx, onBounded(ctx, &http.Response{ProtoMajor: 1, ContentLength: length}), events)
+}
+
+func toolOf(ctx context.Context, resp *http.Response, events bool) (*Events, func(text string) error) {
+	e := NewAnswerEvents(ctx, resp, events, noPause)
 	return e, func(text string) error {
 		for piece := range slices.Chunk([]byte(text), 32<<10) {
 			if err := errors.Join(e.Next(ctx), e.Arrived(ctx, piece)); err != nil {
@@ -89,7 +100,7 @@ func ways(size int) map[string]func(ctx context.Context) error {
 	}
 	return map[string]func(ctx context.Context) error{
 		"with a length":    read(func() *http.Response { return known(text) }),
-		"without a length": read(func() *http.Response { return response(strings.NewReader(text)) }),
+		"without a length": read(func() *http.Response { return onBounded(context.Background(), response(strings.NewReader(text))) }),
 		"over HTTP/2":      read(func() *http.Response { return http2(response(strings.NewReader(text))) }),
 		"of a tool": func(ctx context.Context) error {
 			e, arrive := tool(ctx, false, -1)
@@ -209,9 +220,18 @@ func TestALargeTextLeavesTheRoomForSmallAnswers(t *testing.T) {
 	}
 }
 
-// An answer without a length waits earlier over HTTP/1.1 than over HTTP/2, and tools answer
-// over HTTP/1.1. One with a length that is too large waits at its begin.
+// An answer without a length waits earlier over HTTP/1.1 than over HTTP/2, and earliest
+// where the buffer of the connection can grow: after what every answer may read. One with a
+// length that is too large waits at its begin.
 func TestTheLargestSmallAnswer(t *testing.T) {
+	const piece = 32 << 10
+	growing, known := http.Response{ProtoMajor: 1, ContentLength: -1}, http.Response{ProtoMajor: 1, ContentLength: 1}
+	bounded := *onBounded(context.Background(), &http.Response{ProtoMajor: 1, ContentLength: -1})
+	zipped := func(resp http.Response) http.Response {
+		resp.ContentLength, resp.Uncompressed = 1, true
+		return resp
+	}
+	second := func(resp http.Response) http.Response { return *http2(&resp) }
 	model := func(resp http.Response) func(ctx context.Context, body io.Reader, size int64) error {
 		return func(ctx context.Context, body io.Reader, size int64) error {
 			if resp.Body = io.NopCloser(body); resp.ContentLength > 0 {
@@ -221,23 +241,23 @@ func TestTheLargestSmallAnswer(t *testing.T) {
 			return err
 		}
 	}
-	ofTool := func(events, length bool) func(ctx context.Context, body io.Reader, size int64) error {
+	ofTool := func(resp http.Response, events bool) func(ctx context.Context, body io.Reader, size int64) error {
 		return func(ctx context.Context, body io.Reader, size int64) error {
-			if !length {
-				size = -1
+			if resp.ContentLength > 0 {
+				resp.ContentLength = size
 			}
-			e, arrive := tool(ctx, events, size)
+			e, arrive := toolOf(ctx, &resp, events)
 			defer e.Close()
 			for {
-				piece := make([]byte, 32<<10)
+				text := make([]byte, piece)
 				if err := e.Next(ctx); err != nil {
 					return err
 				}
-				n, err := body.Read(piece)
+				n, err := body.Read(text)
 				if err == io.EOF {
 					return e.Whole(ctx)
 				}
-				if err := arrive(string(piece[:n])); err != nil {
+				if err := arrive(string(text[:n])); err != nil {
 					return err
 				}
 			}
@@ -248,18 +268,24 @@ func TestTheLargestSmallAnswer(t *testing.T) {
 		before int64 // it has read no more when it waits
 		read   func(ctx context.Context, body io.Reader, size int64) error
 	}{
-		"HTTP/1.1, with a length":       {smallAnswer, 0, model(http.Response{ProtoMajor: 1, ContentLength: 1})},
-		"HTTP/1.1, without a length":    {smallUnknown, smallUnknown + 1, model(http.Response{ProtoMajor: 1, ContentLength: -1})},
-		"HTTP/1.1, length of the zip":   {smallUnknown, smallUnknown + 1, model(http.Response{ProtoMajor: 1, ContentLength: 1, Uncompressed: true})},
-		"HTTP/2, with a length":         {smallAnswer, 0, model(http.Response{ProtoMajor: 2, ContentLength: 1})},
-		"HTTP/2, without a length":      {smallAnswer, smallAnswer + 1, model(http.Response{ProtoMajor: 2, ContentLength: -1})},
-		"HTTP/2, length of the zip":     {smallAnswer, smallAnswer + 1, model(http.Response{ProtoMajor: 2, ContentLength: 1, Uncompressed: true})},
-		"a tool, with a length":         {smallAnswer, 2 * SmallText, ofTool(false, true)},
-		"a tool, without a length":      {smallUnknown, smallUnknown + 1, ofTool(false, false)},
-		"a tool on a stream, no length": {smallUnknown, smallUnknown + 1, ofTool(true, false)},
+		"with a length":                       {smallAnswer, 0, model(known)},
+		"without a length":                    {smallUnknown, smallUnknown, model(bounded)},
+		"without a length, can grow":          {SmallText, SmallText, model(growing)},
+		"length of the zip":                   {smallUnknown, smallUnknown, model(zipped(bounded))},
+		"length of the zip, can grow":         {SmallText, SmallText, model(zipped(growing))},
+		"HTTP/2, with a length":               {smallAnswer, 0, model(second(known))},
+		"HTTP/2, without a length":            {smallAnswer, smallAnswer, model(second(growing))},
+		"HTTP/2, length of the zip":           {smallAnswer, smallAnswer, model(second(zipped(growing)))},
+		"a tool, with a length":               {smallAnswer, SmallText + piece, ofTool(known, false)},
+		"a tool, without a length":            {smallUnknown, smallUnknown + piece, ofTool(bounded, false)},
+		"a tool, without a length, can grow":  {SmallText, SmallText + piece, ofTool(growing, false)},
+		"a tool, length of the zip, can grow": {SmallText, SmallText + piece, ofTool(zipped(growing), false)},
+		"a tool on a stream":                  {smallUnknown, smallUnknown + piece, ofTool(bounded, true)},
+		"a tool on a stream, can grow":        {SmallText, SmallText + piece, ofTool(growing, true)},
+		"a tool on a stream with a length":    {SmallText, SmallText + piece, ofTool(known, true)},
 	} {
-		for _, size := range []int64{tc.most - 1, tc.most + 1} {
-			t.Run(name+map[bool]string{true: ", larger"}[size > tc.most], func(t *testing.T) {
+		for _, size := range []int64{tc.most - 1, tc.most + 1, mib} {
+			t.Run(fmt.Sprint(name, ", ", size), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					m := withSmall()
 					texts := m.texts.Text("others", 4*usualText)
@@ -377,7 +403,7 @@ func TestATextHoldsWhatHasArrived(t *testing.T) {
 	var held []int64
 	for _, m := range []*Memory{NewMemory(1), withSmall()} {
 		ctx, done := WithMemory(t.Context(), m, "a", chatWeight)
-		a := arrival{holder: holderOf(ctx), start: holderOf(ctx).newStart(-1, true), text: m.texts.Text("a", usualText)}
+		a := arrival{holder: holderOf(ctx), start: holderOf(ctx).newStart(smallAnswer), text: m.texts.Text("a", usualText)}
 		if err := a.read(ctx, response(bytes.NewReader(make([]byte, mib))), 10*mib); err != nil {
 			t.Fatal(err)
 		}
@@ -420,7 +446,7 @@ func TestOneCallerLeavesRoomForTheSmallAnswersOfOthers(t *testing.T) {
 			go func() {
 				ctx, done := WithMemory(t.Context(), m, "b", chatWeight)
 				defer done()
-				_, err := Read(ctx, response(strings.NewReader(strings.Repeat("x", small))), 10*mib)
+				_, err := Read(ctx, onBounded(ctx, response(strings.NewReader(strings.Repeat("x", small)))), 10*mib)
 				got <- err
 				<-end
 			}()
@@ -457,7 +483,7 @@ func TestTheBeginsOfLargeAnswersKeepNobodyElseWaiting(t *testing.T) {
 			ctx, done := WithMemory(t.Context(), m, "b", chatWeight)
 			call, leave := context.WithTimeout(ctx, time.Minute)
 			start := time.Now()
-			if _, err := Read(call, response(bytes.NewReader(make([]byte, []int{small, mib}[i%2]))), 10*mib); err != nil || time.Since(start) > 0 {
+			if _, err := Read(call, onBounded(call, response(bytes.NewReader(make([]byte, []int{small, mib}[i%2])))), 10*mib); err != nil || time.Since(start) > 0 {
 				t.Errorf("answer %d: %v after %v", i, err, time.Since(start))
 			}
 			leave()
@@ -602,7 +628,7 @@ func TestASmallAnswerThatBreaksOffHoldsNothing(t *testing.T) {
 					}
 					for _, read := range []func(ctx context.Context, body io.Reader) error{
 						func(ctx context.Context, body io.Reader) error {
-							_, err := Read(ctx, response(body), 10*mib)
+							_, err := Read(ctx, onBounded(ctx, response(body)), 10*mib)
 							return err
 						},
 						func(ctx context.Context, body io.Reader) error {

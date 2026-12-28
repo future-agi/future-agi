@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 
@@ -62,24 +63,24 @@ func newEvents(ctx context.Context, ends func(p []byte) (ended, open int), pause
 	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: eventWeight, Sent: eventWeight}, begun: time.Now()}
 }
 
-// NewAnswerEvents is NewEvents for a text that brings one answer: the last of its events,
-// or the text itself when it has none. The client gets the answer when it is ready (Sent),
-// so it needs what other answers to its request need. length is the length of the text, or
-// less than 0 when it is not known.
-func NewAnswerEvents(ctx context.Context, events bool, length int64, pause func() (goOn func())) *Events {
+// NewAnswerEvents is NewEvents for the text of resp when it brings one answer: the last of
+// its events, or the text itself when it has none. The client gets the answer when it is
+// ready (Sent), so it needs what other answers to its request need.
+func NewAnswerEvents(ctx context.Context, resp *http.Response, events bool, pause func() (goOn func())) *Events {
 	open := 0
 	ends := func(p []byte) (int, int) {
 		open += len(p)
 		return 0, open
 	}
+	length := lengthOf(resp)
 	if events {
-		ends = new(lines).ends
+		ends, length = new(lines).ends, -1
 	}
 	e := newEvents(ctx, ends, pause)
 	if e != nil {
 		e.weight, e.late = e.holder.weight, true
 		if length <= smallAnswer {
-			e.start = e.holder.newStart(length, false) // tools answer over HTTP/1.1
+			e.start = e.holder.newStart(mostSmall(resp, length))
 		}
 	}
 	return e

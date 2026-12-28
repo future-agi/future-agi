@@ -196,3 +196,78 @@ func TestAConnectionIsBoundedAtItsFirstUse(t *testing.T) {
 		t.Errorf("%d bytes, want %d", got, size)
 	}
 }
+
+// The answer says whether its connection is bounded, over all that the client puts between.
+func TestAnAnswerKnowsWhetherItsConnectionIsBounded(t *testing.T) {
+	size := bounded(t)
+	for _, tt := range []struct {
+		name   string
+		buffer int
+		trip   time.Duration
+		want   bool
+	}{
+		{"near", 128 << 10, time.Microsecond, true},
+		{"near, bounded before", size, time.Microsecond, true},
+		{"near, with a larger buffer", 3 << 20, time.Microsecond, false},
+		{"far", 128 << 10, nearTrip, false},
+		{"not known", 0, math.MaxInt64, false},
+	} {
+		for _, kind := range []string{"http", "https", "h2"} {
+			t.Run(tt.name+", "+kind, func(t *testing.T) {
+				measureAs(t, func(*net.TCPConn) (int, time.Duration) { return tt.buffer, tt.trip })
+				s := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+				if s.EnableHTTP2 = kind == "h2"; kind == "http" {
+					s.Start()
+				} else {
+					s.StartTLS()
+				}
+				defer s.Close()
+				c := s.Client()
+				c.Transport, c.Timeout = Near(c.Transport), time.Minute
+				for range 2 {
+					resp, err := c.Get(s.URL)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_ = resp.Body.Close()
+					if got := isBounded(resp); got != (tt.want && kind != "h2") {
+						t.Errorf("bounded: %t", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// net/http sends a call again when its used connection turns out to be closed. What counts
+// is the connection that brings the answer.
+func TestACallThatIsSentAgainHasItsLastConnection(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+		defer s.Close()
+		trips := map[bool]time.Duration{true: time.Microsecond, false: nearTrip}
+		looks := 0
+		measureAs(t, func(c *net.TCPConn) (int, time.Duration) {
+			if looks++; looks == 2 { // the second call has the used connection
+				_ = c.Close()
+				return 2 * nearBuffer, trips[first]
+			}
+			return 128 << 10, trips[looks == 1 && first || looks == 3 && !first]
+		})
+		c := s.Client()
+		c.Transport = Near(c.Transport)
+		for i, want := range []bool{first, !first} {
+			resp, err := c.Get(s.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if got := isBounded(resp); got != want {
+				t.Errorf("call %d, the first connection bounded: %t, its answer: %t", i+1, first, got)
+			}
+		}
+		if looks != 3 {
+			t.Errorf("%d connections were given to two calls, want 3", looks)
+		}
+	}
+}

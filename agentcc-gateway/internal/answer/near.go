@@ -1,10 +1,12 @@
 package answer
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,8 +28,21 @@ type near struct{ next http.RoundTripper }
 
 func (n near) RoundTrip(r *http.Request) (*http.Response, error) {
 	// Each call has its own trace, because WithClientTrace changes the one it gets.
-	trace := &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) { boundNear(got.Conn) }}
-	return n.next.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+	var bounded atomic.Bool // of the last connection: net/http can send a call again
+	trace := &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) { bounded.Store(boundNear(got.Conn)) }}
+	resp, err := n.next.RoundTrip(r.WithContext(httptrace.WithClientTrace(r.Context(), trace)))
+	if resp != nil && resp.Request != nil && bounded.Load() {
+		resp.Request = resp.Request.WithContext(context.WithValue(resp.Request.Context(), boundedKey{}, true))
+	}
+	return resp, err
+}
+
+type boundedKey struct{}
+
+// isBounded reports whether the receive buffer of the connection of resp cannot grow. An
+// answer that did not come through Near counts as one whose buffer can.
+func isBounded(resp *http.Response) bool {
+	return resp.Request != nil && resp.Request.Context().Value(boundedKey{}) != nil
 }
 
 // CloseIdleConnections is what http.Client looks for to close them.
@@ -42,19 +57,22 @@ func (n near) Unwrap() http.RoundTripper { return n.next }
 
 // boundNear runs for every call, because net/http can report a connection as reused before
 // its first use. A buffer of the wanted size or above stays as it is: a smaller one would
-// lose what is on its way. A round trip of 0 is one that the system did not measure.
-func boundNear(c net.Conn) {
+// lose what is on its way. A round trip of 0 is one that the system did not measure. It
+// reports whether the connection has that size now.
+func boundNear(c net.Conn) bool {
 	if t, ok := c.(*tls.Conn); ok {
 		if t.ConnectionState().NegotiatedProtocol == "h2" {
-			return
+			return false
 		}
 		c = t.NetConn()
 	}
 	t, ok := c.(*net.TCPConn)
 	if !ok {
-		return
+		return false
 	}
-	if buffer, trip := measure(t); buffer < 2*nearBuffer && trip > 0 && trip < nearTrip {
-		_ = t.SetReadBuffer(nearBuffer)
+	buffer, trip := measure(t)
+	if trip <= 0 || trip >= nearTrip || buffer > 2*nearBuffer {
+		return false
 	}
+	return buffer == 2*nearBuffer || t.SetReadBuffer(nearBuffer) == nil
 }

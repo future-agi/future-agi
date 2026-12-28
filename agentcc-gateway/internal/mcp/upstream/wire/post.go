@@ -75,11 +75,7 @@ func Post(ctx context.Context, ex Exchange) (Reply, error) {
 		return rep, nil
 	}
 	stream := IsEventStream(resp.Header)
-	length := resp.ContentLength
-	if stream || resp.Uncompressed {
-		length = -1
-	}
-	body := arrivingBody(ctx, resp.Body, stream, length)
+	body := arrivingBody(ctx, resp, stream)
 	defer body.events.Close()
 	if stream {
 		rep.Message, err = answerOnStream(ctx, body, ex)
