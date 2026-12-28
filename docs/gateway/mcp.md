@@ -342,6 +342,34 @@ It also needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Turned off again, no new sig
 starts for an app that was set up this way; accounts that are connected go on working
 until they are disconnected. Set it where you set the Call log switches above.
 
+When an Owner or Admin removes such an app, its accounts stop working here at once. A
+few minutes later the vendor is asked to revoke them, where it offers that. A vendor
+that gives no answer is asked again once a day, for two weeks.
+
+With some vendors, Google among them, revoking one account ends everything that the person
+connected there. So this automatic request waits, the first one too, while the person who
+signed the old account in has another working account at the same vendor on this
+deployment, in any app and any organization. A shared account may have been signed in by
+any admin. So a removed shared account also waits for every working account of its
+organization at that vendor, and a removed personal account for the organization's shared
+ones. The accounts of your end users are not part of that. Until then the old account's
+tokens stay stored, encrypted, and no request uses them. Two people who signed in to one
+and the same vendor account cannot be told: for them, revoking one can still end the other.
+
+Only the automatic request waits. What somebody does here asks the vendor at once and can end
+the person's other accounts there: **Disconnect**, signing in again to the removed app with
+a personal account, a sign-in that finishes after it was cancelled, and ending an end user's
+account.
+
+The client that a vendor registered is one for the whole deployment: every organization
+signs in to that vendor with it. After the vendor revoked or changed it, an operator
+makes the deployment forget it with
+`python manage.py forget_upstream_client --issuer <issuer> --redirect <address>`, and the
+next sign-in registers a new one. **This reaches the accounts of every organization at
+that vendor.** If the client had a secret, all these people have to sign in again as soon
+as their present tokens end. If it had none, their accounts go on only while the vendor
+still knows the old client. The command says how many accounts there are.
+
 A sign-in works only when the deployment can finish it and use the account. If
 something is missing, the sign-in does not start and says so:
 
