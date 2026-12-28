@@ -110484,6 +110484,10 @@ export type TracerTraceAgentGraphParams = {
 export type TracerTraceGetEvalNamesParams = {
   project_id: string;
   eval_id?: string;
+  /**
+   * A CustomEvalConfig id or an EvalTemplate id.
+   */
+  eval_ref?: string;
   name?: string;
 };
 
@@ -110829,6 +110833,10 @@ export type TracerUserAlertsListMonitorsParams = {
   project_id?: string[];
   status?: TracerUserAlertsListMonitorsStatusItem[];
   metric_type?: string[];
+  /**
+   * Only evaluation monitors on a config of this eval template.
+   */
+  eval_template_id?: string;
   /**
    * @minLength 1
    */

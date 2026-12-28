@@ -930,6 +930,168 @@ class TestUserAlertMonitorListAPI:
         rendered = rows[0]["metric_type"]
         assert rendered == f"{eval_config.name} (Incomplete)"
 
+    @staticmethod
+    def _eval_template(organization, workspace, name):
+        return EvalTemplate.objects.create(
+            name=f"{name} {uuid.uuid4().hex[:8]}",
+            description="A test evaluation template",
+            organization=organization,
+            workspace=workspace,
+            config={"output": "score"},
+        )
+
+    @staticmethod
+    def _eval_config(project, template, name):
+        return CustomEvalConfig.objects.create(
+            name=name,
+            project=project,
+            eval_template=template,
+            config={},
+            mapping={},
+            filters={},
+        )
+
+    @staticmethod
+    def _monitor(organization, workspace, project, name, metric_type, metric):
+        return UserAlertMonitor.objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            name=name,
+            metric_type=metric_type,
+            metric=metric,
+            threshold_operator="greater_than",
+            threshold_type="static",
+            critical_threshold_value=0.15,
+            alert_frequency=60,
+        )
+
+    def test_list_monitors_filters_by_eval_template_id(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        """eval_template_id returns the evaluation monitors on any config of
+        that template in the monitor's own project, whatever the config name."""
+        template = self._eval_template(organization, workspace, "toxicity")
+        other_template = self._eval_template(organization, workspace, "tone")
+        config = self._eval_config(observe_project, template, "toxicity_23_Dec_2026")
+        other_config = self._eval_config(observe_project, other_template, "tone")
+        second_project = Project.no_workspace_objects.create(
+            name=f"Second Observe {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+            metadata={},
+        )
+        second_project_config = self._eval_config(
+            second_project, template, "toxicity_24_Dec_2026"
+        )
+
+        def make(name, metric_type, metric):
+            return self._monitor(
+                organization, workspace, observe_project, name, metric_type, metric
+            )
+
+        m1 = make("M1", "evaluation_metrics", str(config.id))
+        make("M2", "evaluation_metrics", str(other_config.id))
+        make("M3", "count_of_errors", str(config.id))
+        m4 = make("M4", "evaluation_metrics", str(config.id).upper())
+        # A config of the template in another project does not match.
+        make("M6", "evaluation_metrics", str(second_project_config.id))
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {
+                "metric_type": "evaluation_metrics",
+                "eval_template_id": str(template.id),
+            },
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        filtered_ids = {row["id"] for row in data["table"]}
+        assert filtered_ids == {str(m1.id), str(m4.id)}
+        assert data["metadata"]["total_rows"] == 2
+
+        response = auth_client.get("/tracer/user-alerts/list_monitors/")
+        assert response.status_code == status.HTTP_200_OK
+        unfiltered_ids = {row["id"] for row in get_result(response)["table"]}
+        seeded_ids = {
+            str(monitor.id)
+            for monitor in UserAlertMonitor.objects.filter(
+                name__in=["M1", "M2", "M3", "M4", "M6"]
+            )
+        }
+        assert len(seeded_ids) == 5
+        assert seeded_ids <= unfiltered_ids
+
+        # Consistency: the same rows as matching each unfiltered monitor's
+        # metric against the template's live configs in its own project.
+        expected_ids = set()
+        for monitor in UserAlertMonitor.objects.filter(id__in=unfiltered_ids):
+            template_config_ids = {
+                str(config_id)
+                for config_id in CustomEvalConfig.objects.filter(
+                    eval_template=template, project=monitor.project, deleted=False
+                ).values_list("id", flat=True)
+            }
+            if (
+                monitor.metric_type == "evaluation_metrics"
+                and monitor.metric
+                and monitor.metric.lower() in template_config_ids
+            ):
+                expected_ids.add(str(monitor.id))
+        assert filtered_ids == expected_ids
+
+    def test_list_monitors_eval_template_id_skips_non_uuid_metric(
+        self, auth_client, organization, workspace, observe_project
+    ):
+        template = self._eval_template(organization, workspace, "toxicity")
+        config = self._eval_config(observe_project, template, "toxicity_23_Dec_2026")
+        m1 = self._monitor(
+            organization,
+            workspace,
+            observe_project,
+            "M1",
+            "evaluation_metrics",
+            str(config.id),
+        )
+        self._monitor(
+            organization,
+            workspace,
+            observe_project,
+            "M5",
+            "evaluation_metrics",
+            "not-a-uuid",
+        )
+
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"eval_template_id": str(template.id)},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert [row["id"] for row in data["table"]] == [str(m1.id)]
+        assert data["metadata"]["total_rows"] == 1
+
+    def test_list_monitors_rejects_invalid_eval_template_id(self, auth_client):
+        response = auth_client.get(
+            "/tracer/user-alerts/list_monitors/",
+            {"eval_template_id": "not-a-uuid"},
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_root_list_ignores_eval_template_id(
+        self, auth_client, observe_project, user_alert_monitor
+    ):
+        response = auth_client.get(
+            "/tracer/user-alerts/",
+            {"project_id": str(observe_project.id), "eval_template_id": "not-a-uuid"},
+        )
+        assert response.status_code == status.HTTP_200_OK
+        data = get_result(response)
+        assert data["metadata"]["total_rows"] == 1
+        assert data["results"][0]["id"] == str(user_alert_monitor.id)
+
     @pytest.mark.parametrize("config_name", [None, "Named Eval Config"])
     def test_choice_monitor_metric_name_uses_display_name(
         self, auth_client, organization, workspace, observe_project, config_name

@@ -64,6 +64,10 @@ class UserAlertMonitorListQuerySerializer(serializers.Serializer):
         child=serializers.ChoiceField(choices=["triggered", "healthy"]), required=False
     )
     metric_type = serializers.ListField(child=serializers.CharField(), required=False)
+    eval_template_id = serializers.UUIDField(
+        required=False,
+        help_text="Only evaluation monitors on a config of this eval template.",
+    )
     sort_by = serializers.CharField(required=False)
     sort_direction = serializers.ChoiceField(choices=["asc", "desc"], required=False)
 

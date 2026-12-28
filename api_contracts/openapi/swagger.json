@@ -158036,6 +158036,14 @@
                         "format": "uuid"
                     },
                     {
+                        "name": "eval_ref",
+                        "in": "query",
+                        "description": "A CustomEvalConfig id or an EvalTemplate id.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
                         "name": "name",
                         "in": "query",
                         "required": false,
@@ -160227,6 +160235,14 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    },
+                    {
+                        "name": "eval_template_id",
+                        "in": "query",
+                        "description": "Only evaluation monitors on a config of this eval template.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
                         "name": "sort_by",
