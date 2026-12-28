@@ -69,7 +69,11 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
 from tfc.middleware.workspace_context import bind_membership_memo
-from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.permissions.utils import (
+    VIEWER_READ_ONLY_CODE,
+    is_operator,
+    viewer_denied_message,
+)
 from tfc.routers import force_primary, primary_required
 from tfc.utils.api_errors import (
     ApiErrorCode,
@@ -170,10 +174,11 @@ def workspace_read_only(view_cls):
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
-    def __init__(self, action=None, advice=None):
+    def __init__(self, action=None, advice=None, *, operator=False):
         self.action = action
         super().__init__(
-            viewer_denied_message(action, advice), code=VIEWER_READ_ONLY_CODE
+            viewer_denied_message(action, advice, operator=operator),
+            code=VIEWER_READ_ONLY_CODE,
         )
 
 
@@ -274,14 +279,16 @@ def _is_simulation_route(request: HttpRequest) -> bool:
     )
 
 
-def workspace_write_denied(request) -> PermissionDenied:
+def workspace_write_denied(request, user=None, workspace=None) -> PermissionDenied:
     """The refusal of a write the user's role doesn't allow: simulation routes say
-    what a Viewer tried; every other route keeps its original response."""
+    what a Viewer or an Operator tried; every other route keeps its original
+    response. ``user`` is given where the request does not carry its user yet."""
     if _is_simulation_route(request):
         handler = _write_handler(request)
         return ViewerReadOnly(
             _handler_text(handler, "_viewer_denied_action"),
             _handler_text(handler, "_viewer_denied_advice"),
+            operator=is_operator(user, workspace),
         )
     return PermissionDenied(WORKSPACE_WRITE_DENIED)
 
@@ -801,7 +808,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise PermissionDenied(
                     "Ask an admin to add you to a workspace before making changes."
                 )
-            raise workspace_write_denied(request)
+            raise workspace_write_denied(request, user, workspace)
 
         self._bind_request_scope(
             request,

@@ -213,14 +213,26 @@ export function extractTraceFields(traceData) {
     traceData.summary && typeof traceData.summary === "object"
       ? traceData.summary
       : {};
-  const attributes =
-    (rootSpan?.attributes && typeof rootSpan.attributes === "object"
+  const rootAttrs =
+    rootSpan?.attributes && typeof rootSpan.attributes === "object"
       ? rootSpan.attributes
-      : null) ||
+      : null;
+  const rootSpanAttrs =
+    rootSpan?.span_attributes && typeof rootSpan.span_attributes === "object"
+      ? rootSpan.span_attributes
+      : null;
+  const spanAttrs =
+    rootAttrs && Object.keys(rootAttrs).length > 0
+      ? rootAttrs
+      : rootSpanAttrs || rootAttrs;
+  const attributes =
+    spanAttrs ||
     (traceData.attributes && typeof traceData.attributes === "object"
       ? traceData.attributes
-      : {}) ||
-    {};
+      : null) ||
+    (traceData.span_attributes && typeof traceData.span_attributes === "object"
+      ? traceData.span_attributes
+      : {});
   const metadata =
     (rootSpan?.metadata && typeof rootSpan.metadata === "object"
       ? rootSpan.metadata
@@ -278,7 +290,9 @@ export function extractTraceFields(traceData) {
     traceData.latency_ms,
     summary.total_latency,
     summary.latency,
+    summary.total_duration_ms,
     rootSpan?.latency,
+    rootSpan?.latency_ms,
   );
   const totalTokens = firstPresent(
     traceData.total_tokens,

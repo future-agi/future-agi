@@ -212,7 +212,13 @@ class TestNaming:
         assert naming.name_group(
             ["  refund   status ", ""], OUTSIDE, context="Support bot", spend=None
         ) == ("Refund status", "Asks where a refund is", "model")
-        assert seen == [(["refund status"], OUTSIDE, "Support bot")]
+        # It is told that a group of silence is none, and to say so in one word
+        # ``is_leftover`` knows, whatever language names are written in.
+        context = f"Support bot\n{naming.NO_THEME}"
+        assert seen == [(["refund status"], OUTSIDE, context)]
+        assert '"Mixed"' in naming.NO_THEME and "no visible reaction" in naming.NO_THEME
+        # An agent that does not answer is a theme.
+        assert "the agent stays silent or does not answer is one" in naming.NO_THEME
 
     def test_a_blank_model_name_falls_back_to_words(self, monkeypatch):
         monkeypatch.setattr(clustering, "name_cluster", lambda *a, **k: ("  ", "x"))
@@ -279,6 +285,96 @@ class TestNearest:
         assert assign.nearest([], CENTROIDS, 0.1) == []
 
 
+# ─── place ───────────────────────────────────────────────────────────────────
+MINILM = "serving:minilm"
+
+
+def _towards(first: float, second: float, third: float = 0.0) -> list[float]:
+    """A unit vector whose cosine to E1 and E2 is ``first`` and ``second``."""
+    rest = max(0.0, 1.0 - first**2 - second**2 - third**2) ** 0.5
+    return [first, second, third, rest]
+
+
+WIDE = [
+    {"topic_id": "a", "vector": [*E1, 0.0]},
+    {"topic_id": "b", "vector": [*E2, 0.0]},
+]
+
+
+def _topic_of(vector, centroids=WIDE, model=MINILM):
+    return assign.place([vector], centroids, model)[0]
+
+
+class TestPlace:
+    def test_the_lead_over_the_next_topic_decides_not_the_closeness(self):
+        # Close to both: which of them it is about can't be told.
+        assert _topic_of(_towards(0.66, 0.62)) == (None, None, 0.34)
+        # Less close, and clearly nearer the one.
+        assert _topic_of(_towards(0.48, 0.30)) == ("a", None, 0.52)
+
+    def test_far_from_every_topic_is_other_whatever_the_lead(self):
+        assert _topic_of(_towards(0.30, 0.0))[:2] == (None, None)
+        # Hash vectors are sparser: further off is still near.
+        assert _topic_of(_towards(0.30, 0.0), model="hash-v1")[0] == "a"
+
+    def test_a_topic_is_as_near_as_its_nearest_subtopic(self):
+        subs = [
+            {"topic_id": "a1", "parent_id": "a", "vector": [0.0, 0.0, 1.0, 0.0]},
+            {"topic_id": "a2", "parent_id": "a", "vector": [0.0, 0.0, 0.0, 1.0]},
+        ]
+        vector = [0.3, 0.45, 0.8, 0.26]
+        assert _topic_of(vector)[0] == "b"
+        assert _topic_of(vector, [*WIDE, *subs])[:2] == ("a", "a1")
+
+    def test_no_subtopic_leads_the_others(self):
+        subs = [
+            {"topic_id": "a1", "parent_id": "a", "vector": [0.8, 0.0, 0.6, 0.0]},
+            {"topic_id": "a2", "parent_id": "a", "vector": [0.8, 0.0, 0.0, 0.6]},
+        ]
+        assert _topic_of([1.0, 0.0, 0.0, 0.0], [*WIDE, *subs])[:2] == ("a", None)
+
+    def test_the_only_topic_takes_what_is_near_it(self):
+        assert _topic_of(_towards(0.60, 0.0), WIDE[:1])[0] == "a"
+        assert _topic_of(_towards(0.50, 0.0), WIDE[:1])[0] is None
+
+    def test_nothing_to_compare(self):
+        assert _topic_of(_towards(0.60, 0.0), []) == (None, None, None)
+        assert assign.place([], WIDE, MINILM) == []
+
+
+@pytest.mark.parametrize(
+    ("name", "leftover"),
+    [
+        ("Mixed", True),
+        ("other", True),
+        ("Miscellaneous One-Off Questions", True),
+        ("Other Retail Questions", True),
+        ("General", True),
+        ("General Knowledge Questions", False),
+        ("Mixed Martial Arts", False),
+        ("Refund status", False),
+    ],
+)
+def test_a_leftover_group_says_so_in_its_name(name, leftover):
+    assert naming.is_leftover(name) is leftover
+
+
+@pytest.mark.parametrize(
+    ("lens", "answer", "failed", "takes_part"),
+    [
+        ("want", "Know where the refund is", False, True),
+        ("short", "Agent gave a wrong date", True, True),
+        # Named, but the session does not show it.
+        ("short", "Agent gave a wrong date", False, False),
+        ("short", "None.", False, False),
+        ("c_plan", "not applicable", False, False),
+        ("want", "", False, False),
+    ],
+)
+def test_only_an_answer_to_the_question_is_sorted(lens, answer, failed, takes_part):
+    assert assign.takes_part(lens, answer, failed) is takes_part
+
+
 # ─── assign_fact ─────────────────────────────────────────────────────────────
 WANT = summarise.resolve_lenses(["want"])
 PLAN = summarise.resolve_lenses(
@@ -331,7 +427,7 @@ def _fact(project, unit_id, vector=None, *, model="hash-v1", readings=None):
         "sessions",
         unit_id,
         started_at=timezone.now(),
-        lens_readings=readings or {},
+        lens_readings=readings or {"want": {"answer": "Know where it is"}},
         embeddings={"want": vector} if vector is not None else {},
         embed_model=model,
     )
@@ -360,6 +456,40 @@ class TestAssignFact:
         row = _row(fact)
         assert row.topic_id is None and row.distance == 1.0
 
+    def test_a_session_that_did_not_fall_short_is_in_no_shortfall_topic(
+        self, project, topics
+    ):
+        topic = Topic.objects.create(project=project, lens="short", name="Wrong dates")
+        rows = [{"topic_id": str(topic.pk), "vector": E1}]
+        store.write_centroids(project, "short", 1, rows, "hash-v1")
+        shown = {"short": {"answer": "Agent gave a wrong date"}}
+        short = summarise.resolve_lenses(["short"])
+        for unit_id, answer, failed, expected in (
+            ("s1", shown, True, str(topic.pk)),
+            ("s2", shown, False, None),
+            ("s3", {"short": {"answer": "none"}}, False, None),
+        ):
+            fact = store.upsert_fact(
+                project,
+                "sessions",
+                unit_id,
+                started_at=timezone.now(),
+                lens_readings=answer,
+                failure_present=failed,
+                embeddings={"short": E1},
+                embed_model="hash-v1",
+            )
+            assert assign.assign_fact(project, fact, short) == {"short": expected}
+
+    def test_a_leftover_topic_takes_nothing(self, project, topics):
+        refund, _ = topics
+        Topic.objects.filter(pk=refund.pk).update(name="Mixed")
+        fact = _fact(project, "s1", E1)
+        assert assign.assign_fact(project, fact, WANT) == {"want": None}
+        # One a person made is a topic, whatever they call it.
+        Topic.objects.filter(pk=refund.pk).update(origin="user")
+        assert assign.assign_fact(project, fact, WANT) == {"want": str(refund.pk)}
+
     def test_a_reading_without_a_vector_is_other(self, project, topics):
         fact = _fact(project, "s1")
         assert assign.assign_fact(project, fact, WANT) == {"want": None}
@@ -371,10 +501,48 @@ class TestAssignFact:
         assert not TopicAssignment.objects.filter(fact=fact).exists()
 
     def test_a_lens_without_centroids_is_skipped(self, project, topics):
+        topic = Topic.objects.create(project=project, lens="short", name="Wrong dates")
         fact = _fact(project, "s1", E1)
-        assert (
-            assign.assign_fact(project, fact, summarise.resolve_lenses(["short"])) == {}
+        short = summarise.resolve_lenses(["short"])
+        assert assign.assign_fact(project, fact, short) == {}
+        # Without any topic it is known to be in none.
+        Topic.objects.filter(pk=topic.pk).update(status=TopicStatus.HIDDEN)
+        assert assign.assign_fact(project, fact, short) == {"short": None}
+        assert _row(fact, "short").topic_id is None
+
+    def test_what_is_read_for_the_map_is_sorted_only_where_it_has_topics(
+        self, project, topics
+    ):
+        did = summarise.resolve_lenses(["did"])
+        fact = store.upsert_fact(
+            project,
+            "sessions",
+            "s1",
+            started_at=timezone.now(),
+            lens_readings={"did": {"answer": "Looked up the order"}},
+            embeddings={"did": E1},
+            embed_model="hash-v1",
         )
+        # Set up with the map off, it has none, and no session gets a row.
+        assert assign.assign_fact(project, fact, did) == {}
+        assert not TopicAssignment.objects.filter(fact=fact).exists()
+        # Set up with the map on, it has some, and each new session goes there:
+        # by its vector, or where the model said.
+        looked, wrote = (
+            Topic.objects.create(project=project, lens="did", name=name)
+            for name in ("Looked up an order", "Wrote a text")
+        )
+        rows = [
+            {"topic_id": str(looked.pk), "vector": E1},
+            {"topic_id": str(wrote.pk), "vector": E2},
+        ]
+        store.write_centroids(project, "did", 1, rows, "hash-v1")
+        assert assign.assign_fact(project, fact, did) == {"did": str(looked.pk)}
+        said = {"did": {"s1": (str(wrote.pk), None)}}
+        assert assign.assign_fact(project, fact, did, chosen=said) == {
+            "did": str(wrote.pk)
+        }
+        assert _row(fact, "did").topic_id == wrote.pk
 
     def test_a_hidden_topic_takes_nothing(self, project, topics):
         refund, _ = topics

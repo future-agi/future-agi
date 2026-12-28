@@ -72,7 +72,7 @@ def _cells(project, metric, before, after) -> dict[str | None, list[Any]]:
     at = before[1]
     window = (before[0], after[1])
     lens = metric["lens"]
-    facts = topic_series._facts(project, metric, *window)
+    facts = topic_series._two_sides(project, metric, before, after)
     rows = (
         store.with_fact_scope(
             store.assignments(project, lens, window=window, include_other=True),

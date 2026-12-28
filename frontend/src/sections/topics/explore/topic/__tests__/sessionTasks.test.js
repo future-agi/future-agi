@@ -130,23 +130,19 @@ it("prefers an active matching task to a paused one on an earlier page", async (
   expect(http.get).toHaveBeenCalledTimes(2);
 });
 
-it("finds a topic's eval by the start of its question, whatever follows it", async () => {
-  const prefix = "Did the agent get this right for “Refunds”?";
-  const edited = {
-    ...task,
-    name: liveTaskName(`${prefix} It passes when: Say pending.`),
-    filters_applied: {},
-  };
-  const other = {
-    ...edited,
-    id: "other",
-    name: liveTaskName("Did the agent get this right for “Returns”?"),
-  };
-  http.get.mockResolvedValue(answer({ table: [other, edited] }));
-  await expect(
-    findSessionTask({ projectId, prefix, scopeFilters: [], userId: "alice" }),
-  ).resolves.toEqual(edited);
-  expect(http.get.mock.calls[0][1].params.name).toBe(liveTaskName(prefix));
+it("creates a watch over new traces for a project that counts runs", async () => {
+  http.post.mockResolvedValue(answer({ id: "made" }));
+  await createSessionTask({
+    ...input,
+    unit: "traces",
+    scopeFilters: [],
+    items: [{ ...item, unit: "traces" }],
+  });
+  expect(http.post.mock.calls[0][1]).toMatchObject({
+    row_type: "traces",
+    filters: {},
+    reuse_existing: true,
+  });
 });
 
 it("does not assume an unreadable response means there is no task", async () => {

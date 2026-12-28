@@ -58,7 +58,7 @@ var cancelCensus = map[string]int{
 	"server/handlers_ocr.go Handlers.OCR time limit":                                1,
 	"server/handlers_rerank.go Handlers.Rerank time limit":                          1,
 	"server/handlers_search.go Handlers.Search time limit":                          1,
-	"server/handlers_speech.go Handlers.relaySpeech time limit":                     1,
+	"server/handlers_speech.go Handlers.relaySpeech time limit":                     2, // session pipeline + upstream WebSocket dial
 	"server/handlers_vector_stores.go Handlers.proxyVectorStoresChecked time limit": 1,
 	// The routes that can stream (chat, completions, Messages, generateContent,
 	// Responses, speech streams and Assistants runs) take theirs from this one:
@@ -76,6 +76,10 @@ var cancelCensus = map[string]int{
 	// The background removal of expired stored responses, stopped at the
 	// shutdown. It only deletes files of the state folder.
 	"server/state_dir.go Server.startCleaningResponses cancel": 1,
+	// The booking of a background response's cost, on a GET: only the steps
+	// cost, budget, keyscope and logging get this context. No provider is
+	// called with it, and its limit does not end the GET.
+	"server/responses_background_cost.go Handlers.bookBackgroundAnswer time limit": 1,
 	// The Assistants API proxy: one time limit per call, cancelled when the
 	// call returns; it records nothing about a provider.
 	"server/handlers_assistants.go Handlers.CancelRun time limit":       1,
@@ -107,12 +111,16 @@ var cancelCensus = map[string]int{
 	"server/attempt_budget.go withRequestDeadline time limit":  1,
 	"server/attempt_budget.go streamAttemptContext time limit": 1,
 	"server/attempt_budget.go streamAttemptContext cancel":     1,
+	// The wait for the first words of a stream: a child of the stream's context that
+	// only this wait reads. It ends with the wait, and the stream's context goes on.
+	"server/managed_stream_start.go waitForStreamStart time limit": 1,
 	// Stream contexts: children made after the routing run that records, or
 	// around calls that record nothing.
-	"server/chat_stream.go Handlers.handleStream cancel":                             1,
-	"server/handlers_completion.go Handlers.handleCompletionStream cancel":           1,
-	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel": 1,
-	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":         1,
+	"server/chat_stream.go Handlers.handleStream cancel":                                      1,
+	"server/handlers_completion.go Handlers.handleCompletionStream cancel":                    1,
+	"server/handlers_anthropic.go Handlers.handleAnthropicStreamViaCanonical cancel":          1,
+	"server/handlers_genai.go Handlers.handleGenAIStreamViaCanonical cancel":                  1,
+	"server/handlers_responses_canonical.go Handlers.handleResponseStreamViaCanonical cancel": 1,
 	// Idempotency store calls on the trusted service path: each time limit
 	// bounds one Redis claim, release or finish and is never the request's
 	// context or an ancestor of it, so no provider record site reads it.
@@ -128,6 +136,15 @@ var cancelCensus = map[string]int{
 	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
 	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
+
+	// The first of the two streams of an attempt that carries a schema the gateway
+	// added: a child of the attempt's context, which the record sites read. It is
+	// ended when the provider refused it, and the attempt's error is the second's. The
+	// next call gets the attempt's context, and not this child.
+	"server/added_parts.go Handlers.streamForms cancel": 1,
+	// The readiness check's one read of the usage pauses: only /readyz runs
+	// it, and no request to a provider runs under it.
+	"server/usage_state_ready.go Server.usageStateReady time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.
 	"server/handlers_responses.go Handlers.handleResponseStream cancel": 1,
@@ -141,6 +158,8 @@ var cancelCensus = map[string]int{
 	// in-flight call at process shutdown must not be recorded as a provider failure.
 	"server/internal_listener.go Server.trackInFlight cancel": 1,
 	"server/server.go NewWithStartupContext cancel":           1,
+	// Reads the stored results of a batch that has ended, off every provider call.
+	"server/server.go writeBatch cancel": 1,
 	// The time limit of the close at the end of a shutdown: no request runs
 	// under it.
 	"server/internal_listener.go Server.shutdownListeners time limit": 1,

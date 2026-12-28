@@ -367,16 +367,7 @@ func (s *Store) RefuseOrg(orgID string, refuse bool) error {
 // could not be removed are still listed, and the call can be repeated.
 func (s *Store) RemoveOrg(orgID string) (removed, others int, err error) {
 	if s.redis != nil {
-		files, err := s.redis.list(orgID, "")
-		for _, f := range files {
-			ok, deleteErr := s.redis.delete(f.ID, orgID)
-			if deleteErr != nil {
-				return removed, 0, deleteErr
-			}
-			if ok {
-				removed++
-			}
-		}
+		removed, err = s.redis.removeOrg(orgID)
 		return removed, 0, err
 	}
 	if s.dir != nil {

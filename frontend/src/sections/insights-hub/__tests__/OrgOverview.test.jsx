@@ -57,6 +57,7 @@ const DATA = {
       matched: true,
       sessions: 1200,
       previous_sessions: 1000,
+      coverage_rate: 0.7,
       daily: [100, 150, 200, 180, 170, 200, 200],
       outcomes: mix(900, 300),
       measure: {
@@ -89,6 +90,7 @@ const DATA = {
       matched: true,
       sessions: 300,
       previous_sessions: 300,
+      coverage_rate: 1,
       daily: [40, 40, 40, 40, 40, 50, 50],
       outcomes: mix(200, 100),
       measure: null,
@@ -191,6 +193,8 @@ describe("All projects", () => {
     });
     expect(row).toHaveTextContent("1.2k");
     expect(row).toHaveTextContent("+20% vs last week");
+    // Its counts are of the share of its sessions Topics reads.
+    expect(row).toHaveTextContent("70% of sessions read");
     expect(row).toHaveTextContent("75%");
     expect(row).toHaveTextContent("▲ 3 pts");
     expect(row).toHaveTextContent("Refund status got worse");
@@ -199,6 +203,7 @@ describe("All projects", () => {
       name: "Open Topics for voice-clinic",
     });
     expect(quiet).toHaveTextContent("Same as last week");
+    expect(quiet).not.toHaveTextContent("calls read");
     expect(quiet).toHaveTextContent("Nothing new");
   });
 
@@ -235,7 +240,7 @@ describe("All projects", () => {
     });
     expect(within(row).getByText("support-agent")).toBeVisible();
     expect(within(row).getByText("Chat")).toBeVisible();
-    expect(within(row).getByText("▼ 5 pts")).toBeVisible();
+    expect(within(row).getByText("−5 pts")).toBeVisible();
     // The regression's own drop beside what is worth a look.
     expect(within(row).getByText("▼ 31 pts")).toBeVisible();
     const voice = screen.getByRole("row", {
@@ -601,6 +606,110 @@ describe("All projects", () => {
     });
   });
 
+  // Ranked by size, a mover can still be noise: no arrow, no red.
+  it("draws a mover that can't be told from noise without an arrow or a colour", () => {
+    const [found] = DATA.movers;
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={{ ...DATA, movers: [{ ...found, significant: false }] }}
+            range={RANGE}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    expect(mover).toHaveTextContent("−7 pts");
+    expect(mover).not.toHaveTextContent(/[▲▼]/);
+    expect(mover.querySelector("polyline")).toHaveAttribute(
+      "stroke",
+      theme.palette.status.neutral.solid,
+    );
+  });
+
+  // Under 5 points no topic's change is called one, though it may be real.
+  it.each([
+    [{ from: 0.542, to: 0.581, delta: 0.039 }, "A small change"],
+    [
+      { from: 0.6, to: 0.53, delta: -0.07 },
+      "Within this project's normal ups and downs",
+    ],
+  ])("says why a mover's change is grey (%o)", async (change, why) => {
+    const [found] = DATA.movers;
+    const quiet = { ...found, ...change, significant: false };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview data={{ ...DATA, movers: [quiet] }} range={RANGE} />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    fireEvent.mouseOver(within(mover).getByText(/pts$/));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(why);
+  });
+
+  it("says a mover's change as its two rates read, and which topics it ranks", () => {
+    const [found] = DATA.movers;
+    // 69.4% to 72.6%, up 3.2: written "69% → 73%", so 4 pts.
+    const moved = { ...found, from: 0.694, to: 0.726, delta: 0.032 };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={{ ...DATA, movers: [{ ...moved, improved: true }] }}
+            range={RANGE}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    expect(mover).toHaveTextContent("69% → 73%");
+    expect(mover).toHaveTextContent("4 pts");
+    expect(
+      screen.getByText(
+        "Topics with 300 or more sessions, runs or calls this week",
+      ),
+    ).toBeVisible();
+  });
+
+  it("gives a mover's name the line in a narrow list, its numbers under it", () => {
+    setup();
+    const mover = screen.getByRole("button", {
+      name: "Open “Refund status” in support-agent",
+    });
+    const list = screen.getByRole("region", { name: "Biggest movers" });
+    // jsdom lays nothing out, so this reads the rules the list is given.
+    const css = Array.from(document.querySelectorAll("style[data-emotion]"))
+      .map((style) => style.textContent)
+      .join("\n");
+    const own = (el) =>
+      [...el.classList]
+        .filter((name) => name.startsWith("css-"))
+        .map((name) => name.replace(/[^\w-]/g, "\\$&"))
+        .join("|");
+    const base = (el) =>
+      css.match(new RegExp(`(^|[}\\s])\\.(${own(el)})\\{[^}]*\\}`))?.[0];
+    expect(base(list)).toMatch(/container-type:inline-size/);
+    expect(base(mover)).toMatch(
+      /grid-template-columns:28px minmax\(0, ?1fr\) auto/,
+    );
+    expect(base(within(mover).getByText("71% → 64%"))).toMatch(/grid-row:2/);
+    // The six columns come once the list has room for them.
+    expect(css).toMatch(
+      new RegExp(
+        `@container \\(min-width: ?760px\\)\\{\\.(${own(mover)})\\{([^}]*;)?grid-template-columns:28px minmax\\(160px, ?1\\.4fr\\) 130px`,
+      ),
+    );
+  });
+
   it("opens a topic live even without the page's window", () => {
     setup(null);
     fireEvent.click(
@@ -626,6 +735,8 @@ describe("orgOverviewModel", () => {
     expect(measureText(null)).toBe("–");
     expect(pointsText(0.01)).toBe("▲ 1 pt");
     expect(pointsText(-0.12)).toBe("▼ 12 pts");
+    expect(pointsText(-0.12, false)).toBe("−12 pts");
+    expect(pointsText(0.01, false)).toBe("+1 pt");
   });
   it("draws an outcome mix as one bar's topic", () => {
     expect(outcomeTopic("A", mix(3, 1))).toMatchObject({ sessions: 4 });

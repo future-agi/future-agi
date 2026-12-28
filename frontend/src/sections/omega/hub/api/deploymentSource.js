@@ -17,14 +17,17 @@ export async function loadHubDeploymentSource(ref, { signal } = {}) {
   signal?.addEventListener("abort", abort, { once: true });
   let oversized = false;
   const { publisher, name, version } = pin;
-  const options = {
+  // A value of its own keeps each read out of every cache. A Cache-Control header
+  // would do that too, but the browser asks the API before it sends one to
+  // another address, and there the answer is no.
+  const fresh = () => ({
     signal: controller.signal,
-    headers: { "Cache-Control": "no-cache" },
-  };
+    params: { at: Date.now() },
+  });
   try {
     const first = await axios.get(
       hubApi.version(publisher, name, version),
-      options,
+      fresh(),
     );
     checkHubAbort(controller.signal);
     const metadata = validateHubVersion(pin, first.data);
@@ -62,15 +65,15 @@ export async function loadHubDeploymentSource(ref, { signal } = {}) {
         ? response.data
         : new Uint8Array(response.data);
     // A withdrawal can happen during transfer; never trust an old query-cache entry.
-    const fresh = await axios.get(
+    const again = await axios.get(
       hubApi.version(publisher, name, version),
-      options,
+      fresh(),
     );
     checkHubAbort(controller.signal);
-    validateHubVersion(pin, fresh.data);
+    validateHubVersion(pin, again.data);
     if (
       ["digest", "bundleSha256", "bundleBytes"].some(
-        (key) => metadata[key] !== fresh.data[key],
+        (key) => metadata[key] !== again.data[key],
       )
     )
       throw new Error(
@@ -78,7 +81,7 @@ export async function loadHubDeploymentSource(ref, { signal } = {}) {
       );
     return await adaptHubBundle({
       pin,
-      metadata: fresh.data,
+      metadata: again.data,
       archive,
       bundleSha256: header("x-omega-hub-bundle-sha256") ?? undefined,
       signal: controller.signal,

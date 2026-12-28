@@ -105,16 +105,27 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 	provider := rc.Provider
 
-	// Determine status.
+	// The status the gateway answered with, from the derivation the request
+	// log and the request's span use (models.ResponseStatus).
+	code := responseStatus(rc)
+	// A request failed when it recorded an error, timed out (a timeout before
+	// the provider call records none: engine.Process sets the flag and
+	// returns) or was answered with an error status. A short-circuit that
+	// answered (a cache hit) is not a failure; one that refused records its
+	// error.
+	failed := len(rc.Errors) > 0 || rc.Flags.Timeout || code >= 400
 	status := "ok"
-	if len(rc.Errors) > 0 {
+	if failed {
 		status = "error"
 	}
+	codeLabel, classLabel := statusLabels(code)
 
 	requestLabels := map[string]string{
-		"model":    model,
-		"provider": provider,
-		"status":   status,
+		"model":        model,
+		"provider":     provider,
+		"status":       status,
+		"status_code":  codeLabel,
+		"status_class": classLabel,
 	}
 	modelProviderLabels := map[string]string{
 		"model":    model,
@@ -122,11 +133,25 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	}
 
 	// Request count.
-	p.registry.CounterInc("agentcc_requests_total", "Total requests processed", requestLabels)
+	p.registry.CounterInc(MetricRequestsTotal, helpRequestsTotal, requestLabels)
 
 	// Error count.
-	if status == "error" {
-		p.registry.CounterInc("agentcc_errors_total", "Total errors", modelProviderLabels)
+	if failed {
+		p.registry.CounterInc(MetricErrorsTotal, helpErrorsTotal, map[string]string{
+			"model":        model,
+			"provider":     provider,
+			"status_code":  codeLabel,
+			"status_class": classLabel,
+		})
+	}
+	// A refusal answered before the pipeline (RequestFlags.RouteRefused) is
+	// also a rejected request.
+	if rc.Flags.RouteRefused {
+		p.registry.CounterInc(MetricRejectedTotal, helpRejectedTotal, map[string]string{
+			"reason":       RejectReasonRoute,
+			"status_code":  codeLabel,
+			"status_class": classLabel,
+		})
 	}
 
 	// Token usage.

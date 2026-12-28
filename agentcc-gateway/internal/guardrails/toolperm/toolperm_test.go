@@ -200,6 +200,20 @@ func TestToolPermGuardrail_ResponseToolCalls(t *testing.T) {
 	}
 }
 
+func TestToolPermGuardrail_ResponseCallWithoutAName(t *testing.T) {
+	for mode, pass := range map[string]bool{"denylist": false, "allowlist": false, "audit": true} {
+		g := New("test-perm", map[string]interface{}{"mode": mode, "tools": "lookup", "apply_to": "response"})
+		result := g.Check(context.Background(), &guardrails.CheckInput{Response: &models.ChatCompletionResponse{
+			Choices: []models.Choice{{Message: models.Message{ToolCalls: []models.ToolCall{
+				{ID: "c1", Type: "function", Function: models.FunctionCall{Name: "lookup", Arguments: "{}"}},
+				{ID: "c2", Type: "function", Function: models.FunctionCall{Arguments: "{}"}},
+			}}}}}})
+		if result.Pass != pass {
+			t.Errorf("%s: pass %t, want %t (%s)", mode, result.Pass, pass, result.Message)
+		}
+	}
+}
+
 func TestToolPermGuardrail_NilInput(t *testing.T) {
 	g := New("test-perm", map[string]interface{}{
 		"mode":     "denylist",

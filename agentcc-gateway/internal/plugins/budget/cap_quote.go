@@ -3,6 +3,8 @@ package budget
 import (
 	"bytes"
 	"encoding/json"
+	"math"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -83,7 +85,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 			return CapUnenforceable("strict caps require fixed prices whose dimensions are bounded by the chat estimator")
 		}
 	}
-	_, estimate, ok := billing.HighestCard(set, req, markup, out)
+	card, estimate, ok := CapHighestCard(set, req, markup, out)
 	if !ok || estimate > 1_000_000_000_000_000 {
 		return CapUnenforceable("strict quote unavailable or out of range")
 	}
@@ -97,6 +99,7 @@ func QualifyCapChat(rc *models.RequestContext, prices models.PriceLookup, manage
 	}
 	a.forwarded, a.priceSnapshot = forwarded, priceSnapshot
 	a.quoteMicros, a.quoteReady = estimate, true
+	a.quoteLongPrompt = len(reachable(card)) > 1 && capLongPrompt(req, card, estimate, markup, out)
 	a.provider, a.model, a.endpoint = rc.Provider, req.Model, rc.Billing.EndpointID
 	return nil
 }
@@ -156,4 +159,64 @@ func capForwardedDimensions(req *models.ChatCompletionRequest) ([]byte, error) {
 
 func (a *Admission) MatchesRoute(provider, model string) bool {
 	return a.provider == provider && a.model == model
+}
+
+// capInputTokensUpperBound returns a conservative upper bound on prompt tokens
+// for strict budget admission. Dense text (digits, hex, base64, non-ASCII) can
+// tokenize near 1 byte per token, so strict caps bound prompt size by at least
+// req.MaxPromptTokens() rather than the 4-byte heuristic alone.
+func capInputTokensUpperBound(req *models.ChatCompletionRequest) (int, bool) {
+	if req == nil {
+		return 0, false
+	}
+	upper := req.MaxPromptTokens()
+	if upper == math.MaxInt {
+		return 0, false
+	}
+	return max(billing.EstimateInputTokens(req), upper), true
+}
+
+func capWorstCaseMicros(req *models.ChatCompletionRequest, price models.PriceCard, inTokens int, markupBps, defaultMaxOut int) int64 {
+	in := float64(inTokens)
+	out := float64(billing.OutputCap(req, defaultMaxOut)) * float64(billing.Choices(req))
+	usd := 0.0
+	for _, card := range billing.Reachable(req)(price) {
+		usd = max(usd, in*card.Prompt+out*card.DearestOutput()+card.Request)
+	}
+	return billing.WithMarkup(usd, markupBps)
+}
+
+// CapHighestCard returns the highest-cost billable endpoint card and its
+// conservative strict-cap micro-dollar quote for req.
+func CapHighestCard(set []models.EndpointRef, req *models.ChatCompletionRequest, markupBps, defaultMaxOut int) (card models.PriceCard, micros int64, ok bool) {
+	inTokens, bounded := capInputTokensUpperBound(req)
+	if !bounded {
+		return models.PriceCard{}, 0, false
+	}
+	for i, ref := range set {
+		if !ref.Price.Billable() {
+			return models.PriceCard{}, 0, false
+		}
+		m := capWorstCaseMicros(req, ref.Price, inTokens, markupBps, defaultMaxOut)
+		if i == 0 || m > micros {
+			card, micros, ok = ref.Price, m, true
+		}
+	}
+	return card, micros, ok
+}
+
+func capLongPrompt(req *models.ChatCompletionRequest, price models.PriceCard, micros int64, markupBps, defaultMaxOut int) bool {
+	if price.Steps == nil {
+		return false
+	}
+	inTokens, bounded := capInputTokensUpperBound(req)
+	if !bounded {
+		return false
+	}
+	steps := slices.DeleteFunc(slices.Clone(price.Steps.List), func(s models.PriceStep) bool { return s.MinPromptTokens > 0 })
+	if len(steps) == len(price.Steps.List) {
+		return false
+	}
+	price.Steps = &models.PriceSteps{List: steps}
+	return capWorstCaseMicros(req, price, inTokens, markupBps, defaultMaxOut) < micros
 }

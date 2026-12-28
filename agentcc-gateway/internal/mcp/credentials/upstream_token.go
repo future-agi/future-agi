@@ -56,10 +56,20 @@ type Refusal struct {
 
 func (r *Refusal) Error() string { return "mcp upstream token refused: " + r.Reason }
 
+// OwnWords says in the gateway's words what an Owner or Admin can do about it, for
+// a server's last_error; "" for a reason that has no such words.
+func (r *Refusal) OwnWords() string {
+	switch r.Reason {
+	case RefusalNeedsReauth, RefusalRevoked, RefusalExpired, RefusalNoCredential:
+		return "not connected: the organization's account must be signed in again; an Owner or Admin signs it in"
+	}
+	return ""
+}
+
 // ErrTokenChannel wraps every failure to get an answer from Django: the
 // request did not go out, timed out, was refused or was not understood. It
 // is never a reason to use another credential.
-var ErrTokenChannel = errors.New("mcp credentials: the upstream token service is unavailable")
+var ErrTokenChannel error = mcp.OwnError("mcp credentials: the upstream token service is unavailable")
 
 // TokenClient fetches users' upstream tokens from Django just in time. It
 // sends the internal secret only to the configured address: it follows no
