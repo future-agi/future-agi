@@ -170,11 +170,13 @@ export async function fetchReading(
 }
 
 /** A conversation's reading, as React Query takes it. Its key begins like the
- * transcript's, so what refreshes that refreshes this. */
+ * transcript's, so what refreshes that refreshes this. It is kept while one
+ * goes to others and comes back: then it stands there at once. */
 export const readingQuery = (pid, unitId, lens) => ({
   queryKey: [...topicsKeys.transcript(pid, unitId, lens || "want"), "reading"],
   queryFn: ({ signal }) => fetchReading(pid, unitId, lens, { signal }),
   staleTime: 60_000,
+  gcTime: 30 * 60_000,
   retry: retryUnlessRefused,
   refetchOnWindowFocus: false,
   meta: { errorHandled: true },

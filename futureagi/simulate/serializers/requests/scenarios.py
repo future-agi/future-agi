@@ -15,6 +15,8 @@ from simulate.serializers.requests.query_params import (
 from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
 
+SCENARIO_ROWS_MAX = 20000
+
 
 def validate_usable_persona_ids(request, value):
     """Refuse persona ids that are not built-in or usable by this request.
@@ -123,7 +125,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
     agent_definition_version_id = serializers.UUIDField(required=False, allow_null=True)
     custom_instruction = serializers.CharField(required=False, allow_blank=True)
     no_of_rows = serializers.IntegerField(
-        required=False, default=20, min_value=10, max_value=20000
+        required=False, default=20, min_value=10, max_value=SCENARIO_ROWS_MAX
     )
     generate_graph = serializers.BooleanField(required=False, default=False)
     graph = serializers.JSONField(required=False, allow_null=True)
@@ -507,16 +509,21 @@ class ScenarioAddRowsRequestSerializer(serializers.Serializer):
 
     num_rows = serializers.IntegerField(
         min_value=10,
-        max_value=20000,
-        help_text="Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
+        max_value=SCENARIO_ROWS_MAX,
+        help_text=(
+            "Number of rows to generate for the dataset scenario "
+            f"(minimum 10, maximum {SCENARIO_ROWS_MAX})."
+        ),
     )
     description = serializers.CharField(required=False, allow_blank=True)
 
     def validate_num_rows(self, value):
         if value < 10:
             raise serializers.ValidationError("Number of rows must be at least 10.")
-        if value > 20000:
-            raise serializers.ValidationError("Number of rows cannot exceed 20000.")
+        if value > SCENARIO_ROWS_MAX:
+            raise serializers.ValidationError(
+                f"Number of rows cannot exceed {SCENARIO_ROWS_MAX}."
+            )
         return value
 
 

@@ -6,6 +6,7 @@ import { Link, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
+import { ANSWER_TYPES } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import {
   ASK_MIN_ANSWERS,
@@ -115,7 +116,12 @@ export default function AskWhyLink({
   const flag = useWhyExplainerFlag();
   const canRun = useCanStartRuns();
   const [busy, setBusy] = useState(false);
-  const answer = askWhyAnswer(question?.labels, focusAnswer);
+  // Of a category question only an answer in focus is asked about.
+  const unwanted =
+    question?.answerType === ANSWER_TYPES.CATEGORY
+      ? null
+      : question?.problemAnswer;
+  const answer = askWhyAnswer(question?.labels, focusAnswer, unwanted);
   const step = answer
     ? askStep(summary?.timeline, question?.configId, answer)
     : null;

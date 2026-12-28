@@ -176,9 +176,8 @@ def _chart(database, param, metric_id, *, hours, voice=False, refresh=False):
         )
 
 
-def _an_hour(starts, each=1):
-    hours = Counter(start.strftime("%Y-%m-%dT%H") for start in starts)
-    return {hour: count * each for hour, count in hours.items()}
+def _an_hour(starts):
+    return dict(Counter(start.strftime("%Y-%m-%dT%H") for start in starts))
 
 
 def _drawn(chart):
@@ -192,6 +191,108 @@ def _drawn(chart):
 TOPIC_STARTS = [_started(index) for index in IN_TOPIC] + [
     _call_start(index) for index in CALLS_IN_TOPIC
 ]
+EVERY_START = [
+    _started(session) + timedelta(minutes=trace)
+    for session in range(300)
+    for trace in range(3)
+] + [_call_start(index) for index in CALLS]
+
+
+@pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])
+def test_the_bars_count_traces_whatever_the_line_shows(
+    store, worker, monkeypatch, metric_id
+):
+    """Each seeded trace holds three spans. The bars are the traces that began
+    in the hour, with the line's metric read from spans or from the hourly
+    states, and an hour in which nothing ran has no average."""
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    filters = [_window(HI)]
+
+    with _inline._request_analytics(store.database) as analytics:
+        chart = fetch_system_metric_graph_ch(
+            analytics=analytics,
+            project_id=PROJECT_ID,
+            filters=filters,
+            interval="hour",
+            metric_id=metric_id,
+            observe_type="trace",
+            organization_id=ORGANIZATION_ID,
+            workspace_id=_inline.WORKSPACE_ID,
+        )
+
+    assert chart["query_status"] == "complete", chart
+    assert _drawn(chart) == _an_hour(EVERY_START)
+    # The window ends at the midnight that begins the next day.
+    assert len(chart["data"]) == 48
+    quiet = [one["value"] for one in chart["data"] if not one["primary_traffic"]]
+    is_average = metric_id in {"latency", "cost"}
+    assert quiet and set(quiet) == {None if is_average else 0}
+
+
+@pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])
+def test_the_bars_beside_dates_left_out_count_traces(
+    store, worker, monkeypatch, metric_id
+):
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    out, back = LO + timedelta(hours=10), LO + timedelta(hours=12)
+    left_out = _window(HI)
+    left_out["filter_config"].update(
+        filter_op="not_between", filter_value=[out.isoformat(), back.isoformat()]
+    )
+
+    with _inline._request_analytics(store.database) as analytics:
+        chart = fetch_system_metric_graph_ch(
+            analytics=analytics,
+            project_id=PROJECT_ID,
+            filters=[_window(HI), left_out],
+            interval="hour",
+            metric_id=metric_id,
+            observe_type="trace",
+            organization_id=ORGANIZATION_ID,
+            workspace_id=_inline.WORKSPACE_ID,
+        )
+
+    assert chart["query_status"] == "complete", chart
+    assert _drawn(chart) == _an_hour(
+        start for start in EVERY_START if not out <= start < back
+    )
+
+
+@pytest.mark.parametrize("metric_id", ["traffic", "latency", "cost", "tokens"])
+def test_the_bars_of_a_filtered_chart_count_traces(
+    store, worker, monkeypatch, refunds, metric_id
+):
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+
+    chart = _chart(store.database, f"want:{refunds.id}", metric_id, hours=9)
+
+    assert chart["query_status"] == "complete", chart
+    assert _drawn(chart) == _an_hour(TOPIC_STARTS)
+
+
+def test_the_line_stands_where_the_traces_cannot_be_counted(store, worker, monkeypatch):
+    _inline._enqueue_runs_the_worker(worker, monkeypatch)
+    with _inline._request_analytics(store.database) as analytics:
+        read = analytics.execute_ch_query
+
+        def no_count(query, *args, **kwargs):
+            if "uniqExact(trace_id)" in query:
+                raise TimeoutError("out of time")
+            return read(query, *args, **kwargs)
+
+        monkeypatch.setattr(analytics, "execute_ch_query", no_count)
+        chart = fetch_system_metric_graph_ch(
+            analytics=analytics,
+            project_id=PROJECT_ID,
+            filters=[_window(HI)],
+            interval="hour",
+            metric_id="error_rate",
+            observe_type="trace",
+        )
+
+    assert chart["query_status"] == "complete", chart
+    assert {point["primary_traffic"] for point in chart["data"]} == {None}
+    assert {0, None} == {point["value"] for point in chart["data"]}
 
 
 @pytest.mark.parametrize("on_the_worker", [False, True])
@@ -289,10 +390,10 @@ def test_every_trace_of_a_topic_past_the_lists_cap_is_drawn(
     param = f"want:{refunds.id}"
 
     # Cost reads the latest version of each span, by a statement of its own.
-    for metric_id, hours, each in (("traffic", 5, 1), ("cost", 6, 3)):
+    for metric_id, hours in (("traffic", 5), ("cost", 6)):
         chart = _chart(store.database, param, metric_id, hours=hours)
         assert chart["query_status"] == "complete", chart
-        drawn = Counter(_an_hour([_started(i) for i in IN_TOPIC], each))
+        drawn = Counter(_an_hour([_started(i) for i in IN_TOPIC]))
         drawn.update(_an_hour(_call_start(i) for i in CALLS_IN_TOPIC))
         assert _drawn(chart) == dict(drawn)
     assert _spans_in_agent_graph(param) == {
