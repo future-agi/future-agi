@@ -2162,6 +2162,8 @@ ALK_GUEST_SETTINGS = (
 def _sandbox_model_allowlist(
     simulator_env: Mapping[str, str],
     extra_models: Iterable[str] = (),
+    *,
+    include_speech: bool = False,
 ) -> list[str]:
     fallback_models = [
         one.strip()
@@ -2170,12 +2172,20 @@ def _sandbox_model_allowlist(
         )
         if one.strip()
     ]
+    speech_models: list[str] = []
+    if include_speech:
+        from simulate.services.sandbox_ephemeral_key import (
+            simulator_speech_relay_models,
+        )
+
+        speech_models = simulator_speech_relay_models(simulator_env)
     return [
         str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
         str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
         str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
         *fallback_models,
         *extra_models,
+        *speech_models,
     ]
 
 
@@ -2193,7 +2203,7 @@ def _mint_ephemeral_sandbox_key(
         return simulator_env, None
     from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
-    models = _sandbox_model_allowlist(simulator_env, extra_models)
+    models = _sandbox_model_allowlist(simulator_env, extra_models, include_speech=True)
     ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
@@ -2412,6 +2422,7 @@ def _platform_simulator_material(
     if run_id:
         from simulate.services.sandbox_ephemeral_key import (
             issue_platform_sandbox_key,
+            simulator_speech_relay_models,
         )
 
         fallback_models = [
@@ -2429,6 +2440,7 @@ def _platform_simulator_material(
                 agentcc_model,
                 *fallback_models,
                 *extra_models,
+                *simulator_speech_relay_models(settings),
             ],
             customer_organization_id=organization_id,
             customer_workspace_id=workspace_id,

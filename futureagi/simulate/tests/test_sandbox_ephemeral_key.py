@@ -1522,6 +1522,208 @@ def test_issue_platform_sandbox_key_speech_relay_flag_controls_metadata(monkeypa
     assert default_meta["auth_platform_speech"] == "true"
     assert "auth_platform_speech" not in no_speech_meta
     assert no_speech_meta["billing"] == "platform_funded"
+    default_models = fake_client.create_key.call_args_list[0].kwargs["models"]
+    no_speech_models = fake_client.create_key.call_args_list[1].kwargs["models"]
+    assert "deepgram/nova-3" in default_models
+    assert "deepgram/*" in default_models
+    assert no_speech_models == ["vertex_ai/gemini-3.7-flash"]
+
+
+def test_simulator_speech_relay_models_dev_config_and_defaults(monkeypatch):
+    from simulate.services.sandbox_ephemeral_key import simulator_speech_relay_models
+
+    for name in (
+        "SIMULATOR_STT_PROVIDER",
+        "SIMULATOR_STT_MODEL",
+        "SIMULATOR_TTS_PROVIDER",
+        "SIMULATOR_TTS_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    # Unset env covers ALK's Deepgram STT + Cartesia/Deepgram TTS defaults.
+    default_models = simulator_speech_relay_models()
+    assert default_models == [
+        "deepgram/nova-3",
+        "cartesia/sonic-3.6",
+        "cartesia/sonic-3",
+        "deepgram/aura-2",
+        "deepgram/aura",
+        "deepgram/*",
+        "cartesia/*",
+    ]
+
+    # Dev deployment configuration: Deepgram STT (default nova-3) + Cartesia sonic-3.6.
+    monkeypatch.setenv("SIMULATOR_STT_PROVIDER", "deepgram")
+    monkeypatch.setenv("SIMULATOR_TTS_PROVIDER", "cartesia")
+    monkeypatch.setenv("SIMULATOR_TTS_MODEL", "sonic-3.6")
+    assert simulator_speech_relay_models() == [
+        "deepgram/nova-3",
+        "cartesia/sonic-3.6",
+        "deepgram/*",
+        "cartesia/*",
+    ]
+
+
+def test_simulator_speech_relay_models_normalizes_aura_and_respects_frozen_env(
+    monkeypatch,
+):
+    from simulate.services.sandbox_ephemeral_key import simulator_speech_relay_models
+
+    # Ambient worker env uses Cartesia sonic-3.6; frozen run env uses Deepgram Aura-2.
+    monkeypatch.setenv("SIMULATOR_STT_PROVIDER", "deepgram")
+    monkeypatch.delenv("SIMULATOR_STT_MODEL", raising=False)
+    monkeypatch.setenv("SIMULATOR_TTS_PROVIDER", "cartesia")
+    monkeypatch.setenv("SIMULATOR_TTS_MODEL", "sonic-3.6")
+
+    frozen_aura2 = simulator_speech_relay_models(
+        {
+            "SIMULATOR_STT_PROVIDER": "deepgram",
+            "SIMULATOR_STT_MODEL": "deepgram/nova-3",
+            "SIMULATOR_TTS_PROVIDER": "deepgram",
+            "SIMULATOR_TTS_MODEL": "aura-2-andromeda-en",
+        }
+    )
+    assert frozen_aura2 == ["deepgram/nova-3", "deepgram/aura-2", "deepgram/*"]
+
+    # Frozen Deepgram TTS with no model must not inherit Cartesia's sonic-3.6 model.
+    frozen_deepgram_default = simulator_speech_relay_models(
+        {
+            "SIMULATOR_STT_PROVIDER": "deepgram",
+            "SIMULATOR_TTS_PROVIDER": "deepgram",
+        }
+    )
+    assert frozen_deepgram_default == [
+        "deepgram/nova-3",
+        "deepgram/aura-2",
+        "deepgram/aura",
+        "deepgram/*",
+    ]
+
+    # Deepgram Aura v1 voice normalizes to deepgram/aura; Cartesia STT -> ink-2.
+    frozen_aura1 = simulator_speech_relay_models(
+        {
+            "SIMULATOR_STT_PROVIDER": "cartesia",
+            "SIMULATOR_TTS_PROVIDER": "deepgram",
+            "SIMULATOR_TTS_MODEL": "aura-asteria-en",
+        }
+    )
+    assert frozen_aura1 == [
+        "cartesia/ink-2",
+        "deepgram/aura",
+        "cartesia/*",
+        "deepgram/*",
+    ]
+
+
+def test_mint_ephemeral_sandbox_key_includes_speech_models_and_keeps_reading_llm_only(
+    monkeypatch,
+):
+    from simulate.services.hosted_harness_gateway import (
+        _mint_ephemeral_sandbox_key,
+        _sandbox_model_allowlist,
+    )
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.setenv("ALK_HOSTED_AGENTCC_MODEL", "vertex_ai/gemini-3.8-flash")
+    monkeypatch.setenv("SIMULATOR_STT_PROVIDER", "deepgram")
+    monkeypatch.setenv("SIMULATOR_TTS_PROVIDER", "cartesia")
+    monkeypatch.setenv("SIMULATOR_TTS_MODEL", "sonic-3.6")
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-voice-run",
+        "key": "ephemeral-voice-run",
+    }
+
+    sim_env = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.8-flash",
+        "SIMULATOR_STT_PROVIDER": "deepgram",
+        "SIMULATOR_TTS_PROVIDER": "cartesia",
+        "SIMULATOR_TTS_MODEL": "sonic-3.6",
+    }
+
+    # Reading-model fallback stays LLM-only by default.
+    reading_models = _sandbox_model_allowlist(sim_env)
+    assert all(
+        not m.startswith(("deepgram/", "cartesia/")) for m in reading_models if m
+    )
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+    ):
+        updated, key_id = _mint_ephemeral_sandbox_key(
+            sim_env,
+            run_id="voice-run-1",
+            organization_id=READING_ORG,
+        )
+
+    assert key_id == "key-voice-run"
+    assert updated["AGENTCC_API_KEY"] == "ephemeral-voice-run"
+    minted_models = fake_client.create_key.call_args.kwargs["models"]
+    assert minted_models == [
+        "vertex_ai/gemini-3.8-flash",
+        "deepgram/nova-3",
+        "cartesia/sonic-3.6",
+        "deepgram/*",
+        "cartesia/*",
+    ]
+
+
+def test_rl_ephemeral_allowed_models_includes_speech_relay_models(monkeypatch):
+    from simulate.services.rl_sessions import _rl_ephemeral_allowed_models
+
+    monkeypatch.setenv("ALK_HOSTED_AGENTCC_MODEL", "vertex_ai/gemini-3.8-flash")
+    models = _rl_ephemeral_allowed_models(
+        {
+            "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+            "SIMULATOR_STT_PROVIDER": "deepgram",
+            "SIMULATOR_TTS_PROVIDER": "cartesia",
+            "SIMULATOR_TTS_MODEL": "sonic-3.6",
+        }
+    )
+    assert "vertex_ai/gemini-3.8-flash" in models
+    assert "deepgram/nova-3" in models
+    assert "cartesia/sonic-3.6" in models
+    assert "deepgram/*" in models
+    assert "cartesia/*" in models
+
+
+def test_issue_platform_sandbox_key_keeps_empty_models_unrestricted(monkeypatch):
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
+
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-unrestricted",
+        "key": "ephemeral-unrestricted",
+    }
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.sandbox_ephemeral_key._resolve_platform_org_id",
+            return_value=PLATFORM_ORG,
+        ),
+    ):
+        issued = issue_platform_sandbox_key(
+            run_id="run-unrestricted",
+            models=[],
+            customer_organization_id=READING_ORG,
+        )
+
+    assert issued is not None
+    assert fake_client.create_key.call_args.kwargs["models"] is None
 
 
 def test_extend_ephemeral_sandbox_key_updates_gateway_and_registry(monkeypatch):

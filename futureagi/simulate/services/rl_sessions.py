@@ -4858,11 +4858,16 @@ def _rl_ephemeral_allowed_models(simulator_env: Mapping[str, str]) -> list[str]:
     agentcc_model = str(
         os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "vertex_ai/gemini-3.7-flash"
     ).strip()
+    from simulate.services.sandbox_ephemeral_key import (
+        simulator_speech_relay_models,
+    )
+
     for candidate in (
         sim_model,
         harness_model,
         agentcc_model,
         *(part.strip() for part in fallback_raw.split(",") if part.strip()),
+        *simulator_speech_relay_models(simulator_env),
     ):
         if candidate and candidate not in models:
             models.append(candidate)

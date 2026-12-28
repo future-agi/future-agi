@@ -137,6 +137,12 @@ def _clamp_ttl(ttl_seconds: int | None) -> int:
     return max(_MIN_SANDBOX_KEY_TTL_SECONDS, min(raw, _MAX_SANDBOX_KEY_TTL_SECONDS))
 
 
+_SUPPORTED_SPEECH_RELAY_PROVIDERS = frozenset({"deepgram", "cartesia"})
+_SPEECH_RELAY_MODEL_PREFIXES = tuple(
+    f"{provider}/" for provider in sorted(_SUPPORTED_SPEECH_RELAY_PROVIDERS)
+)
+
+
 def _normalize_models(models: Sequence[str]) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
@@ -147,6 +153,129 @@ def _normalize_models(models: Sequence[str]) -> list[str]:
         seen.add(value)
         ordered.append(value)
     return ordered
+
+
+def _normalize_deepgram_tts_model(model: str) -> str:
+    """Match ``agentcc-gateway/internal/providers/speech/speech.go:splitAura``.
+
+    Deepgram encodes the speaker voice inside the model parameter (for example
+    ``aura-2-andromeda-en`` -> ``aura-2``, ``aura-asteria-en`` -> ``aura``), and
+    AgentCC authorizes the request against the normalized family name.
+    """
+    for family in ("aura-2", "aura"):
+        if model == family or model.startswith(f"{family}-"):
+            return family
+    return model
+
+
+def _speech_model_id(
+    provider: str, raw_model: str, *, normalize_aura: bool = False
+) -> str:
+    model = raw_model.strip()
+    prefix = f"{provider}/"
+    if model.lower().startswith(prefix):
+        model = model[len(prefix) :].strip()
+    if normalize_aura and provider == "deepgram":
+        model = _normalize_deepgram_tts_model(model)
+    return f"{provider}/{model}" if model else ""
+
+
+def _has_speech_relay_model(models: Sequence[str]) -> bool:
+    return any(
+        model.lower().startswith(_SPEECH_RELAY_MODEL_PREFIXES) for model in models
+    )
+
+
+def simulator_speech_relay_models(
+    simulator_env: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Return AgentCC model allowlist entries required by hosted simulator speech.
+
+    Hosted voice runs relay Deepgram and Cartesia STT/TTS WebSockets through
+    AgentCC using the same per-run ephemeral key that carries the LLM model
+    allowlist. AgentCC enforces ``apiKey.CanAccessModel`` on both Deepgram
+    (``/deepgram/v1/{listen,speak}``, with Aura voices normalized via
+    ``splitAura``) and Cartesia (``/cartesia/tts/websocket`` per message and
+    ``/cartesia/stt/websocket``).
+
+    Returns both the exact configured/default gateway model IDs (compatible
+    with pre-wildcard gateways) and vendor-scoped wildcards (``deepgram/*``,
+    ``cartesia/*`` — speech-only providers in AgentCC) so future ALK speech
+    model defaults do not break hosted voice runs.
+    """
+    env = simulator_env or {}
+
+    def _resolve_slot(
+        provider_key: str, model_key: str, *, default_provider: str = ""
+    ) -> tuple[str, str]:
+        env_provider = str(env.get(provider_key) or "").strip().lower()
+        env_model = str(env.get(model_key) or "").strip()
+        os_provider = str(os.environ.get(provider_key) or "").strip().lower()
+        os_model = str(os.environ.get(model_key) or "").strip()
+        if env_provider:
+            if env_model:
+                return env_provider, env_model
+            if os_model and (not os_provider or os_provider == env_provider):
+                return env_provider, os_model
+            return env_provider, ""
+        provider = os_provider or default_provider
+        return provider, env_model or os_model
+
+    stt_provider, stt_model = _resolve_slot(
+        "SIMULATOR_STT_PROVIDER",
+        "SIMULATOR_STT_MODEL",
+        default_provider="deepgram",
+    )
+    tts_provider, tts_model = _resolve_slot(
+        "SIMULATOR_TTS_PROVIDER",
+        "SIMULATOR_TTS_MODEL",
+    )
+
+    models: list[str] = []
+    providers: list[str] = []
+
+    if stt_provider in _SUPPORTED_SPEECH_RELAY_PROVIDERS:
+        providers.append(stt_provider)
+        default_stt = "nova-3" if stt_provider == "deepgram" else "ink-2"
+        entry = _speech_model_id(stt_provider, stt_model or default_stt)
+        if entry:
+            models.append(entry)
+
+    # When SIMULATOR_TTS_PROVIDER is unset, ALK's simulator_voice defaults to
+    # Cartesia (sonic-3.6 / sonic-3) whenever AGENTCC_API_KEY is present, while
+    # fallback paths can use Deepgram Aura (aura-asteria-en -> deepgram/aura,
+    # aura-2-andromeda-en -> deepgram/aura-2).
+    if tts_provider in _SUPPORTED_SPEECH_RELAY_PROVIDERS:
+        providers.append(tts_provider)
+        if tts_provider == "cartesia":
+            if tts_model:
+                entry = _speech_model_id("cartesia", tts_model)
+                if entry:
+                    models.append(entry)
+            else:
+                models.extend(("cartesia/sonic-3.6", "cartesia/sonic-3"))
+        else:
+            if tts_model:
+                entry = _speech_model_id("deepgram", tts_model, normalize_aura=True)
+                if entry:
+                    models.append(entry)
+            else:
+                models.extend(("deepgram/aura-2", "deepgram/aura"))
+    elif not tts_provider:
+        providers.extend(("cartesia", "deepgram"))
+        models.extend(
+            (
+                "cartesia/sonic-3.6",
+                "cartesia/sonic-3",
+                "deepgram/aura-2",
+                "deepgram/aura",
+            )
+        )
+
+    for provider in providers:
+        models.append(f"{provider}/*")
+
+    return _normalize_models(models)
 
 
 def _build_gateway_admin_client():
@@ -623,6 +752,10 @@ def _issue_with_client(
     resolved_user_id = str(user_id or "").strip() or f"sandbox:{run_id_str[:200]}"
 
     scoped_models = _normalize_models(models)
+    if speech_relay and scoped_models and not _has_speech_relay_model(scoped_models):
+        scoped_models = _normalize_models(
+            [*scoped_models, *simulator_speech_relay_models()]
+        )
     clamped_ttl = _clamp_ttl(ttl_seconds)
     spend_cap = _sandbox_key_max_spend_usd(max_spend_usd)
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
