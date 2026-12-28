@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -39,6 +40,7 @@ func (t *Translator) StreamEventsFromCanonical(ctx context.Context, rc *models.R
 			frame := fmt.Appendf(nil, "event: %s\ndata: %s\n\n", eventType, raw)
 			select {
 			case eventCh <- frame:
+				answer.Taken(ctx, eventCh, len(frame))
 				return true
 			case <-ctx.Done():
 				return false
