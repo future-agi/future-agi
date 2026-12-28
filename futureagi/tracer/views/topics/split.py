@@ -285,6 +285,7 @@ def _split(scope: _Scope, data) -> dict:
         source=scope.source,
         run_id=str(scope.run.id) if scope.run is not None else None,
         filters=scope.filters,
+        with_other=True,
     )
 
 

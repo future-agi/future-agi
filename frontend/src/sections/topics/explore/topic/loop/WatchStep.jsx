@@ -13,13 +13,19 @@ import {
   useTopicAlerts,
 } from "../../api/alertsApi";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
-import { COUNT_KIND, capital, watchCondition, watchKind } from "./loopModel";
+import {
+  COUNT_KIND,
+  capital,
+  watchCondition,
+  watchKind,
+  watchStart,
+} from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
 // Step 4, Watch after release (topic.js:453-468): an alert that tells you
-// when the topic is back above its goal, checked hourly, sent by email or
-// to Slack. On the falls-short lens, whose goal counts units a day, it
+// when the topic is back above its goal, or, for one doing well, when it
+// drops, checked hourly, sent by email or to Slack. On the falls-short lens, whose goal counts units a day, it
 // tells you when the topic is back under that count. It is done while the
 // topic's alert is on; the page reads that alert back on every request.
 
@@ -37,6 +43,7 @@ export default function WatchStep({
   basic = false,
   now,
   goal,
+  behind,
   countGoal = null,
   alert,
   filtered = false,
@@ -66,7 +73,8 @@ export default function WatchStep({
   const editing = alarm && WATCH_KINDS.has(alarm.kind) ? alarm : null;
   const startThreshold = () => {
     if (counts) return String(Math.round(editing?.threshold ?? countGoal.goal));
-    const share = editing?.threshold ?? (basic ? 0.05 : goal ?? 0.9);
+    const share =
+      editing?.threshold ?? (basic ? 0.05 : watchStart({ now, goal, behind }));
     return String(Math.round(100 * share));
   };
   const [threshold, setThreshold] = useState(startThreshold);
@@ -78,10 +86,11 @@ export default function WatchStep({
   const shownAlert = editing && editing.id !== removedAlertId ? editing : null;
   const alertId = shownAlert?.id ?? savedAlertId;
   // The goal belongs to the window it came with, so when the window moves
-  // and the goal changes or goes, an unsaved threshold follows it.
-  const [goalSeen, setGoalSeen] = useState(goal);
-  if (!Object.is(goalSeen, goal)) {
-    setGoalSeen(goal);
+  // and the goal (or whether the topic is behind) changes or goes, an
+  // unsaved threshold follows it.
+  const [goalSeen, setGoalSeen] = useState({ goal, behind });
+  if (!Object.is(goalSeen.goal, goal) || goalSeen.behind !== behind) {
+    setGoalSeen({ goal, behind });
     if (!alertId) setThreshold(startThreshold());
   }
   // An alert already on the topic keeps where it goes: the form shows its
@@ -294,7 +303,7 @@ export default function WatchStep({
                 <Typography variant="s1" fontWeight={500}>
                   Tell me when {condition}
                 </Typography>
-                <GoalBullet now={now} goal={goal} />
+                <GoalBullet now={now} goal={goal} behind={behind} />
               </Stack>
             ) : (
               <Typography variant="s1" fontWeight={500}>
@@ -409,6 +418,8 @@ WatchStep.propTypes = {
   basic: PropTypes.bool,
   now: PropTypes.number,
   goal: PropTypes.number,
+  // Whether the topic is behind, as the server says; undefined when unknown.
+  behind: PropTypes.bool,
   // The falls-short lens's goal, units a day ({now, goal}): the alert
   // tells you when the topic is back under it.
   countGoal: PropTypes.object,

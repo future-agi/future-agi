@@ -55,8 +55,8 @@ const REFUSED = new Set([402, 403, 404]);
 const fromApi = (url: URL) => url.origin === new URL(E2E.apiUrl).origin;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// why/WhyListPage.jsx PAGE_TITLE (Frame's h2), and the empty state's SaveButton label.
-const LIST_TITLE = 'What changed this week';
+// why/whatChanged.js CHANGES_TITLE (WhyListPage's h2), and the empty state's SaveButton label.
+const LIST_TITLE = 'What changed';
 const EXPLAIN_A_NUMBER = 'Explain a number';
 // why/WhySaveDialog.jsx: ModalWrapper title and actionBtnTitle; the TextField select labels. A MUI
 // select's accessible name is its label followed by its value (as flows/evals/cohort-sampling.spec.ts
@@ -121,7 +121,7 @@ const ANSWER = 'The answer';
 // Starting opens the new explanation from the project's changes, so its first crumb goes back to
 // them (WhySaveDialog.jsx navigates with from: weekly-changes), as a weekly card's link does.
 // The Why page's breadcrumb back to the project's saved changes (topics/why/WhyPage.jsx).
-const BACK = 'What changed this week';
+const BACK = 'What changed';
 // why/WhyListPage.jsx ExplanationCard (why-list-row) inside Group `why-group-${group}`;
 // whyList.js GROUP.MOVED is "moved": a completed row whose family is not noise
 // (groupExplanations). Unexplained changes use another test id (why-unexplained-card).
@@ -191,11 +191,11 @@ test('INSIGHTSHUB-E2E-022: explain a change in error rate from Topics and reopen
       'Start sends POST /tracer/why/explanations/ for the project with metric {type: system_metric, id: error_rate}, bucket: hour and a window of exactly 7 days ending on a whole hour. It answers 200 with an explanation id and status pending',
       'PG tracer_why_explanation holds exactly one live row for the project with that id, in the actor\'s org, created by the actor (accounts_user.email), workflow id why-explanation-<id>, and request metric error_rate with hour buckets. The row reaches status completed with an empty error',
       'The page reads the explanation through GET /tracer/why/explanations/<id>/ (200, completed). The snapshot\'s change is not noise, starts at 0 (segments[0].mean) and steps up 100 points (onset.delta). Its verdict has kind unknown and headline Not sure yet, and its family is null. The page shows that question, and the answer\'s h3 reads exactly "Not sure yet"',
-      'The list read the page makes after the "What changed this week" crumb (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
+      'The list read the page makes after the "What changed" crumb (GET /tracer/why/explanations/?project_id=) returns exactly that explanation, completed',
     ],
     browserChecks: [
       'Insights opens the selected project on Topics, alongside Ask and Reports.',
-      'Changes opens /dashboard/insights/:id/reports/why, titled "What changed this week", with "Explain a number".',
+      'Changes opens /dashboard/insights/:id/reports/why, titled "What changed", with "Explain a number".',
       'The "Explain a number" dialog starts on the whole project: its Scope reads "Whole project" while Topics is on, and is not shown while it is off.',
       'Start shows "Explanation started" and opens /dashboard/insights/:id/reports/why/:explanationId.',
       'The accessible question is "Why did error rate rise from 0% to 100%?" and the answer is "Not sure yet".',

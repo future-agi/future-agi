@@ -5956,7 +5956,11 @@ function FilterRow({
           variant="outlined"
           onClick={() => setPickerAnchor(propertyButtonRef.current)}
           sx={{
-            flex: 1,
+            // As wide as its words at least, so on a narrow panel it takes
+            // the next line instead of printing over its neighbours.
+            flex: "1 0 auto",
+            maxWidth: "100%",
+            whiteSpace: "nowrap",
             borderColor: "divider",
             color: "text.disabled",
           }}

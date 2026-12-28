@@ -957,6 +957,11 @@ def _build_prompt_before(
     content = _CONTENT_TAG_BEFORE.sub("&lt;", content)
     return (
         f"<content>\n{content}\n</content>{guidance}\n\n"
+        # Said since then, on purpose, and to a report's reading only.
+        "Where the user asked for a code block or a numbered list and the agent's "
+        "text has no ``` or numbers, it was not given: that is a mistake to name. "
+        "What the user says of a message's layout counts like anything else they "
+        "say.\n\n"
         "Return a JSON object with these keys:\n- " + "\n- ".join(fields)
     )
 

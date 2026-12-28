@@ -7,9 +7,9 @@
 export const TRACK_CONDITIONS = ["drop", "up", "grow"];
 export const GROW_KIND = "volume_jump";
 const DEFAULT_GROW = 50;
-// How far under "now" a topic already below its goal is watched for a
-// further drop (the design's nowV - 5).
-const FURTHER = 5;
+// How far under "now", in points, a topic under its goal is watched for a
+// drop (the design's nowV - 5).
+export const FURTHER = 5;
 
 const clampPct = (value) => Math.max(0, Math.min(100, value));
 const pct = (fraction) =>
@@ -52,12 +52,15 @@ export function trackedAlerts(alerts, measure, higherIsBetter = true) {
  * The form a drawer opens with. A new alert: a topic already worse than
  * its goal is watched for a further drop and for getting back to the goal
  * (never "below the goal", which would fire at once); a healthy one for a
- * drop below the goal. Growth of more than 50% a day is on. An alert
- * already on the topic opens with its own conditions and lines.
+ * drop below the goal, or, as the server's goal is always better than today,
+ * for one a little under today when it says the topic is not `behind`.
+ * Growth of more than 50% a day is on. An alert already on the topic opens
+ * with its own conditions and lines.
  */
 export function trackForm({
   now,
   goal,
+  behind,
   higherIsBetter = true,
   existing = {},
   email = "",
@@ -81,7 +84,7 @@ export function trackForm({
   return {
     useDrop: editing ? Boolean(existing.drop) : true,
     drop: existing.drop ? pct(existing.drop.threshold) : startDrop,
-    useUp: editing ? Boolean(existing.up) : worse,
+    useUp: editing ? Boolean(existing.up) : worse && behind !== false,
     up: existing.up ? pct(existing.up.threshold) : startUp,
     useGrow: editing ? Boolean(existing.grow) : true,
     grow: Number.isFinite(existing.grow?.threshold)

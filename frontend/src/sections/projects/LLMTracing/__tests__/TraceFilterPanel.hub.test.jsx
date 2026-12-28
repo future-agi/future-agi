@@ -289,6 +289,17 @@ describe("the empty value", () => {
     );
     expect(screen.getByPlaceholderText("Search properties...")).toBeVisible();
   });
+
+  // The row wraps: a button that may shrink under its words stays on the
+  // first line of a phone's panel and prints over the operator beside it.
+  it("never gets narrower than its words", () => {
+    panel();
+    const style = getComputedStyle(
+      screen.getByRole("button", { name: "Select property first" }),
+    );
+    expect(style.flexShrink).toBe("0");
+    expect(style.flexBasis).toBe("auto");
+  });
 });
 
 describe("value-list operators", () => {

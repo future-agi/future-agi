@@ -260,7 +260,7 @@ def _read_one(project, view_id, lens, window, default, unit) -> int:
             topic_id=None,
             params=params,
         )
-        if key is None or explore.kept(key) is not None:
+        if key is None or explore.kept(key, project) is not None:
             return 0
         out = explore.run(
             view,

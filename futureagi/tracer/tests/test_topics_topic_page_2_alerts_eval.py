@@ -23,7 +23,7 @@ from django.utils import timezone
 
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
 from tracer.models.topics import TopicReviewItem, TopicStatus
-from tracer.services.topics import alerts
+from tracer.services.topics import alerts, night
 from tracer.tests._topics import live, topic
 from tracer.utils import monitor as monitor_utils
 
@@ -36,11 +36,15 @@ class Store:
     """Counts and values by window: the last day ("day") or the week before
     ("base")."""
 
-    def __init__(self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9):
+    def __init__(
+        self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9, measured=None
+    ):
         self.counts = {"day": day, "base": base}
         self.values = {"day": value, "base": before}
+        # The units with a reading of the measure, where not all have one.
+        self.measured = measured or {}
         monkeypatch.setattr(alerts, "unit_count", self.count)
-        monkeypatch.setattr(alerts, "current_value", self.value)
+        monkeypatch.setattr(alerts, "current_reading", self.reading)
 
     @staticmethod
     def which(window):
@@ -49,8 +53,9 @@ class Store:
     def count(self, project, topic_id, lens, window):
         return self.counts[self.which(window)]
 
-    def value(self, project, topic_id, lens, measure_id, window):
-        return self.values[self.which(window)]
+    def reading(self, project, topic_id, lens, measure_id, window):
+        span = self.which(window)
+        return self.values[span], self.measured.get(span, self.counts[span])
 
 
 class Senders:
@@ -163,6 +168,30 @@ def test_too_few_units_are_skipped(observe_project, monkeypatch, senders):
     run(watch)
 
     assert fired(watch) == 0
+
+
+@pytest.mark.parametrize(
+    "kind, threshold, measured, sent",
+    [
+        ("measure_below", 0.85, {"day": 29}, 0),
+        ("measure_below", 0.85, {"day": 30}, 1),
+        ("measure_drop_points", 0.1, {"day": 29, "base": 200}, 0),
+        ("measure_drop_points", 0.1, {"day": 30, "base": 29}, 0),
+        ("measure_drop_points", 0.1, {"day": 30, "base": 30}, 1),
+    ],
+)
+def test_too_few_units_with_a_reading_are_skipped(
+    observe_project, monkeypatch, senders, kind, threshold, measured, sent
+):
+    """A hundred sessions of which a few voted say nothing of the votes."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, measured=measured)
+    watch = monitor_for(observe_project, refunds, kind, threshold)
+
+    run(watch)
+
+    assert fired(watch) == sent
 
 
 def test_measure_above_fires_only_on_the_change_to_above(
@@ -457,6 +486,74 @@ def test_volume_jump_uses_the_daily_average_of_the_week_before(
     assert fired(quiet) == 0
 
 
+def test_volume_jump_is_also_set_against_the_other_sessions(
+    observe_project, monkeypatch, senders
+):
+    """A day busier for every topic is no growth of this one's: the alert
+    waits until the topic is up by its threshold against the others too."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, day=180, base=700)
+    all_units = {"day": 1650, "base": 7000}
+    monkeypatch.setattr(
+        alerts,
+        "all_units",
+        lambda project, config, window: all_units[Store.which(window)],
+    )
+
+    # Up 80%, the others 63%: 10% more than those.
+    watch = monitor_for(observe_project, refunds, "volume_jump", 50)
+    run(watch)
+    assert fired(watch) == 0
+    row = alerts.alert_row(watch, now=NOW)
+    assert row["fires_now"] is False
+    assert row["last_value"] == pytest.approx(10.2, abs=0.01)
+
+    # Three times as many: twice as many as the others.
+    store.counts["day"] = 300
+    run(watch)
+    assert fired(watch) == 1
+    said = senders.messages[0]
+    assert "up 200%" in said
+    assert "the week before, all sessions +65% (alert above 50%)" in said
+
+    # A day quiet for the others is no growth either: as many as before.
+    store.counts["day"], all_units["day"] = 100, 400
+    quiet = monitor_for(observe_project, refunds, "volume_jump", 50)
+    run(quiet)
+    assert fired(quiet) == 0
+
+
+@pytest.mark.parametrize(
+    "others, up",
+    [
+        # 60% of a day's sessions, and all of them.
+        ({"day": 400, "base": 2800}, 100),
+        ({"day": 0, "base": 0}, 100),
+        # They doubled too: no growth of this topic's.
+        ({"day": 800, "base": 2800}, 0),
+    ],
+)
+def test_volume_jump_is_sent_for_a_topic_that_is_most_of_the_sessions(
+    observe_project, monkeypatch, senders, others, up
+):
+    """600 sessions a day, then 1,200: set against the others its own do not
+    hold it back, so an alert can be sent at any threshold."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, day=1200, base=4200)
+
+    def all_units(project, config, window):
+        span = Store.which(window)
+        return store.counts[span] + others[span]
+
+    monkeypatch.setattr(alerts, "all_units", all_units)
+    watch = monitor_for(observe_project, refunds, "volume_jump", 50)
+    assert alerts.alert_row(watch, now=NOW)["last_value"] == pytest.approx(up)
+    run(watch)
+    assert fired(watch) == (1 if up else 0)
+
+
 def test_volume_jump_skips_a_small_base(observe_project, monkeypatch, senders):
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
@@ -497,6 +594,69 @@ def test_new_topic_names_what_appeared_and_moves_its_cursor(
     watch = run(watch, later)
     assert fired(watch) == 1
     assert watch.logs[-1]["cursor"] == later.isoformat()
+
+
+def _found_tonight(project, name):
+    return topic(
+        project,
+        name,
+        status=TopicStatus.HIDDEN,
+        origin_ref=dict(night.OUT_OF_SIGHT),
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_what_a_nightly_run_finds_is_named_once_it_is_over(observe_project, senders):
+    """The hourly look may fall inside the run, or between its last step's
+    writes: the topics are to be seen only later than they were made."""
+    live(observe_project)
+    watch = monitor_for(observe_project, None, "new_topic", 0)
+    topic(observe_project, "Coupon codes")
+    run(watch, timezone.now())
+    assert len(senders.messages) == 1
+    # The day's message was sent, and is not what holds the next one back.
+    UserAlertMonitorLog.objects.all().delete()
+
+    night.begin(observe_project)
+    _found_tonight(observe_project, "Shipping")
+    TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Gift cards", sessions=40
+    )
+    topic(observe_project, "Accepted meanwhile", origin="review")
+    run(watch, timezone.now())
+    assert night.settle(observe_project)
+    run(watch, timezone.now())
+    assert len(senders.messages) == 1
+    night.end(observe_project)
+
+    run(watch, timezone.now())
+
+    message = senders.messages[1]
+    assert message.startswith("New in What users want: ")
+    named = message.partition(": ")[2].partition(".")[0].split(", ")
+    assert sorted(named) == ["Accepted meanwhile", "Gift cards", "Shipping"]
+    UserAlertMonitorLog.objects.all().delete()
+    run(watch, timezone.now())
+    assert len(senders.messages) == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_topic_is_named_though_the_run_that_made_it_was_forgotten(
+    observe_project, senders
+):
+    """A run that died is ended by the sweep: its mark may be gone by then."""
+    live(observe_project)
+    watch = monitor_for(observe_project, None, "new_topic", 0)
+    _found_tonight(observe_project, "Shipping")
+    run(watch, timezone.now())
+    assert senders.messages == []
+
+    night.settle(observe_project)
+    night.end(observe_project)
+
+    run(watch, timezone.now())
+    (message,) = senders.messages
+    assert message.startswith("New in What users want: Shipping.")
 
 
 def test_the_topics_of_a_first_sort_are_not_new(observe_project, monkeypatch, senders):

@@ -9,8 +9,8 @@ whether a topic is clearly worse on it:
 - ``rate_gap`` (every lens but ``short``): the topic's measure on the units
   that carry the release is at least 8 points worse than on its other units.
 - ``over_index`` (lens ``short``): the topic's share of the units on the
-  release is at least 2x its share of the other units, and the topic grew at
-  least 30% against the previous window of the same length.
+  release is at least 2x its share of the other units, and the topic grew
+  against the previous window of the same length (``growth``).
 
 Which units carry a release: when any fact in the window has
 ``attrs.service_version`` equal to the release's name, the units with that
@@ -26,8 +26,9 @@ Named deviations from the literal §2.2.9 text (the owner may override them):
     rate is attributed when it is at least 8 points higher on the release.
 (b) A measure that is not a rate is tested on ``resolution_rate``, as the
     prototype always used the project's primary measure.
-(c) At least 30 units on each side; ``over_index`` also needs at least 10 of
-    the topic's units on the release side.
+(c) At least 30 units on each side, for ``rate_gap`` with a reading of the
+    measure (a vote, an eval's result); ``over_index`` also needs at least 10
+    of the topic's units on the release side.
 (d) Only the newest 10 releases in the window are evaluated; older ones come
     back with ``attributed`` False and ``rule`` None.
 
@@ -58,7 +59,7 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadlineExceeded,
     is_clickhouse_api_read_unavailable_error,
 )
-from tracer.services.topics import freshness, measures, store
+from tracer.services.topics import freshness, growth, measures, night, store
 from tracer.services.why import events as why_events
 
 logger = structlog.get_logger(__name__)
@@ -68,7 +69,6 @@ OVER_INDEX = "over_index"
 
 RATE_GAP_POINTS = 0.08
 OVER_INDEX_RATIO = 2.0
-GROWTH_RATIO = 1.3
 MIN_UNITS = 30
 MIN_TOPIC_UNITS_ON_RELEASE = 10
 MAX_MARKERS = 50
@@ -260,10 +260,19 @@ def _version_events(
 
 # ─── attribute ───────────────────────────────────────────────────────────────
 def attribute(
-    project, lens: str, topic_id: str, *, window, measure_id: str
+    project,
+    lens: str,
+    topic_id: str,
+    *,
+    window,
+    measure_id: str,
+    behind: bool = False,
 ) -> list[dict]:
     """``markers_in(project, window)``, each with ``"attributed"`` and
-    ``"rule"`` (``"rate_gap"``, ``"over_index"`` or None) for the topic."""
+    ``"rule"`` (``"rate_gap"``, ``"over_index"`` or None) for the topic.
+    ``behind`` is for a page answered with its last build, from before the
+    nightly run moved sessions (``night``): with the answer from before, while
+    there is one. The build that follows has the next."""
     found = markers_in(project, window)
     if not found:
         return []
@@ -271,9 +280,13 @@ def attribute(
     votes = _votes(project, lens, measure_id, (start, end))
     if votes == NO_VOTES:
         return _unattributed(found)
-    key = _attribution_key(
-        project, lens, str(topic_id), measure_id, start, end, found, votes=votes
-    )
+    asked = (project, lens, str(topic_id), measure_id, start, end, found)
+    if behind:
+        before = _attribution_key(*asked, _moved(project, shown=True), votes=votes)
+        kept = _kept(before, project, behind=True)
+        if kept is not None:
+            return kept
+    key = _attribution_key(*asked, votes=votes)
 
     def read() -> list[dict]:
         if _eval_changed(project, measure_id, start, end):
@@ -281,7 +294,7 @@ def attribute(
         population = _Population(project, lens, (start, end))
         return _evaluate(population, str(topic_id), found, measure_id, votes)
 
-    return _once(key, read)
+    return _once(key, read, project)
 
 
 def _votes(project, lens: str, measure_id: str, window) -> str | None:
@@ -299,7 +312,7 @@ def _votes(project, lens: str, measure_id: str, window) -> str | None:
     return analytics.resolved_measure(project, VOTES_RATE, window) or NO_VOTES
 
 
-def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
+def _once(key: str, read: Callable[[], list[dict]], project=None) -> list[dict]:
     """The attribution kept under ``key``, else ``read()``, kept for
     ATTRIBUTION_TTL_S at most (``_keep``). One read at a time: a topic page
     starts it beside its filters' read
@@ -310,7 +323,7 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     deadline = clock.monotonic() + ONCE_WAIT_S
     mark = f"{key}:running"
     while True:
-        cached = _kept(key)
+        cached = _kept(key, project)
         if cached is not None:
             return cached
         token, mine = analytics._take(mark, analytics.LOCK_LIFE_S)
@@ -327,14 +340,23 @@ def _once(key: str, read: Callable[[], list[dict]]) -> list[dict]:
     return items
 
 
-def _kept(key: str) -> list[dict] | None:
+def _kept(key: str, project=None, *, behind: bool = False) -> list[dict] | None:
     """A topic's attribution kept under ``key``, noted as read when it was
-    in the page built from it (``freshness``)."""
-    held = cache.get(key)
-    if not isinstance(held, dict):
+    in the page built from it (``freshness``). One the project's nightly run
+    holds is kept until that ends, and does not age. One it kept on is found
+    after it only for a page from before its end (``behind``,
+    ``night.left_over``)."""
+    found = cache.get(key)
+    if not isinstance(found, dict):
         return None
-    freshness.note_kept(held, ATTRIBUTION_TTL_S)
-    items: list[dict] = held["items"]
+    items: list[dict] = found["items"]
+    read_at = found.get("at")
+    stands = night.standing(project)
+    if not found.get("degraded") and night.keep_on(key, stands, read_at):
+        return items
+    if not behind and night.left_over(key, read_at, ATTRIBUTION_TTL_S):
+        return None
+    freshness.note_kept(found, ATTRIBUTION_TTL_S)
     return items
 
 
@@ -433,7 +455,7 @@ def attribute_many(
         key = _attribution_key(
             project, lens, topic_id, measure_id, start, end, found, moved, votes=votes
         )
-        cached = _kept(key)
+        cached = _kept(key, project)
         if cached is None:
             unread[topic_id] = key
         else:
@@ -470,12 +492,13 @@ def first_attributed(items) -> dict | None:
     return None
 
 
-def _moved(project) -> str:
+def _moved(project, *, shown: bool = False) -> str:
     """What a job that moved sessions between topics said last
-    (``analytics.note_moved``): with them moves the release a topic follows."""
+    (``analytics.note_moved``): with them moves the release a topic follows.
+    ``shown``: what was said last before the nightly run ended."""
     from tracer.services.topics import analytics
 
-    return analytics.moved_stamp([project]) or ""
+    return analytics.moved_stamp([project], shown=shown) or ""
 
 
 def _attribution_key(
@@ -551,15 +574,26 @@ class _Population:
         ).filter(fact__unit=self.unit)
         return store.with_fact_scope(members, self.project, self.window)
 
-    def previous_count(self, topic_id: str) -> int:
+    @property
+    def before(self) -> tuple[datetime, datetime]:
+        """The previous window of the same length."""
         start, end = self.window
-        before = (start - (end - start), start)
+        return start - (end - start), start
+
+    def previous_count(self, topic_id: str) -> int:
         count: int = store.assignments(
             self.project,
             self.lens,
-            window=before,
+            window=self.before,
             topic_ids=[topic_id],
             include_other=False,
+        ).count()
+        return count
+
+    def previous_units(self) -> int:
+        """Every unit of the previous window, in a topic or not."""
+        count: int = store.facts(
+            self.project, unit=self.unit, window=self.before
         ).count()
         return count
 
@@ -690,15 +724,14 @@ def _rate_measure(measure_id: str) -> str:
 
 def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | None]]:
     """``{1: (units, measure) on the release, 0: (units, measure) off it}``
-    in one read of the topic's units (``_Population.topic_units``): the
-    counts and ``measures.value`` of each side (a side without units is left
-    out). Each side is counted by its condition, not grouped by it: grouped,
+    in one read of the topic's units (``_Population.topic_units``):
+    ``measures.reading`` of each side (a side without a reading of the
+    measure is left out), ``units`` being those that have one. Each side is counted by its condition, not grouped by it: grouped,
     Postgres sorted every unit of the topic first, and reading the facts by
     ``id IN (...)`` spilled their attributes to disk (6 s on 944,000 units,
     3.4 to 4.1 s this way)."""
     annotations = {}
     for side, condition in ((1, on), (0, off)):
-        annotations[f"units_{side}"] = Count("id", filter=condition)
         for name, aggregate in measures.aggregates(measure, FACT).items():
             counted = aggregate.copy()
             counted.filter = condition
@@ -706,13 +739,13 @@ def _sides(units, on: Q, off: Q, measure: str) -> dict[int, tuple[int, float | N
     row = units.order_by().aggregate(**annotations)
     out = {}
     for side in (1, 0):
-        count = int(row[f"units_{side}"] or 0)
+        read = {
+            name[: -len("_0")]: value
+            for name, value in row.items()
+            if name.endswith(f"_{side}")
+        }
+        count = measures.readings(measure, read)
         if count:
-            read = {
-                name[: -len("_0")]: value
-                for name, value in row.items()
-                if name.endswith(f"_{side}")
-            }
             out[side] = (count, measures.from_aggregates(measure, read))
     return out
 
@@ -749,30 +782,18 @@ def _rate_gap(
         worse = value_on - value_off
     if worse < RATE_GAP_POINTS - EPSILON:
         return None
-    if held is not units:
-        # A unit without a reading counts too: looked for only now, as each
-        # look stops at the units it needs.
-        n_on, n_off = (_at_least(units, *side) for side in ((on, n_on), (off, n_off)))
     return RATE_GAP if n_on >= MIN_UNITS and n_off >= MIN_UNITS else None
 
 
-def _at_least(units, side: Q, known: int) -> int:
-    """How many units one side of a release holds, MIN_UNITS at most;
-    ``known`` of them are."""
-    if known >= MIN_UNITS:
-        return known
-    found: int = units.filter(side).order_by()[:MIN_UNITS].count()
-    return found
-
-
 def _grew(population: _Population, topic, topic_id: str) -> bool:
-    """The topic holds at least 1.3x the units it held in the previous window
-    of the same length; never when it held none then."""
+    """Whether the topic grew against the previous window of the same length,
+    by the rule every page says it by (``growth``)."""
     previous = population.previous_count(topic_id)
-    if previous <= 0:
+    if previous < growth.MIN_BEFORE:
         return False
-    count: int = topic.count()
-    return count >= GROWTH_RATIO * previous - EPSILON
+    units, units_before = population.facts.count(), population.previous_units()
+    found: str = growth.kind(topic.count(), previous, units, units_before)
+    return found == growth.GROWN
 
 
 def _over_index(facts, topic, on: Q, off: Q, grew: bool) -> str | None:

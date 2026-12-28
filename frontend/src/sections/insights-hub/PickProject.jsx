@@ -198,7 +198,7 @@ function ProjectCard({ project, tab, workspaceId, headline, measuring }) {
           component="span"
           sx={{ color: "text.tertiary" }}
         >
-          {lastActiveText(project)}
+          {[total?.read, lastActiveText(project)].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
     </ButtonBase>
@@ -218,13 +218,14 @@ ProjectCard.propTypes = {
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
   // {label, text, total}: "Resolution rate", "71%", and what Topics counted
-  // this week ({count, label}) or null.
+  // this week ({count, label, read}) or null.
   headline: PropTypes.shape({
     label: PropTypes.string.isRequired,
     text: PropTypes.string.isRequired,
     total: PropTypes.shape({
       count: PropTypes.number.isRequired,
       label: PropTypes.string.isRequired,
+      read: PropTypes.string,
     }),
   }),
   // The headline read is still out: the numbers wait for it.

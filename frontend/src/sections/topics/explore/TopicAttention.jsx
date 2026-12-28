@@ -27,7 +27,15 @@ import {
   causeTip,
   unfilteredTip,
 } from "src/sections/topics/why/whyEntry";
-import { deltaText, highlights, metric, shortDay } from "./exploreModel";
+import {
+  deltaText,
+  greyTip,
+  highlights,
+  metric,
+  shortDay,
+  signedChange,
+} from "./exploreModel";
+import { UNTESTED_CHANGE, isTested } from "./measures";
 import { simulateTip } from "./topic/loop/loopModel";
 import OutcomeBar from "./OutcomeBars";
 import {
@@ -37,6 +45,7 @@ import {
   newTopicDays,
   opensSavedWhy,
   opensUnfilteredWhy,
+  shownChange,
   shownChips,
   smoothPath,
   strongChange,
@@ -129,7 +138,8 @@ function changeTip(delta, previous, unit, comparison, shown) {
 }
 
 /**
- * The change since the comparison, as a toned chip. `compact` reads "↓ 31"
+ * The change since the comparison, as a toned chip: grey where nothing tested
+ * it (money, time, a score), and its tooltip says so. `compact` reads "↓ 31"
  * for a rate, and its tooltip says the direction, the points and the value
  * before. With `onWhy` the chip stays text but opens the explainer, its
  * tooltip ending with `whyTip` ("See why this changed: Prompt v2.4 ·
@@ -146,12 +156,13 @@ export function Delta({
   const { delta, previous } = reading;
   if (!Number.isFinite(delta) || Math.abs(delta) < 1e-8) return null;
   const positive = measure.higher_is_better ? delta > 0 : delta < 0;
-  const tone =
-    measure.higher_is_better == null
-      ? "text.secondary"
-      : positive
-        ? "success.main"
-        : "error.main";
+  const tested = isTested(reading, measure.unit);
+  const grey = !tested || measure.higher_is_better == null;
+  const tone = grey
+    ? "text.secondary"
+    : positive
+      ? "success.main"
+      : "error.main";
   const full = deltaText(delta, measure.unit);
   // A compact rate drops its " pp": "↓ 31".
   const text = compact && full.endsWith(" pp") ? full.slice(0, -3) : full;
@@ -160,7 +171,9 @@ export function Delta({
   const changed = compact
     ? changeTip(delta, previous, measure.unit, comparison, text.slice(2))
     : `${comparison || "Previous report"} · ${metric(previous, measure.unit)}`;
-  const tip = onWhy && whyTip ? `${changed}. ${whyTip}` : changed;
+  const tip = [changed, !tested && UNTESTED_CHANGE, onWhy && whyTip]
+    .filter(Boolean)
+    .join(". ");
   const go = (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -200,7 +213,7 @@ export function Delta({
           color: tone,
           bgcolor: (t) =>
             alpha(
-              measure.higher_is_better == null
+              grey
                 ? t.palette.text.secondary
                 : positive
                   ? t.palette.success.main
@@ -223,6 +236,31 @@ Delta.propTypes = {
   onWhy: PropTypes.func,
   /** What it opens, said after the change in the tooltip. */
   whyTip: PropTypes.string,
+};
+
+/**
+ * A change too small to call out, or one the server can't tell from the usual
+ * ups and downs (`shownChange` false): grey, with a sign for the arrow the
+ * others have. One that nothing tested keeps its arrow.
+ */
+export function QuietChange({ reading, unit, variant = "s1" }) {
+  const text = deltaText(reading.delta, unit);
+  return (
+    <Typography
+      component="span"
+      variant={variant}
+      color="text.secondary"
+      title={greyTip(reading, unit)}
+    >
+      {isTested(reading, unit) ? signedChange(text) : text}
+    </Typography>
+  );
+}
+QuietChange.propTypes = {
+  /** The topic's measure: its `delta`, `significant` and `q`. */
+  reading: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  variant: PropTypes.string,
 };
 
 /**
@@ -447,7 +485,9 @@ function Trend({ topic, measure, units, fix = null }) {
     : Number.isFinite(previous) &&
       hib != null &&
       (hib ? topic.measure.value < previous : topic.measure.value > previous) &&
-      (!live || strongChange(topic.measure, measure.unit));
+      (live
+        ? strongChange(topic.measure, measure.unit)
+        : isTested(topic.measure, measure.unit));
   const line = belowTarget ? theme.palette.error.main : color;
   const onset =
     (daily || Boolean(topic.countValue)) &&
@@ -982,8 +1022,9 @@ function dropTitle(name, value) {
 }
 
 // A drop's line, as the design's side card draws it: the measure a day
-// across the card in red, what it was before printed at its start and a
-// dot on the last day (the value now is the card's big number).
+// across the card in red (grey for one that nothing tested), what it was
+// before printed at its start and a dot on the last day (the value now is the
+// card's big number).
 const DROP_W = 100;
 const DROP_H = 32;
 function DropLine({ days, before, unit, label }) {
@@ -1000,7 +1041,9 @@ function DropLine({ days, before, unit, label }) {
   const x = (i) => (DROP_W * i) / Math.max(1, days.length - 1);
   const y = (value) => (DROP_H * (hi - value)) / (hi - lo);
   const [lastValue, lastIndex] = points.at(-1);
-  const red = theme.palette.error.main;
+  const color = isTested(null, unit)
+    ? theme.palette.error.main
+    : theme.palette.text.secondary;
   return (
     <Stack
       direction="row"
@@ -1027,7 +1070,7 @@ function DropLine({ days, before, unit, label }) {
           <path
             d={smoothPath(points.map(([value, i]) => [x(i), y(value)]))}
             fill="none"
-            stroke={red}
+            stroke={color}
             strokeWidth={2}
             strokeLinecap="round"
             vectorEffect="non-scaling-stroke"
@@ -1042,7 +1085,7 @@ function DropLine({ days, before, unit, label }) {
             width: 6,
             height: 6,
             borderRadius: "50%",
-            bgcolor: "error.main",
+            bgcolor: color,
             transform: "translate(-50%, -50%)",
           }}
         />
@@ -1337,14 +1380,18 @@ function Side({
     );
   } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
-    figure = last
-      ? [
-          formatCount(last.value),
-          partial
-            ? `${units.many} so far today`
-            : `${units.many} on ${shortDay(last.date)}`,
-        ]
-      : [formatCount(topic.sessions), units.many];
+    if (topic.periodDays > 14)
+      // Over a longer period than its two weeks of bars, one day's count
+      // says little of it: the period's own does.
+      figure = [formatCount(topic.sessions), `${units.many} in this period`];
+    else if (last)
+      figure = [
+        formatCount(last.value),
+        partial
+          ? `${units.many} so far today`
+          : `${units.many} on ${shortDay(last.date)}`,
+      ];
+    else figure = [formatCount(topic.sessions), units.many];
     chart = seen.length > 1 && (
       <DayBars
         days={seen}
@@ -1410,7 +1457,7 @@ function Side({
   // A live card shows a change only as big as a table row would show, and
   // none when the filters leave it no before.
   const change =
-    !topic.noBefore && (!live || strongChange(topic.measure, measure.unit));
+    !topic.noBefore && (!live || shownChange(topic.measure, measure.unit));
   // What Simulate found for this topic's fix, once a run has a result.
   const tried = live ? topic.simulation ?? null : null;
   // The card's one action: Simulate fix where the server says a fix can be
@@ -1669,16 +1716,18 @@ function Loading({ onMore }) {
 }
 Loading.propTypes = { onMore: PropTypes.func.isRequired };
 
-// Topics in scope, none with a session: nothing is worth attention.
-function Empty({ onMore, units, filtered }) {
+// Topics in scope, none with a session: nothing is worth attention. With
+// sessions all in none of them (`elsewhere`), it says that.
+function Empty({ onMore, units, filtered, elsewhere }) {
+  let none = `No ${units.many} in this period`;
+  if (elsewhere) none = `None of the topics has ${units.many} in this period`;
+  else if (filtered) none = `No ${units.many} match these filters`;
   return (
     <Box component="section" aria-label="Worth your attention">
       <Heading onMore={onMore} />
       <Box sx={{ ...panel, px: 2, py: 3, textAlign: "center" }}>
         <Typography variant="s1" color="text.secondary">
-          {filtered
-            ? `No ${units.many} match these filters`
-            : `No ${units.many} in this period`}
+          {none}
         </Typography>
       </Box>
     </Box>
@@ -1688,6 +1737,7 @@ Empty.propTypes = {
   onMore: PropTypes.func.isRequired,
   units: PropTypes.object.isRequired,
   filtered: PropTypes.bool,
+  elsewhere: PropTypes.bool,
 };
 
 export default function TopicAttention({
@@ -1704,6 +1754,7 @@ export default function TopicAttention({
   busy,
   onMore,
   filtered,
+  elsewhere = false,
   onHover,
 }) {
   // Live Topics passes null while the server ranks its cards, so a guessed
@@ -1725,6 +1776,7 @@ export default function TopicAttention({
         onMore={onMore}
         units={units}
         filtered={topics.some((t) => t.filtered)}
+        elsewhere={elsewhere}
       />
     ) : null;
   const live = Boolean(lead.live);
@@ -1770,9 +1822,10 @@ export default function TopicAttention({
   const change =
     !perDay &&
     !lead.noBefore &&
-    (!live || strongChange(lead.measure, measure.unit));
+    (!live || shownChange(lead.measure, measure.unit));
   const declining =
     change &&
+    isTested(lead.measure, measure.unit) &&
     Number.isFinite(lead.measure.delta) &&
     measure.higher_is_better != null &&
     (measure.higher_is_better
@@ -2158,6 +2211,8 @@ TopicAttention.propTypes = {
   onMore: PropTypes.func.isRequired,
   // The page's own filters are on; else each live row's server note says.
   filtered: PropTypes.bool,
+  // Some of the scope's sessions are in none of the topics.
+  elsewhere: PropTypes.bool,
   // (topic id | null): the card under the pointer, whose row the list marks.
   onHover: PropTypes.func,
 };

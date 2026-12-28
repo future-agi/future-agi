@@ -46,9 +46,11 @@ import {
 import {
   formatCount,
   formatPercent,
+  formatWhen,
   relativeTime,
   runOutcome,
   runReadAny,
+  unitsRead,
 } from "./insightsFormat";
 import { useCancellable } from "./insightsHooks";
 import { summaryIncomplete } from "./insightsReport";
@@ -83,6 +85,11 @@ const lensLabel = (key) => {
   const lens = lensFor(key);
   return lens.key === "custom" ? "Custom" : lens.title;
 };
+
+// How many units a finished run read, those its lens left out with them; its
+// whole sample when the run doesn't say.
+const readOf = (run) =>
+  Number.isFinite(run.analysed_count) ? unitsRead(run) : run.sample_size;
 
 // The run's own legend entries: every named category largest first, then
 // what no category took as one trailing Other. Ranked from the run itself,
@@ -549,23 +556,33 @@ function ReportCard({ config, selected, onOpen, onRerun, onDelete }) {
       {run?.status === "completed" &&
         (inHub ? (
           // Numbers only in the hub ("24 of 24 sessions"); the full line is
-          // its tooltip.
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            title={`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          >
-            {`${formatCount(run.analysed_count ?? run.sample_size)} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
-          </Typography>
+          // its tooltip. Beside them the day and time it ran: two reports made
+          // from one template have the same name.
+          <Stack direction="row" justifyContent="space-between" gap={1}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)} analysed`}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {`${formatCount(readOf(run))} of ${formatCount(run.sample_size)} ${unitWord(config.unit, run.sample_size)}`}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              title={when}
+              noWrap
+            >
+              {formatWhen(run.finished_at || run.created_at)}
+            </Typography>
+          </Stack>
         ) : (
           <Typography
             variant="caption"
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {formatCount(run.analysed_count ?? run.sample_size)} of{" "}
-            {formatCount(run.sample_size)}{" "}
+            {formatCount(readOf(run))} of {formatCount(run.sample_size)}{" "}
             {unitWord(config.unit, run.sample_size)} analysed
           </Typography>
         ))}
@@ -733,7 +750,8 @@ export default function ReportRail({
       component="nav"
       aria-label="Reports"
       sx={{
-        width: RAIL_WIDTH,
+        // On a phone the open list has the page to itself.
+        width: { xs: "100%", md: RAIL_WIDTH },
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",

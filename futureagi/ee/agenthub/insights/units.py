@@ -110,6 +110,10 @@ class UnitText:
     metrics: dict = field(default_factory=dict)
     # The unit's last answer: its (last) trace's root output.
     output: str = ""
+    # Each turn's messages as they were written, (the user's, the agent's),
+    # oldest first: what a person reads, where ``content`` is what the model
+    # reads. Only when asked for (``whole``).
+    said: list[tuple[str, str]] = field(default_factory=list)
     # A root's full input or output could not be read (lost or corrupt
     # trajectory items, the kill switch): the unit holds no text at all,
     # never a preview, and is skipped with that reason.
@@ -885,14 +889,46 @@ def _first_arrival(spans, arrivals, activity=None) -> datetime | None:
     return min(source_time(value) for value in stamps)
 
 
-def _span_metrics(spans) -> dict:
+def _usage(read, ids, wanted: bool) -> dict:
+    """``{id: SpanUsage}`` by ``read``: what each session or trace used over all
+    of its spans, as Observe's lists count it. Empty unless ``wanted``, or when
+    it can't be read: a cost not known is left out of the averages, never
+    counted as free."""
+    ids = [str(i) for i in ids if i]
+    if not wanted or not ids:
+        return {}
+    try:
+        return dict(read(ids))
+    except Exception:
+        logger.warning("insight_unit_usage_unreadable", units=len(ids), exc_info=True)
+        return {}
+
+
+def _trace_usage(reader, project_id, roots, wanted: bool) -> dict:
+    """``_usage`` of the traces of ``roots``."""
+    return _usage(
+        lambda ids: reader.usage_by_trace_ids(ids, project_id=str(project_id)),
+        dict.fromkeys(str(span.trace_id) for span in roots),
+        wanted,
+    )
+
+
+def _span_metrics(spans, used) -> dict:
+    """A unit's numbers from its roots, and from ``used`` (its session's usage,
+    or each of its traces') what it cost and how many of its traces hold a
+    failed span: a model call reports what it used, and a tool that it failed,
+    on its own span as often as on the root."""
     latencies = [s.latency_ms for s in spans if s.latency_ms]
+    known = bool(used) and all(part is not None for part in used)
+    costs = [part.cost for part in used] if known else [None]
     return {
         "traces": len(spans),
-        "errors": sum(1 for s in spans if _is_error(s)),
+        "errors": sum(part.failed_traces for part in used)
+        if known
+        else sum(1 for s in spans if _is_error(s)),
         "latency_ms": statistics.median(latencies) if latencies else None,
-        "cost": round(sum(float(s.cost or 0) for s in spans), 6),
-        "tokens": sum(int(s.total_tokens or 0) for s in spans),
+        "cost": None if None in costs else round(sum(costs), 6),
+        "tokens": sum(part.tokens for part in used) if known else None,
     }
 
 
@@ -906,11 +942,14 @@ def load_traces(
     *,
     keep_empty: bool = False,
     read_steps: bool = True,
+    read_usage: bool = False,
     version_cutoff: int | None = None,
     clear_cuts: bool = False,
+    whole: bool = False,
 ) -> dict[str, UnitText]:
-    """Each trace's text and metrics; ``clear_cuts`` as ``load_sessions``
-    reads it."""
+    """Each trace's text and metrics; its cost and tokens are None unless
+    ``read_usage``. ``clear_cuts`` and ``whole`` as ``load_sessions`` reads
+    them."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -924,6 +963,7 @@ def load_traces(
             version_cutoff=version_cutoff,
         )
         activity = _activity(reader, project_id, roots, read_steps)
+        usage = _trace_usage(reader, project_id, roots, read_usage)
     latest = {str(s.trace_id): s for s in roots}
     labels = _user_labels(s.end_user_id for s in latest.values())
     units = {}
@@ -951,7 +991,7 @@ def load_traces(
             time=span.start_time,
             source_created_at=_first_arrival([span], arrivals, activity),
             metrics={
-                **_span_metrics([span]),
+                **_span_metrics([span], [usage.get(trace_id)]),
                 "turns": 1,
                 "source_created_at": _first_arrival(
                     [span], arrivals, activity
@@ -964,6 +1004,7 @@ def load_traces(
                 else [],
             },
             output=text_out,
+            said=[(text_in, text_out)] if whole else [],
         )
     return units
 
@@ -974,12 +1015,16 @@ def load_sessions(
     *,
     keep_empty: bool = False,
     read_steps: bool = True,
+    read_usage: bool = False,
     version_cutoff: int | None = None,
     clear_cuts: bool = False,
+    whole: bool = False,
 ) -> dict[str, UnitText]:
-    """Each session's text and metrics. ``clear_cuts`` is for text that will
-    be redacted: every cut in it is clear of a value redaction would replace
-    (``_cut_clear``), so no part of one is kept."""
+    """Each session's text and metrics; its cost and tokens are None unless
+    ``read_usage``. ``clear_cuts`` is for text that will be redacted: every cut
+    in it is clear of a value redaction would replace (``_cut_clear``), so no
+    part of one is kept. ``whole``: with each turn's messages as they were
+    written (``UnitText.said``)."""
     from tracer.services.clickhouse.v2 import get_reader
 
     with get_reader() as reader:
@@ -993,6 +1038,11 @@ def load_sessions(
             version_cutoff=version_cutoff,
         )
         activity = _activity(reader, project_id, roots, read_steps)
+        usage = _usage(
+            lambda ids: reader.usage_by_session_ids(ids, project_id=str(project_id)),
+            {str(span.trace_session_id) for span in roots},
+            read_usage,
+        )
     by_session: dict[str, dict[str, object]] = defaultdict(dict)
     for span in roots:
         # Ordered oldest first; a later version of the same root wins.
@@ -1029,7 +1079,7 @@ def load_sessions(
             time=first.start_time,
             source_created_at=_first_arrival(spans, arrivals, activity),
             metrics={
-                **_span_metrics(spans),
+                **_span_metrics(spans, [usage.get(session_id)]),
                 "source_created_at": _first_arrival(
                     spans, arrivals, activity
                 ).isoformat()
@@ -1041,6 +1091,7 @@ def load_sessions(
                 "duration_s": max(0.0, (end - first.start_time).total_seconds()),
             },
             output=texts[-1][1],
+            said=texts if whole else [],
         )
     return units
 
@@ -1103,6 +1154,7 @@ def load_users(
     until: datetime | None = None,
     *,
     read_steps: bool = True,
+    read_usage: bool = False,
     version_cutoff: int | None = None,
 ) -> dict[str, UnitText]:
     from tracer.services.clickhouse.v2 import get_reader
@@ -1136,6 +1188,7 @@ def load_users(
             ],
             read_steps,
         )
+        usage = _trace_usage(reader, project_id, roots, read_usage)
     labels = _user_labels(by_user.keys())
     units = {}
     for end_user_id, ordered in grouped.items():
@@ -1164,6 +1217,7 @@ def load_users(
         active_days = {s.start_time.date() for s in spans}
         label = labels.get(end_user_id, "") or end_user_id
         first_input = _io(ordered[0][0])[0]
+        trace_ids = [str(span.trace_id) for span in spans]
         units[end_user_id] = UnitText(
             unit_id=end_user_id,
             content=_unread(activity) + _call_note(read) + content,
@@ -1173,13 +1227,13 @@ def load_users(
             time=spans[-1].start_time,
             source_created_at=_first_arrival(spans, arrivals, activity),
             metrics={
-                **_span_metrics(spans),
+                **_span_metrics(spans, [usage.get(key) for key in trace_ids]),
                 "source_created_at": _first_arrival(
                     spans, arrivals, activity
                 ).isoformat()
                 if _first_arrival(spans, arrivals, activity)
                 else None,
-                "source_trace_ids": [str(span.trace_id) for span in spans],
+                "source_trace_ids": trace_ids,
                 "source_session_ids": list(
                     dict.fromkeys(
                         str(span.trace_session_id)
@@ -1327,7 +1381,8 @@ def load_units(
     hold no input or output (users always are); ``read_steps=False`` leaves
     out their steps (a v2 run reads them itself). ``calls`` are the calls of
     the simulation run ``test_execution_id``; any other unit not named here
-    is an error, never read as traces."""
+    is an error, never read as traces. A unit's cost and tokens are of all its
+    spans (``read_usage``)."""
     if unit == "calls":
         if not test_execution_id:
             raise ValueError("calls are read through their simulation run")
@@ -1338,6 +1393,7 @@ def load_units(
             unit_ids,
             keep_empty=keep_empty,
             read_steps=read_steps,
+            read_usage=True,
             version_cutoff=version_cutoff,
         )
     if unit == "users":
@@ -1347,6 +1403,7 @@ def load_units(
             since,
             until,
             read_steps=read_steps,
+            read_usage=True,
             version_cutoff=version_cutoff,
         )
     if unit == "traces":
@@ -1355,6 +1412,7 @@ def load_units(
             unit_ids,
             keep_empty=keep_empty,
             read_steps=read_steps,
+            read_usage=True,
             version_cutoff=version_cutoff,
         )
     raise ValueError(f"unknown unit {unit!r}")

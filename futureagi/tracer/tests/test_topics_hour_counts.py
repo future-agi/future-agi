@@ -130,7 +130,7 @@ def _raw_hours(project) -> dict:
         .values("unit", hour=Trunc("started_at", "hour", tzinfo=UTC))
         .annotate(
             n=Count("id"),
-            no_problem=count_if(Q(lens_readings__short__answer="")),
+            no_problem=count_if(measures.no_problem_q()),
             **analytics._rate_counts(""),
             **_more(""),
         )

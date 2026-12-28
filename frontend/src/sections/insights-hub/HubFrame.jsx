@@ -24,7 +24,8 @@ import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import PageHeader from "src/components/page-header";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { paths } from "src/routes/paths";
-import { useChangesSummary } from "src/sections/topics/why/whyEntry";
+import { LAST_DAYS } from "src/sections/topics/why/whatChanged";
+import { pillText, useChangesSummary } from "src/sections/topics/why/whyEntry";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -753,7 +754,7 @@ const PILL_SX = {
 // its place from page to page.
 const DATE_PILL_SX = { ...PILL_SX, minWidth: HUB_DATE_PILL_WIDTH };
 
-// The changes list (/reports/why) reads this week against last; an
+// The changes list (/reports/why) reads the last two weeks; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
 const WHY_LIST_PATH = /\/reports\/why\/?$/;
 
@@ -767,7 +768,7 @@ function InactiveScope({ tab, projectId }) {
     ? "Pick a project first"
     : explaining
       ? WHY_LIST_PATH.test(pathname)
-        ? "This week against last"
+        ? `The ${LAST_DAYS}`
         : "Set by the change being explained"
       : tab === HUB_TABS.ASK
         ? "Set in the question’s scope"
@@ -836,23 +837,25 @@ InertDatePill.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. "N new", as the design words it, counts the week's changes and
-// shows on every Insights screen of the project, What changed this week and
-// its explanations included, also once they have been opened (the design's
-// changesBadge). Its tooltip adds how many are new since this browser last
-// opened the list. It shows only with at least one change: nothing while
-// the count loads, cannot be read, or is zero. It reads the changes summary
-// the Topics pill and What changed this week read, so the count agrees.
+// focusable. It counts the changes a saved explanation names as what moved a
+// number, never one that moved nothing. "N new" are those since this browser
+// last opened What changed, every one when it never did; with none new it
+// reads "N changes", and stays on every Insights screen of the project (the
+// design's changesBadge). Its tooltip says how many there are, over which
+// days. It shows only with at least one: nothing while the count loads,
+// cannot be read, or is zero. It reads the changes summary the Topics pill
+// reads, and What changed's line says the same count beside every change
+// detected.
 function ChangeBadge({ projectId }) {
   const { summary } = useChangesSummary(projectId);
-  const count = summary?.changes;
-  if (!(count > 0)) return null;
-  const changes = `${count} ${count === 1 ? "change" : "changes"} this week`;
-  const fresh = summary.fresh;
+  const changes = pillText(summary);
+  if (!changes) return null;
+  const { changes: count, fresh } = summary;
+  const inDays = `${changes} moved a number in the ${LAST_DAYS}`;
   const tip =
     summary.seen && fresh > 0 && fresh < count
-      ? `${changes} · ${fresh} new since you last looked`
-      : changes;
+      ? `${inDays} · ${fresh} new since you last looked`
+      : inDays;
   return (
     <CustomTooltip show describeChild arrow title={tip} placement="bottom">
       <Box
@@ -882,7 +885,7 @@ function ChangeBadge({ projectId }) {
           },
         }}
       >
-        {`${count} new`}
+        {fresh > 0 ? `${fresh} new` : changes}
       </Box>
     </CustomTooltip>
   );

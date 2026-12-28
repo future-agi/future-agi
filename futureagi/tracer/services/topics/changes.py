@@ -31,7 +31,16 @@ from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
-from tracer.services.topics import analytics, freshness, measures, pg_memory, stats
+from tracer.services.topics import (
+    analytics,
+    first_seen,
+    freshness,
+    growth,
+    measures,
+    night,
+    pg_memory,
+    stats,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -41,7 +50,6 @@ CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
 CARDS_CACHE_PREFIX = "topics-changes:v2"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
-COUNT_RATIO = 1.5  # new
 UNMET_NO_TOOL = 0.5  # new
 UNMET_ENDED_BADLY = 0.5  # new
 COST_RESOLUTION = 0.85  # overview.js:660
@@ -49,8 +57,6 @@ COST_SHARE = 0.10
 COST_GUARD = 0.02
 PEAK_MIN_N = 30  # new (the prototype's 200 is demo scale)
 PEAK_LIFT = 1.6  # overview.js:1392
-VOLUME_CHANGE = 0.15  # overview.js:1407
-VOLUME_MIN_PREV = 30  # new
 UNRESOLVED_SHARE = 0.2  # overview.js:1414
 MIX_SHARE = 0.10  # overview.js:1374
 CONCENTRATION_GAP = -0.08
@@ -181,37 +187,95 @@ def floor5(value: float) -> float:
     return math.floor(round(value * 100, 6) / 5) * 5 / 100
 
 
+def ceil5(value: float) -> float:
+    return math.ceil(round(value * 100, 6) / 5) * 5 / 100
+
+
 def nice_down(value: float) -> int:
+    if value < 10:
+        return max(1, math.floor(value))
     step = 5 if value < 100 else 10 if value < 1000 else 50
     return max(step, math.floor(value / step) * step)
 
 
+# What a rate's goal stands on: the level before a drop, the project's
+# average, or, for a topic with neither ahead of it, a step from today.
+GOAL_BEFORE = "before"
+GOAL_AVERAGE = "average"
+GOAL_STEP = "step"
+# A step is at least this far from today, up to the next 5 points.
+STEP_POINTS = 0.03
+# A falls-short topic with this many units a day or fewer is no bad topic.
+FEW_A_DAY = 5
+
+
+def _flipped(value, higher_is_better: bool):
+    """A rate with higher as better: itself, or what is left of it."""
+    return value if value is None or higher_is_better else 1 - value
+
+
+def _held(goal: float) -> float:
+    return max(0.05, min(0.95, goal))
+
+
+def _goal_line(value, previous, average, higher_is_better: bool):
+    """``(what the goal stands on, the level there)``, higher as better: the
+    level before a drop of 5 points or more, else the project's average when
+    the topic is under it, rounded down to 5 points and between 5% and 95%.
+    ``(GOAL_STEP, None)`` when neither is ahead of the topic."""
+    v, p, a = (_flipped(x, higher_is_better) for x in (value, previous, average))
+    if p is not None and p - v >= 0.05:
+        return GOAL_BEFORE, _held(floor5(p))
+    if a is not None and v < a:
+        return GOAL_AVERAGE, _held(floor5(a))
+    return GOAL_STEP, None
+
+
+def _better(line: float, today: float) -> bool:
+    """Whether a goal reads better than today, both as the page writes them."""
+    return _whole_pct(round(line, 6)) > _whole_pct(round(today, 6))
+
+
 def rate_goal(value, previous, average, higher_is_better: bool) -> float | None:
-    """A suggested goal for a rate (a fraction): back to the level before a
-    drop of 5 points or more, else up to the project's average, else 5
-    points under today; between 5% and 95%, mirrored for lower-is-better."""
+    """A suggested goal for a rate (a fraction), always better than today:
+    back to the level before a drop of 5 points or more, else up to the
+    project's average, else a step on from today (the next 5 points at least
+    3 away). Rounding never leaves a goal at or behind today: it moves a step
+    on too. Between 5% and 95%, mirrored for lower-is-better; None when there
+    is no better goal in that range (a topic already at 95%)."""
     if value is None:
         return None
-
-    def flip(v):
-        return v if v is None or higher_is_better else 1 - v
-
-    v, p, a = flip(value), flip(previous), flip(average)
-    if p is not None and p - v >= 0.05:
-        goal = floor5(p)
-    elif a is not None and v < a:
-        goal = floor5(a)
-    else:
-        goal = floor5(v - 0.05)
-    goal = max(0.05, min(0.95, goal))
-    rounded: float = round(flip(goal), 4)
+    _, line = _goal_line(value, previous, average, higher_is_better)
+    today = _flipped(value, higher_is_better)
+    if line is None or not _better(line, today):
+        line = _held(ceil5(today + STEP_POINTS))
+    if not _better(line, today):
+        return None
+    rounded: float = round(_flipped(line, higher_is_better), 4)
     return rounded
 
 
-def count_goal(per_day, prev_per_day) -> int:
+def behind(value, previous, average, higher_is_better: bool) -> bool:
+    """Whether a topic is worse than where it was or than the project: it
+    dropped 5 points or more, or is under the average by more than its
+    rounding. A goal a step on from today never makes a healthy topic one."""
+    if value is None:
+        return False
+    _, line = _goal_line(value, previous, average, higher_is_better)
+    return line is not None and _flipped(value, higher_is_better) < line
+
+
+def count_goal(per_day, prev_per_day) -> int | None:
+    """A suggested goal for the units a day of a topic that should have
+    fewer: the level before it grew, else a 30% cut to start from. Always
+    under today as the page writes it; None for a topic with one a day or
+    fewer, which has no lower whole count to aim for."""
     if prev_per_day and per_day >= prev_per_day * 1.15:
-        return nice_down(prev_per_day)
-    return nice_down(per_day * 0.7)
+        goal = nice_down(prev_per_day)
+    else:
+        goal = nice_down(per_day * 0.7)
+    goal = min(goal, math.floor(per_day + 0.5) - 1)
+    return goal if goal >= 1 else None
 
 
 def rate_goal_why(
@@ -225,26 +289,29 @@ def rate_goal_why(
 ) -> str | None:
     """Why ``rate_goal`` suggests its goal, as the goal's tooltip says it
     (overview.js:675-677): back to the level before a drop, up to the
-    project's average, or 5 points short of today. None without a goal.
+    project's average, or a step on from today. None without a goal.
     ``before`` names the level before: "of the week before", or "before
     Prompt v2.4" when the change is measured against a release."""
     goal = rate_goal(value, previous, average, higher_is_better)
     if goal is None:
         return None
-
-    def flip(v):
-        return v if v is None or higher_is_better else 1 - v
-
-    v, p, a = flip(value), flip(previous), flip(average)
-    if p is not None and p - v >= 0.05:
-        # "just under the 92%" when the goal is rounded down from it.
-        near = abs(flip(goal) - p) >= 0.005
-        word = ("just under " if higher_is_better else "just over ") if near else ""
-        return f"{word}the {_pct(previous)} {before}"
-    if a is not None and v < a:
-        return f"the average across all {many}: {_pct(average)}"
-    side = "under" if higher_is_better else "over"
-    return f"about 5 points {side} today, so a slip is caught early"
+    basis, _ = _goal_line(value, previous, average, higher_is_better)
+    if basis == GOAL_BEFORE:
+        # "just under the 92%" when the goal is rounded down from it, "just
+        # over" when rounding would have left it at today.
+        near = ""
+        if abs(goal - previous) >= 0.005:
+            near = "just over " if goal > previous else "just under "
+        return f"{near}the {_pct(previous)} {before}"
+    if basis == GOAL_AVERAGE:
+        ahead = _flipped(goal, higher_is_better) - _flipped(average, higher_is_better)
+        near = "just past " if ahead >= 0.005 else ""
+        return f"{near}the average across all {many}: {_pct(average)}"
+    way = "up" if higher_is_better else "down"
+    step = f"a step {way} from today's {_pct(value)}"
+    if average is None:
+        return step
+    return f"{step}, already no worse than the {_pct(average)} across all {many}"
 
 
 def count_goal_why(
@@ -258,12 +325,6 @@ def count_goal_why(
         f"a starting goal Topics suggests, 30% under today ({round(per_day):,} "
         "a day). Set your own any time"
     )
-
-
-def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
-    if value is None or goal is None:
-        return False
-    return value < goal if higher_is_better else value > goal
 
 
 # ── Reads ───────────────────────────────────────────────────────────────────
@@ -417,8 +478,8 @@ class _WantReads:
 
 def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     """The cheapest model that already serves the topic at its resolution
-    (within 2 points) on 30+ units: {"model", "cost", "n", "resolution"}
-    (the units it served and how many it resolved), or None."""
+    (within 2 points) on 30+ units whose cost is known: {"model", "cost", "n",
+    "resolution"} (the units it served and how many it resolved), or None."""
     model = KeyTextTransform("model", "fact__attrs")
     rows = (
         _store()
@@ -438,7 +499,7 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     for row in rows:
         n = int(row["n"] or 0)
         cost_n = int(row["cost_n"] or 0)
-        if not row["model_name"] or n < MIN_N or not cost_n:
+        if not row["model_name"] or cost_n < MIN_N:
             continue
         per = float(row["cost_sum"] or 0) / cost_n
         rate = int(row["resolved"] or 0) / n
@@ -449,17 +510,15 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
-def _route_chip(row: dict, cheaper: dict | None) -> str:
+def _route_chip(row: dict) -> str:
     """The cheaper-route card's chip. "costs_most" only on the row the topic
     list marks Costs the most (its chips, read from the same rows: the top
     spend holding COSTS_MOST_SHARE of it), so one page never names two
     topics, or a topic the list does not mark. Else "cheaper" (Could run
-    cheaper) only when a cheaper model already serves the topic, as its tip
-    says; else "worth_a_look". The overview shows no chip on a cost card (its
-    title says it); the chip is for the API's other readers."""
-    if "costs_most" in (row.get("chips") or []):
-        return "costs_most"
-    return "cheaper" if cheaper else "worth_a_look"
+    cheaper): the card is there only when a cheaper model already serves the
+    topic. The overview shows no chip on a cost card (its title says it); the
+    chip is for the API's other readers."""
+    return "costs_most" if "costs_most" in (row.get("chips") or []) else "cheaper"
 
 
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
@@ -539,7 +598,7 @@ def _filtered_note(
 # ── Cards ───────────────────────────────────────────────────────────────────
 def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
     """{value, previous, delta, n, n0} of a topic's measure between two
-    grouped reads."""
+    grouped reads: ``n`` and ``n0`` are the units with a reading of it."""
     value = measures.from_aggregates(measure_id, now_group) if now_group else None
     previous = (
         measures.from_aggregates(measure_id, before_group) if before_group else None
@@ -549,18 +608,18 @@ def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
         "value": value,
         "previous": previous,
         "delta": delta,
-        "n": int(now_group.get("n") or 0),
-        "n0": int(before_group.get("n") or 0),
+        "n": measures.readings(measure_id, now_group),
+        "n0": measures.readings(measure_id, before_group),
     }
 
 
 def _relative_change(change: dict) -> bool:
-    """A non-rate change worth a card: 12% or more, 30+ units each side."""
-    previous = change["previous"]
-    if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
+    """A change of money, time or a score worth a card: large
+    (``analytics.moved_far``), on 30+ units with a reading each side. Nothing
+    tests it, so its card says that and is no alarm."""
+    if change["n"] < MIN_N or change["n0"] < MIN_N:
         return False
-    ratio: float = abs(change["delta"]) / abs(previous)
-    return ratio >= analytics.REL_CHANGE
+    return analytics.moved_far(change["value"], change["previous"])
 
 
 def _effective_compare(compare: str, window) -> str:
@@ -583,6 +642,7 @@ def cards(
     unit_ids,
     filters: list[dict],
     _stamp: str | None = None,
+    _before_of: Callable[[], int] | None = None,
 ) -> dict:
     """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
 
@@ -596,7 +656,9 @@ def cards(
 
     ``_stamp`` is the lens's ``analytics.data_stamp`` when the caller has
     read it for the rows it shows these cards beside (All projects): the
-    cards are then of the same grouped reads, though reads land meanwhile."""
+    cards are then of the same grouped reads, though reads land meanwhile.
+    ``_before_of`` gives the units of the compare window, where that caller
+    reads them too (``analytics.topic_rows``)."""
     # The cards test their changes with scipy: imported beside these reads.
     stats.warm()
     measure_id = measures.parse_id(measure_id)
@@ -643,10 +705,11 @@ def cards(
             filters=filters,
             why_rows=why_rows,
             stamp=stamp,
+            before_of=_before_of,
         )
         made = freshness.entry(result=result, why_rows=why_rows)
         built.append(made)
-        if analytics.short_of_last(last):
+        if analytics.short_of_last(last, project):
             return made, True
         try:
             cache.set(key, made, freshness.life(CARDS_CACHE_S))
@@ -655,8 +718,10 @@ def cards(
         return made, True
 
     # A new batch of reads serves the cards built before it while the next
-    # are read (``analytics.serve_last``); a topic or taxonomy change reads
-    # again at once.
+    # are read (``analytics.serve_last``), and so does a nightly run that
+    # changed the topics (``night.shown``); any other topic or taxonomy change
+    # reads again at once.
+    shown_version, shown_topics = night.shown(project, lens, version, topics)
     last = analytics.last_key(
         "cards",
         project.id,
@@ -667,17 +732,24 @@ def cards(
             "measure": measure_id,
             "ids": analytics.ids_digest(unit_ids),
             "filters": filters or [],
-            "version": version,
-            "topics": topics,
+            "version": shown_version,
+            "topics": shown_topics,
         },
     )
-    cached = analytics.serve_last(last, current, build, analytics.refreshing_result)
+    cached = analytics.serve_last(
+        last, current, build, analytics.refreshing_result, project
+    )
     result: dict = cached["result"]
     if built and cached is built[0]:
         # Built by this read: its drops' why links are looked up already.
         return result
     rows = cached.get("why_rows") or []
-    refs = analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+    against = _effective_compare(compare, window)
+    refs = (
+        analytics.why_refs(project, lens, rows, window, measure_id, against)
+        if rows
+        else {}
+    )
     for card in result["cards"]:
         if card["kind"] == "regression":
             card["why"] = refs.get(card["topic_id"])
@@ -802,11 +874,14 @@ def _cards_body(
     filters: list[dict],
     why_rows: list[dict],
     stamp: str | None = None,
+    before_of: Callable[[], int] | None = None,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
     lookup reads, so a copy can look their links up again. ``stamp`` shares
-    the grouped reads with the Topics list (``analytics.shared_read``)."""
+    the grouped reads with the Topics list (``analytics.shared_read``);
+    ``before_of`` is ``cards``' own."""
     from tracer.models.topics import Topic, TopicConfig
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
 
     measure_id = measures.parse_id(measure_id)
     config = TopicConfig.objects.filter(project=project).first()
@@ -853,6 +928,7 @@ def _cards_body(
         # window, as the Topics list reads them.
         "base_rates": analytics.window_signal_rates(totals, lens),
         "lean": True,
+        "before_of": before_of,
     }
     rows = analytics.topic_rows(
         project,
@@ -867,9 +943,14 @@ def _cards_body(
     if not rows:
         return {"hero_id": None, "cards": []}
     now, prev = context["now"], context["prev"]
+    seen = context["seen"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
     this_period, period_before = _period_words(window, compared)
+    # After a figure a day: the 30 days before a week give one a day too, not
+    # "a week in the 30 days before".
+    longer = analytics.count_scale(compared) != 1
+    day_before = "a day in the 30 days before" if longer else period_before
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -885,9 +966,17 @@ def _cards_body(
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
-        prev_days = max(
+        # The days of it that hold data, where its counts are set against those.
+        prev_days = compared.get("days_with_data") or max(
             1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
         )
+    # Every topic has more than in a part of the period before.
+    whole = seen.tells_growth(compared)
+    # Whether each topic grew or is fading, as its row's chips say it, and
+    # what all units did meanwhile, said beside a topic's own change.
+    volume_of = context["volume"]
+    all_words = growth.all_words(context["all_change"], words["many"])
+    meanwhile = f", {all_words}" if all_words else ""
     project_rates = context.get("base_rates") or analytics.project_rates(now)
     goal_before = goal_before_words(window, compared)
 
@@ -952,11 +1041,14 @@ def _cards_body(
         if lens == "short":
             per = n_of(tid) / days
             prev_per = n_of(tid, prev) / prev_days if prev else None
+            if prev_per is not None and prev_per < per and not whole:
+                # No level to go back to, and no change to show.
+                prev_per = None
             goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
                 "why": count_goal_why(per, prev_per, before=goal_before),
-                "bad": per > goal,
+                "bad": per > FEW_A_DAY,
                 "count": True,
                 "per": per,
                 "prev_per": prev_per,
@@ -976,13 +1068,11 @@ def _cards_body(
             return {
                 "goal": goal,
                 "why": why,
-                "bad": worse_than(value, goal, hib),
+                "bad": behind(value, previous, average, hib),
                 "count": False,
             }
-        worse = row["measure"]["significant"] and analytics.is_worse(
-            row["measure"]["delta"], hib
-        )
-        return {"goal": None, "bad": bool(worse), "count": False}
+        # Money, time or a score: nothing tests its change, so none is bad.
+        return {"goal": None, "bad": False, "count": False}
 
     candidates: dict[str, list[dict]] = {}
 
@@ -1014,7 +1104,8 @@ def _cards_body(
         name = row["name"]
         if lens == "short":
             per, prev_per = n / days, (n0 / prev_days if n0 else 0)
-            if n0 < MIN_N or not prev_per or per < prev_per * COUNT_RATIO:
+            # It grew, and its own count is up: the title says how many times.
+            if volume_of.get(tid) != growth.GROWN or not 0 < prev_per < per:
                 continue
             ratio = per / prev_per
             add(
@@ -1024,7 +1115,8 @@ def _cards_body(
                 title=f"{name}: {ratio:.1f}×".replace(".0×", "×"),
                 tooltip=(
                     f"{fmt(per, measures.COUNT)} {words['many']} a day {this_period}, "
-                    f"against {fmt(prev_per, measures.COUNT)} {period_before}."
+                    f"against {fmt(prev_per, measures.COUNT)} {day_before}"
+                    f"{meanwhile}."
                 ),
                 value={
                     "now": per,
@@ -1098,6 +1190,8 @@ def _cards_body(
             continue
         elif not _relative_change(change):
             continue
+        tested = m_unit == measures.PCT
+        untold = "" if tested else ", not tested against chance"
         add(
             "regression",
             tid,
@@ -1108,9 +1202,11 @@ def _cards_body(
             title=f"{name} dropped" if hib else f"{name}: {m_label.lower()} up",
             tooltip=(
                 f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
-                f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
+                f"{this_period}{untold}. Biggest {move} {this_period}: picked by the {move} in "
                 f"{m_label.lower()} times {words['many']}{FIX_TESTED}."
             ),
+            # "Got worse" is of a change that was tested.
+            chip=None if tested else "worth_a_look",
             value={
                 "now": change["value"],
                 "before": change["previous"],
@@ -1122,9 +1218,8 @@ def _cards_body(
 
     # New topics.
     for tid, row in by_id.items():
-        topic = topics.get(tid)
-        first = getattr(topic, "first_seen_at", None)
-        if first is None or first < start or n_of(tid) < MIN_N:
+        first = seen.of(tid)
+        if first is None or not seen.new(tid, window) or n_of(tid) < MIN_N:
             continue
         unresolved = share(tid, "o_unresolved")
         add(
@@ -1180,7 +1275,7 @@ def _cards_body(
             "silent",
             tid,
             (rate - base) * n_of(tid),
-            title=f"{row['name']}: no errors logged",
+            title=f"{row['name']}: users struggle, no error logged",
             tooltip=(
                 f"{_pct(rate)} of users {SIGNAL_WORDS[signal]} ({_pct(base)} overall). "
                 "Error Feed shows nothing."
@@ -1201,7 +1296,8 @@ def _cards_body(
             resolution = share(tid, "o_resolved")
             cost = row.get("cost")
             if (
-                n_of(tid) < MIN_N
+                # The units whose cost is known: what one costs is over them.
+                int((now.get(tid) or {}).get("cost_n") or 0) < MIN_N
                 or resolution < COST_RESOLUTION
                 or (row["share"] or 0) < COST_SHARE
                 or not cost
@@ -1212,51 +1308,55 @@ def _cards_body(
         if best is not None:
             tid, row, resolution = best
             per = row["cost"]["per_session_usd"]
-            cheaper = _cheaper_model(
-                project, lens, tid, window, unit_ids, resolution, per
+            cheaper = (
+                _cheaper_model(project, lens, tid, window, unit_ids, resolution, per)
+                if per
+                else None
             )
-            title = f"Same answers for less: {row['name']} on a cheaper route"
-            before = None
-            if cheaper and per:
-                saving = 1 - cheaper["cost"] / per
-                title += f" (estimated {_pct(saving)} lower cost)"
-                before = cheaper["cost"]
-            add(
-                "cost",
-                tid,
-                row["cost"]["total_usd"],
-                # "Costs the most" only where the topic list says it.
-                chip=_route_chip(row, cheaper),
-                title=title,
-                tooltip=(
-                    f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
-                    f"{words['many']}: the biggest spend that a cheaper model could serve."
-                ),
-                value={
-                    "now": per,
-                    "before": before,
-                    "unit": measures.USD,
-                    "delta": None,
-                },
-                volume=False,
-            )
+            # No card without a model that serves it for clearly less: the
+            # saving the topic's own page asks of a route.
+            saving = 1 - cheaper["cost"] / per if cheaper else 0.0
+            if cheaper and saving >= ROUTE_MIN_SAVING:
+                add(
+                    "cost",
+                    tid,
+                    row["cost"]["total_usd"],
+                    # "Costs the most" only where the topic list says it.
+                    chip=_route_chip(row),
+                    title=(
+                        f"Same answers for less: {row['name']} on a cheaper route "
+                        f"(estimated {_pct(saving)} lower cost)"
+                    ),
+                    tooltip=(
+                        f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
+                        f"{words['many']}: the biggest spend that a cheaper model could serve."
+                    ),
+                    value={
+                        "now": per,
+                        "before": cheaper["cost"],
+                        "unit": measures.USD,
+                        "delta": None,
+                    },
+                    volume=False,
+                )
 
-    # Volume: the biggest change in units. A compare longer than the window
-    # (the 30 days before a week) is counted at the window's length.
+    # Volume: the biggest change in units, of the topics that grew or are
+    # fading and whose own count went that way (the card's title says it). A
+    # compare longer than the window (the 30 days before a week) is counted
+    # at the window's length.
     scale = analytics.count_scale(compared)
     volume = []
     for tid in by_id:
         n, n0_raw = n_of(tid), n_of(tid, prev)
-        if n0_raw < VOLUME_MIN_PREV:
-            continue
         n0 = round(n0_raw * scale) if scale != 1 else n0_raw
         if not n0:
             continue
         r = (n - n0) / n0
-        if abs(r) >= VOLUME_CHANGE:
+        if volume_of.get(tid) == (growth.GROWN if r > 0 else growth.FADING) and r:
             volume.append((abs(r), tid, r, n, n0))
     volume.sort(key=lambda v: (-v[0], v[1]))
     for _, tid, r, n, n0 in volume[:1]:
+        kind = "grew" if r > 0 else "fewer"
         add(
             "volume",
             tid,
@@ -1264,18 +1364,19 @@ def _cards_body(
             title=f"{by_id[tid]['name']} {'up' if r > 0 else 'down'} {_pct(abs(r))} {this_period}",
             tooltip=(
                 f"{fmt(n, measures.COUNT)} {words['many']} {this_period} against "
-                f"{fmt(n0, measures.COUNT)} {period_before}."
+                f"{fmt(n0, measures.COUNT)} {period_before}{meanwhile}."
             ),
             value={"now": n, "before": n0, "unit": measures.COUNT, "delta": n - n0},
             volume=True,
-            chip="grew" if r > 0 else "fewer",
-            card_kind="grew" if r > 0 else "fewer",
+            chip=kind,
+            card_kind=kind,
         )
 
-    # The topics that end unresolved most.
+    # The topics that end unresolved most, of those with as many units as every
+    # other kind asks for: a share of a handful is one conversation.
     for tid, row in by_id.items():
         unresolved = share(tid, "o_unresolved")
-        if n_of(tid) and unresolved >= UNRESOLVED_SHARE:
+        if n_of(tid) >= MIN_N and unresolved >= UNRESOLVED_SHARE:
             k = int((now.get(tid) or {}).get("o_unresolved") or 0)
             add(
                 "most_unresolved",
@@ -1478,7 +1579,7 @@ def _cards_body(
                 )
             take(kind)
     else:
-        _mix_changed(candidates, project, lens, start, want_reads)
+        _mix_changed(candidates, project, lens, window, want_reads)
         read_drops_ahead(GENERIC_DROPS)
         take("regression", GENERIC_DROPS)
         peaks()
@@ -1490,8 +1591,9 @@ def _cards_body(
     why_rows.extend(
         {"id": row["id"], "measure": row["measure"]} for row in regression_rows
     )
+    against = _effective_compare(compare, window)
     refs = (
-        analytics.why_refs(project, lens, regression_rows, window, measure_id)
+        analytics.why_refs(project, lens, regression_rows, window, measure_id, against)
         if regression_rows
         else {}
     )
@@ -1513,7 +1615,7 @@ def _cards_body(
             and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
-            and not _improved(row, hib, fr)
+            and not _improved(row, hib, volume_of.get(card["topic_id"]), fr)
         )
         if eligible and hero_id is None:
             hero_id = card_id
@@ -1536,14 +1638,15 @@ def _cards_body(
     return {"hero_id": hero_id, "cards": out}
 
 
-def _improved(row: dict, hib: bool, fr: dict | None = None) -> bool:
+def _improved(
+    row: dict, hib: bool, volume: str | None = None, fr: dict | None = None
+) -> bool:
     """Whether the topic clearly moved the right way this period. On a frame
-    that counts (Where AI falls short) the count is the story: its units a
-    day fell to two thirds or fewer. Otherwise its measure changed
-    significantly, and not for the worse."""
+    that counts (Where AI falls short) the count is the story: it is fading
+    (``growth``). Otherwise its measure changed significantly, and not for
+    the worse."""
     if fr and fr.get("count"):
-        per, prev_per = fr.get("per"), fr.get("prev_per")
-        return bool(prev_per) and per is not None and per * COUNT_RATIO <= prev_per
+        return volume == growth.FADING
     measure = row.get("measure") or {}
     delta = measure.get("delta")
     return (
@@ -1662,7 +1765,7 @@ def _concentration_cards(
         )
 
 
-def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
+def _mix_changed(candidates, project, lens, window, want_reads: _WantReads):
     """Generic drops caused by a new request joining the topic: a want topic
     first seen in the window that is 10%+ of the topic's units."""
     drops = candidates.get("regression") or []
@@ -1670,15 +1773,18 @@ def _mix_changed(candidates, project, lens, start, want_reads: _WantReads):
         return
     from tracer.models.topics import Topic
 
-    new_want = {
-        str(t.id): t.name
-        for t in Topic.objects.filter(
+    # First seen when its first session started: never after the topic was
+    # stored, so one stored before the window is no candidate.
+    found = list(
+        Topic.objects.filter(
             project=project,
             lens="want",
-            first_seen_at__gte=start,
+            first_seen_at__gte=window[0],
             status__in=("active", "candidate"),
         )
-    }
+    )
+    seen = first_seen.read(project, "want", [t.id for t in found])
+    new_want = {str(t.id): t.name for t in found if seen.new(t.id, window)}
     if not new_want:
         return
     cross = want_reads.cross()

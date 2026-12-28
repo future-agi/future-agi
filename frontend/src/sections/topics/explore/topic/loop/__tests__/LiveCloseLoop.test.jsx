@@ -463,9 +463,12 @@ describe("Error Feed and the silent failure", () => {
   it("explains the silent failure when nothing logged an error", () => {
     mount({ lens: "short", errors: 0 });
     expect(screen.queryByTestId("close-loop-errors")).toBeNull();
-    expect(screen.getByTestId("close-loop-silent")).toHaveTextContent(
-      "No errors: these sessions end badly without an error",
+    const silent = screen.getByTestId("close-loop-silent");
+    expect(silent).toHaveTextContent(
+      "No errors: these sessions go wrong and no error is logged",
     );
+    // What users did makes it silent, not how the sessions ended.
+    expect(silent).not.toHaveTextContent("end badly");
   });
 
   it("explains a silent failure though a few of its sessions logged one", () => {
@@ -896,6 +899,25 @@ describe("Watch after release", () => {
       "data-step-done",
       "true",
     );
+  });
+
+  it("watches a topic doing well for a drop, though its goal is ahead", async () => {
+    mount({
+      // 85% resolved, goal 90%: a step on for a healthy topic.
+      topic: { ...topic, outcomes: { resolved: 102, unresolved: 18 } },
+      behind: false,
+    });
+    fireEvent.click(tile("Watch after release"));
+    const panel = await drawer("Watch after release");
+    expect(
+      within(panel).getByLabelText("Resolution drops below (%)"),
+    ).toHaveValue(80);
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    expect(h.save.mock.calls[0][0].body).toMatchObject({
+      kind: "measure_below",
+      threshold: 0.8,
+    });
   });
 
   it("watches a route's guard from its goal", async () => {

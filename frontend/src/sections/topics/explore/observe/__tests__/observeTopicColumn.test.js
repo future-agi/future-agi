@@ -67,7 +67,7 @@ describe("which topic a row shows", () => {
 
   it("looks a row up by the unit Topics counts", () => {
     const session = { session_id: "s1" };
-    const trace = { trace_id: "t1", session_id: "s1" };
+    const trace = { trace_id: "t1", trace_session_id: "s1" };
     expect(topicUnitIdOf(session, { list: "sessions", unit: "sessions" })).toBe(
       "s1",
     );
@@ -79,11 +79,25 @@ describe("which topic a row shows", () => {
     expect(topicUnitIdOf(null, { list: "traces", unit: "traces" })).toBeNull();
   });
 
-  // Trace's rows (list_traces_of_session) carry the dotted span attribute,
-  // so every row showed "—" and no lookup was sent.
-  it("reads a Trace row's session from its dotted session.id", () => {
-    const row = { trace_id: "t1", "session.id": "s1" };
-    expect(topicUnitIdOf(row, { list: "traces", unit: "sessions" })).toBe("s1");
+  // Trace's rows (list_traces_of_session) carry the customer's own name for
+  // the session as an attribute. Topics knows the session by its id only.
+  it("looks a Trace row's session up by its id, never by its name", () => {
+    const id = "5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11";
+    const row = {
+      trace_id: "t1",
+      trace_session_id: id,
+      "session.id": "wc-90351b85c597",
+      session_id: "crm-42",
+    };
+    const bySession = { list: "traces", unit: "sessions" };
+    expect(topicUnitIdOf(row, bySession)).toBe(id);
+    // A name that reads like an id is still a name.
+    const named = "9f3b0c52-8a55-4a0e-8b1f-2f6f3f6f0a01";
+    expect(topicUnitIdOf({ ...row, "session.id": named }, bySession)).toBe(id);
+    // A trace in no session has no session's topic, whatever it is named.
+    expect(
+      topicUnitIdOf({ ...row, trace_session_id: null }, bySession),
+    ).toBeNull();
     expect(topicUnitIdOf(row, { list: "traces", unit: "traces" })).toBe("t1");
   });
 });

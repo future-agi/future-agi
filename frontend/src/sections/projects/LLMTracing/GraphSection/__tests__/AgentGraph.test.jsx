@@ -760,6 +760,13 @@ describe("AgentGraph request states", () => {
     expect(screen.getByText("Loading graph data…")).toBeInTheDocument();
   });
 
+  it("gives the server's reason where asking again would not help", () => {
+    render(<AgentGraph isLoading={false} isError refusal="Too many calls." />);
+
+    expect(screen.getByText("Too many calls.")).toBeInTheDocument();
+    expect(screen.queryByText(/Please retry/)).not.toBeInTheDocument();
+  });
+
   it("renders a sanitized error before validating absent failed data", () => {
     render(<AgentGraph data={undefined} isLoading={false} isError />);
 

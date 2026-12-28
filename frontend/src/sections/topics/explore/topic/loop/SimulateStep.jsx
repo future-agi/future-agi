@@ -30,6 +30,7 @@ export default function SimulateStep({
   units,
   now,
   goal,
+  behind,
   basic = false,
   result = null,
   open,
@@ -106,7 +107,7 @@ export default function SimulateStep({
           projectId={projectId}
           visual={
             !basic && Number.isFinite(now) ? (
-              <GoalBullet now={now} goal={goal} />
+              <GoalBullet now={now} goal={goal} behind={behind} />
             ) : null
           }
           rows={rows}
@@ -160,6 +161,7 @@ SimulateStep.propTypes = {
   units: PropTypes.object.isRequired,
   now: PropTypes.number,
   goal: PropTypes.number,
+  behind: PropTypes.bool,
   basic: PropTypes.bool,
   // Simulate's newest run with a winning fix for this topic, or null.
   result: PropTypes.shape({

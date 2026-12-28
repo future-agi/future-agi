@@ -41,6 +41,7 @@ from tracer.services.topics.explore.trends import (
     topic_config,
     topic_index,
     unit_of,
+    units_from,
 )
 
 logger = structlog.get_logger(__name__)
@@ -586,8 +587,11 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
         per_topic = {
             tid: row for tid, row in per_topic.items() if tid == (only or str(topic_id))
         }
+    # The days before the window are drawn too: the filters' units of those.
+    first = day_start(days[0])
+    drawn, _ = units_from(project, unit, params, unit_ids, window, first)
     series = _live_series(
-        store, project, rl, days, end, unit_ids, index, option, topic_ids=narrowed
+        store, project, rl, days, end, drawn, index, option, topic_ids=narrowed
     )
     changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
     return shape_evals(

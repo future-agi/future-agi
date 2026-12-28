@@ -82,10 +82,10 @@ const TERMINAL = /^(completed|failed)$/;
 // The browser's own reads go to the backend at E2E.apiUrl (src/utils/axios.js HOST_API).
 const fromApi = (url: URL) => url.origin === new URL(E2E.apiUrl).origin;
 
-// hub-seed.ts hubTab; ChangeTemplate.jsx: the Reports rail's template row that opens What changed
-// this week; why/WhyListPage.jsx PAGE_TITLE and its card (why-list-row).
+// hub-seed.ts hubTab; ChangeTemplate.jsx: the Reports rail's template row that opens What changed;
+// why/whatChanged.js CHANGES_TITLE and WhyListPage.jsx's card (why-list-row).
 const CHANGE_TEMPLATE = 'Why did a number change?';
-const LIST_TITLE = 'What changed this week';
+const LIST_TITLE = 'What changed';
 const LIST_ROW = 'why-list-row';
 // why/Hero.jsx: <section aria-label="The answer"> holds the headline; explain.py _verdict heads an
 // eval's own change "Eval changed: <eval> v<n>".
@@ -175,7 +175,7 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
       'start an explanation of the eval\'s pass rate over the last 7 days, hourly, through the API, and wait for it to finish',
       'sign in through the sign-in page, open Insights from the sidebar and pick the project',
       'open Reports from the tab row, then its "Why did a number change?" row',
-      'open the explanation from What changed this week',
+      'open the explanation from What changed',
       'open More actions and pick "Re-score with v2", read the estimate, then press Re-score',
       'wait for the re-score to finish, reload the page and open More actions again',
     ],
@@ -188,7 +188,7 @@ test('INSIGHTSHUB-E2E-025: re-score an eval\'s own change from its Why page with
       'The run\'s task completes with all 24 answers (12 traces x 2 versions) completed in PG tracer_eval_logger, and the explanation read GET /tracer/why/explanations/<id>/ then carries that re-score, completed, with 12 traces answered by both versions',
     ],
     browserChecks: [
-      'Reports\' "Why did a number change?" opens What changed this week, which lists the one explanation; it opens the explanation page',
+      'Reports\' "Why did a number change?" opens What changed, which lists the one explanation; it opens the explanation page',
       'The answer\'s headline reads "Eval changed: <eval> v2"',
       'More actions offers "Re-score with v2"; its dialog is titled "Re-score with v2?" and says it scores the same 12 traces (6 before the change, 6 after) with both versions',
       'Re-score shows a toast naming both versions, and the page then shows "The same traces, scored both ways"',

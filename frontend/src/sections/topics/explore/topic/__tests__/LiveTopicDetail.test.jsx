@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -15,7 +16,7 @@ import {
   useLocation,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider, alpha, createTheme } from "@mui/material/styles";
 import { enqueueSnackbar } from "notistack";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -68,6 +69,10 @@ vi.mock("../../api/configApi", () => ({
 }));
 vi.mock("../../../why/whyList", () => ({
   useWhyInTopics: () => ({ on: h.whyOn, projectId: "p1" }),
+}));
+// The project's model switches, read for a project only with explanations on.
+vi.mock("../../../why/modelSwitches", () => ({
+  useModelSwitches: (projectId) => (projectId ? h.switches : []),
 }));
 // The page's reads are stubbed; a picked "Which groups" card reads nothing
 // here, and the error helpers stay real.
@@ -234,7 +239,7 @@ const metrics = [
     value: 0.049,
     previous: 0.042,
     delta: 0.17,
-    significant: true,
+    significant: false,
     unit: "usd",
     higher_is_better: false,
   },
@@ -416,6 +421,7 @@ beforeEach(() => {
   h.status = "live";
   h.lenses = undefined;
   h.whyOn = true;
+  h.switches = [];
   h.canRun = true;
   h.filterMounts = 0;
   h.examples = { rows: [], total: 0 };
@@ -599,6 +605,27 @@ describe("live topic page header", () => {
     expect(screen.queryByRole("link", { name: "Why it rose" })).toBeNull();
   });
 
+  // A saved run that found nothing moving explains nothing: the way to it
+  // asks what its page asks, and the topic's own cause keeps its place.
+  it("promises no why for an explanation that found no move", () => {
+    const why = {
+      explanation_id: "e1",
+      clickable: true,
+      cause: "Normal ups and downs",
+      confidence: null,
+      direction: null,
+    };
+    const root_cause = { text: "The agent asks for the order twice." };
+    h.detail.mockReturnValue({ data: detail({ topic: { why, root_cause } }) });
+    mount();
+    const link = screen.getByRole("link", { name: "Did it change?" });
+    expect(link.getAttribute("title")).toBe("Normal ups and downs");
+    expect(screen.queryByRole("link", { name: /^Why it/ })).toBeNull();
+    const cause = screen.getByRole("region", { name: "Why it happens" });
+    expect(cause).toHaveTextContent("The agent asks for the order twice.");
+    expect(cause).not.toHaveTextContent("Normal ups and downs");
+  });
+
   it("links no saved explanation while explanations are off", () => {
     h.whyOn = false;
     mount();
@@ -606,6 +633,20 @@ describe("live topic page header", () => {
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("↓ 31 pp").closest("a")).toBeNull();
     expect(h.why).toHaveBeenCalled();
+  });
+
+  it("says beside a topic's sessions what all sessions did", () => {
+    const busier = metrics.map((cell) =>
+      cell.id === "sessions" ? { ...cell, hint: "all sessions +65%" } : cell,
+    );
+    h.detail.mockReturnValue({ data: detail({ metrics: busier }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    // Its own change, and right beside it theirs.
+    expect(strip).toHaveTextContent(/\+6%\s*all sessions \+65%/);
+    expect(within(strip).getByText("all sessions +65%")).toBeVisible();
+    // Another cell's hint stays in its tooltip.
+    expect(within(strip).queryByText("3% of this topic")).toBeNull();
   });
 
   it("offers a new explanation when none is saved", () => {
@@ -618,6 +659,19 @@ describe("live topic page header", () => {
     expect(h.why).toHaveBeenCalledWith(
       expect.objectContaining({ measure: "resolution_rate", ...range }),
     );
+  });
+
+  it("explains the change against the days the page compares with", () => {
+    const compare = {
+      mode: "prev7",
+      label: "Previous 7 days",
+      start: "2026-12-04T00:00:00Z",
+      end: "2026-12-11T00:00:00Z",
+    };
+    const data = detail({ topic: { why: null } });
+    h.detail.mockReturnValue({ data: { ...data, compare } });
+    mount();
+    expect(h.why).toHaveBeenCalledWith(expect.objectContaining({ compare }));
   });
 
   // Without explanations the header keeps the design's Explain → Reports.
@@ -1756,13 +1810,29 @@ describe("a new topic's metric strip", () => {
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).queryByText("New")).toBeNull();
   });
+
+  // Where the project's own sessions start this week, every topic was first
+  // seen this week: the server calls none of them new.
+  it("says nothing of New where only the project is", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: [], first_seen_at: "2026-11-26T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).queryByText("New")).toBeNull();
+    expect(screen.getByText("Since Nov 26")).toBeVisible();
+  });
 });
 
 describe("live topic metric strip", () => {
   // Each chip is written as the design writes a change: points on a rate
-  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count
-  // ("↑ 6%").
-  it("shows each change as a short chip, coloured only when it matters", () => {
+  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count.
+  // One the server can't tell from noise takes a sign for its arrow ("+6%");
+  // money, which nothing tests, keeps it, in grey.
+  it("draws a colour only on the changes that were tested", async () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     expect(within(strip).getByText("12,480")).toBeVisible();
@@ -1776,11 +1846,16 @@ describe("live topic metric strip", () => {
     // $0.042 → $0.049: as a share of what it was, so it reads next to
     // "$0.049" (a difference of $0.0070 can't be read off the values).
     const cost = within(strip).getByText("↑ 17%");
-    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
+    expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     expect(cost.closest("a")).toBeNull();
+    fireEvent.mouseOver(cost);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 17% vs .*before\)\. Not tested, so it may be chance$/,
+    );
     // Sessions and users never take a colour on this lens.
-    const volume = within(strip).getAllByText("↑ 6%");
+    const volume = within(strip).getAllByText("+6%");
     expect(volume).toHaveLength(2);
+    expect(within(strip).getAllByText(/^[↑↓]/)).toHaveLength(2);
     volume.forEach((chip) => {
       expect(chip.closest(".MuiChip-root")).not.toHaveClass(
         "MuiChip-colorError",
@@ -1790,7 +1865,7 @@ describe("live topic metric strip", () => {
       );
     });
     // Escalated moves by its share, in points.
-    const escalated = within(strip).getByText("↑ 1 pp");
+    const escalated = within(strip).getByText("+1 pp");
     expect(escalated.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorError",
     );
@@ -1829,8 +1904,8 @@ describe("live topic metric strip", () => {
     });
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
-    // "↑ <1 pp", as deltaText writes it, never a "–" that says no change.
-    const small = within(strip).getByText("↑ <1 pp");
+    // "+<1 pp", as deltaText writes it, never a "–" that says no change.
+    const small = within(strip).getByText("+<1 pp");
     expect(small.closest(".MuiChip-root")).not.toHaveClass(
       "MuiChip-colorSuccess",
     );
@@ -1839,6 +1914,63 @@ describe("live topic metric strip", () => {
     );
     // A rate that did not move at all still reads "–".
     expect(within(strip).getByText("–")).toBeInTheDocument();
+  });
+
+  // 54.2% to 58.1% on 2,201 sessions is real, and under the list's 5 points.
+  it("says that a real change too small to call one is small", async () => {
+    const small = {
+      ...metrics[1],
+      value: 0.581,
+      previous: 0.542,
+      delta: 0.039,
+      significant: false,
+    };
+    const measure = { ...small, q: 0.007 };
+    h.detail.mockReturnValue({
+      data: detail({ topic: { measure }, metrics: [small] }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+4 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. A small change/,
+    );
+  });
+
+  // The page has a test's answer for the measure alone. Of another rate, 10% to
+  // 60% on 20 sessions is far beyond chance and grey for being too few.
+  it("does not call a large change of another rate the usual ups and downs", async () => {
+    const escalated = {
+      id: "escalated",
+      label: "Escalated",
+      value: 12,
+      previous: 10,
+      delta: 0.5,
+      delta_unit: "pct",
+      significant: false,
+      unit: "count",
+      higher_is_better: false,
+    };
+    h.detail.mockReturnValue({ data: detail({ metrics: [escalated] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+50 pp"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /before\)\. Not clearly a change$/,
+    );
+  });
+
+  // How many sessions there were has a rule of its own (Grew, Fewer): a topic
+  // up 119% was said to be within the usual ups and downs.
+  it("says of a count its figures alone", async () => {
+    const grown = { ...metrics[0], value: 79, previous: 36, delta: 1.19 };
+    h.detail.mockReturnValue({ data: detail({ metrics: [grown] }) });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    fireEvent.mouseOver(within(strip).getByText("+119%"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^Up 119% vs .*\(36 before\)$/,
+    );
   });
 
   it("writes a score's change as its amount", () => {
@@ -1861,7 +1993,8 @@ describe("live topic metric strip", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
     const chip = within(strip).getByText("↑ 0.30");
-    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorSuccess");
+    // Nothing tests a score, whatever a kept answer says of it.
+    expect(chip.closest(".MuiChip-root")).toHaveClass("MuiChip-colorDefault");
     // Its chart names the server's 14 days, whatever the time range.
     expect(
       screen.getByRole("heading", { name: "Sentiment · last 14 days" }),
@@ -2075,27 +2208,52 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].series).toHaveLength(14);
   });
 
-  // Under filters a day with a session or two reads 0% or 100%: it keeps its
-  // volume and draws no rate, so the line shows no swing that isn't there.
-  it("draws no rate for a filtered day with only a few sessions", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
-    const store = createLiveCohorts("p1", "ws");
-    mount({ store, cohort: store.save([{ ...panelRow }]) });
-    const drawn = h.chart.mock.calls.at(-1)[0].series;
-    expect(drawn[3]).toMatchObject({ sessions: 1, resolution: null });
-    expect(drawn[4].resolution).toBe(0.92);
-  });
+  // A day with a session or two reads 0% or 100%: it keeps its volume and
+  // draws no rate, so the line shows no swing that isn't there, and the page
+  // says why a day has none. Filtered or not.
+  it.each([false, true])(
+    "draws no rate for a day with only a few sessions (filtered: %s)",
+    (filtered) => {
+      const thin = series.map((day, i) =>
+        i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
+      );
+      h.detail.mockReturnValue({ data: detail({ series: thin }) });
+      const store = createLiveCohorts("p1", "ws");
+      mount(filtered ? { store, cohort: store.save([{ ...panelRow }]) } : {});
+      const drawn = h.chart.mock.calls.at(-1)[0].series;
+      expect(drawn[3]).toMatchObject({
+        sessions: 1,
+        resolution: null,
+        thin: true,
+      });
+      expect(drawn[4].resolution).toBe(0.92);
+      expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+        "days of fewer than 5 sessions are too few for a rate",
+      );
+    },
+  );
 
-  it("draws a thin day's rate when no filter is on", () => {
-    const thin = series.map((day, i) =>
-      i === 3 ? { ...day, sessions: 1, measure: 0 } : day,
-    );
-    h.detail.mockReturnValue({ data: detail({ series: thin }) });
+  // Forty sessions a day, two of them scored by the eval the page shows: the
+  // rate of two says as little as a day of two sessions does.
+  it("draws no rate for a busy day with only a few readings", () => {
+    const sampled = series.map((day, i) => ({
+      ...day,
+      sessions: 40,
+      measure: i === 3 ? 0 : day.measure,
+      readings: i === 3 ? 2 : 40,
+    }));
+    h.detail.mockReturnValue({ data: detail({ series: sampled }) });
     mount();
-    expect(h.chart.mock.calls.at(-1)[0].series[3].resolution).toBe(0);
+    const drawn = h.chart.mock.calls.at(-1)[0].series;
+    expect(drawn[3]).toMatchObject({
+      sessions: 40,
+      resolution: null,
+      thin: true,
+    });
+    expect(drawn[4].resolution).toBe(0.92);
+    expect(screen.getByTestId("topic-chart-span")).toHaveTextContent(
+      "days of fewer than 5 sessions with a reading are too few for a rate",
+    );
   });
 
   it("draws no marker when no release is attributed", () => {
@@ -2148,6 +2306,31 @@ describe("live topic chart", () => {
     const { tip } = h.chart.mock.calls.at(-1)[0].period;
     expect(tip).not.toContain("after Tone v4");
     expect(tip).not.toContain("marked as expected");
+  });
+
+  // It reached every topic that day, recorded as a release or not.
+  it("marks the day a model took another's place, and credits it with nothing", () => {
+    h.switches = [
+      { id: "s", name: "gpt-4o → gpt-5.1", t: Date.parse("2026-11-24T01:00Z") },
+      { id: "o", name: "gpt-4 → gpt-4o", t: Date.parse("2026-01-01T01:00Z") },
+    ];
+    h.detail.mockReturnValue({ data: detail({ markers: [] }) });
+    mount();
+    const { marker, period } = h.chart.mock.calls.at(-1)[0];
+    expect(marker.cohorts.map((group) => group.label)).toEqual([
+      "Before",
+      "gpt-4o → gpt-5.1",
+    ]);
+    expect(marker.cohorts[1].date).toContain("2026-11-24");
+    expect(marker.cohorts[1].onOpen).toBeUndefined();
+    expect(period.tip).not.toContain("gpt-5.1");
+    cleanup();
+    // On a release's own day the line names both.
+    h.detail.mockReturnValue({ data: detail() });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].marker.cohorts[1].label).toBe(
+      "Prompt v2.4 + gpt-4o → gpt-5.1",
+    );
   });
 
   it("credits the release, under its own name, past a change marked as expected", () => {
@@ -2343,7 +2526,7 @@ describe("live topic breakdown", () => {
       ),
     ).toBeVisible();
     expect(within(card).getByTestId("group-answer")).toHaveTextContent(
-      "v2.4 12% vs 4%",
+      "v2.4: 12% vs 4%",
     );
     const group = within(card).getByRole("group", { name: "Prompt version" });
     expect(within(group).getByText("v2.4")).toBeVisible();
@@ -2687,6 +2870,63 @@ describe("live topic conversations", () => {
     ).toBe("the agent said it was done, but the tool reply says otherwise");
   });
 
+  it("folds a long message with Show more, and keeps its lines", () => {
+    const code = Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n");
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "resolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [
+          { index: 0, role: "user", text: "Write the code" },
+          { index: 1, role: "agent", text: code },
+        ],
+        links: { session_url: null, trace_url: null },
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    const reply = within(drawer).getByText(/line 0/);
+    expect(reply.textContent).toBe(code);
+    expect(reply).toHaveStyle({ whiteSpace: "pre-wrap", overflow: "hidden" });
+    // Only the long one can be opened.
+    const more = within(drawer).getByRole("button", { name: "Show more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(reply).not.toHaveStyle({ overflow: "hidden" });
+    expect(
+      within(drawer).getByRole("button", { name: "Show less" }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("says what of a long conversation it does not show, with the way to it", () => {
+    const shown = { role: "user", text: "Next", omitted_before: 0 };
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "resolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [
+          { ...shown, index: 0, turn: 1, text: "Hi" },
+          { ...shown, index: 1, turn: 2, steps_unlisted: true },
+          { ...shown, index: 2, turn: 2, role: "agent", steps_unlisted: true },
+          { ...shown, index: 3, turn: 9, omitted_before: 6 },
+        ],
+        links: { session_url: "/dashboard/observe/p1/s", trace_url: null },
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    expect(
+      within(drawer).getByText(/^Any tool calls in 1 turn of this/),
+    ).toBeVisible();
+    const gap = within(drawer).getByText(/^6 turns not shown\./);
+    expect(within(gap).getByRole("link")).toHaveAttribute(
+      "href",
+      "/dashboard/observe/p1/s",
+    );
+  });
+
   it("shows how many more ended badly under a transcript that broke", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -2709,15 +2949,64 @@ describe("live topic conversations", () => {
         links: {},
       },
     });
-    mount({ example: "u1" });
+    mount({ example: "u1", start: "2026-11-25T00:00:00.000Z" });
     const card = screen.getByRole("region", { name: "Ended badly" });
     // This week: the last 7 days, 20 a day.
     expect(within(card).getByText("140")).toBeVisible();
+    expect(card).toHaveTextContent("140 this week");
     expect(within(card).getByTestId("ended-badly-release")).toBeTruthy();
     expect(
       within(card).getByRole("button", { name: "Fix plan" }),
     ).toBeVisible();
   });
+
+  it.each([
+    ["2026-11-24T04:00:00.000Z", "2026-12-01T04:00:00.000Z", "23 this week", 8],
+    // Any other range is named for what it is.
+    [range.start, range.end, "23 in this time range", 14],
+  ])(
+    "counts the ones that ended badly from %s as the page does",
+    (start, end, words, darker) => {
+      // Three of the 23 are of the range's first day, which starts at 04:00:
+      // eight dates, of which the last seven held 20.
+      const bad = [3, 5, 1, 4, 2, 3, 4, 1];
+      h.detail.mockReturnValue({
+        data: detail({
+          series: series.map((point, i) => ({
+            ...point,
+            ended_badly: i < 6 ? 9 : bad[i - 6],
+          })),
+          topic: {
+            outcomes: {
+              resolved: 14,
+              partial: 40,
+              escalated: 2,
+              unresolved: 21,
+            },
+          },
+        }),
+      });
+      h.transcript.mockReturnValue({
+        data: {
+          unit_id: "u1",
+          outcome: "unresolved",
+          topic: { id: "t1", name: "Refund status", lens: "want" },
+          turns: [
+            { index: 0, role: "agent", text: "It is done.", broke: true },
+          ],
+          links: {},
+        },
+      });
+      mount({ example: "u1", start, end });
+      const card = screen.getByRole("region", { name: "Ended badly" });
+      expect(card).toHaveTextContent(words);
+      // The bars of the range are the darker ones.
+      const opacity = [...card.querySelectorAll("[title]")].map(
+        (bar) => getComputedStyle(bar).opacity,
+      );
+      expect(opacity.filter((value) => value === "0.85")).toHaveLength(darker);
+    },
+  );
 
   it("goes to the fix plan from the transcript once the drawer has closed", async () => {
     h.detail.mockReturnValue({
@@ -2765,6 +3054,62 @@ describe("live topic conversations", () => {
     expect(url.searchParams.get("topicBack")).toContain(
       `/dashboard/insights/p1/topics/want/${TID}`,
     );
+  });
+
+  // Partly was a mint close to white here, and another green than the list's.
+  it("draws a sub-topic's outcomes in the Topics list's colours", () => {
+    const sub = (id, name, worse) => ({
+      id,
+      name,
+      sessions: 40,
+      outcomes: { resolved: 20, partial: 20 },
+      measure: { value: 0.5 },
+      worse,
+    });
+    h.detail.mockReturnValue({
+      data: detail({
+        subtopics: [sub("a", "Late refund", true), sub("b", "Quick one")],
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sub-topics" });
+    const bars = within(card).getAllByLabelText(/^Resolved 50%/);
+    expect(bars.map((bar) => bar.getAttribute("data-tone"))).toEqual([
+      null,
+      "calm",
+    ]);
+    const green = palette("light").status.success.solid;
+    expect(bars[0].children[1]).toHaveStyle({
+      backgroundColor: alpha(green, 0.24),
+    });
+  });
+
+  // Three sub-topics held 63 of a topic's 90 sessions, and nothing said so.
+  it("says how many of the topic's sessions are in no sub-topic", () => {
+    const sub = (id, sessions) => ({
+      id,
+      name: id,
+      sessions,
+      outcomes: { resolved: sessions },
+      measure: { value: 1 },
+      worse: false,
+    });
+    const card = (sessions, extra = {}) => {
+      cleanup();
+      h.detail.mockReturnValue({
+        data: detail({
+          topic: { sessions },
+          subtopics: [sub("a", 33), sub("b", 16), sub("c", 14)],
+          ...extra,
+        }),
+      });
+      mount();
+      return screen.getByRole("region", { name: "Sub-topics" });
+    };
+    expect(card(90)).toHaveTextContent("27 sessions are in none of them");
+    const runs = { unit_label: { one: "run", many: "runs" } };
+    expect(card(64, runs)).toHaveTextContent("1 run is in none of them");
+    expect(card(63)).not.toHaveTextContent("in none of them");
   });
 
   it("opens a sub-topic's sessions as Topic › sub-topic, red when worse", () => {

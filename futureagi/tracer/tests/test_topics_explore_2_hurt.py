@@ -327,17 +327,17 @@ SPLIT = {
             "topic_id": "t1",
             "sessions": 1000,
             "cells": [
-                {"v": "v2.4", "sessions": 400, "value": 0.55},
-                {"v": "v2.3", "sessions": 400, "value": 0.91},
-                {"v": "v2.2", "sessions": 20, "value": 0.10},
-                {"v": "__other__", "sessions": 100, "value": 0.20},
-                {"v": "__unset__", "sessions": 80, "value": 0.95},
+                {"v": "v2.4", "sessions": 400, "measured": 400, "value": 0.55},
+                {"v": "v2.3", "sessions": 400, "measured": 400, "value": 0.91},
+                {"v": "v2.2", "sessions": 20, "measured": 20, "value": 0.10},
+                {"v": "__other__", "sessions": 100, "measured": 100, "value": 0.20},
+                {"v": "__unset__", "sessions": 80, "measured": 80, "value": 0.95},
             ],
         },
         {
             "topic_id": "t9",
             "sessions": 500,
-            "cells": [{"v": "v2.4", "sessions": 200, "value": 0.1}],
+            "cells": [{"v": "v2.4", "sessions": 200, "measured": 200, "value": 0.1}],
         },
     ],
     "blocked": None,
@@ -363,6 +363,35 @@ def test_want_candidates(fake_stats):
     assert c["topic_sessions"] == 1000
 
 
+def test_want_candidates_count_the_sessions_with_a_reading(fake_stats):
+    """Votes on few sessions: how many a group has, what it is tested on and
+    what the rest of its topic does are all of its votes."""
+
+    def res(measured):
+        cells = [
+            {"v": "a", "sessions": 500, "measured": measured, "value": 0.4},
+            {"v": "b", "sessions": 400, "measured": 90, "value": 0.1},
+            {"v": "c", "sessions": 9000, "measured": 10, "value": 0.5},
+            {"v": "d", "sessions": 70, "measured": 0, "value": None},
+        ]
+        return {
+            "values": [{"v": v} for v in "abcd"],
+            "rows": [{"topic_id": "t1", "sessions": 9970, "cells": cells}],
+        }
+
+    out = hurt.want_candidates(res(40), PROMPT, {"t1": "T"}, hib=False)
+    [c] = [c for c in out if c["v"] == "a"]
+    assert (c["sessions"], c["measured"], c["topic_sessions"]) == (500, 40, 9970)
+    assert c["rest"] == pytest.approx((0.1 * 90 + 0.5 * 10) / 100)
+    assert fake_stats.fisher[0] == (16, 40, 14, 100)
+    assert fake_stats.wilson[0] == (16, 40)
+    assert c["hurt"] == 16
+    assert c["about_more"] == round(40 * (0.4 - 0.14))
+    # Never on fewer than 30 votes, however many sessions there are.
+    few = hurt.want_candidates(res(29), PROMPT, {"t1": "T"}, hib=False)
+    assert "a" not in [c["v"] for c in few]
+
+
 def test_want_candidates_lower_is_better(fake_stats):
     res = {
         "values": [{"v": "a"}, {"v": "b"}],
@@ -371,8 +400,8 @@ def test_want_candidates_lower_is_better(fake_stats):
                 "topic_id": "t1",
                 "sessions": 100,
                 "cells": [
-                    {"v": "a", "sessions": 50, "value": 0.4},
-                    {"v": "b", "sessions": 50, "value": 0.1},
+                    {"v": "a", "sessions": 50, "measured": 50, "value": 0.4},
+                    {"v": "b", "sessions": 50, "measured": 50, "value": 0.1},
                 ],
             }
         ],
@@ -444,6 +473,7 @@ def cand(tid, key, mag, p=0.001, ratio=None):
         "v": "x",
         "v_label": "x",
         "sessions": 100,
+        "measured": 100,
         "topic_sessions": 1000,
         "value": 0.5,
         "rest": 0.5 + mag,

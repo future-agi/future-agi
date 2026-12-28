@@ -63,6 +63,7 @@ class StampedOverview(FakeOverview):
         self.totals_calls: list[tuple] = []
         self.stamped_daily: list[dict] = []
         self.open_ids: list[str] = []
+        self.cards_before = None
 
     def data_stamp(self, read, version, topics):
         return STAMP
@@ -86,6 +87,10 @@ class StampedOverview(FakeOverview):
     def topic_rows(self, project, lens, *, _context=None, **kwargs):
         self.contexts[lens] = dict(_context or {})
         return super().topic_rows(project, lens, **kwargs)
+
+    def cards(self, project, lens, *, _before_of=None, **kwargs):
+        self.cards_before = _before_of
+        return super().cards(project, lens, **kwargs)
 
     def _open_topics(self, project, lens):
         ids = list(self.open_ids)
@@ -309,12 +314,18 @@ def test_the_week_before_is_read_off_its_totals(
     assert row["previous_sessions"] == 8
     assert row["measure"]["previous"] == pytest.approx(0.25)
     assert (PREVIOUS, kept, STAMP) in stamped.totals_calls
+    # So are both lists' growth, and the card's: none counts them again.
+    for lens in ("want", "short"):
+        assert stamped.contexts[lens]["before_of"]() == 8
+    assert stamped.cards_before() == 8
 
     # Without filters the week before is counted on the window index.
     stamped.totals_calls.clear()
     [row] = _result(auth_client.get(URL, query()))["projects"]
     assert row["previous_sessions"] == 0
     assert [call[0] for call in stamped.totals_calls] == [START_END]
+    assert "before_of" not in stamped.contexts["want"]
+    assert stamped.cards_before is None
 
 
 def test_the_rows_bars_come_off_the_totals_when_they_carry_them(

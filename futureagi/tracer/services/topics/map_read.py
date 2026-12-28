@@ -27,9 +27,11 @@ import contextvars
 import hashlib
 import math
 import threading
+import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -54,7 +56,7 @@ from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import MD5, Cast, RowNumber
 from django.utils import timezone
 
-from tracer.services.topics import pg_memory
+from tracer.services.topics import first_seen, growth, night, pg_memory
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -111,6 +113,16 @@ LINK_LENS = {"want": "short", "short": "want", "feel": "want", "did": "want"}
 # lists What the AI did.
 EXTRA_LINK_LENS = {"want": ("did",)}
 DID_CAPTION = "Showing what the AI did · Group by still applies to the other views"
+# The region of a What the AI did group whose units often fail with no error
+# logged (map_lobes.regions_for).
+QUIET = "failed_quietly"
+# Per project: whether its last map of What the AI did had such a group
+# (``_quiet_expected``).
+QUIET_SEEN = "topics-map-quiet:v1"
+QUIET_SEEN_S = 7 * 24 * 3600
+# The feelings a user's words can show (tracer.models.topics.Feeling); neutral
+# is none.
+FELT = ("satisfied", "confused", "frustrated")
 # One build per project, grouping, layout and hour serves every read of it:
 # the hub map, a topic page, the Explore tile, a group panel and filtered
 # reads. An edit to the grouping's topics or a decided suggestion changes the
@@ -140,7 +152,7 @@ FRESH_STAMP = "fresh"
 STORING_S = 10
 # The stored build's shape: a server that reads another shape must not find
 # this one under its key, nor this server that one.
-BUILDS_PREFIX = "topics-map:v2"
+BUILDS_PREFIX = "topics-map:v3"
 # This week's units by topic and subtopic, kept with a build for a topic
 # page's subtopics (``_focus``) and taken off every answer (``map_model``).
 SUBTOPIC_COUNTS = "_subtopic_counts"
@@ -148,11 +160,12 @@ SUBTOPIC_COUNTS = "_subtopic_counts"
 # (``_pair_counts``), kept with a build for a topic page's counted parts
 # (``_focus``) and taken off every answer.
 PAIR_COUNTS = "_pair_counts"
-# Which build this is, as its fresh stamp names it, and the exact end of its
-# window (its key holds the hour alone).
+# Which build this is, as its fresh stamp names it, the exact end of its
+# window (its key holds the hour alone), and when it was begun.
 BUILD_ID = "_build"
 BUILT_TO = "_built_to"
-PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO})
+BUILT_AT = "_built_at"
+PRIVATE_KEYS = frozenset({SUBTOPIC_COUNTS, PAIR_COUNTS, BUILD_ID, BUILT_TO, BUILT_AT})
 REBUILD_STAMP = "rebuild"
 REBUILD_SLOT_S = 300
 # Background rebuilds at once in one process (``_start_rebuild``); a lapsed
@@ -175,7 +188,6 @@ FULL_POINTS = 6000
 FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
-SHORT_NAME_CHARS = 28
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -189,9 +201,11 @@ STORY_KEYS_MAX = 3
 NEIGHBOURS = 3
 LINKS_TOP = 3
 PARTS_TOP = 3
-GREW = 1.5
 NO_TOOL_SHARE = 0.6
 WANT_MIN_SHARE = 0.01
+# Fewer units than this are too few to call a request's rate bad (as the
+# Topics list judges one, ``analytics.MIN_N``).
+WANT_MIN_UNITS = 30
 ASSIGN_MIN_SIM = {"hash-v1": 0.30, "*": 0.55}
 POINT_FIELDS = (
     "unit_id",
@@ -257,12 +271,16 @@ def plan_dots(
         spp = SPP_STEPS[index]
 
 
-def short_name(name: str) -> str:
-    name = (name or "").strip()
-    if len(name) <= SHORT_NAME_CHARS:
-        return name
-    cut = name[:SHORT_NAME_CHARS].rsplit(" ", 1)[0].rstrip(" ,·:-")
-    return f"{cut or name[:SHORT_NAME_CHARS]}…"
+def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
+    """A summary in ``chars`` (a dot's sentence by default), a long one ended
+    at a word with "…". Text with no space near the end (Chinese, a link) is
+    ended where the room is."""
+    text = (text or "").strip()
+    if len(text) <= chars:
+        return text
+    room = text[:chars]
+    at_word = room.rsplit(None, 1)[0].rstrip(" ,·:;-")
+    return f"{at_word if 2 * len(at_word) > chars else room}…"
 
 
 def _day(at: datetime) -> str:
@@ -503,15 +521,24 @@ def _build_key(project, lens, layout, end) -> str:
     merged or ignored is no longer an island, and a renamed, hidden or merged
     topic reads as it is now: a read after an edit or a decision is never
     served the map from before it."""
-    edits = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    edits = _edits(project, lens)
     return f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+
+
+def _edits(project, lens, *, held: bool = True) -> str:
+    """The part of ``_build_key`` that says how the grouping is now: while a
+    nightly run is under way, without what that adds (``night``), unless
+    ``held`` is off."""
+    suggestions = _open_suggestions(project, lens, held=held)
+    return f"{suggestions}:{_topics_changed(project, lens)}"
 
 
 def _topics_changed(project, lens: str) -> str:
     """A short fingerprint of the grouping's topics and of the edits made to
     it (how many, and the latest), two indexed aggregates, so a cached map
     never outlives a rename, hide, merge, move, undo or decided suggestion.
-    Edits are only ever added, an undo too."""
+    Edits are only ever added, an undo too. The topics of a night under way
+    are out of sight (``night``)."""
     from django.db.models import Max
 
     from tracer.models.topics import Topic, TopicEdit
@@ -519,6 +546,8 @@ def _topics_changed(project, lens: str) -> str:
     parts = []
     for model, field in ((Topic, "updated_at"), (TopicEdit, "at")):
         rows = model.no_workspace_objects.filter(project=project, lens=lens)
+        if model is Topic:
+            rows = night.in_sight(rows)
         found = rows.aggregate(n=Count("id"), at=Max(field))
         at = found.get("at")
         parts.append(f"{found.get('n') or 0}-{at.isoformat() if at else '-'}")
@@ -533,7 +562,11 @@ def _outcome_labels(project, unit: str) -> dict[str, str]:
     return outcome_words(project, unit)
 
 
-def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
+def _meta(project, lens: str, unit: str, day0: datetime) -> dict:
+    """The map's words and days, for the 14 days from ``day0``. A day's name
+    is one date where its 24 hours can touch two, so ``starts_at`` says when
+    the first begins: a range of days is worded by its own first and last
+    date ("Dec 16 – Dec 23" for a week that ends today at noon)."""
     return {
         "lens": lens,
         "lens_label": LENS_LABEL.get(lens, lens),
@@ -544,7 +577,11 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "min_dots": MIN_DOTS,
         "total": 0,
         "total_all": 0,
-        "days": days,
+        # "all sessions +65%", where every unit together moved as well: said
+        # beside a group's own change (``growth.all_words``).
+        "all_change": None,
+        "days": day_names(day0),
+        "starts_at": day0.isoformat(),
         "window": {"this": [WEEK, DAYS - 1], "last": [0, WEEK - 1]},
         "releases": [],
         "highlights": [],
@@ -632,12 +669,13 @@ def _sorting_pct(project) -> float | None:
 
 def _week_counts(
     project, lens, unit, window, this_start, resolve
-) -> tuple[dict[str, dict], int, list[list]]:
-    """``(counts, total_all, subs)``: exact per-cluster counts (this week,
-    last week, this week's outcome buckets and units without a tool call),
-    the units of ``unit`` this week, held by the grouping or not, and this
-    week's units by ``[topic id, subtopic id, units]`` (a topic page's
-    subtopics, ``_focus``).
+) -> tuple[dict[str, dict], tuple[int, int], list[list], int]:
+    """``(counts, all_units, subs, unfelt)``: exact per-cluster counts (this
+    week, last week, this week's outcome buckets and units without a tool
+    call), the units of ``unit`` this week and last week, held by the
+    grouping or not, this week's units by ``[topic id, subtopic id, units]``
+    (a topic page's subtopics, ``_focus``), and those of How users feel the
+    counts leave out (``_felt``), 0 for any other grouping.
 
     One grouped read of the window's facts (as ``store.facts`` reads them),
     each joined to its assignment in the grouping when it has one (Where it
@@ -664,12 +702,19 @@ def _week_counts(
         held &= Q(assignments__topic__isnull=False)
     this = Q(held__started_at__gte=this_start, started_at__gte=this_start)
     last = Q(held__started_at__lt=this_start) | Q(started_at__lt=this_start)
+    if lens == "feel":
+        in_none = this & Q(held__topic_id__isnull=True) & ~Q(feeling__in=FELT)
+        this &= _felt("held__topic_id", "feeling")
+        last &= _felt("held__topic_id", "feeling")
     aggregates = {
         "this": Count("held__fact_id", filter=this),
         "last": Count("held__fact_id", filter=last),
         "no_tool": Count("held__fact_id", filter=this & Q(no_tool=True)),
         "units": Count("id", filter=Q(started_at__gte=this_start, unit=unit)),
+        "units_last": Count("id", filter=Q(started_at__lt=this_start, unit=unit)),
     }
+    if lens == "feel":
+        aggregates["unfelt"] = Count("held__fact_id", filter=in_none)
     for bucket, outcomes in FACT_OUTCOMES.items():
         aggregates[f"o_{bucket}"] = Count(
             "held__fact_id", filter=this & Q(outcome__in=outcomes)
@@ -685,12 +730,14 @@ def _week_counts(
         .annotate(**aggregates)
     )
     counts: dict[str, dict] = {}
-    total_all = 0
+    total_all = total_last = unfelt = 0
     subs: list[list] = []
     for row in rows:
         total_all += row["units"]
+        total_last += row["units_last"]
+        unfelt += row.get("unfelt", 0)
         if not row["this"] and not row["last"]:
-            # The facts the grouping doesn't hold count in total_all only.
+            # The facts the grouping doesn't hold count in the totals only.
             continue
         held_topic = row["held__topic_id"]
         topic_id = str(held_topic) if held_topic else None
@@ -704,7 +751,120 @@ def _week_counts(
         for bucket in BUCKETS:
             entry["mix"][bucket] += row[f"o_{bucket}"]
             entry["mix_last"][bucket] += row[f"l_{bucket}"]
-    return counts, total_all, subs
+    return counts, (total_all, total_last), subs, unfelt
+
+
+def _felt(topic: str, feeling: str) -> Q:
+    """Of How users feel, the units the map draws, by their fields' names: in
+    a topic, or in none though the user's words showed a feeling. A user who
+    showed none is in no topic because there is nothing to sort, so Other
+    does not count them."""
+    return Q(**{f"{topic}__isnull": False}) | Q(**{f"{feeling}__in": FELT})
+
+
+def _short_counts(project, window) -> list[tuple]:
+    """The units of ``window`` that fell short, by what the AI did and what
+    was asked for (``LINK_LENS``): ``(did topic id, asked topic id, units, of
+    them with no error logged)``, for ``_quiet_failures``."""
+    from django.db.models import FilteredRelation
+
+    from tracer.services.topics import store
+
+    def sorted_in(lens: str) -> FilteredRelation:
+        return FilteredRelation(
+            "assignments",
+            condition=Q(
+                assignments__project_id=project.pk,
+                assignments__lens=lens,
+                assignments__deleted=False,
+                assignments__started_at__gte=window[0],
+                assignments__started_at__lt=window[1],
+            ),
+        )
+
+    fell_short = Q(silent_failure=True) | Q(failure_present=True)
+    rows = (
+        store.facts(project, window=window)
+        .filter(fell_short)
+        .annotate(did=sorted_in("did"), asked=sorted_in(LINK_LENS["did"]))
+        .filter(did__topic_id__isnull=False)
+        .order_by()
+        .values_list("did__topic_id", "asked__topic_id")
+        .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
+    )
+    return list(rows)
+
+
+def _named_quiet(project) -> list[str]:
+    """The behaviours that were given the region ``QUIET`` when they were
+    named."""
+    from tracer.models.topics import Topic
+
+    return [
+        str(pk)
+        for pk in Topic.no_workspace_objects.filter(
+            project=project, lens="did", origin_ref__region=QUIET
+        ).values_list("pk", flat=True)
+    ]
+
+
+def _quiet_expected(project) -> bool:
+    """Whether the map being built is likely to have a group that failed
+    quietly: the last one had, or a behaviour was named so. Which groups did
+    is known only from their dots, so this only says whether their failures
+    are worth counting (``_short_counts``) beside the map's other counts."""
+    try:
+        seen = cache.get(f"{QUIET_SEEN}:{project.id}")
+    except Exception:  # noqa: BLE001 - counted after the dots then
+        logger.warning("topics_map_quiet_unreadable", exc_info=True)
+        seen = None
+    return bool(_named_quiet(project)) if seen is None else bool(seen)
+
+
+def _note_quiet(project, had: bool) -> None:
+    try:
+        cache.set(f"{QUIET_SEEN}:{project.id}", had, QUIET_SEEN_S)
+    except Exception:  # noqa: BLE001 - the next build looks at the names
+        logger.warning("topics_map_quiet_unwritable", exc_info=True)
+
+
+def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
+    """``{"n", "name", "share"}``: the week's units that failed with no error
+    logged (a fact's ``silent_failure``, in the rows ``short_counts`` gives:
+    ``_short_counts``) in the groups whose region says so, and the request
+    most of them came with (``LINK_LENS``) with its share of them; no name
+    where most came with none of the topics. None without such a group, and
+    nothing is counted then. A group gets that region from a part of its
+    units, so its size counts the ones that went well too. One given it when
+    it was named ("Said done while it said pending") is of that failure: every
+    unit in it that fell short counts."""
+    from tracer.models.topics import Topic
+
+    groups = {
+        c["id"] for c in clusters if c.get("region") == QUIET and c["kind"] != "other"
+    }
+    _note_quiet(project, bool(groups))
+    if not groups:
+        return None
+    named_so = {resolve(pk) for pk in _named_quiet(project)}
+    asked: Counter = Counter()
+    for did_topic, asked_topic, short, silent in short_counts():
+        group = resolve(str(did_topic))
+        n = short if group in named_so else silent
+        if group in groups and n:
+            asked[str(asked_topic) if asked_topic else OTHER] += n
+    found: dict[str, Any] = {"n": sum(asked.values()), "name": None, "share": 0.0}
+    if not found["n"]:
+        return found
+    top, most = min(asked.items(), key=lambda pair: (-pair[1], pair[0]))
+    name = (
+        None
+        if top == OTHER
+        else Topic.no_workspace_objects.filter(pk=top)
+        .values_list("name", flat=True)
+        .first()
+    )
+    return {**found, "name": name, "share": round(most / found["n"], 4)}
 
 
 def _no_counts() -> dict:
@@ -994,16 +1154,23 @@ def _vectors(base, lens: str, fact_ids: list) -> dict:
     return {row["fact_id"]: row["vector"] for row in rows}
 
 
-def _open_suggestions(project, lens: str) -> str:
-    """A short fingerprint of the lens's open suggestions (one indexed
-    read), so the cached map changes when one is decided."""
+def _open_items(project, lens: str, *, held: bool = True):
+    """The lens's open suggestions; while a nightly run is under way, those
+    there were when it began (``night``), unless ``held`` is off."""
     from tracer.models.topics import TopicReviewItem
 
+    rows = TopicReviewItem.no_workspace_objects.filter(
+        project=project, lens=lens, state="open"
+    )
+    return night.from_before(project, rows) if held else rows
+
+
+def _open_suggestions(project, lens: str, *, held: bool = True) -> str:
+    """A short fingerprint of the lens's open suggestions (one indexed
+    read), so the cached map changes when one is decided."""
     if lens != "want":
         return "-"
-    ids = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).values_list("id", flat=True)
+    ids = _open_items(project, lens, held=held).values_list("id", flat=True)
     joined = "\n".join(sorted(str(pk) for pk in ids))
     return hashlib.sha256(joined.encode()).hexdigest()[:12]
 
@@ -1011,15 +1178,11 @@ def _open_suggestions(project, lens: str) -> str:
 def _emerging_items(project, lens, config) -> list[dict]:
     """Open suggestions of the lens whose centroid was built with the
     embedding model the lens uses now."""
-    from tracer.models.topics import TopicReviewItem
-
     embed_model = getattr(config, "embed_model", "") or ""
     if lens != "want" or not embed_model:
         return []
     items = []
-    rows = TopicReviewItem.no_workspace_objects.filter(
-        project=project, lens=lens, state="open"
-    ).order_by("-sessions", "created_at")
+    rows = _open_items(project, lens).order_by("-sessions", "created_at")
     for item in rows:
         if (getattr(item, "embed_model", "") or "") != embed_model:
             continue
@@ -1328,16 +1491,22 @@ STANDOUT_DOTS = 6
 STANDOUT_LIFT_CAP = 6.0
 
 
-def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
+def _standouts(
+    this_points: list[dict], keys: list[str], *, sessions: bool = True
+) -> dict[str, dict]:
     """cluster_id → the attribute value that stands out most in the group
     against the whole week's dots, ``{key, v, v_label, share}``, for
     the groups that have one (mapdata.js topAttrsOf "more" rows, best score
-    (min(lift, 6) - 1) × share first). One pass over the dots."""
-    label_of: Callable[[str, Any], str] | None
+    (min(lift, 6) - 1) × share first). ``v_label`` says the property with its
+    value (``map_lobes.said_value``); a value it has no words for is passed
+    over. ``sessions``: a dot is a session, whose turn number is its last
+    turn's. One pass over the dots."""
     try:
-        from tracer.services.topics.map_lobes import _value_label as label_of
+        from tracer.services.topics.map_explain import value_key
+        from tracer.services.topics.map_lobes import said_value
     except ImportError:
-        label_of = None
+        return {}
+    raw_of: dict[tuple[str, str], Any] = {}
     weight_all = 0.0
     weight_of: Counter = Counter()
     dots_of: Counter = Counter()
@@ -1357,7 +1526,8 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
             value = attrs.get(key)
             if value is None or isinstance(value, dict | list):
                 continue
-            pair = (key, str(value))
+            pair = (key, value_key(value))
+            raw_of.setdefault(pair, value)
             value_all[pair] += w  # type: ignore[assignment]
             value_of[cid][pair] += w  # type: ignore[assignment]
             dots_with[cid][pair] += 1
@@ -1391,17 +1561,40 @@ def _standouts(this_points: list[dict], keys: list[str]) -> dict[str, dict]:
             ):
                 continue
             score = (min(lift, STANDOUT_LIFT_CAP) - 1) * share
-            if best is None or score > best_score:
-                best, best_score = (pair, share), score
+            if best is not None and score <= best_score:
+                continue
+            # Turns numbered from 0 say one less than how many there were.
+            key = pair[0]
+            from_one = sessions and (key, "0") not in value_all
+            words = said_value(key, raw_of[pair], counts_turns=from_one)
+            if words:
+                best, best_score = (pair, words, share), score
         if best is not None:
-            (key, value), share = best
+            (key, value), words, share = best
             out[cid] = {
                 "key": key,
                 "v": value,
-                "v_label": label_of(key, value) if label_of else value,
+                "v_label": words,
                 "share": round(share, 4),
             }
     return out
+
+
+def _lead_words(lobes: list[dict]) -> str | None:
+    """ "95% in Spanish": the value nearly all of a group carries
+    (``map_lobes``' whole part), with its property; None where it has no such
+    part, or no plain words for it. A part named after a topic of the paired
+    grouping is that topic's name."""
+    whole = next((lobe for lobe in lobes if lobe.get("whole")), None)
+    lead = ((whole or {}).get("top_attrs") or [{}])[0]
+    if not whole or not whole.get("whole_share") or not lead.get("v_label"):
+        return None
+    words = lead["v_label"]
+    if lead.get("key") not in LENS_LABEL:
+        from tracer.services.topics.map_lobes import said_value
+
+        words = said_value(lead.get("key"), lead.get("v"))
+    return f"{_pct(whole['whole_share'])}% {words}" if words else None
 
 
 def answer(
@@ -1409,28 +1602,36 @@ def answer(
     clusters: list[dict],
     unit_label: dict,
     standouts: Mapping[str, dict] | None = None,
+    quiet: Mapping[str, Any] | None = None,
+    all_change: str | None = None,
 ) -> dict | None:
     """The one line above the map, and the part of it that is bad.
     ``standouts`` (cluster_id → its stand-out value) lead the short lens's
-    share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does."""
+    share, as mapdata.js answerOf's ``lc.topAttrs`` "more" row does.
+    ``quiet`` counts the units that failed quietly (``_quiet_failures``).
+    ``all_change``: what every unit did meanwhile, beside a group's growth."""
     many = unit_label["many"]
     live = [c for c in clusters if c["size"] > 0 and not c["flags"]["merged"]]
     if not live:
         return None
     largest = max(live, key=lambda c: (c["size"], c["id"]))
     named = [c for c in live if c["kind"] not in ("other", "emerging")]
+    more = ""
     if lens == "want":
-        candidates = [c for c in named if c["share"] >= WANT_MIN_SHARE]
+        candidates = [
+            c
+            for c in named
+            if c["share"] >= WANT_MIN_SHARE and c["size"] >= WANT_MIN_UNITS
+        ]
         suggested = sum(1 for c in clusters if c["kind"] == "emerging")
+        more = f" · {suggested} suggested" if suggested else ""
         if candidates:
             worst = max(
                 candidates,
                 key=lambda c: (c["outcome_mix"]["unresolved"] / c["size"], c["size"]),
             )
             bad = f"{_pct(worst['outcome_mix']['unresolved'] / worst['size'])}% unresolved"
-            text = f"{worst['name']} · {bad}"
-            if suggested:
-                text += f" · {suggested} suggested"
+            text = f"{worst['name']} · {bad}{more}"
             return {"text": text, "bad": bad, "cluster_id": worst["id"]}
     elif lens == "short":
         failing = [c for c in named if c.get("lobes")]
@@ -1444,21 +1645,21 @@ def answer(
         # it carries, else the request it mostly came from ("Repeated the
         # same answer · 23% Return an item").
         standout = (standouts or {}).get(pick["id"]) or {}
-        wholes = [lobe for lobe in pick.get("lobes") or [] if lobe.get("whole")]
-        whole: dict = wholes[0] if wholes else {}
-        lead = (whole.get("top_attrs") or [{}])[0]
+        lead = _lead_words(pick.get("lobes") or [])
         if standout.get("v_label") and standout.get("share"):
             bad = f"{_pct(standout['share'])}% {standout['v_label']}"
-        elif lead.get("v_label") and whole.get("whole_share"):
-            bad = f"{_pct(whole['whole_share'])}% {lead['v_label']}"
+        elif lead:
+            bad = lead
         elif pick["links"]:
             link = pick["links"][0]
             bad = f"{_pct(link['share'])}% {link['name']}"
         else:
             bad = f"{_fmt(pick['size'])} {many}"
-        text = f"{pick['short_name'] or pick['name']} · {bad}"
-        if pick["prev_size"] and pick["size"] / pick["prev_size"] >= GREW:
+        text = f"{pick['name']} · {bad}"
+        if pick["flags"].get("grew"):
             text += f" · {round(pick['size'] / pick['prev_size'], 1)}x last week"
+            if all_change:
+                text += f" · {all_change}"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "feel":
         # The answer is about the frustrated (mapdata.js answerOf), the
@@ -1476,19 +1677,17 @@ def answer(
             text += f" · mostly {pick['links'][0]['name']}"
         return {"text": text, "bad": bad, "cluster_id": pick["id"]}
     elif lens == "did":
-        failed = [c for c in named if c.get("region") == "failed_quietly"]
-        if failed:
-            n = sum(c["size"] for c in failed)
+        failed = [c for c in named if c.get("region") == QUIET]
+        if failed and quiet and quiet["n"]:
             top = max(failed, key=lambda c: c["size"])
-            bad = _fmt(n)
+            bad = _fmt(quiet["n"])
             text = f"Failed quietly · {bad} {many}"
-            if top["links"]:
-                link = top["links"][0]
-                text += f" · {_pct(link['share'])}% {link['name']}"
+            if quiet.get("name"):
+                text += f" · {_pct(quiet['share'])}% {quiet['name']}"
             return {"text": text, "bad": bad, "cluster_id": top["id"]}
     pick = max(named, key=lambda c: c["size"]) if named else largest
     return {
-        "text": f"{pick['short_name'] or pick['name']} · {_fmt(pick['size'])} {many}",
+        "text": f"{pick['name']} · {_fmt(pick['size'])} {many}{more}",
         "bad": None,
         "cluster_id": pick["id"],
     }
@@ -1513,8 +1712,7 @@ def map_model(
     start, end = window
     day0 = end - timedelta(days=DAYS)
     this_start = end - timedelta(days=WEEK)
-    days = day_names(day0)
-    meta = _meta(project, lens, unit, days)
+    meta = _meta(project, lens, unit, day0)
 
     layout = latest_layout(project, lens)
     if layout is None:
@@ -1560,26 +1758,44 @@ def _hour_build(
     one of the same key (``KEPT_S``) while one rebuild runs in the
     background (``_revalidate``); ``rebuild`` is that rebuild. A build an
     edit, a decision or a new layout overtook while it ran is not kept: its
-    key is never read again, and the one that replaced it stays."""
+    key is never read again, and the one that replaced it stays. While a
+    nightly run is under way the build that is kept is the map as it is, also
+    for a warm; once it is over, that build is the last one until the next is
+    made (``night``)."""
     key = _build_key(project, lens, layout, end)
+    stands = night.standing(project)
+    if not rebuild:
+        held = _held_build(stands, key, end)
+        if held is not None:
+            return held
     read: str | None = None
     if warm:
         # Read before the build: sessions read meanwhile leave a stamp
         # older than the build, so the next warm builds again.
         read = _newest_read(project)
-        kept = None if read is None else _warm_kept(key, read)
+        kept = None if read is None else _warm_kept(key, read, stands.since)
         if kept is not None:
             return kept
     result: dict | None = None if warm or rebuild else cache.get(key)
+    # Whether the last build is not shown for a session removed since.
+    removed = False
     if result is not None:
         fresh, storing = _freshness(key, result)
-        if fresh:
+        # Sessions a nightly run moved between topics are in no part of the
+        # key: a build from before its end has lapsed by that.
+        if fresh and _built_at(result) >= stands.since:
             return result
-        if result.get(BUILT_TO) == end.isoformat() and (storing or _may_rebuild()):
+        removed = stands.shows_removed(_built_at(result))
+        if (
+            result.get(BUILT_TO) == end.isoformat()
+            and not removed
+            and (storing or _may_rebuild())
+        ):
             # Lapsed. The same key holds the same hour, topics and
             # suggestions, so only units read or removed since are wrong in
             # it: served as it is while one rebuild runs, or while the build
-            # that replaces it is being stored.
+            # that replaces it is being stored. Not with a unit removed for
+            # longer than any page shows it.
             if not storing:
                 _revalidate(project, config, lens, unit, layout, end, key)
             return {**result, "meta": {**result["meta"], "refreshing": True}}
@@ -1587,7 +1803,19 @@ def _hour_build(
         # with no thread allowed to build the next: this read's own is built
         # here, as once the build was gone.
         result = None
+    elif not (warm or rebuild):
+        older = _from_before_the_night(project, lens, layout, end)
+        if older is not None and stands.shows_removed(_built_at(older)):
+            older, removed = None, True
+        if older is not None and _may_rebuild():
+            _revalidate(project, config, lens, unit, layout, end, key)
+            return {**older, "meta": {**older["meta"], "refreshing": True}}
+    if removed:
+        return _build_in_turn(
+            project, config, lens, unit, layout, meta, end, key, stands
+        )
     if result is None:
+        began = time.time()
         result = _build(
             project,
             config,
@@ -1618,6 +1846,7 @@ def _hour_build(
             ttl = 60 if sorting else (WARM_TTL_S if warm else CACHE_SECONDS)
             result[BUILD_ID] = uuid.uuid4().hex
             result[BUILT_TO] = end.isoformat()
+            result[BUILT_AT] = began
             # Kept for KEPT_S, fresh for ttl (its stamp): one copy serves
             # both. The stamp goes first, so no read finds the build without
             # it and rebuilds what was just built.
@@ -1631,6 +1860,86 @@ def _hour_build(
             # Not drawable now: the last build is not served in its place.
             _drop_build(key)
     return result
+
+
+def _build_in_turn(
+    project, config, lens, unit, layout, meta, end, key: str, stands: night.Standing
+) -> dict:
+    """The build of ``key`` for a read that may not be shown the last one, for
+    a session removed since: one such read builds it, in the slot of a rebuild
+    in the background (``_revalidate``), and the others wait for that build, as
+    those of a page do (``analytics.serve_last``). Where it failed, or was
+    begun before the removal too, they take turns; where it left no map to
+    draw, or takes too long, each builds its own."""
+    from tracer.services.topics import analytics
+
+    slot = f"{key}:{REBUILD_STAMP}"
+    deadline = time.monotonic() + analytics.REBUILD_LOCK_S
+    while True:
+        token, mine = analytics._take(slot, analytics.LOCK_LIFE_S)
+        if mine is not False or time.monotonic() >= deadline:
+            break
+        analytics._await_release(slot, deadline)
+        made = _kept_build(key)
+        if made is None:
+            break
+        at = _built_at(made)
+        if at >= stands.since and not stands.shows_removed(at):
+            return made
+    with analytics._held(slot, token, REBUILD_SLOT_S) if mine else nullcontext():
+        return _hour_build(project, config, lens, unit, layout, meta, end, rebuild=True)
+
+
+def _built_at(result: dict) -> float:
+    """When what ``result`` was built from was read (``time.time()``)."""
+    return float(result.get(BUILT_AT) or 0.0)
+
+
+def _held_build(stands: night.Standing, key: str, end) -> dict | None:
+    """The build kept under ``key`` while a nightly run holds it as it is
+    (``night.Standing.holds``), kept on until that is over; None without one,
+    and for a map with a topic still sorting in, which follows that as ever."""
+    if not stands.left:
+        return None
+    found = _whole(_kept_build(key), end)
+    if found is None or any(c["flags"].get("sorting") for c in found["clusters"]):
+        return None
+    if not stands.holds(found.get(BUILT_AT)):
+        return None
+    try:
+        cache.touch(key, max(stands.left, KEPT_S))
+    except Exception:  # noqa: BLE001 - it lapses, and is built again
+        logger.warning("topics_map_build_unheld", exc_info=True)
+    if stands.ending:
+        # The next is on its way, as on every page (``analytics.serve_last``).
+        return {**found, "meta": {**found["meta"], "refreshing": True}}
+    return found
+
+
+def _from_before_the_night(project, lens: str, layout, end) -> dict | None:
+    """The build of the map from before the nightly run changed it last; None
+    where a person did since, or none is kept."""
+    edits = night.shown_map(project, lens, _edits(project, lens))
+    if edits is None:
+        return None
+    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{edits}"
+    return _whole(_kept_build(key), end)
+
+
+def _kept_build(key: str) -> dict | None:
+    try:
+        found = cache.get(key)
+    except Exception:  # noqa: BLE001 - it is built again
+        logger.warning("topics_map_build_unreadable", exc_info=True)
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _whole(found: dict | None, end) -> dict | None:
+    """``found`` when it is of the window that ends at ``end``."""
+    if found is None or found.get(BUILT_TO) != end.isoformat():
+        return None
+    return found
 
 
 def _freshness(key: str, result: dict) -> tuple[bool, bool]:
@@ -1728,8 +2037,7 @@ def _revalidate(project, config, lens, unit, layout, end, key: str) -> None:
         with analytics._held(slot, token, REBUILD_SLOT_S):
             try:
                 with pg_memory.parallel_fallback():
-                    days = day_names(end - timedelta(days=DAYS))
-                    meta = _meta(project, lens, unit, days)
+                    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
                     _hour_build(
                         project, config, lens, unit, layout, meta, end, rebuild=True
                     )
@@ -1830,11 +2138,11 @@ def _note_warm_build(key: str, read: str | None) -> None:
         logger.warning("topics_map_warm_stamp_unwritable", exc_info=True)
 
 
-def _warm_kept(key: str, read: str) -> dict | None:
+def _warm_kept(key: str, read: str, since: float) -> dict | None:
     """The build a warm keeps as it is, for WARM_TTL_S more: its own last
-    build of the key, on the same newest read, younger than WARM_REBUILD_S
-    and still named by its fresh stamp. None means build again (any doubt, a
-    cache outage included)."""
+    build of the key, on the same newest read, younger than WARM_REBUILD_S,
+    not from before ``since`` (``night.Standing``) and still named by its fresh
+    stamp. None means build again (any doubt, a cache outage included)."""
     stamp_key = f"{key}:{WARM_STAMP}"
     try:
         stamp = cache.get(stamp_key)
@@ -1845,6 +2153,8 @@ def _warm_kept(key: str, read: str) -> dict | None:
             return None
         result = cache.get(key)
         if not isinstance(result, dict) or not _freshness(key, result)[0]:
+            return None
+        if _built_at(result) < since:
             return None
         if not cache.touch(f"{key}:{FRESH_STAMP}", WARM_TTL_S):
             return None
@@ -1879,7 +2189,7 @@ def warm_project(project, config, end: datetime) -> int:
         layout = latest_layout(project, lens)
         if layout is None:
             continue
-        meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+        meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
         try:
             built = _hour_build(
                 project, config, lens, unit, layout, meta, end, warm=True
@@ -1975,7 +2285,7 @@ def represented_units(
     if config is None or layout is None or not chosen:
         return picked[:limit]
     unit = getattr(config, "unit", "") or "sessions"
-    meta = _meta(project, lens, unit, day_names(end - timedelta(days=DAYS)))
+    meta = _meta(project, lens, unit, end - timedelta(days=DAYS))
     build = _hour_build(project, config, lens, unit, layout, meta, end)
     if build["meta"]["state"] != "ok":
         return picked[:limit]
@@ -1999,6 +2309,8 @@ def represented_units(
             if other_ids:
                 other |= Q(topic_id__in=other_ids)
             rows = rows.filter(other)
+            if lens == "feel":
+                rows = rows.filter(_felt("topic_id", "fact__feeling"))
         elif key in members:
             rows = rows.filter(topic_id__in=members[key])
         else:
@@ -2281,6 +2593,10 @@ def _matched(project, lens, model: dict, unit_ids, week) -> dict:
     )
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        base = store.with_fact_scope(base, project, week).filter(
+            _felt("topic_id", "fact__feeling")
+        )
     matched = base.count() if wanted else 0
     return {
         **model,
@@ -2351,6 +2667,8 @@ def _build(
     base = store.assignments(project, lens, window=(day0, end), include_other=True)
     if lens == "short":
         base = base.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        base = base.filter(_felt("topic_id", "fact__feeling"))
     # The week counts and the paired counts are read beside each other.
     paired_lenses = _paired_lenses(lens)
     got: dict[str, Any] = {}
@@ -2363,12 +2681,31 @@ def _build(
     def read_pairs() -> None:
         got["pairs"] = _pair_counts(project, lens, (this_start, end), paired_lenses)
 
-    analytics.prefetch([read_counts, read_pairs])
-    if "counts" not in got:
-        read_counts()
-    if "pairs" not in got:
-        read_pairs()
-    counts, total_all, subs = got["counts"]
+    def read_fell_short() -> None:
+        # From the hour counts, as the Topics list: a few hundred rows.
+        got["fell_short"] = analytics.fell_short(project, unit, (this_start, end))
+
+    def read_quiet() -> None:
+        got["quiet"] = _short_counts(project, (this_start, end))
+
+    def short_counts() -> list[tuple]:
+        if "quiet" not in got:
+            read_quiet()
+        rows: list[tuple] = got["quiet"]
+        return rows
+
+    reads = {"counts": read_counts, "pairs": read_pairs}
+    if lens == "short":
+        reads["fell_short"] = read_fell_short
+    elif lens == "did" and _quiet_expected(project):
+        # Beside the counts: read after the dots, which say whether a group
+        # failed quietly at all, it was most of the time added.
+        reads["quiet"] = read_quiet
+    analytics.prefetch(list(reads.values()))
+    for part, read_part in reads.items():
+        if part not in got:
+            read_part()
+    counts, (total_all, total_last), subs, unfelt = got["counts"]
     pair_rows = got["pairs"]
     for t in tops:
         counts.setdefault(str(t.id), _no_counts())
@@ -2480,7 +2817,8 @@ def _build(
         dots = dots_of[(key, week)] or 1
         unit_id = str(row["unit_id"])
         own_topic = None if key == OTHER or key.startswith("sug:") else key
-        sub = row.get("sub_topic_id")
+        # One in no topic may name the one it waits for (``night.spot``).
+        sub = row.get("sub_topic_id") if own_topic else None
         sub = str(sub) if sub else None
         if sub and getattr(by_id.get(sub), "parent_id", None) is not None:
             if str(by_id[sub].parent_id) not in members.get(own_topic or "", []):
@@ -2504,7 +2842,7 @@ def _build(
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
-            "summary": (row.get("fact__summary") or "")[:SUMMARY_CHARS],
+            "summary": short_summary(row.get("fact__summary")),
             "sessions": round(size / dots, 1),
             "lobe_id": None,
             "sub_topic_id": sub,
@@ -2538,11 +2876,13 @@ def _build(
         pts,
         sizes_this,
         sizes_last,
-        total,
-        this_start,
+        # A feeling's share is of every unit, those that showed none too.
+        total + unfelt,
+        first_seen.read(project, lens, [t.id for t in (*tops, *merged)]),
         day0,
         meta["days"],
     )
+    all_change = _flag_growth(clusters, total_all, total_last)
     if islands:
         _island_mixes(clusters, pts, islands)
     _flag_since_layout(clusters, by_id, layout)
@@ -2580,17 +2920,40 @@ def _build(
         total_all=total_all,
         unit_label=unit_words(project, unit),
     )
+    meta["all_change"] = (
+        growth.all_words(all_change, meta["unit_label"]["many"]) or None
+    )
     if lens == "short":
+        # The map draws the ones a topic holds; its line counts them all.
+        wrong = max(total, got["fell_short"])
         meta["caption"] = (
             f"Only {meta['unit_label']['many']} where something went wrong · "
-            f"{_fmt(total)} of {_fmt(total_all)}"
+            f"{_fmt(wrong)} of {_fmt(total_all)}"
+        )
+        if wrong > total:
+            meta["caption"] += f" · {_fmt(wrong - total)} in no topic, not drawn"
+    elif unfelt:
+        meta["caption"] = (
+            f"{_fmt(unfelt)} of {_fmt(total_all)} {meta['unit_label']['many']} "
+            "showed no feeling, not drawn"
         )
     if unit_ids is not None:
         meta["matched"] = base.filter(
             started_at__gte=this_start, unit_id__in=list(unit_ids)
         ).count()
-    standouts = _standouts(this_points, keys) if lens == "short" else None
-    meta["answer"] = answer(lens, clusters, meta["unit_label"], standouts)
+    standouts = (
+        _standouts(this_points, keys, sessions=unit == "sessions")
+        if lens == "short"
+        else None
+    )
+    quiet = (
+        _quiet_failures(project, clusters, short_counts, resolve)
+        if lens == "did"
+        else None
+    )
+    meta["answer"] = answer(
+        lens, clusters, meta["unit_label"], standouts, quiet, meta["all_change"]
+    )
 
     if pts:
         bounds: dict | None = {
@@ -2694,21 +3057,19 @@ def _date_of(at) -> str | None:
     return at.astimezone(UTC).date().isoformat()
 
 
-def _cluster(
-    cid, kind, topic, name, size, prev, total, mix, no_tool, this_start, day0, days
-):
-    first_seen = _aware(getattr(topic, "first_seen_at", None)) if topic else None
+def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, seen, day0, days):
+    """``seen``: when the lens's topics were first seen (``first_seen.Seen``)."""
+    week = (day0 + timedelta(days=DAYS - WEEK), day0 + timedelta(days=DAYS))
+    whole = seen.tells_growth({"start": day0, "end": week[0]})
     sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
-    new = bool(first_seen and first_seen >= this_start)
+    new = bool(topic) and seen.new(topic.id, week)
     ref = getattr(topic, "origin_ref", None) if topic else None
     ref = ref if isinstance(ref, dict) else {}
     # A short name given when the group was named ("Said done, was pending"),
-    # else the name cut at a word.
-    shortened = str(ref.get("short_name") or "").strip() or short_name(name)
-    since = None
-    if new and first_seen is not None:
-        since = since_label(first_seen, day0, days)
+    # else its name in full, as every grouping's labels and links have it.
+    shortened = str(ref.get("short_name") or "").strip() or name
+    since = since_label(seen.of(topic.id), day0, days) if new else None
     return {
         "id": cid,
         "kind": kind,
@@ -2725,7 +3086,10 @@ def _cluster(
         "flags": {
             "new": new,
             "no_tool": bool(size and no_tool >= NO_TOOL_SHARE * size),
-            "grew": bool(prev and size / prev >= GREW),
+            # Told once every group is counted (``_flag_growth``).
+            "grew": False,
+            # ``prev_size`` is of a part of last week: more is no growth.
+            "part_before": not whole,
             "handoff_expected": bool(getattr(topic, "expected_handoff", False)),
             "hidden": status == "hidden",
             "merged": status == "merged",
@@ -2742,6 +3106,23 @@ def _cluster(
     }
 
 
+def _flag_growth(clusters: list[dict], units: int, before: int) -> float | None:
+    """Marks the groups that grew, by the rule of the Topics list's Grew chip
+    (``growth``): against the units outside it, of all ``units`` this week and
+    ``before`` last week. Other is no topic, so it is not marked. Returns what
+    every unit did between the two, None where they held, or where the
+    grouping holds only a part of last week."""
+    whole = all(not c["flags"]["part_before"] for c in clusters)
+    for cluster in clusters:
+        if cluster["kind"] == "other":
+            continue
+        found = growth.kind(
+            cluster["size"], cluster["prev_size"], units, before, whole=whole
+        )
+        cluster["flags"]["grew"] = found == growth.GROWN
+    return growth.all_change(units, before) if whole else None
+
+
 def _clusters(
     project,
     lens,
@@ -2755,7 +3136,7 @@ def _clusters(
     sizes_this,
     sizes_last,
     total,
-    this_start,
+    seen,
     day0,
     days=None,
 ):
@@ -2780,7 +3161,7 @@ def _clusters(
             total,
             empty_mix if island else entry["mix"],
             entry["no_tool"],
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2809,7 +3190,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2830,7 +3211,7 @@ def _clusters(
                 total,
                 entry["mix"],
                 entry["no_tool"],
-                this_start,
+                seen,
                 day0,
                 days,
             )
@@ -2868,7 +3249,7 @@ def _clusters(
             total,
             empty_mix,
             0,
-            this_start,
+            seen,
             day0,
             days,
         )
@@ -2931,22 +3312,34 @@ def _emerging(item, day0, days) -> dict:
     """A suggestion's island facts: its review item, sessions this week, its
     14 days of counts lined up with the map's days, the day it was first
     seen, and the topic it would merge into."""
-    suggestion = (
-        getattr(item, "merge_suggestion", None)
-        if getattr(item, "merge_suggestion_id", None)
-        else None
-    )
     return {
         "review_id": str(item.id),
         "first_seen": _seen_day(item, day0, days),
         "sessions": int(item.sessions or 0),
         "daily": _padded_daily(item, days),
-        "merge_into": (
-            {"topic_id": str(suggestion.id), "name": suggestion.name}
-            if suggestion
-            else None
-        ),
+        "merge_into": _merge_into(item),
     }
+
+
+def _merge_into(item) -> dict | None:
+    """The topic a suggestion would merge into, by Review's rule
+    (``views.topics.review._merge_suggestion``): the one stored, or what that
+    was merged into since, while it is an open topic of the lens. None for any
+    other, as nobody can choose it: one a person hid, or one that a nightly run
+    under way has made (``night``)."""
+    from tracer.services.topics import store
+
+    suggested = getattr(item, "merge_suggestion", None)
+    target = store.resolve_topic(suggested) if suggested is not None else None
+    if (
+        target is None
+        or target.deleted
+        or target.lens != item.lens
+        or target.project_id != item.project_id
+        or target.status not in night.OPEN_STATUSES
+    ):
+        return None
+    return {"topic_id": str(target.id), "name": target.name}
 
 
 def _island_since(item, day0, days) -> str | None:
@@ -3098,6 +3491,8 @@ def _pair_counts(project, lens: str, window, paired_lenses) -> list[list]:
     )
     if lens == "short":
         own = own.filter(topic_id__isnull=False)
+    elif lens == "feel":
+        own = own.filter(_felt("topic_id", "fact__feeling"))
     own = own.order_by().values(
         o_fact=F("fact_id"), o_topic=F("topic_id"), o_sub=F("sub_topic_id")
     )

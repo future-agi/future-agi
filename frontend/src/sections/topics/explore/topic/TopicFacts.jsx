@@ -20,7 +20,8 @@ export const FLAGS = [
   [
     "silent_failure",
     "No errors",
-    "These conversations end badly without an error, so only behaviour shows the problem",
+    // What users did, not how the sessions ended: they may all end well.
+    "Users struggle here and no error is logged, so only behaviour shows the problem",
   ],
   ["new", "New", null],
   [
@@ -108,11 +109,13 @@ export function headerChips(
  * The facts row: "Live" while Topics sorts new sessions into this topic,
  * "12,480 sessions · 7% of traffic", "Since Nov 2", then the state chips
  * (`chips`, from headerChips). The "Alert on" chip opens the alert editor
- * through `onAlert`, when given.
+ * through `onAlert`, when given. A project that reads a share of its units
+ * by its setting (`coverageRate` under 1) says so beside the count.
  */
 export default function TopicFacts({
   topic,
   configStatus,
+  coverageRate,
   units = "sessions",
   chips = [],
   onAlert,
@@ -136,11 +139,18 @@ export default function TopicFacts({
     const share = Number.isFinite(topic.share)
       ? ` · ${metric(topic.share, "pct")} of traffic`
       : "";
+    const sampled = coverageRate < 1;
     facts.push({
       id: "sessions",
       label: `${formatCount(topic.sessions)} ${units}${share}`,
-      tip: "Share of all sessions in this time range",
+      tip: `Share of ${sampled ? `the ${units} Topics read` : `all ${units}`} in this time range`,
     });
+    if (sampled)
+      facts.push({
+        id: "read",
+        label: `${metric(coverageRate, "pct")} of ${units} read`,
+        tip: `Topics reads ${metric(coverageRate, "pct")} of this project's ${units}, by its setting. The counts and costs on this page are of those.`,
+      });
   }
   if (Number.isFinite(Date.parse(topic.first_seen_at)))
     facts.push({
@@ -216,6 +226,8 @@ TopicFacts.propTypes = {
   // The project's Topics status (off, previewing, backfilling, live,
   // paused_credits).
   configStatus: PropTypes.string,
+  // The share of the project's units Topics reads, 0 to 1 (its setting).
+  coverageRate: PropTypes.number,
   // The project's unit, many ("sessions", "runs", "calls").
   units: PropTypes.string,
   chips: PropTypes.arrayOf(
