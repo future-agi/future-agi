@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -70,11 +71,19 @@ func capComposedGateway(t *testing.T, extra ...pipeline.Plugin) (*managedTestGat
 	p.SetCapStore(redisstate.NewCapHoldStore(client, prefix))
 	var g *managedTestGateway
 	run := agentbudget.New(agentbudget.Deps{Store: redisstate.NewAgentBudgetStore(client, prefix),
+		Prices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
+			return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
+		},
 		Settings:  agentbudget.Settings{MarkupPercent: 5, HoldTTL: time.Hour, ReserveDefaultOutputTokens: 4096},
 		OrgConfig: func(org string) *tenant.OrgConfig { return g.tenants.Get(org) },
 	})
 	g = newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{extraPlugins: append([]pipeline.Plugin{p, run}, extra...)})
 	g.srv.handlers.SetRunBudget(run)
+	all := maps.Clone(testCatalogModels)
+	sol := *all["openai/gpt-6-sol"] // a model that keeps its output limit, so that small budgets have room for a call
+	sol.SupportedParameters = append([]string{"max_tokens"}, sol.SupportedParameters...)
+	all[sol.ID] = &sol
+	installBillabilityModels(all)(t, g)
 	t.Cleanup(func() { g.srv.handlers.SetRunBudget(nil) })
 	key := g.srv.keyStore.Authenticate(managedOrgKey)
 	cfg := managedOptIn()

@@ -167,6 +167,7 @@ func (e *Engine) process(ctx context.Context, rc *models.RequestContext, provide
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil
 	}
+	models.LeaveBodyLine(ctx)
 	attachInspection(ctx, rc)
 	// Make the authoritative request context available to plugins without
 	// copying correlation fields into client-visible metadata or changing the
@@ -436,8 +437,8 @@ func (e *Engine) RunRequestPlugins(ctx context.Context, rc *models.RequestContex
 // order, and returns the first error, which it records on rc. It is for a
 // handler that receives an answer outside Process (a background response's
 // answer, refreshed on GET), so the plugins named still check that answer
-// before it is served: the guardrail plugin's output checks. No other plugin
-// runs, so nothing is priced, logged or counted again.
+// before it is served (the guardrail plugin's output checks), or book its cost
+// once. No other plugin runs.
 func (e *Engine) RunResponsePlugins(ctx context.Context, rc *models.RequestContext, names ...string) *models.APIError {
 	if rc.Flags.AdmissionDryRun != nil {
 		return nil

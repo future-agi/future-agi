@@ -187,8 +187,29 @@ func (p *GuardrailPlugin) admitSelectedOutput(ctx context.Context, rc *models.Re
 
 // refreshInspection is used only around successful, trusted guardrail work that
 // began with a complete projection. It cannot upgrade an absent/lossy receipt.
+// inspectionStageNotApplicable reports whether the authenticated request has
+// an explicit not-applicable contract for stage, without re-fingerprinting
+// supported payloads.
+func inspectionStageNotApplicable(rc *models.RequestContext, stage Stage) bool {
+	if rc == nil || rc.Inspection == nil {
+		return false
+	}
+	orgID, keyID := rc.Inspection.Principal()
+	if orgID == "" || keyID == "" {
+		return false
+	}
+	contract := rc.Inspection.Contract()
+	if contract.Operation == "" || contract.Reason == "" {
+		return false
+	}
+	if stage == StagePost {
+		return rc.GuardrailOutputUnsupported == "" && contract.Output == models.InspectionNotApplicable
+	}
+	return rc.GuardrailInputUnsupported == "" && contract.Input == models.InspectionNotApplicable
+}
+
 func refreshInspection(rc *models.RequestContext, stage Stage, wasComplete bool) {
-	if wasComplete && !rc.Inspection.IsComplete(inspectionStage(stage), inspectionPayload(rc, stage)) {
-		rc.Inspection.Complete(inspectionStage(stage), inspectionPayload(rc, stage))
+	if wasComplete {
+		rc.Inspection.RefreshComplete(inspectionStage(stage), inspectionPayload(rc, stage))
 	}
 }

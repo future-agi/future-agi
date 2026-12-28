@@ -1,10 +1,14 @@
 package toolrouter
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -32,29 +36,36 @@ var (
 	}
 )
 
-// TestColdCatalogLoadUnderOneSecond verifies that cold decompression + BM25-IDF
-// inverted index build across 2,048+ connectors / 20,000+ tools completes within
-// coldCatalogLoadBudget of process CPU time (avoiding wall-clock scheduler
-// contention flakes when many packages run in parallel).
-func TestColdCatalogLoadUnderOneSecond(t *testing.T) {
-	cpuStart := processCPUTime()
-	wallStart := time.Now()
-	cat, err := LoadFromGzip(embeddedCatalogGz)
-	cpuElapsed := processCPUTime() - cpuStart
-	wallElapsed := time.Since(wallStart)
-	if err != nil {
-		t.Fatalf("LoadFromGzip failed: %v", err)
+// TestColdCatalogLoadIsFast compares the load of the catalog (gunzip, decode, search index)
+// with a fixed piece of similar work, and not with a time: a busy machine slows both. The
+// load takes 11 to 19 times as long, and up to 27 times with the race detector.
+func TestColdCatalogLoadIsFast(t *testing.T) {
+	const limit = 40
+	yardstick := []byte("[" + strings.Repeat(`{"name":"a_tool","description":"what it does","schema":{"type":"object","n":1}},`, 20000) + "0]")
+	load, fixed := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	for range 3 { // the fastest: what else runs only adds time
+		fixed = min(fixed, cpuTimeOf(func() error { return json.Unmarshal(yardstick, new(any)) }, t))
+		embeddedTruthOnce = sync.Once{} // a cold load each time
+		load = min(load, cpuTimeOf(func() error { _, err := LoadFromGzip(embeddedCatalogGz); return err }, t))
 	}
-	measured := cpuElapsed
-	if measured <= 0 {
-		measured = wallElapsed
+	t.Logf("load %v, fixed work %v, ratio %.2f", load, fixed, float64(load)/float64(fixed))
+	if load > limit*fixed {
+		t.Errorf("the catalog loads in %v, more than %d times the fixed work of %v", load, limit, fixed)
 	}
-	t.Logf("Cold LoadFromGzip(%d connectors, %d tools) cpu = %v (wall = %v)",
-		cat.Bundle.ConnectorCount, cat.Bundle.ToolCount, cpuElapsed, wallElapsed)
-	if measured >= coldCatalogLoadBudget {
-		t.Fatalf("cold catalog load cpu = %v (wall = %v), want < %v",
-			cpuElapsed, wallElapsed, coldCatalogLoadBudget)
+}
+
+// cpuTimeOf is the processor time of work, or its time where that is not known.
+func cpuTimeOf(work func() error, t *testing.T) time.Duration {
+	t.Helper()
+	runtime.GC()
+	cpu, start := processCPUTime(), time.Now()
+	if err := work(); err != nil {
+		t.Fatal(err)
 	}
+	if used := processCPUTime() - cpu; used > 0 {
+		return used
+	}
+	return time.Since(start)
 }
 
 // TestAll2235Tools_SchemaValidityAndUniqueness validates every single one of

@@ -241,8 +241,10 @@ def services(monkeypatch):
             "events": [PROMPT_EVENT, LABEL_MOVE, MODEL_EVENT],
         }
 
-    def compare(project, metric, start, end, candidate, balance_on, run=None):
+    def compare(project, metric, start, end, candidate, balance_on, after=None):
         calls["compare"].append((metric, start, end, candidate, balance_on))
+        # What the change held is counted over the level after the onset.
+        assert after == [(ONSET, END)]
         return COMPARISON
 
     def split(project, metric, before, after, segment_key, top=4, run=None):
@@ -390,6 +392,144 @@ def test_a_run_goes_through_every_stage_and_saves_its_snapshot(
     assert services["behaviour"][0][:2] == (T0, END)
 
 
+def _one_a_bucket(observe_project, monkeypatch, values, bucket):
+    """What a run saves of an error rate read from one trace of two spans each
+    ``bucket``, with no change on any lane."""
+    step = explain.STEP[bucket]
+    end = T0 + len(values) * step
+    points = [
+        {"t": T0 + i * step, "value": float(value), "n": 2}
+        for i, value in enumerate(values)
+    ]
+    monkeypatch.setattr(
+        series, "build", lambda *args, **how: {"points": points, "unit": "%"}
+    )
+    monkeypatch.setattr(
+        events,
+        "collect",
+        lambda *args, **how: {"sources": lanes.source_states({}), "events": []},
+    )
+    explanation = _explanation(observe_project)
+    explanation.request = explanations.request_for(
+        {"type": "system_metric", "id": "error_rate"}, "error rate", T0, end, bucket
+    )
+    explanation.save(update_fields=["request"])
+    for run in RUNS[:-1]:
+        run(str(explanation.id))
+    explanations.save(str(explanation.id), now=end + step)
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    return explanation
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_one_trace_an_hour_that_starts_to_fail_is_a_change(
+    observe_project, services, monkeypatch, bucket
+):
+    """Six traces without an error, then six with one: the error rate rose
+    from 0% to 100%, and nothing tracked says why."""
+    failing = [0] * 6 + [100] * 6
+    saved = _one_a_bucket(observe_project, monkeypatch, failing, bucket)
+    change, verdict = saved.result["change"], saved.result["verdict"]
+    assert change["is_noise"] is False
+    assert (change["segments"][0]["mean"], change["onset"]["delta"]) == (0, 100)
+    assert (verdict["kind"], verdict["headline"]) == ("unknown", "Not sure yet")
+    assert saved.result["family"] is None
+    assert saved.truth_status == STILL_TRUE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+@pytest.mark.parametrize(
+    "values",
+    [
+        # Two of six fail, then four of six.
+        [0, 100, 0, 0, 100, 0, 100, 0, 100, 100, 0, 100],
+        # One trace fails and the next ones do not.
+        [0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0],
+    ],
+)
+def test_one_trace_an_hour_that_fails_now_and_then_is_no_change(
+    observe_project, services, monkeypatch, bucket, values
+):
+    saved = _one_a_bucket(observe_project, monkeypatch, values, bucket)
+    assert saved.result["change"]["onset"] is None
+    verdict = saved.result["verdict"]
+    assert (verdict["kind"], verdict["headline"]) == ("noise", "Not a real change")
+    assert saved.result["family"] == "noise"
+    assert saved.truth_status == UNKNOWN
+
+
+@pytest.mark.django_db
+def test_a_few_good_hours_of_one_trace_do_not_end_a_change(
+    observe_project, services, monkeypatch
+):
+    """Ten traces without an error, ten with one, then three without: the rate
+    rose, and three traces are no evidence that it went back."""
+    values = [0] * 10 + [100] * 10 + [0] * 3
+    saved = _one_a_bucket(observe_project, monkeypatch, values, "hour")
+    onset = saved.result["change"]["onset"]
+    assert onset["t"] == (T0 + timedelta(hours=10)).isoformat()
+    assert (saved.truth_status, saved.recovered_at) == (STILL_TRUE, None)
+
+
+@pytest.mark.django_db
+def test_a_saved_answer_keeps_what_its_events_read_left_unchecked(
+    observe_project, services, monkeypatch
+):
+    """The speech models went unread and nothing else changed: the model lane
+    says so, on the saved run as on the read, and the answer never says that
+    nothing changed."""
+    found = {
+        "sources": lanes.source_states(dict.fromkeys(lanes.LANES, "from fixtures")),
+        "events": [],
+        "unchecked": ["speech"],
+    }
+    monkeypatch.setattr(events, "collect", lambda *_, **__: dict(found))
+    explanation = _explanation(observe_project)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    kept = {row["source"]: row for row in explanation.result["lanes"]}
+    assert kept["model"]["unchecked"] == ["speech"]
+    assert "unchecked" not in kept["prompt"]
+    words = {row["source"]: row["word"] for row in explanation.result["sources"]}
+    assert words["model"] == "No change · speech models not checked"
+    assert words["prompt"] == "No change"
+    sentence = explanation.result["verdict"]["sentence"]
+    assert sentence.endswith("but 1 source could only be read in part.")
+
+
+@pytest.mark.django_db
+def test_a_model_lane_known_only_by_unread_speech_is_not_called_not_connected(
+    observe_project, services, monkeypatch
+):
+    """No LLM span names a model and the voice spans went unread: whether
+    the project records speech models is not known, so the lane could not be
+    read, counted once, and is not offered to be connected."""
+    others = [lane for lane in lanes.LANES if lane != "model"]
+    found = {
+        "sources": lanes.source_states(dict.fromkeys(others, "from fixtures")),
+        "events": [],
+        "unchecked": ["speech"],
+    }
+    monkeypatch.setattr(events, "collect", lambda *_, **__: dict(found))
+    explanation = _explanation(observe_project)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    kept = {row["source"]: row["state"] for row in explanation.result["lanes"]}
+    assert kept["model"] == lanes.UNAVAILABLE
+    [model] = [r for r in explanation.result["sources"] if r["source"] == "model"]
+    assert model["state"] == explain.NOT_TESTED
+    assert model["word"] == "Could not be read for this window"
+    sentence = explanation.result["verdict"]["sentence"]
+    assert sentence.endswith("but 1 source could not be read.")
+
+
 @pytest.mark.django_db
 def test_a_metric_the_reads_cannot_split_is_explained_by_timing_alone(
     observe_project, services
@@ -469,6 +609,10 @@ def test_a_cost_change_saves_its_split_into_factors(
     )
     # One read, of the traces' cost and tokens.
     assert len(reads) == 1 and "trace_usage_metrics" in reads[0]
+    # The series is a total of each hour, and the answer says so.
+    explanations.decide(str(explanation.id))
+    explanation.refresh_from_db()
+    assert "cost per hour" in explanation.result["verdict"]["sentence"]
 
 
 @pytest.mark.django_db
@@ -688,6 +832,33 @@ def test_the_truth_holds_until_the_metric_is_back_past_halfway():
     assert explanations.judge(noise, "hour", points, now) == (UNKNOWN, None)
 
 
+def test_a_quiet_hour_of_a_noisy_rise_is_no_recovery():
+    """A cost that rose from 10 to 60 swings far from hour to hour. The truth
+    follows the level it holds: three lower hours in a row that swing as the
+    others do are not the end of it, and a busy hour once it is back does not
+    start it again. It came back where the level did, not at the last run of
+    quiet hours."""
+    rise = {"change": _snapshot_change(before=10.0, after=60.0)}
+    noisy = [60.0, 95.0, 20.0, 88.0, 41.0, 72.0, 18.0, 90.0, 55.0, 66.0, 30.0, 84.0]
+    low = [9.0, 12.0, 8.0, 11.0, 10.0, 13.0, 7.0, 10.0, 12.0, 9.0, 11.0, 10.0]
+
+    def judge(values):
+        points = [
+            {"t": END + timedelta(hours=hour), "value": value, "n": 10}
+            for hour, value in enumerate(values)
+        ]
+        now = END + timedelta(hours=len(values))
+        return explanations.judge(rise, "hour", points, now)
+
+    assert judge([*noisy, *noisy, 31.0, 4.0, 33.0]) == (STILL_TRUE, None)
+    back = END + timedelta(hours=24)
+    assert judge([*noisy, *noisy, *low, *low]) == (RECOVERED, back)
+    spike = [*low[:8], 80.0, *low[9:]]
+    assert judge([*noisy, *noisy, *low, *spike]) == (RECOVERED, back)
+    # Up again and staying there: it stands.
+    assert judge([*noisy, *low, *noisy, *noisy]) == (STILL_TRUE, None)
+
+
 def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
     """A count or a cost that rose reads 0 (or $0) in an hour with no rows:
     such hours never make the number back, so three empty hours at the end
@@ -705,6 +876,36 @@ def test_hours_with_no_rows_are_no_evidence_that_a_rise_came_back():
     # The same hours with rows in them are back.
     held = [{**point, "n": 10} for point in points]
     assert explanations.judge(rise, "hour", held, now) == (RECOVERED, hours[7])
+
+
+def test_a_rate_does_not_recover_in_three_days_of_one_session_each():
+    """A resolution rate fell from 90% to 56%. Three later days with one
+    resolved session each are three sessions, not a recovery; three days of
+    forty are, and so are many days of two that hold forty together."""
+    drop = {"change": _snapshot_change(before=90.0, after=56.0)}
+    down = [(56.0, 40), (54.0, 40), (58.0, 40), (55.0, 40), (57.0, 40)]
+
+    def judge(*later):
+        days = [*down, *later]
+        points = [
+            {"t": ONSET + timedelta(days=i), "value": value, "n": n}
+            for i, (value, n) in enumerate(days)
+        ]
+        now = ONSET + timedelta(days=len(days))
+        return explanations.judge(drop, "day", points, now, fewest=5)
+
+    back = ONSET + timedelta(days=5)
+    assert judge(*[(100.0, 1)] * 3) == (STILL_TRUE, None)
+    assert judge(*[(90.0, 40)] * 3) == (RECOVERED, back)
+    assert judge(*[(100.0, 2), (50.0, 2), (100.0, 2), (100.0, 2)] * 5) == (
+        RECOVERED,
+        back,
+    )
+    # Many days of one, and one of forty at the level it fell to: most of the
+    # sessions since are not back.
+    assert judge(*[(100.0, 1)] * 6, (56.0, 40), *[(100.0, 1)] * 6)[0] == STILL_TRUE
+    # A quiet day once it is back does not undo it.
+    assert judge(*[(90.0, 40)] * 4, (0.0, 1)) == (RECOVERED, back)
 
 
 @pytest.mark.django_db
@@ -898,12 +1099,16 @@ def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
     """A quiet project or eval has no point for an empty bucket. A recheck
     that reads no point, or fewer closed points than a recovery needs, is no
     evidence: a recovery on record keeps its status, its day and its check
-    time instead of turning back to still true."""
+    time instead of turning back to still true. Nor are a rate's hours of one
+    row each."""
     recovered_at = ONSET + timedelta(days=2)
     explanation = _explanation(
         observe_project,
         status=COMPLETED,
-        result={"change": _snapshot_change(before=30.0, after=10.0)},
+        result={
+            "change": _snapshot_change(before=30.0, after=10.0),
+            "series": {"unit": "%"},
+        },
         snapshot_at=END,
         truth_status=RECOVERED,
         truth_checked_at=END,
@@ -919,16 +1124,21 @@ def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
 
     monkeypatch.setattr(series, "build", build)
     # No point at all, then two closed hours still at the changed level and
-    # the open one.
+    # the open one, then five closed hours of one row each.
     hours = [now - timedelta(hours=hour, minutes=30) for hour in (2, 1, 0)]
-    for points in ([], [{"t": t, "value": 10.0, "n": 10} for t in hours]):
+    few = [now - timedelta(hours=hour, minutes=30) for hour in range(5, 0, -1)]
+    for points in (
+        [],
+        [{"t": t, "value": 10.0, "n": 10} for t in hours],
+        [{"t": t, "value": 0.0, "n": 1} for t in few],
+    ):
         short["points"] = points
         assert explanations.recheck(explanation, now=now) == RECOVERED
         explanation.refresh_from_db()
         assert explanation.truth_status == RECOVERED
         assert explanation.recovered_at == recovered_at
         assert explanation.truth_checked_at == END
-    assert len(reads) == 2
+    assert len(reads) == 3
 
 
 @pytest.mark.django_db
@@ -1555,6 +1765,72 @@ def test_the_list_and_detail_say_when_an_explanation_was_saved(
     assert detail["saved_at"] == rows[str(kept.id)]["saved_at"]
     detail = auth_client.get(f"{EXPLANATIONS}{other.id}/").json()["result"]
     assert detail["saved_at"] is None
+
+
+@pytest.mark.django_db
+def test_the_list_and_detail_say_when_the_topic_is_no_longer_there(
+    auth_client, observe_project, licensed
+):
+    """An erased or removed topic has no page to open, nor has one a change
+    of the snapshot names; a hidden one still has its own."""
+    from tracer.models.topics import Topic, TopicStatus
+    from tracer.tests._topics import topic
+
+    erased = topic(observe_project, "Erased")
+    removed = topic(observe_project, "Removed")
+    removed.status, removed.origin_ref = TopicStatus.HIDDEN, {"removed": True}
+    removed.save()
+    hidden = topic(observe_project, "Hidden")
+    hidden.status = TopicStatus.HIDDEN
+    hidden.save()
+
+    def explained(one):
+        metric = {
+            "type": "topic_measure",
+            "id": "resolution_rate",
+            "topic_id": str(one.pk),
+            "lens": one.lens,
+            "name": one.name,
+        }
+        named = [
+            {
+                "id": f"traffic:{t.pk}",
+                "kind": "traffic",
+                "diff": {"topic_id": str(t.pk)},
+            }
+            for t in (erased, hidden)
+        ]
+        row = _explanation(
+            observe_project,
+            status=COMPLETED,
+            result={"verdict": {"headline": HEADLINE}, "events": named},
+            snapshot_at=END,
+        )
+        asked = explanations.request_for(metric, one.name, T0, END, "day")
+        WhyExplanation._base_manager.filter(pk=row.pk).update(request=asked)
+        return row
+
+    rows = {one.name: explained(one) for one in (erased, removed, hidden)}
+    other = _explanation(observe_project, status=COMPLETED, snapshot_at=END)
+    Topic._base_manager.filter(pk=erased.pk).delete()
+
+    listed = auth_client.get(EXPLANATIONS, {"project_id": str(observe_project.id)})
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    said = {
+        row["id"]: row["topic_gone"] for row in listed.json()["result"]["explanations"]
+    }
+    assert said == {
+        str(rows["Erased"].id): True,
+        str(rows["Removed"].id): True,
+        str(rows["Hidden"].id): False,
+        str(other.id): False,
+    }
+    detail = auth_client.get(f"{EXPLANATIONS}{rows['Erased'].id}/").json()["result"]
+    assert detail["topic_gone"] is True
+    detail = auth_client.get(f"{EXPLANATIONS}{rows['Hidden'].id}/").json()["result"]
+    assert detail["topic_gone"] is False
+    named = [event["diff"]["topic_id"] for event in detail["result"]["events"]]
+    assert named == [None, str(hidden.pk)]
 
 
 @pytest.mark.django_db

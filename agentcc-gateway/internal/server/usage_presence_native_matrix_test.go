@@ -137,7 +137,7 @@ func presenceRun(t *testing.T, a upInt2Adapter, surface string, stream, managed 
 	status, body, header := sendManaged(t, g, surface, a.model, stream, false, nil)
 	spent, held := settledAccount(t, g)
 	result := upInt2Result{status: status, calls: int(calls.Load()), native: a.format != "openai" && a.format != "azure", mode: header.Get("x-agentcc-billing-mode"), body: body,
-		spent: spent, held: held, records: g.outbox("org-m")}
+		spent: spent, held: held, estimate: upInt2Estimate(surface), records: g.outbox("org-m")}
 	if status != http.StatusOK || result.calls != 1 {
 		t.Fatalf("dispatch control failed: %+v", result)
 	}

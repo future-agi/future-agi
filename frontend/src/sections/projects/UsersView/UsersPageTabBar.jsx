@@ -15,6 +15,7 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
 import {
   useGetWorkspaceSavedViews,
   useCreateWorkspaceSavedView,
@@ -32,6 +33,7 @@ const UsersPageTabBar = ({
   getConfig,
   applyConfig,
 }) => {
+  const { canEdit } = useObserveProjectPermissions();
   const { data: savedViewsData } = useGetWorkspaceSavedViews(USERS_TAB_TYPE);
   const customViews = useMemo(
     () => savedViewsData?.custom_views ?? [],
@@ -111,6 +113,11 @@ const UsersPageTabBar = ({
         onSuccess: () => {
           if (activeTab === `view-${viewId}`) onTabChange?.(ALL_USERS_KEY);
         },
+        onError: (err) =>
+          enqueueSnackbar(
+            getRequestErrorMessage(err, "Failed to delete view"),
+            { variant: "error" },
+          ),
       });
     },
     [deleteSavedView, activeTab, onTabChange],
@@ -201,53 +208,58 @@ const UsersPageTabBar = ({
               onContextMenu={(x, y, id) => setRenamingId(id)}
               onRenameSubmit={handleRenameSubmit}
               onRenameCancel={() => setRenamingId(null)}
+              canManage={canEdit}
             />
           ))}
         </Box>
 
         {/* Create view button */}
-        <CustomTooltip
-          show
-          title="Save current view"
-          placement="bottom"
-          arrow
-          size="small"
-          type="black"
-        >
-          <ButtonBase
-            data-create-view-btn
-            onClick={(e) => setSaveViewAnchor(e.currentTarget)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              height: 26,
-              width: 26,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "4px",
-              bgcolor: "background.paper",
-              flexShrink: 0,
-              "&:hover": { bgcolor: "background.neutral" },
-            }}
+        {canEdit && (
+          <CustomTooltip
+            show
+            title="Save current view"
+            placement="bottom"
+            arrow
+            size="small"
+            type="black"
           >
-            <Iconify
-              icon="solar:add-linear"
-              width={14}
-              sx={{ color: "text.primary" }}
-            />
-          </ButtonBase>
-        </CustomTooltip>
+            <ButtonBase
+              data-create-view-btn
+              onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                height: 26,
+                width: 26,
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: "4px",
+                bgcolor: "background.paper",
+                flexShrink: 0,
+                "&:hover": { bgcolor: "background.neutral" },
+              }}
+            >
+              <Iconify
+                icon="solar:add-linear"
+                width={14}
+                sx={{ color: "text.primary" }}
+              />
+            </ButtonBase>
+          </CustomTooltip>
+        )}
       </Box>
 
-      <SaveViewPopover
-        anchorEl={saveViewAnchor}
-        open={Boolean(saveViewAnchor)}
-        onClose={() => setSaveViewAnchor(null)}
-        onSave={handleSaveViewConfirm}
-        isLoading={isSavingView}
-        existingNames={customViews.map((v) => v.name)}
-      />
+      {canEdit && (
+        <SaveViewPopover
+          anchorEl={saveViewAnchor}
+          open={Boolean(saveViewAnchor)}
+          onClose={() => setSaveViewAnchor(null)}
+          onSave={handleSaveViewConfirm}
+          isLoading={isSavingView}
+          existingNames={customViews.map((v) => v.name)}
+        />
+      )}
     </Box>
   );
 };

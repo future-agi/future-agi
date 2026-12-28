@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
@@ -313,14 +314,14 @@ func newSSRFSafeHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		DialContext:           ssrfSafeDialContext(),
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          32,
 		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
-	}
+	})
 	return &http.Client{
 		Timeout:       timeout,
 		Transport:     transport,

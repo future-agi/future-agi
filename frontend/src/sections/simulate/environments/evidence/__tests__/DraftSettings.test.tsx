@@ -181,6 +181,27 @@ describe("DraftSettings", () => {
     });
   });
 
+  it("keeps the topic the picks are from, and names the suite after it", async () => {
+    post.mockResolvedValue({ data: { id: IMPORT } });
+    observe(2, {
+      topic: {
+        topic_id: "t1",
+        name: "Refund status",
+        filters: "Status is ERROR",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create 2 drafts" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0]).toEqual([
+      BASE,
+      expect.objectContaining({
+        ids: ["s1", "s2"],
+        topic: { topic_id: "t1", filters: "Status is ERROR" },
+        suite: "Refund status",
+      }),
+    ]);
+  });
+
   it("sends a select-all as the filter selection, not ids", async () => {
     post.mockResolvedValue({ data: { id: IMPORT } });
     const selection = {
@@ -330,6 +351,42 @@ describe("DraftSettings", () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(IMPORT));
     expect(post).toHaveBeenCalledTimes(3);
     expect(post.mock.calls[2][0]).toBe(`${BASE}${IMPORT}/draft/`);
+  });
+
+  it("says why none of the picks can be drafted, and offers no Retry", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        id: IMPORT,
+        cases: [
+          { id: "a", status: "duplicate", reason: "" },
+          { id: "b", status: "duplicate", reason: "" },
+          {
+            id: "c",
+            status: "unavailable",
+            reason: "No retained session or call with this id",
+          },
+        ],
+      },
+    });
+    const { onCreated, onBack } = observe(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Create 3 drafts" }));
+
+    const alert = await screen.findByTestId("nothing-to-draft");
+    expect(alert).toHaveTextContent("None of these sessions can be drafted.");
+    expect(alert).toHaveTextContent("2: Already in this environment");
+    expect(alert).toHaveTextContent(
+      "1: No retained session or call with this id",
+    );
+    // Drafting is not asked for, only to be refused.
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Create 3 drafts" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("shows a refused create inline, never as a code", async () => {

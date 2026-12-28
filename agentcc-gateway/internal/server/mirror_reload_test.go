@@ -69,6 +69,8 @@ func TestMirrorLimitHoldsAcrossConfigReload(t *testing.T) {
 		t.Helper()
 		yaml := fmt.Sprintf(`admin:
   token: %s
+auth:
+  enabled: false
 providers:
   openai:
     base_url: %q

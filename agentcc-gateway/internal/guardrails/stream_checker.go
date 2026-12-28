@@ -29,6 +29,10 @@ type StreamGuardrailChecker struct {
 	textLen           int                      // the length of all texts
 	lastCheckLen      int
 	pendingDisclaimer string
+	// observed holds deduplicated non-blocking (log/warn) and disclaimer matches
+	// from incremental/final checks so they are recorded once in GuardrailResults.
+	observed     []models.GuardrailResult
+	observedSeen map[string]struct{}
 	// arguments is what the checks read in the request's tool calls'
 	// arguments, shared by every check of the stream: the request is the
 	// same at each one.
@@ -125,6 +129,62 @@ func (r *StreamCheckResult) StoreBlock(rc *models.RequestContext) {
 	// name the check that blocked rather than an earlier logged one.
 	rc.SetMetadata("guardrail_name", name)
 	rc.SetMetadata("guardrail_action", "blocked")
+}
+
+func (sc *StreamGuardrailChecker) recordObserved(result *PipelineResult) {
+	if sc == nil || result == nil || len(result.Triggered) == 0 {
+		return
+	}
+	if sc.observedSeen == nil {
+		sc.observedSeen = make(map[string]struct{})
+	}
+	for _, tg := range result.Triggered {
+		action := actionString(tg.Action)
+		key := tg.Name + "\x00" + action
+		if _, exists := sc.observedSeen[key]; exists {
+			continue
+		}
+		sc.observedSeen[key] = struct{}{}
+		outcome := "logged"
+		if tg.Action == ActionWarn {
+			outcome = "warned"
+		} else if tg.Action == ActionBlock && sc.failureAction == "disclaimer" {
+			outcome = "disclaimer"
+		}
+		sc.observed = append(sc.observed, models.GuardrailResult{
+			Name:    tg.Name,
+			Action:  action,
+			Score:   tg.Score,
+			Message: tg.Message,
+			Outcome: outcome,
+		})
+	}
+}
+
+// StoreMatches copies deduplicated non-blocking (log/warn) and disclaimer
+// guardrail matches recorded during streaming into rc.GuardrailResults once.
+func (sc *StreamGuardrailChecker) StoreMatches(rc *models.RequestContext) {
+	if sc == nil || rc == nil || len(sc.observed) == 0 {
+		return
+	}
+	existing := make(map[string]struct{}, len(rc.GuardrailResults))
+	for _, r := range rc.GuardrailResults {
+		existing[r.Name+"\x00"+r.Action] = struct{}{}
+	}
+	added := false
+	for _, r := range sc.observed {
+		key := r.Name + "\x00" + r.Action
+		if _, dup := existing[key]; dup {
+			continue
+		}
+		existing[key] = struct{}{}
+		r.Message = sanitizeDiagnosticMessage(rc, r.Message)
+		rc.GuardrailResults = append(rc.GuardrailResults, r)
+		added = true
+	}
+	if added {
+		rc.Flags.GuardrailTriggered = true
+	}
 }
 
 // ProcessChunk accumulates text from a stream chunk and runs guardrails
@@ -236,11 +296,18 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 
 	result := sc.engine.RunPost(withCache(ctx, sc.arguments), input, sc.rulePolicy, sc.requestPolicy)
 	if !result.Blocked {
+		sc.recordObserved(result)
 		return &StreamCheckResult{}
 	}
 
+	// Pick the blocking rule's own message rather than an earlier warn/log rule.
 	msg := "Content blocked by streaming guardrail"
-	if len(result.Triggered) > 0 {
+	for _, tg := range result.Triggered {
+		if tg.Action == ActionBlock && tg.Message != "" {
+			msg = tg.Message
+		}
+	}
+	if msg == "Content blocked by streaming guardrail" && len(result.Triggered) > 0 && result.Triggered[0].Message != "" {
 		msg = result.Triggered[0].Message
 	}
 
@@ -251,6 +318,7 @@ func (sc *StreamGuardrailChecker) runCheck(ctx context.Context) *StreamCheckResu
 	)
 
 	if sc.failureAction == "disclaimer" {
+		sc.recordObserved(result)
 		disclaimer := "\n\n[Content warning: " + msg + "]"
 		if sc.pendingDisclaimer == "" {
 			sc.pendingDisclaimer = disclaimer

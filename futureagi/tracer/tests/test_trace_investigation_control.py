@@ -17,6 +17,7 @@ from tracer.models.trace_investigation import (
 )
 from tracer.models.trace_scan import TraceScanConfig, TraceScanResult
 from tracer.queries.grouping import GroupingSnapshotError, export_grouping_snapshot
+from tracer.services.project_deletion import soft_delete_projects
 from tracer.services.trace_investigation import (
     InvestigationConflict,
     InvestigationNotFound,
@@ -799,3 +800,40 @@ def test_internal_endpoint_requires_service_auth_and_accepts_hex_span_id(
     )
     assert response.status_code == 200
     assert response.json()["accepted_events"] == 1
+
+
+@override_settings(ERROR_FEED_OMEGA_DELAY_SECONDS=0)
+def test_soft_delete_project_disables_scan_config_and_cancels_waiting_jobs(
+    observe_project,
+):
+    config = _configure(observe_project)
+    record_trace_notifications(deliveries=[_delivery(observe_project, offset=1)])
+
+    soft_delete_projects(Project.objects.filter(id=observe_project.id), "observe")
+
+    config.refresh_from_db()
+    assert config.enabled is False
+    job = TraceInvestigationJob.no_workspace_objects.get(project_id=observe_project.id)
+    assert job.state == TraceInvestigationJobState.CANCELLED
+
+    response = claim_due_investigations(
+        worker_id="node-1", engine_version="omega-v1", limit=5
+    )
+    assert response == {"claims": []}
+    assert not TraceInvestigationAttempt.no_workspace_objects.filter(job=job).exists()
+
+
+@override_settings(ERROR_FEED_OMEGA_DELAY_SECONDS=0)
+def test_claim_skips_deleted_observe_project_even_with_enabled_config(
+    observe_project,
+):
+    _configure(observe_project)
+    record_trace_notifications(deliveries=[_delivery(observe_project, offset=1)])
+    Project.no_workspace_objects.filter(id=observe_project.id).update(deleted=True)
+
+    response = claim_due_investigations(
+        worker_id="node-1", engine_version="omega-v1", limit=5
+    )
+    assert response == {"claims": []}
+    job = TraceInvestigationJob.no_workspace_objects.get(project_id=observe_project.id)
+    assert not TraceInvestigationAttempt.no_workspace_objects.filter(job=job).exists()

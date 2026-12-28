@@ -77,14 +77,19 @@ func (u *ikmUpstream) count() int {
 // (priced); model_map
 // sends mapped-alias to openai, and a router target sends routed-alias to
 // openai as m-listed. With solo set, the only provider is "solo", listing
-// solo-listed, and there is no catalogue.
-func ikmGateway(t *testing.T, up *ikmUpstream, solo bool) *Server {
+// solo-listed, and there is no catalogue. groups, when given, are the models
+// that the key's access group allows.
+func ikmGateway(t *testing.T, up *ikmUpstream, solo bool, groups ...string) *Server {
 	t.Helper()
 	off := false
 	cfg := config.DefaultConfig()
 	cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "ikm-internal", Key: ikmInternalKey, Owner: "futureagi-backend", KeyType: "internal"}}
+	if len(groups) > 0 {
+		cfg.Auth.Keys[0].Metadata = map[string]string{"access_groups": "g1"}
+		cfg.Routing.AccessGroups = config.AccessGroupsConfig{"g1": {Models: groups}}
+	}
 	if solo {
 		cfg.Providers["solo"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "operator-solo-key", APIFormat: "openai", Models: []string{"solo-listed"}, AutoDiscover: &off}
 	} else {

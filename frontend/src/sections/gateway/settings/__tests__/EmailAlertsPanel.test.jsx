@@ -34,6 +34,9 @@ vi.mock("../EmailAlertDialog", () => ({
     ) : null;
   },
 }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 15 }),
+}));
 vi.mock("../hooks/useEmailAlerts", () => ({
   useEmailAlerts: () => ({ data: state.alerts, isLoading: state.isLoading }),
   useUpdateEmailAlert: () => ({ mutate: state.update }),
@@ -162,6 +165,58 @@ describe("Email alerts on General", () => {
     );
   });
 
+  it("says above the table, whole, which alerts use an unverified certificate", () => {
+    state.alerts = [
+      { ...ALERT, last_error: null, certificate_unverified: true },
+      { ...ALERT, id: "a2", name: "Budgets", certificate_unverified: true },
+      { ...ALERT, id: "a3", name: "Latency", certificate_unverified: false },
+    ];
+    render(<EmailAlertsCard />);
+    expect(
+      screen.getByTestId("gateway-email-alerts-certificate"),
+    ).toHaveTextContent(
+      /^Errors to on-call, Budgets: The mail server's certificate .* setting changes\.$/,
+    );
+    const Name = column("Name").cellRenderer;
+    render(<Name data={state.alerts[0]} />);
+    expect(screen.getByText("Certificate not verified")).toBeInTheDocument();
+  });
+
+  it("names the alerts whose last email the server did not confirm", () => {
+    state.alerts = [
+      { ...ALERT, last_error: null, delivery_unconfirmed: true },
+      {
+        ...ALERT,
+        id: "a2",
+        name: "Budgets",
+        provider: "resend",
+        certificate_unverified: true,
+        delivery_unconfirmed: true,
+      },
+      { ...ALERT, id: "a3", name: "Latency", delivery_unconfirmed: false },
+    ];
+    render(<EmailAlertsCard />);
+    const said = screen
+      .getAllByText(/has not confirmed it yet\. Check the inbox\./)
+      .map((alert) => alert.textContent);
+    expect(said).toEqual([
+      "Errors to on-call: The mail server took the last email and has not confirmed it yet. Check the inbox.",
+      "Budgets: The email provider took the last email and has not confirmed it yet. Check the inbox.",
+    ]);
+    const Name = column("Name").cellRenderer;
+    render(<Name data={state.alerts[1]} />);
+    expect(
+      screen.getByText("Certificate not verified. Last email not confirmed"),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing of certificates when each one is verified", () => {
+    render(<EmailAlertsCard />);
+    expect(
+      screen.queryByTestId("gateway-email-alerts-certificate"),
+    ).not.toBeInTheDocument();
+  });
+
   it("warns when no Temporal worker is there to send event emails", () => {
     state.alerts = [{ ...ALERT, delivery_worker_available: false }];
     render(<EmailAlertsCard />);
@@ -195,6 +250,22 @@ describe("Email alerts on General", () => {
     expect(state.snackbars).toEqual([
       { message: "Test email sent", variant: "success" },
     ]);
+  });
+
+  it("does not call a test sent that the mail server did not confirm", async () => {
+    const user = userEvent.setup();
+    const message = "The mail server took the test email.";
+    state.test = vi.fn((_vars, { onSuccess }) =>
+      onSuccess({ status: true, result: { message, unconfirmed: true } }),
+    );
+    render(<EmailAlertsCard />);
+    renderActions();
+    await user.click(
+      screen.getByRole("button", {
+        name: "Send a test email for Errors to on-call",
+      }),
+    );
+    expect(state.snackbars).toEqual([{ message, variant: "warning" }]);
   });
 
   it("deletes a saved alert from its row", async () => {

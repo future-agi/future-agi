@@ -1,8 +1,13 @@
 package reqopts
 
 import (
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 func TestExtraBodyHoist(t *testing.T) {
@@ -41,6 +46,16 @@ func TestExtraBodyHoist(t *testing.T) {
 			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.stream"},
 		{name: "session_id only in extra_body", fields: `"extra_body":{"session_id":"s"}`,
 			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.session_id"},
+		{name: "another spelling is the exact name", fields: `"extra_body":{"Top_K":3,"Models":["b"],"Session_ID":"s"}`,
+			check: func(t *testing.T, res Result, extra map[string]string) {
+				if !reflect.DeepEqual(res.Options.Models, []string{"b"}) || !reflect.DeepEqual(extra, map[string]string{"top_k": "3"}) {
+					t.Errorf("options = %+v, body extras = %v", res.Options, extra)
+				}
+			}},
+		{name: "metadata in another spelling", fields: `"extra_body":{"Metadata":{"a":"1"}}`,
+			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.metadata"},
+		{name: "conflicting value in another spelling", fields: `"temperature":0.5,"extra_body":{"Temperature":0.7}`,
+			wantCode: CodeExtraBodyConflict, wantParam: "extra_body.temperature"},
 		{name: "model differs", fields: `"extra_body":{"model":"other"}`, wantCode: CodeExtraBodyConflict, wantParam: "extra_body.model"},
 		{name: "not an object", fields: `"extra_body":["x"]`, wantCode: CodeInvalidExtraBody, wantParam: "extra_body"},
 		{name: "null", fields: `"extra_body":null`, wantCode: CodeInvalidExtraBody, wantParam: "extra_body"},
@@ -84,5 +99,16 @@ func TestExtraBodyTypedFieldBecomesTyped(t *testing.T) {
 	}
 	if !req.Stream || req.StreamOptions == nil || !req.StreamOptions.IncludeUsage {
 		t.Fatal("hoisting dropped the stream settings the handler had set")
+	}
+}
+
+// The gateway reads each of these fields of a chat body by its name.
+func TestChatFieldsAreReadInEverySpelling(t *testing.T) {
+	exactOnly := map[string]bool{"model": true, "messages": true, "stream": true, "session_id": true}
+	names := append(slices.Collect(maps.Keys(managedChatAllowlist)), append(routingKeys[:], extraBodyKey)...)
+	for _, name := range names {
+		if got := string(models.ChatOneKey([]byte(`{"` + strings.ToUpper(name) + `":1}`))); !exactOnly[name] && got != `{"`+name+`":1}` {
+			t.Errorf("%s is not in the fields of a chat body: %s", name, got)
+		}
 	}
 }

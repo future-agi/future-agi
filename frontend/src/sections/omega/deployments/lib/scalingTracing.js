@@ -111,6 +111,16 @@ export const DEFAULT_SCALING = Object.freeze({
 });
 
 /**
+ * True when the `limits` in a deployment's detail say what the server takes for
+ * it: whose limit the number is, or that scaling is not set up. A number alone
+ * can be another one than the server takes, for a deployment that kept more
+ * than the plan has, for example.
+ */
+export const saysReplicaLimit = (limits) =>
+  ["server", "plan"].includes(limits?.limitedBy) ||
+  limits?.maxReplicas === null;
+
+/**
  * How many replicas a deployment may have here. `limit` is the server's own
  * word (lib/useDeploymentLimits.js): a number, null when scaling is not set up
  * there, undefined when it says nothing. With `limitedBy` "plan" it is what the

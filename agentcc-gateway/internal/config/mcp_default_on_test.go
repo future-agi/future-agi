@@ -76,6 +76,9 @@ func TestLoadMCPKeyAwareDefault(t *testing.T) {
 				"AGENTCC_MCP_K2_APPS_ENABLED", "AGENTCC_MCP_CATALOG_ENABLED", "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
 				EnvDeploymentEnvironment, EnvHostedMCPQualification, EnvHostedToolsQualification, "CLOUD_DEPLOYMENT")
 			t.Setenv(EnvDeploymentProfile, tc.profile)
+			if tc.profile != "hosted" {
+				t.Setenv("AGENTCC_AUTH_ENABLED", "false")
+			}
 			t.Setenv(EnvMCPStateKeys, tc.env)
 			t.Setenv("MCP_DEFAULT_STATE_KEY", current)
 			t.Setenv("MCP_DEFAULT_EMPTY_KEY", "")

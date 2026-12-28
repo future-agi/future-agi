@@ -80,6 +80,17 @@ describe("key reveal without own-provider models", () => {
     ).toBeInTheDocument();
   });
 
+  it("names the failing provider, and does not ask for one that is already there", () => {
+    state.providers = [
+      { name: "team", pushed: true, status: "unhealthy", healthy: false, request_count: 20, models: ["model-b"] },
+    ];
+    const reveal = within(renderReveal());
+    expect(
+      reveal.getByText(/Most recent requests to your own providers failed/),
+    ).toBeInTheDocument();
+    expect(reveal.queryByText(/no own-provider models/)).toBeNull();
+  });
+
   it("still names the access lists when they exclude every configured route", () => {
     state.managedStatus = { data: CREDITS_READY };
     state.providers = [

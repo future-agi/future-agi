@@ -8,6 +8,7 @@ import Section from "src/components/section";
 import { useCanManageDeployments } from "src/sections/omega/code/manageRole";
 
 import DeployIcon from "../components/DeployIcon";
+import { deleteFailureOf } from "../lib/holdState";
 import {
   ASK_AN_ADMIN,
   DELETE_CONSEQUENCE,
@@ -20,6 +21,9 @@ const CARDS = [
     title: "Pause or restart",
     testId: "settings-run",
     text: "Pause shuts the agent down until you start it again, and keeps its settings, revisions and stored runs. Restart starts the same revision afresh.",
+    // Nobody knows what is left of it.
+    textAfterDelete:
+      "Pause shuts the agent down until you start it again. Restart starts the same revision afresh.",
     kinds: ["pause", "start", "resume", "restart"],
   },
   {
@@ -110,7 +114,8 @@ export default function SettingsTab({ deployment, onDeleted }) {
           >
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
               <Typography typography="s2" color="text.secondary">
-                {card.text}
+                {(deleteFailureOf(deployment) && card.textAfterDelete) ||
+                  card.text}
               </Typography>
               <Box
                 sx={{

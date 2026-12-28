@@ -104,7 +104,7 @@ export default function HubFirstVisitStrip({ onHide, children }) {
     <Box sx={{ px: { xs: 1.5, sm: 3 }, pb: 1.5, flexShrink: 0 }}>
       <Box
         role="note"
-        aria-label="How Topics, Ask and Reports fit together"
+        aria-label="How the Topics, Ask and Insights tabs fit together"
         sx={{
           display: "flex",
           alignItems: "center",

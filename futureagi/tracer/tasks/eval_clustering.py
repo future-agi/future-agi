@@ -128,21 +128,24 @@ def cluster_eval_results_task(project_id: str):
 
     Terminating on an empty fetch is safe because every row that clusters leaves
     a junction row carrying its ``eval_logger_id`` and so drops out of the next
-    fetch. A row whose clustering *throws* does not — that tail is caught by
-    ``clustered == 0``, which stops the loop and surfaces the failing downstream
-    dependency rather than letting it spin.
+    fetch. A row whose clustering *throws* does not. One the database refuses is
+    left out of the batches after it, so the rows behind it still get their turn;
+    any other is caught by ``clustered == 0``, which stops the loop and surfaces
+    the failing downstream dependency rather than letting it spin.
     """
     from tracer.utils.eval_clustering import cluster_eval_results
 
     close_old_connections()
 
     clustered = new_clusters = assigned = 0
+    refused: set[str] = set()
     for _ in range(_MAX_DRAIN_BATCHES):
-        summary = cluster_eval_results(project_id)
+        summary = cluster_eval_results(project_id, skip=refused)
         clustered += summary.clustered
         new_clusters += summary.new_clusters
         assigned += summary.assigned
-        if summary.fetched == 0 or summary.clustered == 0:
+        refused.update(summary.refused)
+        if summary.fetched == 0 or not (summary.clustered or summary.refused):
             break
     else:
         # Ran the whole backstop without the fetchable set emptying — the backlog
@@ -162,6 +165,7 @@ def cluster_eval_results_task(project_id: str):
         clustered=clustered,
         new_clusters=new_clusters,
         assigned=assigned,
+        refused=len(refused),
     )
     return {
         "clustered": clustered,

@@ -76,6 +76,9 @@ export function useModeration({
   onYanked,
 }) {
   const [action, setAction] = useState(null);
+  // The box keeps the version it was opened for: the page behind it goes to
+  // another one when this one was yanked in the meantime.
+  const [chosen, setChosen] = useState(null);
   const [choice, setChoice] = useState("");
   const [note, setNote] = useState("");
   const [showLikers, setShowLikers] = useState(false);
@@ -86,7 +89,7 @@ export function useModeration({
   const unyank = useMaintainerUnyank(publisher, entry.name);
   const likers = useLikers(publisher, entry.name, showLikers);
   const onVersion = action === "yank" || action === "unyank";
-  const spec = action && (!onVersion || version) ? ACTIONS[action] : null;
+  const spec = action && (!onVersion || chosen) ? ACTIONS[action] : null;
   const pending = entryAction.isPending || yank.isPending || unyank.isPending;
   const error = entryAction.error || yank.error || unyank.error;
 
@@ -98,6 +101,7 @@ export function useModeration({
     unyank.reset();
     setChoice(ACTIONS[key].options?.[0] || "");
     setNote("");
+    setChosen(version);
     return setAction(key);
   };
   const submit = async () => {
@@ -105,9 +109,10 @@ export function useModeration({
       return;
     try {
       if (action === "yank") {
-        await yank.mutateAsync({ version, reason: choice || note });
-        onYanked?.(version);
-      } else if (action === "unyank") await unyank.mutateAsync({ version, note });
+        await yank.mutateAsync({ version: chosen, reason: choice || note });
+        onYanked?.(chosen);
+      } else if (action === "unyank")
+        await unyank.mutateAsync({ version: chosen, note });
       else if (action === "unrank")
         await entryAction.mutateAsync({ action, reason: choice, note });
       else if (action === "remove")
@@ -139,10 +144,10 @@ export function useModeration({
         onClose={() => !pending && setAction(null)}
         closeDisabled={pending}
         title={
-          action === "yank" && version
-            ? `Yank version ${publisher}/${entry.name}@${version}?`
-            : action === "unyank" && version
-              ? `Undo the yank of ${publisher}/${entry.name}@${version}?`
+          action === "yank" && chosen
+            ? `Yank version ${publisher}/${entry.name}@${chosen}?`
+            : action === "unyank" && chosen
+              ? `Undo the yank of ${publisher}/${entry.name}@${chosen}?`
               : spec?.danger
                 ? `${spec.button} ${publisher}/${entry.name}?`
                 : spec?.title

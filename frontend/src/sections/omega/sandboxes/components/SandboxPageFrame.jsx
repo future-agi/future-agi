@@ -44,13 +44,14 @@ export default function SandboxPageFrame({
         <Box
           sx={{
             display: "flex",
-            alignItems: { xs: "flex-start", sm: "center" },
+            alignItems: "center",
             justifyContent: "space-between",
-            flexDirection: { xs: "column", sm: "row" },
+            // The actions go below the title where the two don't fit in a row.
+            flexWrap: "wrap",
             gap: 1.5,
           }}
         >
-          <Box sx={{ minWidth: 0 }}>
+          <Box sx={{ minWidth: 0, flex: "1 1 280px" }}>
             <Typography
               component="h1"
               variant="m1"
@@ -80,7 +81,19 @@ export default function SandboxPageFrame({
             )}
           </Box>
           {action && (
-            <Box sx={{ flexShrink: 0, display: "flex", gap: 1 }}>{action}</Box>
+            <Box
+              data-testid="sandbox-page-actions"
+              sx={{
+                minWidth: 0,
+                maxWidth: "100%",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              {action}
+            </Box>
           )}
         </Box>
       </Box>

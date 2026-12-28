@@ -14,7 +14,9 @@ import (
 // is the only way to fail, however the garbage collector runs.
 func TestParsedContentAfterItsMemoryIsReused(t *testing.T) {
 	const image = `[{"type":"image_url","image_url":{"url":"https://x.invalid/a.png"}}]`
-	text := `"` + strings.Repeat("a", len(image)-2) + `"`
+	// A text that starts with "image" has an entry too.
+	text := `[{"type":"text","text":"image"}]`
+	text = strings.Replace(text, "image", "image"+strings.Repeat("a", len(image)-len(text)), 1)
 	stop := time.Now().Add(2 * time.Second)
 	var wg sync.WaitGroup
 	for w := range 4 {
@@ -40,7 +42,7 @@ func TestParsedContentAfterItsMemoryIsReused(t *testing.T) {
 }
 
 func TestContentCacheEntriesGoAwayWithTheirMessages(t *testing.T) {
-	const messages = 5000
+	const requests, messages = 10, 10 * maxRequestEntries
 	mine := func() (n int) {
 		contentCacheRegistry.Range(func(k, _ any) bool {
 			if k.(contentCacheKey).len > 1<<10 {
@@ -51,15 +53,17 @@ func TestContentCacheEntriesGoAwayWithTheirMessages(t *testing.T) {
 		return n
 	}
 	func() {
-		content := `,{"role":"user","content":"` + strings.Repeat("a", 1<<10) + `"}`
-		var req ChatCompletionRequest
-		if err := json.Unmarshal([]byte(`{"messages":[`+strings.Repeat(content, messages)[1:]+`]}`), &req); err != nil {
-			t.Fatal(err)
+		content := `,{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x.invalid/` + strings.Repeat("a", 1<<10) + `"}}]}`
+		reqs := make([]ChatCompletionRequest, requests)
+		for i := range reqs {
+			if err := json.Unmarshal([]byte(`{"messages":[`+strings.Repeat(content, maxRequestEntries)[1:]+`]}`), &reqs[i]); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if n := mine(); n < messages {
 			t.Fatalf("%d entries while %d messages are in use", n, messages)
 		}
-		runtime.KeepAlive(&req)
+		runtime.KeepAlive(reqs)
 	}()
 	for deadline := time.Now().Add(time.Minute); mine() > messages/100; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {

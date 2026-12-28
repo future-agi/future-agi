@@ -1,15 +1,13 @@
 package tenancy
 
 import (
-	"errors"
-
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
 )
 
 // errBuiltinUnregistered: a built-in id is registered at startup or never, so
 // its entry stops retrying. Any other failure (a refused or unreachable
 // credential authority) retries like a remote server's connect.
-var errBuiltinUnregistered = errors.New("not registered")
+var errBuiltinUnregistered error = mcp.OwnError("the built-in server is not registered")
 
 // builtinClient gives each org entry its own lifecycle handle while keeping
 // the process-wide built-in implementation alive. A built-in is registered
