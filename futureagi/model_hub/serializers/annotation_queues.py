@@ -1137,6 +1137,11 @@ class BulkRemoveItemsSerializer(StrictInputSerializer):
         child=serializers.UUIDField(),
         min_length=1,
     )
+    dry_run = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Only count the items and answers a removal takes; remove nothing.",
+    )
 
 
 class EmptyRequestSerializer(StrictInputSerializer):
@@ -1801,6 +1806,12 @@ class QueueAddItemsResponseSerializer(serializers.Serializer):
 
 class QueueBulkRemoveItemsResultSerializer(serializers.Serializer):
     removed = serializers.IntegerField()
+    answers_removed = serializers.IntegerField(
+        help_text="Answers given in this queue, which go with their items."
+    )
+    answers_kept = serializers.IntegerField(
+        help_text="Answers that stay on their trace, session or row."
+    )
 
 
 class QueueBulkRemoveItemsResponseSerializer(serializers.Serializer):

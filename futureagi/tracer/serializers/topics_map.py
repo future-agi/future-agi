@@ -159,6 +159,9 @@ class TopicMapClusterSerializer(serializers.Serializer):
     parts = TopicMapPartSerializer(many=True, required=False)
     # Additive: the focus topic's subtopics when topic_id is sent.
     subtopics = TopicMapSubtopicSerializer(many=True, required=False)
+    # Additive: how many of the group's units failed with no error logged
+    # (lens did only, where a group is painted for it).
+    quiet = serializers.IntegerField(required=False)
 
 
 class TopicMapHighlightSerializer(serializers.Serializer):

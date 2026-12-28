@@ -940,7 +940,8 @@ def test_system_graph_is_null_returns_exact_empty_without_clickhouse(monkeypatch
     )
 
     assert len(response["data"]) == 1
-    assert response["data"][0]["value"] == 0
+    # No trace, so no average.
+    assert response["data"][0]["value"] is None
     assert response["data"][0]["primary_traffic"] == 0
     assert response["query_complete"] is True
     assert response["query_status"] == "complete"

@@ -27,8 +27,10 @@ import {
   causeTip,
   unfilteredTip,
 } from "src/sections/topics/why/whyEntry";
+import { FEW_ROWS } from "src/sections/topics/why/whyApi";
 import {
   deltaText,
+  drawnDays,
   greyTip,
   highlights,
   metric,
@@ -45,6 +47,7 @@ import {
   newTopicDays,
   opensSavedWhy,
   opensUnfilteredWhy,
+  readingsOf,
   shownChange,
   shownChips,
   smoothPath,
@@ -307,18 +310,14 @@ TopicChip.propTypes = {
 
 // What the lead's chart draws: the selected measure a day when the server
 // sends it, else the topic's units a day over the server's 14 days.
-// Under filters a day with only a few units reads as a jump (0% on one
-// session); such days are left out of the line.
-const FEW_A_DAY = 5;
+// A rate read from only a few units a day reads as a jump (0% on one session):
+// such days are left out of the line, as the topic's own chart leaves them out,
+// and under filters those of any other measure too.
 function trendOf(topic, measure, units) {
-  const observations = topic.daily.filter(
-    (d) =>
-      Number.isFinite(d.value) &&
-      !(
-        topic.filtered &&
-        Number.isFinite(d.sessions) &&
-        d.sessions < FEW_A_DAY
-      ),
+  const read = topic.daily.filter((d) => Number.isFinite(d.value));
+  const strict = topic.filtered || (topic.live && measure.unit === "pct");
+  const observations = read.filter(
+    (d) => !(strict && readingsOf(d, d.sessions) < FEW_ROWS),
   );
   // A story that counts draws its units a day against its count goal, over
   // whole days only: today's part day would read as the problem vanishing.
@@ -336,6 +335,7 @@ function trendOf(topic, measure, units) {
       unit: measure.unit,
       label: measure.label,
       daily: true,
+      thin: observations.length < read.length,
     };
   return {
     points: topic.trend ?? topic.sparkline,
@@ -390,6 +390,7 @@ function Trend({ topic, measure, units, fix = null }) {
     unit,
     label,
     daily,
+    thin = false,
     goal: countGoal = null,
   } = trendOf(topic, measure, units);
   const live = Boolean(topic.live);
@@ -526,14 +527,20 @@ function Trend({ topic, measure, units, fix = null }) {
     Math.abs(active.value - before.value) >= 0.005
       ? pointsChange(active.value - before.value)
       : null;
-  // The days the chart spans, first day to last, counting days with no
-  // reading.
-  const spanDays = Math.round(duration / 86400000) + 1;
+  // The days the chart draws, first to last: they stay the server's 14 at
+  // most, whatever period the number beside the title is of.
   const span =
     live &&
-    Number.isFinite(spanDays) &&
-    `${spanDays} ${spanDays === 1 ? "day" : "days"}`;
-  const heading = [!quiet && label, span].filter(Boolean).join(" · ");
+    Number.isFinite(duration) &&
+    `${quiet || daily ? "Daily, " : ""}${drawnDays(points[0].date, points[last].date)}`;
+  const heading = [
+    !quiet && label,
+    span,
+    thin &&
+      `days of fewer than ${FEW_ROWS} ${units.many} are too few for ${unit === "pct" ? "a rate" : "a number"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // The label sits above the goal line, or below it when the line ends just
   // above the goal, so the two never overlap.
   const goalY = goal == null ? 0 : y(goal);
@@ -1230,6 +1237,15 @@ const simulationLine = (tried) =>
 // A card whose fix can be tried: Simulate fix until a run has a result, then
 // the topic's fix plan.
 const FIX_ACTIONS = new Set(["simulate_fix", "fix_plan"]);
+// The cards the server's title gives a reason after the topic's name.
+const REASONED = new Set(["concentration", "peaks", "grew", "fewer"]);
+function reasonOf({ name, cardTitle }) {
+  const title = String(cardTitle ?? "");
+  if (!title.startsWith(name)) return title || null;
+  return capital(title.slice(name.length).replace(/^:?\s+/, "")) || null;
+}
+// What a peak's sessions share, where the grouping says it.
+const PEAK_SAYS = { short: "have this fault, ", feel: "feel this way, " };
 // How strong a live card's daily bars are drawn: the design's soft bars.
 const SOFT_BARS = 0.35;
 
@@ -1328,34 +1344,38 @@ function Side({
     Number.isFinite(topic.cardValue?.before)
       ? topic.cardValue
       : null;
+  // Why the card is here ("Worst on Concierge 3.1", "Down 42% this week"), on
+  // a line of its own: after the name it was cut off.
+  const reason = live && REASONED.has(kind) ? reasonOf(topic) : null;
   const group = concentrated
-    ? String(topic.cardTitle ?? "").split(": worst on ")[1] || "This group"
+    ? reason?.match(/^Worst (?:on|where) (.+)/)?.[1] ?? "This group"
     : null;
   // The cheaper route says what it proposes, as the design's card line does:
   // "Same answers for less: <topic> on a cheaper route (estimated N% lower
   // cost)", the estimate only where a cheaper model already serves it.
   const route = live && kind === "cost" && topic.cardTitle;
-  const title = drop
-    ? dropTitle(topic.name, drop)
-    : (concentrated || route) && topic.cardTitle
-      ? topic.cardTitle
-      : topic.name;
+  const title = drop ? dropTitle(topic.name, drop) : route || topic.name;
   // What the big number is, for its tooltip.
   const period = topic.periodDays === 7 ? "this week" : "in this period";
   let figureTip = live
     ? `${formatCount(topic.sessions)} ${units.many} ${period}`
     : null;
   if (peak) {
-    figure = [
-      metric(peak.now, "pct"),
-      `vs ${metric(peak.before, "pct")} across all`,
-    ];
-    chart = <PeakBars peak={peak} />;
     // What the big number counts: the share of that ask's units this
     // topic holds, against its share of all. The server's line names the
     // ask as the topic list does ("…of Fix CI runs…"); the title lowers it
     // only to read as a sentence ("…peaks on fix ci").
-    const ask = String(topic.cardTitle ?? "").split(" peaks on ")[1];
+    const ask = reason?.split("Peaks on ")[1];
+    figure = [
+      metric(peak.now, "pct"),
+      `${PEAK_SAYS[topic.lens] ?? ""}vs ${metric(peak.before, "pct")} across all`,
+    ];
+    chart = (
+      <PeakBars
+        peak={peak}
+        labels={[ask ? capital(ask) : "That ask", `All ${units.many}`]}
+      />
+    );
     figureTip =
       String(topic.tooltip ?? "").replace(/\.$/, "") ||
       `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
@@ -1413,7 +1433,13 @@ function Side({
     }
     chart = <OutcomeBar topic={topic} max={topic.sessions || 1} soft muted />;
   } else if (counted) {
-    figure = [formatCount(topic.sessions), units.many];
+    const was = reason && topic.cardValue?.before;
+    figure = [
+      formatCount(topic.sessions),
+      Number.isFinite(was)
+        ? `${units.many}, was ${formatCount(was)}`
+        : units.many,
+    ];
   }
   // The measure's own number: what it is, and what it was before.
   if (!figure && live)
@@ -1525,6 +1551,16 @@ function Side({
             />
           ))}
         </Stack>
+        {reason && (
+          <Typography
+            variant="s1"
+            color="text.secondary"
+            data-testid="card-reason"
+            sx={{ overflowWrap: "anywhere" }}
+          >
+            {reason}
+          </Typography>
+        )}
         {/* After a simulation the card says only its result. */}
         {tried ? (
           <SimulationResult tried={tried} />
@@ -1992,7 +2028,11 @@ export default function TopicAttention({
             {volume && <Box sx={caption}>{units.many}</Box>}
             {/* A live lead always names its measure beside its number. */}
             {!volume && !perDay && live && (
-              <Box sx={caption}>{measure.label.toLowerCase()}</Box>
+              <Box sx={caption}>
+                {[measure.label.toLowerCase(), lead.periodLabel]
+                  .filter(Boolean)
+                  .join(", ")}
+              </Box>
             )}
             {change && (
               <Delta

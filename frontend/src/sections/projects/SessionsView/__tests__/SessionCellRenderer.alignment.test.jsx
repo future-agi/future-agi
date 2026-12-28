@@ -18,7 +18,7 @@ const renderCell = (colId, value) =>
 describe("session grid value alignment", () => {
   it("starts the Duration value under its header", () => {
     renderCell("duration", 69);
-    expect(screen.getByText("69s")).toHaveStyle({
+    expect(screen.getByText("1m 9s")).toHaveStyle({
       justifyContent: "flex-start",
     });
   });
