@@ -105,13 +105,12 @@ func cloneValue(v reflect.Value, active map[cloneVisit]bool) (reflect.Value, err
 		if typ == orgConfigType {
 			plain := v.Interface().(OrgConfig)
 			plain.legacy = nil
-			plain.providerIndex = nil
 			v = reflect.ValueOf(plain)
 		}
 		out.Set(v)
 		for i := 0; i < v.NumField(); i++ {
 			field := typ.Field(i)
-			if typ == orgConfigType && (field.Name == "legacy" || field.Name == "providerIndex") {
+			if typ == orgConfigType && field.Name == "legacy" {
 				continue
 			}
 			if field.PkgPath != "" {

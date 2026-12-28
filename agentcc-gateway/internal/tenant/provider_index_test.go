@@ -1,61 +1,88 @@
 package tenant
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 )
 
 func TestOrgConfigCustomProviderIndex(t *testing.T) {
-	t.Run("nil and known-only configs return nil matcher and prefixes", func(t *testing.T) {
+	t.Run("nil and empty configs", func(t *testing.T) {
 		var nilCfg *OrgConfig
 		if nilCfg.CustomProviderMatcher() != nil || nilCfg.CustomProviderPrefixes() != nil {
-			t.Fatal("nil OrgConfig returned non-nil provider index")
+			t.Fatal("nil OrgConfig should return nil matcher and prefixes")
 		}
+		var nilStore *Store
+		if nilStore.CustomProviderMatcher("org") != nil || nilStore.CustomProviderPrefixes("org") != nil {
+			t.Fatal("nil Store should return nil matcher and prefixes")
+		}
+		s := NewStore()
+		if err := s.Set("empty", &OrgConfig{}); err != nil {
+			t.Fatal(err)
+		}
+		got := s.Get("empty")
+		if !reflect.DeepEqual(got, &OrgConfig{}) {
+			t.Fatal("Store.Set mutated OrgConfig value equality")
+		}
+		if s.CustomProviderMatcher("empty") != nil || len(s.CustomProviderPrefixes("empty")) != 0 {
+			t.Fatal("empty config should have nil matcher and empty prefixes")
+		}
+	})
 
+	t.Run("known providers only", func(t *testing.T) {
 		s := NewStore()
 		if err := s.Set("known", &OrgConfig{
 			Providers: map[string]*ProviderConfig{
-				"openai":     {Enabled: true},
-				"OpenAI":     {Enabled: true},
-				"openrouter": {Enabled: true},
+				"openai":    {Enabled: true},
+				"Anthropic": {Enabled: true},
+				"bedrock":   {Enabled: true},
 			},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		cfg := s.Get("known")
-		if cfg.CustomProviderMatcher() != nil {
-			t.Fatal("known-only org returned non-nil custom matcher")
+		if s.CustomProviderMatcher("known") != nil {
+			t.Fatal("known-only providers should produce nil custom matcher")
 		}
-		if prefixes := cfg.CustomProviderPrefixes(); len(prefixes) != 0 {
-			t.Fatalf("known-only org prefixes = %v, want empty", prefixes)
+		if prefixes := s.CustomProviderPrefixes("known"); len(prefixes) != 0 {
+			t.Fatalf("known-only providers should produce no custom prefixes, got %v", prefixes)
 		}
 	})
 
-	t.Run("store lifecycle populates and clears precomputed index", func(t *testing.T) {
+	t.Run("custom providers cached in Store without mutating OrgConfig", func(t *testing.T) {
 		s := NewStore()
-		cfg := &OrgConfig{
+		orig := &OrgConfig{
 			Providers: map[string]*ProviderConfig{
 				"openai":        {Enabled: true},
 				"My-Connection": {Enabled: true},
 				"custom-2":      {Enabled: true},
-				"":              {Enabled: true},
 				"bad/name":      {Enabled: true},
 			},
 		}
-		if err := s.Set("org1", cfg); err != nil {
+		want := &OrgConfig{
+			Providers: map[string]*ProviderConfig{
+				"openai":        {Enabled: true},
+				"My-Connection": {Enabled: true},
+				"custom-2":      {Enabled: true},
+				"bad/name":      {Enabled: true},
+			},
+		}
+		if err := s.Set("org1", orig); err != nil {
 			t.Fatal(err)
 		}
 		got := s.Get("org1")
-		if got != cfg {
+		if got != orig {
 			t.Fatal("Store.Set did not retain ordinary config pointer")
 		}
-		m := got.CustomProviderMatcher()
+		if !reflect.DeepEqual(got, want) {
+			t.Fatal("Store.Set broke reflect.DeepEqual on OrgConfig")
+		}
+		m := s.CustomProviderMatcher("org1")
 		if m == nil {
 			t.Fatal("expected non-nil custom provider matcher")
 		}
-		for _, want := range []string{"my-connection", "My-Connection", "MY-CONNECTION", "custom-2"} {
-			if !m(want) {
-				t.Errorf("matcher(%q) = false, want true", want)
+		for _, okName := range []string{"my-connection", "My-Connection", "MY-CONNECTION", "custom-2"} {
+			if !m(okName) {
+				t.Errorf("matcher(%q) = false, want true", okName)
 			}
 		}
 		for _, reject := range []string{"", "openai", "meta-llama", "bad/name", "other"} {
@@ -64,23 +91,30 @@ func TestOrgConfigCustomProviderIndex(t *testing.T) {
 			}
 		}
 		wantPrefixes := []string{"My-Connection", "custom-2", "my-connection"}
-		if prefixes := got.CustomProviderPrefixes(); !slices.Equal(prefixes, wantPrefixes) {
+		if prefixes := s.CustomProviderPrefixes("org1"); !slices.Equal(prefixes, wantPrefixes) {
 			t.Fatalf("prefixes = %v, want %v", prefixes, wantPrefixes)
 		}
+		// Re-check DeepEqual after warming cache.
+		if !reflect.DeepEqual(got, want) {
+			t.Fatal("CustomProviderIndex lookup mutated OrgConfig")
+		}
 
-		// LoadBulk and MergeFetched populate the index too.
+		// LoadBulk invalidates and indexes cleanly.
 		if err := s.LoadBulk(map[string]*OrgConfig{
 			"org2": {Providers: map[string]*ProviderConfig{"my-router": {Enabled: true}}},
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if m2 := s.Get("org2").CustomProviderMatcher(); m2 == nil || !m2("MY-ROUTER") {
+		if s.CustomProviderMatcher("org1") != nil {
+			t.Fatal("LoadBulk left stale org1 provider index behind")
+		}
+		if m2 := s.CustomProviderMatcher("org2"); m2 == nil || !m2("MY-ROUTER") {
 			t.Fatal("LoadBulk did not index custom provider")
 		}
 
-		// SuspendUnbuilt clears Providers and the cached provider index.
+		// SuspendUnbuilt invalidates the cached provider index.
 		s.SuspendUnbuilt([]string{"org2"}, nil, s.Generation())
-		if s.Get("org2").CustomProviderMatcher() != nil || len(s.Get("org2").CustomProviderPrefixes()) != 0 {
+		if s.CustomProviderMatcher("org2") != nil || len(s.CustomProviderPrefixes("org2")) != 0 {
 			t.Fatal("SuspendUnbuilt left stale provider index behind")
 		}
 	})
@@ -90,9 +124,12 @@ func TestOrgConfigCustomProviderIndex(t *testing.T) {
 		requireMutation(t, s.Set("org", &OrgConfig{
 			Providers: map[string]*ProviderConfig{"my-conn": {Enabled: true}},
 		}))
-		got := s.Get("org")
-		if m := got.CustomProviderMatcher(); m == nil || !m("MY-CONN") {
-			t.Fatal("native Store.Get did not populate custom provider index")
+		if m := s.CustomProviderMatcher("org"); m == nil || !m("MY-CONN") {
+			t.Fatal("native Store did not index custom provider")
+		}
+		requireMutation(t, s.Delete("org"))
+		if s.CustomProviderMatcher("org") != nil {
+			t.Fatal("native Store.Delete left stale custom provider index behind")
 		}
 
 		raw := &OrgConfig{Providers: map[string]*ProviderConfig{"direct-conn": {Enabled: true}}}
@@ -114,11 +151,11 @@ func TestOrgConfigCustomProviderLookupZeroAllocs(t *testing.T) {
 	if err := s.Set("org-alloc", &OrgConfig{Providers: provs}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := s.Get("org-alloc")
+	// Warm once, matching steady-state request handling.
+	_, _ = s.CustomProviderIndex("org-alloc")
 
 	allocs := testing.AllocsPerRun(100, func() {
-		m := cfg.CustomProviderMatcher()
-		_ = cfg.CustomProviderPrefixes()
+		m, _ := s.CustomProviderIndex("org-alloc")
 		if !m("custom-conn-a") || m("meta-llama") {
 			t.Fatal("unexpected matcher result")
 		}

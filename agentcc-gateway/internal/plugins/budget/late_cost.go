@@ -64,7 +64,7 @@ func (p *Plugin) Booking(rc *models.RequestContext) (json.RawMessage, error) {
 		if cfg != nil {
 			budgets = cfg.Budgets
 		}
-		b.OrgID, b.Levels = orgID, spendLevels(budgets, cfg.CustomProviderMatcher(), rc)
+		b.OrgID, b.Levels = orgID, spendLevels(budgets, p.tenantStore.CustomProviderMatcher(orgID), rc)
 	}
 	if p.enabled && p.tracker != nil {
 		n := nodeSpendOf(rc, extractIdentity(rc))

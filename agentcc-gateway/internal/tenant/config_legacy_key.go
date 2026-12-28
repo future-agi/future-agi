@@ -63,7 +63,6 @@ func (c *OrgConfig) CopyForLegacyCache(expected LegacyConfigKey) (*OrgConfig, bo
 	if c.legacy == nil || c.legacy.key != expected || !equalConfigData(out, want) || !equalConfigData(after, want) {
 		return nil, false, nil
 	}
-	out.providerIndex = buildOrgProviderIndex(out.Providers)
 	out.legacy = &legacyProvenance{key: expected}
 	return out, true, nil
 }
@@ -77,7 +76,6 @@ func legacyData(image *nativeImage, identity *legacyIdentity, variant string) *O
 	if err != nil {
 		return nil
 	} // Checked immutable image; refusal is defensive.
-	copy.providerIndex = buildOrgProviderIndex(copy.Providers)
 	if identity != nil {
 		copy.legacy = &legacyProvenance{key: LegacyConfigKey{identity: identity, variant: variant}}
 	}

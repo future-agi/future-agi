@@ -50,7 +50,8 @@ type Store struct {
 	// Guarded by mu, like configs. A separately synchronized cache is not
 	// enough: a build that reads a config, loses the CPU, and stores after an
 	// invalidation has already run caches a redactor older than the store.
-	redactors map[string]*privacy.Redactor
+	redactors       map[string]*privacy.Redactor
+	providerIndexes map[string]*orgProviderIndex
 
 	// Pushes (Set, Delete, LoadBulk) are numbered: gen is the last number
 	// given, pushedGen the number of the last push that set or deleted each
@@ -73,6 +74,7 @@ func NewStore() *Store {
 		metadataWarnings: make(map[string]bool),
 		configHash:       make(map[string][32]byte),
 		redactors:        make(map[string]*privacy.Redactor),
+		providerIndexes:  make(map[string]*orgProviderIndex),
 		pushedGen:        make(map[string]uint64),
 	}
 	s.self = s
@@ -185,9 +187,10 @@ func (s *Store) SetReturningApplied(orgID string, cfg *OrgConfig) (bool, error) 
 
 func (s *Store) setLocked(orgID string, cfg *OrgConfig) {
 	clear(s.metadataWarnings)
-	s.configs[orgID] = &storedConfig{present: true, ordinary: indexProviders(cfg)}
+	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)
 	delete(s.redactors, orgID)
+	delete(s.providerIndexes, orgID)
 	s.pushed(orgID)
 }
 
@@ -229,6 +232,7 @@ func (s *Store) Delete(orgID string) error {
 	delete(s.configs, orgID)
 	delete(s.configHash, orgID)
 	delete(s.redactors, orgID)
+	delete(s.providerIndexes, orgID)
 	s.pushed(orgID)
 	s.mu.Unlock()
 	return nil
@@ -304,12 +308,13 @@ func (s *Store) LoadBulkReturningRemoved(configs map[string]*OrgConfig) ([]strin
 	s.configs = make(map[string]*storedConfig, len(configs))
 	s.configHash = make(map[string][32]byte, len(configs))
 	for k, v := range configs {
-		s.configs[k] = &storedConfig{present: true, ordinary: indexProviders(v)}
+		s.configs[k] = &storedConfig{present: true, ordinary: v}
 		s.configHash[k] = hashConfig(v)
 	}
 	// LoadBulk replaces every config and deliberately fires no onChange, so
 	// nothing downstream would otherwise learn these redactors are stale.
 	clear(s.redactors)
+	clear(s.providerIndexes)
 	s.gen++
 	s.loadedGen = s.gen
 	for orgID := range previous {
@@ -384,12 +389,13 @@ func (s *Store) MergeFetched(parsedConfigs map[string]*OrgConfig, allOrgIDs map[
 		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
 			changed = append(changed, orgID)
 		}
-		s.configs[orgID] = &storedConfig{present: true, ordinary: indexProviders(cfg)}
+		s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 		s.configHash[orgID] = newHash
 	}
 
 	for _, orgID := range changed {
 		delete(s.redactors, orgID)
+		delete(s.providerIndexes, orgID)
 	}
 
 	// Pushes numbered at or before fetchedAt leave the guard: it holds a push only
@@ -438,7 +444,6 @@ func (s *Store) SuspendUnbuilt(unbuilt []string, parsedConfigs map[string]*OrgCo
 		}
 		suspended := *entry.ordinary
 		suspended.Providers = nil
-		suspended.providerIndex = nil
 		suspended.unbuilt = true
 		newHash := hashConfig(&suspended)
 		if oldHash, exists := s.configHash[orgID]; !exists || oldHash != newHash {
@@ -449,6 +454,7 @@ func (s *Store) SuspendUnbuilt(unbuilt []string, parsedConfigs map[string]*OrgCo
 	}
 	for _, orgID := range changed {
 		delete(s.redactors, orgID)
+		delete(s.providerIndexes, orgID)
 	}
 	cb := s.onChange
 	for _, orgID := range changed {

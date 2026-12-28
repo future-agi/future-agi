@@ -504,8 +504,7 @@ func enforcedLevel(lc *tenant.BudgetLevelConfig) bool {
 // checkOrgHierarchicalBudgets checks all per-org budget levels and returns an error if blocked.
 func (p *Plugin) checkOrgHierarchicalBudgets(ctx context.Context, orgCfg *tenant.OrgConfig, orgID string, rc *models.RequestContext) *models.APIError {
 	budgets := orgCfg.Budgets
-	isProvider := orgCfg.CustomProviderMatcher()
-	customProviders := orgCfg.CustomProviderPrefixes()
+	isProvider, customProviders := p.tenantStore.CustomProviderIndex(orgID)
 	hc := p.getOrgHierarchy(orgID)
 	id := extractIdentity(rc)
 	now := p.clock()
@@ -1289,7 +1288,7 @@ func (p *Plugin) orgProviderMatcher(orgID string) func(string) bool {
 	if p.tenantStore == nil || orgID == "" {
 		return nil
 	}
-	return p.tenantStore.Get(orgID).CustomProviderMatcher()
+	return p.tenantStore.CustomProviderMatcher(orgID)
 }
 
 // matchesCanonicalModel reports whether key canonicalizes to target without

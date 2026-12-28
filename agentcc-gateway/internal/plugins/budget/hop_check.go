@@ -96,7 +96,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 		return nil
 	}
 	budgets := orgCfg.Budgets
-	isProvider := orgCfg.CustomProviderMatcher()
+	isProvider := p.tenantStore.CustomProviderMatcher(orgID)
 	orgModel := budgetpkg.CanonicalModelWithProviders(sent, isProvider)
 	defaultPeriod := budgets.DefaultPeriod
 	if defaultPeriod == "" {

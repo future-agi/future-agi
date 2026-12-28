@@ -8,10 +8,11 @@ import (
 )
 
 // orgProviderIndex caches precomputed lowercased custom provider names for an
-// OrgConfig so per-request budget checks match custom prefixes in O(1) without
-// allocating.
+// org so per-request budget checks match custom prefixes in O(1) without
+// allocating. It is stored on tenant.Store alongside redactors rather than on
+// OrgConfig so OrgConfig stays a pure value struct for reflect.DeepEqual and
+// JSON round-trips.
 type orgProviderIndex struct {
-	providerCount   int
 	lower           map[string]struct{}
 	customProviders []string
 	matcher         func(string) bool
@@ -53,11 +54,10 @@ func buildOrgProviderIndex(providers map[string]*ProviderConfig) *orgProviderInd
 		}
 	}
 	if len(lower) == 0 {
-		return &orgProviderIndex{providerCount: len(providers)}
+		return emptyOrgProviderIndex
 	}
 	slices.Sort(custom)
 	return &orgProviderIndex{
-		providerCount:   len(providers),
 		lower:           lower,
 		customProviders: custom,
 		matcher: func(prefix string) bool {
@@ -67,59 +67,66 @@ func buildOrgProviderIndex(providers map[string]*ProviderConfig) *orgProviderInd
 	}
 }
 
-func (idx *orgProviderIndex) matches(providers map[string]*ProviderConfig) bool {
-	if idx == nil || idx.providerCount != len(providers) {
-		return false
+func (s *Store) providerIndexFor(orgID string) *orgProviderIndex {
+	if s == nil || orgID == "" {
+		return emptyOrgProviderIndex
 	}
-	for name := range providers {
-		if name == "" || strings.ContainsRune(name, '/') {
-			continue
-		}
-		l := strings.ToLower(name)
-		if budgetpkg.IsKnownModelProvider(l) {
-			continue
-		}
-		if _, ok := idx.lower[l]; !ok || !slices.Contains(idx.customProviders, name) {
-			return false
-		}
+	s.mu.RLock()
+	cached, hit := s.providerIndexes[orgID]
+	s.mu.RUnlock()
+	if hit {
+		return cached
 	}
-	return true
-}
 
-// indexProviders populates cfg.providerIndex in place while retaining cfg's
-// pointer identity for ordinary store callers.
-func indexProviders(cfg *OrgConfig) *OrgConfig {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cached, hit := s.providerIndexes[orgID]; hit {
+		return cached
+	}
+	cfg := s.configDataLocked(orgID)
+	var idx *orgProviderIndex
 	if cfg == nil {
-		return nil
+		idx = emptyOrgProviderIndex
+	} else {
+		idx = buildOrgProviderIndex(cfg.Providers)
 	}
-	if !cfg.providerIndex.matches(cfg.Providers) {
-		cfg.providerIndex = buildOrgProviderIndex(cfg.Providers)
-	}
-	return cfg
+	s.providerIndexes[orgID] = idx
+	return idx
 }
 
-// CustomProviderMatcher returns a case-insensitive O(1) predicate matching any
-// custom (non-built-in) provider connection name configured on cfg, or nil when
-// cfg configures none.
+// CustomProviderIndex returns the cached case-insensitive O(1) custom provider
+// matcher and sorted custom provider prefixes for orgID.
+func (s *Store) CustomProviderIndex(orgID string) (func(string) bool, []string) {
+	idx := s.providerIndexFor(orgID)
+	return idx.matcher, idx.customProviders
+}
+
+// CustomProviderMatcher returns the cached case-insensitive O(1) custom
+// provider matcher for orgID, or nil when the org has no custom providers.
+func (s *Store) CustomProviderMatcher(orgID string) func(string) bool {
+	return s.providerIndexFor(orgID).matcher
+}
+
+// CustomProviderPrefixes returns the cached sorted custom provider connection
+// prefixes for orgID.
+func (s *Store) CustomProviderPrefixes(orgID string) []string {
+	return s.providerIndexFor(orgID).customProviders
+}
+
+// CustomProviderMatcher builds a case-insensitive matcher directly from cfg.
+// Hot paths with a tenant.Store should prefer Store.CustomProviderMatcher.
 func (cfg *OrgConfig) CustomProviderMatcher() func(string) bool {
 	if cfg == nil || len(cfg.Providers) == 0 {
 		return nil
 	}
-	if cfg.providerIndex != nil {
-		return cfg.providerIndex.matcher
-	}
 	return buildOrgProviderIndex(cfg.Providers).matcher
 }
 
-// CustomProviderPrefixes returns the sorted, deduplicated custom provider
-// prefixes configured on cfg (including lowercased forms of mixed-case names),
-// or nil when cfg configures none. Callers must not mutate the returned slice.
+// CustomProviderPrefixes returns the sorted custom provider connection names
+// from cfg. Hot paths with a tenant.Store should prefer Store.CustomProviderPrefixes.
 func (cfg *OrgConfig) CustomProviderPrefixes() []string {
 	if cfg == nil || len(cfg.Providers) == 0 {
 		return nil
-	}
-	if cfg.providerIndex != nil {
-		return cfg.providerIndex.customProviders
 	}
 	return buildOrgProviderIndex(cfg.Providers).customProviders
 }
