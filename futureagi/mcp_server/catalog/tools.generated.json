@@ -6163,6 +6163,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -6223,6 +6227,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",
@@ -24428,6 +24433,10 @@
             ],
             "default": ""
           },
+          "dashboard_query": {
+            "type": "boolean",
+            "default": false
+          },
           "source": {
             "type": "string",
             "enum": [
@@ -24488,6 +24497,7 @@
             "context",
             "level",
             "role",
+            "dashboard_query",
             "source",
             "page",
             "page_size",
