@@ -1,10 +1,11 @@
 # Code executor image CI: builds the image from this checkout (nothing pushed, no
 # registry login) on the base that its Dockerfile pins, and runs the tests that need it:
 # starts under the files of this release and of those up to v1.68, what a run may do and
-# see, and what it can no longer reach. The runner restricts user namespaces, so the
-# profile that lifts this for a named container is loaded first. Then it loads the
-# enforcing profile, as an install does, and qualifies the runner, a new Ubuntu host,
-# with the container that docker-compose.yml describes (deploy/seccomp/README.md).
+# see, what it can no longer reach, and evals under the options of the Helm chart with
+# the enforcing profile. The runner restricts user namespaces, so the profiles that lift
+# this for a named container are loaded first. With the enforcing profile, as an install
+# loads it, the job also qualifies the runner, a new Ubuntu host, with the container that
+# docker-compose.yml describes (deploy/seccomp/README.md).
 name: Code executor image CI
 
 on:
@@ -15,6 +16,7 @@ on:
       - "futureagi/code-executor/**"
       - "deploy/apparmor/**"
       - "deploy/seccomp/**"
+      - "deploy/tests/test_code_executor_hardened_image.py"
       - "deploy/tests/test_code_executor_image_live.py"
       - "docker-compose.yml"
       - ".github/workflows/code-executor-image-ci.yml"
@@ -24,6 +26,7 @@ on:
       - "futureagi/code-executor/**"
       - "deploy/apparmor/**"
       - "deploy/seccomp/**"
+      - "deploy/tests/test_code_executor_hardened_image.py"
       - "deploy/tests/test_code_executor_image_live.py"
       - "docker-compose.yml"
       - ".github/workflows/code-executor-image-ci.yml"
@@ -50,8 +53,8 @@ jobs:
           python-version: "3.11"
       - name: Build the code executor image
         run: docker build --progress=plain -t futureagi/code-executor:ci futureagi/code-executor
-      - name: Load the profile that allows user namespaces
-        run: sudo apparmor_parser -r deploy/apparmor/fa-code-executor-relaxed
+      - name: Load the profiles that allow user namespaces
+        run: sudo apparmor_parser -r deploy/apparmor/fa-code-executor-relaxed deploy/apparmor/fa-code-executor
       - name: Tests in the real image
         env:
           CODE_EXECUTOR_TEST_IMAGE: futureagi/code-executor:ci
@@ -83,3 +86,9 @@ jobs:
           name: code-executor-host-qualification
           path: qualify-report.json
           if-no-files-found: ignore
+      - name: Evals in the hardened image
+        env:
+          FA_EXECUTOR_HARDENED_IMAGE: futureagi/code-executor:ci
+          # Named, so a profile that is not loaded fails the test instead of skipping it.
+          FA_EXECUTOR_HARDENED_APPARMOR: fa-code-executor
+        run: python -m unittest -v deploy.tests.test_code_executor_hardened_image
