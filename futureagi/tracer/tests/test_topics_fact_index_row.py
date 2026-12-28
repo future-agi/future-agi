@@ -120,6 +120,7 @@ def test_an_enable_fact_ends_where_its_unit_did_for_the_sweep_and_the_drain(
             "",
             merge_only=False,
             source_data=({}, {}, {}),
+            held={},
         )
         == 2
     )

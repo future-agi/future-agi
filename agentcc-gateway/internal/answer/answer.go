@@ -69,7 +69,7 @@ func Decode(r io.Reader, max int64, v any) error {
 // ErrTooLarge when it has more than max bytes, and with ErrTooManyEntries. The
 // text takes its part of the memory for answers, as with Read.
 func DecodeInTurn(ctx context.Context, resp *http.Response, max int64, v any) error {
-	data, err := Read(ctx, &http.Response{Body: resp.Body, ContentLength: -1, Request: resp.Request}, max+1)
+	data, err := Read(ctx, &http.Response{Body: resp.Body, ContentLength: -1, ProtoMajor: resp.ProtoMajor, Request: resp.Request}, max+1)
 	if int64(len(data)) > max {
 		return ErrTooLarge
 	}

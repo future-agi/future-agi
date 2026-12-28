@@ -4,7 +4,7 @@ import {
   resultTops,
   runTops,
 } from "src/sections/projects/Insights/insightsDistribution";
-import { MAX_REPORT_CALLS } from "./runInsightsSource";
+import { MAX_REPORT_CALLS } from "src/api/simulate-environments/runReportLimits";
 
 /*
   The run's Insights, as plain data: the four templates and the lens each

@@ -6,6 +6,3 @@
   the run's own calls by it.
 */
 export const RUN_UNIT = "calls";
-
-// The most calls a report reads; the server refuses a larger run.
-export const MAX_REPORT_CALLS = 500;

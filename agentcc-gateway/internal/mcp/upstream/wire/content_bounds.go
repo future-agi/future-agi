@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
@@ -22,9 +23,9 @@ type arriving struct {
 	err    error // that ended the body after such a wait
 }
 
-func arrivingBody(ctx context.Context, body io.Reader, events bool) *arriving {
+func arrivingBody(ctx context.Context, resp *http.Response, events bool) *arriving {
 	pause := func() func() { return models.StreamPaused(ctx) }
-	return &arriving{ctx: ctx, body: body, events: answer.NewAnswerEvents(ctx, events, pause)}
+	return &arriving{ctx: ctx, body: resp.Body, events: answer.NewAnswerEvents(ctx, resp, events, pause)}
 }
 
 func (a *arriving) Read(p []byte) (int, error) {

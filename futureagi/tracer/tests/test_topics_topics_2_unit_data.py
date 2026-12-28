@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tracer.services.clickhouse.v2.span_reader import SpanUsage
 from tracer.services.topics import unit_data
 
 T0 = datetime(2026, 12, 1, 10, tzinfo=UTC)
@@ -46,6 +47,20 @@ class FakeReader:
     def __init__(self, spans):
         self.spans = spans
         self.calls = []
+        # {unit id: SpanUsage}; None: the read fails.
+        self.usage = {}
+        self.usage_calls = []
+
+    def usage_by_session_ids(self, ids, *, project_id, since=None, deadline=None):
+        self.usage_calls.append(("sessions", list(ids), project_id))
+        self.usage_since = since
+        if self.usage is None:
+            raise RuntimeError("ClickHouse is away")
+        return {i: self.usage[i] for i in ids if i in self.usage}
+
+    def usage_by_trace_ids(self, ids, *, project_id, since=None, deadline=None):
+        self.usage_calls.append(("traces", list(ids), project_id))
+        return {i: self.usage[i] for i in ids if i in self.usage}
 
     def roots_by_session_ids(self, ids, *, project_id):
         self.calls.append(("sessions", list(ids), project_id))
@@ -177,19 +192,27 @@ def test_no_unit_is_read_from_a_deleted_trace_clickhouse_still_holds(
 
     monkeypatch.setattr(unit_data, "_eval_rows", eval_rows)
     of = _in_postgres(observe_project)
-    reader(
+    fake = reader(
         [
             span(of.left, of.session, attrs_string={"channel": "chat"}),
             span(of.gone, of.session, minutes=5, attrs_string={"channel": "phone"}),
             span(of.last, of.ended),
         ]
     )
+    # Read whole, the session still counts the deleted trace's spans.
+    fake.usage = {
+        of.session: SpanUsage(cost=0.05, tokens=300, failed_traces=1),
+        of.left: SpanUsage(cost=0.01, tokens=100, failed_traces=0),
+    }
     project_id = str(observe_project.pk)
 
     of_sessions = (project_id, "sessions", [of.session, of.ended], WINDOW)
     metrics = unit_data.metrics_for_units(*of_sessions)
     assert set(metrics) == {of.session}
-    assert (metrics[of.session]["traces"], metrics[of.session]["tokens"]) == (1, 100)
+    held = metrics[of.session]
+    assert (held["traces"], held["tokens"]) == (1, 100)
+    assert (held["cost_usd"], held["error_count"]) == (0.01, 0)
+    assert fake.usage_calls == [("traces", [of.left], project_id)]
     attrs = unit_data.attrs_for_units(*of_sessions)
     assert set(attrs) == {of.session}
     assert attrs[of.session]["channel"] == "chat"
@@ -288,12 +311,13 @@ def test_a_span_attribute_named_eval_attributes_is_an_ordinary_value():
 
 
 def test_metrics_of_a_session(reader):
-    reader(
+    fake = reader(
         [
-            span("t1", "s1", minutes=0, cost=0.01, latency_ms=800),
-            span("t2", "s1", minutes=10, cost=0.03, latency_ms=1200, status="ERROR"),
+            span("t1", "s1", minutes=0, latency_ms=800),
+            span("t2", "s1", minutes=10, latency_ms=1200, status="ERROR"),
         ]
     )
+    fake.usage = {"s1": SpanUsage(cost=0.04, tokens=200, failed_traces=1)}
     metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
     assert metrics["cost_usd"] == pytest.approx(0.04)
     assert metrics["latency_ms"] == 1000
@@ -314,6 +338,35 @@ def test_a_units_times_carry_their_zone(reader):
     metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
     assert metrics["started_at"] == T0.isoformat()
     assert metrics["last_seen_at"] == T0.isoformat()
+
+
+def test_what_a_unit_cost_is_of_all_its_spans(reader):
+    """A model call's usage is on its own span as often as on the root: the
+    roots' amounts are never what a unit cost."""
+    fake = reader([span("t1", "s1", cost=0, total_tokens=0), span("t2", "s2", cost=9)])
+    fake.usage = {
+        "s1": SpanUsage(cost=0.0212345678, tokens=1930, failed_traces=0),
+        "s2": SpanUsage(cost=None, tokens=40, failed_traces=0),
+    }
+    found = unit_data.metrics_for_units("p1", "sessions", ["s1", "s2"], WINDOW)
+    assert fake.usage_calls == [("sessions", ["s1", "s2"], "p1")]
+    # No day long before the first of them is read for them.
+    assert fake.usage_since == T0 - timedelta(days=1)
+    assert found["s1"]["cost_usd"] == 0.021235 and found["s1"]["tokens"] == 1930
+    # A price nobody knows is not a price of zero.
+    assert found["s2"]["cost_usd"] is None and found["s2"]["tokens"] == 40
+    assert found["s1"][unit_data.USAGE_OF] == unit_data.ALL_SPANS
+
+
+@pytest.mark.parametrize("usage", [None, {}], ids=["failed", "no-row"])
+def test_a_usage_that_cannot_be_read_is_unknown_not_free(reader, usage):
+    fake = reader([span("t1", "s1", cost=0.01, latency_ms=700)])
+    fake.usage = usage
+    metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert metrics["cost_usd"] is None and metrics["tokens"] is None
+    assert metrics["latency_ms"] == 700 and metrics["turns"] == 1
+    # Left unmarked, so it is read again.
+    assert unit_data.USAGE_OF not in metrics
 
 
 def test_metrics_of_a_trace_count_one_turn(reader):

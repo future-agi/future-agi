@@ -36,7 +36,11 @@ export default function EscalationReason({ issue, inline = false }) {
           ? `${text}${evaluatedAt ? ` Last evaluated ${new Date(evaluatedAt).toLocaleString()}.` : ""}`
           : undefined
       }
-      sx={inline ? { minWidth: 0 } : { overflowWrap: "anywhere" }}
+      /* Inline it takes only the space the chips leave, so a long reason
+         never squeezes the issue type or source out of the header. */
+      sx={
+        inline ? { flex: "1 1 0", minWidth: 0 } : { overflowWrap: "anywhere" }
+      }
     >
       {text}
       {evaluatedAt && (

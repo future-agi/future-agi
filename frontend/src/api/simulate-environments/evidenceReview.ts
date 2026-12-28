@@ -12,11 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
-import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
-import type {
-  ObserveKind,
-  ObserveSelection as PanelSelection,
-} from "src/sections/simulate/environments/evidence/sourcePanel";
+import { isSideUnavailable } from "src/utils/contentUnavailable";
 import type {
   AgentFixIssueDefaultsApi,
   EvidenceEpochApi,
@@ -26,6 +22,7 @@ import type {
   EvidencePeekApi,
   EvidenceProgressApi,
   EvidenceReviewCaseApi,
+  EvidenceSelectionApi,
   EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
@@ -42,7 +39,7 @@ import {
   refreshReviews,
 } from "./evidenceImports";
 
-export type { ObserveKind };
+export type ObserveKind = "session" | "call" | "trace";
 export { REVIEW_POLL_MS };
 
 // The drafting and review of an evidence import, read light: a progress count
@@ -328,14 +325,26 @@ export interface LinkedEnvironment {
     ref?: string | null;
     commitSha?: string | null;
   } | null;
+  // Where its world came from; false when it keeps no versions, so nothing
+  // can be drafted into it.
+  sourceKind?: string;
+  versioned?: boolean;
 }
 export const linkedEnvironmentsKey = (projectId?: string | null) => [
   "harness-environments-for-project",
   projectId,
 ];
+// `poll` says, from the list, how soon to read it again (false: not at all),
+// for a page that waits for one still being built.
 export function useLinkedEnvironments(
   projectId?: string | null,
-  { enabled = true }: { enabled?: boolean } = {},
+  {
+    enabled = true,
+    poll,
+  }: {
+    enabled?: boolean;
+    poll?: (environments?: LinkedEnvironment[]) => number | false;
+  } = {},
 ) {
   return useQuery({
     queryKey: linkedEnvironmentsKey(projectId),
@@ -352,6 +361,8 @@ export function useLinkedEnvironments(
             ref?: string | null;
             commit_sha?: string | null;
           } | null;
+          source_kind?: string;
+          environment_version?: { id: string } | null;
         }>;
       }>(apiPath("/simulate/api/harness-environments/"), {
         params: { project_id: projectId, limit: 50 },
@@ -359,10 +370,20 @@ export function useLinkedEnvironments(
         timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       });
       return (data?.results ?? []).map(
-        ({ id, name, status, agent, agent_version }) => ({
+        ({
           id,
           name,
           status,
+          agent,
+          agent_version,
+          source_kind,
+          environment_version,
+        }): LinkedEnvironment => ({
+          id,
+          name,
+          status,
+          sourceKind: source_kind,
+          versioned: environment_version !== null,
           agent: agent ?? null,
           agentVersion: agent_version
             ? {
@@ -376,6 +397,8 @@ export function useLinkedEnvironments(
       );
     },
     enabled: Boolean(enabled && projectId),
+    refetchInterval: (query) =>
+      query.state.error || !poll ? false : poll(query.state.data),
     refetchOnWindowFocus: false,
     retry: false,
     meta: { errorHandled: true },
@@ -386,7 +409,7 @@ export function useLinkedEnvironments(
 // selection the annotation queues already send (model_hub SelectionSerializer).
 // Calls are traces of a voice project, Simulator calls included unless the
 // grid's "exclude simulation calls" is on, so the import matches the grid.
-export interface ObserveSelection extends PanelSelection {
+export interface ObserveSelection extends EvidenceSelectionApi {
   mode: "filter";
   source_type: "trace_session" | "trace";
   project_id: string;
@@ -446,8 +469,8 @@ const isError = (status: unknown) =>
 // does, else its id.
 const sessionTitle = (row: Row) =>
   isSideUnavailable(row, "first_message")
-    ? (str(row.session_name) ?? String(row.session_id ?? row.id))
-    : (oneLine(str(row.first_message)) ?? str(row.session_name) ?? "");
+    ? str(row.session_name) ?? String(row.session_id ?? row.id)
+    : oneLine(str(row.first_message)) ?? str(row.session_name) ?? "";
 
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
@@ -508,6 +531,14 @@ export const searchFilter = (kind: ObserveKind, text: string) => {
     },
   ];
 };
+
+// The rows of these ids alone.
+export const idsFilter = (kind: ObserveKind, ids: string[]) => [
+  {
+    column_id: kind === "session" ? "session_id" : "trace_id",
+    filter_config: { filter_type: "text", filter_op: "in", filter_value: ids },
+  },
+];
 
 export const OBSERVE_PAGE_SIZE = 50;
 
@@ -590,6 +621,20 @@ export async function fetchObservePage({
     nextCursor: str(metadata.next_cursor),
     degraded: metadata.query_status === "degraded",
   };
+}
+
+// The exact number of rows a filter matches, when the list's total is only a
+// lower bound.
+export function useCountObserveRows() {
+  return useMutation({
+    networkMode: "always",
+    meta: { errorHandled: true },
+    mutationFn: async (list: {
+      kind: ObserveKind;
+      projectId: string;
+      filters: unknown[];
+    }) => (await fetchObservePage({ ...list, exact: true })).total,
+  });
 }
 
 export function useObserveRows({

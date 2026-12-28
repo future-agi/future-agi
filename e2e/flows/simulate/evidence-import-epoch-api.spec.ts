@@ -65,7 +65,8 @@ import { endEvidenceBaseline, landEvidenceBatch, readEvidenceBaseline } from '..
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
 const route = (env: string, id: string, tail: string) => `${imports(env)}${id}/${tail}`;
 // Copy, pinned from simulate/services/agent_fix_issue.py (_nothing_to_run, _next_step).
-const NEXT_STEP = 'Import more evidence, then run Epoch.';
+// The Epoch added the cases it kept, so the environment holds tests to run.
+const NEXT_STEP = "Run the environment's tests, then run Epoch from that run, or import more evidence.";
 const NOTHING_TO_RUN = `Nothing in this import is left to run. ${NEXT_STEP}`;
 // Only Standalone leaves the epoch's job open until the runner stand-in ends it (see the header).
 const STANDALONE = process.env.E2E_STACK === 'standalone';

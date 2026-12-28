@@ -1,8 +1,16 @@
-import React, { Suspense, lazy, useEffect, useRef } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
-import OwnAnswer, { NoAnswer, UnreadAnswer, isTyping } from "./OwnAnswer";
+import useBackStep from "../TracesDrawer/useBackStep";
+import OwnAnswer, { NoAnswer, UnreadAnswer } from "./OwnAnswer";
 import ReadItem from "./ReadItem";
 import { itemKey, withOwn } from "./ownAnswer";
 import { ShowMore, text12 } from "./ScorePart";
@@ -23,7 +31,7 @@ const SessionDrawer = lazy(
   () => import("src/sections/projects/TracesDrawer/TracesDrawer"),
 );
 
-const stay = () => {};
+const isSessionItem = (item) => item.source_type === "trace_session";
 
 const shortTitle = (title) =>
   title.length > 48 ? `${title.slice(0, 47).trimEnd()}…` : title;
@@ -40,14 +48,19 @@ function savedText(type, last, entry, scale) {
     : `${answer} on the one before.`;
 }
 
-/** What was said of the opened thing, and where it is in its list. */
-function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
+/** What was said of the opened thing, and where it is in its list. The session
+ * screen says the place in its own bar, and gives the focus to the words. */
+function Said({ label, form, scale, entry, place, isSession, name, answers }) {
   const { user, own, given, isBusy, answer, last, takeBack, left } = answers;
   // Opening is a step into the drawer: the keys go on from here.
   const ref = useRef(null);
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true });
-  }, []);
+    if (!isSession) ref.current?.focus({ preventScroll: true });
+  }, [isSession]);
+  const where = [
+    !isSession && place,
+    left > 0 && `${left.toLocaleString()} open`,
+  ].filter(Boolean);
   const said = entry.answers ? withOwn(entry.answers, given, user) : [];
   const reasons = said.filter((one) => one.comment);
   return (
@@ -63,14 +76,10 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
         gap: 0.75,
         flexShrink: 0,
         outline: "none",
-        ...(isPlain
-          ? {}
-          : {
-              px: 2,
-              py: 1,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-            }),
+        px: 2,
+        py: 1,
+        borderBottom: "1px solid",
+        borderColor: "divider",
       }}
     >
       <Box
@@ -118,7 +127,7 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
             ))}
           </Box>
         )}
-        {place && (
+        {place && where.length > 0 && (
           <Typography
             sx={{
               ...text12,
@@ -127,8 +136,7 @@ function Said({ label, form, scale, entry, place, isPlain, name, answers }) {
               whiteSpace: "nowrap",
             }}
           >
-            {place}
-            {left > 0 && `, ${left.toLocaleString()} open`}
+            {where.join(", ")}
           </Typography>
         )}
       </Box>
@@ -191,33 +199,57 @@ Said.propTypes = {
   scale: PropTypes.object,
   entry: PropTypes.object.isRequired,
   place: PropTypes.string,
-  isPlain: PropTypes.bool,
+  isSession: PropTypes.bool,
   name: PropTypes.string,
   answers: PropTypes.object.isRequired,
 };
 
-/** J and K for the session drawer; the trace drawer has them itself. */
-function useStepKeys(isOn, onPrev, onNext) {
-  useEffect(() => {
-    if (!isOn) return undefined;
-    const onKeyDown = (event) => {
-      if (isTyping(event)) return;
-      const step = { j: onNext, k: onPrev }[event.key.toLowerCase()];
-      if (!step) return;
-      event.preventDefault();
-      step();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isOn, onPrev, onNext]);
+/**
+ * The list as the session screen goes through it (Walk in screenTypes), null
+ * for one alone. Where only a part of it is listed the screen has it read on
+ * as its end is reached, and takes the step itself.
+ */
+function useWalk({ entries, index, total, onMove, onMore }) {
+  const goesOn = index === entries.length - 1 && entries.length < total;
+  const [hasFailed, setHasFailed] = useState(false);
+  const isReading = useRef(false);
+  const more = useRef(onMore);
+  more.current = onMore;
+  const readOn = useCallback(async () => {
+    if (!goesOn || isReading.current) return;
+    isReading.current = true;
+    setHasFailed(false);
+    const isThere = await more.current?.({ stays: true });
+    isReading.current = false;
+    setHasFailed(!isThere);
+  }, [goesOn]);
+  if (total < 2) return null;
+  const beside = (step) => entries[index + step]?.item;
+  const idOf = (item) =>
+    item ? (isSessionItem(item) ? item.session_id : itemKey(item)) : null;
+  const nextId = idOf(beside(1));
+  const before = idOf(beside(-1));
+  return {
+    index,
+    total,
+    // Two people can have written of one session: it is told apart from itself.
+    prevId: before && before === nextId ? `${before}:before` : before,
+    nextId,
+    nextIsOther: Boolean(beside(1)) && !isSessionItem(beside(1)),
+    waiting: goesOn && !hasFailed,
+    failed: goesOn && hasFailed,
+    readOn,
+    nameAt: (step) => shortTitle(beside(step)?.title ?? ""),
+    onOpen: (id) => onMove(id === nextId ? index + 1 : index - 1),
+  };
 }
 
 /**
- * `opened` is { entries, index, total, annotate }: the list as it was when one
- * of it was pressed, so that it does not reorder under the reader, and how
- * many there are where only a part of them is listed (`onMore` reads on). An
- * entry holds the `item` and what was said of it: `answers`, a `text` with its
- * writer (`who`), or `said` in words.
+ * `opened` is { entries, index, total, annotate, press }: the list as it was
+ * when one of it was pressed, so that it does not reorder under the reader,
+ * and how many there are where only a part of them is listed (`onMore` reads
+ * on); `press` counts what was pressed. An entry holds the `item` and what was
+ * said of it: `answers`, a `text` with its writer (`who`), or `said` in words.
  */
 export default function OpenedItem({
   projectId,
@@ -244,13 +276,20 @@ export default function OpenedItem({
     onMove,
     onSaved,
   });
-  const isSession = item.source_type === "trace_session";
+  const isSession = isSessionItem(item);
   const ahead = entries[answers.next ?? index + 1];
   const onPrev = index > 0 ? () => onMove(index - 1) : undefined;
   let onNext;
   if (index < entries.length - 1) onNext = () => onMove(index + 1);
-  else if (entries.length < total) onNext = onMore;
-  useStepKeys(isSession, onPrev, onNext);
+  else if (entries.length < total) onNext = () => onMore();
+  const walk = useWalk({ entries, index, total, onMove, onMore });
+  // Back closes a session here as wherever it opens. The step is this list's
+  // own: it goes on from a session to a trace, which has none.
+  const leaveStep = useBackStep("openSession", isSession, onClose);
+  const closeSession = () => {
+    leaveStep();
+    onClose();
+  };
   const place =
     total > 1
       ? `${(index + 1).toLocaleString()} of ${total.toLocaleString()}`
@@ -265,7 +304,7 @@ export default function OpenedItem({
       scale={scale}
       entry={entry}
       place={place}
-      isPlain={isSession}
+      isSession={isSession}
       name={name}
       answers={answers}
     />
@@ -273,18 +312,18 @@ export default function OpenedItem({
   return (
     <Suspense fallback={null}>
       {isSession ? (
+        // The session screen, as everywhere. It stays open from one session to
+        // the next, and has J and K itself.
         <SessionDrawer
-          key={item.session_id}
           open
-          rowData={{ session_id: item.session_id }}
+          rowData={{
+            session_id: item.session_id,
+            opened: `${opened.press ?? 0}:${index}`,
+          }}
           projectId={projectId}
-          onClose={onClose}
-          // Always both: without a step of its opener the drawer follows the
-          // server's order of sessions.
-          onPrev={onPrev ?? stay}
-          onNext={onNext ?? stay}
-          hasPrev={Boolean(onPrev)}
-          hasNext={Boolean(onNext)}
+          addressed
+          onClose={closeSession}
+          walk={walk}
           notice={said}
           ariaLabel={name}
         />
@@ -339,6 +378,7 @@ OpenedItem.propTypes = {
     index: PropTypes.number.isRequired,
     total: PropTypes.number,
     annotate: PropTypes.bool,
+    press: PropTypes.number,
   }).isRequired,
   onMove: PropTypes.func.isRequired,
   onMore: PropTypes.func,

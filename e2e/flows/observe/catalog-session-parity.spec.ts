@@ -154,7 +154,7 @@ test('OBS-E2E-006: session suggestions select only their own traces', {
   const detail = await (await detailResponse).json();
   const expectedTraceIds = seeds.slice(0, 2).map(s => s.traceId).sort();
   expect(detail.result.response.map((r: { trace_id: string }) => r.trace_id).sort()).toEqual(expectedTraceIds);
-  await expect(page.getByRole('tab', { name: 'Session History', exact: true })).toBeVisible({ timeout: UI_READY });
+  await expect(page.getByRole('tab', { name: 'Conversation', exact: true })).toBeVisible({ timeout: UI_READY });
   // The trace-detail drawer opens alongside the session drawer; scope to the latter.
   const sessionDrawer = page.locator('.MuiDrawer-paper:visible').filter({
     has: page.getByRole('tablist', { name: 'session drawer tabs' }),

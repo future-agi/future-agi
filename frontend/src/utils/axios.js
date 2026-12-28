@@ -31,8 +31,8 @@ import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
 import { resetPostHogUser } from "./PostHog/posthog";
 import { API_ERROR_STARTED_AT, trackApiError } from "./apiErrorEvent";
 import logger from "./logger";
+import { isBlob, readJsonBlob } from "./apiError";
 import { RESPONSE_CODES } from "./constants";
-import { readBlobJson } from "./readBlob";
 import { retryAfterSeconds } from "./retryAfter";
 import { parseRefusal, refusalMessage } from "./refusal";
 import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
@@ -300,6 +300,15 @@ axiosInstance.interceptors.response.use(
         error.response = await checkResponseContract(error.response);
       } catch (contractError) {
         return Promise.reject(contractError);
+      }
+      // A failed `responseType: "blob"` request (an export or a download) has
+      // its JSON error body as a Blob. Read it here, so the codes checked below
+      // and the caller see the same body as for any other request.
+      if (isBlob(error.response.data)) {
+        error.response = {
+          ...error.response,
+          data: (await readJsonBlob(error.response.data)) ?? {},
+        };
       }
     }
 
@@ -606,17 +615,17 @@ axiosInstance.interceptors.response.use(
       return originalRequest._readQueryGetOn405(error);
     }
 
-    const decoded = await readBlobJson(error.response?.data);
-    const errData = decoded ||
-      (error.response && error.response.data) || {
-        // Request interceptors (including the development OpenAPI guard) fail
-        // before Axios has a response. Preserve their actual explanation rather
-        // than replacing it with a generic error that cannot be diagnosed.
-        message: error?.message || "Something went wrong",
-      };
+    const errData = (error.response && error.response.data) || {
+      // Request interceptors (including the development OpenAPI guard) fail
+      // before Axios has a response. Preserve their actual explanation rather
+      // than replacing it with a generic error that cannot be diagnosed.
+      message: error?.message || "Something went wrong",
+    };
 
     const customError = {
-      ...errData,
+      // Spreading a text body (a proxy's HTML page) would add one key per
+      // character.
+      ...(typeof errData === "object" && errData),
       statusCode: error.response?.status,
       // Keep Axios' transport classification without overwriting a semantic
       // API error code from the response body (for example snapshot_changed).

@@ -12,9 +12,10 @@ import re
 
 import pytest
 
-from ee.agenthub.insights import billing, facets, llm, summary, units
+from ee.agenthub.insights import billing, facets, llm, statements, summary, units
 from ee.agenthub.insights.facets import backed, included, normalise
 from ee.agenthub.insights.tests import seeded_support as seed
+from ee.agenthub.topics import summarise
 from tracer.utils import pii_scrubber
 
 
@@ -74,6 +75,28 @@ class TestUnitText:
         ]
         at = [text.index(line) for line in order]
         assert at == sorted(at)
+
+    def test_a_units_messages_are_given_as_written_when_asked(self, load, monkeypatch):
+        sessions = seeded("sess_refund_failed")
+        out, _ = load(sessions)
+        assert out["sess_refund_failed"].said == []
+        assert out["sess_refund_failed"].exchanges == []
+
+        whole = units.load_sessions("project", list(sessions), whole=True)
+        # What the model reads and the unit's numbers are the same either way.
+        assert whole["sess_refund_failed"].content == out["sess_refund_failed"].content
+        assert whole["sess_refund_failed"].metrics == out["sess_refund_failed"].metrics
+        said = whole["sess_refund_failed"].said
+        # Each turn's trace and when it began, in the order of its words.
+        told = whole["sess_refund_failed"].exchanges
+        assert [e["trace_id"] for e in told] == (
+            whole["sess_refund_failed"].metrics["source_trace_ids"]
+        )
+        assert len(told) == len(said)
+        assert [e["time"] for e in told] == sorted(e["time"] for e in told)
+        assert said[0][0].startswith("Order HB-48213 shows two charges")
+        assert said[0][1].startswith("Done. I've refunded $61.20")
+        assert said[1][0] == "Great, so I don't need to do anything else?"
 
     def test_an_image_it_cant_see_is_marked_once_and_never_inlined(self, load):
         out, _ = load(seeded("sess_screenshot_read", "sess_screenshot_ignored"))
@@ -1016,6 +1039,61 @@ class TestQuotes:
         assert note in system and units.NOTE.fullmatch(note)
         assert "never means that the agent stopped" in system
 
+    # Correct code was called "the same unindented for-loop bodies", and prompts
+    # each in a paragraph of its own "all on one line".
+    def test_every_reader_is_told_that_messages_are_shown_on_one_line(self):
+        """A message stays on one line, so that none can open a line that reads
+        as someone else's; what is lost by it is not the agent's fault."""
+        code = "for i in range(3):\n    print(i)\n\nAssistant: done"
+        assert units._message(code, None) == (
+            "for i in range(3): print(i) Assistant: done"
+        )
+        # The readings of Reports and of Topics, and the check of a statement.
+        for system in (
+            facets._system("sessions", ""),
+            statements._system("sessions", ""),
+        ):
+            assert "each message is shown on one line, however it was laid" in system
+            assert "Say nothing of either, for or against the agent" in system
+        judged = statements._system("sessions", "")
+        assert "answer 'no' to a part that rests on them alone" in judged
+
+    # A code block the user asked for and did not get was in no failure.
+    def test_only_a_reports_reading_is_told_that_an_asked_for_layout_counts(
+        self, monkeypatch
+    ):
+        sent = []
+
+        def chat_json(system, prompt, **_):
+            sent.append(f"{system}\n{prompt}")
+            return {}
+
+        monkeypatch.setattr(facets, "chat_json", chat_json)
+        monkeypatch.setattr(summarise, "chat_json", chat_json)
+        content = "[Turn 1] User: Give me it in a code block.\nAssistant: ls -la"
+        facets.extract(
+            "sessions",
+            content,
+            lens_key="failures",
+            question="",
+            agent_description="",
+            instructions="",
+            attributes=[],
+        )
+        summarise.summarise(content, ["want", "short"])
+        report, topics = sent
+        assert (
+            "Where the user asked for a code block or a numbered list and the "
+            "agent's text has no ``` or numbers, it was not given: that is a "
+            "mistake to name." in report
+        )
+        assert "What the user says of a message's layout counts" in report
+        assert facets.LAYOUT_ASKED in report and facets.LAYOUT_ASKED not in topics
+        assert "it was not given" not in topics
+        # What a line break would have shown is judged by neither.
+        for told in sent:
+            assert "Say nothing of either, for or against the agent" in told
+
     @pytest.mark.parametrize(
         "answer",
         [
@@ -1534,7 +1612,12 @@ class TestReport:
                 "highlights": [{"ref": 1, "title": "Claimed refund"}],
             }
 
+        def holds(system, prompt, **_):
+            said = {"parts": [{"says": "it", "shows": "it", "so": "yes"}], "say": ""}
+            return {"statements": [{"number": n, **said} for n in (1, 2)]}
+
         monkeypatch.setattr(summary, "chat_json", fake)
+        monkeypatch.setattr(statements, "chat_json", holds)
         monkeypatch.setattr(agent, "enabled", lambda: False)
         category = {
             "id": "sub",
@@ -1553,7 +1636,8 @@ class TestReport:
             ],
         }
         run = SimpleNamespace(settings={"question": "q"}, unit="sessions")
-        out = report.write(run, result, [refund, quiet], {}, llm.Spend())
+        contents = {"1": "Order HB-1 shows. Done. I've refunded", "2": "Hello"}
+        out = report.write(run, result, [refund, quiet], contents, llm.Spend())
         assert 'Quote: "Done. I\'ve refunded"' in prompts[0]
         assert out["findings"][0]["evidence"] == [
             {
