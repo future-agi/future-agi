@@ -1241,3 +1241,79 @@ class TestKeyBudgetMergeDirectionalInvariants:
             "period": "total",
             "hard": True,
         }
+
+    @pytest.mark.integration
+    def test_rotation_collision_tightening_succeeds_on_hosted_gateway_while_direct_edit_refuses(
+        self, user, push, monkeypatch
+    ):
+        from agentcc.services import org_config_writer
+
+        monkeypatch.setattr(org_config_writer, "_is_hosted_gateway", lambda: True)
+        org = user.organization
+        old_key = _make_key(org, user, name="old-hosted", gw_id="gk-hosted-src")
+        new_key = _make_key(org, user, name="new-hosted", gw_id="gk-hosted-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-hosted-src": {
+                        "limit": 100,
+                        "period": "total",
+                        "on_exceed": "block",
+                    },
+                    "gk-hosted-dst": {
+                        "limit": 25,
+                        "period": "daily",
+                        "on_exceed": "warn",
+                    },
+                },
+            },
+        )
+
+        # Direct API/config save changing an existing key period still refuses on hosted.
+        with pytest.raises(org_config_writer.BudgetPeriodChangeRefused):
+            org_config_writer.write_config_version(
+                org,
+                {
+                    "budgets": {
+                        "keys": {
+                            "gk-hosted-dst": {
+                                "limit": 25,
+                                "period": "total",
+                                "on_exceed": "block",
+                            }
+                        }
+                    }
+                },
+                ledger_status="unknown",
+            )
+
+        # Rotation collision merge tightens daily -> total cleanly on hosted.
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-hosted-src" not in keys_map
+        assert keys_map["gk-hosted-dst"] == {
+            "limit": 25,
+            "period": "total",
+            "on_exceed": "block",
+        }
+
+        # Shortening an existing period still refuses even with allow_budget_period_tightening.
+        def _shorten(cfg):
+            cfg.budgets["keys"]["gk-hosted-dst"]["period"] = "daily"
+
+        with pytest.raises(org_config_writer.BudgetPeriodChangeRefused):
+            org_config_writer.write_config_version_with(
+                org,
+                _shorten,
+                ledger_status="unknown",
+                allow_budget_period_tightening=True,
+            )

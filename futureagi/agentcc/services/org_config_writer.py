@@ -161,8 +161,23 @@ def _is_hosted_gateway() -> bool:
     return bool(is_hosted_gateway())
 
 
+_BUDGET_PERIOD_RANK: dict[str, int] = {
+    "daily": 1,
+    "weekly": 2,
+    "monthly": 3,
+    "total": 4,
+}
+
+
+def _budget_period_rank(period: str) -> int:
+    return _BUDGET_PERIOD_RANK.get((period or "").strip().lower(), 3)
+
+
 def _refuse_hosted_budget_period_change(
-    active: AgentccOrgConfig | None, config: AgentccOrgConfig
+    active: AgentccOrgConfig | None,
+    config: AgentccOrgConfig,
+    *,
+    allow_tightening: bool = False,
 ) -> None:
     if active is None or not _is_hosted_gateway():
         return
@@ -174,7 +189,13 @@ def _refuse_hosted_budget_period_change(
     if not before:
         return
     after = effective_budget_periods(config.budgets)
-    if any(before[level] != after[level] for level in before.keys() & after.keys()):
+    for level in before.keys() & after.keys():
+        if before[level] == after[level]:
+            continue
+        if allow_tightening and _budget_period_rank(
+            after[level]
+        ) >= _budget_period_rank(before[level]):
+            continue
         raise BudgetPeriodChangeRefused()
 
 
@@ -270,6 +291,7 @@ def write_config_version_with(
     push: Push | None = None,
     ledger_status: str | None = None,
     sent_budgets: Any = None,
+    allow_budget_period_tightening: bool = False,
 ) -> tuple[AgentccOrgConfig, list[ConfigWarning]]:
     """Write a new active version that ``updater`` edits in place.
 
@@ -341,7 +363,9 @@ def write_config_version_with(
         config_push.validate_org_config(
             config, stored_routing=_stored_section(active, "routing")
         )
-        _refuse_hosted_budget_period_change(active, config)
+        _refuse_hosted_budget_period_change(
+            active, config, allow_tightening=allow_budget_period_tightening
+        )
         require_unpriced_admin(active, config, user)
         require_cap_ledger_for_activation(active, config, ledger_status=ledger_status)
         stamp_cap_activation(config)

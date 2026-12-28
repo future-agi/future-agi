@@ -362,6 +362,7 @@ def _apply_rekey(
             description=description,
             user=user,
             ledger_status="unknown",
+            allow_budget_period_tightening=merge_on_collision,
         )
     except _NoBudgetChange:
         return False
