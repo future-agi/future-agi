@@ -4,13 +4,15 @@ and the hook in tracer.utils.monitor.
 The hourly Observe sweep hands topic monitors to process_topic_monitor; no
 ClickHouse builder runs for them. A condition fires at most once a day per
 monitor, needs at least 30 units in the window, and measure_above fires only
-on a below → above change. A rate is past its line once it is further from it
-than chance moves that many units, or past it and changed by more than chance
-since the alert was made. volume_jump compares the last day with the daily
-average of the week before and needs 20 units a day there. new_topic names
-topics that appeared since its cursor and moves the cursor on. A hidden,
-merged or missing topic mutes its alert with a log entry. Topics not live is
-a no-op. A sender that raises after the log is written is swallowed.
+on a below → above change; measure_below on a measure where higher is worse
+fires only on an above → below change. A rate is past its line once it is
+further from it than chance moves that many units, or past it and changed by
+more than chance since the alert was made. volume_jump compares the last day
+with the daily average of the week before and needs 20 units a day there.
+new_topic names topics that appeared since its cursor and moves the cursor
+on. A hidden, merged or missing topic mutes its alert with a log entry.
+Topics not live is a no-op. A sender that raises after the log is written is
+swallowed.
 
 Store reads (unit counts and measure values) are stubbed per window; the
 senders are stubbed.
@@ -109,7 +111,16 @@ def senders(monkeypatch):
     return Senders(monkeypatch)
 
 
-def monitor_for(project, topic_obj, kind, threshold, *, logs=None, lens="want"):
+def monitor_for(
+    project,
+    topic_obj,
+    kind,
+    threshold,
+    *,
+    logs=None,
+    lens="want",
+    measure="resolution_rate",
+):
     return UserAlertMonitor.objects.create(
         name=f"Topic alert {kind}",
         metric_type=alerts.KIND_TO_METRIC[kind],
@@ -117,7 +128,7 @@ def monitor_for(project, topic_obj, kind, threshold, *, logs=None, lens="want"):
         organization=project.organization,
         workspace=project.workspace,
         project=project,
-        filters={"lens": lens, "measure": "resolution_rate", "kind": kind},
+        filters={"lens": lens, "measure": measure, "kind": kind},
         threshold_type="static",
         threshold_operator=alerts.KIND_TO_OPERATOR[kind],
         critical_threshold_value=threshold,
@@ -296,6 +307,55 @@ def test_measure_above_fires_only_on_the_change_to_above(
     watch = run(watch, NOW + timedelta(hours=2))
     assert fired(watch) == 1
     assert "back above 75%" in senders.messages[0]
+
+
+def test_measure_below_on_a_lower_is_better_measure_fires_only_when_back_below(
+    observe_project, monkeypatch, senders
+):
+    """Back below the line is good news, told once and not every day after."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.2, day=1000, base=7000)
+    watch = monitor_for(
+        observe_project, refunds, "measure_below", 0.10, measure="ended_badly"
+    )
+
+    watch = run(watch)
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "above"
+
+    store.values["day"] = 0.05
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 1
+    [message] = senders.messages
+    assert message.startswith(
+        "Refund status: ended badly is back below 10% at 5% over the last "
+        "24 hours. 1,000 sessions."
+    )
+    assert UserAlertMonitorLog.objects.get(alert=watch).type == "warning"
+
+    # Still below the days after: it already said so.
+    for hours, value in ((26, 0.04), (50, 0.05)):
+        store.values["day"] = value
+        watch = run(watch, NOW + timedelta(hours=hours))
+    assert fired(watch) == 1
+    assert watch.logs[-1]["state"] == "below"
+
+
+def test_measure_below_on_a_lower_is_better_measure_created_healthy_does_not_fire(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.05, day=1000, base=7000)
+    watch = monitor_for(
+        observe_project, refunds, "measure_below", 0.10, measure="ended_badly"
+    )
+
+    for hours in (0, 25, 50):
+        watch = run(watch, NOW + timedelta(hours=hours))
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "below"
 
 
 @pytest.mark.parametrize(
