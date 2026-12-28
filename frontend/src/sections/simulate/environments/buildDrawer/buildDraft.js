@@ -1,4 +1,5 @@
 import { announceDraftsChanged } from "src/sections/agent-playground/connect/connectDraft";
+import { currentWorkspaceScope } from "src/utils/workspaceScopedStorage";
 
 const PREFIX = "environments.build.";
 
@@ -10,16 +11,8 @@ export const BUILD_AGENT_TYPE_PARAM = "agentType";
 export const AGENT_WAY_PREFIX = "agent:";
 
 function currentDraftScope() {
-  try {
-    const orgId = sessionStorage.getItem("workspaceOrgId") || "";
-    const workspaceId = sessionStorage.getItem("workspaceId") || "";
-    if (orgId || workspaceId) {
-      return `${orgId}:${workspaceId}.`;
-    }
-  } catch {
-    // Ignore storage access errors.
-  }
-  return "";
+  const scope = currentWorkspaceScope();
+  return scope ? `${scope}.` : "";
 }
 
 export const buildDraftKey = (way, part) =>

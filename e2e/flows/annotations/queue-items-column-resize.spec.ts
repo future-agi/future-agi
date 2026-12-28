@@ -66,7 +66,7 @@ test('ANNOT-E2E-007: queue managers widen item data columns while selection and 
       'PG model_hub_queueitem row is unchanged after select, remove-cancel and reload: not deleted, same queue, dataset row, status and updated_at',
       'PG model_hub_row and model_hub_cell keep the seeded order, minted value, deleted=false and updated_at',
       'items API the grid calls returns exactly the seeded item with its dataset_row preview, and the grid Preview cell reads that exact text',
-      'the browser sends no DELETE for the item and no POST to items/bulk-remove/',
+      'the browser sends no DELETE for the item and no POST to items/bulk-remove/ but the dry run that counts its answers',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -145,7 +145,10 @@ test('ANNOT-E2E-007: queue managers widen item data columns while selection and 
   page.on('request', req => {
     const path = new URL(req.url()).pathname;
     if ((req.method() === 'DELETE' && path.startsWith(itemsPath)) ||
-        (req.method() === 'POST' && path === `${itemsPath}bulk-remove/`)) removals.push(`${req.method()} ${path}`);
+        // A dry run only counts the answers for the dialog.
+        (req.method() === 'POST' && path === `${itemsPath}bulk-remove/` && !req.postDataJSON()?.dry_run)) {
+      removals.push(`${req.method()} ${path}`);
+    }
   });
   const row = page.locator(`.ag-center-cols-container .ag-row[row-id="${itemId}"]`);
 
@@ -193,7 +196,6 @@ test('ANNOT-E2E-007: queue managers widen item data columns while selection and 
       .getByRole('checkbox');
     const bulkRemove = page.getByRole('button', { name: 'Remove Selected (1)', exact: true });
     await checkbox.check();
-    // Bulk remove has no confirmation, so it is never clicked.
     await expect(bulkRemove).toBeVisible();
     await checkbox.uncheck();
     await expect(page.getByRole('button', { name: /^Remove Selected/ })).toHaveCount(0);
@@ -204,6 +206,7 @@ test('ANNOT-E2E-007: queue managers widen item data columns while selection and 
     await page.locator(`.ag-row[row-id="${itemId}"]`).getByRole('button', { name: 'Remove item', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Remove Item', exact: true });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('status')).toHaveText('No answers are deleted.');
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(dialog).toBeHidden();
     expect(removals, 'backend check 4: no removal request').toEqual([]);

@@ -117,20 +117,31 @@ export default function WatchStep({
 
   // A goal worked out from a page of a few sessions says nothing: it starts
   // from the one of the days the check reads. So does an alert on errors, of
-  // which the page may have more than its usual line already.
+  // which the page may have more than its usual line already, and one on a
+  // count, whose days a page of another week tells nothing of.
   const start = useAlertLevel(
-    {
-      projectId,
-      topicId: topic.id,
-      kind: "measure_above",
-      measure: targetMeasure,
-    },
+    counts
+      ? {
+          projectId,
+          topicId: topic.id,
+          kind: COUNT_KIND,
+          measure: "topic_volume",
+          threshold: count?.goal ?? 1,
+        }
+      : {
+          projectId,
+          topicId: topic.id,
+          kind: "measure_above",
+          measure: targetMeasure,
+        },
     {
       enabled:
         open &&
         !filtered &&
         !shownAlert &&
-        (errors || (shows === "resolution" && topic.sessions < JUDGED_UNITS)),
+        (counts ||
+          errors ||
+          (shows === "resolution" && topic.sessions < JUDGED_UNITS)),
     },
   );
   const errorLine = errors ? errorStart(start.data?.value) : null;
@@ -140,16 +151,21 @@ export default function WatchStep({
         goal: start.data.goal,
         behind: start.data.behind ?? undefined,
       }
-    : { now, goal, behind };
+    : counts
+      ? { now: count?.now, goal: count?.goal }
+      : { now, goal, behind };
   // The card shows the page's own goal beside it: say why this one is another.
+  const cardGoal = counts ? count?.why && count.goal : goal;
+  const goalWords = (value) =>
+    counts ? `${dailyCount(value)} a day` : formatPercent(value);
   const otherGoal =
-    shows === "resolution" &&
+    !errors &&
     !shownAlert &&
-    Number.isFinite(goal) &&
-    formatPercent(from.goal) !== formatPercent(goal);
+    Number.isFinite(cardGoal) &&
+    goalWords(from.goal) !== goalWords(cardGoal);
   const startThreshold = () => {
     if (counts)
-      return String(Math.round(shownAlert?.threshold ?? count?.goal ?? 1));
+      return String(Math.round(shownAlert?.threshold ?? from.goal ?? 1));
     const share = shownAlert?.threshold ?? errorLine ?? watchStart(from);
     return String(Math.round(100 * share));
   };
@@ -161,7 +177,6 @@ export default function WatchStep({
     shownAlert?.threshold,
     from.goal,
     from.behind,
-    count?.goal,
     errorLine,
   ];
   const [startSeen, setStartSeen] = useState(startsFrom);
@@ -184,6 +199,9 @@ export default function WatchStep({
   const [slack, setSlack] = useState("");
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
+  // A new alert is read back while its save goes on: it was not there before.
+  const [making, setMaking] = useState(false);
+  const wasThere = Boolean(alertId) && !making;
   const [view, setView] = useState(false);
   const saveAlert = useSaveTopicAlert();
   const deleteAlert = useDeleteTopicAlert();
@@ -222,8 +240,11 @@ export default function WatchStep({
   const settled = !another || Boolean(probe.data && !probe.isPlaceholderData);
   const judgedOn = level?.judged ? level.days : null;
   // The page's own number stands in until the check's is read, where both
-  // are of the same measure.
-  const pageNow = shows === pageShows ? (counts ? count?.now : now) : undefined;
+  // are of the same measure. A count's does not while it is read: it is of
+  // other days, and can be twice the check's.
+  const reading = counts && (start.isLoading || probe.isLoading);
+  const pageCount = reading ? undefined : count?.now;
+  const pageNow = shows === pageShows ? (counts ? pageCount : now) : undefined;
   const reads = read.value ?? pageNow;
   const hasNow = Number.isFinite(reads);
 
@@ -264,6 +285,13 @@ export default function WatchStep({
   const tooFew = level !== null && (!level.judged || outOfReach);
   // One made while the rate is clearly over its line waits for the next rise.
   const over = above && !counts && isOver(held, lineOf, reads);
+  // So does a count that is under its line from the first look.
+  const under =
+    counts &&
+    !shownAlert &&
+    Boolean(held?.judged) &&
+    hasNow &&
+    reads < (held.line ?? lineOf);
   // A few sessions tell a rate from its line only so far from it: the form, the
   // message and the alert's view name the rate it is told from.
   const tellsAt =
@@ -277,21 +305,29 @@ export default function WatchStep({
       : over
         ? `It is over ${lineOf}% already, so it tells you once it was under that and rises above it again.`
         : null;
+  // The same promise as the button's tooltip: it tells each time, not once.
   const watchNote =
     kind === COUNT_KIND
-      ? [lineNote, "The alert sends once it stayed under this for a day."]
+      ? [
+          lineNote,
+          under
+            ? "It is under this already, so the alert sends after it went over this and then stayed under it for a day."
+            : "The alert sends when it stayed under this for a day, and again each time it goes over and comes back.",
+        ]
           .filter(Boolean)
           .join(" ")
       : tellsAt || over
         ? null
         : kind === "measure_above"
           ? errors
-            ? "The alert sends once it is above this."
-            : "The alert sends once it is back above this."
+            ? "The alert sends when it rises above this, and again each time it does."
+            : "The alert sends when it is back above this, and again each time it drops and comes back."
           : "The alert sends if it drops below this.";
   const when = judgedOn ? `over ${daysWords(judgedOn)}` : "now";
   const nowText = !hasNow
-    ? null
+    ? reading
+      ? "Reading how many a day there are now…"
+      : null
     : counts
       ? `${dailyCount(reads)} a day ${when}.`
       : `${formatPercent(reads)} ${errors ? "had an error" : "resolved"} ${when}.`;
@@ -310,8 +346,14 @@ export default function WatchStep({
     .filter(Boolean)
     .join(" and ");
   const nowhere = !emails.length && !webhook && !keepRecipients;
+  // The line a count starts from is not there yet.
+  const starting = counts && Boolean(start.isLoading);
   const invalid =
-    Boolean(problem ?? crossed) || nowhere || emailBad || webhookBad;
+    starting ||
+    Boolean(problem ?? crossed) ||
+    nowhere ||
+    emailBad ||
+    webhookBad;
   // A refusal is of what was sent: it goes once that is corrected.
   const type = (set) => (event) => {
     setError(null);
@@ -331,6 +373,7 @@ export default function WatchStep({
   const submit = async () => {
     if (invalid || pending || filtered) return;
     setPending(true);
+    setMaking(!alertId);
     setError(null);
     try {
       const body = {
@@ -378,7 +421,10 @@ export default function WatchStep({
     } catch (failure) {
       if (mounted.current) setError(saveError(failure));
     } finally {
-      if (mounted.current) setPending(false);
+      if (mounted.current) {
+        setPending(false);
+        setMaking(false);
+      }
     }
   };
 
@@ -538,7 +584,7 @@ export default function WatchStep({
           confirmDisabled={invalid}
           onConfirm={submit}
           extraAction={
-            alertId ? (
+            wasThere ? (
               <Button
                 size="small"
                 color="error"
@@ -564,6 +610,7 @@ export default function WatchStep({
             type="number"
             size="small"
             value={threshold}
+            disabled={starting}
             inputProps={counts ? { min: 1 } : { min: 1, max: 99 }}
             onChange={type(setThreshold)}
             error={Boolean(problem ?? crossed)}
@@ -599,10 +646,10 @@ export default function WatchStep({
           />
           {otherGoal && (
             <Typography variant="s1" color="text.secondary">
-              {`The card’s goal, ${formatPercent(goal)}, is of the days this page shows. The alert reads ${daysWords(start.data.level?.days)}: their goal is ${formatPercent(from.goal)}.`}
+              {`The card’s goal, ${goalWords(cardGoal)}, is of the days this page shows. The alert reads ${daysWords(start.data.level?.days)}: their goal is ${goalWords(from.goal)}.`}
             </Typography>
           )}
-          {alertId && (
+          {wasThere && (
             <Typography variant="s1" color="text.secondary">
               Saving changes the alert already on this topic.
             </Typography>
@@ -689,6 +736,8 @@ WatchStep.propTypes = {
   count: PropTypes.shape({
     now: PropTypes.number.isRequired,
     goal: PropTypes.number.isRequired,
+    // Why that goal: only of one the card shows.
+    why: PropTypes.string,
   }),
   // The alert this step saves and changes (`ourAlert`), or null.
   alert: PropTypes.object,

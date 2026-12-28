@@ -23,32 +23,55 @@ import RlTrainingGuide, { TextLink } from "./RlTrainingGuide";
 // Until the Training runs tab lands this falls back to Overview.
 const TRAINING_RUNS_TAB = "rl-training";
 
+export function RlDrawerHeader({ onClose }) {
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1.5}
+      sx={{
+        px: 2.5,
+        py: 2,
+        borderBottom: 1,
+        borderColor: "divider",
+        flexShrink: 0,
+      }}
+    >
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography
+          component="h2"
+          sx={{ typography: "m1", fontWeight: "fontWeightSemiBold" }}
+        >
+          {RL_COPY.title}
+        </Typography>
+        <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
+          {RL_COPY.subtitle}
+        </Typography>
+      </Box>
+      <IconButton size="small" onClick={onClose} aria-label="Close">
+        <Iconify icon="solar:close-linear" width={14} />
+      </IconButton>
+    </Stack>
+  );
+}
+RlDrawerHeader.propTypes = { onClose: PropTypes.func.isRequired };
+
 /*
   The RL training drawer, open while the URL has ?rlSetup=1 (the header button, the
   release card's row and the empty Training runs list all set it). The lock card's
   actions need the versions read and the lock preview beside rl-access, as the
   Overview's locked-version card does.
 */
-export default function RlTrainingDrawer({ env, detailRead }) {
+export default function RlTrainingDrawer({ env }) {
   const [params, setParams] = useSearchParams();
   const open = params.get(RL_SETUP_PARAM) === "1";
-  const isVoice = env.surface === "voice";
-  const access = useRlAccess(env.id, { enabled: open && !isVoice });
-  const channelKnown =
-    Boolean(env.surface) ||
-    detailRead.isSuccess ||
-    access.data?.rlAvailable === true;
-  const enabled = open && !isVoice && channelKnown;
-  const versions = useEnvironmentVersions(env.id, { enabled });
-  const preview = useLockPreview(env.id, { enabled });
-  const runs = useTrainingRuns(env.id, { enabled });
+  const access = useRlAccess(env.id, { enabled: open });
+  const isVoice = access.data?.unavailableCode === "voice";
+  const versions = useEnvironmentVersions(env.id, { enabled: open });
+  const preview = useLockPreview(env.id, { enabled: open });
+  const runs = useTrainingRuns(env.id, { enabled: open });
 
-  const reads = [
-    ...(channelKnown ? [] : [detailRead]),
-    access,
-    versions,
-    preview,
-  ];
+  const reads = [access, versions, preview];
   const failed = reads.filter((read) => read.isLoadingError);
   const loading = reads.some((read) => read.isPending);
 
@@ -77,33 +100,7 @@ export default function RlTrainingDrawer({ env, detailRead }) {
         aria-label={RL_COPY.title}
         sx={{ height: "100%", minHeight: 0 }}
       >
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1.5}
-          sx={{
-            px: 2.5,
-            py: 2,
-            borderBottom: 1,
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography
-              component="h2"
-              sx={{ typography: "m1", fontWeight: "fontWeightSemiBold" }}
-            >
-              {RL_COPY.title}
-            </Typography>
-            <Typography sx={{ typography: "s1", color: "text.tertiary" }}>
-              {RL_COPY.subtitle}
-            </Typography>
-          </Box>
-          <IconButton size="small" onClick={close} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={14} />
-          </IconButton>
-        </Stack>
+        <RlDrawerHeader onClose={close} />
 
         <Box
           data-testid="rl-training-body"
@@ -210,15 +207,8 @@ export default function RlTrainingDrawer({ env, detailRead }) {
   );
 }
 RlTrainingDrawer.propTypes = {
-  detailRead: PropTypes.shape({
-    isPending: PropTypes.bool,
-    isSuccess: PropTypes.bool,
-    isLoadingError: PropTypes.bool,
-    refetch: PropTypes.func,
-  }).isRequired,
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
     name: PropTypes.string,
-    surface: PropTypes.string,
   }).isRequired,
 };

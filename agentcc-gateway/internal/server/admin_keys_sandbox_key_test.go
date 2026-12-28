@@ -202,7 +202,8 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 	releaseTestServer(t, srv)
 	srv.ready.Store(true)
 
-	mintKey := func(orgID, runID string, allowedModels []string, extra map[string]string) (string, string) {
+	// keyType is the create request's key_type, "" for none.
+	mintKey := func(orgID, runID, keyType string, allowedModels []string, extra map[string]string) (string, string) {
 		t.Helper()
 		expiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
 		expiresAt := expiry.Format(pythonISOFormat)
@@ -217,13 +218,17 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 		for k, v := range extra {
 			meta[k] = v
 		}
-		body, marshalErr := json.Marshal(map[string]any{
+		create := map[string]any{
 			"name":       "sandbox-" + runID,
 			"owner":      "simulate-sandbox",
 			"models":     allowedModels,
 			"expires_at": expiresAt,
 			"metadata":   meta,
-		})
+		}
+		if keyType != "" {
+			create["key_type"] = keyType
+		}
+		body, marshalErr := json.Marshal(create)
 		if marshalErr != nil {
 			t.Fatal(marshalErr)
 		}
@@ -244,13 +249,16 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 		return created.ID, created.Key
 	}
 
-	idA, rawA := mintKey(orgA, "job-a", []string{modelA, modelB}, map[string]string{
+	idA, rawA := mintKey(orgA, "job-a", "", []string{modelA, modelB}, map[string]string{
 		"customer_org_id":       orgC,
 		"customer_workspace_id": wsA,
 		"auth_platform_speech":  "true",
 		"billing":               models.BillingPlatformFunded,
 	})
-	_, rawC := mintKey(orgC, "job-c", []string{modelA}, nil)
+	_, rawC := mintKey(orgC, "job-c", "", []string{modelA}, nil)
+	// The same two mints as the platform sends them, with key_type.
+	idPlatformA, rawPlatformA := mintKey(orgA, "job-pa", auth.KeyTypePlatformSandbox, []string{modelA, modelB}, nil)
+	idPlatformC, rawPlatformC := mintKey(orgC, "job-pc", auth.KeyTypePlatformSandbox, []string{modelA}, nil)
 
 	storedA := ks.Get(idA)
 	if storedA == nil || storedA.Source != "ephemeral" {
@@ -278,6 +286,14 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 	}})
 	if ks.Authenticate(rawA) == nil {
 		t.Fatal("sandbox key for org A dropped by SyncFromHashes")
+	}
+	// A key sync holds a platform_sandbox key as it holds any ephemeral key,
+	// and leaves its type and org as they were minted.
+	for id, org := range map[string]string{idPlatformA: orgA, idPlatformC: orgC} {
+		stored := ks.Get(id)
+		if stored == nil || stored.Source != "ephemeral" || stored.KeyType != auth.KeyTypePlatformSandbox || ks.Identity(stored).OrgID != org {
+			t.Fatalf("platform_sandbox key after a key sync = %+v, want an ephemeral %s key of org %s", stored, auth.KeyTypePlatformSandbox, org)
+		}
 	}
 
 	resolve := func(rawKey, model string) (providers.Provider, string, error) {
@@ -317,6 +333,33 @@ func TestSandboxEphemeralKeyResolvesOwnOrgVertexProviderOnly(t *testing.T) {
 			var apiErr *models.APIError
 			if !errors.As(resolveErr, &apiErr) || apiErr.Status != http.StatusForbidden {
 				t.Fatalf("resolve(%s) err = %v, want 403 APIError", tc.model, resolveErr)
+			}
+		})
+	}
+
+	// A platform_sandbox key keeps its org's provider first and reaches the
+	// gateway's own for what its org does not serve, whether its org holds a
+	// provider (A) or none (C). The keys above, of the same orgs and with no
+	// key_type, stay refused: the type alone opens the gateway's providers.
+	for _, tc := range []struct {
+		name    string
+		key     string
+		model   string
+		wantOrg string // the org whose provider serves it; "" for the gateway's own
+	}{
+		{name: "platform-sandbox-org-a-uses-org-a-provider-first", key: rawPlatformA, model: modelA, wantOrg: orgA},
+		{name: "platform-sandbox-org-a-reaches-global-for-unserved-model", key: rawPlatformA, model: modelB},
+		{name: "platform-sandbox-org-c-without-vertex-reaches-global", key: rawPlatformC, model: modelA},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, id, resolveErr := resolve(tc.key, tc.model)
+			if resolveErr != nil || id != "vertex_ai" {
+				t.Fatalf("resolve(%s) = provider %q, err %v, want vertex_ai", tc.model, id, resolveErr)
+			}
+			for _, org := range []string{orgA, orgB, orgC} {
+				if got, want := providers.IsOrgInstance(p, org), org == tc.wantOrg; got != want {
+					t.Fatalf("resolve(%s) is org %s's provider = %v, want %v", tc.model, org, got, want)
+				}
 			}
 		})
 	}

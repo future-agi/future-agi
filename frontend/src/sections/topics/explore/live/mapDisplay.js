@@ -4,7 +4,14 @@
 const ANGLE = Math.PI * (3 - Math.sqrt(5));
 const bin = (p) => Math.round(p.x / 5) + ":" + Math.round(p.y / 5);
 
-export function displayGroup(group, spread) {
+// A halo is at most this wide, so that a loose group does not cover the map;
+// zoomed in it grows with its dots, or most of them would lie outside it.
+const HALO_MIN = 11;
+const HALO_MAX = 74;
+
+/** `widest`: how wide its halo may be, unzoomed. A topic page's topic, which
+ * its map is laid out for, has no such limit. */
+export function displayGroup(group, spread, zoom = 1, widest = HALO_MAX) {
   if (!group.spatial || !group.points.length) return group;
   const buckets = new Map();
   for (const point of group.points) {
@@ -54,14 +61,16 @@ export function displayGroup(group, spread) {
     group.topic?.kind === "emerging" &&
     group.topic?.worldRadius > 0 &&
     Number.isFinite(group.radius);
+  const most = widest * Math.max(1, zoom);
   return {
     ...group,
     points,
     x,
     y,
-    radius: island
-      ? Math.max(11, Math.min(74, group.radius))
-      : Math.max(11, Math.min(74, size + 8)),
+    radius: Math.max(
+      HALO_MIN,
+      Math.min(most, island ? group.radius : size + 8),
+    ),
     overlapping: buckets.size < points.length,
   };
 }

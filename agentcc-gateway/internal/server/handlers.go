@@ -1944,6 +1944,11 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 	if middleware.IsInternalService(ctx) {
 		return true
 	}
+	// A platform sandbox key (admin-minted only) may use the gateway's own
+	// providers too; its model list, expiry and budget still bound it.
+	if keyType == authpkg.KeyTypePlatformSandbox {
+		return false
+	}
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }
 

@@ -133,7 +133,7 @@ describe("what the page has read, after a press in the reading", () => {
     );
     await waitFor(() =>
       expect(document.querySelector(".claimed")).toHaveTextContent(
-        "Moved out of Refund status.",
+        "Removed from Refund status.",
       ),
     );
     await waitFor(() => expect(client.isFetching()).toBe(0));
