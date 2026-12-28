@@ -1620,7 +1620,15 @@ def _serialize_release_entry(
             catalog_meta["license_spdx"] if catalog_meta else hub_metadata.license_spdx
         ),
         "license_label": catalog_meta["license_label"] if catalog_meta else None,
-        "commercial_use": catalog_meta["commercial_use"] if catalog_meta else None,
+        "commercial_use": (
+            catalog_meta["commercial_use"]
+            if catalog_meta
+            else (
+                bool(hub_version.commercial_safe and not hub_version.byo_only)
+                if hub_version is not None
+                else None
+            )
+        ),
         "backed_task_count": (
             catalog_meta["backed_task_count"] if catalog_meta else None
         ),
@@ -1695,6 +1703,7 @@ def _serialize_hub_entry(
         "category_label": CATEGORY_LABELS[category],
         "license_spdx": hub_metadata.license_spdx,
         "license_notice": hub_metadata.license_notice,
+        "commercial_use": bool(hub_version.commercial_safe and not hub_version.byo_only),
         "support_status": "checks_pending",
         "support_label": SUPPORT_LABELS["checks_pending"],
         "support_note": "",
