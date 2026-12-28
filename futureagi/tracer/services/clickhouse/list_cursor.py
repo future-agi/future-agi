@@ -147,7 +147,7 @@ def _normalized_filter(item: Any) -> Any:
     for key in _FILTER_PRESENTATION_KEYS:
         normalized.pop(key, None)
     column_id = normalized.get("column_id", normalized.get("columnId"))
-    config = normalized.get("filter_config") or normalized.get("filterConfig") or {}
+    raw_config = normalized.get("filter_config") or normalized.get("filterConfig") or {}
     canonical_config: dict[str, Any] = {}
     for snake_key, camel_key in (
         ("filter_type", "filterType"),
@@ -156,11 +156,19 @@ def _normalized_filter(item: Any) -> Any:
         ("col_type", "colType"),
         ("attribute_value_types", "attributeValueTypes"),
     ):
-        if snake_key in config:
-            canonical_config[snake_key] = config[snake_key]
-        elif camel_key in config:
-            canonical_config[snake_key] = config[camel_key]
+        if snake_key in raw_config:
+            canonical_config[snake_key] = raw_config[snake_key]
+        elif camel_key in raw_config:
+            canonical_config[snake_key] = raw_config[camel_key]
     config = canonical_config
+    # The authenticated principal is semantic for the user-relative filter:
+    # it must reach the cache key and the exact worker payload.
+    if column_id == "my_annotations":
+        user_id = raw_config.get("user_id") or raw_config.get("userId")
+        if user_id is not None:
+            normalized_user_id = str(user_id).strip()
+            if normalized_user_id:
+                config["user_id"] = normalized_user_id
     operator = config.get("filter_op") or config.get("filterOp")
     value_key = "filter_value"
     if operator in {"in", "not_in"} and isinstance(config.get(value_key), list):
@@ -233,6 +241,9 @@ def normalize_cursor_query(query: dict[str, Any]) -> dict[str, Any]:
             "allow_sampled",
             "cursor",
             "cursor_mode",
+            # Asks for a hint beside the rows and changes none of them. The
+            # trace list asks for it with the first read only.
+            "include_skill_links",
             "page",
             "page_number",
         }:

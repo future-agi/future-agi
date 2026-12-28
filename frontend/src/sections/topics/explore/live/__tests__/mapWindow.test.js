@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { layoutClusters, semanticCloud } from "../../conversationLayout";
-import { compareBadge, nextWindow, windowLabel } from "../mapLayers";
+import {
+  compareBadge,
+  nextWindow,
+  windowDates,
+  windowLabel,
+} from "../mapLayers";
 
 // Nov 18 to Dec 1.
 const day = (i) => new Date(Date.UTC(2026, 10, 18 + i)).toISOString();
@@ -15,19 +20,43 @@ describe("the map's window of days", () => {
     expect(nextWindow(7, 14)).toBeNull();
   });
 
-  it("marks what grew by half or more, and how much Other shrank", () => {
+  // A week that ended today at noon read "Dec 16 – Dec 22" with today's
+  // sessions in it: its last day is named by the date it starts on.
+  it("names a window by every date it touches", () => {
+    const noon = "2026-11-18T12:00:00+00:00";
+    expect(windowLabel(days, 7, 7, noon)).toBe("Nov 25 – Dec 2");
+    expect(windowDates(days, 6, 7, noon)).toEqual(["Nov 24", "Dec 1"]);
+    // Whole days from midnight touch their own dates only.
+    const midnight = "2026-11-18T00:00:00+00:00";
+    expect(windowLabel(days, 7, 7, midnight)).toBe("Nov 25 – Dec 1");
+    expect(windowLabel(days, 7, 20, midnight)).toBe("Nov 25 – Dec 1");
+  });
+
+  // The server sets a group against the others, as the list's Grew chip.
+  it("says a group grew where the server says so", () => {
+    const badge = (size, prevSize, grew) =>
+      compareBadge({ kind: "topic", flags: { grew }, size, prevSize });
+    expect(badge(130, 100, true)).toEqual({ text: "Grew +30%", up: true });
+    // Up 90% while all sessions rose 65%: no larger a part of them.
+    expect(badge(131, 69, false)).toBeNull();
+    // Never beside a count that fell.
+    expect(badge(90, 100, true)).toBeNull();
+  });
+
+  it("marks what grew, and how much Other shrank", () => {
     const topic = (extra) => ({ kind: "topic", flags: {}, ...extra });
-    expect(compareBadge(topic({ size: 150, prevSize: 100 }))).toEqual({
-      text: "Grew +50%",
-      up: true,
-    });
-    expect(compareBadge(topic({ size: 140, prevSize: 100 }))).toBeNull();
     expect(
       compareBadge(topic({ kind: "other", size: 59, prevSize: 100 })),
     ).toEqual({ text: "−41%", up: false });
     // A new topic says New, not how it grew.
     expect(
       compareBadge(topic({ size: 9, prevSize: 1, flags: { new: true } })),
+    ).toBeNull();
+    // More than in a part of last week is no growth.
+    expect(
+      compareBadge(
+        topic({ size: 84, prevSize: 36, flags: { part_before: true } }),
+      ),
     ).toBeNull();
   });
 

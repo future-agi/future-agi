@@ -46,6 +46,9 @@ func (u *client) GetPrompt(ctx context.Context, name string, args json.RawMessag
 
 func (u *client) Healthy() bool { return u.c.Healthy() }
 
+// Fault is why the client does not serve as it should, or nil.
+func (u *client) Fault() error { return u.c.Fault() }
+
 func (u *client) Close() error { return u.c.Close() }
 
 // Unwrap is the mcp.Client underneath, for a pool that registers it.

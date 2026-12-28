@@ -38,13 +38,27 @@ service = media_helpers.service
 
 
 class Query(life.Query):
+    def annotate(self, **kwargs):
+        groups: dict[tuple, list] = {}
+        for row in self.rows:
+            groups.setdefault((row.trace_id, row.span_id), []).append(row)
+        for group in groups.values():
+            group.sort(key=lambda r: r.id)
+            for rank, row in enumerate(group, start=1):
+                row.parent_rank = rank
+        return Query(self.rows)
+
     def filter(self, *args, **kwargs):
+        max_rank = kwargs.pop("parent_rank__lte", None)
         # Django UUIDFields coerce UUID strings in filter predicates.
         kwargs = {
             key: UUID(value) if isinstance(value, str) and len(value) == 36 else value
             for key, value in kwargs.items()
         }
-        return Query(super().filter(*args, **kwargs).rows)
+        rows = super().filter(*args, **kwargs).rows
+        if max_rank is not None:
+            rows = [r for r in rows if getattr(r, "parent_rank", 0) <= max_rank]
+        return Query(rows)
 
     def select_related(self, *args):
         return self
@@ -263,10 +277,16 @@ def integrated(service):
         Project=models.Project,
         principal=NS(identity=lambda r: viewer, project_viewer=lambda i, p: viewer),
         AttachmentOccurrence=row_model,
+        F=lambda name: NS(name=name, asc=lambda: name),
         Q=Q,
+        Window=lambda *a, **kw: None,
+        RowNumber=lambda: None,
         MAX_READ_ROWS=10000,
         AuthorizedStatus=reads.AuthorizedStatus,
+        HIDDEN_STATES=reads.HIDDEN_STATES,
         StatusPage=reads.StatusPage,
+        Truncation=reads.Truncation,
+        is_shown=reads.is_shown,
         manifests=NS(read_manifest=manifest_env["read_manifest"]),
         timezone=timezone,
         RecordingGatedAuthority=OpenGate,

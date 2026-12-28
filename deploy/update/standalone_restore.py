@@ -27,7 +27,7 @@ from .processes import HELPER_STATES, ProcessError
 from .recovery import RecoveryError, RecoveryLedger
 from .standalone_backup import (BackupBinding, BackupPolicy, VOLUMES, CONFIG_FILES,
     _command, _directory, _files, _file_identity, _hash, _identity, _ID, _IMAGE, _json,
-    _new, _private, _read, _volume, _all_containers, sync_file)
+    _new, _private, _read, _volume, _all_containers, stop_seconds, sync_file)
 
 RESTORE_FS_SHA256 = '80f32b1acaeec3910c992fe2ed01e74a7b36cfddfcfb83e1624f7a741e086c7b'
 HELPER_LABEL = 'ai.futureagi.restore-attempt'
@@ -555,7 +555,7 @@ class StandaloneRestore:
                   row['HostConfig']['RestartPolicy']['Name'] in ('unless-stopped', 'no'), 'restore_child_ambiguous')
             if row['State'].get('Running'):
                 operation = ledger.begin('stop', identity=by_id[row['Id']])
-                self.helpers.command('stop', '--time', '60', row['Id'])
+                self.helpers.command('stop', '--time', stop_seconds(row), row['Id'])
                 stopped = _json(self.installation, self.b['context'], 'inspect', row['Id'])[0]
                 _need(_identity(stopped) == by_id[row['Id']] and not stopped['State']['Running']
                       and stopped['State']['Status'] == 'exited', 'restore_child_ambiguous')

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render as baseRender,
   screen,
@@ -80,6 +81,9 @@ vi.mock("../../buildDrawer/starts/ReadyEnvironmentPanel", () => ({
 const { default: EnvironmentsHome } = await import("../../EnvironmentsHome");
 const { default: EnvironmentCatalogueView } = await import(
   "../EnvironmentCatalogueView"
+);
+const { default: CatalogueEntryDrawer } = await import(
+  "../CatalogueEntryDrawer"
 );
 
 const makeRelease = (id, name, title, scenarioCount = 100) => ({
@@ -853,6 +857,31 @@ describe("T29 Environment Catalogue", () => {
       "Retail Order Desk on start",
     );
   });
+
+  it.each([
+    ["eval_only", "Eval only", true],
+    ["rl_ready", "RL ready", false],
+  ])(
+    "explains the %s label from the keyboard only when it is eval only",
+    async (access, label, explained) => {
+      const [entry] = SEED_ENTRIES;
+      renderWithQuery(
+        <CatalogueEntryDrawer
+          entry={{ ...entry, rl_access: access, rl_access_label: label }}
+          onClose={vi.fn()}
+          onRequestInterest={vi.fn()}
+        />,
+      );
+      expect(screen.getByText(new RegExp(label))).toBeInTheDocument();
+      const target = screen.queryByText(label, { selector: "[tabindex='0']" });
+      expect(Boolean(target)).toBe(explained);
+      if (!explained) return;
+      act(() => target.focus());
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "You can test agents here, but not train on it",
+      );
+    },
+  );
 
   it("opens the honest non-runnable drawer (not ReadyEnvironmentPanel) for a checks_pending entry with a release", async () => {
     renderWithQuery(<EnvironmentCatalogueView onBack={vi.fn()} />);

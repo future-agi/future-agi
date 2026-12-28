@@ -56,7 +56,7 @@ func TestInternalServiceRealStreamTerminalAudit(t *testing.T) {
 				}
 				prepareManagedStream(t, g, p)
 			}
-			var logs bytes.Buffer
+			var logs safeBuffer
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(old) })

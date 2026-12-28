@@ -34,6 +34,8 @@ const AddDataset = ({
   selectAll,
   selectAllFilters,
   onSuccess,
+  overlay = false,
+  about = "Move this span to a dataset or create one",
 }) => {
   const [selectedOptionDataset, setSelectedOptionDataset] =
     useState("existing");
@@ -78,19 +80,20 @@ const AddDataset = ({
     return [...matchedFields, ...VIRTUAL_FIELDS];
   }, [observationFields]);
 
-
   return (
     <SideDrawer
       size="md"
       open={actionToDataset}
       onClose={handleClose}
+      overlay={overlay}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           overflowY: "hidden",
           zIndex: 9999,
-          width: "45vw",
+          // Over a wide drawer it leaves the first column of that free.
+          width: { xs: "100vw", md: overlay ? 592 : "45vw" },
           p: 2,
         },
       }}
@@ -113,7 +116,7 @@ const AddDataset = ({
 
       {/* Dataset Select */}
       <Typography variant="body2" mb={1} color={theme.palette.text.secondary}>
-        Move this span to a dataset or create one
+        {about}
       </Typography>
       {/* options */}
 
@@ -204,6 +207,10 @@ AddDataset.propTypes = {
   selectAll: PropTypes.bool,
   selectAllFilters: PropTypes.array,
   onSuccess: PropTypes.func,
+  // Opened from a drawer that stays in sight beside it.
+  overlay: PropTypes.bool,
+  // What is added, in a sentence.
+  about: PropTypes.string,
 };
 
 export default AddDataset;

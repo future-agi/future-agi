@@ -58,11 +58,14 @@ function cleanPath(name) {
   return parts.join("/");
 }
 
+const NO_MANIFEST = "no omega.hub.json at the top of the upload, in one folder, or under entry/";
+
 function layout(files) {
   const names = [...files.keys()];
   if (names.some((name) => name.startsWith("entry/"))) {
     const stray = names.find((name) => !name.startsWith("entry/") && !name.startsWith("source/"));
-    return stray ? { error: `${stray} is outside entry/ and source/` } : { entryPrefix: "entry/", sourcePrefix: "source/" };
+    if (stray) return { error: `${stray} is outside entry/ and source/` };
+    return files.has("entry/omega.hub.json") ? { entryPrefix: "entry/", sourcePrefix: "source/" } : { error: NO_MANIFEST };
   }
   if (files.has("omega.hub.json")) return { entryPrefix: "", sourcePrefix: null };
   const tops = new Set(names.map((name) => name.split("/")[0]));
@@ -70,7 +73,7 @@ function layout(files) {
     const [top] = tops;
     if (files.has(`${top}/omega.hub.json`)) return { entryPrefix: `${top}/`, sourcePrefix: null };
   }
-  return { error: "no omega.hub.json at the top of the upload, in one folder, or under entry/" };
+  return { error: NO_MANIFEST };
 }
 
 /** Unpack an upload. Returns `{ findings, notes, id, source, manifestRaw, entry: Map, sourceFiles: Map }`. */
@@ -87,7 +90,7 @@ export function unpack(raw, { tier }) {
   try {
     members = readUpload(raw).members;
   } catch (error) {
-    fail("archive", "", `the upload does not open: ${error.message}`, "pack it with omega hub pack");
+    fail("archive", "", `the upload does not open: ${error.message}`, "pack the entry folder again as .tar.gz or .zip, and upload that file");
     return out;
   }
   const files = new Map();
@@ -134,7 +137,7 @@ export function unpack(raw, { tier }) {
   if (findings.length) return out;
   const where = layout(files);
   if (where.error) {
-    fail("layout", "", where.error, "upload the entry folder (with omega.hub.json) as packed by omega hub pack");
+    fail("layout", "", where.error, "pack the folder that holds omega.hub.json as .tar.gz or .zip, and upload that file");
     return out;
   }
   for (const [name, data] of files) {
@@ -162,6 +165,10 @@ export function unpack(raw, { tier }) {
     if (tier !== "official") fail("source", "source/", "only Official entries may carry a source folder", "put every file in the entry");
     else if (typeof manifest.source !== "string" || !SOURCE.test(manifest.source)) fail("source", "omega.hub.json", "`source` must be one folder name", "set source to a single folder name");
     else out.source = manifest.source;
+    // One path names one file, here and on the entry's pages.
+    for (const rel of out.sourceFiles.keys()) {
+      if (out.entry.has(`source/${rel}`)) fail("duplicate", `source/${rel}`, "the entry and its source folder both have this path", "rename the file or its folder in the entry");
+    }
   }
   checkLimits(out.entry, ENTRY_LIMITS, "", fail);
   checkLimits(out.sourceFiles, SOURCE_LIMITS, "source/", fail);

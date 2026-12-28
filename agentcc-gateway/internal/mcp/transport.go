@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
@@ -59,6 +60,7 @@ var (
 	errSessionNotFound = errors.New("mcp upstream: session not found (HTTP 404)")
 	// errStreamUnsupported is an upstream with no stream of that kind.
 	errStreamUnsupported = errors.New("mcp upstream: no notification stream")
+	errTooManyRedirects  = errors.New("mcp upstream: stopped after 5 redirects")
 	// errUndecodable is an upstream answer that is not the JSON-RPC message
 	// it should be (attributed to the upstream).
 	errUndecodable = errors.New("mcp upstream: an answer that does not decode")
@@ -235,7 +237,7 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 				return err
 			}
 		} else if len(via) >= 5 {
-			return errors.New("mcp upstream: stopped after 5 redirects")
+			return errTooManyRedirects
 		}
 		if req.URL.Scheme != via[0].URL.Scheme || !strings.EqualFold(req.URL.Host, via[0].URL.Host) {
 			return http.ErrUseLastResponse
@@ -252,6 +254,8 @@ func upstreamHTTPClient(dialer Dialer, auth AuthConfig) *http.Client {
 		c.Transport = sourceTransport{next: c.Transport, src: auth.Source}
 	}
 	installRequestCredential(c, auth)
+	// Last, since the steps before look for an *http.Transport.
+	c.Transport = answer.Near(c.Transport)
 	return c
 }
 
@@ -294,7 +298,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 					refused:  refused,
 				}
 			}
-			return nil, fmt.Errorf("http request: %w", redacted)
+			return nil, withFault(err, fmt.Errorf("http request: %w", redacted))
 		}
 		return nil, fmt.Errorf("http request: %w", err)
 	}
@@ -308,7 +312,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		if msg.IsNotification() || msg.IsResponse() {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("http %d: no answer to %s", rep.Status, msg.Method)
+		return nil, &wire.StatusError{Status: rep.Status, Text: fmt.Sprintf("http %d: no answer to %s", rep.Status, msg.Method)}
 	case rep.Status == http.StatusNotFound && sid != "":
 		return nil, errSessionNotFound
 	case rep.Status/100 != 2:
@@ -319,7 +323,7 @@ func (t *HTTPTransport) sendWith(ctx context.Context, msg *Message, opts sendOpt
 		return nil, nil
 	}
 	var result Message
-	if err := json.Unmarshal(rep.Message, &result); err != nil {
+	if err := answer.Unmarshal(ctx, rep.Message, &result); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
 	}
 	if result.Error != nil {
@@ -525,12 +529,16 @@ func (t *SSETransport) sendWith(ctx context.Context, msg *Message, opts sendOpti
 	if err != nil || id == nil {
 		return nil, err
 	}
-	if err := contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
-		return nil, contentTransportError(err)
-	}
 	var result Message
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil, fmt.Errorf("%w: %w", errUndecodable, err)
+	answer.InTurn(ctx, len(raw), func() {
+		if err = contentpolicy.Envelope(raw, contentpolicy.ByteLimit(t.maxBytes, opts.maxBytes)); err != nil {
+			err = contentTransportError(err)
+		} else if err = json.Unmarshal(raw, &result); err != nil {
+			err = fmt.Errorf("%w: %w", errUndecodable, err)
+		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return &result, nil
 }

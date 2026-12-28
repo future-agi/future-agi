@@ -94,6 +94,7 @@ const mockProviderHealth = {
 };
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
   useProviderHealth: () => providerQuery,
   useReloadConfig: () => ({ mutateAsync: mockReloadConfig, isPending: false }),
 }));

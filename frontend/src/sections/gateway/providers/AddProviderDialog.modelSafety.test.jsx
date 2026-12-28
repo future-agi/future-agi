@@ -237,6 +237,10 @@ describe("server-admitted model lists", () => {
       await userEvent.click(
         screen.getByRole("button", { name: "Save changes" }),
       );
+      expect(updateMutate).not.toHaveBeenCalled();
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Save this key anyway" }),
+      );
       expect(updateMutate.mock.calls[0][0].config.models).toContain(
         "org/model:tag",
       );

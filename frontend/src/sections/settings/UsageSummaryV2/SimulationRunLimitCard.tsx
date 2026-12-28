@@ -24,6 +24,7 @@ import {
   useSimulationRunPolicy,
   useUpdateSimulationRunPolicy,
 } from "src/api/simulate-environments/runPolicy";
+import type { SimulationRunPolicyApi } from "src/generated/api-contracts/api.schemas";
 
 interface PolicyErrorShape {
   statusCode?: number;
@@ -47,8 +48,41 @@ function formatPolicyError(err: unknown): string {
   );
 }
 
+type RunKind = SimulationRunPolicyApi["limited_runs"][number];
+
+const RUN_NAMES: Record<RunKind, string> = {
+  environment: "environment run",
+  voice: "voice simulation",
+  text: "text simulation",
+};
+
+/** What a server that does not send `limited_runs` yet holds the limit for. */
+const LIMITED_BEFORE: RunKind[] = ["environment", "voice"];
+
+/** Two sentences: for which runs the limit holds, and which start without it. */
+function describeLimitedRuns(limited: RunKind[]): [string, string | null] {
+  const runs = limited.map((kind) => RUN_NAMES[kind]);
+  const holds = [runs.slice(0, -1).join(", "), ...runs.slice(-1)]
+    .filter(Boolean)
+    .join(" or ");
+  const others = (["voice", "text"] as const).filter(
+    (kind) => !limited.includes(kind),
+  );
+  const names = others.join(" and ");
+  // Where the server does not name voice, some voice runs are limited all the same.
+  const state = others.includes("voice") ? "can go over it" : "are not limited";
+  return [
+    `The most one ${holds} can use at standard rates.`,
+    names
+      ? `${names[0].toUpperCase()}${names.slice(1)} simulations outside an environment ${state}.`
+      : null,
+  ];
+}
+
 /**
  * Workspace per-run simulation credit ceiling card on Settings -> Usage Summary.
+ * The card names the runs that the server holds it for, and those that start
+ * without a limit.
  * Hidden when cloud billing is off (`billing_active !== true`). Admins can set
  * or clear `max_run_credits`; members see the active limit read-only.
  */
@@ -80,6 +114,9 @@ export default function SimulationRunLimitCard() {
     return null;
   }
 
+  const [limitHolds, limitDoesNotHold] = describeLimitedRuns(
+    policy.limited_runs ?? LIMITED_BEFORE,
+  );
   const typed = parseCreditLimitInput(inputValue);
   const validationError = typed.error;
   const parsedValue = typed.value;
@@ -128,9 +165,13 @@ export default function SimulationRunLimitCard() {
               Max credits per run
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              The most one simulation run can use at standard rates. Leave empty
-              for no workspace limit.
+              {limitHolds} Leave empty for no workspace limit.
             </Typography>
+            {limitDoesNotHold && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {limitDoesNotHold}
+              </Typography>
+            )}
           </Box>
 
           {policy.can_edit ? (
@@ -138,6 +179,8 @@ export default function SimulationRunLimitCard() {
               direction="row"
               alignItems="center"
               spacing={1.25}
+              useFlexGap
+              flexWrap="wrap"
               sx={{ flexShrink: 0 }}
             >
               <TextField

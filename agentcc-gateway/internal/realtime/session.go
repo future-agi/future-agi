@@ -85,31 +85,45 @@ func NewSession(id, requestID, orgID, model, provider string, clientConn, provid
 	}
 }
 
-// Close terminates the session. Safe to call from multiple goroutines.
+// Close terminates the session. Safe to call from multiple goroutines. The first reason
+// stays, and whoever calls after that finds it (Reason).
 func (s *Session) Close(reason string) {
-	if s.stopped.Swap(true) {
+	s.mu.Lock()
+	if s.stopped.Load() {
+		s.mu.Unlock()
 		return // already closed
 	}
-
-	s.mu.Lock()
 	now := time.Now()
 	s.ClosedAt = &now
 	s.CloseReason = reason
+	s.stopped.Store(true)
 	s.mu.Unlock()
 
 	close(s.stopCh)
 
-	// Best-effort close frames.
+	// Best-effort close frames. Many clients take 1000 for the end and connect
+	// again after 1012.
 	closeMsg := websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason)
 	deadline := time.Now().Add(2 * time.Second)
 	if s.ClientConn != nil {
-		s.ClientConn.WriteControl(websocket.CloseMessage, closeMsg, deadline)
+		clientMsg := closeMsg
+		if reason == "server_shutdown" {
+			clientMsg = websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason)
+		}
+		s.ClientConn.WriteControl(websocket.CloseMessage, clientMsg, deadline)
 		s.ClientConn.Close()
 	}
 	if s.ProviderConn != nil {
 		s.ProviderConn.WriteControl(websocket.CloseMessage, closeMsg, deadline)
 		s.ProviderConn.Close()
 	}
+}
+
+// Reason is why the session was closed, "" while it is open.
+func (s *Session) Reason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.CloseReason
 }
 
 // IsClosed returns true if the session has been closed.

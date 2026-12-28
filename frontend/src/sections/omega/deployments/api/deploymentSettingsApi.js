@@ -133,6 +133,7 @@ export const deploymentSettingsRoutes = {
   githubSource: (id) => `${ROOT}/${segment(id)}/source/github`,
   githubWebhookSecret: (id) =>
     `${ROOT}/${segment(id)}/source/github/webhook-secret`,
+  githubRetry: (id) => `${ROOT}/${segment(id)}/source/github/retry`,
   previews: (id) => `${ROOT}/${segment(id)}/previews`,
   previewSettings: (id) => `${ROOT}/${segment(id)}/previews/settings`,
   preview: (id, prNumber) =>
@@ -605,19 +606,6 @@ export function createDeploymentSettingsApi({
         headers: keyed(idempotencyKey, "ak-revoke"),
       }),
 
-    rotateTokenWithOverlap: (
-      id,
-      { overlapSeconds } = {},
-      { idempotencyKey } = {},
-    ) =>
-      omegaJson(deploymentSettingsRoutes.accessToken(id), {
-        method: "POST",
-        ...(overlapSeconds !== undefined
-          ? { json: { overlapSeconds: nonNegativeInt(overlapSeconds, "overlapSeconds") } }
-          : {}),
-        headers: keyed(idempotencyKey, "token"),
-      }).then(unwrapDeployment),
-
     stopPreviousToken: (id) =>
       omegaJson(deploymentSettingsRoutes.accessTokenPrevious(id), {
         method: "DELETE",
@@ -967,7 +955,7 @@ export function createDeploymentSettingsApi({
     listNotifications: (id) =>
       omegaJson(deploymentSettingsRoutes.notifications(id)).then((body) => ({
         rules: Array.isArray(body?.notifications) ? body.notifications : [],
-        targetKinds: body?.targetKinds ?? {},
+        targetKinds: body?.targetKinds ?? [],
       })),
 
     createNotification: (id, input, { idempotencyKey } = {}) => {
@@ -1002,10 +990,16 @@ export function createDeploymentSettingsApi({
         method: "DELETE",
       }),
 
-    rotateGithubWebhookSecret: (id) =>
+    rotateGithubWebhookSecret: (id, { idempotencyKey } = {}) =>
       omegaJson(deploymentSettingsRoutes.githubWebhookSecret(id), {
         method: "POST",
+        json: {},
+        headers: keyed(idempotencyKey, "gh-secret"),
       }),
+
+    /** Tries the newest pushed commit that is not live at once; answers the source. */
+    retryGithubSource: (id) =>
+      omegaJson(deploymentSettingsRoutes.githubRetry(id), { method: "POST" }),
 
     getPreviewSettings: (id) =>
       omegaJson(deploymentSettingsRoutes.previewSettings(id)),
@@ -1058,7 +1052,7 @@ export function createDeploymentSettingsApi({
     getActivityEvents: (id) =>
       omegaJson(deploymentSettingsRoutes.events(id)).then((body) => ({
         events: Array.isArray(body?.events) ? body.events : [],
-        verified: body?.verified ?? null,
+        verified: body?.integrity?.verified ?? body?.verified ?? null,
       })),
 
     getUsage: (id, { from, to } = {}) =>

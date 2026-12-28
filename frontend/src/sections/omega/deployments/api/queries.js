@@ -107,6 +107,13 @@ export const deploymentKeys = {
     id,
     "metrics",
   ],
+  recentRuns: (scope, id) => [
+    "omega-deployments",
+    scope,
+    "deployment",
+    id,
+    "recent-runs",
+  ],
   credentials: (scope) => ["omega-deployments", scope, "credentials"],
 };
 
@@ -252,6 +259,28 @@ export function useDeploymentMetrics(id, enabled = true) {
     queryKey: deploymentKeys.metrics(scope, id),
     queryFn: () => api.metrics(id),
     enabled: Boolean(id) && enabled && typeof api?.metrics === "function",
+    refetchInterval: healthPollInterval,
+    retry: retryRead,
+  });
+}
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * How the runs of the last hour ended. The end of the hour is left to the
+ * server, so a slow clock in the browser hides no new run. A server that does
+ * not count runs answers with none.
+ */
+export function useRecentRuns(id, enabled = true) {
+  const api = useDeploymentsApi();
+  const scope = useScope();
+  return useQuery({
+    queryKey: deploymentKeys.recentRuns(scope, id),
+    queryFn: () =>
+      api.getUsage(id, {
+        from: new Date(Date.now() - HOUR_MS).toISOString(),
+      }),
+    enabled: Boolean(id) && enabled && typeof api?.getUsage === "function",
     refetchInterval: healthPollInterval,
     retry: retryRead,
   });

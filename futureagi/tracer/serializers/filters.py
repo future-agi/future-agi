@@ -44,6 +44,7 @@ from tracer.utils.property_registry import (
     validate_property_filter_binding,
     validate_property_graph_binding,
 )
+from tracer.utils.score_filter import SCORE_FILTER_TYPE, parse_score_filter_value
 
 # Serializer context key set only by validate_persisted_filter_list.
 PERSISTED_METRIC_FILTER_CONTEXT_KEY = "metric_filter_persistence"
@@ -53,7 +54,7 @@ FILTER_CONFIG_SCHEMA = {
     "properties": {
         "filter_type": {
             "type": "string",
-            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+            "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
         },
         "filter_op": {
             "type": "string",
@@ -772,6 +773,16 @@ class FilterItemField(serializers.JSONField):
                 )
         elif filter_op not in NO_VALUE_FILTER_OPS and "filter_value" not in config:
             raise serializers.ValidationError(f"{filter_op!r} requires filter_value.")
+
+        if filter_type == SCORE_FILTER_TYPE:
+            if normalize_col_type(config.get("col_type")) != "ANNOTATION":
+                raise serializers.ValidationError(
+                    "A score filter is supported only for ANNOTATION columns."
+                )
+            try:
+                parse_score_filter_value(filter_value)
+            except ValueError as exc:
+                raise serializers.ValidationError(str(exc)) from exc
 
         is_session_numeric_membership = (
             self.allow_session_numeric_membership

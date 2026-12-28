@@ -306,6 +306,18 @@ describe("Edit topics", () => {
     );
   });
 
+  it("tells the Add topic drawer that the project is read without a model", async () => {
+    h.preview.mockResolvedValue({ weekly_matches: 2, daily: [] });
+    setup({ basic: true });
+    fireEvent.click(screen.getByRole("button", { name: "Add topic" }));
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), {
+      target: { value: "Gift cards" },
+    });
+    expect(
+      await screen.findByText(/read without a model/, {}, { timeout: 3000 }),
+    ).toBeVisible();
+  });
+
   it("adds no topic of your own to a grouping that comes from a list", () => {
     setup({ lens: { ...LENS, mode: "list" } });
     expect(screen.getByRole("button", { name: "Add topic" })).toBeDisabled();

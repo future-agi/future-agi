@@ -882,10 +882,10 @@ func TestResolveTimeoutUsesNodeTimeout(t *testing.T) {
 		if got, want := h.resolveTimeoutFor(rc, r, &tenant.OrgConfig{}), h.nodeTimeout(model); got != want {
 			t.Errorf("%s: resolveTimeoutFor = %v, nodeTimeout = %v", model, got, want)
 		}
-		if got, want := h.requestTimeout(rc, r), h.nodeModelTimeout(model); got != want {
+		if got, want := h.requestTimeout(rc, r), h.nodeModelTimeout(nil, model); got != want {
 			t.Errorf("%s: requestTimeout = %v, nodeModelTimeout = %v", model, got, want)
 		}
-		if got, want := h.requestTimeoutFor(rc, r, &tenant.OrgConfig{}), h.nodeModelTimeout(model); got != want {
+		if got, want := h.requestTimeoutFor(rc, r, &tenant.OrgConfig{}), h.nodeModelTimeout(nil, model); got != want {
 			t.Errorf("%s: requestTimeoutFor = %v, nodeModelTimeout = %v", model, got, want)
 		}
 		rc.Release()
@@ -902,7 +902,7 @@ func TestResolveTimeoutUsesNodeTimeout(t *testing.T) {
 	}
 	// Each resolver's body must call the function that carries the rule.
 	reach := map[string]string{
-		"requestTimeout":    "nodeModelTimeout",
+		"requestTimeout":    "requestTimeoutFor",
 		"requestTimeoutFor": "nodeModelTimeout",
 		"resolveTimeout":    "requestTimeout",
 		"resolveTimeoutFor": "requestTimeoutFor",

@@ -48,7 +48,7 @@ function chipValue(row) {
 /**
  * The bar over the map while dots are selected: how many units they stand
  * for and how many failed, the value that stands out most, Name as topic,
- * Ask about these, and ⋯ with Add to topic, Explain in Reports and Open in
+ * Ask about these, and ⋯ with Add to topic, Explain in Insights and Open in
  * Sessions. × (or Esc) clears the selection.
  */
 export default function MapSelectionBar({
@@ -116,7 +116,7 @@ export default function MapSelectionBar({
     write && ["solar:add-circle-linear", "Add to topic", setAdding],
     go && [
       "solar:stars-minimalistic-linear",
-      "Explain in Reports",
+      "Explain in Insights",
       () => handoffs.report(points),
     ],
     go && [

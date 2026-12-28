@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
@@ -12,6 +12,7 @@ import Typography from "@mui/material/Typography";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { replayBlockProps } from "src/utils/replay-block";
 
+import { isUncertain } from "../../api/idempotency";
 import {
   newIdempotencyKey,
   retryIdempotent,
@@ -27,13 +28,9 @@ import {
 import { absoluteTime, isBusy } from "../../lib/format";
 import { isHostOnly } from "../../lib/reach";
 import ActionError from "../actions/ActionError";
+import { useRefreshDeployments } from "../actions/useDeploymentAction";
 
 const A_DAY = 24 * 60 * 60;
-
-/** No answer, or none that says so: the token may be made or not. */
-const isUncertain = (error) =>
-  !(error?.status >= 400 && error.status < 500) &&
-  error?.code !== "deployments_unavailable";
 
 const isAhead = (iso) => Date.parse(iso) > Date.now();
 
@@ -54,6 +51,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   // somebody else may have made one: read it before saying what will happen.
   const detail = useDeployment(id, { refetchOnMount: "always" });
   const now = detail.data ?? deployment;
+  const refresh = useRefreshDeployments();
   const [openedAt] = useState(() => Date.now());
   const read = detail.dataUpdatedAt >= openedAt;
   const [keepOld, setKeepOld] = useState(true);
@@ -62,6 +60,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   const press = useRef(null);
   const sending = useRef(false);
   const minted = useRef(false);
+  const bodyId = useId();
 
   const rotate = useDeploymentMutation(
     async (api, { keep, key }) => {
@@ -73,15 +72,19 @@ export default function NewTokenDialog({ deployment, onClose }) {
       return answer;
     },
     {
-      retry: retryIdempotent,
+      retry: (count, error) => {
+        // The token may be made although the repeat is refused.
+        if (isUncertain(error)) press.current.uncertain = true;
+        return retryIdempotent(count, error);
+      },
       onSuccess: () => {
         // The token is in one reply only. When that reply got lost, a repeat
         // answers without it, and the token held here is the replaced one.
         if (!minted.current) forgetAccessToken(id);
         setResult(minted.current ? "shown" : "lost");
       },
-      onError: (error) => {
-        if (isUncertain(error)) doubtAccessToken(id);
+      onError: () => {
+        if (press.current.uncertain) doubtAccessToken(id);
       },
       onSettled: () => {
         sending.current = false;
@@ -100,7 +103,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
   const canKeep = live && !isHostOnly(now) && read && !cutsOff && !lost;
   // While a press runs and until it is settled, the page says what that press
   // asked for; the deployment changes underneath it.
-  const uncertain = Boolean(rotate.error) && isUncertain(rotate.error);
+  const uncertain = Boolean(rotate.error && press.current?.uncertain);
   const settled = !rotate.isPending && !uncertain;
   const plan = settled
     ? { live, earlier, cutsOff, canKeep, keep: canKeep && keepOld, lost }
@@ -134,6 +137,10 @@ export default function NewTokenDialog({ deployment, onClose }) {
     old = plan.cutsOff
       ? ""
       : `The token from before no longer works, so every program that calls ${name} needs the new one.`;
+  // Two tokens stop, so the text tells the older one from the current one.
+  const before = plan.lost
+    ? "The access token from before, which your programs use now, stops at once."
+    : "The access token from before, which the current one replaced, stops at once too.";
   const consequence = plan.live
     ? `${name} restarts with the new token and answers no calls for a short time. ${old}`
     : `Nothing is running yet: ${name} starts with the new token.`;
@@ -144,6 +151,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
       onClose={rotate.isPending ? undefined : close}
       maxWidth="xs"
       fullWidth
+      aria-describedby={result === "shown" ? undefined : bodyId}
       PaperProps={replayBlockProps()}
     >
       <DialogTitle sx={{ typography: "m1", fontWeight: 600 }}>
@@ -175,7 +183,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 nobody can use it. Make another one.
               </Alert>
             )}
-            <Typography typography="s1" color="text.secondary">
+            <Typography id={bodyId} typography="s1" color="text.secondary">
               {consequence}
             </Typography>
             {plan.cutsOff && (
@@ -184,7 +192,7 @@ export default function NewTokenDialog({ deployment, onClose }) {
                 variant="outlined"
                 data-testid="token-from-before"
               >
-                Programs that still use the token from before stop at once.
+                {before}
                 {plan.earlier &&
                   ` If you do not make another token now, that one works until ${absoluteTime(plan.earlier)}.`}
               </Alert>
@@ -215,7 +223,15 @@ export default function NewTokenDialog({ deployment, onClose }) {
               </Alert>
             )}
             {rotate.error && !uncertain && (
-              <ActionError error={rotate.error} kind="token" onRetry={send} />
+              <ActionError
+                error={rotate.error}
+                kind="token"
+                onRetry={send}
+                onRefresh={async () => {
+                  await refresh();
+                  onClose();
+                }}
+              />
             )}
           </>
         )}

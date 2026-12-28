@@ -390,6 +390,60 @@ def test_snapshot_keeps_earlier_chart_breaks_out_of_the_cause_search(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_an_eval_that_scored_one_trace_an_hour_is_explained_by_its_new_version(
+    observe_project, organization, workspace, explainer_on, monkeypatch, bucket
+):
+    """Six results that pass, then six that fail, and version 2 made ten
+    minutes before the first that fails: the eval changed."""
+    step = explain.STEP[bucket]
+    end = H0.replace(hour=0)
+    onset = end - 6 * step
+    used = template(organization, workspace)
+    config = config_for(observe_project, used)
+    old = version(used, 1, at=onset - timedelta(days=3))
+    new = version(used, 2, at=onset - 10 * MINUTE, is_default=True)
+    metric = {"type": "eval_metric", "id": str(config.id), "output": "pass_fail"}
+    row = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization=organization,
+        workspace=workspace,
+        request=explanations.request_for(
+            metric, "Tone", end - timedelta(days=14), end, bucket
+        ),
+    )
+    points = [
+        {"t": onset + i * step, "value": 100.0 if i < 0 else 0.0, "n": 1}
+        for i in range(-6, 6)
+    ]
+    monkeypatch.setattr(events, "clickhouse_rows", reads(column=False))
+    monkeypatch.setattr(
+        explanations.series, "build", lambda *a, **kw: {"points": points, "unit": "%"}
+    )
+    for stage in (
+        explanations.read_series,
+        explanations.collect_events,
+        explanations.compare_candidates,
+        explanations.decide,
+    ):
+        stage(str(row.id))
+    explanations.save(str(row.id))
+    row.refresh_from_db()
+    assert row.result["change"]["onset"]["t"] == onset.isoformat()
+    assert row.result["family"] == explain.MEASUREMENT
+    assert row.result["verdict"]["kind"] == explain.EVAL_CHANGED
+    assert row.result["verdict"]["headline"] == "Eval changed: Tone v2"
+    (cause,) = [
+        event
+        for event in row.result["events"]
+        if event["id"] == row.result["cause_event_id"]
+    ]
+    assert cause["kind"] == "eval" and cause["diff"]["version"] == 2
+    assert cause["diff"]["new_version_id"] == str(new.id)
+    assert cause["diff"]["old_version_id"] == str(old.id)
+
+
+@pytest.mark.django_db
 def test_chart_associates_hashes_across_the_cause_window_boundary(
     observe_project, organization, workspace, explainer_on, monkeypatch
 ):
@@ -983,39 +1037,40 @@ def test_a_failed_column_lookup_is_logged_with_its_traceback():
 
 # ─── Bounded reads ───────────────────────────────────────────────────────────
 @pytest.mark.parametrize(
-    "table, live, version_column",
+    "table, live",
     [
-        ("tracer_eval_logger_v2", "(is_deleted = 0) AS row_live", "_version"),
+        ("tracer_eval_logger_v2", "(is_deleted = 0)"),
         (
             "tracer_eval_logger",
-            "_peerdb_is_deleted = 0 AND (deleted = 0 OR deleted IS NULL)",
-            "_peerdb_version",
+            "(_peerdb_is_deleted = 0 AND (deleted = 0 OR deleted IS NULL))",
         ),
     ],
 )
-def test_the_hash_read_is_bounded_by_configs_and_window(table, live, version_column):
+def test_the_hash_read_is_bounded_by_configs_and_window(table, live):
     start = datetime(2026, 11, 1, tzinfo=UTC)
     end = start + timedelta(days=7)
     query, params = sql.eval_hash_query(["c2", "c1"], start, end, table)
     for bound in (
-        f"FROM {table}",
+        f"FROM {table} FINAL",
         "PREWHERE custom_eval_config_id IN %(config_ids)s",
         "created_at >= %(start)s AND created_at < %(end)s",
-        live,
-        f"ORDER BY {version_column} DESC",
-        "LIMIT 1 BY id",
-        f"({EVAL_COMPLETED_PREDICATE}) AS row_scored",
-        "toTimeZone(min(greatest(updated_at, created_at)), 'UTC') AS first_at",
+        f"{live}, ({EVAL_COMPLETED_PREDICATE})) AS winner",
+        "min(greatest(tupleElement(latest, 2), tupleElement(latest, 1))), 'UTC'",
         "max_bytes_to_read = %(read_bytes)s",
         "max_result_rows = %(result_rows)s",
         "result_overflow_mode = 'throw'",
+        # The config's bloom index is all that prunes the legacy table.
+        "use_skip_indexes_if_final = 1",
     ):
         assert bound in query
     # The live and scored tests read the newest version of each row, after the
-    # collapse, so a pending, skipped or errored newest version does not count.
+    # collapse, so a pending, skipped or errored newest version does not count:
+    # only the config and the time made, the same in every version, reach it.
     assert "'pending', 'running', 'skipped', 'errored'" in EVAL_COMPLETED_PREDICATE
-    assert query.index("LIMIT 1 BY id") < query.index("WHERE row_live AND row_scored")
-    assert "FINAL" not in query
+    before, after = query.split("ARRAY JOIN [winner] AS latest")
+    assert "WHERE tupleElement(latest, 5) AND tupleElement(latest, 6)" in after
+    reaches = before.split("PREWHERE")[1]
+    assert "is_deleted" not in reaches and "status" not in reaches
     assert params["config_ids"] == ("c1", "c2")
     assert params["start"] == datetime(2026, 11, 1)
     assert params["end"] == datetime(2026, 11, 8)

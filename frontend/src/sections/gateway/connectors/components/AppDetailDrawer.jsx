@@ -56,6 +56,7 @@ import {
 import {
   accountModes,
   CONNECT_PREFIX,
+  LEAVE_WARNING,
   openSignIn,
   serverDisconnectTarget,
   serverSignIn,
@@ -126,6 +127,7 @@ import CopyReferenceButton from "../../mcp/components/CopyReferenceButton";
 import { MCP_CONNECT_OFF_NOTICE } from "../../mcp/hooks/useMCPReleaseFeatures";
 import ConnectForm from "./ConnectForm";
 import OwnOAuthApp from "./OwnOAuthApp";
+import HostText from "./HostText";
 import MCPOAuthApp from "./MCPOAuthApp";
 import { AdvancedDisclosure, AppStatusChip, TierBadge } from "./chips";
 import ConnectorSnippetPanel from "./ConnectorSnippetPanel";
@@ -1001,7 +1003,9 @@ export default function AppDetailDrawer({
   // may still list its tools, which the drawer shows before connecting.
   const heldTools =
     comingSoon && app
-      ? (app.providers || []).find((card) => card?.tools?.length) || null
+      ? (app.providers || []).find(
+          (card) => Array.isArray(card?.tools) && card.tools.length,
+        ) || null
       : null;
   // An app the API lists with no provider and nothing added (a held app)
   // still names the tools its bundled catalog record lists.
@@ -1747,6 +1751,12 @@ export default function AppDetailDrawer({
         You sign in at {app.name}. Review any permissions the app shows before
         you approve.
       </Typography>
+      {server?.server_host && (
+        <Typography typography="s2" color="text.secondary">
+          The server at <HostText>{server.server_host}</HostText> gets the
+          access. {LEAVE_WARNING}
+        </Typography>
+      )}
       <Typography typography="s2" color="text.secondary">
         Access may include tools that read, change or delete data.
       </Typography>

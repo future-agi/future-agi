@@ -48,6 +48,16 @@ const SAVED = {
   name: "openai",
   config: { base_url: "https://api.openai.com", api_format: "openai" },
 };
+// Deepgram's refusal: an empty list with the reason.
+const LISTED_NOTHING_REFUSED = {
+  data: {
+    result: {
+      models: [],
+      error: "Failed to fetch models from provider",
+      code: "provider_authentication_failed",
+    },
+  },
+};
 const REFUSED_TEXT = /The provider refused this key/;
 const REPLACE_TITLE = "Replace the saved key with a refused one?";
 // The dialog's 600 ms fetch debounce plus a loaded host.
@@ -57,27 +67,47 @@ let typedLookup;
 
 const postsTo = (url) =>
   axios.post.mock.calls.filter(([calledUrl]) => calledUrl === url);
+const typedLookups = () =>
+  postsTo("/fetch_models/").filter(([, body]) => body.api_key);
 const savedConfig = () => postsTo("/update-provider/")[0][1].config;
 const keyField = () => screen.getByLabelText(/^API key/);
 const typeKey = (value) => fireEvent.change(keyField(), { target: { value } });
 const press = (name) => userEvent.click(screen.getByRole("button", { name }));
 
 function openDialog(props = {}) {
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { mutations: { retry: false } } })
-      }
-    >
-      <AddProviderDialog open onClose={vi.fn()} gatewayId="gw-1" {...props} />
-    </QueryClientProvider>,
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  const dialog = (own) => (
+    <QueryClientProvider client={client}>
+      <AddProviderDialog open onClose={vi.fn()} gatewayId="gw-1" {...own} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(dialog(props));
+  return { change: (next) => rerender(dialog({ ...props, ...next })) };
+}
+
+const typeModel = (value) => {
+  const models = screen.getByRole("combobox", { name: "Model ID" });
+  fireEvent.change(models, { target: { value } });
+  fireEvent.keyDown(models, { key: "Enter" });
+};
+
+// A lookup that is answered when the test says so.
+function openLookup() {
+  let answer;
+  const open = new Promise((resolve, reject) => {
+    answer = { resolve, reject };
+  });
+  typedLookup = () => open;
+  return answer;
 }
 
 async function replaceKeyWith(value) {
-  openDialog({ provider: SAVED });
+  const dialog = openDialog({ provider: SAVED });
   fireEvent.click(await screen.findByTestId("update-provider-key-btn"));
   typeKey(value);
+  return dialog;
 }
 
 beforeEach(() => {
@@ -171,14 +201,133 @@ describe("AddProviderDialog with a key the provider refuses", () => {
       await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED),
     ).not.toHaveTextContent("saved key");
 
-    const models = screen.getByLabelText("Model ID");
-    fireEvent.change(models, { target: { value: "gpt-4o" } });
-    fireEvent.keyDown(models, { key: "Enter" });
+    typeModel("gpt-4o");
     await press("Add provider");
 
     expect(
       await screen.findByText("Save a key the provider refused?"),
     ).toBeVisible();
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+  });
+
+  it("waits for the answer about the key when Save is pressed before it", async () => {
+    const answer = openLookup();
+    await replaceKeyWith("sk-refused");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
+
+    expect(
+      await screen.findByRole("button", { name: "Checking the key..." }),
+    ).toBeDisabled();
+    await waitFor(() => expect(typedLookups()).toHaveLength(1), DEBOUNCED);
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+
+    answer.reject(LOOKUP_REFUSED);
+    expect(await screen.findByText(REPLACE_TITLE)).toBeVisible();
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+  });
+
+  it("goes on with the save by itself when the key is accepted", async () => {
+    const answer = openLookup();
+    await replaceKeyWith("sk-good");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+
+    answer.resolve({ data: { result: { models: ["gpt-4o"] } } });
+    await waitFor(
+      () => expect(postsTo("/update-provider/")).toHaveLength(1),
+      DEBOUNCED,
+    );
+    expect(savedConfig()).toMatchObject({
+      api_key: "sk-good",
+      models: ["gpt-4o", "gpt-4o-mini"],
+    });
+  });
+
+  it("does not save by itself after a field was changed", async () => {
+    const answer = openLookup();
+    await replaceKeyWith("sk-good");
+    typeModel("gpt-4o-mini");
+    await press("Save changes");
+    await screen.findByRole("button", { name: "Checking the key..." });
+    await waitFor(() => expect(typedLookups()).toHaveLength(1), DEBOUNCED);
+
+    typeModel("gpt-4.1");
+    expect(
+      await screen.findByRole("button", { name: "Save changes" }),
+    ).toBeEnabled();
+    answer.resolve({ data: { result: { models: ["gpt-4o"] } } });
+    await waitFor(() => expect(screen.queryByText(/Loading/)).toBeNull());
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+  });
+
+  it("does not hold the save for a provider that does not answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      openLookup();
+      await replaceKeyWith("sk-unknown");
+      typeModel("gpt-4o-mini");
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await screen.findByRole("button", { name: "Checking the key..." });
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(postsTo("/update-provider/")).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(postsTo("/update-provider/")).toHaveLength(1);
+      expect(screen.queryByText(REPLACE_TITLE)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hold a new provider, which has no working key to lose", async () => {
+    openLookup();
+    openDialog();
+    typeKey("sk-unknown");
+    typeModel("gpt-4o");
+    await press("Add provider");
+
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
+  });
+
+  it("asks when the refusal comes as an empty list", async () => {
+    typedLookup = () => Promise.resolve(LISTED_NOTHING_REFUSED);
+    await replaceKeyWith("sk-refused");
+    typeModel("nova-3");
+    await press("Save changes");
+
+    expect(await screen.findByText(REPLACE_TITLE, {}, DEBOUNCED)).toBeVisible();
+    expect(postsTo("/update-provider/")).toHaveLength(0);
+  });
+
+  it("saves once when the question is confirmed twice", async () => {
+    await replaceKeyWith("sk-limited");
+    await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED);
+    await press("Save changes");
+
+    const confirm = await screen.findByRole("button", {
+      name: "Save this key anyway",
+    });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(postsTo("/update-provider/")).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(postsTo("/update-provider/")).toHaveLength(1);
+  });
+
+  it("closes the question when the provider changes underneath", async () => {
+    const dialog = await replaceKeyWith("sk-refused");
+    await screen.findByText(REFUSED_TEXT, {}, DEBOUNCED);
+    await press("Save changes");
+    await screen.findByText(REPLACE_TITLE);
+
+    dialog.change({
+      provider: { ...SAVED, config: { ...SAVED.config, default_timeout: 45 } },
+    });
+
+    await waitFor(() => expect(screen.queryByText(REPLACE_TITLE)).toBeNull());
     expect(postsTo("/update-provider/")).toHaveLength(0);
   });
 });

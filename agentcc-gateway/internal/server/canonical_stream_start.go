@@ -16,7 +16,9 @@ func awaitCanonicalStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		if ctx.Err() == context.DeadlineExceeded {
 			// The deadline can beat the adapter's timeout error to this select.
 			// Keep the same HTTP 504 rather than rendering a raw context error as 500.
-			return models.ErrGatewayTimeout("upstream stream timed out before sending any chunks")
+			timeout := models.ErrGatewayTimeout("upstream stream timed out before sending any chunks")
+			timeout.WaitedForMemory = models.StreamIsPaused(ctx)
+			return timeout
 		}
 		return ctx.Err()
 	}

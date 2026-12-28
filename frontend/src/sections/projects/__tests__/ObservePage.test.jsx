@@ -6,10 +6,14 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { ErrorBoundary } from "react-error-boundary";
 
+const { mockSetActiveViewConfig } = vi.hoisted(() => ({
+  mockSetActiveViewConfig: vi.fn(),
+}));
+
 vi.mock("../../project/context/ObserveHeaderContext", () => ({
   useObserveHeader: () => ({
     headerConfig: {},
-    setActiveViewConfig: vi.fn(),
+    setActiveViewConfig: mockSetActiveViewConfig,
   }),
 }));
 
@@ -35,7 +39,16 @@ vi.mock("../LLMTracing/tabStore", () => ({
   resetTabStore: vi.fn(),
 }));
 
-vi.mock("../LLMTracing/states", () => ({ resetTraceGridStore: vi.fn() }));
+vi.mock("../LLMTracing/states", () => ({
+  resetTraceGridStore: vi.fn(),
+  useLLMTracingStore: {
+    getState: () => ({
+      resetStates: vi.fn(),
+      initUrlState_traceDetailDrawerOpen: vi.fn(),
+      initUrlState_spanDetailDrawerOpen: vi.fn(),
+    }),
+  },
+}));
 
 vi.mock("../SessionsView/ReplaySessions/store", () => ({
   resetReplaySessionsStore: vi.fn(),
@@ -255,5 +268,57 @@ it("shows the loading screen while a saved view loads and mounts its tab once hy
     await screen.findByText("hydrated saved view tab"),
   ).toBeInTheDocument();
   expect(screen.queryByText("whole app crashed")).not.toBeInTheDocument();
+  mockViewDetail = {};
+});
+
+it("clears activeViewConfig when switching observeId with a saved view open", async () => {
+  mockSetActiveViewConfig.mockClear();
+  mockViewDetail = {
+    data: {
+      id: "saved-1",
+      tab_type: "traces",
+      config: {
+        extra_filters: [{ column_id: "status", filter_value: "ERROR" }],
+      },
+    },
+    isPending: false,
+    isError: false,
+  };
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <ErrorBoundary fallback={<div>whole app crashed</div>}>
+        <MemoryRouter
+          initialEntries={[
+            "/dashboard/observe/proj-1/llm-tracing?tab=view-saved-1&selectedTab=trace",
+          ]}
+        >
+          <NavigateTo to="/dashboard/observe/proj-2/llm-tracing" />
+          <Routes>
+            <Route
+              path="/dashboard/observe/:observeId"
+              element={<ObservePage />}
+            >
+              <Route path="llm-tracing" element={<div>traces tab</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ErrorBoundary>
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("traces tab")).toBeInTheDocument();
+  expect(mockSetActiveViewConfig).toHaveBeenCalledWith(
+    mockViewDetail.data.config,
+  );
+
+  mockSetActiveViewConfig.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "leave tab" }));
+
+  await waitFor(() => {
+    expect(mockSetActiveViewConfig).toHaveBeenCalledWith(null);
+  });
   mockViewDetail = {};
 });

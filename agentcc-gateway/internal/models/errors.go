@@ -76,7 +76,7 @@ type APIError struct {
 	// cohere adapters parse from a provider's JSON body and on the speech
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
-	// from which routing's upstreamStatusOf reads a status when this is 0.
+	// from which routing's UpstreamStatus reads a status when this is 0.
 	// Status is what the client gets (an upstream 5xx is a 502); retry and
 	// circuit breaker status lists match either one, and a failover list
 	// judges a provider's 4xx by that status alone
@@ -91,6 +91,13 @@ type APIError struct {
 	// UpstreamStatus; retry and circuit breaker lists never read it. Never
 	// written to the client.
 	ProviderStatus int
+	// ProviderParam is the field of the request that the provider's error names, as an
+	// adapter read it. Never written to the client.
+	ProviderParam string `json:"-"`
+	// DetailCode is error.details.error_code of an Anthropic error, by which its SDKs
+	// know what to do next: send the whole conversation when a thread is not known.
+	// It is written to a Messages client only.
+	DetailCode string `json:"-"`
 	// ContentModerated is set when the provider's error says, outside its
 	// code and message, that its moderation flagged the input. Failover
 	// reads it. Never written to the client.
@@ -103,6 +110,9 @@ type APIError struct {
 	// where the gateway called that provider; "" when unknown. Never written
 	// to the client.
 	Provider string
+	// ModelEnded is what the client is told when this answer of Provider says that the
+	// model is gone, "" when no day of its vendor is past for the model that was called.
+	ModelEnded string `json:"-"`
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
@@ -128,6 +138,19 @@ type APIError struct {
 	// internal.
 	UpstreamStatusVisible bool `json:"-"`
 
+	// NotServed marks the answer that no provider the key may use serves the
+	// model, as opposed to a restriction of the key itself. A connected
+	// account for the model that only rests answers in its place.
+	NotServed bool `json:"-"`
+
+	// NotSent marks an error from before anything was sent to the provider, so it
+	// says nothing about the provider's health. Set only by an adapter.
+	NotSent bool `json:"-"`
+
+	// WaitedForMemory marks the error of an answer that ended after the gateway had let
+	// it wait for memory (answer.HasWaited). Set only by an adapter.
+	WaitedForMemory bool `json:"-"`
+
 	// Refusal, Cause and Next mark an error as the gateway's own refusal and
 	// are written as error.refusal, error.cause and error.next. Set only by
 	// the gateway's checks, never from a provider's answer.
@@ -143,6 +166,10 @@ type APIError struct {
 
 	// Set only by ErrToolRefusal, never from the wire.
 	toolRefusal bool
+	// lacksTool marks the error of ErrProviderLacksTool.
+	lacksTool bool
+	// streamEnded marks the error of ErrStreamEnded.
+	streamEnded bool
 
 	// Set only by ErrJSONBodyRefusal, never from the wire.
 	jsonBodyRefusal bool
@@ -152,6 +179,8 @@ type APIError struct {
 
 	// Set only by MarkLimitRefusal, never from the wire.
 	limitRefusal bool
+	// Set only by InspectionRefusal, never from the wire.
+	inspectionRefusal bool
 }
 
 // IsLocalAdmission distinguishes a routing refusal from an identically coded upstream error.
@@ -161,6 +190,12 @@ func (e *APIError) IsLocalAdmission() bool { return e.localAdmission }
 // call, because the request's tool settings cannot be carried faithfully. An
 // upstream error with the same code does not qualify.
 func (e *APIError) IsToolRefusal() bool { return e.toolRefusal }
+
+// LacksTool reports whether e is the error of ErrProviderLacksTool.
+func (e *APIError) LacksTool() bool { return e != nil && e.lacksTool }
+
+// StreamEnded reports whether e is the error of ErrStreamEnded.
+func (e *APIError) StreamEnded() bool { return e != nil && e.streamEnded }
 
 // IsJSONBodyRefusal reports a 400 the gateway raised itself, before reading the
 // request body for anything else, because the body is not one well-formed JSON
@@ -208,6 +243,15 @@ func ErrBadRequest(code, message string) *APIError {
 	return newAPIError(http.StatusBadRequest, ErrTypeInvalidRequest, code, message)
 }
 
+// ErrStreamEnded is the error of a stream that its provider ended by itself, and not
+// with a complete answer. The caller is told so. What the call costs is worked out as for
+// a stream that ended, not as for one that was cut on its way.
+func ErrStreamEnded(message string) *APIError {
+	err := ErrUpstreamProvider(http.StatusBadGateway, message)
+	err.streamEnded = true
+	return err
+}
+
 // ErrToolRefusal is a 400 the gateway raises itself when it cannot carry the
 // request's tool settings faithfully (tool_choice, allowed callers, parallel
 // calls, unsupported tool types). Another target or model would not make the
@@ -216,6 +260,15 @@ func ErrBadRequest(code, message string) *APIError {
 func ErrToolRefusal(code, message string) *APIError {
 	err := ErrBadRequest(code, message)
 	err.toolRefusal = true
+	return err
+}
+
+// ErrProviderLacksTool is ErrToolRefusal for a kind of tool that this one provider does
+// not have. Another one may have it, so the request moves on to the next model or target,
+// and the caller reads this error only when there is none.
+func ErrProviderLacksTool(code, message string) *APIError {
+	err := ErrToolRefusal(code, message)
+	err.lacksTool = true
 	return err
 }
 
@@ -317,6 +370,21 @@ func IsProviderBusy(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.Code == CodeProviderBusy &&
 		apiErr.Status == http.StatusServiceUnavailable && apiErr.UpstreamStatus == 0
+}
+
+// NotSent reports whether err is an adapter's error from before it sent anything
+// (APIError.NotSent).
+func NotSent(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.NotSent
+}
+
+// NotTheProviders reports whether err says nothing about the provider: it got nothing
+// (NotSent), or the gateway let its answer wait (WaitedForMemory). A failure that the
+// provider itself answered counts all the same.
+func NotTheProviders(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && (apiErr.NotSent || apiErr.WaitedForMemory && !ProviderFailureAnswer(err))
 }
 
 // IsGatewayRateLimit reports whether err is a local rate-limit refusal raised

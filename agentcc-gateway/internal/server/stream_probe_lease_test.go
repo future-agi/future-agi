@@ -20,8 +20,8 @@ import (
 )
 
 // The one call a half-open circuit admits decides what the circuit does next.
-// The three routes that stream a chat completion from a provider report how the
-// stream ended: a success closes the circuit, a failure or the gateway's own
+// The routes that stream a completion from a provider, and a Messages request that
+// goes out as written through a failover, report how the stream ended: a success closes the circuit, a failure or the gateway's own
 // timeout opens it again, and a caller that leaves gives the place to the next
 // call. A route that reported nothing would hold the place, and the circuit
 // would refuse every call until a restart.
@@ -30,9 +30,14 @@ func TestStreamSettlesItsHalfOpenProbe(t *testing.T) {
 		{"chat", "/v1/chat/completions", `"messages":[{"role":"user","content":"hi"}]`},
 		{"completions", "/v1/completions", `"prompt":"hi"`},
 		{"messages", "/v1/messages", `"max_tokens":5,"messages":[{"role":"user","content":"hi"}]`},
+		{"messages as written", "/v1/messages", `"max_tokens":5,"thinking":{"type":"adaptive"},"messages":[{"role":"user","content":"hi"}]`},
 	}
 	for _, surface := range surfaces {
+		native := surface.name == "messages as written"
 		for _, routed := range []bool{false, true} {
+			if native && !routed {
+				continue // one pass-through call counts for no circuit
+			}
 			if routed && surface.name == "completions" {
 				continue // a completions stream has no routed targets
 			}
@@ -44,12 +49,22 @@ func TestStreamSettlesItsHalfOpenProbe(t *testing.T) {
 					started := make(chan struct{}) // the caller has the stream's headers
 					upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						how := mode.Load()
+						if how == "success" && native {
+							w.Header().Set("Content-Type", "text/event-stream")
+							fmt.Fprint(w, chainAnswer("m", true))
+							return
+						}
 						if how == "success" {
 							writeProbeResponse(w, true, "ok")
 							return
 						}
 						w.Header().Set("Content-Type", "text/event-stream")
-						fmt.Fprint(w, "data: {\"id\":\"s\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n")
+						if native {
+							begun, _, _ := strings.Cut(chainAnswer("m", true), "event: message_delta")
+							fmt.Fprint(w, begun)
+						} else {
+							fmt.Fprint(w, "data: {\"id\":\"s\",\"object\":\"chat.completion.chunk\",\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"},\"finish_reason\":null}]}\n\n")
+						}
 						w.(http.Flusher).Flush()
 						if how == "failure" {
 							<-started
@@ -60,7 +75,11 @@ func TestStreamSettlesItsHalfOpenProbe(t *testing.T) {
 					t.Cleanup(upstream.Close)
 
 					cfg := config.DefaultConfig()
-					cfg.Providers = map[string]config.ProviderConfig{"p": {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"m"}}}
+					format := "openai"
+					if native {
+						format = "anthropic"
+					}
+					cfg.Providers = map[string]config.ProviderConfig{"p": {BaseURL: upstream.URL, APIFormat: format, Models: []string{"m"}}}
 					cfg.Routing.CircuitBreaker = config.CircuitBreakerConfig{Enabled: true, GateDirectCalls: true, HalfOpenMaxProbes: 1, FailureThreshold: 1, SuccessThreshold: 1, Cooldown: 50 * time.Millisecond}
 					if routed {
 						cfg.Providers["spare"] = cfg.Providers["p"]
