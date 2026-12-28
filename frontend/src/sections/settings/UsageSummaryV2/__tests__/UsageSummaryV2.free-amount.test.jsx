@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import CreditBalance from "../CreditBalance";
-import UsageSummaryV2 from "../UsageSummaryV2";
+import UsageSummaryV2, { readOverview } from "../UsageSummaryV2";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 
@@ -136,6 +136,28 @@ it.each([
     expect(document.body).toHaveTextContent(total);
   },
 );
+
+const read = (dim) =>
+  readOverview({ data: { result: { dimensions: [dim] } } }).dimensions[0];
+
+it("does not project less than was used in closed months", () => {
+  expect(read(closedMonths(20000))).toMatchObject({
+    current_usage: 46000,
+    current_usage_raw: 46000,
+    projected_usage: 46000,
+  });
+});
+
+it("keeps the total of the server where its rows differ only by their rounding", () => {
+  const hours = {
+    ...CALLS,
+    display_unit: "hour",
+    current_usage: 10.1234564,
+    current_usage_raw: 10.1234564,
+    tier_breakdown: rows(10, 0.123457, ""),
+  };
+  expect(read(hours)).toBe(hours);
+});
 
 it("counts the free calls of closed months also while nothing is billed", async () => {
   ranged = { ...closedMonths(20000), current_usage: 10000, estimated_cost: 0 };
