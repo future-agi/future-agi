@@ -1448,7 +1448,7 @@ export default function PricingPage() {
   // the limit of the purchase ends.
   const announceLimitOf = (result) => {
     if (!purchase) stopLooking();
-    announceNewSpendLimit(result);
+    announceNewSpendLimit(result, data?.hard_cap_usd);
   };
 
   // The server decides; while the role is not known, nothing is switched off.
@@ -1694,7 +1694,7 @@ export default function PricingPage() {
               : "Plan upgraded successfully!",
             { variant: "success" },
           );
-          isLimitSaid = announceNewSpendLimit(result);
+          isLimitSaid = announceNewSpendLimit(result, bought.cap);
           queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
           queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
           queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
