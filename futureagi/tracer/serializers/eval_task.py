@@ -392,6 +392,10 @@ class EvalTaskLogsResultSerializer(serializers.Serializer):
     warnings_count = serializers.IntegerField()
     total_count = serializers.IntegerField()
     target_count = serializers.IntegerField()
+    # True when a continuous task's counts cover only its newest
+    # ``counts_row_limit`` entries rather than its whole history.
+    counts_sampled = serializers.BooleanField()
+    counts_row_limit = serializers.IntegerField(min_value=1)
     error_groups = EvalTaskLogsErrorGroupSerializer(many=True)
     warning_groups = EvalTaskLogsWarningGroupSerializer(many=True)
     error_groups_truncated = serializers.BooleanField()

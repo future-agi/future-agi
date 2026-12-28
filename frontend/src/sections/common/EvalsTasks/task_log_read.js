@@ -46,7 +46,12 @@ export async function readEvalTaskLogs(requestLogs, upstreamSignal) {
     typeof result.status !== "string" ||
     result.status.length === 0 ||
     typeof result.row_type !== "string" ||
-    result.row_type.length === 0
+    result.row_type.length === 0 ||
+    // Absent from an older backend during rollout; wrong when present.
+    (result.counts_sampled !== undefined &&
+      typeof result.counts_sampled !== "boolean") ||
+    (result.counts_row_limit !== undefined &&
+      !isCount(result.counts_row_limit))
   ) {
     throw invalidTaskLogResponse();
   }

@@ -142,6 +142,8 @@ describe("generated task-details contract", () => {
         warning_groups: [],
         error_groups_truncated: false,
         warning_groups_truncated: false,
+        counts_sampled: false,
+        counts_row_limit: 10000,
       },
     };
     expect(TracerEvalTaskGetEvalTaskLogsResponse.parse(logs)).toEqual(logs);

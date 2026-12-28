@@ -535,6 +535,9 @@ const withCredentialRemedy = (group) => {
   };
 };
 
+// A running continuous task's logs change slowly and are costly to read.
+const CONTINUOUS_LOGS_POLL_MS = 30_000;
+
 // ── Main Component ──
 
 const TaskLogsView = ({ evalTaskId, taskStatus }) => {
@@ -559,7 +562,10 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     refetchInterval: (query) => {
       if (query?.state?.status === "error") return false;
       const status = query?.state?.data?.status ?? taskStatus;
-      return status === "pending" || status === "running" ? 3000 : false;
+      if (status !== "pending" && status !== "running") return false;
+      return query?.state?.data?.run_type === "continuous"
+        ? CONTINUOUS_LOGS_POLL_MS
+        : 3000;
     },
   });
 
@@ -570,8 +576,8 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
   // regex match to attach UI metadata — not a full walk of every error.
   //
   // Placed above the early returns so hook order stays stable. Memoized
-  // on the groups array reference so the poll interval (every 5s while
-  // the task is running) doesn't re-enrich unnecessarily.
+  // on the groups array reference so the poll interval (every 3s, or 30s
+  // for a continuous task, while it runs) doesn't re-enrich unnecessarily.
   const errorGroups = useMemo(
     () => enrichErrorGroups(data?.error_groups || []).map(withCredentialRemedy),
     [data?.error_groups],
@@ -648,7 +654,13 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     run_type: runType,
     status: responseStatus,
     failure_reason: failureReason,
+    counts_row_limit: countsRowLimit,
   } = data;
+  // Continuous tasks count their newest entries only; name the window.
+  const countsWindow =
+    data.counts_sampled === true && countsRowLimit != null
+      ? `Newest ${countsRowLimit.toLocaleString()} runs: `
+      : "";
   const effectiveStatus = String(responseStatus ?? taskStatus).toLowerCase();
   const isFailed = effectiveStatus === "failed";
   const isRunning = effectiveStatus === "running";
@@ -711,7 +723,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
   const skippedSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : "";
   const progressCaption =
     totalCount > 0
-      ? `${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
+      ? `${countsWindow}${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
       : "—";
 
   return (

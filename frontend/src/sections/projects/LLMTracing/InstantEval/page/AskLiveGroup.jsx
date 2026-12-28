@@ -17,7 +17,7 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { hubUnitMeta } from "../instantEvalUnits";
+import { formatCount, hubUnitMeta } from "../instantEvalUnits";
 import {
   LIVE_TASKS_KEY,
   stopLiveTask,
@@ -38,10 +38,12 @@ const startDay = (value) => {
 };
 
 /** The Live badge's tooltip, worded as the design does. */
-function liveTip(noun, count, createdAt) {
+function liveTip(noun, count, sampled, createdAt) {
   const day = startDay(createdAt);
   const since =
-    count != null && day ? ` · ${count.toLocaleString()} since ${day}` : "";
+    count != null && day
+      ? ` · ${formatCount(count, sampled)} since ${day}`
+      : "";
   return `Answers every new ${noun} as it arrives${since}. Saved as an eval in Evals › Instant eval.`;
 }
 
@@ -55,7 +57,7 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
   const location = useLocation();
   const { unitWord } = useInsightsHub();
   // Counted while it answers, and again every minute it stays shown.
-  const count = useLiveTaskCount(task.taskId, {
+  const { count, sampled } = useLiveTaskCount(task.taskId, {
     enabled: task.status === "running",
   });
   const noun = hubUnitMeta(task.unit, unitWord).noun;
@@ -63,7 +65,8 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
   // One question: rows answered. Several: answers, a row giving one each.
   const word =
     task.questions > 1 ? (count === 1 ? "answer" : "answers") : "answered";
-  const answered = count == null ? null : `${count.toLocaleString()} ${word}`;
+  const answered =
+    count == null ? null : `${formatCount(count, sampled)} ${word}`;
   // The first question's answers, as a History card shows them.
   const item = split?.items?.[0];
   const counts = item ? split.counts?.[item.configId] : null;
@@ -117,7 +120,7 @@ function LiveCard({ task, onStop, stopping, canStop, why = null, split }) {
         <Stack direction="row" alignItems="center" spacing={0.75}>
           {/* Green and pulsing while it answers. */}
           <Tooltip
-            title={liveTip(noun, count, task.createdAt)}
+            title={liveTip(noun, count, sampled, task.createdAt)}
             arrow
             describeChild
           >

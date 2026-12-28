@@ -21,6 +21,7 @@ from django.db.models import (
     OuterRef,
     Prefetch,
     Q,
+    QuerySet,
     Subquery,
     Sum,
     Value,
@@ -409,38 +410,53 @@ def _bounded_eval_task_compatibility_rows(queryset):
 
 
 @contextmanager
-def _bounded_eval_task_read_transaction(deadline):
-    """Keep request checks separate from uncapped PostgreSQL statements."""
+def _bounded_eval_task_read_transaction(deadline, *, cap_statements: bool = False):
+    """Check the request wall per query; cap each statement at it when asked."""
+
+    def remaining() -> int:
+        return int(deadline.remaining_ms(floor_ms=1))
+
     with application_postgres_reads(
         connection=connection,
         atomic=transaction.atomic,
-        check_request=lambda: deadline.remaining_ms(floor_ms=1),
+        check_request=remaining,
+        statement_timeout_ms=remaining if cap_statements else None,
     ):
         yield
 
 
-def _bounded_eval_task_read(view_method):
+def _bounded_eval_task_read(view_method=None, *, cap_statements: bool = False):
     """Run one eval-task read response inside its shared bounded PG wall."""
 
-    @wraps(view_method)
-    def wrapped(view, request, *args, **kwargs):
-        deadline = ReadDeadline.start(_EVAL_TASK_LIST_WALL_MS)
-        try:
-            with _bounded_eval_task_read_transaction(deadline):
-                return view_method(view, request, *args, **kwargs)
-        except (ReadDeadlineExceeded, DatabaseError) as exc:
-            logger.warning(
-                "eval_task.read_unavailable",
-                action=view_method.__name__,
-                error_type=type(exc).__name__,
-            )
-            return view._gm.custom_error_response(
-                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Evaluation tasks are temporarily unavailable. Please retry.",
-                code="eval_task_read_unavailable",
-            )
+    def decorate(method):
+        @wraps(method)
+        def wrapped(view, request, *args, **kwargs):
+            deadline = ReadDeadline.start(_EVAL_TASK_LIST_WALL_MS)
+            try:
+                scope = (
+                    _bounded_eval_task_read_transaction(deadline, cap_statements=True)
+                    if cap_statements
+                    else _bounded_eval_task_read_transaction(deadline)
+                )
+                with scope:
+                    return method(view, request, *args, **kwargs)
+            except (ReadDeadlineExceeded, DatabaseError) as exc:
+                logger.warning(
+                    "eval_task.read_unavailable",
+                    action=method.__name__,
+                    error_type=type(exc).__name__,
+                )
+                return view._gm.custom_error_response(
+                    drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Evaluation tasks are temporarily unavailable. Please retry.",
+                    code="eval_task_read_unavailable",
+                )
 
-    return wrapped
+        return wrapped
+
+    if view_method is None:
+        return decorate
+    return decorate(view_method)
 
 
 def _bounded_usage_text(value):
@@ -521,6 +537,7 @@ _USAGE_BUCKET_DELTAS = {
 _USAGE_BUCKET_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
 _USAGE_MAX_CHART_POINTS = settings.EVAL_TASK_USAGE_MAX_CHART_POINTS
 _USAGE_AGGREGATION_ROW_LIMIT = settings.EVAL_TASK_USAGE_AGGREGATION_ROW_LIMIT
+_EVAL_TASK_LOGS_COUNT_ROW_LIMIT = settings.EVAL_TASK_LOGS_COUNT_ROW_LIMIT
 
 
 def _usage_bucket_delta(period, start_date, end_date, *, custom=False):
@@ -603,6 +620,29 @@ def _bounded_usage_aggregation_rows(base_qs):
     sampled = len(candidate_ids) > _USAGE_AGGREGATION_ROW_LIMIT
     candidate_ids = candidate_ids[:_USAGE_AGGREGATION_ROW_LIMIT]
     return candidate_ids, sampled
+
+
+def _eval_task_logs_scope(
+    task_entries: QuerySet[EvalLogger], run_type: str
+) -> tuple[QuerySet[EvalLogger], bool]:
+    """Narrow a continuous task's logs read to its newest entries.
+
+    One keyset probe finds the oldest entry of the newest window; historical
+    tasks keep their full history so their totals still match ``progress``.
+    """
+
+    if run_type != RunType.CONTINUOUS:
+        return task_entries, False
+    limit = _EVAL_TASK_LOGS_COUNT_ROW_LIMIT
+    newest_first = task_entries.order_by("-created_at", "-id")
+    edge = list(newest_first.values_list("created_at", "id")[limit - 1 : limit + 1])
+    if len(edge) != 2:
+        return task_entries, False
+    cutoff_at, cutoff_id = edge[0]
+    window = task_entries.filter(created_at__gte=cutoff_at).filter(
+        Q(created_at__gt=cutoff_at) | Q(created_at=cutoff_at, id__gte=cutoff_id)
+    )
+    return window, True
 
 
 def _ensure_usage_aggregation_json_bounded(rows_qs):
@@ -2834,7 +2874,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         },
     )
     @action(detail=False, methods=["get"], pagination_class=None)
-    @_bounded_eval_task_read
+    @_bounded_eval_task_read(cap_statements=True)
     def get_eval_task_logs(self, request, *args, **kwargs):
         try:
             eval_task_id = self.request.query_params.get("eval_task_id")
@@ -2867,10 +2907,13 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # groups and warnings are too: a replica behind the drain would pair
             # "completed" with unfinished tallies, and the UI stops polling then.
             entries = EvalLogger.objects.using("default")
-            counts = entries.filter(
-                eval_task_id=eval_task_id,
-                deleted=False,
-            ).aggregate(
+            # A continuous task never ends, so its counts, error groups and
+            # warnings cover only its newest entries (``counts_sampled``).
+            scope, counts_sampled = _eval_task_logs_scope(
+                entries.filter(eval_task_id=eval_task_id, deleted=False),
+                eval_task.run_type,
+            )
+            counts = scope.aggregate(
                 total_count=Count("id"),
                 # Distinct spans/traces/sessions/calls the entries cover; the
                 # UI's "Total Spans" card reads this, not the per-eval total.
@@ -2918,9 +2961,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             # rules here are kept in sync with that classifier — see
             # core-frontend/src/sections/common/EvalsTasks/classifyTaskError.js
             error_group_rows = list(
-                _bounded_eval_task_error_groups_queryset(
-                    entries.filter(eval_task_id=eval_task_id)
-                )[: self._ERROR_GROUPS_LIMIT + 1]
+                _bounded_eval_task_error_groups_queryset(scope)[
+                    : self._ERROR_GROUPS_LIMIT + 1
+                ]
             )
             error_groups = [
                 {
@@ -2938,9 +2981,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             )
 
             warning_rows = list(
-                _bounded_eval_task_warning_rows_queryset(
-                    entries.filter(eval_task_id=eval_task_id)
-                )[: self._WARNING_LOG_SCAN_LIMIT]
+                _bounded_eval_task_warning_rows_queryset(scope)[
+                    : self._WARNING_LOG_SCAN_LIMIT
+                ]
             )
             (
                 warning_groups,
@@ -2987,6 +3030,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "warnings_count": counts["warnings_count"],
                 "total_count": counts["total_count"],
                 "target_count": counts["target_count"],
+                "counts_sampled": counts_sampled,
+                "counts_row_limit": _EVAL_TASK_LOGS_COUNT_ROW_LIMIT,
                 "error_groups": error_groups,
                 "warning_groups": warning_groups,
                 # Indicates whether we capped at _ERROR_GROUPS_LIMIT — the
