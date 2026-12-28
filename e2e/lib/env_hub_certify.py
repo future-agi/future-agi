@@ -28,6 +28,7 @@ from simulate.models import EnvHubVersion, HostedHarnessJob
 from simulate.models.env_hub import EnvHubCertification
 from simulate.serializers.env_hub import CatalogHosting, SubmissionCheckStatus
 from simulate.services import harness_releases
+from simulate.services.env_hub import packages as env_hub_packages
 from simulate.services.env_hub.certification import (
     ENV_HUB_CERTIFICATION_SCHEMA,
     CertificationErrorCode,
@@ -132,9 +133,43 @@ def _write_sealed_manifest(
     return document
 
 
+def _release_metadata(version: EnvHubVersion, world_runtime: str) -> dict[str, Any]:
+    """The package identity the real ALK certifier writes into release.json `metadata`."""
+    return {
+        "source": harness_releases.ENV_PACKAGE_SOURCE,
+        "runtime_kind": world_runtime,
+        "package_name": f"@{version.entry.publisher.handle}/{version.entry.name}",
+        "package_version": version.version,
+        "package_digest": version.package_digest,
+        "domain": version.domain,
+        "modalities": list(version.modalities or []),
+        "hosting": _hosting_for_version(version),
+        "answer_exposure": str(version.answer_exposure),
+        "license_spdx": version.license_spdx,
+    }
+
+
+def _package_world_files(version: EnvHubVersion) -> dict[str, bytes]:
+    """The uploaded package minus withheld files, embedded under world/package/ like the real certifier."""
+    withheld = [
+        env_hub_packages._compile_withheld_glob(glob)[1]
+        for glob in version.withheld_globs or []
+    ]
+    files = harness_releases.archive_files(
+        harness_releases.download_release_archive(version.object_key)
+    )
+    embedded: dict[str, bytes] = {}
+    for raw_path, content in files.items():
+        path = raw_path.removeprefix("./")
+        if not any(pattern.match(path) for pattern in withheld):
+            embedded[f"world/package/{path}"] = content
+    return embedded
+
+
 def _build_env_release_dir(
     target_dir: Path,
     *,
+    version: EnvHubVersion,
     release_name: str,
     run_suffix: str,
     world_runtime: str,
@@ -144,8 +179,10 @@ def _build_env_release_dir(
         "name": release_name,
         "source": harness_releases.ENV_PACKAGE_SOURCE,
         "world_runtime": world_runtime,
+        "metadata": _release_metadata(version, world_runtime),
     }
     files = {
+        **_package_world_files(version),
         "tools.json": json.dumps(
             [
                 {
@@ -401,6 +438,7 @@ def complete_certified(
         output_dir = Path(tmp_dir)
         env_manifest = _build_env_release_dir(
             output_dir / "environment",
+            version=version,
             release_name=resolved_release_name,
             run_suffix=resolved_run_suffix,
             world_runtime=world_runtime,

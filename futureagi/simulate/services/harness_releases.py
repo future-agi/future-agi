@@ -1041,7 +1041,13 @@ def _store_environment(
         object_key=object_key,
         manifest=release,
         tools=_read(environment_dir, "tools.json"),
-        policy=_read(environment_dir, "policy.json"),
+        # An env_package world enforces its own rules; the ALK certifier seals no policy.json.
+        policy=(
+            {}
+            if release.get("source") == ENV_PACKAGE_SOURCE
+            and not (environment_dir / "policy.json").is_file()
+            else _read(environment_dir, "policy.json")
+        ),
     )
 
 

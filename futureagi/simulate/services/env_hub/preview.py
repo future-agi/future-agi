@@ -145,6 +145,15 @@ def validate_preview(raw_preview: Mapping[str, object]) -> EnvPreview:
     if not isinstance(raw_preview, Mapping):
         raise PreviewValidationError("preview must be an object")
 
+    # The ALK certifier adds a count-only `withheld` summary (G-3: never task content); check it, drop it.
+    if "withheld" in raw_preview:
+        raw_withheld = raw_preview["withheld"]
+        if not isinstance(raw_withheld, Mapping):
+            raise PreviewValidationError("preview withheld must be an object")
+        validate_withheld_summary(raw_withheld)
+        raw_preview = {
+            key: value for key, value in raw_preview.items() if key != "withheld"
+        }
     _require_exact_keys(raw_preview, PREVIEW_KEYS, label="preview")
 
     raw_tasks = raw_preview["tasks"]

@@ -976,6 +976,10 @@ def _materialize_release_dir(
         if candidate.is_file():
             matches.append(("archive", candidate))
 
+    # The ALK certifier writes each release as a dir and a tar.gz; the dir is re-verified from bytes.
+    dir_matches = [match for match in matches if match[0] == "dir"]
+    if len(dir_matches) == 1:
+        matches = dir_matches
     if len(matches) > 1:
         return None, _failure_envelope(
             CertificationErrorCode.RESULT_INVALID.value,
