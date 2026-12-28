@@ -1919,6 +1919,31 @@ class TestV2EvalScoreRendering:
         rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
         assert [row["error"] for row in rollup_spans] == [True]
 
+    @pytest.mark.parametrize("newer_first", [False, True])
+    def test_older_skipped_wins_over_newer_pending_as_in_the_rollup(self, newer_first):
+        rows = [
+            self._eval_row(
+                log_id="L1",
+                created_at="2026-10-03T10:00:00Z",
+                status="skipped",
+                eval_explanation="older skip",
+            ),
+            self._eval_row(
+                log_id="L2",
+                created_at="2026-10-03T11:00:00Z",
+                status="pending",
+                eval_explanation="newer pending",
+            ),
+        ]
+        span = self._span_for(rows[::-1] if newer_first else rows)
+        assert [
+            (score["status"], score["explanation"]) for score in span["eval_scores"]
+        ] == [("skipped", "older skip")]
+        rollup_spans = span["eval_rollup"]["evals"][0]["spans"]
+        assert [(row["status"], row["explanation"]) for row in rollup_spans] == [
+            ("skipped", "older skip")
+        ]
+
     def test_span_and_trace_target_rows_of_one_config_stay_separate(self):
         span = self._span_for(
             [
