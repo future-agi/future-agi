@@ -426,7 +426,7 @@ describe("ScenarioTable — materialized media previews and held-out split badge
     expect(screen.queryByTestId("scenario-heldout-chip")).toBeNull();
   });
 
-  it("shows a non-leaking held-out indicator in Passes when when a test-split row has redacted tests", () => {
+  it("shows a keyboard-focusable non-leaking held-out indicator in Passes when for all test-split rows (P2-6)", () => {
     renderTable({
       rows: [
         {
@@ -439,6 +439,14 @@ describe("ScenarioTable — materialized media previews and held-out split badge
         },
         {
           ...rows[1],
+          id: "heldout-defense-in-depth",
+          name: "Held-out row with stale outcome",
+          split: "held_out",
+          outcome: "MUST_NOT_DISPLAY",
+          expected: "MUST_NOT_DISPLAY",
+        },
+        {
+          ...rows[2],
           id: "train-empty",
           name: "Train row without outcome",
           split: "train",
@@ -449,7 +457,12 @@ describe("ScenarioTable — materialized media previews and held-out split badge
     });
 
     const indicators = screen.getAllByTestId("scenario-passes-when-heldout");
-    expect(indicators).toHaveLength(1);
-    expect(indicators[0]).toHaveTextContent("Hidden (held out)");
+    expect(indicators).toHaveLength(2);
+    indicators.forEach((el) => {
+      expect(el).toHaveTextContent("Hidden (held out)");
+      expect(el.tagName).toBe("SPAN");
+      expect(el).toHaveAttribute("tabindex", "0");
+    });
+    expect(screen.queryByText("MUST_NOT_DISPLAY")).toBeNull();
   });
 });

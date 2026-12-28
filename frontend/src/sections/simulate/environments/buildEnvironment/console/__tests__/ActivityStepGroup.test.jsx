@@ -211,6 +211,167 @@ describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
     expect(screen.getByText("Sealed cleanly")).toBeInTheDocument();
   });
 
+  it("keeps danger styling when a failed step is followed by a different completed tool without retrying the failed step (P1-1)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "validate_env",
+            state: "failed",
+            result: "Missing fixture",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "read_file",
+            state: "completed",
+            result: "Read config.json",
+          },
+          {
+            id: "m1",
+            kind: "note",
+            text: "Validation still fails; I need your input.",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+    expect(screen.getByTestId("step-group-toggle")).toHaveTextContent(
+      "Ran 2 steps · 1 failed · validate_env",
+    );
+    expect(screen.getByTestId("step-group-failed-detail")).toHaveTextContent(
+      "Missing fixture",
+    );
+  });
+
+  it("keeps danger styling when an error occurs later in the turn after an intervening note (P1-1)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "check design",
+            state: "failed",
+            result: "Would not seal",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "check design",
+            state: "completed",
+            result: "Passed check",
+          },
+          { id: "n1", kind: "note", text: "Continuing to finalize." },
+          { id: "e1", kind: "error", text: "The turn failed." },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+  });
+
+  it("keeps danger styling across a Background run activity stage transition followed by turn failure (P1-1)", () => {
+    const turns = [
+      {
+        id: "b1",
+        role: "builder",
+        steps: [
+          {
+            id: "s1",
+            kind: "tool",
+            label: "check design",
+            state: "failed",
+            result: "Would not seal",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "check design",
+            state: "completed",
+            result: "Passed check",
+          },
+        ],
+      },
+      {
+        id: "bg1",
+        role: "builder",
+        title: "Background run activity",
+        steps: [
+          {
+            id: "g1",
+            kind: "group",
+            count: 1,
+            lines: ["Moved to Validation"],
+          },
+        ],
+      },
+      {
+        id: "b2",
+        role: "builder",
+        steps: [{ id: "e1", kind: "error", text: "The turn failed." }],
+      },
+    ];
+
+    render(<BuilderConsole turns={turns} running={false} />);
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+  });
+
+  it("shows calm retried count while still running once earlier failures have recovered (P2-1)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "check_design",
+            state: "failed",
+            result: "Would not seal",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "write_fix",
+            state: "completed",
+            result: "ok",
+          },
+          {
+            id: "s3",
+            kind: "tool",
+            label: "check design",
+            state: "completed",
+            result: "ok",
+          },
+          {
+            id: "s4",
+            kind: "tool",
+            label: "seal_release",
+            state: "running",
+          },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "running");
+    expect(group).not.toHaveAttribute("data-has-failures");
+    expect(group).toHaveAttribute("data-retried-count", "1");
+    expect(screen.getByTestId("step-group-toggle")).toHaveTextContent(
+      "Running 4 steps · 1 retried · seal_release",
+    );
+    expect(screen.queryByTestId("step-group-failed-detail")).toBeNull();
+  });
+
   it("keeps danger styling when the turn ended in an error even if a step completed after a failure", () => {
     render(
       <Turn
@@ -596,7 +757,60 @@ describe("stepGroups pure helpers", () => {
     expect(interruptedAfterFailure.status).toBe("failed");
     expect(interruptedAfterFailure.failedCount).toBe(1);
 
-    // Explicit turnFailed keeps the group failed.
+    // Failed step followed only by a DIFFERENT completed tool (no matching retry) stays failed.
+    const differentToolAfterFailure = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "validate_env",
+        state: "failed",
+        result: "missing fixture",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "read_file",
+        state: "completed",
+        result: "ok",
+      },
+    ]);
+    expect(differentToolAfterFailure.status).toBe("failed");
+    expect(differentToolAfterFailure.failedCount).toBe(1);
+    expect(differentToolAfterFailure.summary).toBe(
+      "Ran 2 steps · 1 failed · validate_env",
+    );
+
+    // Partial recovery across two failed tools stays failed on the unrecovered tool.
+    const partialRecovery = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "check_design",
+        state: "failed",
+        result: "gap",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "validate_env",
+        state: "failed",
+        result: "timeout",
+      },
+      {
+        id: "s3",
+        kind: "tool",
+        label: "check design",
+        state: "completed",
+        result: "ok",
+      },
+    ]);
+    expect(partialRecovery.status).toBe("failed");
+    expect(partialRecovery.failedCount).toBe(1);
+    expect(partialRecovery.summary).toBe(
+      "Ran 3 steps · 1 failed · validate_env",
+    );
+
+    // Explicit turnFailed keeps the group failed even when retried.
     const failedTurn = summarizeStepGroup(
       [
         {
@@ -609,7 +823,7 @@ describe("stepGroups pure helpers", () => {
         {
           id: "s2",
           kind: "tool",
-          label: "write_fix",
+          label: "check design",
           state: "completed",
           result: "ok",
         },

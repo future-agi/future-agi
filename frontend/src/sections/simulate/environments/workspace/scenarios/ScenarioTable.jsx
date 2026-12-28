@@ -871,19 +871,30 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        {isTestSplit && !passesWhenText ? (
+                        {isTestSplit ? (
                           <Tooltip arrow title={HELD_OUT_SPLIT_NOTICE}>
-                            <Typography
-                              noWrap
+                            <Box
+                              component="span"
+                              tabIndex={0}
                               data-testid="scenario-passes-when-heldout"
                               sx={{
+                                display: "inline-block",
+                                maxWidth: "100%",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
                                 typography: "s3",
                                 color: "text.tertiary",
-                                fontStyle: "italic",
+                                borderRadius: "2px",
+                                "&:focus-visible": {
+                                  outline: "2px solid",
+                                  outlineColor: "border.focus",
+                                  outlineOffset: 1,
+                                },
                               }}
                             >
-                              Hidden (held out)
-                            </Typography>
+                              {SCENARIOS_COPY.passesWhenHeldOut}
+                            </Box>
                           </Tooltip>
                         ) : (
                           <ClampCell

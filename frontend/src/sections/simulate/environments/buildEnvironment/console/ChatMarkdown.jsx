@@ -10,7 +10,10 @@ import {
   safeUrlTransform,
 } from "src/utils/safe-markdown";
 import { isBasicHtmlTag } from "./basicHtml";
-import { formatChatMarkdown } from "./formatChatMarkdown";
+import {
+  normalizeBuilderBlocks,
+  remarkNormalizeLatex,
+} from "./formatChatMarkdown";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -27,14 +30,30 @@ const htmlAsText =
   };
 
 /** Markdown prose in the builder chat: builder notes and question prompts.
- *  `basicHtml` also renders bare formatting tags like <b>; any other HTML stays text. */
-export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
+ *  `basicHtml` also renders bare formatting tags like <b>; any other HTML stays text.
+ *  `normalizeBuilderMarkdown` (opt-in, default false) cleans inline LaTeX tokens and
+ *  recovers flattened single-line headings/bullets in builder-authored replies without
+ *  rewriting run transcripts or user-written text. */
+export default function ChatMarkdown({
+  text,
+  dim,
+  small,
+  sx,
+  basicHtml,
+  normalizeBuilderMarkdown = false,
+}) {
   // Every keystroke in the composer redraws the chat; parse only when text changes.
   const body = useMemo(() => {
-    const normalized = formatChatMarkdown(text || "");
+    const raw = text || "";
+    const content = normalizeBuilderMarkdown
+      ? normalizeBuilderBlocks(raw)
+      : raw;
+    const remarkPlugins = normalizeBuilderMarkdown
+      ? [remarkGfm, remarkNormalizeLatex, [htmlAsText, { basicHtml }]]
+      : [remarkGfm, [htmlAsText, { basicHtml }]];
     return (
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, [htmlAsText, { basicHtml }]]}
+        remarkPlugins={remarkPlugins}
         // The sanitizer runs last, so nothing rehypeRaw parses gets past it.
         rehypePlugins={
           basicHtml ? [rehypeRaw, rehypeSanitize] : [rehypeSanitize]
@@ -46,10 +65,10 @@ export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
         components={safeMarkdownComponents}
         urlTransform={safeUrlTransform}
       >
-        {normalized}
+        {content}
       </ReactMarkdown>
     );
-  }, [text, basicHtml]);
+  }, [text, basicHtml, normalizeBuilderMarkdown]);
 
   return (
     <Box
@@ -115,4 +134,5 @@ ChatMarkdown.propTypes = {
   small: PropTypes.bool,
   sx: PropTypes.object,
   basicHtml: PropTypes.bool,
+  normalizeBuilderMarkdown: PropTypes.bool,
 };

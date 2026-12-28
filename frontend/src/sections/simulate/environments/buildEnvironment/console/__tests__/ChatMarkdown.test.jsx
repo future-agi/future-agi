@@ -3,6 +3,10 @@ import { render, screen } from "src/utils/test-utils";
 import ReactMarkdown from "react-markdown";
 
 import ChatMarkdown from "../ChatMarkdown";
+import {
+  normalizeBuilderBlocks,
+  normalizeLatexInText,
+} from "../formatChatMarkdown";
 
 vi.mock("react-markdown", async (importOriginal) => {
   const actual = await importOriginal();
@@ -65,10 +69,24 @@ describe("ChatMarkdown", () => {
     expect(rel).toContain("nofollow");
   });
 
-  it("renders bold, inline code, flattened inline headings/bullets, and cleans inline LaTeX tokens", () => {
+  it("keeps default ChatMarkdown untouched for run transcripts and user-written text (P1-5)", () => {
+    const transcript =
+      "Run cp $SRC_DIR/$FILE and export $MY_VAR=$OTHER or set $A=$B. Also $\\mu$-law and $\\sum_i$ then $x_j$ value_.";
+    const { container } = render(<ChatMarkdown text={transcript} />);
+
+    expect(container.textContent).toContain("cp $SRC_DIR/$FILE");
+    expect(container.textContent).toContain("export $MY_VAR=$OTHER");
+    expect(container.textContent).toContain("set $A=$B");
+    expect(container.textContent).toContain("$\\mu$-law");
+    expect(container.querySelector("em")).toBeNull();
+  });
+
+  it("renders bold, inline code, flattened inline headings/bullets, and cleans inline LaTeX when normalizeBuilderMarkdown is enabled", () => {
     const text =
       "The test environment and base evaluation suite for **Hinglish Indian Banking and GST Telephony ASR & Entity Extraction** have been built, verified, and sealed. ### What has been built: - **Environment & Acoustic Channel:** Configured for Hinglish (`hi-IN` / `en-IN` code-switching) 8 kHz telephony with ITU-T G.711 $\\mu$-law/A-law codec processing. - **Grading Thresholds:** Entity accuracy ($\\text{WER} \\le 0.10$, $\\text{CER} \\ge 0.00$).";
-    const { container } = render(<ChatMarkdown text={text} />);
+    const { container } = render(
+      <ChatMarkdown text={text} normalizeBuilderMarkdown />,
+    );
 
     expect(
       screen.getByRole("heading", { name: "What has been built:" }),
@@ -94,24 +112,109 @@ describe("ChatMarkdown", () => {
     expect(container.textContent).not.toMatch(/\*\*|###|\\mu|\\text|\\le|\\ge/);
   });
 
-  it("preserves dollar currency and LaTeX literals inside code spans and code fences", () => {
-    const text =
-      "Refund up to $200 (between $10 and $20, or $5-$10). Code keeps `$\\mu$` intact.\n\n```tex\n$\\text{WER} \\le 0.10$\n```";
-    const { container } = render(<ChatMarkdown text={text} />);
+  it("never rewrites indented fenced code blocks, 4-space code blocks, or multiline inline code spans (P1-2)", () => {
+    const indentedFence =
+      '1. Plot:\n   ```python\n   plt.xlabel(r"$\\alpha$")\n   export $A_B=$C\n   ```\n2. Step:\n   ```bash\n   echo Done. ## x\n   ```\n3. Next';
+    const { container } = render(
+      <ChatMarkdown text={indentedFence} normalizeBuilderMarkdown />,
+    );
 
-    expect(container.textContent).toContain("Refund up to $200");
-    expect(container.textContent).toContain("between $10 and $20");
-    expect(container.textContent).toContain("$5-$10");
-    const codes = Array.from(container.querySelectorAll("code")).map(
+    const codeBlocks = Array.from(container.querySelectorAll("pre code")).map(
       (el) => el.textContent,
     );
-    expect(codes[0]).toBe("$\\mu$");
-    expect(codes[1]).toContain("$\\text{WER} \\le 0.10$");
+    expect(codeBlocks[0]).toContain('plt.xlabel(r"$\\alpha$")');
+    expect(codeBlocks[0]).toContain("export $A_B=$C");
+    expect(codeBlocks[1]).toContain("echo Done. ## x");
+    expect(container.querySelector("h2")).toBeNull();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+
+    const fourSpaceAndMultilineCode =
+      "    code line with $\\alpha$ and Done. ## heading\n\nUse `a\nb $\\alpha$` here.";
+    const { container: c2 } = render(
+      <ChatMarkdown text={fourSpaceAndMultilineCode} normalizeBuilderMarkdown />,
+    );
+    const codes = Array.from(c2.querySelectorAll("code")).map(
+      (el) => el.textContent,
+    );
+    expect(codes[0]).toContain("$\\alpha$");
+    expect(codes[0]).toContain("Done. ## heading");
+    expect(codes[1]).toContain("$\\alpha$");
+  });
+
+  it("formats multi-digit, negative, and non-numeric exponents accurately without corruption (P1-3)", () => {
+    const text =
+      "Values: $2^{32}$, $e^{-10}$, $x^{10}$, $x^{1/2}$, $x^{2n}$, $x^2$, and $\\sqrt{x}$.";
+    const { container } = render(
+      <ChatMarkdown text={text} normalizeBuilderMarkdown />,
+    );
+
+    expect(container.textContent).toContain("2³²");
+    expect(container.textContent).toContain("e⁻¹⁰");
+    expect(container.textContent).toContain("x¹⁰");
+    expect(container.textContent).toContain("x^(1/2)");
+    expect(container.textContent).toContain("x^(2n)");
+    expect(container.textContent).toContain("x²");
+    expect(container.textContent).toContain("√x");
+    expect(container.textContent).not.toContain("}");
+  });
+
+  it("preserves unknown LaTeX macros, shell variables, currency, and avoids stray italics from underscores (P1-5, P2-3)", () => {
+    const text =
+      "Unknown: $\\hat{y}$, $\\mathbb{R}^n$, $O(n \\log n)$. Shell: cp $SRC_DIR/$FILE, export $MY_VAR=$OTHER, set $A=$B. Currency: $200, $10 and $20, $5-$10. Underscores: $\\sum_i$ then $x_j$ value_.";
+    const { container } = render(
+      <ChatMarkdown text={text} normalizeBuilderMarkdown />,
+    );
+
+    expect(container.textContent).toContain("$\\hat{y}$");
+    expect(container.textContent).toContain("$\\mathbb{R}^n$");
+    expect(container.textContent).toContain("$O(n \\log n)$");
+    expect(container.textContent).toContain("cp $SRC_DIR/$FILE");
+    expect(container.textContent).toContain("export $MY_VAR=$OTHER");
+    expect(container.textContent).toContain("set $A=$B");
+    expect(container.textContent).toContain("$200");
+    expect(container.textContent).toContain("$10 and $20");
+    expect(container.textContent).toContain("$5-$10");
+    expect(container.textContent).toContain("∑_i then x_j value_");
+    expect(container.querySelector("em")).toBeNull();
+  });
+
+  it("never breaks GFM tables, parenthetical hyphens, or prose after inline code (P2-2)", () => {
+    const text =
+      "| Col A | Col B |\n|---|---|\n| a | b. - **c** |\n\nRange (1-10) - **bold**\n\nRun `make` # Note: - foo";
+    const { container } = render(
+      <ChatMarkdown text={text} normalizeBuilderMarkdown />,
+    );
+
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(container.querySelector("ul")).toBeNull();
+    expect(container.querySelector("h1, h2, h3")).toBeNull();
+    expect(container.textContent).toContain("Range (1-10) - bold");
+    expect(container.textContent).toContain("Run make # Note: - foo");
+  });
+
+  it("runs in strictly linear time on 32KB+ adversarial backtick and math delimiter inputs (P1-4, P2-4)", () => {
+    const backticks = `${"`".repeat(16000)} ${"a".repeat(16000)}`;
+    const alternatingBackticks = "`a".repeat(16000);
+    const openBrackets = "\\[".repeat(20000);
+    const openParens = "\\(".repeat(20000);
+    const openSubscripts = "$a_{".repeat(15000);
+
+    const start = performance.now();
+    normalizeBuilderBlocks(backticks);
+    normalizeBuilderBlocks(alternatingBackticks);
+    normalizeLatexInText(openBrackets);
+    normalizeLatexInText(openParens);
+    normalizeLatexInText(openSubscripts);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(100);
   });
 
   it("never executes scripts or javascript links mixed with markdown and LaTeX", () => {
     const text = `Done ($\\text{WER} \\le 0.10$). <script>alert(1)</script> [run](${SCRIPT_URL})`;
-    const { container } = render(<ChatMarkdown text={text} />);
+    const { container } = render(
+      <ChatMarkdown text={text} normalizeBuilderMarkdown />,
+    );
 
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("a")).toBeNull();

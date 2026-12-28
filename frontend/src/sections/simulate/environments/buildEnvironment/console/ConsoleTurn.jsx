@@ -75,8 +75,7 @@ const STEP_SHAPE = PropTypes.shape({
 function groupEndedInError(groupedItems, index) {
   for (let j = index + 1; j < groupedItems.length; j += 1) {
     const next = groupedItems[j];
-    if (next.type === "step" && next.step?.kind === "think") continue;
-    return next.type === "step" && next.step?.kind === "error";
+    if (next.type === "step" && next.step?.kind === "error") return true;
   }
   return false;
 }
@@ -170,7 +169,7 @@ export function Turn({ turn }) {
           }}
         >
           {/* The fix's outcome can carry the builder's own markdown. */}
-          <ChatMarkdown text={turn.card.text} small />
+          <ChatMarkdown text={turn.card.text} small normalizeBuilderMarkdown />
           <ViewerLock
             locked={turn.card.locked}
             title={WORKSPACE_COPY.viewer.run}
@@ -400,8 +399,14 @@ export function Step({ step }) {
   if (!step) return null;
 
   if (step.kind === "think" || step.kind === "note") {
-    if (step.markdown !== false) {
-      return <ChatMarkdown text={step.text} dim={step.kind === "think"} />;
+    if (step.markdown) {
+      return (
+        <ChatMarkdown
+          text={step.text}
+          dim={step.kind === "think"}
+          normalizeBuilderMarkdown
+        />
+      );
     }
     return (
       <Typography

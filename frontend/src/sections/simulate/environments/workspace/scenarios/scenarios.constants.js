@@ -83,6 +83,7 @@ export const SCENARIOS_COPY = {
   organise: "Organise",
   editInChat: "Edit in chat",
   briefTip: "What the caller is told to do",
+  passesWhenHeldOut: "Hidden (held out)",
   batchSystem: "System",
   batchBuilt: (who) => `${who} built the environment`,
   batchChanged: (who) => `${who} changed the scenarios`,

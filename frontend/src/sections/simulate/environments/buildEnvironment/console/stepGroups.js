@@ -92,11 +92,18 @@ function isUntitledBuilderTurn(turn) {
   return turn?.role === "builder" && !turn.title;
 }
 
+const TURN_CONTINUATION_KINDS = new Set(["error", "cancelled"]);
+
+function isMergeableContinuationStep(step) {
+  return isActivityStep(step) || Boolean(step && TURN_CONTINUATION_KINDS.has(step.kind));
+}
+
 /**
  * Merge adjacent "Background run activity" turns with neighboring untitled
- * builder turns when their boundary contains only activity steps, so build
- * stage/activity events and tool calls between assistant messages collapse
- * into one step group instead of splitting across turns.
+ * builder turns when their boundary contains only activity steps (or a
+ * terminal turn outcome like error/cancelled emitted right after a stage
+ * transition), so build stage/activity events and tool calls between assistant
+ * messages collapse into one step group and keep turn failure context intact.
  */
 export function mergeActivityTurns(turns) {
   if (!Array.isArray(turns) || turns.length < 2) return turns || [];
@@ -112,7 +119,7 @@ export function mergeActivityTurns(turns) {
       isUntitledBuilderTurn(turn) &&
       Array.isArray(turn.steps) &&
       turn.steps.length > 0 &&
-      isActivityStep(turn.steps[0])
+      isMergeableContinuationStep(turn.steps[0])
     ) {
       merged[merged.length - 1] = {
         ...turn,
@@ -134,7 +141,7 @@ export function mergeActivityTurns(turns) {
           isUntitledBuilderTurn(turn) &&
           Array.isArray(turn.steps) &&
           turn.steps.length > 0 &&
-          isActivityStep(turn.steps[0])))
+          isMergeableContinuationStep(turn.steps[0])))
     ) {
       merged[merged.length - 1] = {
         ...prev,
@@ -180,6 +187,44 @@ function isCompletedWorkStep(step) {
   );
 }
 
+function normalizedStepIdentity(step) {
+  if (!step) return "";
+  const raw = step.label || step.path || "";
+  return String(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "_");
+}
+
+/**
+ * Partition failed steps into recovered (a later completed work step in the
+ * same group shares the failed step's normalized label/path) vs unrecovered.
+ */
+function partitionFailedSteps(list) {
+  const lastCompletedByKey = new Map();
+  for (let i = 0; i < list.length; i += 1) {
+    const step = list[i];
+    if (!isCompletedWorkStep(step)) continue;
+    const key = normalizedStepIdentity(step);
+    if (key) lastCompletedByKey.set(key, i);
+  }
+
+  const recovered = [];
+  const unrecovered = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const step = list[i];
+    if (step?.state !== "failed") continue;
+    const key = normalizedStepIdentity(step);
+    const laterCompletedIdx = key ? lastCompletedByKey.get(key) : undefined;
+    if (laterCompletedIdx !== undefined && laterCompletedIdx > i) {
+      recovered.push(step);
+    } else {
+      unrecovered.push(step);
+    }
+  }
+  return { recovered, unrecovered };
+}
+
 export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
   const list = Array.isArray(steps) ? steps : [];
   const count = list.length;
@@ -187,18 +232,23 @@ export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
   const runningSteps = list.filter((step) => step?.state === "running");
   const failedSteps = list.filter((step) => step?.state === "failed");
   const interruptedSteps = list.filter((step) => step?.state === "interrupted");
+  const { recovered: recoveredFailures, unrecovered: unrecoveredFailures } =
+    partitionFailedSteps(list);
   const currentStep = runningSteps[runningSteps.length - 1] || null;
-  const failedStep = failedSteps[failedSteps.length - 1] || null;
+  const lastFailedStep = failedSteps[failedSteps.length - 1] || null;
+  const activeFailedStep =
+    unrecoveredFailures[unrecoveredFailures.length - 1] || lastFailedStep;
   const stage = extractStageContext(list);
 
   if (runningSteps.length > 0) {
     const activeLabel = stepDisplayName(currentStep);
-    const hasFailed = failedSteps.length > 0;
-    const failedLabel = hasFailed ? stepDisplayName(failedStep) : "";
-    const rawDetail = hasFailed
-      ? failedStep?.result || failedStep?.note || ""
+    const hasUnrecovered = unrecoveredFailures.length > 0;
+    const retriedCount = hasUnrecovered ? 0 : recoveredFailures.length;
+    const failedLabel = hasUnrecovered ? stepDisplayName(activeFailedStep) : "";
+    const rawDetail = hasUnrecovered
+      ? activeFailedStep?.result || activeFailedStep?.note || ""
       : "";
-    const failedDetail = hasFailed
+    const failedDetail = hasUnrecovered
       ? rawDetail
         ? `${failedLabel}: ${rawDetail}`
         : failedLabel
@@ -207,34 +257,29 @@ export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
       count,
       status: "running",
       currentStep,
-      failedStep,
-      failedCount: failedSteps.length,
-      retriedCount: 0,
+      failedStep: hasUnrecovered ? activeFailedStep : null,
+      failedCount: unrecoveredFailures.length,
+      retriedCount,
       interruptedCount: interruptedSteps.length,
       stage,
-      summary: hasFailed
-        ? `Running ${count} ${stepWord} · ${failedSteps.length} failed · ${activeLabel}`
-        : `Running ${count} ${stepWord} · ${activeLabel}`,
+      summary: hasUnrecovered
+        ? `Running ${count} ${stepWord} · ${unrecoveredFailures.length} failed · ${activeLabel}`
+        : retriedCount > 0
+          ? `Running ${count} ${stepWord} · ${retriedCount} retried · ${activeLabel}`
+          : `Running ${count} ${stepWord} · ${activeLabel}`,
       failedDetail,
     };
   }
 
   if (failedSteps.length > 0) {
-    let lastFailedIndex = -1;
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      if (list[i]?.state === "failed") {
-        lastFailedIndex = i;
-        break;
-      }
-    }
-    const recovered =
+    const allFailuresRecovered =
       !turnFailed &&
       interruptedSteps.length === 0 &&
-      lastFailedIndex >= 0 &&
-      list.slice(lastFailedIndex + 1).some(isCompletedWorkStep);
+      unrecoveredFailures.length === 0 &&
+      recoveredFailures.length > 0;
 
-    if (recovered) {
-      const retriedCount = failedSteps.length;
+    if (allFailuresRecovered) {
+      const retriedCount = recoveredFailures.length;
       return {
         count,
         status: "completed",
@@ -251,18 +296,22 @@ export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
       };
     }
 
-    const failedLabel = stepDisplayName(failedStep);
+    const reportedFailedCount =
+      unrecoveredFailures.length > 0
+        ? unrecoveredFailures.length
+        : failedSteps.length;
+    const failedLabel = stepDisplayName(activeFailedStep);
     return {
       count,
       status: "failed",
       currentStep: null,
-      failedStep,
-      failedCount: failedSteps.length,
+      failedStep: activeFailedStep,
+      failedCount: reportedFailedCount,
       retriedCount: 0,
       interruptedCount: interruptedSteps.length,
       stage,
-      summary: `Ran ${count} ${stepWord} · ${failedSteps.length} failed · ${failedLabel}`,
-      failedDetail: failedStep?.result || failedStep?.note || "",
+      summary: `Ran ${count} ${stepWord} · ${reportedFailedCount} failed · ${failedLabel}`,
+      failedDetail: activeFailedStep?.result || activeFailedStep?.note || "",
     };
   }
 

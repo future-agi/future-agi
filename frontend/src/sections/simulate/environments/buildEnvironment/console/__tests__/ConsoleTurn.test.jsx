@@ -124,27 +124,33 @@ describe("ConsoleTurn new step kinds", () => {
     expect(screen.getByText("bold")).toBeInTheDocument();
   });
 
-  it("renders markdown and inline LaTeX in builder notes by default unless markdown is explicitly false", () => {
+  it("normalizes markdown and inline LaTeX only for opt-in markdown notes while keeping plain notes verbatim (P2-5)", () => {
     const { container } = render(
       <Turn
         turn={builder([
           {
             id: "n1",
             kind: "note",
+            markdown: true,
             text: "Sealed **Hinglish ASR** ($\\text{WER} \\le 0.10$).",
           },
           {
             id: "n2",
             kind: "note",
-            markdown: false,
-            text: "**literal**",
+            text: "Reading agents/__init__.py and *final*.pdf",
           },
         ])}
       />,
     );
-    expect(container.querySelector("strong")).toHaveTextContent("Hinglish ASR");
+    const strongs = Array.from(container.querySelectorAll("strong")).map(
+      (el) => el.textContent,
+    );
+    expect(strongs).toEqual(["Hinglish ASR"]);
+    expect(container.querySelector("em")).toBeNull();
     expect(container.textContent).toContain("(WER ≤ 0.10)");
-    expect(screen.getByText("**literal**")).toBeInTheDocument();
+    expect(
+      screen.getByText("Reading agents/__init__.py and *final*.pdf"),
+    ).toBeInTheDocument();
   });
 
   it("wires an unresolved ask and shows a resolved summary from props", () => {
