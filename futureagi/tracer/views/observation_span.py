@@ -761,7 +761,7 @@ def _resolve_span_to_annotate(
     span), tenant-scoped and pinned to ``project_id`` when given."""
     from model_hub.utils.annotation_queue_helpers import resolve_source_object
 
-    lookup = {"id": observation_span_id}
+    lookup: dict[str, Any] = {"id": observation_span_id}
     if not observation_span_id:
         lookup = {"trace_id": trace_id, "parent_span_id__isnull": True}
     if project_id:
