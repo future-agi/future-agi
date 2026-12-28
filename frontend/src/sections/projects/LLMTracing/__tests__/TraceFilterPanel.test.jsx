@@ -1769,6 +1769,55 @@ describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
     document.body.removeChild(anchorEl);
   });
 
+  it("sends array, map and boolean types in the smart schema so the server keeps their rows apart", () => {
+    const { anchorEl } = renderPanel({
+      properties: [
+        {
+          id: "col-tags",
+          name: "Tags",
+          category: "dataset",
+          type: "array",
+          registryId: "dataset_column:col-tags",
+        },
+        {
+          id: "col-meta",
+          name: "Meta",
+          category: "dataset",
+          type: "map",
+          registryId: "dataset_column:col-meta",
+        },
+        {
+          id: "col-flag",
+          name: "Flag",
+          category: "dataset",
+          type: "boolean",
+          registryId: "dataset_column:col-flag",
+        },
+        {
+          id: "col-lang",
+          name: "Language",
+          category: "dataset",
+          type: "string",
+          registryId: "dataset_column:col-lang",
+        },
+      ],
+      source: "dataset",
+    });
+    try {
+      const byField = Object.fromEntries(
+        aiFilterSchemaRef.current.map((entry) => [entry.field, entry.type]),
+      );
+      expect(byField).toEqual({
+        "col-tags": "array",
+        "col-meta": "map",
+        "col-flag": "boolean",
+        "col-lang": "string",
+      });
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
   it("shows an inline caption when the AI returns an empty filter list", async () => {
     parseQueryMock.mockResolvedValue([]);
     const { anchorEl, onApply, onClose } = renderPanel({

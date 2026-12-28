@@ -196,26 +196,80 @@ def test_smart_filters_single_is_row_keeps_scalar_value():
     assert filters[0]["value"] == "gpt-4o"
 
 
-@pytest.mark.parametrize("ftype", ["array", "map"])
-def test_smart_filters_keep_is_rows_on_multi_valued_field_separate(ftype):
-    tags_prop = "span_attribute:traces:tags"
-    filters = _validate_smart_filters(
-        [_row(tags_prop, "is", "prod"), _row(tags_prop, "is", "beta")],
+# TraceFilterPanel's aiFilterSchema sends these panel types as they are.
+@pytest.mark.parametrize(
+    ("ftype", "values"),
+    [
+        ("array", ("prod", "beta")),
+        ("map", ("prod", "beta")),
+        ("boolean", ("true", "false")),
+    ],
+)
+def test_smart_agent_keeps_is_rows_on_no_any_of_field_separate(
+    monkeypatch, ftype, values
+):
+    col_prop = "dataset_column:tags_col"
+    schema = [
+        {
+            "field": "tags_col",
+            "property_id": col_prop,
+            "label": "Tags",
+            "category": "dataset_column",
+            "type": ftype,
+        }
+    ]
+    seen_messages = []
+    turns = iter(
         [
-            {
-                "field": "tags",
-                "property_id": tags_prop,
-                "label": "Tags",
-                "category": "attribute",
-                "type": ftype,
-            }
-        ],
-        {tags_prop: ("prod", "beta")},
+            _turn(
+                _tool_call(
+                    "t1",
+                    "get_field_values",
+                    {"field_id": col_prop, "search_query": values[0]},
+                ),
+                _tool_call(
+                    "t2",
+                    "get_field_values",
+                    {"field_id": col_prop, "search_query": values[1]},
+                ),
+            ),
+            _turn(
+                _tool_call(
+                    "t3",
+                    "submit_filter",
+                    {
+                        "filters": [
+                            _row(col_prop, "is", values[0]),
+                            _row(col_prop, "is", values[1]),
+                        ]
+                    },
+                )
+            ),
+        ]
+    )
+
+    class _RecordingLLM:
+        def __init__(self, **kwargs):
+            pass
+
+        def _get_completion_with_tools(self, messages, tools, **kwargs):
+            seen_messages.append(messages[1]["content"])
+            return next(turns)
+
+    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM", _RecordingLLM)
+
+    filters = _run_smart_agent(
+        "prod or beta",
+        schema,
+        lambda _fid, *, search_query: [search_query],
     )
     assert [(f["operator"], f["value"]) for f in filters] == [
-        ("is", "prod"),
-        ("is", "beta"),
+        ("is", values[0]),
+        ("is", values[1]),
     ]
+    # The operator legend has no entry for these types: the model sees string.
+    assert '"t": "string"' in seen_messages[0]
+    assert f'"t": "{ftype}"' not in seen_messages[0]
 
 
 def test_smart_agent_recovers_from_unknown_field_and_blank_search(monkeypatch):

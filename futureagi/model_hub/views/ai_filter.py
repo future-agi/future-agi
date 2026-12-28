@@ -1337,9 +1337,10 @@ _NUMBER_OPS_ALWAYS_ALLOWED = {
 _NUMERIC_FIELD_TYPES = {"number", "integer", "float"}
 
 _DATE_FIELD_TYPES = {"date", "datetime", "timestamp"}
-# A list value on these means "contains", whose any/all reading is not pinned,
-# so same-field `is` rows on them are not merged into one any-of row.
-_MULTI_VALUED_FIELD_TYPES = {"array", "map"}
+# A list value on array/map means "contains", whose any/all reading is not
+# pinned, and a boolean row keeps only its first value, so same-field `is` rows
+# on these are not merged into one any-of row. The model sees them as string.
+_NO_ANY_OF_FIELD_TYPES = {"array", "map", "boolean"}
 _DATE_OPS_ALWAYS_ALLOWED = {
     "greater_than",
     "greater_than_or_equal",
@@ -1456,7 +1457,7 @@ def _validate_smart_filters(parsed_filters, schema, grounded_values_by_field):
             operator == "is"
             and ftype not in _NUMERIC_FIELD_TYPES
             and ftype not in _DATE_FIELD_TYPES
-            and ftype not in _MULTI_VALUED_FIELD_TYPES
+            and ftype not in _NO_ANY_OF_FIELD_TYPES
         ):
             first = any_of_rows.get(identity)
             if first is not None:
@@ -1522,6 +1523,8 @@ def _run_smart_agent(query, schema, fetch_values, *, deadline=None):
         label = s.get("label")
         cat = s.get("category") or "system"
         ftype = s.get("type") or "string"
+        if ftype in _NO_ANY_OF_FIELD_TYPES:
+            ftype = "string"
         entry = {"f": property_id, "t": ftype}
         if property_id != fid:
             entry["n"] = fid
