@@ -2654,6 +2654,7 @@ class ClickHouseFilterBuilder:
         of (skill, version, digest) triples named by ``verified_identities_param``
         when provided. Catalogue matching only applies to successful loads.
         No value obtained from ClickHouse is interpolated back into SQL.
+        Except build_loaded_version_ids' _UUID_TEXT-checked loaded_version_found.
         """
         if not self.project_ids or self.table != "spans":
             raise ValueError("Skill load paging requires project-scoped spans")
