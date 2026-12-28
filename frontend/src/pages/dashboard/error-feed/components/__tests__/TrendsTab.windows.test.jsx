@@ -4,15 +4,27 @@ import { render, screen } from "src/utils/test-utils";
 import TrendsTab from "../TrendsTab";
 
 // The windows and the no-data states are under test; the charts are stubs.
-const state = vi.hoisted(() => ({ data: {}, calls: [] }));
+const state = vi.hoisted(() => ({
+  data: {},
+  calls: [],
+  respond: null,
+  charts: [],
+}));
 
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useErrorFeedTrends: (clusterId, params) => {
     state.calls.push([clusterId, params]);
+    if (state.respond) return state.respond(clusterId, params);
     return { data: state.data, isLoading: false };
   },
 }));
 vi.mock("react-apexcharts", () => ({ default: () => null }));
+vi.mock("apexcharts", () => ({
+  default: vi.fn().mockImplementation((_el, opts) => {
+    state.charts.push(opts);
+    return { render: vi.fn(), destroy: vi.fn() };
+  }),
+}));
 // The browser zone differs from the API's, so titles must name the API's.
 vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -32,6 +44,53 @@ const payload = (overrides) => ({
 describe("TrendsTab windows", () => {
   beforeEach(() => {
     state.calls = [];
+    state.respond = null;
+    state.charts = [];
+  });
+
+  it("plots each day bucket at local midnight of that calendar day", () => {
+    state.data = payload({
+      events_over_time: [{ date: "2026-12-21", errors: 2, passing: 3 }],
+    });
+    // West of UTC, a UTC-midnight parse would land on the day before.
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      render(<TrendsTab error={error} />);
+
+      const [errors, traffic] = state.charts[0].series;
+      const localMidnight = new Date(2026, 11, 21).getTime();
+      expect(localMidnight).not.toBe(Date.UTC(2026, 11, 21));
+      expect(errors.data).toEqual([{ x: localMidnight, y: 2 }]);
+      expect(traffic.data).toEqual([{ x: localMidnight, y: 5 }]);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
+
+  it("asks again without the zone when the zoned request fails", () => {
+    state.respond = (clusterId, params) => {
+      if (params.tz) return { data: undefined, isError: true };
+      if (clusterId) {
+        return { data: payload({ time_zone: "UTC" }), isLoading: false };
+      }
+      return { data: undefined, isLoading: false };
+    };
+
+    render(<TrendsTab error={error} />);
+
+    expect(state.calls).toContainEqual(["E-1", { days: 14 }]);
+    expect(screen.getByText("Score Trends (UTC)")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the error state when the request without the zone fails too", () => {
+    state.respond = () => ({ data: undefined, isError: true });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
   it("asks for the 14 day window the page is labelled with", () => {

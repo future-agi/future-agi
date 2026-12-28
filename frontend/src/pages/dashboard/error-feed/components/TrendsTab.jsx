@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
 import {
   Box,
   Stack,
@@ -38,13 +38,14 @@ function EventsLineChart({ eventsData }) {
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
+    // "YYYY-MM-DD" buckets are calendar days: parse them as local midnight.
     const areaData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: d.errors,
     }));
     // "Traffic" = total attempted = errors + passing (scanner-wide context).
     const trafficData = eventsData.map((d) => ({
-      x: new Date(d.date).getTime(),
+      x: parseISO(d.date).getTime(),
       y: (d.errors ?? 0) + (d.passing ?? 0),
     }));
 
@@ -583,10 +584,16 @@ MetricCards.propTypes = { metrics: PropTypes.array.isRequired };
 export default function TrendsTab({ error }) {
   const clusterId = error?.cluster_id;
   const shared = useSharedIssue();
-  const fetched = useErrorFeedTrends(shared ? null : clusterId, {
+  const zoned = useErrorFeedTrends(shared ? null : clusterId, {
     days: TRENDS_WINDOW_DAYS,
     tz: viewerTimeZone(),
   });
+  // A browser zone the server refuses must not take the tab down: ask again
+  // without it. The response's time_zone then names UTC in the titles.
+  const utc = useErrorFeedTrends(shared || !zoned.isError ? null : clusterId, {
+    days: TRENDS_WINDOW_DAYS,
+  });
+  const fetched = zoned.isError ? utc : zoned;
   const data = shared ? shared.trends : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const loadFailed = !shared && fetched.isError && !data;
