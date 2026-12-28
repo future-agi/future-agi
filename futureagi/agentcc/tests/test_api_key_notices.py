@@ -5,11 +5,13 @@ key's row as read now, until the gateway confirms it; a notice that fails
 leaves it for the next run.
 """
 
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
 from django.db.models import F
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey
@@ -67,7 +69,10 @@ def _error(status, code=None):
 
 def test_a_changed_key_is_sent_at_its_version_and_confirmed(organization, workspace):
     key = _confirmed(organization, workspace, "gw-notice-update")
-    _rows().filter(pk=key.pk).update(name="renamed", metadata_enforcement="reject")
+    expires_at = timezone.now() + timedelta(days=1)
+    _rows().filter(pk=key.pk).update(
+        name="renamed", metadata_enforcement="reject", expires_at=expires_at
+    )
     assert _versions(key.pk) == (2, 1)
     client = _client()
 
@@ -79,6 +84,7 @@ def test_a_changed_key_is_sent_at_its_version_and_confirmed(organization, worksp
     assert kwargs["sync_version"] == 2
     assert kwargs["name"] == "renamed"
     assert kwargs["metadata_enforcement"] == "reject"
+    assert kwargs["expires_at"] == expires_at
     assert kwargs["metadata"]["org_id"] == str(organization.id)
     assert "user_id" not in kwargs["metadata"]
     assert summary["acked"] == 1
@@ -240,3 +246,60 @@ def test_a_versioned_notice_carries_its_version_as_a_query_parameter():
     assert update.kwargs["params"] == {"sync_version": "5"}
     assert update.kwargs["json_body"] == {"name": "n"}
     assert plain.args == ("DELETE", "/-/keys/gw-1") and plain.kwargs == {}
+
+
+def test_sweep_resends_immediately_when_key_narrows_in_flight(organization, workspace):
+    key = _confirmed(organization, workspace, "gw-notice-rollout")
+    _rows().filter(pk=key.pk).update(allowed_models=["gpt-4o", "claude-3"])
+    v_wide, _ = _versions(key.pk)
+
+    applied_models = []
+
+    def simulate_older_gateway_update(gateway_key_id, **kwargs):
+        # Older gateway ignores sync_version and applies the payload as received.
+        applied_models.append((kwargs["sync_version"], list(kwargs["models"])))
+        if kwargs["sync_version"] == v_wide:
+            # Concurrent narrowing commit lands while the wider notice is in flight.
+            _rows().filter(pk=key.pk).update(allowed_models=["gpt-4o"])
+        return {}
+
+    client = _client()
+    client.update_key.side_effect = simulate_older_gateway_update
+
+    summary = key_notices.sweep(client)
+
+    v_narrow, notified = _versions(key.pk)
+    assert v_narrow > v_wide
+    assert notified == v_narrow
+    assert summary["sent"] == 2
+    assert summary["acked"] == 2
+    assert applied_models == [
+        (v_wide, ["gpt-4o", "claude-3"]),
+        (v_narrow, ["gpt-4o"]),
+    ]
+
+
+def test_sweep_exhausting_version_resends_does_not_fail_or_abort(
+    organization, workspace
+):
+    key = _confirmed(organization, workspace, "gw-notice-churn")
+    _rows().filter(pk=key.pk).update(allowed_models=["m0"])
+    calls = 0
+
+    def churn_during_send(gateway_key_id, **kwargs):
+        nonlocal calls
+        calls += 1
+        _rows().filter(pk=key.pk).update(allowed_models=[f"m{calls}"])
+        return {}
+
+    client = _client()
+    client.update_key.side_effect = churn_during_send
+
+    summary = key_notices.sweep(client)
+
+    expected = key_notices.MAX_VERSION_RESENDS + 1
+    assert summary["sent"] == expected
+    assert summary["acked"] == expected
+    assert summary["failed"] == 0
+    assert summary["failed_keys"] == []
+    assert cache.get(key_notices.NOTICE_SWEEP_FAILED_RUNS_KEY) is None

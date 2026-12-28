@@ -33,7 +33,8 @@ def test_emit_rl_environment_model_usage_emits_provider_micros():
     assert emitted[0].amount == 500_000
 
 
-def test_emit_harness_usage_provider_cost_does_not_double_bill():
+def _emitted_for_a_call(*, uses_v2_pricing, and_also=(), **reported):
+    """The usage events for one call of a text environment, reported like this."""
     emitted = []
     job = SimpleNamespace(
         id=uuid4(),
@@ -50,8 +51,11 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
     attempt = SimpleNamespace(
         id=uuid4(),
         job=job,
+        created_at=datetime.now(tz=UTC) - timedelta(minutes=2),
         started_at=datetime.now(tz=UTC) - timedelta(minutes=1),
         finished_at=datetime.now(tz=UTC),
+        cleanup_verified_at=None,
+        expires_at=None,
         result_receipts=SimpleNamespace(
             select_related=lambda *_a: SimpleNamespace(all=lambda: [receipt])
         ),
@@ -59,14 +63,13 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
     )
     rec = {
         "id": str(uuid4()),
-        "action": "text_call",
         "scenario_key": "s1",
-        "amount": 1000,
-        "occurred_at": datetime.now(tz=UTC),
+        "occurred_at": datetime.now(tz=UTC).isoformat(),
         "funding": "platform",
         "outcome": "completed",
-        "provider_cost_usd": 0.50,
+        **reported,
     }
+    records = [rec, *({**rec, "id": str(uuid4()), **more} for more in and_also)]
     with (
         patch("simulate.services.harness_usage.is_oss", return_value=False),
         patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
@@ -75,12 +78,60 @@ def test_emit_harness_usage_provider_cost_does_not_double_bill():
             "simulate.services.harness_usage._expected_harness_call_action",
             return_value="text_call",
         ),
+        patch(
+            "simulate.services.harness_usage._org_uses_v2_pricing",
+            return_value=uses_v2_pricing,
+        ),
     ):
-        harness_usage.emit_harness_usage(attempt, {"records": [rec]})
+        harness_usage.emit_harness_usage(attempt, {"records": records})
+    return [(event.event_type, event.amount) for event in emitted]
 
-    assert len(emitted) == 1
-    assert emitted[0].event_type == "rl_environment_model_micros"
-    assert emitted[0].amount == 500_000
+
+@pytest.mark.parametrize(
+    ("action", "amount"),
+    [("rl_environment_model_usd", 0.5), ("rl_environment_model_micros", 500_000)],
+)
+def test_a_report_of_the_model_cost_counts_on_pricing_v2_only(action, amount):
+    call = {"action": action, "amount": amount}
+
+    assert _emitted_for_a_call(uses_v2_pricing=True, **call) == [
+        ("rl_environment_model_micros", 500_000)
+    ]
+    assert _emitted_for_a_call(uses_v2_pricing=False, **call) == []
+
+
+def test_a_cost_without_its_call_is_named_in_the_log_of_an_older_plan(caplog):
+    """The call can come in a later report, and would be counted twice then."""
+    cost = {"action": "rl_environment_model_usd", "amount": 0.5}
+    call = {"action": "text_call", "amount": 1000}
+    named = "harness_usage_model_cost_without_a_call"
+
+    assert _emitted_for_a_call(uses_v2_pricing=False, **cost) == []
+    assert [record.message for record in caplog.records].count(named) == 1
+    caplog.clear()
+
+    assert _emitted_for_a_call(uses_v2_pricing=False, **cost, and_also=[call]) == [
+        ("text_call", 1000)
+    ]
+    assert named not in [record.message for record in caplog.records]
+
+
+@pytest.mark.parametrize(
+    ("uses_v2_pricing", "event_type", "amount"),
+    [
+        (True, "rl_environment_model_micros", 500_000),
+        # A plan from before Pricing V2 limits and invoices the tokens.
+        (False, "text_call", 1000),
+    ],
+)
+def test_emit_harness_usage_provider_cost_does_not_double_bill(
+    uses_v2_pricing, event_type, amount
+):
+    call = {"action": "text_call", "amount": 1000, "provider_cost_usd": 0.50}
+
+    assert _emitted_for_a_call(uses_v2_pricing=uses_v2_pricing, **call) == [
+        (event_type, amount)
+    ]
 
 
 def test_harness_usage_record_serializer_accepts_provider_cost_and_rl_action():

@@ -137,3 +137,11 @@ func bindCapChat(r *http.Request, rc *models.RequestContext, cfg *tenant.OrgConf
 	}
 	return nil
 }
+
+// capPrices is the price lookup a strict cap quotes rc from.
+func (h *Handlers) capPrices(rc *models.RequestContext) models.PriceLookup {
+	if rc.Metadata["billing_mode"] == billingManaged {
+		return h.Deps().Prices
+	}
+	return h.OwnKeyPrice
+}

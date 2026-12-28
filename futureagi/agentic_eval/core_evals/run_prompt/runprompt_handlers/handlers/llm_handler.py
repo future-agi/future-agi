@@ -576,7 +576,9 @@ class LLMHandler(BaseModelHandler):
             return self._build_stopped_response(response_content, chunk, start_time)
 
         # Build metadata from final chunk
-        metadata = ResponseFormatter.build_streaming_metadata(chunk, start_time)
+        metadata = ResponseFormatter.build_streaming_metadata(
+            chunk, start_time, model=self.context.model
+        )
 
         # Send completed message
         self._ws_send_completed(ws_manager, metadata)
@@ -747,7 +749,9 @@ class LLMHandler(BaseModelHandler):
             return self._build_stopped_response(response_content, chunk, start_time)
 
         # Build metadata from final chunk
-        metadata = ResponseFormatter.build_streaming_metadata(chunk, start_time)
+        metadata = ResponseFormatter.build_streaming_metadata(
+            chunk, start_time, model=self.context.model
+        )
 
         # Send completed message
         await self._ws_send_completed_async(ws_manager, metadata)

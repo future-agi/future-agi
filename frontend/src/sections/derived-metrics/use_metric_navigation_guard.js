@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef } from "react";
 import { UNSAFE_NavigationContext } from "react-router-dom";
+import { onPopBeforeRouter } from "src/utils/popBeforeRouter";
 
 /** BrowserRouter has no data-router blocker. Install only for a dirty metric
  * editor, and restore its navigator/listeners on save, discard or unmount.
@@ -59,11 +60,11 @@ export default function useMetricNavigationGuard(dirty, onBlock) {
       returning = true;
       window.history.go(-delta);
     };
-    window.addEventListener("popstate", pop, true);
+    const stopAsking = onPopBeforeRouter(pop);
     return () => {
       for (const method of Object.keys(original))
         navigator[method] = original[method];
-      window.removeEventListener("popstate", pop, true);
+      stopAsking();
     };
   }, [dirty, navigator]);
   return allowNavigation;

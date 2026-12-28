@@ -22,7 +22,7 @@ import (
 
 // A managed (Future AGI credits) call that was sent upstream and ended with
 // no usage (the caller cancelled, the request's timeout cut it, a stream was
-// cut before its usage chunk) is charged at the hold its attempt reserved,
+// cut before its usage chunk) is charged at its attempt's estimate,
 // never voided and never billed on the visible text: the provider was asked
 // and may have charged for it. A call never sent is voided as before, and a
 // call on the org's own key never touches the managed ledger.
@@ -113,6 +113,11 @@ func atHoldHangingUpstream(g *managedTestGateway, u *recordingUpstream, stream b
 	return held, dispatched
 }
 
+// heldChatBody is chatBody with the output limit its hold is for.
+func heldChatBody(model string) string {
+	return `{"model":"` + model + `","max_tokens":4096,"messages":[{"role":"user","content":"hi"}]}`
+}
+
 // atHoldChat sends a chat request with the managed org's key on ctx.
 func atHoldChat(ctx context.Context, g *managedTestGateway, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)).WithContext(ctx)
@@ -135,41 +140,49 @@ func cancelOnDispatch(dispatched <-chan struct{}, cancel context.CancelFunc) {
 	}
 }
 
-// assertSettledAtHold checks the one settlement of the org's request: a
-// spend at exactly hold (the micros held while the call was in flight, never
-// a recomputed quote), its upstream part at the 5% markup the hold carries,
-// the hold released, the balance moved once, and the spend guard's window
-// settled once at the same amount.
-func assertSettledAtHold(t *testing.T, g *managedTestGateway, probe *atHoldWindowProbe, hold int64) {
+// unansweredCharge is the charge of a sent "hi" call on surface that got no
+// answer: 8 input tokens and its output limit, 4,096 or 64 tokens.
+func unansweredCharge(surface string) int64 {
+	if surface == "/v1/messages" {
+		return holdAt(64) // 689
+	}
+	return holdAt(4_096) // 43,025
+}
+
+// assertUnansweredCharge checks the one settlement of the org's request: a
+// spend of exactly charge, below hold (the micros held while the call was in
+// flight), its upstream part at the 5% markup, the hold released, the balance
+// moved once, and the spend guard's window settled once at the same amount. The
+// tests are named for the time when the hold and this charge were equal.
+func assertUnansweredCharge(t *testing.T, g *managedTestGateway, probe *atHoldWindowProbe, hold, charge int64) {
 	t.Helper()
-	if hold <= 0 {
-		t.Fatalf("no hold was observed while the call was in flight (%d)", hold)
+	if hold <= charge {
+		t.Fatalf("held %d while the call was in flight, want more than its charge %d", hold, charge)
 	}
 	recs := g.outbox("org-m")
 	if len(recs) != 1 {
 		t.Fatalf("settlement records = %d (%v), want exactly one", len(recs), recs)
 	}
 	rec := recs[0]
-	want := strconv.FormatInt(hold, 10)
-	if rec["kind"] != "spend" || rec["billed_micros"] != want || rec["hold_micros"] != want {
-		t.Fatalf("settlement kind=%s billed=%s hold=%s, want one spend at the hold %s", rec["kind"], rec["billed_micros"], rec["hold_micros"], want)
+	if rec["kind"] != "spend" || rec["billed_micros"] != strconv.FormatInt(charge, 10) || rec["hold_micros"] != strconv.FormatInt(hold, 10) {
+		t.Fatalf("settlement kind=%s billed=%s hold=%s, want one spend of %d on the hold %d", rec["kind"], rec["billed_micros"], rec["hold_micros"], charge, hold)
 	}
-	if up := strconv.FormatInt(hold*10000/10500, 10); rec["upstream_micros"] != up {
-		t.Errorf("upstream_micros = %s, want %s (the hold without its 5%% markup)", rec["upstream_micros"], up)
+	if up := strconv.FormatInt(charge*10000/10500, 10); rec["upstream_micros"] != up {
+		t.Errorf("upstream_micros = %s, want %s (the charge without its 5%% markup)", rec["upstream_micros"], up)
 	}
 	if rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
-		t.Errorf("cost_source=%q usage_estimated=%q, want catalog_max and 1 (charged at the hold)", rec["cost_source"], rec["usage_estimated"])
+		t.Errorf("cost_source=%q usage_estimated=%q, want catalog_max and 1 (charged without an answer)", rec["cost_source"], rec["usage_estimated"])
 	}
 	acct, err := g.ledger.Account(context.Background(), "org-m")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acct.SpentMicros != hold || acct.HeldMicros != 0 {
-		t.Errorf("account spent=%d held=%d, want spent %d and nothing held", acct.SpentMicros, acct.HeldMicros, hold)
+	if acct.SpentMicros != charge || acct.HeldMicros != 0 {
+		t.Errorf("account spent=%d held=%d, want spent %d and nothing held", acct.SpentMicros, acct.HeldMicros, charge)
 	}
 	obs := probe.observations()
-	if len(obs) != 1 || obs[0].settled != hold {
-		t.Fatalf("spend guard window = %+v, want one settle at %d", obs, hold)
+	if len(obs) != 1 || obs[0].settled != charge {
+		t.Fatalf("spend guard window = %+v, want one settle at %d", obs, charge)
 	}
 	if obs[0].unreadable != "dispatched_without_usage" || obs[0].costSource != "catalog_max" || obs[0].usageMarked != "true" {
 		t.Errorf("request evidence = %+v, want usage_unreadable dispatched_without_usage, cost source catalog_max, usage_estimated true", obs[0])
@@ -177,7 +190,7 @@ func assertSettledAtHold(t *testing.T, g *managedTestGateway, probe *atHoldWindo
 }
 
 // (a) A non-stream managed call the caller abandons, or the request's timeout
-// cuts, after the upstream has it settles once at its attempt's hold.
+// cuts, after the upstream has it settles once at its attempt's estimate.
 func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 	t.Run("caller cancels after dispatch", func(t *testing.T) {
 		probe := &atHoldWindowProbe{}
@@ -188,7 +201,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		defer cancel()
 		go cancelOnDispatch(dispatched, cancel)
 
-		w := atHoldChat(ctx, g, chatBody("anthropic/claude-sonnet-5.5"), nil)
+		w := atHoldChat(ctx, g, heldChatBody("anthropic/claude-sonnet-5.5"), nil)
 
 		if w.Code == http.StatusOK {
 			t.Fatalf("a cancelled call answered 200: %s", w.Body)
@@ -196,7 +209,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		if g.managed.calls() != 1 {
 			t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 		}
-		assertSettledAtHold(t, g, probe, held.Load())
+		assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("request timeout cuts the call", func(t *testing.T) {
 		probe := &atHoldWindowProbe{}
@@ -204,7 +217,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 		held, _ := atHoldHangingUpstream(g, g.managed, false)
 
-		w := atHoldChat(context.Background(), g, chatBody("anthropic/claude-sonnet-5.5"), map[string]string{"x-agentcc-request-timeout": "300"})
+		w := atHoldChat(context.Background(), g, heldChatBody("anthropic/claude-sonnet-5.5"), map[string]string{"x-agentcc-request-timeout": "300"})
 
 		if w.Code != http.StatusGatewayTimeout && w.Code != http.StatusRequestTimeout {
 			t.Fatalf("status = %d body %s, want the caller's own timeout (504 or 408)", w.Code, w.Body)
@@ -212,7 +225,7 @@ func TestManagedNonStreamUnknownOutcomeSettlesAtHold(t *testing.T) {
 		if g.managed.calls() != 1 {
 			t.Fatalf("upstream calls = %d, want 1", g.managed.calls())
 		}
-		assertSettledAtHold(t, g, probe, held.Load())
+		assertUnansweredCharge(t, g, probe, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 }
 
@@ -226,7 +239,7 @@ func TestManagedCallNeverSentIsStillVoided(t *testing.T) {
 	g := newManagedTestGatewayWith(t, managedOptIn(), managedGatewayOptions{extraPlugins: []pipeline.Plugin{probe}, dialContext: refuse})
 	g.ledger.SetMicros("org-m", auth.USDToMicros(1))
 
-	w := atHoldChat(context.Background(), g, chatBody("anthropic/claude-sonnet-5.5"), nil)
+	w := atHoldChat(context.Background(), g, heldChatBody("anthropic/claude-sonnet-5.5"), nil)
 
 	if w.Code == http.StatusOK || g.managed.calls() != 0 {
 		t.Fatalf("status = %d, upstream calls = %d; the call must fail before the upstream", w.Code, g.managed.calls())

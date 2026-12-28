@@ -42,7 +42,7 @@ const FIELDS = {
     default_output_tokens: {
       label: "Output tokens assumed per request",
       unit: "tokens",
-      zero: "none (the prompt alone is estimated)",
+      zero: "none (token limits count what was used)",
     },
   },
   cache: {

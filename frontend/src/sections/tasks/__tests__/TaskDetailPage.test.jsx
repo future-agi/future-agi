@@ -1,4 +1,5 @@
 import React from "react";
+import { useWatch } from "react-hook-form";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -92,17 +93,85 @@ vi.mock("../components/TaskHeader", () => ({
 }));
 
 vi.mock("../components/TaskConfigPanel", () => ({
-  default: ({ control }) => (
-    <div>
-      <div>task config</div>
-      {control?.register && (
-        <input
-          data-testid="test-start-date"
-          {...control.register("startDate")}
-        />
-      )}
-    </div>
-  ),
+  default: ({ control, getValues, setValue }) => {
+    const watchedFilters = useWatch({ control, name: "filters" });
+    const watchedEvals = useWatch({ control, name: "evalsDetails" });
+    return (
+      <div>
+        <div>task config</div>
+        {control?.register && (
+          <>
+            <input
+              data-testid="test-start-date"
+              {...control.register("startDate")}
+            />
+            <input
+              data-testid="test-date-preset"
+              {...control.register("datePreset")}
+            />
+            <input data-testid="test-name" {...control.register("name")} />
+            <input
+              data-testid="test-sampling-rate"
+              {...control.register("samplingRate")}
+            />
+          </>
+        )}
+        <button
+          type="button"
+          data-testid="set-test-filters"
+          onClick={() =>
+            setValue?.(
+              "filters",
+              [
+                {
+                  column_id: "model",
+                  filter_config: {
+                    filter_type: "text",
+                    filter_op: "equals",
+                    filter_value: "gpt",
+                  },
+                },
+              ],
+              { shouldDirty: true },
+            )
+          }
+        >
+          set filters
+        </button>
+        <button
+          type="button"
+          data-testid="stage-eval-draft"
+          onClick={() => {
+            const current = getValues?.("evalsDetails") || [];
+            const first = current[0] || { id: "eval-1" };
+            setValue?.(
+              "evalsDetails",
+              [
+                {
+                  ...first,
+                  mapping: { text: "output.value" },
+                  pendingUpdate: {
+                    eval_template: "tpl-1",
+                    name: first.name || "Eval 1",
+                    model: "gpt-4o",
+                    mapping: { text: "output.value" },
+                    config: { mapping: { text: "output.value" } },
+                    error_localizer: false,
+                  },
+                },
+                ...current.slice(1),
+              ],
+              { shouldDirty: true },
+            );
+          }}
+        >
+          stage eval draft
+        </button>
+        <span data-testid="test-filters">{JSON.stringify(watchedFilters)}</span>
+        <span data-testid="test-evals">{JSON.stringify(watchedEvals)}</span>
+      </div>
+    );
+  },
 }));
 
 vi.mock("../components/TaskLivePreview", () => {
@@ -992,6 +1061,437 @@ describe("TaskDetailPage", () => {
       expect(screen.queryByText("Duplicate Task")).not.toBeInTheDocument();
     });
 
+    expect(axiosPostMock).not.toHaveBeenCalled();
+  });
+
+  it("polls only pending tasks and running historical tasks, not running continuous tasks", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ status: "running", run_type: "continuous" }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+
+    const options = useGetTaskData.mock.calls.at(-1)?.[1];
+    expect(typeof options?.refetchInterval).toBe("function");
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "running", run_type: "continuous" } } },
+        },
+      }),
+    ).toBe(false);
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "running", run_type: "historical" } } },
+        },
+      }),
+    ).toBe(4000);
+    expect(
+      options.refetchInterval({
+        state: {
+          data: { data: { result: { status: "pending", run_type: "continuous" } } },
+        },
+      }),
+    ).toBe(4000);
+  });
+
+  it("does not re-hydrate startDate or wipe edits on a last_run-only refetch", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-04-01T10:00:00Z"));
+      const first = loadedTask({
+        status: "running",
+        run_type: "continuous",
+        last_run: "2026-04-01T09:55:00Z",
+      });
+      useGetTaskData.mockReturnValue({
+        data: first,
+        isLoading: false,
+        isError: false,
+      });
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const renderUi = () => (
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+            <Routes>
+              <Route
+                path="/dashboard/tasks/:taskId"
+                element={<TaskDetailPage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+      const view = render(renderUi());
+
+      const initialStartDate = screen.getByTestId("test-start-date").value;
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Edited" },
+      });
+      fireEvent.click(screen.getByTestId("set-test-filters"));
+      expect(screen.getByTestId("test-name").value).toBe("Edited");
+      expect(screen.getByTestId("test-filters").textContent).toContain("gpt");
+
+      vi.setSystemTime(new Date("2026-04-01T10:00:05Z"));
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          status: "running",
+          run_type: "continuous",
+          last_run: "2026-04-01T10:00:05Z",
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      view.rerender(renderUi());
+
+      expect(screen.getByTestId("test-start-date").value).toBe(initialStartDate);
+      expect(screen.getByTestId("test-name").value).toBe("Edited");
+      expect(screen.getByTestId("test-filters").textContent).toContain("gpt");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("re-hydrates the form when saved config fields change", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ sampling_rate: 100, name: "Original Task" }),
+      isLoading: false,
+      isError: false,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderUi = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(renderUi());
+    expect(screen.getByTestId("test-sampling-rate").value).toBe("100");
+
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({ sampling_rate: 50, name: "Renamed Inline Task" }),
+      isLoading: false,
+      isError: false,
+    });
+    view.rerender(renderUi());
+
+    expect(screen.getByTestId("test-sampling-rate").value).toBe("50");
+    expect(screen.getByTestId("test-name").value).toBe("Renamed Inline Task");
+  });
+
+  it("keeps edits across an identical refetch and subsequent last_run-only refetch", () => {
+    const initialTask = loadedTask({
+      status: "running",
+      run_type: "continuous",
+      last_run: "2026-04-01T09:55:00Z",
+    });
+    useGetTaskData.mockReturnValue({
+      data: initialTask,
+      isLoading: false,
+      isError: false,
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const renderUi = () => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(renderUi());
+
+    fireEvent.change(screen.getByTestId("test-name"), {
+      target: { value: "Edited Name" },
+    });
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+
+    // Identical taskDetails object rerender.
+    view.rerender(renderUi());
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+
+    // Subsequent last_run-only refetch.
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "running",
+        run_type: "continuous",
+        last_run: "2026-04-01T10:05:00Z",
+      }),
+      isLoading: false,
+      isError: false,
+    });
+    view.rerender(renderUi());
+    expect(screen.getByTestId("test-name").value).toBe("Edited Name");
+  });
+
+  it("Save keeps the saved relative window when it was not edited", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range).toEqual(savedWindow);
+    expect(body.filters.date_preset).toBe("12m");
+  });
+
+  it("Save sends a new window after the user picks a preset", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.change(screen.getByTestId("test-date-preset"), {
+      target: { value: "30D" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range).not.toEqual(savedWindow);
+    expect(body.filters.date_preset).toBe("30d");
+  });
+
+  it("Re-run re-anchors a relative preset", async () => {
+    const savedWindow = [
+      "2025-12-23T04:35:34.252Z",
+      "2026-12-24T00:00:00.000Z",
+    ];
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        run_type: "historical",
+        spans_limit: 10,
+        evals_applied: [{ id: "eval-1" }],
+        filters_applied: {
+          project_id: "project-1",
+          date_preset: "12m",
+          date_range: savedWindow,
+        },
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByRole("button", { name: /re-run/i }));
+    await screen.findByText("Re-run Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [, body] = axiosPatchMock.mock.calls[0];
+    expect(body.filters.date_range[0]).not.toBe(savedWindow[0]);
+    expect(body.filters.date_preset).toBe("12m");
+  });
+
+  it("sends eval_config_updates on Save and clears pendingUpdate on success", async () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "paused",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    // Leaving/before saving sends no direct config PATCH.
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [url, body] = axiosPatchMock.mock.calls[0];
+    expect(url).toBe("/tracer/eval-task/update_eval_task/");
+    expect(body.evals).toEqual(["eval-1"]);
+    expect(body.eval_config_updates).toEqual([
+      {
+        id: "eval-1",
+        eval_template: "tpl-1",
+        name: "Eval 1",
+        model: "gpt-4o",
+        mapping: { text: "output.value" },
+        config: { mapping: { text: "output.value" } },
+        error_localizer: false,
+      },
+    ]);
+
+    await waitFor(() => {
+      const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+      expect(evals[0]?.pendingUpdate).toBeUndefined();
+    });
+  });
+
+  it("preserves pending evaluator draft across a poll refetch on a pending task", () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "pending",
+        name: "Pending Task",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    // Simulate a refetch whose saved config signature changes.
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "pending",
+        name: "Pending Task Updated",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+          <Routes>
+            <Route path="/dashboard/tasks/:taskId" element={<TaskDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+    expect(evals[0]?.pendingUpdate?.mapping).toEqual({ text: "output.value" });
+    expect(evals[0]?.mapping).toEqual({ text: "output.value" });
+  });
+
+  it("refuses Duplicate while an evaluator draft is unsaved", async () => {
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        name: "Source Task",
+        evals_applied: [{ id: "eval-1", name: "Eval 1" }],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-eval-draft"));
+
+    fireEvent.click(screen.getByRole("button", { name: /actions/i }));
+    const duplicateItem = await screen.findByRole("menuitem", {
+      name: /duplicate/i,
+    });
+    fireEvent.click(duplicateItem);
+
+    const createButton = await screen.findByRole("button", {
+      name: /^create$/i,
+    });
+    fireEvent.click(createButton);
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Save the task or discard the evaluator changes before duplicating it.",
+        { variant: "error" },
+      );
+    });
     expect(axiosPostMock).not.toHaveBeenCalled();
   });
 });

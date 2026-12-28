@@ -25,6 +25,7 @@ const MULTI_VALUE_TYPES = new Set([
 // guard prevents an oversized saved/manual value from becoming a query body.
 export const FILTER_STRING_MAX_UTF8_BYTES =
   FILTER_CONTRACT.limits.stringMaxUtf8Bytes;
+export const ATTRIBUTE_KEY_BUDGET = FILTER_CONTRACT.limits.attributeKeys;
 export const TYPED_ATTRIBUTE_STRING_FILTER_MAX_UTF8_BYTES =
   FILTER_CONTRACT.limits.typedStringMaxUtf8Bytes;
 

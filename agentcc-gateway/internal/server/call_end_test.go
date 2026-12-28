@@ -107,7 +107,7 @@ func callEndAfterHeadersUpstream(g *managedTestGateway, u *recordingUpstream, dr
 }
 
 func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	t.Run("the client cancels before the provider answers", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, nil)
 		held, dispatched := atHoldHangingUpstream(g, g.managed, false)
@@ -120,7 +120,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "client_cancelled" {
 			t.Fatalf("call_end = %q, want client_cancelled", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("the client cancels after the provider's headers", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, nil)
@@ -134,7 +134,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "client_cancelled" {
 			t.Fatalf("call_end = %q, want client_cancelled", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("the provider drops the call after its headers", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, nil)
@@ -148,7 +148,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "provider_stopped" {
 			t.Fatalf("call_end = %q, want provider_stopped", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("the client's own timeout cuts the call", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, nil)
@@ -159,7 +159,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "deadline" {
 			t.Fatalf("call_end = %q, want deadline", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("the request's deadline cuts the call", func(t *testing.T) {
 		g, _, ends := callEndGateway(t, nil)
@@ -180,7 +180,7 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "gateway_timeout" {
 			t.Fatalf("call_end = %q, want gateway_timeout", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 	t.Run("the gateway's time limit for the provider cuts the call", func(t *testing.T) {
 		g, window, ends := callEndGateway(t, func(c *config.Config) {
@@ -195,12 +195,12 @@ func TestCallEndNonStreamNamesWhyTheCallEnded(t *testing.T) {
 		if got := ends.one(t); got != "gateway_timeout" {
 			t.Fatalf("call_end = %q, want gateway_timeout", got)
 		}
-		assertSettledAtHold(t, g, window, held.Load())
+		assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge("/v1/chat/completions"))
 	})
 }
 
 func TestCallEndIsNotSetOnACallThatFinishedOrWasAnswered(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	t.Run("the provider answers", func(t *testing.T) {
 		g, _, ends := callEndGateway(t, nil)
 
@@ -238,7 +238,7 @@ func TestCallEndIsNotSetOnACallThatFinishedOrWasAnswered(t *testing.T) {
 }
 
 func TestCallEndIsTheGatewaysNeverTheCallers(t *testing.T) {
-	body := chatBody("anthropic/claude-sonnet-5.5")
+	body := heldChatBody("anthropic/claude-sonnet-5.5")
 	forged := map[string]string{"x-agentcc-metadata": `{"call_end":"provider_stopped","tenant":"acme"}`}
 	t.Run("on a call that finished", func(t *testing.T) {
 		g, _, ends := callEndGateway(t, nil)
@@ -276,7 +276,7 @@ func TestCallEndStreamNamesWhyTheStreamEnded(t *testing.T) {
 			if got := ends.one(t); got != "provider_stopped" {
 				t.Fatalf("call_end = %q, want provider_stopped", got)
 			}
-			assertSettledAtHold(t, g, window, held.Load())
+			assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge(surface))
 		})
 		t.Run(surface+": the client's own timeout cuts the stream", func(t *testing.T) {
 			g, window, ends := callEndGateway(t, nil)
@@ -287,7 +287,7 @@ func TestCallEndStreamNamesWhyTheStreamEnded(t *testing.T) {
 			if got := ends.one(t); got != "deadline" {
 				t.Fatalf("call_end = %q, want deadline", got)
 			}
-			assertSettledAtHold(t, g, window, held.Load())
+			assertUnansweredCharge(t, g, window, held.Load(), unansweredCharge(surface))
 		})
 		t.Run(surface+": the request's deadline cuts the stream", func(t *testing.T) {
 			if surface != "/v1/chat/completions" {
@@ -324,7 +324,7 @@ func TestCallEndStreamNamesWhyTheStreamEnded(t *testing.T) {
 			if got := ends.one(t); got != "client_cancelled" {
 				t.Fatalf("call_end = %q, want client_cancelled", got)
 			}
-			// Charged on what was received, never at the hold, as before.
+			// Charged on what was received, never at the estimate, as before.
 			if obs := window.observations(); len(obs) != 1 || obs[0].unreadable != "" || obs[0].costSource == "catalog_max" {
 				t.Fatalf("spend guard window = %+v, want the estimate and no dispatch marker", obs)
 			}

@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization, OrgApiKey, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from evaluations.tests.activity_usage_support import ids_by_run
 from model_hub.models.choices import (
     AnnotationTypeChoices,
     DataTypeChoices,
@@ -559,3 +560,26 @@ def test_feedback_dataframe_does_not_read_colliding_source_id(tenants):
         own.dataset.id, "colliding-source-id"
     )
     assert dataframe["label_value"].tolist() == [own.organization.name]
+
+
+@pytest.mark.requires_ee
+def test_an_annotated_row_keeps_its_usage_event_id_when_the_task_runs_again(
+    tenants, model_boundaries
+):
+    own, *_ = tenants
+    annotation, _ = _annotation(own)
+    Row.objects.create(dataset=own.dataset, order=1)
+    model_boundaries[0].llm = SimpleNamespace(cost={"total_cost": 0.01}, token_usage={})
+    events = []
+    clear_workspace_context()
+    with patch("ee.usage.services.emitter.emit", events.append):
+        ids = ids_by_run(
+            lambda: auto_annotate.generate_annotations_task._original_func(
+                str(own.label.id), str(annotation.id), str(own.organization.id)
+            ),
+            events,
+        )
+    assert ids.first_try == ids.second_try
+    every = ids.first_try | ids.scheduled_once_more | ids.new_run
+    assert None not in every and len(every) == 3 * 2
+    assert ids.outside == {None}

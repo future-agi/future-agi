@@ -36,6 +36,9 @@ func TestControlPlaneConfigKeyUsesCfgNamespaceAndAvoidsLegacyKey1Collision(t *te
 	if gotInternal == nil || gotInternal.ID != "cfg_1" {
 		t.Fatalf("internal config key auth = %+v, want ID cfg_1", gotInternal)
 	}
+	if id := ks.Identity(gotInternal); !id.Internal || !id.FromConfig {
+		t.Fatalf("identity = %+v, want an internal key from the config", id)
+	}
 	if !ks.ConfigKeyNotRevocable("cfg_1") {
 		t.Fatal("cfg_1 must remain non-revocable")
 	}

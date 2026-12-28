@@ -139,7 +139,8 @@ function CitationCard({ n, unitId }) {
               {title}
             </Typography>
           )}
-          {summary && (
+          {/* A highlight whose account is its title says it once. */}
+          {summary && summary !== known.title && (
             <Typography
               variant="body2"
               color="text.secondary"
@@ -319,6 +320,30 @@ const MORE_SX = {
 };
 
 /**
+ * A cited unit as one line of a list. One the report cites with no title,
+ * summary or quote of its own is read, for what its user asked; its id stands
+ * only for one that can't be.
+ */
+export function CitedLine({ unitId }) {
+  const report = useReport();
+  const known = citedLine(report?.previews, unitId);
+  const unit = useRunUnit(report?.runId, unitId, {
+    enabled: known === unitId,
+    unitsUrl: report?.unitsUrl,
+  });
+  if (known !== unitId) return known;
+  if (unit.isLoading) return "Loading…";
+  const data = unit.data?.unit_id === unitId ? unit.data : null;
+  return (
+    data?.label ||
+    (data?.summary && highlightTitle({ summary: data.summary })) ||
+    unitId
+  );
+}
+
+CitedLine.propTypes = { unitId: PropTypes.string.isRequired };
+
+/**
  * "+N" in the hub: a menu of the folded citations, "More cited
  * conversations", each "#n" with its quote (or title); picking one opens it.
  * A ref the report can't name a unit for is left out.
@@ -336,9 +361,7 @@ function MoreCitedMenu({ refs }) {
     .map(({ n, unitId }) => ({
       n,
       unitId,
-      text:
-        report?.previews?.get(unitId)?.quote ||
-        citedLine(report?.previews, unitId),
+      quote: report?.previews?.get(unitId)?.quote,
     }));
   return (
     <>
@@ -374,7 +397,7 @@ function MoreCitedMenu({ refs }) {
         >
           {heading}
         </ListSubheader>
-        {items.map(({ n, unitId, text }) => (
+        {items.map(({ n, unitId, quote }) => (
           <MenuItem
             key={n}
             onClick={() => {
@@ -407,7 +430,7 @@ function MoreCitedMenu({ refs }) {
                 overflow: "hidden",
               }}
             >
-              {text}
+              {quote || <CitedLine unitId={unitId} />}
             </Typography>
           </MenuItem>
         ))}

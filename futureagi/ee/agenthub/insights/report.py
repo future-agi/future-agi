@@ -6,7 +6,8 @@ findings with cited evidence; everything it returns is checked again here
 text, citations must name units of the run). Without the agent the built-in
 summary writes findings in the same shape, checked for their numbers, with
 the quotes of the examples they cite (each found in its example's text when
-it was read).
+it was read); what a finding or a highlight says of an example is then
+checked against its whole text (``statements``, ``summary["checks"]``).
 ``summary["verification"]`` records which checks ran: ``numbers``, ``quotes``
 (quotes on findings found in the units they cite) and ``audit`` (an
 independent verifier passed the findings).
@@ -31,14 +32,18 @@ import structlog
 
 from ee.agenthub.insights import agent as insight_agent
 from ee.agenthub.insights.llm import Spend
+from ee.agenthub.insights.statements import check_front
 from ee.agenthub.insights.summary import (
     _NUMBER,
     allowed_numbers,
+    as_shown,
     model_list,
     short_title,
     verified,
+    whole_pct,
     write_summary,
 )
+from ee.agenthub.insights.units import shortened
 
 logger = structlog.get_logger(__name__)
 
@@ -128,7 +133,7 @@ def _unit_payload(unit: dict, contents: dict[str, str], v2: bool) -> dict:
     item["evidence"] = [
         {"evidence_id": e.get("evidence_id"), "quote": e.get("quote")} for e in evidence
     ]
-    item["content"] = contents.get(unit["key"], "")[:UNIT_CONTENT_CHARS]
+    item["content"] = shortened(contents.get(unit["key"], ""), UNIT_CONTENT_CHARS)
     return item
 
 
@@ -362,8 +367,8 @@ def _findings(
     """The findings that check out, and how many did not."""
     findings, dropped = [], 0
     for raw in _objects(raws):
-        headline = _clean(raw.get("headline"), 200)
-        detail = _clean(raw.get("detail"), 600)
+        headline = as_shown(_clean(raw.get("headline"), 200))
+        detail = as_shown(_clean(raw.get("detail"), 600))
         action = _clean(raw.get("action"), 200)
         keys = [str(k) for k in model_list(raw.get("unit_keys"))]
         keys += [str(e.get("unit_key", "")) for e in _objects(raw.get("evidence"))]
@@ -565,8 +570,9 @@ def write(
     *,
     cancelled=None,
 ) -> dict:
-    """The report's summary and findings. On the agent, ``cancelled`` (the
-    run was stopped) gives up its call."""
+    """The report's summary and findings. When ``cancelled`` says that the run
+    was stopped, the agent's call is given up and no check of the built-in
+    summary's statements is started."""
     engine = _engine(run)
     if insight_agent.is_omega(engine):
         reply = insight_agent.analyse_report(
@@ -604,6 +610,16 @@ def write(
             }
             for p in summary.get("key_points", [])
         ],
+    )
+    summary = check_front(
+        summary,
+        result=result,
+        units=units,
+        contents=contents,
+        unit=run.unit,
+        agent_description=run.settings.get("agent_description") or "",
+        spend=spend,
+        cancelled=cancelled,
     )
     summary["verification"] = {
         "numbers": True,
@@ -830,10 +846,10 @@ def answer(
         indent = "  " if c.get("level") == 2 else ""
         lines.append(
             f"{indent}[{c['id']}] {c['name']}: {st['count']}{' calls' if of_calls else ''} "
-            f"({round(st['share'] * 100)}%), "
+            f"({whole_pct(st['share'])}%), "
             f"{'' if of_calls else str(st.get('users', 0)) + ' users, '}"
-            f"failure {round((st.get('failure_rate') or 0) * 100)}%, "
-            f"unresolved {round((st.get('unresolved_rate') or 0) * 100)}%"
+            f"failure {whole_pct(st.get('failure_rate') or 0)}%, "
+            f"unresolved {whole_pct(st.get('unresolved_rate') or 0)}%"
         )
     examples = [
         f"[{u['key']}] ({u['sub_category_id'] or u['category_id']}) {u['summary']}"

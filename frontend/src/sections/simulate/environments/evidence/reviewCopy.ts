@@ -91,6 +91,18 @@ export const OBSERVE_COPY = {
     `Every ${KIND_NOUN[kind]} matching, ${m}`,
   clearSelection: "Clear selection",
   preselected: (k: number) => `${k.toLocaleString("en-US")} picked in Observe`,
+  // Handed over by an Insights topic, whose picks are listed alone first.
+  fromTopic: (name: string) => `from the topic “${name}”`,
+  // Others were picked too: a live topic's page counts its own alone.
+  beyondTopic: (k: number, name: string, live: boolean) => {
+    if (!k) return `none from the topic “${name}”`;
+    const counts = live
+      ? `, whose page counts only ${k === 1 ? "that one" : "those"}`
+      : "";
+    return `${k.toLocaleString("en-US")} from the topic “${name}”${counts}`;
+  },
+  showAll: (kind: ObserveKind) => `Show all ${KIND_NOUN[kind]}s`,
+  showPicks: (k: number) => `Show the ${k.toLocaleString("en-US")} handed over`,
   traces: (n: number) => plural(n, "trace"),
   failed: "Failed",
   alreadyAdded: "Already added",
@@ -111,6 +123,10 @@ export const OBSERVE_COPY = {
   pickFirst: (kind: ObserveKind) => `Pick ${KIND_NOUN[kind]}s`,
   // [ours]
   empty: (kind: ObserveKind) => `No ${KIND_NOUN[kind]}s in this range.`,
+  noneStored: (k: number, kind: ObserveKind) =>
+    k === 1
+      ? `This ${KIND_NOUN[kind]} is no longer stored, so it can't become a test.`
+      : `None of these ${plural(k, KIND_NOUN[kind])} is stored any more, so none can become a test.`,
   widen: "Last 30 days",
   degraded: "Some results may be missing; narrow the date range.",
   loadError: "Couldn't load this project's traffic.",
@@ -199,6 +215,9 @@ export const reasonText = (code?: string | null) =>
 
 export const REVIEW_COPY = {
   title: "Review imported evidence",
+  notDraftedYet: (n: number) =>
+    `${plural(n, "case")} ${n === 1 ? "is" : "are"} not drafted yet.`,
+  draftWaiting: "Draft them",
   subtitle: (
     n: number,
     kind: string,

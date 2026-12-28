@@ -604,7 +604,7 @@ export default function IntegrationsSection() {
     enabled: universalMcpOpen && universalMcpClientOAuth,
   });
   const universalMcpConfigQuery = useGatewayConfig(gatewayId, {
-    enabled: Boolean(gatewayId) && universalMcpOpen,
+    enabled: Boolean(gatewayId) && (universalMcpOpen || routerOpen),
     meta: { errorHandled: true },
   });
   const universalMcpKeysQuery = useApiKeys(gatewayId, {
@@ -2349,6 +2349,7 @@ export default function IntegrationsSection() {
             gatewayId={gatewayId}
             baseUrl={snippetBase}
             apps={apps}
+            ownServers={universalMcpConfigQuery.data?.mcp?.virtual_servers}
             virtualServersEnabled={
               !mcpOff && releaseFeatures(statusRead).virtualServers
             }

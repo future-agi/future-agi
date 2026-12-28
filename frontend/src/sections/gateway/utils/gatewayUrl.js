@@ -1,5 +1,8 @@
 import { gatewayPublishedPort, reachableGatewayUrl } from "./gatewayEndpoint";
 
+// Where a client of ours sends its calls when no address is set.
+export const HOSTED_GATEWAY_URL = "https://gateway.futureagi.com/v1";
+
 export function resolveGatewayQuickstartUrl(gatewayBaseUrl, { isCloud } = {}) {
   const explicit =
     typeof gatewayBaseUrl === "string" ? gatewayBaseUrl.trim() : "";
@@ -14,7 +17,7 @@ export function resolveGatewayQuickstartUrl(gatewayBaseUrl, { isCloud } = {}) {
     }
     return explicit;
   }
-  if (isCloud) return "https://gateway.futureagi.com/v1";
+  if (isCloud) return HOSTED_GATEWAY_URL;
   const port = gatewayPublishedPort() || "8090";
   if (typeof window !== "undefined" && window.location?.hostname) {
     const protocol = window.location.protocol === "https:" ? "https:" : "http:";

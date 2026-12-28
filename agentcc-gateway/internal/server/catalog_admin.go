@@ -87,7 +87,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		for _, m := range snap.Sorted() {
 			pv.Endpoints += len(m.Endpoints)
 			v := catalogModelView{Model: m, EndpointsCount: len(m.Endpoints), Provider: snap.ProviderID, Vendor: m.Vendor()}
-			shutdown, retired := s.handlers.deprecations.ShutDown(s.handlers.deprecationHost(nil, snap.ProviderID), m.ID, now)
+			shutdown, retired := s.handlers.deprecations.Ended(s.handlers.deprecationHost(nil, snap.ProviderID), m.ID, now)
 			available := cat.ServesManaged(snap.ProviderID, m.ID) && m.Servable(now) && !retired
 			if !available {
 				unavailable := *m
@@ -106,7 +106,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			}
 			if available {
 				v.Prices = &m.Prices
-				v.PriceTiers = m.PriceTiers
+				v.PriceTiers = promptSizeTiers(m.PriceTiers)
 				v.InputPerToken = &m.InputPerToken
 				v.OutputPerToken = &m.OutputPerToken
 				if m.CacheReadPerToken != 0 {
@@ -129,6 +129,17 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(resp.Models, func(i, j int) bool { return resp.Models[i].ID < resp.Models[j].ID })
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// promptSizeTiers is tiers without those for a time of day only: a reader of
+// this list shows every tier as a price above a prompt size.
+func promptSizeTiers(tiers []catalog.PriceTier) (out []catalog.PriceTier) {
+	for _, t := range tiers {
+		if t.MinPromptTokens > 0 {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // handleCatalogEndpoints serves GET /-/catalog/endpoints?model=[&provider=]:
