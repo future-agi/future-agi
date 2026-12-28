@@ -1204,7 +1204,7 @@ def create_new_columns(dataset, mapping_config, *, input_field=None):
 
     columns_to_create = []
     column_order = []
-    column_config = {}
+    column_config: dict[str, dict[str, bool | str | None]] = {}
     new_columns = []
     column_span_mapping = []
     column_span_mapping_dict = {}

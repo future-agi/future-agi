@@ -688,8 +688,9 @@ def _result_metric_value(
 ) -> float | int | None:
     """``None`` where the point says itself that it has no value."""
     for field in fields:
-        if point.get(field) is not None:
-            return point[field]
+        value: float | int | None = point.get(field)
+        if value is not None:
+            return value
     return None if any(field in point for field in fields) else 0
 
 

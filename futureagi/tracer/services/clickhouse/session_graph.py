@@ -732,6 +732,7 @@ def _aggregate_session_candidates(
         if index >= 10_000:
             raise BoundedGraphReadError("sample_limit")
         values = buckets.get(timestamp, [])
+        value: float | None
         if metric_id in {
             "tokens",
             "total_tokens",

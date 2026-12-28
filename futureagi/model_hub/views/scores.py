@@ -1586,9 +1586,10 @@ class ScoreViewSet(viewsets.ModelViewSet):
         score.deleted_at = timezone.now()
         with transaction.atomic():
             # The item before its answer, as a removal of the item locks them.
-            QueueItem.no_workspace_objects.select_for_update(of=("self",)).filter(
-                pk=score.queue_item_id
-            ).first()
+            if score.queue_item_id is not None:
+                QueueItem.no_workspace_objects.select_for_update(of=("self",)).filter(
+                    pk=score.queue_item_id
+                ).first()
             score.save(update_fields=["deleted", "deleted_at", "updated_at"])
             _settle_default_queue_item(score.queue_item_id)
         return self._gm.success_response({"deleted": True})

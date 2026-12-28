@@ -131,7 +131,7 @@ def is_below(row: dict, project_value: float | None, *, hib: bool = True) -> boo
     value = (row.get("measure") or {}).get("value")
     if value is None or project_value is None:
         return False
-    return value < project_value if hib else value > project_value
+    return bool(value < project_value if hib else value > project_value)
 
 
 def item_for(row: dict, kind: str, *, unit_many: str, below: bool = True) -> dict:
