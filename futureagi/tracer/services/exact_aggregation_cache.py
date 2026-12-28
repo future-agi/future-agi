@@ -2274,6 +2274,8 @@ def read_or_schedule_exact_snapshot(
         return _decorate_refresh_state(pending_payload, "failed")
 
     admission_deferred = False
+    # Set only when a claim was refused for capacity, not on a busy backoff.
+    admission_queued = False
     if not refresh and _exact_refresh_busy_cooling_down(namespace, normalized_identity):
         token = None
         admission_deferred = True
@@ -2297,6 +2299,7 @@ def read_or_schedule_exact_snapshot(
         )
         token = None
         admission_deferred = True
+        admission_queued = True
     if token is None and state == "running":
         if _release_terminal_dispatch_claim(namespace, normalized_identity):
             token = begin_exact_refresh(namespace, normalized_identity)
@@ -2314,6 +2317,7 @@ def read_or_schedule_exact_snapshot(
                 )
                 token = None
                 admission_deferred = True
+                admission_queued = True
     refresh_enqueued = False
     if token is not None:
         _clear_exact_refresh_queued(namespace, normalized_identity)
@@ -2353,7 +2357,7 @@ def read_or_schedule_exact_snapshot(
     return _decorate_refresh_state(
         pending_payload,
         terminal_state,
-        queued=follow_admission_queue and admission_deferred and current_state is None,
+        queued=follow_admission_queue and admission_queued and current_state is None,
     )
 
 

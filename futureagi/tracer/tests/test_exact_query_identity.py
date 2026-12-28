@@ -651,6 +651,28 @@ def test_admitted_claim_clears_queued_marker(monkeypatch):
 
 
 @pytest.mark.unit
+@override_settings(
+    EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation",
+    EXACT_AGGREGATION_MAX_INFLIGHT_PER_SCOPE=1,
+)
+def test_busy_backoff_deferral_is_not_reported_as_queued(monkeypatch):
+    cache.clear()
+    enqueued = _record_enqueues(monkeypatch)
+    holder, waiting = _widget("holder"), _widget("waiting")
+    _schedule(holder, refresh=False)
+    _schedule(waiting, refresh=True)
+    assert _queued(waiting) is True
+    finish_exact_refresh(_QUEUED_NAMESPACE, *enqueued[0], succeeded=True)
+
+    cache_module.record_exact_refresh_busy(_QUEUED_NAMESPACE, waiting)
+    assert cache_module._exact_refresh_busy_cooling_down(_QUEUED_NAMESPACE, waiting)
+    polled = _probe(waiting)
+
+    assert len(enqueued) == 1
+    assert "query_queued" not in polled
+
+
+@pytest.mark.unit
 def test_low_level_observe_lifecycle_identity_without_filters_stays_compatible():
     identity = {"project": "p", "metric": "traffic"}
 
