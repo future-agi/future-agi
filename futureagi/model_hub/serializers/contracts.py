@@ -387,8 +387,9 @@ class _TokenPriceField(serializers.FloatField):
 
 
 class CustomAIModelPriceRequestSerializer(serializers.Serializer):
-    """A new effective-dated price, USD per 1M tokens. A null cache rate uses
-    the input rate and a null reasoning rate the output rate."""
+    """A new effective-dated price, USD per 1M tokens. Cache-read, cache-write,
+    and reasoning rates are stored on the price entry but are not yet applied
+    to trace span costs."""
 
     effective_from = serializers.DateTimeField()
     input_token_cost = _TokenPriceField()

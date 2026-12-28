@@ -15,6 +15,7 @@ import {
 } from "src/api/rl-training/trainingRuns";
 import EmptyState from "src/sections/simulate/environments/components/EmptyState";
 import RlTrainingView from "src/sections/simulate/environments/workspace/rl/RlTrainingView";
+import { workspaceRunsPollMs } from "src/sections/simulate/environments/workspace/rl/rlPolling";
 import RlTrainingTable, { RlTrainingTableSkeleton } from "./RlTrainingTable";
 import {
   RL_TRAINING_COPY,
@@ -81,9 +82,12 @@ export default function RlTrainingPage() {
   const pageSize = PAGE_SIZES.includes(sizeParam)
     ? sizeParam
     : RL_TRAINING_PAGE_SIZE;
-  const runs = useWorkspaceRuns(
-    readyId ? { page, pageSize, enabled: false } : { page, pageSize },
-  );
+  const runs = useWorkspaceRuns({
+    page,
+    pageSize,
+    enabled: !readyId,
+    refetchInterval: ({ state }) => workspaceRunsPollMs(state.data),
+  });
   const { data } = runs;
 
   if (readyId) {

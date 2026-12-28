@@ -24,6 +24,9 @@ CREATE TABLE model_hub_customaimodel (
   match_priority integer NOT NULL DEFAULT 0, created_at timestamptz NOT NULL,
   deleted boolean NOT NULL DEFAULT false,
   input_token_cost double precision, output_token_cost double precision);
+CREATE TABLE model_hub_customaimodelprice (
+  custom_model_id uuid NOT NULL, effective_from timestamptz NOT NULL,
+  input_token_cost double precision, output_token_cost double precision);
 `
 
 type patternCase struct {
@@ -103,7 +106,9 @@ func TestPostgresCustomPricingPatternCases(t *testing.T) {
 				}
 			}
 			var in, out float64
-			err := conn.QueryRow(ctx, customPricingQuery, org, tc.Model, ws).Scan(&in, &out)
+			var froms []time.Time
+			var ins, outs []float64
+			err := conn.QueryRow(ctx, customPricingQuery, org, tc.Model, ws).Scan(&in, &out, &froms, &ins, &outs)
 			switch {
 			case tc.Expected == nil:
 				if !errors.Is(err, pgx.ErrNoRows) {

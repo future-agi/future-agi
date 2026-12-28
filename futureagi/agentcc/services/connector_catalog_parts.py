@@ -19,6 +19,7 @@ logged: the records hold none but constants. No Django import.
 
 import gzip
 import json
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,17 @@ import structlog
 logger = structlog.get_logger(__name__)
 
 BUNDLE_SCHEMA = "connector-catalog-bundle/v1"
+_PACKAGED = Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+
+
+def bundle_path() -> Path:
+    """The one catalog file every reader uses: the deployment's own
+    (``AGENTCC_CONNECTOR_CATALOG_PATH``), else the packaged one. An own file
+    that cannot be read never falls back to the packaged one."""
+    own = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    if own:
+        return Path(own)
+    return _PACKAGED if _PACKAGED.exists() else _PACKAGED.with_suffix(".json.gz")
 
 
 @dataclass(frozen=True)

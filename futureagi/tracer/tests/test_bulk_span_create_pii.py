@@ -1487,10 +1487,11 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     assert unkeyed not in text
     # The miss is cached for the span's workspace, under the digest only.
     scope = f"{organization_id}:{project.workspace_id}"
-    cached = cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}")
-    generation = cache.get(f"custom_model_pricing:v3:{organization_id}:pattern_gen")
+    cached = cache.get(f"custom_model_pricing:v4:{scope}:{model_hash}")
+    generation = cache.get(f"custom_model_pricing:v4:{organization_id}:pattern_gen")
     assert generation
     assert cached == {"not_found": True, "gen": generation}
+    assert cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}") is None
     assert cache.get(f"custom_model_pricing:v2:{scope}:{model}") is None
     assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None
     assert cache.get(f"custom_model_pricing:{organization_id}:{model}") is None

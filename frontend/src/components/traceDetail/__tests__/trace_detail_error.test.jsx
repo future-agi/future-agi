@@ -80,6 +80,21 @@ describe("trace detail failure states", () => {
     expect(mocks.refetch).toHaveBeenCalledExactlyOnceWith();
   });
 
+  it("shows the span-limit message without a Retry button when the trace exceeds 1,000 spans", () => {
+    const spanLimitMsg =
+      "This trace has more than 1,000 spans, which is more than trace details can open. Filter the span list by this trace ID to see its spans.";
+    mocks.ownTrace.mockReturnValue(
+      failedTrace(503, {
+        error: { statusCode: 503, code: "service_unavailable", result: spanLimitMsg },
+      }),
+    );
+    renderDrawer();
+    expect(screen.getByRole("alert")).toHaveTextContent(spanLimitMsg);
+    expect(
+      screen.queryByRole("button", { name: "Retry" }),
+    ).not.toBeInTheDocument();
+  });
+
   it.each([
     [401, "Sign in again"],
     [403, "Ask your workspace administrator for access"],

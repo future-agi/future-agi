@@ -82,6 +82,9 @@ func (e *Error) Error() string { return string(e.code) }
 func (e *Error) Code() Code    { return e.code }
 func refuse(code Code) error   { return &Error{code: code} }
 
+// TooManyItems is the refusal of a caller that counts the items of several arrays itself.
+func TooManyItems() error { return refuse(CodeItems) }
+
 // Kind describes the validated root value, not a protocol content type.
 type Kind uint8
 
@@ -114,8 +117,13 @@ type Counts struct {
 type Summary struct {
 	counts    Counts
 	kind      Kind
+	objects   int64
 	validated bool
 }
 
 func (s Summary) Counts() Counts { return s.counts }
 func (s Summary) Kind() Kind     { return s.kind }
+
+// LeadingObjects is how many items at the start of a root array are objects. It equals
+// Counts().RootArrayItems when all of them are.
+func (s Summary) LeadingObjects() int64 { return s.objects }

@@ -215,6 +215,19 @@ describe("OrgConfigSection", () => {
     expect(mockMutate).not.toHaveBeenCalled();
   });
 
+  it("opens Security from the log storage link and clears the link on close", async () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/gateway/settings?tab=org-config&section=security&focus=log-storage",
+    );
+    render(<OrgConfigSection />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("security");
+    await userEvent.click(screen.getByRole("button", { name: "Close editor" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=org-config");
+  });
+
   it.each(["providers", "unknown"])(
     "does not open an editor from an unsupported section=%s",
     (section) => {
@@ -268,6 +281,18 @@ describe("OrgConfigSection", () => {
       eventTimeTitle("2025-10-31T00:00:00Z"),
     );
     expect(updated.getAttribute("title")).toContain("Asia/Kolkata");
+  });
+
+  it("counts putting an older version back into use as the last update", () => {
+    mockOrgConfigReturn.data = {
+      version: 2,
+      created_at: "2025-10-31T00:00:00Z",
+      updated_at: "2025-11-04T09:30:00Z",
+    };
+    render(<OrgConfigSection />);
+    expect(screen.getByText(/Last updated:/)).toContainElement(
+      screen.getByText(formatEventTime("2025-11-04T09:30:00Z")),
+    );
   });
 
   it("renders snake_case metadata and guardrail count from rules fallback", () => {

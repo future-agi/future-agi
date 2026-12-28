@@ -3,6 +3,7 @@ package requestview
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -157,6 +158,42 @@ func TestAnthropic_NamesMCPServersAndUnnamedTools(t *testing.T) {
 	}
 	if _, reason := Anthropic([]byte(`{"messages":[],"mcp_servers":{"name":"crm"}}`)).ChatRequest(context.Background()); !strings.Contains(reason, "mcp_servers is not a list") {
 		t.Errorf("reason %q, want mcp_servers is not a list", reason)
+	}
+}
+
+func TestAnthropic_DeduplicatesManyMCPServersAndTools(t *testing.T) {
+	const count = 200
+	var tools, servers []string
+	for i := range count {
+		tools = append(tools, fmt.Sprintf(`{"name":"tool_%d"}`, i))
+		if i%2 == 0 {
+			tools = append(tools, fmt.Sprintf(`{"type":"mcp_toolset","mcp_server_name":"srv_%d"}`, i))
+		}
+		servers = append(servers, fmt.Sprintf(`{"type":"url","url":"https://mcp.example.invalid/%d","name":"srv_%d"}`, i, i))
+		// Duplicate server entry should also be deduplicated.
+		servers = append(servers, fmt.Sprintf(`{"type":"url","url":"https://mcp.example.invalid/dup/%d","name":"srv_%d"}`, i, i))
+	}
+	body := fmt.Sprintf(
+		`{"model":"claude-x","max_tokens":9,"messages":[{"role":"user","content":"hi"}],"tools":[%s],"mcp_servers":[%s]}`,
+		strings.Join(tools, ","),
+		strings.Join(servers, ","),
+	)
+	req := readOK(t, Anthropic([]byte(body)))
+	wantCount := count + count // count regular tools + count unique mcp:srv_i tools
+	if len(req.Tools) != wantCount {
+		t.Fatalf("len(req.Tools) = %d, want %d", len(req.Tools), wantCount)
+	}
+	seen := make(map[string]int, len(req.Tools))
+	for _, tool := range req.Tools {
+		seen[tool.Function.Name]++
+	}
+	for i := range count {
+		if got := seen[fmt.Sprintf("tool_%d", i)]; got != 1 {
+			t.Fatalf("tool_%d count = %d, want 1", i, got)
+		}
+		if got := seen[fmt.Sprintf("mcp:srv_%d", i)]; got != 1 {
+			t.Fatalf("mcp:srv_%d count = %d, want 1", i, got)
+		}
 	}
 }
 

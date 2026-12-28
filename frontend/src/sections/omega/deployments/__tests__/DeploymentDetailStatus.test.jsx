@@ -13,7 +13,13 @@ import {
   normalizeReplicaCounts,
   resolveEndpointUrl,
 } from "../lib/deploymentStatus";
-import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  renderDeployments,
+  revisionView,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 vi.mock("src/auth/hooks/use-auth-context", () => ({
@@ -149,6 +155,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
       test: { available: true, needsToken: false },
       status: undefined,
       liveRevision: null,
+      revisions: [],
       revision: 1,
       url: null,
       health: null,
@@ -188,6 +195,7 @@ describe("DeploymentDetailPage honest status, URL & Active chip (C0955)", () => 
       status: "building",
       liveRevision: null,
       revision: 1,
+      revisions: [revisionView(1, { status: "building", liveAt: undefined })],
       url: null,
       health: null,
     });

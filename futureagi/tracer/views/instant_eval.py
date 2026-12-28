@@ -309,7 +309,9 @@ def _history_tally(
             keys[tid] = f"ie-history:v2:{task.id}:{version}:{stamp}"
     cached = cache.get_many(list(keys.values())) if keys else {}
     for tid, key in keys.items():
-        if key in cached:
+        # A copy the cache holds but won't give back (written before its
+        # signing key changed) comes as None: counted again.
+        if cached.get(key) is not None:
             out[tid] = list(cached[key])
     todo = [entry for entry in page if str(entry[0].id) not in out]
     synced = [str(t.id) for t, run, _ in todo if run is not None and run.answers_synced]
@@ -373,8 +375,13 @@ class InstantEvalRunsView(InstantEvalLicenseRequired, APIView):
             tasks = tasks.exclude(run_type=RunType.CONTINUOUS)
         if params.get("task_id"):
             tasks = tasks.filter(id=params["task_id"])
-        if params.get("search"):
-            tasks = tasks.filter(name__icontains=params["search"])
+        if search := params.get("search"):
+            # Match any question the run asked, not its task name prefix.
+            matching_question = EvalTask.evals.through.objects.filter(
+                evaltask_id=OuterRef("pk"),
+                customevalconfig__config__instant_eval__question__icontains=search,
+            )
+            tasks = tasks.filter(Exists(matching_question))
         scanned = list(
             tasks.order_by("-created_at").prefetch_related("evals")[:HISTORY_SCAN]
         )

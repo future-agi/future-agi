@@ -570,6 +570,39 @@ def test_value_labels(key, value, label):
     assert map_lobes._value_label(key, value) == label
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "words"),
+    [
+        ("language", "Spanish", "in Spanish"),
+        ("language", "pt-BR", "with language: pt-BR"),
+        ("geo.country", "China", "from China"),
+        ("model", "gpt-4-0613", "on gpt-4-0613"),
+        ("environment", "production", "in production"),
+        ("prompt_version", "v2.4", "Prompt v2.4"),
+        ("metadata.plan_tier", "business", "Business plan"),
+        ("annotation.quality", "poor", "with quality: poor"),
+        ("channel", "web", "with channel: web"),
+        ("metadata.is_vip", True, "with vip: yes"),
+        ("metadata.is_vip", "False", "with vip: no"),
+        ("retries", 0, "with retries: 0"),
+        ("retries", 2.0, "with retries: 2"),
+        ("score", 0.123456, "with score: 0.12"),
+        # Nothing recorded, a long text, an id, a time.
+        ("channel", "", None),
+        ("channel", "  ", None),
+        ("country", "Unknown", None),
+        ("prompt_version", "None", None),
+        ("note", "word " * 12, None),
+        ("run", "3f2b8c1e-7a64-4c0e-9d0a-51f2f6f6a001", None),
+        ("started", 1766627000000, None),
+        ("started", "1766627000000", None),
+        ("__", "web", None),
+    ],
+)
+def test_a_value_is_said_with_its_property_or_not_at_all(key, value, words):
+    assert map_lobes.said_value(key, value) == words
+
+
 def test_unit_words_without_a_database():
     traces = types.SimpleNamespace(
         topic_config=types.SimpleNamespace(unit="traces"), source="observe"

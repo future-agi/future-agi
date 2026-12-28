@@ -145,6 +145,7 @@ func TestWiringOrder(t *testing.T) {
 			"server.NewWithStartupContext(",
 			"wiring.startServerWiring()",
 			"SetInjectedDeps(wiring.injected())",
+			"wiring.creditsPlugin.StartLateCosts(",
 		}
 		last := -1
 		for _, needle := range order {

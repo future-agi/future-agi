@@ -991,6 +991,14 @@ func TestIsOfficialAPI(t *testing.T) {
 		{"https://my-vllm.internal/v1", false},
 		{"https://example.azure.com/openai", false},
 		{"https://api.openai.com.evil.test/v1", false},
+		{"https://eu.api.openai.com/v1", true},
+		{"https://US.api.openai.com", true},
+		{"https://ae.api.openai.com/v1", true},
+		{"https://evil.api.openai.com/v1", false},
+		{"https://eu.api.openai.com.evil.test/v1", false},
+		{"https://x.eu.api.openai.com/v1", false},
+		{"https://euapi.openai.com/v1", false},
+		{"https://.api.openai.com/v1", false},
 		{"", false},
 	}
 	for _, tt := range tests {
