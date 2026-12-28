@@ -18,6 +18,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -922,6 +923,20 @@ def catch_all_ids(project, lens: str) -> list[str]:
     return [str(pk) for pk, name in rows if name.strip().casefold() == "other"]
 
 
+def reads_as_other(
+    topic: Topic | None, catch_all: Collection[str] = frozenset()
+) -> bool:
+    """Whether a unit in ``topic`` (already resolved through merges) counts as
+    Other: no topic, deleted, hidden, still merged (target gone), or one of
+    ``catch_all`` (``catch_all_ids``)."""
+    return (
+        topic is None
+        or bool(topic.deleted)
+        or topic.status in (TopicStatus.HIDDEN, TopicStatus.MERGED)
+        or str(topic.pk) in catch_all
+    )
+
+
 def mark_suggestion(project, lens: str, fact_ids, review_id) -> int:
     """Notes on each fact's reading in ``lens`` that its unit is one of a
     suggestion's (``review_id``, the units the nightly run grouped into it),
@@ -1081,11 +1096,7 @@ def topics_for_units(
         topic = row.topic
         if topic is not None and str(topic.pk) in merged:
             topic = targets.get(merged[str(topic.pk)])
-        if (
-            topic is None
-            or topic.deleted
-            or topic.status in (TopicStatus.HIDDEN, TopicStatus.MERGED)
-        ):
+        if topic is None or reads_as_other(topic):
             entry = _other_entry(row.lens)
         else:
             entry = {
