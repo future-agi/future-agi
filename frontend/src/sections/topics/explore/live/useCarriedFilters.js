@@ -145,7 +145,10 @@ function useCarriedValuesSeen(projectId, row) {
     const [, source, ...name] = String(registryId).split(":");
     // The value list's own read (a POST, as the value picker sends it),
     // with its continuation pages. The carried filters wait for it, so it
-    // gets VALUE_CHECK_MS in all; a read that runs out keeps the row.
+    // gets VALUE_CHECK_MS in all; a read that runs out keeps the row. A long
+    // list of unlisted values that can't all be read whole, 4 at a time, in
+    // that time is kept too: the wait stays bounded rather than growing with
+    // the list.
     readValuesSeen(
       values,
       (value, cursor, left, stop) =>

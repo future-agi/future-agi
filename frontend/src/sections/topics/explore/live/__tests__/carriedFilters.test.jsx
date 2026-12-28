@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { carriedFrom, createLiveCohorts } from "../liveCohort";
 import {
@@ -520,6 +520,56 @@ describe("useCarriedFilters", () => {
     expect(onApply).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledTimes(5);
     read.mockRestore();
+  });
+
+  it("keeps a row whose unlisted values can't all be read in time", async () => {
+    toast.mockReset();
+    catalog.current = {
+      data: [{ id: "model", name: "Model", category: "system" }],
+      isLoading: false,
+      hasNextPage: false,
+    };
+    const row = {
+      ...MODEL_ROW,
+      value: Array.from({ length: 10 }, (_, n) => `model-${n}`),
+    };
+    vi.useFakeTimers();
+    try {
+      // Each read comes back whole and unlisted after 6 s: the third set of
+      // 4 starts at 12 s and can't finish within the 15 s budget.
+      const read = vi.spyOn(axios, "post").mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(codingModels(["gpt-5.1-codex"])), 6000);
+          }),
+      );
+      const store = createLiveCohorts("coding", "ws", "u1", {
+        rows: [row],
+        from: "support",
+      });
+      const onApply = vi.fn();
+      renderHook(() =>
+        useCarriedFilters({
+          store,
+          projectId: "coding",
+          unit: "traces",
+          projectName: "coding-agent",
+          onApply,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(read).toHaveBeenCalledTimes(10);
+      expect(onApply).toHaveBeenCalledWith([row]);
+      expect(toast).not.toHaveBeenCalled();
+      read.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing without carried filters", () => {
