@@ -275,6 +275,11 @@ def test_a_caller_that_gives_up_drops_its_queued_lookup(resolver, monkeypatch):
         lookup_threads.give_lookups_own_threads(loop)
         resolver.release.clear()
         stuck = asyncio.ensure_future(loop.getaddrinfo("slow", 1))
+        # The one lookup thread must hold "slow" before the next lookup is asked
+        # for: from Python 3.12, wait_for starts it without yielding first.
+        async with asyncio.timeout(5):
+            while not resolver.calls:
+                await asyncio.sleep(0.01)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(loop.getaddrinfo("given-up", 2), 0.2)
         resolver.release.set()
