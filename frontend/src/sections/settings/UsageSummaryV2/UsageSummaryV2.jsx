@@ -348,8 +348,11 @@ export function foldSimulationDimensions(dimensions) {
       free_allowance: 0,
       estimated_cost: totalCost,
       has_activity: hasActivity,
+      // Each kind is counted in its own unit.
       tier_breakdown: simDims.flatMap((d) =>
-        Array.isArray(d.tier_breakdown) ? d.tier_breakdown : [],
+        (Array.isArray(d.tier_breakdown) ? d.tier_breakdown : []).map(
+          (tier) => ({ ...tier, unit: d.display_unit }),
+        ),
       ),
       simulation_breakdown: subMetrics,
       source_dimensions: simDims,
@@ -395,6 +398,16 @@ function getFirstPaidTierRate(tierBreakdown = []) {
 
 function getPeriodAllowance(freeAllowance, periodMonthCount) {
   return (freeAllowance || 0) * periodMonthCount;
+}
+
+// What was used free of charge, from the tier rows that the server split month by
+// month: a month without use does not add its free amount. Undefined without them.
+function getFreeUsed(tierBreakdown) {
+  if (!tierBreakdown?.length || tierBreakdown.some((t) => t.usage == null))
+    return undefined;
+  return tierBreakdown
+    .filter((tier) => parseTierRate(tier.rate) === 0)
+    .reduce((sum, tier) => sum + tier.usage, 0);
 }
 
 // ── Usage Gauge (multi-segment bar) ───────────────────────────────────────
@@ -510,8 +523,15 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
     dim.projected_usage,
     dim.display_unit,
   );
+  // Once something is billed, the free part is what was used of it.
+  const isBilled =
+    dim.free_allowance > 0 &&
+    (dim.tier_breakdown || []).some(
+      (tier) => tier.usage > 0 && parseTierRate(tier.rate) > 0,
+    );
+  const freeUsed = isBilled ? getFreeUsed(dim.tier_breakdown) : undefined;
   const freeAllowance = normalizeUsageValue(
-    periodFreeAllowance,
+    freeUsed ?? periodFreeAllowance,
     dim.display_unit,
   );
   const showExactCurrentUsage = isDiscreteUnit(dim.display_unit);
@@ -740,7 +760,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
+                    {`Range${dim.display_unit && !dim.simulation_breakdown ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -780,7 +800,10 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     }}
                   >
                     <Typography variant="caption" color="text.secondary">
-                      {readableTierRange(tier.range, dim.display_unit)}
+                      {readableTierRange(
+                        tier.range,
+                        tier.unit ?? dim.display_unit,
+                      )}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -788,7 +811,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                       sx={{ textAlign: "right" }}
                     >
                       <LoadingValue loading={loading}>
-                        {fUsage(tier.usage, dim.display_unit)}
+                        {fUsage(tier.usage, tier.unit ?? dim.display_unit)}
                       </LoadingValue>
                     </Typography>
                     <Typography
@@ -797,7 +820,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                       sx={{ textAlign: "right" }}
                     >
                       {formatTierRate(tier.rate)}/
-                      {getSingularUnit(dim.display_unit)}
+                      {getSingularUnit(tier.unit ?? dim.display_unit)}
                     </Typography>
                     <Typography
                       variant="caption"
@@ -831,6 +854,7 @@ const dimensionPropType = PropTypes.shape({
   tier_breakdown: PropTypes.arrayOf(
     PropTypes.shape({
       range: PropTypes.string,
+      unit: PropTypes.string,
       rate: PropTypes.string,
       cost: PropTypes.number,
     }),
@@ -1223,7 +1247,10 @@ export default function UsageSummaryV2({ credits = null }) {
       );
       const shared = sharedAllowanceFor(dim.key);
       const free = shared ? sharedLeft.get(shared.id) ?? allowance : allowance;
-      const freeUsed = Math.min(dim.current_usage || 0, free);
+      // The tier rows of a meter do not say what others took of a shared allowance.
+      const freeUsed =
+        (shared ? undefined : getFreeUsed(dim.tier_breakdown)) ??
+        Math.min(dim.current_usage || 0, free);
       if (shared) sharedLeft.set(shared.id, free - freeUsed);
       return freeUsed > 0 ? sum + freeUsed * paidTierRate : sum;
     }, 0);
