@@ -4,7 +4,6 @@ from collections.abc import Iterable
 from typing import Any
 
 import structlog
-from django.db import transaction
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -74,7 +73,8 @@ def notify_observe_comment_mentions(
     """Email the members of ``organization``/``workspace`` @mentioned in an
     Observe comment, skipping the author.
 
-    Sent after commit; a delivery failure is logged, never raised.
+    Sent after commit, off the request thread unless the email backend is
+    locmem; a delivery failure is logged, never raised.
     """
     actor_id = getattr(actor, "id", None)
     recipient_ids = {uid for uid in mentioned_user_ids or () if uid != actor_id}
@@ -112,4 +112,11 @@ def notify_observe_comment_mentions(
                 "comment_mention_email_failed", notification_key=notification_key
             )
 
-    transaction.on_commit(_send)
+    # Imported here to keep the views module out of this service's import graph.
+    from model_hub.views.annotation_queues import (
+        _run_annotation_discussion_notification_after_commit,
+    )
+
+    _run_annotation_discussion_notification_after_commit(
+        _send, name=f"observe-comment-mention-{notification_key}"
+    )

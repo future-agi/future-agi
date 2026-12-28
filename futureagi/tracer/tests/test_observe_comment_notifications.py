@@ -66,6 +66,33 @@ def test_mail_failure_is_logged_not_raised(
     assert mail.outbox == []
 
 
+def test_mail_is_sent_off_the_request_thread(
+    user, workspace, settings, django_capture_on_commit_callbacks
+):
+    ada = _member(user.organization, workspace, "Ada")
+    settings.ANNOTATION_DISCUSSION_NOTIFICATIONS_ASYNC = True
+
+    with (
+        mock.patch.object(notifications, "email_helper") as send,
+        mock.patch("model_hub.views.annotation_queues.threading.Thread") as thread_cls,
+        mock.patch("model_hub.views.annotation_queues.connections") as conns,
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            _notify(user, [ada.id], workspace)
+
+        send.assert_not_called()
+        assert thread_cls.call_args.kwargs["daemon"] is True
+        assert thread_cls.return_value.start.call_count == 1
+
+        # Run the thread body inline; the patched connections keep the
+        # test's DB connection open.
+        thread_cls.call_args.kwargs["target"]()
+
+    conns.close_all.assert_called_once()
+    send.assert_called_once()
+    assert send.call_args.args[3] == [ada.email]
+
+
 def test_user_outside_the_organization_gets_no_mail(
     user, workspace, django_capture_on_commit_callbacks
 ):
