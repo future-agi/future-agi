@@ -91,6 +91,8 @@ def supported(metric: dict) -> bool:
         return metric.get("output") == PASS_FAIL
     if metric["id"] == "thumbs_down_rate":
         return False
+    if measures.votes_key(metric["id"]) is not None:
+        return False
     return kind in (measures.RATE, measures.MEAN)
 
 
