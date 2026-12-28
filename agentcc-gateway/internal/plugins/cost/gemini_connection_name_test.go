@@ -73,6 +73,7 @@ func TestGemini25ProOnAVertexConnectionWithAGeminiAPIID(t *testing.T) {
 		{"google", "gemini-2.5-pro"},
 		{"google", "google/gemini-2.5-pro"},
 		{"gemini", "google/gemini-2.5-pro"},
+		{"gemini", "gemini-2.5-pro"},
 	} {
 		for _, managed := range []bool{false, true} {
 			rc := flashRC(c.provider, c.model, time.Date(2027, 2, 2, 0, 0, 0, 0, time.UTC))

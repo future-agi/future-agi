@@ -63,7 +63,7 @@ func TestGemini25ProKeepsItsPriceOnOtherConnections(t *testing.T) {
 		{"google", "vertex_ai"}, {"my-proxy", ""},
 	} {
 		for _, model := range []string{"gemini-2.5-pro", "google/gemini-2.5-pro"} {
-			if key := db.PriceKey(model, c.provider, c.table); c.provider != "google" && key == "gemini/gemini-2.5-pro" {
+			if key := db.PriceKey(model, c.provider, c.table); key == "gemini/gemini-2.5-pro" {
 				t.Errorf("%s on %q (%q) reads %s", model, c.provider, c.table, key)
 			}
 		}

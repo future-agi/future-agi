@@ -65,7 +65,7 @@ func (db *ModelDB) PricesAt(providerID, model string, at time.Time) (Prices, boo
 	if db == nil {
 		return Prices{}, false
 	}
-	if row, ok := db.geminiRow(model, providerID, ""); ok {
+	if row, ok := db.connectionRow(model, providerID, ""); ok {
 		return pricesOf(db.datedInfo(db.models[row], at), providerID)
 	}
 	if providerID != "" {

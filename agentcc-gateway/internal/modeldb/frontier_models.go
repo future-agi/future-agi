@@ -887,17 +887,61 @@ var priceRows = func() map[string]string {
 	return rows
 }()
 
+// connectionRow is the row with model's price on the connection, where a lookup
+// by name can answer with another: the Gemini API's row (geminiRow), or Vertex
+// AI's own (vertexRow). table is "" for a lookup that is given none.
+func (db *ModelDB) connectionRow(model, providerID, table string) (string, bool) {
+	if row, ok := db.geminiRow(model, providerID, table); ok {
+		return row, true
+	}
+	return db.vertexRow(model, providerID)
+}
+
+// vertexRow is Vertex AI's row for a model with a Gemini API price, on a Vertex
+// AI connection whose id leads to the Gemini API's row: one with the id
+// "gemini".
+func (db *ModelDB) vertexRow(model, providerID string) (string, bool) {
+	if db.tableVendor != "vertex_ai" {
+		return "", false
+	}
+	gemini := priceRows["google/"+model]
+	if gemini == "" || gemini != providerID+"/"+model || db.priceOverridden[gemini] {
+		return "", false
+	}
+	info := db.models[model]
+	return model, info != nil && info.Pricing.HasPricing()
+}
+
+// ConnectionPriced is info, the entry found for model on providerID, with the
+// price a call there is charged where another row has it (connectionRow). The
+// rest of the entry, its limits and capabilities, stays.
+func (db *ModelDB) ConnectionPriced(info *ModelInfo, providerID, model string) *ModelInfo {
+	if db == nil || info == nil {
+		return info
+	}
+	row, ok := db.connectionRow(model, providerID, "")
+	if !ok {
+		return info
+	}
+	priced := *info
+	priced.Pricing = db.datedInfo(db.models[row], Now()).Pricing
+	return &priced
+}
+
 // geminiRow is the row with model's price on a connection known to reach
-// Google's Gemini API: by the price table it states, or by its id where it
-// states none. Vertex AI and resellers use the name "google/<model>" too, so
+// Google's Gemini API: by the price table it states (or that of the view,
+// OnTable), or by its id where neither does. Vertex AI and resellers use the name "google/<model>" too, so
 // the entry under it keeps its price for every other connection. A price that
 // the operator set under a name the connection is looked up by stands.
 func (db *ModelDB) geminiRow(model, providerID, table string) (string, bool) {
-	where := table
+	where := db.tableVendor
+	if where == "" {
+		where = table
+	}
 	if where == "" {
 		where = providerID
 	}
-	if db.onVertex || providerVendor(where) != "gemini" {
+	if providerVendor(where) != "gemini" {
 		return "", false
 	}
 	bare := strings.TrimPrefix(model, "google/")
