@@ -103,6 +103,22 @@ it("adds up what was free in each month with use", async () => {
   expect(screen.getByText("$18")).toBeInTheDocument();
 });
 
+it("keeps the free amount of the plan where the rows name only what is charged", async () => {
+  const [, charged] = rows(100, 50, "");
+  ranged = { ...CALLS, tier_breakdown: [charged] };
+  mocks.get.mockImplementation(async (url) => ({
+    data: {
+      result: url.includes("usage-overview")
+        ? { plan: "team", plan_display_name: "Team", dimensions: [ranged] }
+        : {},
+    },
+  }));
+  show();
+
+  expect(await screen.findByText(SPLIT)).toBeInTheDocument();
+  expect(screen.getByText("Over free tier")).toBeInTheDocument();
+});
+
 it("shows a balance below zero also where no credit is left on record", () => {
   render(
     <CreditBalance

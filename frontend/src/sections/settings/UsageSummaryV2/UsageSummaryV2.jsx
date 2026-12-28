@@ -401,13 +401,14 @@ function getPeriodAllowance(freeAllowance, periodMonthCount) {
 }
 
 // What was used free of charge, from the tier rows that the server split month by
-// month: a month without use does not add its free amount. Undefined without them.
+// month: a month without use does not add its free amount. Undefined where they do
+// not say it: rows can also name only what is charged.
 function getFreeUsed(tierBreakdown) {
-  if (!tierBreakdown?.length || tierBreakdown.some((t) => t.usage == null))
-    return undefined;
-  return tierBreakdown
-    .filter((tier) => parseTierRate(tier.rate) === 0)
-    .reduce((sum, tier) => sum + tier.usage, 0);
+  const free = (tierBreakdown || []).filter(
+    (tier) => parseTierRate(tier.rate) === 0,
+  );
+  if (!free.length || free.some((tier) => tier.usage == null)) return undefined;
+  return free.reduce((sum, tier) => sum + tier.usage, 0);
 }
 
 // ── Usage Gauge (multi-segment bar) ───────────────────────────────────────
