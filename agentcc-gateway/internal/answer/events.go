@@ -15,10 +15,11 @@ import (
 
 // What a large event of a stream needs for each byte, as measured. Five are for the gateway,
 // while it is read, decoded and encoded again. Up to four more are for the connection to the
-// client, unless it takes little ahead (ToClient). What is on its way there does not count.
+// client, unless that has a bound (holder.eventWeight). What is on its way there does not
+// count.
 const (
-	eventWeight       = 9
-	eventWeightLittle = 5
+	eventWeight      = 9
+	boundEventWeight = 5
 )
 
 // Events counts the events of one stream while they arrive. One of more than SmallText
@@ -28,11 +29,11 @@ type Events struct {
 	ends   func(p []byte) (ended, open int)
 	pause  func() (goOn func())
 	holder *holder
-	weight Weight
-	late   bool // the client gets nothing before the work on the last event has ended
-	open   int  // what has arrived of the next event
-	small  bool // a small event has ended, and no large one has begun since
-	holds  bool // a large event has taken memory since the last give-back of Next
+	weight Weight // zero until the first large event of a stream
+	late   bool   // the client gets nothing before the work on the last event has ended
+	open   int    // what has arrived of the next event
+	small  bool   // a small event has ended, and no large one has begun since
+	holds  bool   // a large event has taken memory since the last give-back of Next
 	begun  time.Time
 	waited time.Duration
 
@@ -63,11 +64,7 @@ func newEvents(ctx context.Context, ends func(p []byte) (ended, open int), pause
 	if h.memory == nil {
 		return nil
 	}
-	weight := int64(eventWeight)
-	if h.little {
-		weight = eventWeightLittle
-	}
-	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: weight, Sent: weight}, begun: time.Now()}
+	return &Events{ends: ends, pause: pause, holder: h, begun: time.Now()}
 }
 
 // NewAnswerEvents is NewEvents for the text of resp when it brings one answer: the last of
@@ -149,6 +146,9 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 	if !e.reads {
 		h.begin()
 		e.reads = true
+	}
+	if e.weight.Work == 0 {
+		e.weight = h.eventWeight()
 	}
 	work := min(e.weight.Work*size, h.memory.most)
 	if e.share != nil {

@@ -50,11 +50,18 @@ func aheadOfPeer(t *testing.T, client net.Addr) int {
 }
 
 // Each listener that serves the routes for models bounds what a connection takes ahead of a
-// slow client, but not for HTTP/2.
-func TestEachListenerBoundsWhatAClientLeaves(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+// client for a stream with large events, but not for HTTP/2.
+func TestEachListenerBoundsWhatASlowClientLeaves(t *testing.T) {
+	seen := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""+strings.Repeat("a", 300_000)+"\"}}]}\n\n")
+		_ = http.NewResponseController(w).Flush()
+		select { // the stream goes on until the connection was looked at
+		case <-seen:
+		case <-r.Context().Done():
+		}
+		_, _ = io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	t.Cleanup(upstream.Close)
 	defer debug.SetMemoryLimit(debug.SetMemoryLimit(819 << 20)) // without one, a gateway bounds no answers
@@ -105,13 +112,23 @@ func TestEachListenerBoundsWhatAClientLeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			body, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
+			defer resp.Body.Close()
 			if resp.StatusCode != http.StatusOK || (resp.ProtoMajor == 2) != test.h2 {
+				body, _ := io.ReadAll(resp.Body)
 				t.Fatalf("%s %s: %s", resp.Proto, resp.Status, body)
+			}
+			if _, err := io.CopyN(io.Discard, resp.Body, 300_000); err != nil {
+				t.Fatal(err)
 			}
 			if size := aheadOfPeer(t, client); (size == 128<<10) == test.h2 {
 				t.Errorf("the connection takes %d ahead", size)
+			}
+			seen <- struct{}{}
+			if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+				t.Fatal(err)
+			}
+			if size := aheadOfPeer(t, client); size == 128<<10 {
+				t.Error("the connection keeps its bound after the request")
 			}
 		})
 	}

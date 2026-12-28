@@ -659,18 +659,19 @@ Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBo
 
 ### A slow client holds less memory
 
-- Over HTTP/1.1, the connection to a client takes only a small part of an answer before it can
-  send it. The rest waits in the gateway, where it counts in the memory for answers.
-- So a large event of a stream needs a smaller part of that memory, and more large streams run
-  at the same time.
-- Answers have the same bytes as before. HTTP/2 connections do not change, and a gateway
-  without a memory limit does not either.
+- This is for streams with large events over HTTP/1.1. The connection to the client takes only
+  a small part of such a stream before it can send it. The rest waits in the gateway, where it
+  counts in the memory for answers.
+- So a large event needs a smaller part of that memory, and more of these streams run at the
+  same time.
+- Clients get the same bytes as before. All other answers, HTTP/2 connections and a gateway
+  without a memory limit stay as they were.
 
-**Who notices:** nobody has to do anything. Operators with many slow clients see less memory
-used by network connections. This is for a gateway on Linux.
+**Who notices:** operators with many slow clients that read such streams, on Linux. **What to
+do:** nothing.
 
-Proof: `TestAConnectionToAClientTakesLittleAhead`, `TestAClientThatDoesNotReadLeavesLittle`,
-`TestEachListenerBoundsWhatAClientLeaves`.
+Proof: `TestALargeEventBoundsTheConnectionOfItsClient`, `TestASlowClientLeavesLittle`,
+`TestEachListenerBoundsWhatASlowClientLeaves`.
 
 ### The check for personal data takes less processor time on long texts
 

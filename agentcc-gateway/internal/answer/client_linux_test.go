@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -33,60 +34,85 @@ func aheadOf(t *testing.T, c net.Conn) (size int) {
 	return size
 }
 
-// A large event needs less where the connection of the client takes little ahead, and only
-// there.
-func TestAConnectionToAClientTakesLittleAhead(t *testing.T) {
+// The first large event of a stream bounds what the connection of its client takes ahead,
+// until the request ends. Then the event needs less. All other answers leave the connection
+// as it is.
+func TestALargeEventBoundsTheConnectionOfItsClient(t *testing.T) {
 	real := setAhead
 	for name, test := range map[string]struct {
 		secure, h2, refused, unknown bool
-		little                       bool
+		bound                        bool
 	}{
-		"plain":                         {little: true},
-		"over TLS":                      {secure: true, little: true},
+		"plain":                         {bound: true},
+		"over TLS":                      {secure: true, bound: true},
 		"over HTTP/2":                   {secure: true, h2: true},
 		"on a system that does not":     {refused: true},
 		"of a server that does not say": {unknown: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			set := 0
-			setAhead = func(c *net.TCPConn, size int) bool {
-				set++
-				return !test.refused && real(c, size)
+			if test.refused {
+				setAhead = func(*net.TCPConn, int) (int, bool) { return 0, false }
+				t.Cleanup(func() { setAhead = real })
 			}
-			t.Cleanup(func() { setAhead = real })
-
 			var conn net.Conn
+			var before int
 			m := NewMemory(1)
+			stream := func(ctx context.Context, size int) (held int64) {
+				e := NewEvents(ctx, sse, noPause)
+				defer e.Close()
+				if err := e.Arrived(ctx, []byte(sseEvent(size))); err != nil {
+					t.Error(err)
+				}
+				if e.share != nil {
+					held = e.share.Held()
+				}
+				return held
+			}
 			s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				ctx, done := WithMemory(r.Context(), m, "a", chatWeight)
 				defer done()
-				own, ownDone := WithOwnMemory(context.Background(), ctx)
-				defer ownDone()
-				want := int64(eventWeight)
-				if test.little {
-					want = eventWeightLittle
+				if now := aheadOf(t, conn); now != before {
+					t.Errorf("%s: the connection takes %d ahead at the start, not %d as at first", r.URL.Path, now, before)
 				}
-				for of, ctx := range map[string]context.Context{"the request": ctx, "its own call": own} {
-					e := NewEvents(ctx, sse, noPause)
-					if e.weight != (Weight{Work: want, Sent: want}) {
-						t.Errorf("an event of %s needs %+v, want %d", of, e.weight, want)
+				switch r.URL.Path {
+				case "/small":
+					stream(ctx, 1000)
+				case "/whole":
+					resp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Repeat("a", 300_000))), ContentLength: 300_000}
+					if _, err := Read(ctx, resp, usualText); err != nil {
+						t.Error(err)
 					}
-					e.Close()
+				case "/own": // what a call inside the request reads does not go to the client
+					own, ownDone := WithOwnMemory(ctx, ctx)
+					defer ownDone()
+					if held := stream(own, 300_000); held != eventWeight*300_000 {
+						t.Errorf("a large event of its own call holds %d", held)
+					}
+				case "/large":
+					want := int64(eventWeight)
+					if test.bound {
+						want = boundEventWeight
+					}
+					for range 2 {
+						if held := stream(ctx, 300_000); held != want*300_000 {
+							t.Errorf("a large event holds %d, want %d", held, want*300_000)
+						}
+					}
+					if now := aheadOf(t, conn); (now == clientAhead) != test.bound {
+						t.Errorf("the connection takes %d ahead", now)
+					}
+					return
 				}
-				if little := aheadOf(t, conn) == clientAhead; little != test.little {
-					t.Errorf("the connection takes %d ahead", aheadOf(t, conn))
+				if now := aheadOf(t, conn); now != before {
+					t.Errorf("%s: the connection takes %d ahead", r.URL.Path, now)
 				}
 			}))
-			if !test.unknown {
-				s.Config.ConnContext = ToClient
-			}
-			with := s.Config.ConnContext
 			s.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
-				conn = c
-				if with == nil {
+				conn, before = c, aheadOf(t, c)
+				if test.unknown {
 					return ctx
 				}
-				return with(ctx, c)
+				return ToClient(ctx, c)
 			}
 			s.EnableHTTP2 = test.h2
 			if test.secure {
@@ -95,29 +121,28 @@ func TestAConnectionToAClientTakesLittleAhead(t *testing.T) {
 				s.Start()
 			}
 			defer s.Close()
-			for i := range 3 {
-				if reused, major := call(t, s.Client(), s.URL); reused != (i > 0) || (major == 2) != test.h2 {
-					t.Errorf("call %d: HTTP/%d, connection reused %t", i, major, reused)
+			for i, path := range []string{"/small", "/large", "/whole", "/own", "/large", "/small"} {
+				if reused, major := call(t, s.Client(), s.URL+path); reused != (i > 0) || (major == 2) != test.h2 {
+					t.Errorf("%s: HTTP/%d, connection reused %t", path, major, reused)
 				}
 			}
-			want := 1
-			if test.h2 || test.unknown {
-				want = 0
-			}
-			if set != want {
-				t.Errorf("the bound was set %d times in 3 calls, want %d", set, want)
-			}
+			allFree(t, m)
 		})
 	}
 }
 
-// What a client that reads slowly leaves in the connection is bounded.
-func TestAClientThatDoesNotReadLeavesLittle(t *testing.T) {
-	left := func(bound bool) int {
+// What a stream with large events leaves in the connection of a slow client is bounded.
+func TestASlowClientLeavesLittle(t *testing.T) {
+	left := func(size int) int {
 		all := make(chan int, 1)
 		s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, done := WithMemory(r.Context(), NewMemory(1), "a", chatWeight)
+			ctx, done := WithMemory(r.Context(), NewMemory(1), "a", chatWeight)
 			defer done()
+			e := NewEvents(ctx, sse, noPause)
+			defer e.Close()
+			if err := e.Arrived(ctx, []byte(sseEvent(size))); err != nil {
+				t.Error(err)
+			}
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 			n := 0
 			for part, err := make([]byte, 16<<10), error(nil); err == nil; {
@@ -127,11 +152,9 @@ func TestAClientThatDoesNotReadLeavesLittle(t *testing.T) {
 			}
 			all <- n
 		}))
-		defer s.Close()
-		if bound {
-			s.Config.ConnContext = ToClient
-		}
+		s.Config.ConnContext = ToClient
 		s.Start()
+		defer s.Close()
 		c, err := net.Dial("tcp", s.Listener.Addr().String())
 		if err != nil {
 			t.Fatal(err)
@@ -145,10 +168,10 @@ func TestAClientThatDoesNotReadLeavesLittle(t *testing.T) {
 		}
 		return <-all
 	}
-	if n := left(true); n > 1<<20 {
+	if n := left(2 * SmallText); n > 1<<20 {
 		t.Errorf("it left %d bytes", n)
 	}
-	if n := left(false); n < 1<<20 {
-		t.Errorf("without the bound it left only %d bytes, so this test tells nothing", n)
+	if n := left(1000); n < 1<<20 {
+		t.Errorf("a stream of small events left only %d bytes, so this test tells nothing", n)
 	}
 }

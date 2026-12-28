@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -72,10 +73,11 @@ type holder struct {
 	memory *Memory
 	caller string
 	weight Weight
-	little bool    // the connection to the client takes little ahead
-	outer  *holder // of the request that this call runs in (WithOwnMemory), or nil
+	client net.Conn // that the answers go to, nil when they do not or ToClient was not used
+	outer  *holder  // of the request that this call runs in (WithOwnMemory), or nil
 
 	mu      sync.Mutex
+	unbound func()      // ends the bound of client, nil without one
 	share   *room.Share // of the last answer that was read
 	sent    int64       // what share keeps when the client reads
 	reading int         // answers that are read now
@@ -108,7 +110,8 @@ type wait struct {
 // WithMemory returns ctx for a request of caller, whose answers take their parts of m.
 // done gives back what the request holds.
 func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_ context.Context, done func()) {
-	h := &holder{memory: m, caller: caller, weight: weight, little: takesLittleAhead(ctx)}
+	h := &holder{memory: m, caller: caller, weight: weight}
+	h.client, _ = ctx.Value(clientKey{}).(net.Conn)
 	return context.WithValue(ctx, holderKey{}, h), h.finish
 }
 
@@ -117,7 +120,7 @@ func WithMemory(ctx context.Context, m *Memory, caller string, weight Weight) (_
 // request must hold no answer: the call could wait for that memory for good.
 func WithOwnMemory(ctx, from context.Context) (_ context.Context, done func()) {
 	outer := holderOf(from)
-	h := &holder{memory: outer.memory, caller: outer.caller, weight: outer.weight, little: outer.little, outer: outer}
+	h := &holder{memory: outer.memory, caller: outer.caller, weight: outer.weight, outer: outer}
 	return context.WithValue(ctx, holderKey{}, h), h.finish
 }
 
@@ -136,6 +139,9 @@ func (h *holder) finish() {
 		h.whenLate(h.late, false)
 	}
 	h.whenLate = nil
+	if h.unbound != nil { // the next answer on the connection can be of another kind
+		h.unbound()
+	}
 	h.drop()
 }
 
