@@ -151,7 +151,7 @@ func TestMiniMaxGetsACustomTool(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = provider.Close() }()
-			provider.httpClient.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the stand-in's own certificate
+			provider.httpClient.Transport.(interface{ Unwrap() http.RoundTripper }).Unwrap().(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the stand-in's own certificate
 			req := &models.ChatCompletionRequest{}
 			if err := json.Unmarshal([]byte(`{"model":"MiniMax-M2","messages":[{"role":"user","content":"go"}],"tools":[`+tool+`]}`), req); err != nil {
 				t.Fatal(err)

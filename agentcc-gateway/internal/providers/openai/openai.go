@@ -109,31 +109,36 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := answer.Transport(&http.Transport{
-		MaxIdleConns:        poolSize,
-		MaxIdleConnsPerHost: poolSize,
-		IdleConnTimeout:     90 * time.Second,
-		ForceAttemptHTTP2:   true,
-		DialContext:         cfg.DialContext,
-		Proxy:               cfg.Proxy,
-	})
 	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
 		slog.Warn("TLS verification disabled for provider", "provider", id)
 	}
-
-	checkRedirect := common.ProviderCheckRedirect(cfg.Headers)
-	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: checkRedirect}
+	newClient := func(cfg config.ProviderConfig) *http.Client {
+		var tlsConfig *tls.Config
+		if cfg.SkipTLS {
+			tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
+		}
+		transport := answer.Transport(&http.Transport{
+			MaxIdleConns:        poolSize,
+			MaxIdleConnsPerHost: poolSize,
+			IdleConnTimeout:     90 * time.Second,
+			ForceAttemptHTTP2:   true,
+			DialContext:         cfg.DialContext,
+			Proxy:               cfg.Proxy,
+			TLSClientConfig:     tlsConfig,
+		})
+		return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: common.ProviderCheckRedirect(cfg.Headers)}
+	}
+	client := newClient(cfg)
 	decisionClient := client
 	if cfg.DecisionProxy != nil || cfg.DecisionDialContext != nil {
-		decisionTransport := transport.Clone()
+		decision := cfg
 		if cfg.DecisionProxy != nil {
-			decisionTransport.Proxy = cfg.DecisionProxy
+			decision.Proxy = cfg.DecisionProxy
 		}
 		if cfg.DecisionDialContext != nil {
-			decisionTransport.DialContext = cfg.DecisionDialContext
+			decision.DialContext = cfg.DecisionDialContext
 		}
-		decisionClient = &http.Client{Transport: decisionTransport, Timeout: timeout, CheckRedirect: checkRedirect}
+		decisionClient = newClient(decision)
 	}
 
 	return &Provider{

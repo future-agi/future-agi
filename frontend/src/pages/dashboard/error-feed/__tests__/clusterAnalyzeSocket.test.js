@@ -369,6 +369,64 @@ describe("lazy rca_trace hydration", () => {
       MESSAGE_TYPE.USER_QUESTION,
     ]);
   });
+
+  it("emits a SUGGESTIONS message when the replayed synthesis frame carries suggested_questions", () => {
+    const rca = {
+      synthesis: "Prompt omits guard.",
+      fix: "Add guard.",
+      confidence: "H",
+    };
+    hydrateFromCache({ clusterId: "E-SUG", rca });
+    hydrateTrailFromCache({
+      clusterId: "E-SUG",
+      rca,
+      trace: [
+        { type: "reasoning", text: "Checked failing turns." },
+        {
+          type: "synthesis",
+          synthesis: rca.synthesis,
+          fix: rca.fix,
+          confidence: "H",
+          suggested_questions: ["Q1", "Q2"],
+        },
+      ],
+    });
+
+    const thread =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-SUG"];
+    expect(thread.messages.at(-1)).toEqual({
+      id: "h-sug-E-SUG",
+      type: MESSAGE_TYPE.SUGGESTIONS,
+      items: ["Q1", "Q2"],
+    });
+  });
+
+  it("omits SUGGESTIONS when the replayed synthesis frame has no suggested_questions", () => {
+    const rca = {
+      synthesis: "Prompt omits guard.",
+      fix: "Add guard.",
+      confidence: "H",
+    };
+    hydrateFromCache({ clusterId: "E-NOSUG", rca });
+    hydrateTrailFromCache({
+      clusterId: "E-NOSUG",
+      rca,
+      trace: [
+        {
+          type: "synthesis",
+          synthesis: rca.synthesis,
+          fix: rca.fix,
+          confidence: "H",
+        },
+      ],
+    });
+
+    const thread =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-NOSUG"];
+    expect(
+      thread.messages.some((m) => m.type === MESSAGE_TYPE.SUGGESTIONS),
+    ).toBe(false);
+  });
 });
 
 describe("account-switched 4001 close", () => {

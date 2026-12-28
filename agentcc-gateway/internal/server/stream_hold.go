@@ -47,7 +47,7 @@ var (
 type heldStream struct {
 	w       http.ResponseWriter
 	flusher http.Flusher
-	buf     bytes.Buffer
+	buf     heldBuffer
 	holding bool
 	over    bool
 	checked bool // the checks run, or have run
@@ -73,13 +73,16 @@ func (s *heldStream) chargeFailure(rc *models.RequestContext) {
 }
 
 // newHeldStream holds w's body, or returns nil when w cannot flush (the
-// handler then answers as it does for any stream on such a writer).
-func newHeldStream(w http.ResponseWriter) *heldStream {
+// handler then answers as it does for any stream on such a writer). What it holds counts
+// in all, until rc is released at the latest.
+func newHeldStream(rc *models.RequestContext, w http.ResponseWriter, all *heldMemory) *heldStream {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		return nil
 	}
-	return &heldStream{w: w, flusher: flusher, holding: true}
+	s := &heldStream{w: w, flusher: flusher, buf: heldBuffer{all: all}, holding: true}
+	rc.AddFinalizer(s.buf.drop)
+	return s
 }
 
 func (s *heldStream) Header() http.Header { return s.w.Header() }
@@ -95,7 +98,7 @@ func (s *heldStream) Write(p []byte) (int, error) {
 	}
 	if !s.checked && s.buf.Len()+len(p) > maxHeldStreamBytes {
 		s.over = true
-		s.buf = bytes.Buffer{}
+		s.buf.drop()
 		return len(p), nil
 	}
 	return s.buf.Write(p)
@@ -115,10 +118,10 @@ func (s *heldStream) release() {
 	}
 	s.holding = false
 	if s.buf.Len() > 0 {
-		if _, err := s.w.Write(s.buf.Bytes()); err != nil {
+		if err := s.buf.writeTo(s.w); err != nil {
 			slog.Warn("error writing a held stream", "error", err)
 		}
-		s.buf = bytes.Buffer{}
+		s.buf.drop()
 	}
 	s.flusher.Flush()
 }
@@ -130,7 +133,7 @@ func (s *heldStream) discard() {
 		return
 	}
 	s.holding = false
-	s.buf = bytes.Buffer{}
+	s.buf.drop()
 }
 
 // beforeChecks is called right before the post-plugins run on a held
