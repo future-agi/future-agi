@@ -893,6 +893,89 @@ def test_cohort_strip_and_skill_graph_agree_for_archived_skill(http, seeded, hub
     assert strip["traces"] == series["data"][0]["value"] == 1
 
 
+def test_cohort_strip_and_trace_list_agree_for_archived_skill(
+    http,
+    seeded,
+    ch,
+    user,
+    organization,
+    workspace,
+    project,
+    hub_actor,
+    settings,
+    monkeypatch,
+):
+    import json
+
+    from model_hub.services.skills_hub.versions import archive_skill
+    from tracer.services.clickhouse.v2 import query_service
+    from tracer.views import trace as trace_view
+
+    # The trace list reads through the real V2 service on this isolated database.
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    settings.CLICKHOUSE_V2 = {**settings.CLICKHOUSE_V2, "CH25_DATABASE": ch.database}
+    monkeypatch.setattr(query_service, "_client", None)
+    monkeypatch.setattr(
+        trace_view, "V2AnalyticsQueryService", query_service.V2AnalyticsQueryService
+    )
+    seed_ch_spans(
+        [
+            seeded.span(
+                "unloaded-root", trace_id=str(uuid4()), parent_span_id="", cost=5
+            )
+        ],
+        client=ch,
+        version_from_created_at=True,
+    )
+    window = [START - timedelta(hours=1), START + timedelta(hours=1)]
+
+    def strip(item):
+        response = http(
+            projection="cohort",
+            filters=[item],
+            **{"from": window[0].isoformat(), "to": window[1].isoformat()},
+        )
+        assert response.status_code == 200, response.data
+        return response.data["result"]["summary"]["traces"]
+
+    def listed(item):
+        url = "/tracer/trace/list_traces_of_session/"
+        created = {
+            "column_id": "created_at",
+            "filter_config": {
+                "filter_type": "datetime",
+                "filter_op": "between",
+                "filter_value": [bound.isoformat() for bound in window],
+            },
+        }
+        request = APIRequestFactory().get(
+            url,
+            {
+                "project_id": str(project.pk),
+                "filters": json.dumps([item, created]),
+                "page_number": 0,
+                "page_size": 10,
+            },
+        )
+        force_authenticate(request, user=user)
+        request.organization, request.workspace = organization, workspace
+        response = resolve(url).func(request)
+        assert response.status_code == 200, response.data
+        result = response.data["result"]
+        assert result["metadata"]["total_rows"] == len(result["table"])
+        return result["metadata"]["total_rows"]
+
+    items = [
+        skill("version_id", str(seeded.version.pk)),
+        skill("id", str(seeded.skill.pk)),
+        skill("id", str(seeded.skill.pk), "not_equals"),
+    ]
+    live = [(strip(item), listed(item)) for item in items]
+    assert live == [(1, 1)] * len(items)
+    archive_skill(skill=seeded.skill, actor=hub_actor)
+    assert [(strip(item), listed(item)) for item in items] == live
+
+
 def test_skill_file_cohort_and_labels_keep_archived_skill(
     http, seeded, ch, project, hub_actor
 ):

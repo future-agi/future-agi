@@ -35,12 +35,18 @@ def cohort_skill_versions(
 ) -> QuerySet[HubSkillVersion]:
     # Traces are history: archiving hides a skill but its recorded loads still
     # count in cohorts, live and archived alike, inside the given workspaces.
-    return HubSkillVersion.objects.filter(
-        skill__organization_id=organization_id,
-        skill__workspace_id__in=workspace_ids,
-        skill__workspace__organization_id=organization_id,
-        skill__kind="skill",
-    )
+    skills = HubSkill._base_manager.none()
+    for workspace_id in workspace_ids:
+        scope = SkillScope(
+            organization_id=UUID(str(organization_id)),
+            workspace_id=UUID(str(workspace_id)),
+        )
+        skills = (
+            skills
+            | resources_for_scope(scope=scope, kind="skill")
+            | resources_for_scope(scope=scope, kind="skill", archived=True)
+        )
+    return HubSkillVersion.objects.filter(skill__in=skills)
 
 
 def get_resource(
