@@ -1,7 +1,9 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { enqueueSnackbar } from "notistack";
+import { useNavigate } from "react-router-dom";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   Stack,
@@ -9,255 +11,226 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import CustomTooltip from "src/components/tooltip";
-import { kbChangesOf } from "src/api/simulate-environments/_fixtures/sources";
+
+import ContentSkeleton from "src/components/content-skeleton";
+import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
+import { paths } from "src/routes/paths";
 import {
-  useEnvironmentSources,
-  useRefreshSource,
-} from "src/api/simulate-environments/sources";
+  useAcceptSourceChanges,
+  useSourceChanges,
+} from "src/api/simulate-environments/sourceChanges";
+import { fToNow } from "src/utils/format-time";
 import SideDrawer from "../../components/SideDrawer";
-import UiOnlyFlag from "../../components/UiOnlyFlag";
-import { plural } from "./sources.constants";
-
-const KIND_LABEL = {
-  "rule-added": "rule added",
-  "rule-changed": "rule changed",
-  "row-added": "rows added",
-  "row-changed": "rows changed",
-  "row-removed": "rows removed",
-};
-const GROUPS = [
-  ["rule", "Rules"],
-  ["row", "Rows"],
-];
-// Stands in for validating the accepted changes before saving.
-const VALIDATE_MS = 500;
-
-// "Affects N scenarios", the names on hover.
-function ScenarioCount({ names }) {
-  return (
-    <CustomTooltip show arrow title={names.join(" · ")}>
-      <Typography
-        component="span"
-        sx={{
-          typography: "s3",
-          color: "text.tertiary",
-          textDecoration: "underline dotted",
-          width: "fit-content",
-        }}
-      >
-        {`Affects ${plural(names.length, "scenario")}`}
-      </Typography>
-    </CustomTooltip>
-  );
-}
-
-ScenarioCount.propTypes = {
-  names: PropTypes.arrayOf(PropTypes.string).isRequired,
-};
+import { REFRESH_COPY as COPY } from "./refresh.constants";
 
 /**
- * Review refresh: a Knowledge base file changed since its copy was added.
- * Each change is accepted unless rejected; Save as vN takes the accepted ones
- * as the file's next version and clears the changed line. Keep my copy
- * leaves it as it is, still waiting to be reviewed. Stays mounted so it
- * slides open and shut; the body, with the picks, unmounts once closed.
+ * A source file changed since the environment's copy of it. Lists the changed
+ * rules and rows that touch a scenario, and the scenarios whose cited rule or
+ * row is gone. Each is accepted unless rejected; saving makes new versions.
  */
-export default function ReviewRefreshDrawer({
-  envId,
-  open = false,
-  sourceId = null,
-  onClose,
-}) {
-  const { data: summary } = useEnvironmentSources(envId);
-  const [validating, setValidating] = useState(false);
-  const source = summary?.sources.find((one) => one.source_id === sourceId);
+export default function ReviewRefreshDrawer({ envId, source, onClose }) {
+  const changes = useSourceChanges(envId, source.source_id);
+  const accept = useAcceptSourceChanges(envId, source.source_id);
+  const saving = accept.isPending;
+  const data = changes.data;
+  const items = data ? [...data.changes, ...data.stale] : [];
+  let body;
+  if (changes.isError) {
+    body = (
+      <ErrorState
+        title={COPY.loadError}
+        onRetry={() => changes.refetch()}
+        retrying={changes.isFetching}
+      />
+    );
+  } else if (!data) {
+    body = <ContentSkeleton variant="panel" />;
+  } else if (!items.length) {
+    body = <EmptyState title={COPY.empty} description={COPY.emptyBody} />;
+  }
   return (
     // Not closable while saving, so the save can't land after a close.
     <SideDrawer
-      open={open && Boolean(source)}
-      onClose={validating ? () => {} : onClose}
-      width={560}
+      open
+      onClose={saving ? () => {} : onClose}
+      closeDisabled={saving}
+      width={640}
     >
-      {source && (
-        <ReviewRefreshBody
-          envId={envId}
-          source={source}
-          validating={validating}
-          onValidating={setValidating}
-          onClose={onClose}
-        />
-      )}
+      <Stack sx={{ height: "100%" }}>
+        <Box
+          sx={{
+            pl: 2.5,
+            pr: 6,
+            pt: 2,
+            pb: 1.25,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography noWrap sx={{ typography: "m1", fontWeight: 600 }}>
+            {COPY.title(source.filename)}
+          </Typography>
+          {data && items.length > 0 && (
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {COPY.subtitle(
+                data.from_version,
+                data.to_version,
+                fToNow(data.changed_at),
+              )}
+            </Typography>
+          )}
+        </Box>
+        {body ?? (
+          <ReviewBody
+            envId={envId}
+            data={data}
+            accept={accept}
+            onClose={onClose}
+          />
+        )}
+      </Stack>
     </SideDrawer>
   );
 }
 
 ReviewRefreshDrawer.propTypes = {
-  envId: PropTypes.string,
-  open: PropTypes.bool,
-  // The file to review; kept by the parent while the drawer closes.
-  sourceId: PropTypes.string,
+  envId: PropTypes.string.isRequired,
+  source: PropTypes.shape({
+    source_id: PropTypes.string.isRequired,
+    filename: PropTypes.string,
+  }).isRequired,
   onClose: PropTypes.func.isRequired,
 };
 
-function ReviewRefreshBody({
-  envId,
-  source,
-  validating,
-  onValidating,
-  onClose,
-}) {
-  const refresh = useRefreshSource(envId);
+function ReviewBody({ envId, data, accept, onClose }) {
+  const navigate = useNavigate();
   const [rejected, setRejected] = useState(() => new Set());
-  const sourceId = source.source_id;
-  // shortcut: the change list is fixture-only; read it from the API once it reports Knowledge base changes.
-  const changes = kbChangesOf(source);
-  const accepted = changes.filter((change) => !rejected.has(change.id));
-  const touched = [...new Set(accepted.flatMap((change) => change.scenarios))];
-  const next = `v${source.version + 1}`;
+  const kept = (one) => !rejected.has(one.id);
+  const changes = data.changes.filter(kept);
+  const stale = data.stale.filter(kept);
+  const count = changes.length + stale.length;
 
   const decide = (id, value) => {
     if (!value) return;
     setRejected((current) => {
-      const updated = new Set(current);
-      if (value === "reject") updated.add(id);
-      else updated.delete(id);
-      return updated;
+      const next = new Set(current);
+      if (value === "reject") next.add(id);
+      else next.delete(id);
+      return next;
     });
   };
 
-  const keepCopy = () => {
-    enqueueSnackbar(
-      `Kept your copy of ${source.name}. The change stays available to review.`,
-      { variant: "info" },
-    );
-    onClose();
-  };
-
-  const save = () => {
-    onValidating(true);
-    setTimeout(() => {
-      refresh(sourceId, accepted);
-      enqueueSnackbar(`Saved as ${next} with the current ${source.name}.`, {
-        variant: "success",
-      });
-      onClose();
-      onValidating(false);
-    }, VALIDATE_MS);
-  };
-
-  return (
-    <Stack sx={{ height: "100%" }}>
-      <Box
-        sx={{
-          px: 2.5,
-          pt: 2,
-          pb: 1.25,
-          pr: 6,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-        }}
-      >
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <Typography noWrap sx={{ typography: "m1", minWidth: 0 }}>
-            {`Review refresh · ${source.name}`}
-          </Typography>
-          <UiOnlyFlag feature="environmentSources" />
-        </Stack>
-        <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-          {`Changed in the Knowledge base since you added it · your copy vs the current file · ${plural(changes.length, "change")}, each accepted unless you reject it, then Save as ${next}`}
-        </Typography>
-      </Box>
-
-      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-        {GROUPS.map(([group, label]) => {
-          const list = changes.filter((change) =>
-            change.kind.startsWith(group),
-          );
-          if (!list.length) return null;
-          return (
-            <Box key={group}>
-              <Typography
-                sx={{
-                  typography: "s3",
-                  fontWeight: 600,
-                  color: "text.tertiary",
-                  px: 2.5,
-                  pt: 1.5,
-                  pb: 0.25,
+  const save = () =>
+    accept.mutate(
+      {
+        accepted: [...changes, ...stale].map((one) => one.id),
+        expectedVersionId: data.expected_environment_version_id,
+      },
+      {
+        onSuccess: ({ environment_version: env, suite_version: suite }) => {
+          const history = `${paths.dashboard.simulate.environments.workspaceTab(
+            envId,
+            "versions",
+          )}&version=${env ? `environment:${env.id}` : `suite:${suite?.id}`}`;
+          enqueueSnackbar(COPY.saved(env?.label, suite?.label), {
+            variant: "success",
+            // Long enough to reach the button.
+            autoHideDuration: 8000,
+            action: (key) => (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => {
+                  closeSnackbar(key);
+                  navigate(history);
                 }}
               >
-                {`${label} · ${list.length}`}
-              </Typography>
-              {list.map((change) => (
-                <Stack
-                  key={change.id}
-                  direction="row"
-                  spacing={1.5}
-                  sx={{
-                    px: 2.5,
-                    py: 1,
-                    "& + &": {
-                      borderTop: "1px solid",
-                      borderColor: "divider",
-                    },
-                  }}
-                >
-                  <Stack spacing={0.25} sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-                      {change.label}
-                      <Box
-                        component="span"
-                        sx={{ fontWeight: 400, color: "text.tertiary" }}
-                      >
-                        {` · ${[KIND_LABEL[change.kind], change.ref].filter(Boolean).join(" · ")}`}
-                      </Box>
-                    </Typography>
-                    {change.from && (
-                      <Typography
-                        sx={{
-                          typography: "s3",
-                          color: "text.tertiary",
-                          textDecoration: "line-through",
-                        }}
-                      >
-                        {change.from}
-                      </Typography>
-                    )}
-                    {change.to && (
-                      <Typography sx={{ typography: "s3" }}>
-                        {change.to}
-                      </Typography>
-                    )}
-                    {change.detail && (
-                      <Typography
-                        sx={{ typography: "s3", color: "text.secondary" }}
-                      >
-                        {change.detail}
-                      </Typography>
-                    )}
-                    {change.scenarios.length > 0 && (
-                      <ScenarioCount names={change.scenarios} />
-                    )}
-                  </Stack>
-                  <ToggleButtonGroup
-                    size="small"
-                    exclusive
-                    value={rejected.has(change.id) ? "reject" : "accept"}
-                    onChange={(_, value) => decide(change.id, value)}
-                    aria-label={`${change.label}: accept or reject`}
-                    sx={{ alignSelf: "flex-start", flexShrink: 0 }}
-                  >
-                    <ToggleButton value="accept">Accept</ToggleButton>
-                    <ToggleButton value="reject">Reject</ToggleButton>
-                  </ToggleButtonGroup>
-                </Stack>
-              ))}
-            </Box>
-          );
-        })}
-      </Box>
+                {COPY.viewHistory}
+              </Button>
+            ),
+          });
+          onClose();
+        },
+      },
+    );
 
+  const decision = (one, label) => (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={kept(one) ? "accept" : "reject"}
+      disabled={accept.isPending}
+      onChange={(_, value) => decide(one.id, value)}
+      aria-label={label}
+      sx={{ alignSelf: "flex-start", flexShrink: 0 }}
+    >
+      <ToggleButton value="accept">{COPY.accept}</ToggleButton>
+      <ToggleButton value="reject">{COPY.reject}</ToggleButton>
+    </ToggleButtonGroup>
+  );
+
+  return (
+    <>
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+        {data.changes.length > 0 && (
+          <Group title={COPY.changed(data.changes.length)}>
+            {data.changes.map((one) => (
+              <Item
+                key={one.id}
+                title={COPY.cite(one.ref)}
+                action={decision(one, COPY.decide(COPY.cite(one.ref)))}
+              >
+                {one.before && (
+                  <Typography
+                    component="del"
+                    sx={{ typography: "s1", color: "text.tertiary" }}
+                  >
+                    {one.before}
+                  </Typography>
+                )}
+                {one.after && (
+                  <Typography sx={{ typography: "s1" }}>{one.after}</Typography>
+                )}
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  {COPY.affects(one.scenarios.map((s) => s.name))}
+                </Typography>
+              </Item>
+            ))}
+          </Group>
+        )}
+        {data.stale.length > 0 && (
+          <Group title={COPY.stale(data.stale.length)}>
+            {data.stale.map((one) => (
+              <Item
+                key={one.id}
+                title={one.name}
+                action={decision(one, COPY.decide(one.name))}
+              >
+                <Typography sx={{ typography: "s1" }}>
+                  {COPY.staleReason(one.ref)}
+                </Typography>
+                {one.before && (
+                  <Typography
+                    component="del"
+                    sx={{ typography: "s1", color: "text.tertiary" }}
+                  >
+                    {one.before}
+                  </Typography>
+                )}
+                {one.after && (
+                  <Typography sx={{ typography: "s1" }}>{one.after}</Typography>
+                )}
+              </Item>
+            ))}
+          </Group>
+        )}
+      </Box>
+      {accept.isError && (
+        <Alert severity="error" sx={{ mx: 2.5, mb: 1.5 }}>
+          {accept.error?.detail || accept.error?.message || COPY.saveError}
+        </Alert>
+      )}
       <Stack
         direction="row"
         alignItems="center"
@@ -269,42 +242,84 @@ function ReviewRefreshBody({
           borderColor: "divider",
         }}
       >
-        <Stack direction="row" alignItems="center" spacing={1.5} flex={1}>
-          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            {`${accepted.length} of ${changes.length} accepted`}
-          </Typography>
-          {touched.length > 0 && <ScenarioCount names={touched} />}
-        </Stack>
+        <Typography
+          aria-live="polite"
+          sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
+        >
+          {COPY.accepted(count, data.changes.length + data.stale.length)}
+          {count > 0 &&
+            ` · ${COPY.creates(
+              changes.length > 0,
+              stale.length > 0 || changes.some((one) => one.scenarios.length),
+            )}`}
+        </Typography>
         <Button
           size="small"
           variant="outlined"
-          disabled={validating}
-          onClick={keepCopy}
+          disabled={accept.isPending}
+          onClick={onClose}
         >
-          Keep my copy
+          {COPY.cancel}
         </Button>
         <Button
           size="small"
           variant="contained"
           color="primary"
-          disabled={validating || !accepted.length}
+          disabled={accept.isPending || !count}
           onClick={save}
         >
-          {validating ? "Validating…" : `Save as ${next}`}
+          {accept.isPending ? COPY.saving : COPY.save}
         </Button>
       </Stack>
+    </>
+  );
+}
+ReviewBody.propTypes = {
+  envId: PropTypes.string.isRequired,
+  data: PropTypes.object.isRequired,
+  accept: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+};
+
+function Group({ title, children }) {
+  return (
+    <Box component="section" aria-label={title}>
+      <Typography
+        component="h3"
+        sx={{ typography: "m3", px: 2.5, pt: 2, pb: 0.5 }}
+      >
+        {title}
+      </Typography>
+      {children}
+    </Box>
+  );
+}
+Group.propTypes = { title: PropTypes.string, children: PropTypes.node };
+
+function Item({ title, action, children }) {
+  return (
+    <Stack
+      direction="row"
+      spacing={2}
+      sx={{
+        px: 2.5,
+        py: 1.25,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+      }}
+    >
+      <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+          {title}
+        </Typography>
+        {children}
+      </Stack>
+      {action}
     </Stack>
   );
 }
-
-ReviewRefreshBody.propTypes = {
-  envId: PropTypes.string,
-  source: PropTypes.shape({
-    source_id: PropTypes.string.isRequired,
-    name: PropTypes.string.isRequired,
-    version: PropTypes.number,
-  }).isRequired,
-  validating: PropTypes.bool,
-  onValidating: PropTypes.func.isRequired,
-  onClose: PropTypes.func.isRequired,
+Item.propTypes = {
+  title: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
 };

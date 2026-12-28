@@ -40,6 +40,7 @@ import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
+import { REFRESH_COPY } from "./refresh.constants";
 import {
   isKbFileMissing,
   KB_FILE_MISSING_COPY,
@@ -344,6 +345,8 @@ export default function SourcesSection({ env, locked }) {
         envId={env.id}
         sources={sourceRows}
         generation={generation}
+        canReview={writable}
+        reviewHold={unsaved ? REFRESH_COPY.draftFirst : ""}
       />
       {kbOpen && (
         <KnowledgeBasePicker

@@ -2,20 +2,32 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { fDate } from "src/utils/format-time";
 import useSourceParams from "./useSourceParams";
+import { VersionBadge } from "../versions/VersionBadge";
+import ReviewRefreshDrawer from "./ReviewRefreshDrawer";
 import SourceDrawer from "./SourceDrawer";
+import { REFRESH_COPY } from "./refresh.constants";
 import { plural, purposeLabel } from "./sources.constants";
 
-export default function SourcesTable({ envId, sources, generation }) {
-  const { sourceId, sourceTab, openSource, closeSource } = useSourceParams();
+export default function SourcesTable({
+  envId,
+  sources,
+  generation,
+  canReview = false,
+  reviewHold = "",
+}) {
+  const { sourceId, sourceTab, showing, openSource, openChanges, closeSource } =
+    useSourceParams();
   const selected = sources.find((row) => row.source_id === sourceId);
   if (!sources.length) return null;
   const showVisibility = sources.some((source) => source.visibility);
@@ -77,6 +89,35 @@ export default function SourcesTable({ envId, sources, generation }) {
                   {row.unsaved == null ? "—" : row.unsaved ? "Draft" : "Saved"}
                   {row.rejected_count > 0 &&
                     " · " + row.rejected_count + " rejected"}
+                  {row.changed_upstream && (
+                    <Stack
+                      component="span"
+                      direction="row"
+                      alignItems="center"
+                      spacing={1}
+                      sx={{ display: "inline-flex", ml: 1 }}
+                    >
+                      <VersionBadge
+                        label={REFRESH_COPY.changedUpstream}
+                        role="warning"
+                      />
+                      {canReview && (
+                        <Tooltip title={reviewHold}>
+                          <span>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              disabled={Boolean(reviewHold)}
+                              aria-label={REFRESH_COPY.openFor(row.filename)}
+                              onClick={() => openChanges(row.source_id)}
+                            >
+                              {REFRESH_COPY.open}
+                            </Button>
+                          </span>
+                        </Tooltip>
+                      )}
+                    </Stack>
+                  )}
                 </TableCell>
                 {showUpdated && (
                   <TableCell>
@@ -125,7 +166,15 @@ export default function SourcesTable({ envId, sources, generation }) {
           )}
         </Typography>
       )}
-      {selected && (
+      {selected && showing === "changes" && canReview && (
+        <ReviewRefreshDrawer
+          key={`${sourceId}:changes`}
+          envId={envId}
+          source={selected}
+          onClose={closeSource}
+        />
+      )}
+      {selected && showing !== "changes" && (
         <SourceDrawer
           key={sourceId}
           envId={envId}
@@ -141,4 +190,7 @@ SourcesTable.propTypes = {
   envId: PropTypes.string.isRequired,
   sources: PropTypes.array.isRequired,
   generation: PropTypes.object,
+  // Whether this person can review a changed file, and why not right now.
+  canReview: PropTypes.bool,
+  reviewHold: PropTypes.string,
 };

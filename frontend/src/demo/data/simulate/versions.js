@@ -80,6 +80,22 @@ const setDefault = withEnv((env, { params }) => {
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+const joined = (parts) => ({
+  added: parts.flatMap((part) => part?.added ?? []),
+  removed: parts.flatMap((part) => part?.removed ?? []),
+  changed: [...new Set(parts.flatMap((part) => part?.changed ?? []))],
+});
+// Several versions apart: every step's changes, one after another.
+const mergeDiffs = (diffs) => ({
+  contract: {
+    tools: joined(diffs.map((one) => one.contract?.tools)),
+    rules: joined(diffs.map((one) => one.contract?.rules)),
+  },
+  sub_goals: {},
+  actors: {},
+  files: joined(diffs.map((one) => one.files)),
+});
+
 const diff = withEnv((env, { params, query }) => {
   const versions = env[`${params.piece}Versions`] ?? [];
   const version = versions.find((one) => one.id === params.version_id);
@@ -87,22 +103,34 @@ const diff = withEnv((env, { params, query }) => {
   const against =
     versions.find((one) => one.id === query.against) ??
     versions.find((one) => one.n === version.n - 1);
-  if (params.piece === "suite" && against) {
+  if (!against) return { summary: version.summary, diff: null };
+  if (params.piece === "suite") {
     const { added, edited } = suiteChanges(env, against.n, version.n);
-    const named = (one) => ({ key: one.key, name: one.name });
     return {
       summary: `${plural(added.length, "scenario")} added, ${edited.length} edited`,
       diff: {
-        added: added.map(named),
+        added: added.map((one) => one.key),
         removed: [],
-        edited: edited.map((one) => ({
-          ...named(one),
-          fields: ["expected outcome"],
-        })),
+        changed: Object.fromEntries(
+          edited.map((one) => [one.key, ["ideal_outcome"]]),
+        ),
       },
     };
   }
-  return { summary: version.summary, diff: null };
+  if (params.piece === "agent") {
+    return {
+      summary: version.summary,
+      diff: { source: version.commit !== against.commit, variables: {} },
+    };
+  }
+  return {
+    summary: version.summary,
+    diff: mergeDiffs(
+      versions
+        .filter((one) => one.n > against.n && one.n <= version.n)
+        .map((one) => one.diff ?? {}),
+    ),
+  };
 });
 
 const members = withEnv((env, { params, query }) => {

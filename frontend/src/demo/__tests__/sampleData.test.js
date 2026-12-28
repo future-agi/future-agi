@@ -73,4 +73,31 @@ describe("sample data", () => {
     expect(live.run.counts.passed).toBe(row.outcome_passed);
     expect(live.run.counts.total).toBe(row.calls);
   });
+
+  // Last: it changes the sample data.
+  it("turns accepted source changes into versions that History lists", () => {
+    const base = `/simulate/api/harness-environments/${store.id}`;
+    const file = get(`${base}/sources/`).sources.find(
+      (one) => one.changed_upstream,
+    );
+    const path = `${base}/sources/${file.source_id}/changes/`;
+    const review = get(path);
+    const cited = file.used_by.map((one) => one.scenario_key);
+    review.stale.forEach((one) => expect(cited).toContain(one.scenario_key));
+
+    const body = {
+      accepted: [...review.changes, ...review.stale].map((one) => one.id),
+      expected_environment_version_id: review.expected_environment_version_id,
+    };
+    const saved = answer("post", `${path}accept/`, {}, body);
+    const versions = get(`${base}/versions/`);
+    expect(versions.environment[0]).toMatchObject({
+      id: saved.data.environment_version.id,
+      is_default: true,
+    });
+    expect(versions.suite[0].id).toBe(saved.data.suite_version.id);
+    expect(versions.suite[0].scenario_count).toBe(40);
+    expect(get(path).changes).toEqual([]);
+    expect(answer("post", `${path}accept/`, {}, body).status).toBe(409);
+  });
 });

@@ -60,6 +60,16 @@ const version = (envKey, piece, n, { days, by, summary, ...rest }) => ({
 const versions = (envKey, piece, list) =>
   list.map((one, i) => version(envKey, piece, i + 1, one));
 
+/** Adds the next version of a piece and makes it the one runs use. */
+export const addVersion = (env, piece, spec) => {
+  const list = env[`${piece}Versions`];
+  const next = version(env.key, piece, list.at(-1).n + 1, { days: 0, ...spec });
+  list.push(next);
+  env.defaults = { ...env.defaults, [piece]: next.n };
+  env.updatedAt = next.at;
+  return next;
+};
+
 const EVALS = {
   chat: [
     ["Task completed", "Did the customer get the right outcome?", true],
@@ -259,24 +269,33 @@ export const store = environment("store", {
     },
   ]),
   environmentVersions: versions("store", "environment", [
-    { days: 40, by: "Builder", summary: "First build", changes: [] },
+    { days: 40, by: "Builder", summary: "First build" },
     {
       days: 27,
       by: "Priya Shah",
       summary: "Added the carrier's scans",
-      changes: ["track_parcel added", "shipments table added"],
+      diff: { contract: { tools: { added: ["track_parcel"] } } },
     },
     {
       days: 15,
       by: "Marcus Reid",
       summary: "Orders from November loaded",
-      changes: ["orders 310 → 340 rows"],
+      diff: { files: { changed: ["orders.csv"] } },
     },
     {
       days: 3,
       by: "Priya Shah",
       summary: "Refund policy file updated",
-      changes: ["1 rule changed", "check_refund_policy reads the new file"],
+      diff: {
+        contract: {
+          tools: { changed: ["check_refund_policy"] },
+          rules: {
+            removed: ["Refund only within 14 days of delivery."],
+            added: ["Refund only within 30 days of delivery."],
+          },
+        },
+        files: { changed: ["returns-policy.pdf"] },
+      },
     },
   ]),
   suiteVersions: versions("store", "suite", [
@@ -511,12 +530,12 @@ export const clinic = environment("clinic", {
     },
   ]),
   environmentVersions: versions("clinic", "environment", [
-    { days: 27, by: "Builder", summary: "First build", changes: [] },
+    { days: 27, by: "Builder", summary: "First build" },
     {
       days: 10,
       by: "Marcus Reid",
       summary: "Evening slots added",
-      changes: ["slots 160 → 210 rows"],
+      diff: { files: { changed: ["slots.csv"] } },
     },
   ]),
   suiteVersions: versions("clinic", "suite", [
@@ -676,7 +695,6 @@ export const picking = environment("picking", {
       days: 5,
       by: "Marcus Reid",
       summary: "Built from the container image",
-      changes: [],
     },
   ]),
   suiteVersions: versions("picking", "suite", [

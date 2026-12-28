@@ -118,6 +118,8 @@ describe("api surface contract", () => {
       "/accounts/organization/audit-logs/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/",
       "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/",
+      "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/",
+      "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/accept/",
       "/simulate/api/rl-access/ready/{suite_release_id}/",
       "/simulate/v3/test-executions/{test_execution_id}/comparison-mark/",
     ]);
