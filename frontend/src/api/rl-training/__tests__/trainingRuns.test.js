@@ -130,8 +130,9 @@ describe("training runs adapters", () => {
         basis: "held_out",
         baseline: "tr_a",
         delta: 0.3,
-        verdict: "improved",
-        training: { delta: 0.2, verdict: "improved" },
+        verdict: null,
+        verdict_reason: "reward_versions_differ",
+        training: { delta: 0.2, verdict: "improved", verdict_reason: null },
       },
       counts: { better: 1, worse: 0, same: 0, too_few: 0 },
       scenarios: [
@@ -161,8 +162,9 @@ describe("training runs adapters", () => {
     expect(compare.headline).toEqual({
       basis: "held_out",
       delta: 0.3,
-      verdict: "improved",
-      training: { delta: 0.2, verdict: "improved", fewestScored: 1 },
+      verdict: null,
+      verdictReason: "reward_versions_differ",
+      training: { delta: 0.2, verdict: "improved", verdictReason: null },
     });
     expect(compare.counts).toEqual({ better: 1, worse: 0 });
     expect(compare.scenarios[0]).toEqual({
@@ -240,16 +242,20 @@ describe("training runs adapters", () => {
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("runs/"), {
         params: { page: 1, page_size: 10 },
+        signal: expect.any(AbortSignal),
       }),
     );
     renderHook(() => useTrainingRun(rid, "tr_r1"), { wrapper });
     await waitFor(() =>
-      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/")),
+      expect(axios.get).toHaveBeenCalledWith(u("runs/tr_r1/"), {
+        signal: expect.any(AbortSignal),
+      }),
     );
     renderHook(() => useCompare(rid, ["tr_r1", "tr_r2"]), { wrapper });
     await waitFor(() =>
       expect(axios.get).toHaveBeenCalledWith(u("compare/"), {
         params: { runs: "tr_r1,tr_r2" },
+        signal: expect.any(AbortSignal),
       }),
     );
   });

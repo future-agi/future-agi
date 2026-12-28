@@ -83,6 +83,25 @@ describe("the changes summary", () => {
     expect(http.get.mock.calls[0][1].params).not.toHaveProperty("seen_at");
   });
 
+  it("keeps its count while it asks again, for the same project alone", async () => {
+    answer({ changes: 4, moved: 1, new_since_last_visit: 4, tooltip: "" });
+    const client = new QueryClient();
+    const { result, rerender } = renderHook(({ id }) => useChangesSummary(id), {
+      initialProps: { id: "p1" },
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.summary).not.toBeNull());
+    // The next answer never comes.
+    http.get.mockReturnValue(new Promise(() => {}));
+    act(() => markChangesSeen("p1", SEEN));
+    await waitFor(() => expect(http.get).toHaveBeenCalledTimes(2));
+    expect(result.current.summary).toMatchObject({ changes: 4 });
+    rerender({ id: "p2" });
+    expect(result.current.summary).toBeNull();
+  });
+
   it("asks for the changes after the last visit, and counts those", async () => {
     markChangesSeen("p1", SEEN);
     answer({ changes: 4, moved: 1, new_since_last_visit: 1, tooltip: "" });

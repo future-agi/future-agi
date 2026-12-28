@@ -168664,7 +168664,8 @@ export const getTracerTopicsAlertsLevelListUrl = (
  * What an alert on the topic would judge if it was saved now: the
 measure as the hourly check reads it, on how many days and how far from
 its line it must be, or that the topic holds too few sessions to judge.
-Without a line, also the goal to start one from.
+For a count, and for a rate without a line, also the goal to start one
+from.
  */
 export const tracerTopicsAlertsLevelList = async (
   params: TracerTopicsAlertsLevelListParams,

@@ -11,7 +11,7 @@ from typing import Any
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from tfc.temporal import temporal_activity
@@ -883,6 +883,18 @@ def _replay_import_chunk(receipt, dataset_id):
     }
 
 
+def _next_row_order(dataset_id) -> int:
+    """The number after the dataset's last row, a deleted one too. Locks the
+    dataset row until the caller's transaction ends, and reads the primary."""
+    from model_hub.models.develop_dataset import Dataset, Row
+
+    datasets = Dataset.no_workspace_objects.using("default")
+    list(datasets.select_for_update(no_key=True).filter(pk=dataset_id).values("pk"))
+    rows = Row.all_objects.using("default").filter(dataset_id=dataset_id)
+    last = rows.aggregate(last=Max("order"))["last"]
+    return 0 if last is None else last + 1
+
+
 def _write_span_rows_and_cells(
     span_ids,
     dataset_id,
@@ -978,8 +990,6 @@ def _write_span_rows_and_cells(
     rows_to_create = []
     cells_to_create = []
 
-    rows_count = Row.objects.filter(dataset_id=dataset_id, deleted=False).count()
-
     needs_child_spans = any(
         _mapping_field_name(m) == "child_spans" for m in column_span_mapping_data
     )
@@ -1025,7 +1035,7 @@ def _write_span_rows_and_cells(
         if isinstance(source_context, dict)
         else {}
     )
-    for i, observation_span in enumerate(observation_spans):
+    for observation_span in observation_spans:
         metadata = dict(base_metadata)
         source_trace_id = observation_span.get("trace_id")
         if source_trace_id not in (None, ""):
@@ -1038,7 +1048,6 @@ def _write_span_rows_and_cells(
         row = Row(
             id=uuid.uuid4(),
             dataset_id=dataset_id,
-            order=rows_count + i,
             metadata=metadata,
         )
         rows_to_create.append(row)
@@ -1046,6 +1055,11 @@ def _write_span_rows_and_cells(
     with transaction.atomic():
         if before_write is not None:
             before_write()
+        # Chunks of one export are written side by side: each takes its row
+        # numbers with the dataset locked, so no two rows get the same one.
+        first = _next_row_order(dataset_id)
+        for order, row in enumerate(rows_to_create, start=first):
+            row.order = order
 
         receipt = None
         if import_chunk_identity is not None:

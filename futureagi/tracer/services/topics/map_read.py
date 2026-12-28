@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import math
+import re
 import threading
 import time
 import uuid
@@ -188,6 +189,11 @@ FULL_POINTS = 6000
 FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
+# A longer summary may run on to here to end with a sentence, one of at least
+# SENTENCE_MIN. A full stop within a number or a name ends none.
+SENTENCES_CHARS = 240
+SENTENCE_MIN = 40
+SENTENCE_END = re.compile(r"[.!?][\"'”’)]*(?=\s|$)|[。！？]")
 EDGE_RMS = 1.6
 RADIUS_RMS = 1.25
 RADIUS_MIN, RADIUS_MAX = 0.6, 4.0
@@ -281,6 +287,24 @@ def short_summary(text: str | None, chars: int = SUMMARY_CHARS) -> str:
     room = text[:chars]
     at_word = room.rsplit(None, 1)[0].rstrip(" ,·:;-")
     return f"{at_word if 2 * len(at_word) > chars else room}…"
+
+
+def dot_summary(text: str | None) -> str:
+    """What a dot's card says of its unit: the whole summary when it is short,
+    else its sentences that end within ``SENTENCES_CHARS``, so that it does not
+    stop in the middle of one; cut at a word (``short_summary``) where no
+    sentence ends in time."""
+    text = (text or "").strip()
+    if len(text) <= SUMMARY_CHARS:
+        return text
+    ends = [
+        found.end()
+        for found in SENTENCE_END.finditer(text)
+        if found.end() <= SENTENCES_CHARS
+    ]
+    if ends and ends[-1] >= SENTENCE_MIN:
+        return text[: ends[-1]]
+    return short_summary(text)
 
 
 def _day(at: datetime) -> str:
@@ -765,7 +789,8 @@ def _felt(topic: str, feeling: str) -> Q:
 def _short_counts(project, window) -> list[tuple]:
     """The units of ``window`` that fell short, by what the AI did and what
     was asked for (``LINK_LENS``): ``(did topic id, asked topic id, units, of
-    them with no error logged)``, for ``_quiet_failures``."""
+    them with no error logged)``, for ``_quiet_failures``. A topic id is None
+    where the unit is in none."""
     from django.db.models import FilteredRelation
 
     from tracer.services.topics import store
@@ -787,7 +812,8 @@ def _short_counts(project, window) -> list[tuple]:
         store.facts(project, window=window)
         .filter(fell_short)
         .annotate(did=sorted_in("did"), asked=sorted_in(LINK_LENS["did"]))
-        .filter(did__topic_id__isnull=False)
+        # Those in none of the groups too (Other).
+        .filter(did__id__isnull=False)
         .order_by()
         .values_list("did__topic_id", "asked__topic_id")
         .annotate(short=Count("id"), silent=Count("id", filter=Q(silent_failure=True)))
@@ -829,15 +855,16 @@ def _note_quiet(project, had: bool) -> None:
 
 
 def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
-    """``{"n", "name", "share"}``: the week's units that failed with no error
-    logged (a fact's ``silent_failure``, in the rows ``short_counts`` gives:
-    ``_short_counts``) in the groups whose region says so, and the request
-    most of them came with (``LINK_LENS``) with its share of them; no name
-    where most came with none of the topics. None without such a group, and
-    nothing is counted then. A group gets that region from a part of its
-    units, so its size counts the ones that went well too. One given it when
-    it was named ("Said done while it said pending") is of that failure: every
-    unit in it that fell short counts."""
+    """``{"n", "name", "share", "groups"}``: the week's units that failed with
+    no error logged (a fact's ``silent_failure``, in the rows ``short_counts``
+    gives: ``_short_counts``), in every group and in Other, the request most
+    of them came with (``LINK_LENS``) with its share of them, and how many
+    each group has; no name where most came with none of the topics. None
+    without a group whose region says so, and nothing is counted then. A group
+    gets that region from a part of its units, so its size counts the ones
+    that went well too. One given it when it was named ("Said done while it
+    said pending") is of that failure: every unit in it that fell short
+    counts."""
     from tracer.models.topics import Topic
 
     groups = {
@@ -848,12 +875,19 @@ def _quiet_failures(project, clusters, short_counts, resolve) -> dict | None:
         return None
     named_so = {resolve(pk) for pk in _named_quiet(project)}
     asked: Counter = Counter()
+    of_group: Counter = Counter()
     for did_topic, asked_topic, short, silent in short_counts():
-        group = resolve(str(did_topic))
+        group = resolve(str(did_topic)) if did_topic else OTHER
         n = short if group in named_so else silent
-        if group in groups and n:
+        if n:
+            of_group[group] += n
             asked[str(asked_topic) if asked_topic else OTHER] += n
-    found: dict[str, Any] = {"n": sum(asked.values()), "name": None, "share": 0.0}
+    found: dict[str, Any] = {
+        "n": sum(asked.values()),
+        "name": None,
+        "share": 0.0,
+        "groups": dict(of_group),
+    }
     if not found["n"]:
         return found
     top, most = min(asked.items(), key=lambda pair: (-pair[1], pair[0]))
@@ -2842,7 +2876,7 @@ def _build(
             "placed": _recent(position, row.get("fact__read_at"), layout),
             # Without skill file-read evidence (nonspan_attributes).
             "attrs": dict(nonspan_attributes(row.get("fact__attrs") or {})),
-            "summary": short_summary(row.get("fact__summary")),
+            "summary": dot_summary(row.get("fact__summary")),
             "sessions": round(size / dots, 1),
             "lobe_id": None,
             "sub_topic_id": sub,
@@ -2951,6 +2985,11 @@ def _build(
         if lens == "did"
         else None
     )
+    if quiet:
+        # Beside its share unresolved: many a quiet failure ended partly, so a
+        # group can be painted for them with few unresolved.
+        for cluster in clusters:
+            cluster["quiet"] = quiet["groups"].get(cluster["id"], 0)
     meta["answer"] = answer(
         lens, clusters, meta["unit_label"], standouts, quiet, meta["all_change"]
     )

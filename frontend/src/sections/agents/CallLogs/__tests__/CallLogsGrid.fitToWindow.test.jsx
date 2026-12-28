@@ -66,16 +66,12 @@ vi.mock("src/hooks/use-ag-theme", async (importOriginal) => ({
 vi.mock("src/sections/agents/helper", async (importOriginal) => ({
   ...(await importOriginal()),
   getCallLogsColumnDefs: () => [],
+}));
+vi.mock("src/api/agents/callLogs", async (importOriginal) => ({
+  ...(await importOriginal()),
   prefetchCallLogs: vi.fn(),
   useCallLogs: (...args) => useCallLogsMock(...args),
 }));
-vi.mock(
-  "src/sections/agents/store/agentDetailsStore",
-  async (importOriginal) => ({
-    ...(await importOriginal()),
-    useAgentDetailsStore: () => ({ selectedVersion: "version-1" }),
-  }),
-);
 vi.mock("src/sections/agents/store", async (importOriginal) => ({
   ...(await importOriginal()),
   useShallowToggleAnnotationsStore: (selector) =>

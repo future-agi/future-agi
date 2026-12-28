@@ -330,6 +330,7 @@ def test_filter_mode_api_returns_signed_continuation_and_accepts_it(monkeypatch)
     queue = SimpleNamespace(
         id="a2f1c9d0-0000-4000-8000-000000000010",
         workspace=None,
+        is_default=False,
     )
     organization = SimpleNamespace(id="a2f1c9d0-0000-4000-8000-000000000020")
     user = SimpleNamespace(

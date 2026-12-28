@@ -24,8 +24,17 @@ const PULLED_SHARE = 0.95;
 const KEY_STEP = 40;
 const NARROW = 480;
 
-const usualIn = (room) =>
-  Math.max(LEAST, Math.min(MOST, Math.round(room * SHARE)));
+// So much of what the page behind says is worth leaving in sight.
+const READABLE = 480;
+
+/** The usual width. `page`: where the page behind begins, and where in it its
+ * words do. Where too little of those would be left, the screen covers the
+ * page from its own edge, instead of cutting it somewhere in the middle. */
+const usualIn = (room, page) => {
+  const usual = Math.max(LEAST, Math.min(MOST, Math.round(room * SHARE)));
+  const cuts = page && room - usual - page.words < READABLE;
+  return cuts ? Math.max(usual, Math.round(room - page.left)) : usual;
+};
 const mostIn = (room) => Math.round(room * PULLED_SHARE);
 
 /** What Tab stops at in the screen, in its order: only what one sees. */
@@ -101,7 +110,8 @@ Grip.propTypes = {
  * `width="narrow"`: beside a panel, 480 px. `addressed`: the opener has the
  * session in its own address or in its own step of the history, and closes it
  * itself when somebody goes back. `ariaLabel`: what a screen reader calls it,
- * for an opener that says why it is open (`notice`).
+ * for an opener that says why it is open (`notice`). `page`: how far from the
+ * left the opener's page begins, and its words do, in px (usualIn).
  */
 const TracesDrawer = ({
   open,
@@ -110,6 +120,7 @@ const TracesDrawer = ({
   width = "wide",
   addressed = false,
   ariaLabel = "Session",
+  page = null,
   ...props
 }) => {
   // The screen, once it is there: it comes a moment after the drawer.
@@ -121,7 +132,7 @@ const TracesDrawer = ({
   const { width: pulled, setWidth } = useScreenChoices();
   const whole = room < WHOLE_BELOW;
   const most = mostIn(room);
-  let px = Math.min(pulled ?? usualIn(room), most);
+  let px = pulled === null ? usualIn(room, page) : Math.min(pulled, most);
   if (width === "narrow") px = Math.min(NARROW, room);
   else if (whole) px = room;
   const pull = (next) =>
@@ -225,6 +236,10 @@ TracesDrawer.propTypes = {
   width: PropTypes.oneOf(["wide", "narrow"]),
   addressed: PropTypes.bool,
   ariaLabel: PropTypes.string,
+  page: PropTypes.shape({
+    left: PropTypes.number.isRequired,
+    words: PropTypes.number.isRequired,
+  }),
 };
 
 export default TracesDrawer;

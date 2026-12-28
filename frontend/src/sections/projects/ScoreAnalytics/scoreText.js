@@ -557,6 +557,19 @@ export function whereMissing({ status }) {
     : "";
 }
 
+/** Which scored traces the groups are of, where a range holds more than one
+ * read covers; "" where it is all of them. */
+export function whereCounted({ traces, scored_traces: scored, ...where }) {
+  return [
+    scored > traces &&
+      `From the latest ${traces.toLocaleString()} of ${scored.toLocaleString()} scored traces.`,
+    where.before_left_out &&
+      "The period before is left out: together they are too many to sort.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** How far one person is from the others on the same things: "0.8 stars below
  * the others on the 34 they share". "" for the rest. */
 export function apartText(apart, { label, kind }, scale) {

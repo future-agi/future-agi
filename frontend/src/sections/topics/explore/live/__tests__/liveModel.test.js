@@ -1020,6 +1020,7 @@ describe("the toolbar's menus", () => {
         { id: "want", name: "What users want", count: 12 },
         { id: "short", name: "Where AI falls short", count: 1 },
         { id: "plan", name: "Plan tier", count: null },
+        { id: "feel", name: "How users feel", count: 3 },
       ],
       config,
     );
@@ -1030,6 +1031,8 @@ describe("the toolbar's menus", () => {
         "1 topic",
       ],
       ["Your grouping: by plan tier", "Sorting"],
+      // Its page lists the requests by feeling: "3 topics" named none of them.
+      ["Groups every run by how the user felt at the end", null],
     ]);
   });
 
