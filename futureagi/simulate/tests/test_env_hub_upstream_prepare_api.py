@@ -178,7 +178,7 @@ def test_prepare_request_serializer_strict_validation() -> None:
             "code": "BYO_ONLY",
             "statusCode": 409,
             "hint": "Import locally",
-            "cli_command": "fi alk env import hf://datasets/a/b@" + VALID_SHA,
+            "cli_command": "alk env import hf://datasets/a/b@" + VALID_SHA,
             "license_spdx": "CC-BY-NC-4.0",
         }
     )
@@ -350,7 +350,8 @@ def test_prepare_returns_409_byo_only_for_tier3_with_zero_server_fetch() -> None
     assert fetch_called is False
     data = resp.json()
     assert data["code"] == "BYO_ONLY"
-    assert "fi alk env import" in data["hint"]
+    assert "alk env import" in data["hint"]
+    assert "fi alk" not in data["hint"]
 
 
 @override_settings(

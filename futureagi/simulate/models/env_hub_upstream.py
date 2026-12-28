@@ -84,6 +84,13 @@ class EnvHubUpstreamPin(BaseModel):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    certifying_version = models.ForeignKey(
+        "simulate.EnvHubVersion",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     sealed_version = models.ForeignKey(
         "simulate.EnvHubVersion",
         null=True,
@@ -115,6 +122,13 @@ class EnvHubUpstreamPin(BaseModel):
                 condition=~Q(
                     tier=UpstreamStorageTier.BYO.value,
                     sealed_version__isnull=False,
+                ),
+            ),
+            models.CheckConstraint(
+                name="envhub_upstream_pin_tier3_no_certifying",
+                condition=~Q(
+                    tier=UpstreamStorageTier.BYO.value,
+                    certifying_version__isnull=False,
                 ),
             ),
             models.CheckConstraint(

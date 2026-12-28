@@ -2130,6 +2130,20 @@ def complete_env_hub_job(
             ]
         )
         schedule_job_sandbox_key_retirement(locked_job.id)
+        if locked_version is not None and locked_version.certification_status in (
+            EnvHubCertification.CERTIFIED.value,
+            EnvHubCertification.REJECTED.value,
+        ):
+            _reconcile_version_id = locked_version.id
+
+            def _reconcile_upstream_pin_post_cert() -> None:
+                from simulate.services.env_hub.importers.materialize import (
+                    reconcile_certified_version_by_id,
+                )
+
+                reconcile_certified_version_by_id(_reconcile_version_id)
+
+            transaction.on_commit(_reconcile_upstream_pin_post_cert)
         publisher_id = (
             locked_version.entry.publisher_id
             if locked_version is not None
@@ -2244,6 +2258,16 @@ def reconcile_env_hub_job_failure(job: HostedHarnessJob) -> None:
     locked_version.save(
         update_fields=["certification_status", "certification_report", "updated_at"]
     )
+    _rejected_version_id = locked_version.id
+
+    def _reconcile_rejected_upstream_pin() -> None:
+        from simulate.services.env_hub.importers.materialize import (
+            reconcile_certified_version_by_id,
+        )
+
+        reconcile_certified_version_by_id(_rejected_version_id)
+
+    transaction.on_commit(_reconcile_rejected_upstream_pin)
     if publisher_id is not None:
         dispatch_certification_on_commit(
             publisher_id=publisher_id,

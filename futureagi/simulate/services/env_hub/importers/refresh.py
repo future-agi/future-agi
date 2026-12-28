@@ -317,9 +317,40 @@ def sweep_stale_materializing_pins(
     *,
     now: datetime | None = None,
 ) -> int:
-    """Reset pins stuck in ``MATERIALIZING`` past ``stale_after_minutes`` back to ``POINTER``."""
+    """Reset stale ``MATERIALIZING`` / ``CERTIFYING`` pins and reconcile completed certifications."""
+    from simulate.models.env_hub import EnvHubCertification
+    from simulate.services.env_hub.importers.materialize import (
+        reconcile_certified_version,
+    )
+
     current_time = now if now is not None else timezone.now()
     cutoff = current_time - timedelta(minutes=stale_after_minutes)
+
+    # 1. Reconcile any CERTIFYING pin whose version already reached CERTIFIED or REJECTED.
+    certifying_pins = list(
+        EnvHubUpstreamPin.no_workspace_objects.select_related("certifying_version")
+        .filter(state=UpstreamPinState.CERTIFYING, deleted=False)
+    )
+    stale_cert_reset = 0
+    for cpin in certifying_pins:
+        cver = cpin.certifying_version
+        if cver is not None and cver.certification_status in (
+            EnvHubCertification.CERTIFIED.value,
+            EnvHubCertification.REJECTED.value,
+        ):
+            reconcile_certified_version(cver)
+        elif cver is None or cpin.updated_at <= cutoff:
+            EnvHubUpstreamPin.no_workspace_objects.filter(
+                pk=cpin.pk,
+                state=UpstreamPinState.CERTIFYING,
+            ).update(
+                certifying_version=None,
+                state=UpstreamPinState.POINTER,
+                updated_at=current_time,
+            )
+            stale_cert_reset += 1
+
+    # 2. Reset pins stuck in MATERIALIZING past stale_after_minutes.
     reset_count = EnvHubUpstreamPin.no_workspace_objects.filter(
         state=UpstreamPinState.MATERIALIZING,
         updated_at__lte=cutoff,
@@ -327,13 +358,16 @@ def sweep_stale_materializing_pins(
         state=UpstreamPinState.POINTER,
         updated_at=current_time,
     )
-    if reset_count:
+    total_reset = int(reset_count) + stale_cert_reset
+    if total_reset:
         logger.warning(
             "env_hub_upstream_stale_materializing_reset",
-            count=reset_count,
+            count=total_reset,
+            materializing_reset=int(reset_count),
+            certifying_reset=stale_cert_reset,
             stale_after_minutes=stale_after_minutes,
         )
-    return int(reset_count)
+    return total_reset
 
 
 def run_health_checks(

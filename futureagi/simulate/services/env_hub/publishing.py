@@ -912,6 +912,7 @@ def publish_version(
     is_public_byo_pointer = (
         visibility is EnvHubVisibility.PUBLIC
         and entry.publisher.handle == "upstream"
+        and publisher.tier in (Publisher.Tier.VERIFIED, Publisher.Tier.OFFICIAL)
         and decision.hosting is LicenseHosting.BYO_ONLY
         and decision.byo_only
         and locked_version.byo_only
@@ -921,6 +922,7 @@ def publish_version(
         and locked_version.answer_exposure == EnvHubAnswerExposure.PUBLIC_UPSTREAM.value
         and locked_version.environment_release_id is None
         and locked_version.suite_release_id is None
+        and locked_version.public_suite_release_id is None
     )
     if not decision.allows_visibility(visibility) and not is_public_byo_pointer:
         raise EnvHubPublishError(

@@ -749,6 +749,11 @@ class SandboxMaterializer(MaterializerPort):
 
             if version.certification_status == EnvHubCertification.CERTIFIED.value:
                 promote_sealed_version(pin, version)
+                from simulate.services.env_hub.importers.warm import (
+                    warm_on_certification_success,
+                )
+
+                warm_on_certification_success(version)
             else:
                 with transaction.atomic():
                     locked = (
@@ -758,15 +763,18 @@ class SandboxMaterializer(MaterializerPort):
                     )
                     if locked is not None:
                         locked.state = UpstreamPinState.CERTIFYING
+                        locked.certifying_version = version
                         locked.last_used_at = timezone.now()
                         locked.save(
                             update_fields=[
                                 "state",
+                                "certifying_version",
                                 "last_used_at",
                                 "updated_at",
                             ]
                         )
                         pin.state = locked.state
+                        pin.certifying_version = locked.certifying_version
                         pin.last_used_at = locked.last_used_at
 
             return version
@@ -791,6 +799,72 @@ class PrepareResult:
     error_extra: Mapping[str, Any] | None = None
 
 
+def reconcile_certified_version(
+    version: EnvHubVersion,
+) -> EnvHubUpstreamPin | None:
+    """Advance any CERTIFYING upstream pin linked to ``version`` on certification completion.
+
+    - ``CERTIFIED`` -> ``promote_sealed_version`` (clears ``certifying_version``, yanks
+      superseded pointer, sets ``SEALED``) followed by ``warm_on_certification_success``.
+    - ``REJECTED`` -> clears ``certifying_version`` and resets ``state`` back to ``POINTER``
+      (allowing retry or inspection without leaving the pin stuck forever).
+    """
+    status = version.certification_status
+    if status not in (
+        EnvHubCertification.CERTIFIED.value,
+        EnvHubCertification.REJECTED.value,
+    ):
+        return None
+
+    with transaction.atomic():
+        pin = (
+            EnvHubUpstreamPin.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("pointer_version", "pointer_version__entry", "sealed_version")
+            .filter(
+                certifying_version_id=version.pk,
+                state=UpstreamPinState.CERTIFYING,
+                deleted=False,
+            )
+            .first()
+        )
+        if pin is None:
+            return None
+
+        if status == EnvHubCertification.CERTIFIED.value:
+            promoted = promote_sealed_version(pin, version)
+        else:
+            pin.certifying_version = None
+            pin.state = UpstreamPinState.POINTER
+            pin.save(update_fields=["certifying_version", "state", "updated_at"])
+            return pin
+
+    try:
+        from simulate.services.env_hub.importers.warm import (
+            warm_on_certification_success,
+        )
+
+        warm_on_certification_success(version)
+    except Exception:
+        logger.warning(
+            "env_hub_upstream_post_cert_warm_failed",
+            version_id=str(version.pk),
+            exc_info=True,
+        )
+    return promoted
+
+
+def reconcile_certified_version_by_id(version_id: Any) -> EnvHubUpstreamPin | None:
+    """Load ``EnvHubVersion`` by PK and run ``reconcile_certified_version`` safely."""
+    version = (
+        EnvHubVersion.no_workspace_objects.select_related("entry", "entry__publisher")
+        .filter(pk=version_id, deleted=False)
+        .first()
+    )
+    if version is None:
+        return None
+    return reconcile_certified_version(version)
+
+
 def _byo_hint_for_pin(pin: EnvHubUpstreamPin) -> dict[str, str]:
     try:
         ref = pin_to_upstream_ref(pin)
@@ -800,8 +874,8 @@ def _byo_hint_for_pin(pin: EnvHubUpstreamPin) -> dict[str, str]:
         cli_ref = f"{pin.repo}@{pin.revision}"
         upstream_url = ""
     return {
-        "hint": f"Import locally with ALK: fi alk env import {cli_ref}",
-        "cli_command": f"fi alk env import {cli_ref}",
+        "hint": f"Import locally with ALK: alk env import {cli_ref}",
+        "cli_command": f"alk env import {cli_ref}",
         "upstream_url": upstream_url,
         "license_spdx": str(pin.upstream_license_spdx or ""),
     }
@@ -882,11 +956,23 @@ def prepare_upstream_entry(
             error_message="Environment not found.",
         )
 
-    # Tombstoned pins or yanked sealed versions ALWAYS return 410 WITHOUT bumping last_used_at.
+    # Reconcile CERTIFYING pin inline if its certifying_version already reached terminal state.
+    if (
+        pin.state == UpstreamPinState.CERTIFYING
+        and pin.certifying_version_id is not None
+    ):
+        reconciled = reconcile_certified_version_by_id(pin.certifying_version_id)
+        if reconciled is not None:
+            pin.refresh_from_db()
+
+    # Tombstoned pins or yanked/deleted sealed versions ALWAYS return 410 WITHOUT bumping last_used_at.
     if (
         pin.state == UpstreamPinState.TOMBSTONED
         or pin.tombstoned_at is not None
-        or (pin.sealed_version is not None and pin.sealed_version.yanked_at is not None)
+        or (
+            pin.sealed_version is not None
+            and (pin.sealed_version.yanked_at is not None or pin.sealed_version.deleted)
+        )
         or (
             version.yanked_at is not None
             and (pin.sealed_version_id is None or pin.sealed_version_id == version.pk)

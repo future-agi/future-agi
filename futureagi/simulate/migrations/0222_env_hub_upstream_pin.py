@@ -119,6 +119,16 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "certifying_version",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.SET_NULL,
+                        related_name="+",
+                        to="simulate.envhubversion",
+                    ),
+                ),
+                (
                     "sealed_version",
                     models.ForeignKey(
                         blank=True,
@@ -153,6 +163,13 @@ class Migration(migrations.Migration):
             constraint=models.CheckConstraint(
                 condition=~Q(sealed_version__isnull=False, tier=3),
                 name="envhub_upstream_pin_tier3_no_sealed",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="envhubupstreampin",
+            constraint=models.CheckConstraint(
+                condition=~Q(certifying_version__isnull=False, tier=3),
+                name="envhub_upstream_pin_tier3_no_certifying",
             ),
         ),
         migrations.AddConstraint(

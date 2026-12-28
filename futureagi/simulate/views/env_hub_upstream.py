@@ -68,8 +68,12 @@ class EnvHubUpstreamPrepareView(EnvHubPrivateAPIView):
             404: ApiTextErrorResponseSerializer,
             409: UpstreamPrepareErrorResponseSerializer,
             410: UpstreamPrepareErrorResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
+            422: ApiTextErrorResponseSerializer,
             429: ApiTextErrorResponseSerializer,
             501: ApiTextErrorResponseSerializer,
+            502: ApiTextErrorResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
         },
     )
     def post(self, request: Request, handle: str, name: str) -> Response:

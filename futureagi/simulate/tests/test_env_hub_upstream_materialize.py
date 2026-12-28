@@ -581,3 +581,144 @@ def test_lazy_default_materializer_registration() -> None:
         assert isinstance(get_default_materializer(), SandboxMaterializer)
     finally:
         register_materializer(None)
+
+
+@pytest.mark.django_db
+def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejection() -> None:
+    """N-P0-1: real PENDING -> CERTIFIED -> SEALED (+ warm) and PENDING -> REJECTED -> POINTER + stale sweep."""
+    from datetime import timedelta
+    from django.utils import timezone as _tz
+
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+    )
+    from simulate.services.env_hub.importers.materialize import (
+        reconcile_certified_version,
+    )
+    from simulate.services.env_hub.importers.refresh import (
+        sweep_stale_materializing_pins,
+    )
+
+    pub = ensure_upstream_publisher()
+
+    # 1. PENDING -> CERTIFIED -> SEALED (+ warm_on_certification_success called)
+    pin_ok = _make_pin(
+        repo="FineEnvs/async-cert-ok",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+    )
+    entry_ok = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-async-cert-ok",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Async Cert OK",
+    )
+    pending_ver = EnvHubVersion.objects.create(
+        entry=entry_ok,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.PENDING,
+    )
+    archive_ok = _build_valid_harbor_archive(
+        repo="FineEnvs/async-cert-ok",
+        handle="upstream",
+        env_name="harbor-async-cert-ok",
+    )
+    mat_ok = SandboxMaterializer(submit_fn=lambda **_kw: (pending_ver, None))
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            mat_ok.execute_materialization(
+                pin_ok, archive_bytes_provider=lambda _p: archive_ok
+            )
+
+    pin_ok.refresh_from_db()
+    assert pin_ok.state == UpstreamPinState.CERTIFYING
+    assert pin_ok.certifying_version_id == pending_ver.id
+    assert pin_ok.sealed_version_id is None
+
+    # Simulate async certifier marking version CERTIFIED
+    pending_ver.certification_status = EnvHubCertification.CERTIFIED
+    pending_ver.certified_at = _tz.now()
+    pending_ver.environment_digest = "sha256:" + ("e" * 64)
+    pending_ver.suite_digest = "sha256:" + ("s" * 64)
+    pending_ver.save(
+        update_fields=[
+            "certification_status",
+            "certified_at",
+            "environment_digest",
+            "suite_digest",
+            "updated_at",
+        ]
+    )
+    with patch(
+        "simulate.services.env_hub.importers.warm.warm_on_certification_success"
+    ) as mock_warm:
+        promoted = reconcile_certified_version(pending_ver)
+
+    assert promoted is not None
+    pin_ok.refresh_from_db()
+    assert pin_ok.state == UpstreamPinState.SEALED
+    assert pin_ok.sealed_version_id == pending_ver.id
+    assert pin_ok.certifying_version_id is None
+    mock_warm.assert_called_once_with(pending_ver)
+
+    # 2. PENDING -> REJECTED -> POINTER (no stuck CERTIFYING)
+    pin_rej = _make_pin(
+        repo="FineEnvs/async-cert-rej",
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.CERTIFYING,
+    )
+    entry_rej = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-async-cert-rej",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Async Cert Rejected",
+    )
+    rej_ver = EnvHubVersion.objects.create(
+        entry=entry_rej,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.REJECTED,
+    )
+    pin_rej.certifying_version = rej_ver
+    pin_rej.save(update_fields=["certifying_version", "updated_at"])
+
+    reconcile_certified_version(rej_ver)
+    pin_rej.refresh_from_db()
+    assert pin_rej.state == UpstreamPinState.POINTER
+    assert pin_rej.certifying_version_id is None
+
+    # 3. Stale CERTIFYING pin past TTL is swept back to POINTER
+    pin_stale = _make_pin(
+        repo="FineEnvs/async-cert-stale",
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.CERTIFYING,
+    )
+    EnvHubUpstreamPin.no_workspace_objects.filter(pk=pin_stale.pk).update(
+        updated_at=_tz.now() - timedelta(hours=3)
+    )
+    reset = sweep_stale_materializing_pins(stale_after_minutes=60)
+    assert reset >= 1
+    pin_stale.refresh_from_db()
+    assert pin_stale.state == UpstreamPinState.POINTER
+    assert pin_stale.certifying_version_id is None

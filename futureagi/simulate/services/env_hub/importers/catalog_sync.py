@@ -547,10 +547,17 @@ def promote_sealed_version(
 
     now = timezone.now()
     locked_pin.sealed_version = sealed_version
+    locked_pin.certifying_version = None
     locked_pin.state = UpstreamPinState.SEALED
     locked_pin.last_used_at = now
     locked_pin.save(
-        update_fields=["sealed_version", "state", "last_used_at", "updated_at"]
+        update_fields=[
+            "sealed_version",
+            "certifying_version",
+            "state",
+            "last_used_at",
+            "updated_at",
+        ]
     )
 
     pointer = locked_pin.pointer_version
