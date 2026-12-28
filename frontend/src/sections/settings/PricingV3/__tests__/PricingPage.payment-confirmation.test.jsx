@@ -463,6 +463,27 @@ describe("a plan that the company has already", () => {
     expect(messages().join(" ")).not.toContain("not charged");
   });
 
+  // The page still shows the plan from before the change.
+  it("says nothing about a charge after a change that went through", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(() =>
+      Promise.resolve({
+        data: { result: { action: "updated", plan: "business" } },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() =>
+      expect(messages()).toEqual([
+        "Plan updated successfully!",
+        "Your company has this plan now.",
+      ]),
+    );
+  });
+
   // Paid in the other tab, after the notice was closed and the page loaded again.
   it("says nothing about a charge after the bank has asked", async () => {
     at("");

@@ -1871,6 +1871,7 @@ export default function PricingPage() {
         !bankPayment &&
         !isPlanDue &&
         !hasOpenCharge();
+      if (result?.action !== "unchanged") noteOpenCharge();
       // Chosen again, or another plan, while the page still waited.
       endPurchase();
       endBankPayment(result);

@@ -41,8 +41,8 @@ export function readPurchase() {
   }
 }
 
-// A plan was chosen here and nobody could say whether it was paid. When the server
-// then finds the plan there, it can have been this very purchase.
+// A plan was chosen here and was paid, or can have been. When the server then finds
+// the plan there, it can be from this very purchase.
 const OPEN_CHARGE_KEY = "plan-charge-unknown";
 
 export function noteOpenCharge() {
