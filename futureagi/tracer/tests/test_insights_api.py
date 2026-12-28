@@ -740,7 +740,11 @@ def test_topics_rollout_leaves_saved_insights_reports_unchanged(
     baseline = read_reports(topics=False, hub=False)
     listing, detail, report, page = baseline
     [item] = listing["configs"]
-    assert item == {key: value for key, value in detail.items() if key != "runs"}
+    # Only the report's own read carries its run history and run total.
+    assert item == {
+        key: value for key, value in detail.items() if key not in ("runs", "run_count")
+    }
+    assert detail["run_count"] == 1
     assert detail["runs"] == [item["latest_run"]]
     assert item["latest_run"]["id"] == report["id"] == str(run.pk)
     [unit] = page["units"]
@@ -857,7 +861,8 @@ def test_report_history_exposes_total_run_count_and_pager_beyond_50(
 
     del_resp = auth_client.delete(f"{CONFIGS}{config.id}/")
     assert del_resp.status_code == 200
-    deleted_total = InsightRun.objects.filter(config=config, deleted=True).count()
+    # The default manager hides soft-deleted rows.
+    deleted_total = InsightRun.all_objects.filter(config=config, deleted=True).count()
     assert deleted_total == cfg_result["run_count"]
 
 
