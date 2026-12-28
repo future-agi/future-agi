@@ -13,7 +13,18 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import BigIntegerField, Case, Count, F, Q, Sum, Value, When
+from django.db.models import (
+    BigIntegerField,
+    BooleanField,
+    Case,
+    Count,
+    Expression,
+    F,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -22,7 +33,13 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.sql_query import SavedSQLQuery, SQLExecution
 
-from .access import AccessDenied, Actor, authorization_fingerprint, authorize
+from .access import (
+    AccessDenied,
+    Actor,
+    authorization_fingerprint,
+    authorize,
+    authorize_access,
+)
 from .catalog import (
     CATALOG_VERSION,
     EVAL_CONFIG_LIMIT_MESSAGE,
@@ -737,9 +754,25 @@ def confirm_stopped(job_id):
 
 
 def saved_queries(actor, project_id):
-    authorize(actor, project_id)
-    return SavedSQLQuery.no_workspace_objects.filter(project_id=project_id).filter(
-        Q(created_by_id=actor.user_id) | Q(visibility="project")
+    access = authorize_access(actor, project_id)
+    is_owner = Case(
+        When(created_by_id=actor.user_id, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+    # Every listed row is owned or project-shared, so a shared-query manager
+    # may manage all of them; anyone else only their own, and only with write.
+    can_manage: Expression
+    if not access.can_write:
+        can_manage = Value(False, output_field=BooleanField())
+    elif access.manages_shared:
+        can_manage = Value(True, output_field=BooleanField())
+    else:
+        can_manage = is_owner
+    return (
+        SavedSQLQuery.no_workspace_objects.filter(project_id=project_id)
+        .filter(Q(created_by_id=actor.user_id) | Q(visibility="project"))
+        .annotate(is_owner=is_owner, can_manage=can_manage)
     )
 
 
@@ -756,7 +789,7 @@ def saved_query(actor, project_id, saved_id):
 def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours):
     project = authorize(actor, project_id, write=True)
     validate(sql)
-    return SavedSQLQuery.no_workspace_objects.create(
+    saved = SavedSQLQuery.no_workspace_objects.create(
         project=project,
         created_by_id=actor.user_id,
         name=name,
@@ -765,6 +798,10 @@ def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours)
         chart=chart,
         window_hours=window_hours,
     )
+    # The creator owns and manages it, as the saved_queries annotations say.
+    for flag in ("is_owner", "can_manage"):
+        setattr(saved, flag, True)
+    return saved
 
 
 def update_saved(
@@ -781,8 +818,13 @@ def update_saved(
     """Rename/re-query a saved query; an omitted setting keeps its saved value."""
     authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
-    if saved.created_by_id != actor.user_id:
-        raise AccessDenied("Only the query owner can edit it. Save a copy instead.")
+    if not saved.can_manage:
+        raise AccessDenied(
+            "Only the query owner or a workspace admin can edit it. "
+            "Save a copy instead."
+        )
+    if not saved.is_owner and visibility not in (None, "project"):
+        raise AccessDenied("Only the query owner can change who can open it.")
     validate(sql)
     saved.name, saved.sql = name, sql
     changed = ["name", "sql"]
@@ -801,8 +843,8 @@ def update_saved(
 def delete_saved(actor, project_id, saved_id):
     authorize(actor, project_id, write=True)
     saved = saved_query(actor, project_id, saved_id)
-    if saved.created_by_id != actor.user_id:
-        raise AccessDenied("Only the query owner can delete it.")
+    if not saved.can_manage:
+        raise AccessDenied("Only the query owner or a workspace admin can delete it.")
     saved.deleted = True
     saved.save(update_fields=["deleted", "updated_at"])
 
