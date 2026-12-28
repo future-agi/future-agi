@@ -32,11 +32,8 @@ import {
   ownsArrowKeys,
 } from "./callTraces.constants";
 import TrialChangesPanel from "./TrialChangesPanel";
-import {
-  TRIAL_CHANGES_COPY,
-  TRIAL_UNDER_WAY,
-  hasSharedRecords,
-} from "./trialChanges.constants";
+import { TRIAL_CHANGES_COPY, hasSharedRecords } from "./trialChanges.constants";
+import { TRIAL_UNDER_WAY } from "src/api/simulate-environments/runLifecycle";
 import { openingTab } from "./participants/stepLink";
 
 // The annotate / queue / dataset / tags actions need project + annotation

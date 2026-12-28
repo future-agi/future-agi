@@ -1,4 +1,4 @@
-import { AGENT_TYPES } from "src/sections/agents/constants";
+import { AGENT_TYPES } from "src/api/agents/agentConstants";
 
 // The agent-type picker on the Hosted-platform panel. Voice and Chat are live;
 // the remaining modalities are gated until their rosters ship.
