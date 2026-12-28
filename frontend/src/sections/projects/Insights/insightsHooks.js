@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMediaQuery } from "@mui/material";
 import {
   insightsCreditRefusal,
   insightsErrorMessage,
   isAbort,
 } from "./insightsApi";
+
+/** Whether the screen has room for one column only: a phone, or one narrower
+ * than `from` (px) for a page that needs more. */
+export const useOneColumn = (from = "md") =>
+  !useMediaQuery((theme) => theme.breakpoints.up(from), { noSsr: true });
 
 export function useDebouncedValue(value, delay = 350) {
   const [debounced, setDebounced] = useState(value);
@@ -57,7 +63,7 @@ export function useCancellable(fallbackMessage, retryMessage) {
       setState({ status: "busy", startedAt: Date.now() });
       try {
         const data = await task(own.signal);
-        if (controller.current !== own) return undefined;
+        if (controller.current !== own || own.signal.aborted) return undefined;
         controller.current = null;
         setState({ status: "done", data });
         return data;
@@ -82,7 +88,13 @@ export function useCancellable(fallbackMessage, retryMessage) {
     setState({ status: "idle" });
   }, []);
 
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      controller.current = null;
+    },
+    [],
+  );
 
   return { state, run, cancel, reset };
 }

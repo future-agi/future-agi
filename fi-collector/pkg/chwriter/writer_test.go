@@ -41,7 +41,7 @@ func TestInsertConfirmationRequestSettings(t *testing.T) {
 	for _, async := range []bool{false, true} {
 		for _, curated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("async=%t/curated=%t", async, curated), func(t *testing.T) {
-				cfg := mkConfig(t, "http://offline.invalid")
+				cfg := mkConfig(t, "https://offline.invalid")
 				cfg.AsyncInsert = async
 				w, err := New(cfg)
 				if err != nil {
@@ -104,7 +104,7 @@ func TestInsertConfirmationResponse(t *testing.T) {
 	} {
 		for _, curated := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/curated=%t", tc.name, curated), func(t *testing.T) {
-				cfg := mkConfig(t, "http://offline.invalid")
+				cfg := mkConfig(t, "https://offline.invalid")
 				cfg.InitialBackoff, cfg.MaxBackoff = time.Nanosecond, time.Nanosecond
 				w, err := New(cfg)
 				if err != nil {
@@ -198,7 +198,7 @@ func TestInsertConfirmationResponse(t *testing.T) {
 func TestInsertConfirmationPreservesExistingRetryPolicy(t *testing.T) {
 	for _, firstStatus := range []int{0, http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusBadRequest} {
 		t.Run(fmt.Sprint(firstStatus), func(t *testing.T) {
-			cfg := mkConfig(t, "http://offline.invalid")
+			cfg := mkConfig(t, "https://offline.invalid")
 			cfg.InitialBackoff, cfg.MaxBackoff = time.Nanosecond, time.Nanosecond
 			w, err := New(cfg)
 			if err != nil {
@@ -445,7 +445,7 @@ func TestInsertBestEffortRetriesThenDeadLetters(t *testing.T) {
 		{"dead-letter write fails", []int{503}, true, 4, Stats{CuratedBatchesFailed: 1, CuratedRowsLost: 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := mkConfig(t, "http://offline.invalid")
+			cfg := mkConfig(t, "https://offline.invalid")
 			w, err := New(cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -567,7 +567,7 @@ func checkSharedBudget(t *testing.T, attempts []requestAttempt, cfg Config, err 
 // Fixed backoffs make the fourth attempt start with less than a slice of the
 // budget left, so the shared budget, not its own slice, must end it.
 func TestInsertBestEffortRetryBudgetIsOneRequestTimeout(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
 	cfg.InitialBackoff = cfg.RequestTimeout
 	cfg.MaxBackoff = cfg.RequestTimeout
@@ -614,7 +614,7 @@ func (fixedJitter) Seed(int64)     {}
 
 // Hung attempts consume their full slice unless the shared budget cuts them off.
 func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 300 * time.Millisecond
 	w, err := New(cfg)
 	if err != nil {
@@ -656,7 +656,7 @@ func TestInsertBestEffortHungAttemptsStopAtTheBudget(t *testing.T) {
 // When the budget ends during a backoff, the error still carries the last
 // ClickHouse status next to the deadline.
 func TestInsertBestEffortBudgetEndingInABackoffKeepsTheStatus(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.RequestTimeout = 100 * time.Millisecond
 	cfg.MaxRetries = 1
 	cfg.InitialBackoff = 20 * cfg.RequestTimeout
@@ -702,7 +702,7 @@ func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 }
 
 func TestContextCancellationStopsRetries(t *testing.T) {
-	cfg := mkConfig(t, "http://offline.invalid")
+	cfg := mkConfig(t, "https://offline.invalid")
 	cfg.InitialBackoff = time.Minute
 	cfg.MaxBackoff = cfg.InitialBackoff
 	w, err := New(cfg)

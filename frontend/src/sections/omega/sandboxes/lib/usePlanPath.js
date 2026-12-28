@@ -2,6 +2,8 @@ import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 
+import { isForPlans, isRefusedByBilling } from "./offerCopy";
+
 /** Roles the route of the plans page lets in (routes/sections/dashboard.jsx). */
 const PLAN_ROLES = ["Owner", "Admin", "workspace_admin"];
 
@@ -17,4 +19,19 @@ export function usePlanPath() {
     PLAN_ROLES.includes(held),
   );
   return isCloud && opens ? paths.dashboard.settings.pricing : null;
+}
+
+/**
+ * Where a refusal of billing is put right: `(error) => { label, path }`, or null
+ * for another error and for whoever these pages do not open for. The page of
+ * Billing has the same guard as the plans.
+ */
+export function useBillingWay() {
+  const plans = usePlanPath();
+  return (error) => {
+    if (!plans || !isRefusedByBilling(error)) return null;
+    return isForPlans(error)
+      ? { label: "See plans", path: plans }
+      : { label: "Open Billing", path: paths.dashboard.settings.billing };
+  };
 }

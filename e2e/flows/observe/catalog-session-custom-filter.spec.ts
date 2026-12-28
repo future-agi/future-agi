@@ -131,6 +131,6 @@ test('OBS-E2E-011: Sessions custom property/value selection preserves project an
   const detailBody = await detail.json();
   expect(detailBody.result.response.map((r: { trace_id: string }) => r.trace_id).sort())
     .toEqual(seeds.slice(0, 2).map(s => s.traceId).sort());
-  await expect(page.getByRole('tab', { name: 'Session History', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Conversation', exact: true })).toBeVisible();
   await testInfo.attach('custom-session-detail', { contentType: 'application/json', body: JSON.stringify(detailBody) });
 });

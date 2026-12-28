@@ -57,6 +57,7 @@ const START_WAIT = new RegExp(
     "Revision \\d+ waits for its turn to start again on this server\\.",
     "Revision \\d+ ended soon after it started\\. The server starts it again after a wait, longer each time\\.",
     "Revision \\d+ is down\\. The server keeps trying to start it again\\.",
+    "Revision \\d+ is starting again\\. Calls are answered as soon as it is up\\.",
     "This server keeps trying to start it\\.",
   ].join("|")})$`,
 );
@@ -104,22 +105,20 @@ export const restsAtZero = ({ replicas, scale }) =>
   replicas.length > 0 &&
   replicas.every(isResting);
 
-/**
- * What callers notice while the agent waits to be started again. EE's sentence
- * is about the first copy only: another one can still answer.
- */
-export const othersMayAnswer = ({ replicas, scale }) =>
-  scale?.min > 1 ||
-  (Array.isArray(replicas) &&
-    replicas.filter((replica) => !isResting(replica)).length > 1);
+/** EE has started it, and it has not answered yet. */
+export const isStartingAgain = (deployment) =>
+  / is starting again\./.test(startWaitOf(deployment) ?? "");
 
-/** EE's sentence and what it means for callers; null while nothing waits. */
+/**
+ * EE's sentence and what it means for callers; null while nothing waits. EE
+ * says it only while no copy runs, however many the agent has.
+ */
 export function startWaitWords(deployment) {
   const waits = startWaitOf(deployment);
-  if (!waits) return null;
-  return othersMayAnswer(deployment)
-    ? `${waits} Until it runs, calls may fail.`
-    : `${waits} Until it runs, it answers no calls.`;
+  // That sentence says itself when calls are answered.
+  return waits && !isStartingAgain(deployment)
+    ? `${waits} Until it runs, it answers no calls.`
+    : waits;
 }
 
 /**
@@ -129,6 +128,18 @@ export function startWaitWords(deployment) {
 export const isDown = (deployment) =>
   deployment.liveRevision === null ||
   (deployment.health?.status === "unreachable" && !restsAtZero(deployment));
+
+/**
+ * Whether the containers of a stopped agent run on. Behind a public address a
+ * stop only holds the calls. Where the agent answers calls itself, EE also
+ * shuts it down (an older EE does not), and then nothing answers EE's check.
+ */
+export const runsWhileStopped = (deployment) =>
+  holdOf(deployment)?.kind === "stopped" &&
+  !deployment.suspended &&
+  !deployment.stopped?.closing &&
+  Number.isSafeInteger(deployment.liveRevision) &&
+  deployment.health?.status !== "unreachable";
 
 /**
  * Why the last delete did not finish, or null. EE keeps that delete on the
@@ -152,10 +163,27 @@ export function deleteFailureOf(deployment) {
 }
 
 /**
+ * Whether it ran after the delete that failed: a revision went live since, by
+ * a restart too. A copy that went to rest later is no sign: EE gives the same
+ * time to one whose start it refused before it began.
+ */
+export function hasRunSince({ deletion, revisions }) {
+  const failedAt = Date.parse(deletion?.completedAt);
+  return (
+    Array.isArray(revisions) &&
+    revisions.some(({ liveAt }) => Date.parse(liveAt) > failedAt)
+  );
+}
+
+/**
  * After a delete that failed, an agent that nothing shows to be running: it
  * does not answer, or it sleeps, and what the next call would start may be
- * gone. EE goes on naming its live revision.
+ * gone. EE goes on naming its live revision. One that ran since then is only
+ * asleep. EE's list has no revisions, so there it is not known yet.
  */
 export const mayBeGone = (deployment) =>
   Boolean(deleteFailureOf(deployment)) &&
-  (isDown(deployment) || restsAtZero(deployment));
+  (isDown(deployment) ||
+    (restsAtZero(deployment) &&
+      Array.isArray(deployment.revisions) &&
+      !hasRunSince(deployment)));

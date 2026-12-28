@@ -6,11 +6,25 @@ import (
 	"fmt"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
+
+// LackedTool is the refusal of a request with custom tools, which Anthropic does not have.
+// MiniMax gets such a tool as it was sent, also through an entry that says so only by its
+// address: nobody says whether it takes one.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	if p.minimax || common.VendorAt(p.baseURL, "minimax", "api.minimax.io", "api.minimaxi.com", "api.minimax.chat") != "" {
+		return nil
+	}
+	return common.RefuseCustomTools(common.EntryName(p.id), req)
+}
 
 // translateRequest preserves MiniMax's thinking options and client-side history
 // when the gateway translates a chat request to the Messages API.
 func (p *Provider) translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, error) {
+	if err := p.LackedTool(req); err != nil {
+		return nil, err
+	}
 	ar, err := translateRequest(req)
 	if err != nil || !p.minimax {
 		return ar, err

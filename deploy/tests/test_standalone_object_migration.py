@@ -1,8 +1,9 @@
 """The Standalone object store migration: the copier
 (deploy/standalone/bin/migrate_objects.py) against in-memory stores and temp
 directories, and how deploy/standalone/migrate-object-store and
-scripts/install-smoke.sh call it. Standard library only; nothing here starts a
-store or a container."""
+scripts/install-smoke.sh call it. Nothing here starts a store or a container.
+Standard library only, except the one test that reads a listing with the minio
+client of the image."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import contextlib
 import errno
 import fnmatch
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
@@ -20,7 +22,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -168,6 +172,67 @@ POLICY = json.dumps(
         ],
     }
 )
+
+
+# bucket -> (key, kind, latest), as MinIO lists a bucket with versioning.
+VERSIONS = {
+    "omega-hub": (
+        ("bundles/gone.txt", "DeleteMarker", "true"),
+        ("bundles/gone.txt", "Version", "false"),
+        ("bundles/notes.txt", "Version", "true"),
+        ("bundles/notes.txt", "Version", "false"),
+        ("bundles/notes.txt", "Version", "false"),
+        ("bundles/once.txt", "Version", "true"),
+    ),
+    "rewritten": (
+        ("bundles/notes.txt", "Version", "true"),
+        ("bundles/notes.txt", "Version", "false"),
+    ),
+    "no-history": (("bundles/once.txt", "Version", "true"),),
+}
+
+
+@contextlib.contextmanager
+def versions_store():
+    """host:port of a stand-in that answers the version listings in VERSIONS."""
+
+    class Answers(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            assert "versions" in urllib.parse.parse_qs(url.query, True), self.path
+            bucket = url.path.strip("/")
+            rows = "".join(
+                f"<{kind}><Key>{key}</Key><VersionId>v{number}</VersionId>"
+                f"<IsLatest>{latest}</IsLatest>"
+                "<LastModified>2026-12-01T09:00:00.000Z</LastModified>"
+                + ("<ETag>&quot;e&quot;</ETag><Size>5</Size>" if kind == "Version" else "")
+                + f"</{kind}>"
+                for number, (key, kind, latest) in enumerate(VERSIONS[bucket])
+            )
+            body = (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+                f"<Name>{bucket}</Name><Prefix></Prefix><MaxKeys>1000</MaxKeys>"
+                f"<IsTruncated>false</IsTruncated>{rows}</ListVersionsResult>"
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def source_store() -> FakeStore:
@@ -570,6 +635,22 @@ class CopyTests(QuietTestCase):
         self.assertEqual(dst.objects, {})
         counts = mo.run_copy(src, dst, self.data, latest_only=True)
         self.assertEqual(counts["futureagi"], 6)
+
+    def test_the_copier_counts_versions_as_the_real_client_lists_them(self):
+        """Its is_latest is the listing's text, never True or False."""
+        if importlib.util.find_spec("minio") is None and not os.environ.get("CI"):
+            self.skipTest("needs the minio client (pip install minio)")
+        with versions_store() as endpoint:
+            store = mo.MinioStore(endpoint, "user", "password")
+            self.assertEqual(
+                store.version_history("omega-hub"),
+                (3, 1, ["bundles/gone.txt", "bundles/notes.txt"]),
+            )
+            self.assertEqual(store.version_history("no-history"), (0, 0, []))
+            # Without a delete marker, older versions alone refuse the move.
+            self.assertEqual(
+                store.version_history("rewritten"), (1, 0, ["bundles/notes.txt"])
+            )
 
     def test_encrypted_objects_and_buckets_are_refused(self):
         src = source_store()

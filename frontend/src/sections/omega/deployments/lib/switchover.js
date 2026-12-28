@@ -1,4 +1,4 @@
-import { othersMayAnswer, startWaitOf } from "./holdState";
+import { startWaitOf } from "./holdState";
 import { isHostOnly } from "./reach";
 
 // What callers notice while a rollback or redeploy starts another revision.
@@ -27,8 +27,7 @@ export const SWITCHOVER = Object.freeze({
 });
 
 export function switchoverOf(deployment) {
-  if (startWaitOf(deployment) && !othersMayAnswer(deployment))
-    return SWITCHOVER.DOWN;
+  if (startWaitOf(deployment)) return SWITCHOVER.DOWN;
   if (!deployment || isHostOnly(deployment)) return SWITCHOVER.GAP;
   if (deployment.rollbackContinuity === "continuous")
     return SWITCHOVER.CONTINUOUS;
@@ -37,18 +36,58 @@ export function switchoverOf(deployment) {
     : SWITCHOVER.GAP;
 }
 
+/**
+ * What callers notice where the deployment itself decides it, or null where the
+ * release does. The form for a new version, Roll back and Redeploy all say it.
+ */
+export function switchoverWords(mode, revision) {
+  if (mode === SWITCHOVER.DOWN)
+    return `The agent answers calls again once revision ${revision} has started.`;
+  if (mode === SWITCHOVER.CONTINUOUS)
+    return "New conversations and runs keep getting answers: more than one copy is running, and they are replaced one at a time. Calls of LangGraph clients, A2A, MCP and your own routes wait while the first one is replaced.";
+  return null;
+}
+
+/** The server says that this deployment has a gap, whatever the release promises. */
+export const hasBriefGap = (deployment) =>
+  deployment?.rollbackContinuity === "brief_interruption";
+
 /** The sign-in step before a request failed: the request itself never left. */
 const NOT_SENT = new Set([
   "session_exchange_throttled",
   "session_exchange_unavailable",
   "invalid_session_exchange_response",
 ]);
+export const isNotSent = (error) => NOT_SENT.has(error?.code);
 
 /** The request left and no answer came back: the server may have taken it. */
 const isUnanswered = ({ code, status }) =>
   code
     ? code === "network_error" || code === "omega_remote_unreachable"
     : !status || status === 502 || status === 504;
+
+/** The server may have taken a request that failed so, or holds an earlier one. */
+export const leavesOpen = (error) =>
+  Boolean(error) &&
+  (error.code === "deployment_busy" ||
+    error.code === "omega_remote_timeout" ||
+    (!NOT_SENT.has(error.code) && isUnanswered(error)));
+
+/**
+ * What became of a request that has no good answer: "asked" when the
+ * deployment now shows the change that was asked for, "other" when another one
+ * began instead, "" while nothing is known. `before` is the number of the last
+ * change when the request was sent.
+ */
+export function startedSwitch(deployment, { action, revision, error, before }) {
+  const operation = deployment?.operation;
+  if (!leavesOpen(error) || before === null || !(operation?.seq > before))
+    return "";
+  if (operation.action === action && operation.revision === revision)
+    return "asked";
+  // Refused because of that other change: the refusal says so already.
+  return error.code === "deployment_busy" ? "" : "other";
+}
 
 /**
  * Why a switch asked for with a second copy has no good answer yet, or null

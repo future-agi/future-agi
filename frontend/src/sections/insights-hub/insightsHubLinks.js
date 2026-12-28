@@ -13,6 +13,15 @@ export const HUB_TABS = Object.freeze({
   REPORTS: "reports",
 });
 
+// The tabs' names on screen. The third is called Insights, as the same
+// screen is in a project's Observe tabs. Its key and addresses stay
+// "reports", which is also what the code's comments call it.
+export const HUB_TAB_LABELS = Object.freeze({
+  [HUB_TABS.TOPICS]: "Topics",
+  [HUB_TABS.ASK]: "Ask",
+  [HUB_TABS.REPORTS]: "Insights",
+});
+
 // The source of a voice project. Voice projects have every hub tab: Topics
 // sorts their calls and Reports reads them as traces, like any other
 // project's units. Only the Observe tab bar keeps its own Insights tab from

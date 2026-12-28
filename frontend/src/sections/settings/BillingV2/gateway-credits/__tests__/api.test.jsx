@@ -10,21 +10,29 @@ import { describe, expect, it, vi } from "vitest";
 
 import { handleError } from "src/utils/queryErrorHandler";
 
-const { get, snackbar } = vi.hoisted(() => ({
+const { get, put, snackbar } = vi.hoisted(() => ({
   get: vi.fn(),
+  put: vi.fn(),
   snackbar: vi.fn(),
 }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { get },
-  endpoints: { gateway: {
+  default: { get, put },
+  endpoints: { settings: { v2: { autoReload: "/usage/v2/auto-reload/" } }, gateway: {
     managedCredits: "/agentcc/managed-credits/",
+    managedCreditSettings: "/agentcc/managed-credits/settings/",
     managedCreditStatement: "/agentcc/managed-credits/statement/",
   } },
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: snackbar }));
 
-import { creditKeys, useCreditStatement, useGatewayCreditSummary } from "../api";
+import { useReloadSettings } from "../../reloadSettings";
+import {
+  creditKeys,
+  useCreditStatement,
+  useGatewayCreditSummary,
+  useSaveCreditSettings,
+} from "../api";
 
 function Probe() {
   const { isError } = useGatewayCreditSummary();
@@ -59,6 +67,25 @@ describe("useGatewayCreditSummary", () => {
   });
 });
 
+
+describe("useSaveCreditSettings", () => {
+  it("gives the answer without waiting for the card to be read again", async () => {
+    get.mockReset();
+    get.mockResolvedValueOnce({ data: { result: { enabled: true } } });
+    const { result } = renderHook(
+      () => ({ reload: useReloadSettings(), save: useSaveCreditSettings() }),
+      { wrapper: Providers },
+    );
+    await waitFor(() => expect(result.current.reload.data?.enabled).toBe(true));
+
+    get.mockReturnValue(new Promise(() => {})); // the payment provider is slow
+    put.mockRejectedValueOnce(new Error("Your default card has changed."));
+    const answered = vi.fn();
+    act(() => result.current.save.mutate({}, { onError: answered }));
+    await waitFor(() => expect(answered).toHaveBeenCalled());
+    expect(get).toHaveBeenLastCalledWith("/usage/v2/auto-reload/");
+  });
+});
 
 describe("monthly statement query isolation", () => {
   it("never fetches an empty month", async () => {

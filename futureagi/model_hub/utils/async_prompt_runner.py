@@ -2,7 +2,7 @@ from contextlib import AsyncExitStack
 
 import structlog
 from channels.db import database_sync_to_async
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from accounts.models import Organization
@@ -11,7 +11,9 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     unavailable_model_message,
 )
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from evaluations.usage_step import single_run_event_id
 from model_hub.models.openai_tools import openai_tool_envelope
+from model_hub.models.run_prompt import PromptVersion
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
@@ -26,6 +28,73 @@ except ImportError:
     log_and_deduct_cost_for_api_request = None
 
 logger = structlog.get_logger(__name__)
+
+
+def _save_execution_results(
+    execution,
+    responses,
+    value_infos,
+    *,
+    run_index,
+    max_len,
+    prepare_result_slots,
+):
+    if run_index is not None and isinstance(execution, PromptVersion):
+        with transaction.atomic():
+            locked = PromptVersion.no_workspace_objects.select_for_update().get(
+                pk=execution.pk
+            )
+            locked_output = prepare_result_slots(locked.output, max_len)
+            locked_metadata = prepare_result_slots(locked.metadata, max_len)
+            locked_output[run_index] = responses[run_index]
+            locked_metadata[run_index] = value_infos[run_index]
+            now = timezone.now()
+            locked.output = locked_output
+            locked.metadata = locked_metadata
+            locked.is_draft = False
+            locked.updated_at = now
+            locked.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
+            execution.output = locked_output
+            execution.metadata = locked_metadata
+            execution.is_draft = False
+            execution.updated_at = now
+        return
+
+    execution.output = responses
+    execution.metadata = value_infos
+    execution.is_draft = False
+    execution.updated_at = timezone.now()
+    execution.save(update_fields=["output", "is_draft", "updated_at", "metadata"])
+
+
+def _save_derived_variables(execution, derived_vars, *, run_index):
+    if run_index is not None and isinstance(execution, PromptVersion):
+        with transaction.atomic():
+            locked = PromptVersion.no_workspace_objects.select_for_update().get(
+                pk=execution.pk
+            )
+            current_metadata = (
+                list(locked.metadata)
+                if isinstance(locked.metadata, list) and locked.metadata
+                else [{}]
+            )
+            if not isinstance(current_metadata[0], dict):
+                current_metadata[0] = {}
+            else:
+                current_metadata[0] = dict(current_metadata[0])
+            current_metadata[0]["derived_variables"] = {"output": derived_vars}
+            locked.metadata = current_metadata
+            locked.save(update_fields=["metadata"])
+            execution.metadata = current_metadata
+        return
+
+    current_metadata = execution.metadata or [{}]
+    if current_metadata and isinstance(current_metadata, list):
+        if not current_metadata[0]:
+            current_metadata[0] = {}
+        current_metadata[0]["derived_variables"] = {"output": derived_vars}
+        execution.metadata = current_metadata
+        execution.save(update_fields=["metadata"])
 
 
 async def run_template_async(
@@ -188,6 +257,7 @@ async def run_template_async(
                         if emit is not None and UsageEvent is not None:
                             emit(
                                 UsageEvent(
+                                    event_id=single_run_event_id(),
                                     org_id=str(organization.id),
                                     event_type=APICallTypeChoices.PROMPT_BENCH.value,
                                     properties={
@@ -220,12 +290,13 @@ async def run_template_async(
                 output_format=output_format,
             )
 
-        execution.output = responses
-        execution.metadata = value_infos
-        execution.is_draft = False
-        execution.updated_at = timezone.now()
-        await database_sync_to_async(execution.save)(
-            update_fields=["output", "is_draft", "updated_at", "metadata"]
+        await database_sync_to_async(_save_execution_results)(
+            execution,
+            responses,
+            value_infos,
+            run_index=run_index,
+            max_len=max_len,
+            prepare_result_slots=_prepare_result_slots,
         )
 
         # Extract derived variables from JSON outputs
@@ -234,24 +305,18 @@ async def run_template_async(
         if is_json_response_format(response_format):
             try:
                 # Extract derived variables from the first output
-                if responses and responses[0]:
+                if execution.output and execution.output[0]:
                     derived_vars = await database_sync_to_async(
                         extract_derived_variables_from_output
-                    )(responses[0], "output")
+                    )(execution.output[0], "output")
 
                     # Store derived variables in execution metadata
                     if derived_vars.get("is_json"):
-                        current_metadata = execution.metadata or [{}]
-                        if current_metadata and isinstance(current_metadata, list):
-                            if not current_metadata[0]:
-                                current_metadata[0] = {}
-                            current_metadata[0]["derived_variables"] = {
-                                "output": derived_vars
-                            }
-                            execution.metadata = current_metadata
-                            await database_sync_to_async(execution.save)(
-                                update_fields=["metadata"]
-                            )
+                        await database_sync_to_async(_save_derived_variables)(
+                            execution,
+                            derived_vars,
+                            run_index=run_index,
+                        )
             except Exception as e:
                 logger.warning(f"Failed to extract derived variables: {e}")
 

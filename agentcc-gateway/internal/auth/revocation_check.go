@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -77,6 +78,49 @@ func (ks *KeyStore) SetRevocationIdentityCheck(check func(context.Context, strin
 	ks.revocation = &keyRevocationCheck{check: check}
 }
 
+// SetRevocationCheckTurn makes a check wait for take before it asks the authority. The
+// time limit of the check and the freshness of its answer start after that wait.
+func (ks *KeyStore) SetRevocationCheckTurn(take func(context.Context) (done func(), err error)) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.revocationTurn = take
+}
+
+// ask waits for a turn and asks the authority. A good answer (no error and not revoked)
+// may be used until freshUntil. One that comes after that is not used: a busy gateway can
+// read it late although the store is well, so ask then asks once more, in the same turn.
+func (b *keyRevocationCheck) ask(ctx context.Context, take func(context.Context) (func(), error), id, identity string) (revoked bool, freshUntil time.Time, err error) {
+	if take != nil {
+		done, err := take(ctx)
+		if err != nil {
+			return false, time.Time{}, err
+		}
+		defer done()
+	}
+	revoked, freshUntil, err = b.askOnce(ctx, id, identity)
+	if errors.Is(err, errLateRevocationAnswer) && ctx.Err() == nil {
+		revoked, freshUntil, err = b.askOnce(ctx, id, identity)
+	}
+	return revoked, freshUntil, err
+}
+
+// errLateRevocationAnswer is a good answer that came after the time limit of its check.
+// It is not a revocation: the caller retries (503).
+var errLateRevocationAnswer = errors.New("revocation check deadline exceeded")
+
+func (b *keyRevocationCheck) askOnce(ctx context.Context, id, identity string) (revoked bool, freshUntil time.Time, err error) {
+	// The check's own timeout, not the request's: a caller's short deadline
+	// says nothing about the store and must not open its circuit breaker.
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	freshUntil, _ = checkCtx.Deadline()
+	revoked, err = b.check(checkCtx, id, identity)
+	if err == nil && !revoked && checkCtx.Err() != nil {
+		err = errLateRevocationAnswer
+	}
+	return revoked, freshUntil, err
+}
+
 // activeWithRevocation checks even cached-active keys against current authority.
 // Never hold the store lock over network IO: local revoke/sync must proceed.
 // An expired/error result refuses with ErrAuthStoreUnavailable (retryable)
@@ -104,7 +148,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		ks.mu.RUnlock()
 		return nil, nil, nil
 	}
-	binding, checkFn, id, identity := ks.revocation, ks.revocationCheck, key.ID, key.KeyHash
+	binding, take, checkFn, id, identity := ks.revocation, ks.revocationTurn, ks.revocationCheck, key.ID, key.KeyHash
 	ks.mu.RUnlock()
 
 	var freshUntil time.Time
@@ -114,22 +158,14 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		freshUntil, reused = kept.answer(binding, id, identity)
 	}
 	if binding != nil && !reused {
-		// The check's own timeout, not the request's: a caller's short deadline
-		// says nothing about the store and must not open its circuit breaker.
-		checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		freshUntil, _ = checkCtx.Deadline()
-		revoked, err := binding.check(checkCtx, id, identity)
-		expired := checkCtx.Err() != nil
-		cancel()
+		var revoked bool
+		var err error
+		revoked, freshUntil, err = binding.ask(ctx, take, id, identity)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %v", ErrAuthStoreUnavailable, err)
 		}
 		if revoked {
 			return nil, nil, nil
-		}
-		if expired {
-			// No answer in time is not a revocation: the caller retries (503).
-			return nil, nil, fmt.Errorf("%w: revocation check deadline exceeded", ErrAuthStoreUnavailable)
 		}
 		kept.keep(binding, id, identity, freshUntil)
 	}

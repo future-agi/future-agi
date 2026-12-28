@@ -29,6 +29,7 @@ import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
+import { readBlobJson } from "src/utils/readBlob";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import CapabilityGate from "src/components/capability-gate";
 import {
@@ -2015,16 +2016,7 @@ async function exportErrorMessage(error) {
   const data = error?.response?.data;
   try {
     if (typeof Blob !== "undefined" && data instanceof Blob) {
-      const raw =
-        typeof data.text === "function"
-          ? await data.text()
-          : await new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result ?? ""));
-              reader.onerror = () => reject(reader.error);
-              reader.readAsText(data);
-            });
-      const parsed = JSON.parse(raw);
+      const parsed = await readBlobJson(data);
       const msg = parsed?.detail || parsed?.message || parsed?.error;
       if (typeof msg === "string" && msg.trim()) return msg.trim();
     } else if (data && typeof data === "object") {

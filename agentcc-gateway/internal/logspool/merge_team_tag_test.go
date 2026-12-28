@@ -16,7 +16,7 @@ func TestMergeKeepsTheSummarysTeamAndTagSpend(t *testing.T) {
 		"org-a": {TotalSpend: 10, PerTeam: map[string]float64{"eng": 6}, PerTag: map[string]float64{"project:atlas": 4}},
 	}}
 	x := &Spend{}
-	x.add("org-a", "svc-a", "user-1", "m-1", 2)
+	x.add(SpendLine{Org: "org-a", KeyID: "svc-a", UserID: "user-1", Model: "m-1", Cost: 2})
 	got := Merge(s, x, "monthly", PeriodStart("monthly", time.Now())).Orgs["org-a"]
 	if got.PerTeam["eng"] != 6 || got.PerTag["project:atlas"] != 4 {
 		t.Fatalf("merged team %v tag %v, want the summary's eng 6 and project:atlas 4", got.PerTeam, got.PerTag)
@@ -47,7 +47,7 @@ func TestASpooledLineCountsUnderItsKeysName(t *testing.T) {
 	}
 	s := &tenant.SpendSummary{Orgs: map[string]tenant.OrgSpendSummary{"org-a": {TotalSpend: 4, PerKey: map[string]float64{"svc-a": 4}}}}
 	x := &Spend{}
-	x.add(line.Org, line.KeyID, line.UserID, line.Model, line.Cost)
+	x.add(line)
 	if got := Merge(s, x, "monthly", PeriodStart("monthly", time.Now())).Orgs["org-a"].PerKey["svc-a"]; got != 5.5 {
 		t.Fatalf("merged spend of svc-a %v, want 5.5", got)
 	}

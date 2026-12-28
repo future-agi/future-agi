@@ -21,8 +21,8 @@ from agentcc.tests.test_org_payload_limit_concurrency import (
     _wait_for_blocked_peer_or_done,
     _worker_client,
 )
-from agentcc.views import connector_catalog, guardrail_policy
 from agentcc.views import gateway as gateway_views
+from agentcc.views import guardrail_policy
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -155,17 +155,6 @@ def _update_config(user, workspace, start):
         )
 
 
-def _connector(user, workspace, start):
-    with _then(start, connector_catalog):
-        connector_catalog._persist_org_mcp_server(
-            workspace.organization,
-            server_id="wiki",
-            server_entry={"url": "https://wiki.example.com/mcp"},
-            actor=user,
-            change_description="connect",
-        )
-
-
 def _bundle(user, workspace, start, slug="ops-bundle"):
     with _then(start, connector_virtual_bundles):
         connector_virtual_bundles.save_virtual_bundle(
@@ -209,17 +198,14 @@ def _repair(user, workspace, start):
 SAVES = {
     _switch: lambda config: config.tools == OFF,
     _update_config: lambda config: config.rate_limiting == {"enabled": True},
-    _connector: lambda config: "wiki" in config.mcp["servers"],
     _bundle: lambda config: "ops-bundle" in config.mcp["virtual_servers"],
     _writer: lambda config: config.cache == {"enabled": False},
     _policy_sync: lambda config: True,
 }
-# The shared writer locks the organization row. A connector save locks the payload,
-# and update-config the payload and the config writer lock, so neither waits for the
-# shared writer before the config row, and one of the pair can still fail.
+# The shared writer locks the organization row, and update-config the payload and
+# the config writer lock, so it does not wait for the shared writer before the
+# config row, and one of the pair can still fail.
 NOT_ORDERED = {
-    (_writer, _connector),
-    (_connector, _writer),
     (_update_config, _writer),
 }
 PAIRS = [

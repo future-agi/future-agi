@@ -22,6 +22,7 @@ import {
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
 import { REPLACES_PARAM, clearBuildDrafts } from "../buildDrawer/buildDraft";
+import { takeReturnToTopic } from "../workspace/returnToTopic";
 import {
   agentOfCreateError,
   heldByAgent,
@@ -298,6 +299,7 @@ export default function usePanelBuild() {
             parallelism: draft.parallelism,
           });
           clearBuildDrafts();
+          takeReturnToTopic(envId);
           // New build on a stopped build passes the stopped one on, so its page can offer to delete it.
           const replaces = new URLSearchParams(window.location.search).get(
             REPLACES_PARAM,

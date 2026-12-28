@@ -11,10 +11,11 @@ import json
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef, Q
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
-from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.utils.workspace_scope import workspace_filter
 
 
@@ -118,6 +119,28 @@ def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
     return kb.status in (
         StatusType.COMPLETED.value,
         StatusType.PARTIAL_COMPLETED.value,
+    )
+
+
+def with_indexed_content(knowledge_bases):
+    """Keep the rows that ``knowledge_base_has_indexed_content`` accepts."""
+    active_files = Files.objects.filter(
+        knowledge_base_files=OuterRef("pk"), deleted=False
+    )
+    return knowledge_bases.annotate(
+        _has_files=Exists(active_files),
+        _has_indexed_file=Exists(
+            active_files.filter(status=StatusType.COMPLETED.value)
+        ),
+    ).filter(
+        Q(_has_indexed_file=True)
+        | Q(
+            _has_files=False,
+            status__in=[
+                StatusType.COMPLETED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+            ],
+        )
     )
 
 
