@@ -53,10 +53,8 @@ def test_list_clusters_breaks_last_seen_ties_deterministically_by_id():
     expected_ids = [c.cluster_id for c in sorted(created, key=lambda c: c.id)]
 
     with (
-        patch("tracer.queries.feed._fetch_trends_batch", return_value={}),
-        patch("tracer.queries.feed._user_and_session_counts", return_value=({}, {})),
-        patch("tracer.queries.feed._fetch_latest_trace_id_batch", return_value={}),
-        patch("tracer.queries.feed.voice_project_ids", return_value=set()),
+        patch("tracer.queries.feed._page_members", return_value=({}, {})),
+        patch("tracer.queries.feed._voice_projects", return_value=(set(), {})),
     ):
         page1 = list_clusters([str(p1.id)], sort_by="last_seen", limit=2, offset=0)
         page2 = list_clusters([str(p1.id)], sort_by="last_seen", limit=2, offset=2)
