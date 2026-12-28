@@ -64,7 +64,6 @@ from simulate.constants.hosted_harness import (
     protected_evidence_bytes,
 )
 from simulate.constants.remote_browser import remote_browser_egress_domains
-from simulate.credential_validation import is_sensitive_environment_name
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT, HELD_BACK_METADATA_KEY
 from simulate.models import (
     CallExecution,
@@ -5374,12 +5373,11 @@ _EXPORT_SECRET_PURPOSE = "observability_export"
 _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
-# Customer Future AGI URLs or credentials conflict with traceAI export because
+# Customer Future AGI URLs conflict with traceAI export because
 # simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
 # to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
-_TRACEAI_CUSTOMER_FI_EXACT = frozenset(
-    {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
-)
+# Customer keys do not: the hook replaces them only on exports to our collector.
+_TRACEAI_URL_NAMES = frozenset({"FI_BASE_URL", "FI_TRACES_URL"})
 # The names the sandbox key ships under; no instrumenter reads them, so they never clash
 # with a name the customer's own code or its libraries look up.
 _INGEST_ALIAS_PREFIX = "FI_SIMULATION_INGEST_"
@@ -5436,15 +5434,29 @@ class _ExportPlan:
     redaction_values: tuple[str, ...] = field(default=(), repr=False)
 
 
-def _declares_customer_fi_for_traceai(declared: set[str]) -> bool:
-    """Whether target_provider aliases declare Future AGI URLs or credentials that collide with traceAI export."""
-    if declared & _TRACEAI_CUSTOMER_FI_EXACT:
-        return True
+def _host_and_port(address: Any) -> tuple[str, int] | None:
+    try:
+        parsed = urlparse(str(address or "").strip())
+        port = parsed.port or {"http": 80, "https": 443}.get(parsed.scheme)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return (host, port) if host and port else None
+
+
+def _exports_elsewhere(
+    declared: set[str], secret_values: Mapping[str, Any], collector_url: str
+) -> bool:
+    """Whether the agent declares an OpenTelemetry endpoint that is not our collector."""
+    collector = _host_and_port(collector_url)
+    declared_endpoints = {
+        str(name).upper(): _host_and_port(value)
+        for name, value in secret_values.items()
+        if str(name).upper() in _OTEL_EXPORT_NAMES
+    }
     return any(
-        alias.startswith("FI_")
-        and not alias.startswith(_INGEST_ALIAS_PREFIX)
-        and is_sensitive_environment_name(alias)
-        for alias in declared
+        collector is None or declared_endpoints.get(name) != collector
+        for name in declared & _OTEL_EXPORT_NAMES
     )
 
 
@@ -5503,6 +5515,7 @@ def _decide_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
     *,
+    secret_values: Mapping[str, Any],
     selected_snapshot: str,
     allowed_domains: Iterable[str],
     max_egress_domains: int | None,
@@ -5575,11 +5588,10 @@ def _decide_observability_export(
         if isinstance(ref, Mapping) and ref.get("purpose") == "target_provider"
     }
     instrumentation = summary.instrumentation
-    if instrumentation == "opentelemetry":
-        if declared & _OTEL_EXPORT_NAMES:
+    if instrumentation in {"opentelemetry", "traceai"}:
+        if _exports_elsewhere(declared, secret_values, collector_url):
             raise _ExportRefused("customer_configuration")
-    elif instrumentation == "traceai":
-        if declared & _OTEL_EXPORT_NAMES or _declares_customer_fi_for_traceai(declared):
+        if instrumentation == "traceai" and declared & _TRACEAI_URL_NAMES:
             raise _ExportRefused("customer_configuration")
     elif instrumentation != "none":
         raise _ExportRefused("not_instrumented")
@@ -5630,6 +5642,7 @@ def _plan_observability_export(
     job: HostedHarnessJob,
     payload: Mapping[str, Any],
     *,
+    secret_values: Mapping[str, Any],
     selected_snapshot: str,
     allowed_domains: Iterable[str],
     max_egress_domains: int | None,
@@ -5639,6 +5652,7 @@ def _plan_observability_export(
         return _decide_observability_export(
             job,
             payload,
+            secret_values=secret_values,
             selected_snapshot=selected_snapshot,
             allowed_domains=allowed_domains,
             max_egress_domains=max_egress_domains,
@@ -8722,6 +8736,7 @@ class HostedHarnessGateway:
             export_plan = _plan_observability_export(
                 job,
                 payload,
+                secret_values=customer_secrets,
                 selected_snapshot=selected_snapshot,
                 allowed_domains=allowed_domains,
                 max_egress_domains=self.client.max_egress_domains,
