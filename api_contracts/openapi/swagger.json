@@ -409937,8 +409937,8 @@
                     "type": "string",
                     "x-nullable": true
                 },
-                "trace_session_id": {
-                    "title": "Trace session id",
+                "session_id": {
+                    "title": "Session id",
                     "type": "string",
                     "x-nullable": true
                 },

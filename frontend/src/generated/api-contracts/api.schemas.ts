@@ -90954,7 +90954,7 @@ export interface TraceListTableRowApi {
   model?: string | null;
   provider?: string | null;
   user_id?: string | null;
-  trace_session_id?: string | null;
+  session_id?: string | null;
   cost?: number | null;
   total_tokens?: number | null;
   prompt_tokens?: number | null;

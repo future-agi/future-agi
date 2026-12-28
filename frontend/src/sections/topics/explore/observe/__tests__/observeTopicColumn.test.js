@@ -68,7 +68,7 @@ describe("which topic a row shows", () => {
 
   it("looks a row up by the unit Topics counts", () => {
     const session = { session_id: "s1" };
-    const trace = { trace_id: "t1", trace_session_id: "s1" };
+    const trace = { trace_id: "t1", session_id: "s1" };
     expect(topicUnitIdOf(session, { list: "sessions", unit: "sessions" })).toBe(
       "s1",
     );
@@ -86,9 +86,8 @@ describe("which topic a row shows", () => {
     const id = "5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11";
     const row = {
       trace_id: "t1",
-      trace_session_id: id,
+      session_id: id,
       "session.id": "wc-90351b85c597",
-      session_id: "crm-42",
     };
     const bySession = { list: "traces", unit: "sessions" };
     expect(topicUnitIdOf(row, bySession)).toBe(id);
@@ -96,9 +95,7 @@ describe("which topic a row shows", () => {
     const named = "9f3b0c52-8a55-4a0e-8b1f-2f6f3f6f0a01";
     expect(topicUnitIdOf({ ...row, "session.id": named }, bySession)).toBe(id);
     // A trace in no session has no session's topic, whatever it is named.
-    expect(
-      topicUnitIdOf({ ...row, trace_session_id: null }, bySession),
-    ).toBeNull();
+    expect(topicUnitIdOf({ ...row, session_id: null }, bySession)).toBeNull();
     expect(topicUnitIdOf(row, { list: "traces", unit: "traces" })).toBe("t1");
   });
 });
