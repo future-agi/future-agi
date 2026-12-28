@@ -3769,8 +3769,18 @@ def _apply_receipt_to_call(
                 if isinstance(visual_meta.get("corpus_episode"), dict)
                 else {}
             )
+            media_preserve_keys = {
+                "media_kind",
+                "media_url",
+                "media_artifact_id",
+                "media_mime",
+                "played_media_url",
+                "played_media_artifact_id",
+                "played_media_mime",
+                "initial_media_url",
+            }
             for ep_key, ep_val in sanitized_ep.items():
-                if ep_val is not None or ep_key not in existing_ep:
+                if ep_val is not None or ep_key not in media_preserve_keys:
                     existing_ep[ep_key] = ep_val
             visual_meta["corpus_episode"] = existing_ep
             metadata["alk_visual_artifacts"] = visual_meta

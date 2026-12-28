@@ -4,6 +4,7 @@ import {
   formatMutationChip,
   getMaterializationSummary,
   isHeldOutTestSplit,
+  isSafeScenarioMediaUrl,
 } from "../scenarioMaterialization";
 
 describe("scenarioMaterialization INV-2 mutation chip safety", () => {
@@ -78,5 +79,15 @@ describe("scenarioMaterialization INV-2 mutation chip safety", () => {
     expect(isHeldOutTestSplit({ split: "blind" })).toBe(true);
     expect(isHeldOutTestSplit({ split: "held_out" })).toBe(true);
     expect(isHeldOutTestSplit({ split: "train" })).toBe(false);
+  });
+
+  it("rejects backslash protocol-relative URLs like /\\evil.com (P2-8)", () => {
+    expect(isSafeScenarioMediaUrl("/media/invoice.png", "image")).toBe(true);
+    expect(isSafeScenarioMediaUrl("//evil.com/invoice.png", "image")).toBe(
+      false,
+    );
+    expect(isSafeScenarioMediaUrl("/\\evil.com/invoice.png", "image")).toBe(
+      false,
+    );
   });
 });

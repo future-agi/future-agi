@@ -210,6 +210,39 @@ describe("ChatMarkdown", () => {
     expect(elapsedMs).toBeLessThan(100);
   });
 
+  it("preserves multiline inline code, blockquote fences, escaped dollars, shell vars, and formats \\(\\) / \\[\\] (P2-5)", () => {
+    const multilineInline =
+      "Use `foo\nbar. ## baz` here and `foo\nbar. - **x** y`.";
+    const { container: c1 } = render(
+      <ChatMarkdown text={multilineInline} normalizeBuilderMarkdown />,
+    );
+    expect(c1.querySelector("h2")).toBeNull();
+    expect(c1.querySelector("ul")).toBeNull();
+    const codes = Array.from(c1.querySelectorAll("code")).map(
+      (el) => el.textContent,
+    );
+    expect(codes[0]).toContain("bar. ## baz");
+    expect(codes[1]).toContain("bar. - **x** y");
+
+    const quotedFence = "> ```bash\n> echo Done. ## x\n> ```";
+    const { container: c2 } = render(
+      <ChatMarkdown text={quotedFence} normalizeBuilderMarkdown />,
+    );
+    expect(c2.querySelector("h2")).toBeNull();
+    expect(c2.querySelector("pre code")).toHaveTextContent("echo Done. ## x");
+
+    const edgeProse =
+      "Escaped \\$a_1\\$. Inline \\(\\alpha\\) and \\[\\text{WER} \\le 0.10\\]. Shell: echo $x>$y and PATH=$path_a:$path_b. Score is 5. ## 6";
+    const { container: c3 } = render(
+      <ChatMarkdown text={edgeProse} normalizeBuilderMarkdown />,
+    );
+    expect(c3.textContent).toContain("Escaped $a_1$.");
+    expect(c3.textContent).toContain("Inline α and WER ≤ 0.10.");
+    expect(c3.textContent).toContain("echo $x>$y");
+    expect(c3.textContent).toContain("PATH=$path_a:$path_b");
+    expect(c3.querySelector("h2")).toBeNull();
+  });
+
   it("never executes scripts or javascript links mixed with markdown and LaTeX", () => {
     const text = `Done ($\\text{WER} \\le 0.10$). <script>alert(1)</script> [run](${SCRIPT_URL})`;
     const { container } = render(

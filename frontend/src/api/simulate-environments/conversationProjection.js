@@ -141,6 +141,31 @@ function finalizeRunningSteps(steps) {
   }
 }
 
+function extractToolTarget(payload) {
+  if (!payload || typeof payload !== "object") return undefined;
+  for (const key of [
+    "target",
+    "path",
+    "file",
+    "command",
+    "scenario_key",
+    "scenario",
+    "artifact",
+  ]) {
+    const val = payload[key];
+    if (typeof val === "string" && val.trim()) return val.trim();
+  }
+  const args = payload.args ?? payload.arguments ?? payload.input;
+  if (typeof args === "string" && args.trim()) return args.trim();
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    for (const key of ["path", "file", "command", "scenario_key", "scenario", "target", "name"]) {
+      const val = args[key];
+      if (typeof val === "string" && val.trim()) return val.trim();
+    }
+  }
+  return undefined;
+}
+
 export function projectConversation(conversation) {
   if (!conversation) return [];
   // The older ones are only for reading: the chat's state follows the newest.
@@ -430,10 +455,13 @@ export function projectConversation(conversation) {
     switch (e.kind) {
       case "tool_started": {
         const b = startBuilder();
+        const target = extractToolTarget(e.payload);
         const step = {
           id: `tool-${e.function_call_id || e.event_id}`,
           kind: "tool",
           label: e.payload?.label || e.payload?.tool || "Tool",
+          ...(e.payload?.tool ? { tool: e.payload.tool } : {}),
+          ...(target ? { target } : {}),
           state: "running",
         };
         if (e.function_call_id) toolByCall.set(e.function_call_id, step);
@@ -446,6 +474,7 @@ export function projectConversation(conversation) {
           : null;
         const isError = Boolean(e.payload?.is_error);
         const tool = e.payload?.tool || existing?.label;
+        const target = extractToolTarget(e.payload);
         const sourceRead = tool === "read_source" || tool === "read source";
         let result =
           e.payload?.text ||
@@ -458,12 +487,16 @@ export function projectConversation(conversation) {
         if (existing) {
           existing.state = isError ? "failed" : "completed";
           existing.result = result;
+          if (target && !existing.target) existing.target = target;
+          if (e.payload?.tool && !existing.tool) existing.tool = e.payload.tool;
         } else {
           const b = startBuilder();
           b.steps.push({
             id: `tool-${e.function_call_id || e.event_id}`,
             kind: "tool",
             label: e.payload?.tool || "Tool",
+            ...(e.payload?.tool ? { tool: e.payload.tool } : {}),
+            ...(target ? { target } : {}),
             state: isError ? "failed" : "completed",
             result,
           });

@@ -42,7 +42,15 @@ _MEDIA_ARTIFACT_ID_RE = re.compile(r"^(?:sha256:)?([0-9a-f]{64})$", re.IGNORECAS
 _VALID_SPLITS: frozenset[str] = frozenset(
     {"train", "test", "validation", "blind", "held_out"}
 )
+_REVEAL_SPLITS: frozenset[str] = frozenset({"train", "validation"})
 _HELD_OUT_SPLITS: frozenset[str] = frozenset({"test", "blind", "held_out"})
+_SPLIT_ALIASES: dict[str, str] = {
+    "held-out": "held_out",
+    "heldout": "held_out",
+    "holdout": "held_out",
+    "hold-out": "held_out",
+    "hold_out": "held_out",
+}
 _ALWAYS_STRIPPED_SPEC_KEYS: frozenset[str] = frozenset(
     {
         "raw_bytes",
@@ -722,7 +730,83 @@ def _normalize_split(raw: Any) -> str:
     if not isinstance(raw, str):
         return ""
     cleaned = raw.strip().lower()
+    cleaned = _SPLIT_ALIASES.get(cleaned, cleaned)
     return cleaned if cleaned in _VALID_SPLITS else ""
+
+
+def _collect_raw_splits(
+    row: Any = None,
+    *,
+    doc: Mapping[str, Any] | None = None,
+    split: Any = None,
+    materialization_spec: Any = None,
+) -> list[str]:
+    """Collect every non-empty raw split string across row, doc, materialization_spec, and coverage."""
+    candidates: list[Any] = [split]
+    if row is not None:
+        candidates.append(getattr(row, "split", None))
+        for attr in ("materialization_spec", "coverage"):
+            container = getattr(row, attr, None)
+            if isinstance(container, Mapping):
+                candidates.append(container.get("split"))
+                inner = container.get("spec")
+                if isinstance(inner, Mapping):
+                    candidates.append(inner.get("split"))
+    if isinstance(doc, Mapping):
+        candidates.append(doc.get("split"))
+        for key in ("materialization_spec", "materialization", "coverage"):
+            container = doc.get(key)
+            if isinstance(container, Mapping):
+                candidates.append(container.get("split"))
+                inner = container.get("spec")
+                if isinstance(inner, Mapping):
+                    candidates.append(inner.get("split"))
+    if isinstance(materialization_spec, Mapping):
+        candidates.append(materialization_spec.get("split"))
+        inner = materialization_spec.get("spec")
+        if isinstance(inner, Mapping):
+            candidates.append(inner.get("split"))
+
+    found: list[str] = []
+    for item in candidates:
+        if isinstance(item, str) and item.strip():
+            found.append(item.strip().lower())
+    return found
+
+
+def is_held_out_split(raw_split: Any) -> bool:
+    """Fail-closed held-out predicate for a single split token.
+
+    Empty/missing split returns ``False`` (legacy non-split chat/voice scenarios).
+    Any non-empty split token other than explicit ``train`` or ``validation``
+    is treated as held-out (covering ``test``, ``blind``, ``held_out``,
+    ``held-out``, ``heldout``, ``holdout``, ``eval``, etc.).
+    """
+    if not isinstance(raw_split, str):
+        return False
+    cleaned = raw_split.strip().lower()
+    if not cleaned:
+        return False
+    return cleaned not in _REVEAL_SPLITS
+
+
+def is_held_out_scenario(
+    row: Any = None,
+    *,
+    doc: Mapping[str, Any] | None = None,
+    split: Any = None,
+    materialization_spec: Any = None,
+) -> bool:
+    """Fail-closed held-out check across every split source on a scenario.
+
+    If ANY split source (``row.split``, ``doc["split"]``, ``materialization_spec``,
+    ``coverage``) carries a non-empty value outside ``{"train", "validation"}``,
+    returns ``True`` even if another source says ``"train"``.
+    """
+    splits = _collect_raw_splits(
+        row, doc=doc, split=split, materialization_spec=materialization_spec
+    )
+    return any(token not in _REVEAL_SPLITS for token in splits)
 
 
 def _normalize_media_kind(raw_kind: Any, raw_mime: Any = None) -> str:
@@ -748,26 +832,17 @@ def _parse_media_artifact_hex(value: Any) -> str | None:
     return match.group(1).lower()
 
 
-def _effective_scenario_split(row: HostedHarnessScenario) -> str:
-    direct = _normalize_split(getattr(row, "split", ""))
-    if direct:
-        return direct
-    mat = getattr(row, "materialization_spec", None)
-    if isinstance(mat, Mapping):
-        from_mat = _normalize_split(mat.get("split"))
-        if from_mat:
-            return from_mat
-        inner = mat.get("spec")
-        if isinstance(inner, Mapping):
-            from_inner = _normalize_split(inner.get("split"))
-            if from_inner:
-                return from_inner
-    cov = getattr(row, "coverage", None)
-    if isinstance(cov, Mapping):
-        from_cov = _normalize_split(cov.get("split"))
-        if from_cov:
-            return from_cov
-    return ""
+def _effective_scenario_split(
+    row: HostedHarnessScenario, *, doc: Mapping[str, Any] | None = None
+) -> str:
+    raw_splits = _collect_raw_splits(row, doc=doc)
+    if not raw_splits:
+        return ""
+    for token in raw_splits:
+        if token not in _REVEAL_SPLITS:
+            normalized = _normalize_split(token)
+            return normalized or "held_out"
+    return _normalize_split(raw_splits[0])
 
 
 def _sanitize_held_out_mutation_entry(item: Any) -> dict[str, str] | str | None:
@@ -1162,7 +1237,7 @@ def _rows_held(
 def provision_persona(registration: HostedHarnessScenario) -> dict[str, Any]:
     """The persona record ALK registers for a scenario (fi.alk.harness.platform.persona_of)."""
     persona = registration.persona if isinstance(registration.persona, dict) else {}
-    is_held_out = _effective_scenario_split(registration) in _HELD_OUT_SPLITS
+    is_held_out = is_held_out_scenario(registration)
     return {
         "name": str(persona.get("name") or registration.name or "caller")[:255],
         "role": str(persona.get("role") or persona.get("occupation") or "")[:255],
@@ -1844,7 +1919,7 @@ def scenario_row(
     persona = row.persona or {}
     actors = call_actor_entries(row.actors) or []
     effective_split = _effective_scenario_split(row)
-    is_held_out = effective_split in _HELD_OUT_SPLITS
+    is_held_out = is_held_out_scenario(row)
     media_artifact_id = str(getattr(row, "media_artifact_id", "") or "").strip()
     preview_url: str | None = None
     if media_artifact_id:

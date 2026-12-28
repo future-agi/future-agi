@@ -734,6 +734,30 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
             or row_dimensions.get("situation")
         )
     harness_scenario = getattr(sources, "harness_scenario", None)
+    from simulate.services.harness_scenarios import (
+        is_held_out_scenario,
+        is_held_out_split,
+    )
+
+    visual_ep = (
+        (metadata.get("alk_visual_artifacts") or {}).get("corpus_episode")
+        if isinstance(metadata.get("alk_visual_artifacts"), Mapping)
+        else None
+    )
+    ws_ep = (
+        ((metadata.get("world_state") or {}).get("episode") or {}).get("corpus_episode")
+        if isinstance(metadata.get("world_state"), Mapping)
+        and isinstance((metadata.get("world_state") or {}).get("episode"), Mapping)
+        else None
+    )
+    call_held_out = (
+        is_held_out_scenario(harness_scenario, doc=row_data)
+        or is_held_out_split(sources.scenario_metadata.get("split"))
+        or (isinstance(visual_ep, Mapping) and is_held_out_split(visual_ep.get("split")))
+        or (isinstance(ws_ep, Mapping) and is_held_out_split(ws_ep.get("split")))
+    )
+    if call_held_out:
+        ideal_outcome = None
     scenario_name = call.scenario.name
     if harness_scenario is not None and live_view_enabled(
         org=getattr(harness_scenario, "_job_organization_id", None)

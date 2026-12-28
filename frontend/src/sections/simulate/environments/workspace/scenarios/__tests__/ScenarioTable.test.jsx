@@ -462,6 +462,11 @@ describe("ScenarioTable — materialized media previews and held-out split badge
       expect(el).toHaveTextContent("Hidden (held out)");
       expect(el.tagName).toBe("SPAN");
       expect(el).toHaveAttribute("tabindex", "0");
+      expect(el).not.toHaveAttribute("aria-label");
+    });
+    const heldOutChips = screen.getAllByTestId("scenario-heldout-chip");
+    heldOutChips.forEach((chip) => {
+      expect(chip).toHaveAttribute("tabindex", "0");
     });
     expect(screen.queryByText("MUST_NOT_DISPLAY")).toBeNull();
   });

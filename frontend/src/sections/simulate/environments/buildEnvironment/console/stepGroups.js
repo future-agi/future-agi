@@ -187,18 +187,91 @@ function isCompletedWorkStep(step) {
   );
 }
 
-function normalizedStepIdentity(step) {
-  if (!step) return "";
-  const raw = step.label || step.path || "";
-  return String(raw)
+const GENERIC_STEP_IDENTITIES = new Set(["", "tool", "step"]);
+
+// Tools that routinely operate on distinct targets/commands/scenarios per call:
+// never match them as a "retry" unless both calls carry an identical explicit target.
+const MULTI_TARGET_TOOL_KEYS = new Set([
+  "run_command",
+  "bash",
+  "shell",
+  "exec",
+  "submit_scenario",
+  "materialize_scenario",
+  "update_scenario",
+  "write_file",
+  "edit_file",
+  "read_file",
+  "read_source",
+  "delete_file",
+  "patch_file",
+  "create_file",
+  "run_tool",
+  "call_tool",
+  "http_request",
+  "fetch",
+]);
+
+function normalizeToken(value) {
+  return String(value || "")
     .trim()
     .toLowerCase()
-    .replace(/[\s_-]+/g, "_");
+    .replace(/[\s-]+/g, "_");
+}
+
+function stepTargetKey(step) {
+  if (!step || typeof step !== "object") return "";
+  for (const field of [
+    "target",
+    "path",
+    "command",
+    "scenario_key",
+    "scenario",
+    "file",
+  ]) {
+    const val = step[field];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim().toLowerCase();
+    }
+  }
+  const args = step.args ?? step.input;
+  if (typeof args === "string" && args.trim()) {
+    return args.trim().toLowerCase();
+  }
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const keys = Object.keys(args).sort();
+    if (keys.length > 0) {
+      return keys
+        .map((k) => `${k}=${String(args[k] ?? "").trim().toLowerCase()}`)
+        .join("&");
+    }
+  }
+  return "";
+}
+
+function normalizedStepIdentity(step) {
+  if (!step) return "";
+  const toolKey = normalizeToken(step.tool || step.label || "");
+  const target = stepTargetKey(step);
+
+  if (step.kind === "file") {
+    return target ? `file::${target}` : "";
+  }
+  if (GENERIC_STEP_IDENTITIES.has(toolKey)) {
+    return "";
+  }
+  if (target) {
+    return `${toolKey}::${target}`;
+  }
+  if (MULTI_TARGET_TOOL_KEYS.has(toolKey)) {
+    return "";
+  }
+  return toolKey;
 }
 
 /**
  * Partition failed steps into recovered (a later completed work step in the
- * same group shares the failed step's normalized label/path) vs unrecovered.
+ * same group shares the failed step's normalized tool+target identity) vs unrecovered.
  */
 function partitionFailedSteps(list) {
   const lastCompletedByKey = new Map();
@@ -272,13 +345,12 @@ export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
   }
 
   if (failedSteps.length > 0) {
-    const allFailuresRecovered =
-      !turnFailed &&
+    const allStepsRecovered =
       interruptedSteps.length === 0 &&
       unrecoveredFailures.length === 0 &&
       recoveredFailures.length > 0;
 
-    if (allFailuresRecovered) {
+    if (allStepsRecovered && !turnFailed) {
       const retriedCount = recoveredFailures.length;
       return {
         count,
@@ -292,6 +364,24 @@ export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
         summary: stage
           ? `Ran ${count} ${stepWord} · ${retriedCount} retried · ${stage}`
           : `Ran ${count} ${stepWord} · ${retriedCount} retried`,
+        failedDetail: "",
+      };
+    }
+
+    // P2-4: Every failed step inside this group recovered, but the turn itself later
+    // errored. Keep turn-level failure styling without blaming an already-recovered step.
+    if (allStepsRecovered && turnFailed) {
+      const retriedCount = recoveredFailures.length;
+      return {
+        count,
+        status: "failed",
+        currentStep: null,
+        failedStep: null,
+        failedCount: 0,
+        retriedCount,
+        interruptedCount: 0,
+        stage,
+        summary: `Ran ${count} ${stepWord} · ${retriedCount} retried · turn failed`,
         failedDetail: "",
       };
     }

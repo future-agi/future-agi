@@ -2807,13 +2807,10 @@ def _numbers_meant(numbers: Any, ranges: Any) -> list[int]:
 def _scenario_summary(
     row: HostedHarnessScenario, full: bool, lifecycle: Any = None
 ) -> dict[str, Any]:
-    from simulate.services.harness_scenarios import (
-        _HELD_OUT_SPLITS,
-        _effective_scenario_split,
-    )
+    from simulate.services.harness_scenarios import is_held_out_scenario
 
     persona = row.persona if isinstance(row.persona, dict) else {}
-    is_held_out = _effective_scenario_split(row) in _HELD_OUT_SPLITS
+    is_held_out = is_held_out_scenario(row)
     summary = {
         "number": row.number,
         # The badge the Scenarios tab shows, and why, so the builder can explain it.
@@ -4191,7 +4188,10 @@ def _bind_added_scenarios(
         ALKSimulateIngestionError,
         append_alk_sim_scenarios,
     )
-    from simulate.services.harness_scenarios import provision_persona
+    from simulate.services.harness_scenarios import (
+        is_held_out_scenario,
+        provision_persona,
+    )
 
     added = (
         sorted(
@@ -4207,13 +4207,21 @@ def _bind_added_scenarios(
     )
     if not added or environment.run_test_id is None:
         return
+
+    def _persona_for(row: HostedHarnessScenario) -> dict[str, Any]:
+        entry = (
+            dict(personas[row.scenario_key])
+            if personas and row.scenario_key in personas
+            else provision_persona(row)
+        )
+        if is_held_out_scenario(row, doc=entry):
+            entry["outcome"] = ""
+        return entry
+
     try:
         shared, created = append_alk_sim_scenarios(
             environment.run_test,
-            [
-                personas[one.scenario_key] if personas else provision_persona(one)
-                for one in added
-            ],
+            [_persona_for(one) for one in added],
         )
     except ALKSimulateIngestionError as exc:
         raise HostedHarnessError("scenario_provision_failed", str(exc)) from exc

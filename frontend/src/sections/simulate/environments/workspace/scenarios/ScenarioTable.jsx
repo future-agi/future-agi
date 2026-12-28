@@ -507,11 +507,25 @@ export default function ScenarioTable({
                           </Typography>
                         </TruncTooltip>
                         {isTestSplit && (
-                          <Tooltip arrow title={HELD_OUT_SPLIT_NOTICE}>
+                          <Tooltip
+                            arrow
+                            describeChild
+                            title={HELD_OUT_SPLIT_NOTICE}
+                          >
                             <Box
                               component="span"
+                              tabIndex={0}
                               data-testid="scenario-heldout-chip"
-                              sx={{ display: "inline-flex", flexShrink: 0 }}
+                              sx={{
+                                display: "inline-flex",
+                                flexShrink: 0,
+                                borderRadius: "4px",
+                                "&:focus-visible": {
+                                  outline: "2px solid",
+                                  outlineColor: "border.focus",
+                                  outlineOffset: 1,
+                                },
+                              }}
                             >
                               <StatusBadge
                                 status="held_out"
@@ -872,7 +886,11 @@ export default function ScenarioTable({
                         }}
                       >
                         {isTestSplit ? (
-                          <Tooltip arrow title={HELD_OUT_SPLIT_NOTICE}>
+                          <Tooltip
+                            arrow
+                            describeChild
+                            title={HELD_OUT_SPLIT_NOTICE}
+                          >
                             <Box
                               component="span"
                               tabIndex={0}

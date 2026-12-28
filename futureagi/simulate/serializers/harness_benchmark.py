@@ -36,17 +36,32 @@ class HarnessCorpusEpisodeArtifactSerializer(serializers.Serializer):
         required=False,
         allow_blank=True,
     )
+    _CORPUS_ARTIFACT_ID_REGEX = r"^(?:sha256:[0-9a-fA-F]{64})?$"
+    _CORPUS_MIME_REGEX = (
+        r"^(?:[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63}/[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63})?$"
+    )
+
     media_artifact_id = serializers.CharField(
         max_length=255, required=False, allow_blank=True, allow_null=True
     )
     media_mime = serializers.CharField(
         max_length=128, required=False, allow_blank=True, allow_null=True
     )
-    played_media_artifact_id = serializers.CharField(
-        max_length=255, required=False, allow_blank=True, allow_null=True
+    played_media_artifact_id = serializers.RegexField(
+        regex=_CORPUS_ARTIFACT_ID_REGEX,
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        error_messages={"invalid": "Must be a valid sha256:<64-hex> artifact ID."},
     )
-    played_media_mime = serializers.CharField(
-        max_length=128, required=False, allow_blank=True, allow_null=True
+    played_media_mime = serializers.RegexField(
+        regex=_CORPUS_MIME_REGEX,
+        max_length=128,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        error_messages={"invalid": "Must be a valid MIME type (e.g. image/png)."},
     )
     media_path = serializers.CharField(
         max_length=512, required=False, allow_blank=True, allow_null=True

@@ -5849,6 +5849,58 @@ def provision_scenarios(
     return provision_job_scenarios(attempt.job, payload)
 
 
+def _held_out_keys_for_provision(
+    job: HostedHarnessJob,
+    registrations: list[HostedHarnessScenario] | None = None,
+) -> set[str]:
+    """Return scenario_keys known to be held-out on ``job`` or its parent environment."""
+    from simulate.services.harness_scenarios import is_held_out_scenario
+
+    held_out: set[str] = set()
+    rows = list(registrations or [])
+    candidate_jobs = [job.id]
+    if getattr(job, "environment_id", None) and job.environment_id != job.id:
+        candidate_jobs.append(job.environment_id)
+    if not rows:
+        rows = list(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job_id__in=candidate_jobs
+            ).only("scenario_key", "split", "materialization_spec", "coverage")
+        )
+    elif getattr(job, "environment_id", None) and job.environment_id != job.id:
+        rows.extend(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job_id=job.environment_id
+            ).only("scenario_key", "split", "materialization_spec", "coverage")
+        )
+    for row in rows:
+        if row.scenario_key and is_held_out_scenario(row):
+            held_out.add(row.scenario_key)
+
+    stage_outputs = job.stage_outputs if isinstance(job.stage_outputs, dict) else {}
+    raw_docs = stage_outputs.get("scenarios")
+    if isinstance(raw_docs, list):
+        for doc in raw_docs:
+            if not isinstance(doc, dict):
+                continue
+            key = str(doc.get("scenario_key") or doc.get("key") or "").strip()
+            if key and is_held_out_scenario(doc=doc):
+                held_out.add(key)
+    return held_out
+
+
+def _sanitize_provisioned_persona(
+    persona: dict[str, Any], held_out_keys: set[str]
+) -> dict[str, Any]:
+    from simulate.services.harness_scenarios import is_held_out_scenario
+
+    key = str(persona.get("scenario_key") or "").strip()
+    cleaned = {k: v for k, v in persona.items() if k != "scenario_key"}
+    if key in held_out_keys or is_held_out_scenario(doc=persona):
+        cleaned["outcome"] = ""
+    return cleaned
+
+
 def provision_job_scenarios(
     job: HostedHarnessJob, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -5895,6 +5947,7 @@ def provision_job_scenarios(
                 "the job already has a different sealed scenario registration",
                 status_code=409,
             )
+        held_out_keys = _held_out_keys_for_provision(job, registrations)
         new_personas = [
             persona
             for persona in payload["personas"]
@@ -5903,7 +5956,7 @@ def provision_job_scenarios(
         shared_scenario, appended = append_alk_sim_scenarios(
             job.run_test,
             [
-                {key: value for key, value in persona.items() if key != "scenario_key"}
+                _sanitize_provisioned_persona(persona, held_out_keys)
                 for persona in new_personas
             ],
         )
@@ -5930,8 +5983,9 @@ def provision_job_scenarios(
                 )
         return _provision_response(job, registrations)
 
+    held_out_keys = _held_out_keys_for_provision(job)
     personas = [
-        {key: value for key, value in persona.items() if key != "scenario_key"}
+        _sanitize_provisioned_persona(persona, held_out_keys)
         for persona in payload["personas"]
     ]
     try:

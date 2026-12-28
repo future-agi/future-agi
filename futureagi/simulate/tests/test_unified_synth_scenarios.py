@@ -2336,13 +2336,39 @@ def test_harness_benchmark_trial_artifacts_accepts_inv2_safe_corpus_episode_and_
     assert not played_with_gt.is_valid()
     assert "written_form" in played_with_gt.errors.get("corpus_episode", {})
 
+    # P2-7: Malformed played_media_artifact_id and played_media_mime rejected by serializer.
+    for bad_id in ("../../etc/passwd", "sha256:" + "a" * 63, "sha256:" + "z" * 64):
+        bad_ser = HarnessBenchmarkTrialArtifactsSerializer(
+            data={"corpus_episode": {"split": "test", "played_media_artifact_id": bad_id}}
+        )
+        assert not bad_ser.is_valid()
+        assert "played_media_artifact_id" in bad_ser.errors.get("corpus_episode", {})
+    for bad_mime in ("image/png; charset=utf-8", "image/png\r\nX-Hdr: 1", "notamime"):
+        bad_ser = HarnessBenchmarkTrialArtifactsSerializer(
+            data={"corpus_episode": {"split": "test", "played_media_mime": bad_mime}}
+        )
+        assert not bad_ser.is_valid()
+        assert "played_media_mime" in bad_ser.errors.get("corpus_episode", {})
 
-@pytest.mark.parametrize("held_out_split", ["test", "blind", "held_out"])
+
+@pytest.mark.parametrize(
+    "held_out_split",
+    ["test", "TEST", "blind", "held_out", "held-out", "heldout", "holdout", "eval"],
+)
 def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
     held_out_split: str,
 ) -> None:
-    """F8 regression: held-out row.tests must be blanked in provision_persona and _scenario_summary."""
+    """F8 + P1-2 + P2-3: fail-closed held-out redaction across split variants and conflicting sources."""
+    from simulate.services.harness_call_context import (
+        _scenario as call_context_scenario,
+    )
+    from simulate.services.hosted_harness import _sanitize_provisioned_persona
     from simulate.services.hosted_harness_conversation import _scenario_summary
+
+    assert harness_scenarios.is_held_out_split(held_out_split) is True
+    assert harness_scenarios.is_held_out_split("train") is False
+    assert harness_scenarios.is_held_out_split("validation") is False
+    assert harness_scenarios.is_held_out_split("") is False
 
     held_out_row = SimpleNamespace(
         number=1,
@@ -2361,6 +2387,13 @@ def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
         split=held_out_split,
         materialization_spec={"type": "procedural_task", "split": held_out_split},
     )
+    conflicting_row = SimpleNamespace(
+        **{
+            **held_out_row.__dict__,
+            "split": "train",
+            "materialization_spec": {"type": "procedural_task", "split": "test"},
+        }
+    )
     train_row = SimpleNamespace(
         **{
             **held_out_row.__dict__,
@@ -2369,6 +2402,11 @@ def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
             "materialization_spec": {"type": "procedural_task", "split": "train"},
         }
     )
+
+    # Conflicting row.split='train' + materialization_spec.split='test' fails closed!
+    assert harness_scenarios.is_held_out_scenario(conflicting_row) is True
+    assert harness_scenarios.provision_persona(conflicting_row)["outcome"] == ""
+    assert _scenario_summary(conflicting_row, full=True)["ideal_outcome"] == ""
 
     assert harness_scenarios.provision_persona(held_out_row)["outcome"] == ""
     assert (
@@ -2380,5 +2418,39 @@ def test_inv2_provision_persona_and_conversation_summary_blank_held_out_tests(
         _scenario_summary(train_row, full=True)["ideal_outcome"]
         == "SECRET_PASS_CONDITION"
     )
+
+    # Guest provisioning sanitizer blanks outcome on held-out keys/splits.
+    sanitized_guest = _sanitize_provisioned_persona(
+        {
+            "scenario_key": "wordle_held_out_1",
+            "name": "Player",
+            "outcome": "SECRET_PASS_CONDITION",
+        },
+        held_out_keys={"wordle_held_out_1"},
+    )
+    assert sanitized_guest["outcome"] == ""
+
+    # Call context omits expected_outcome on held-out calls.
+    ctx = call_context_scenario(
+        {
+            "harness_scenario_key": "wordle_held_out_1",
+            "row_data": {"situation": "Solve puzzle", "outcome": "SECRET_PASS_CONDITION"},
+            "alk_visual_artifacts": {"corpus_episode": {"split": held_out_split}},
+        },
+        {},
+        "chat",
+    )
+    assert "expected_outcome" not in ctx
+
+    train_ctx = call_context_scenario(
+        {
+            "harness_scenario_key": "wordle_train_1",
+            "row_data": {"situation": "Solve puzzle", "outcome": "TRAIN_PASS_CONDITION"},
+            "alk_visual_artifacts": {"corpus_episode": {"split": "train"}},
+        },
+        {},
+        "chat",
+    )
+    assert train_ctx["expected_outcome"] == "TRAIN_PASS_CONDITION"
 
 

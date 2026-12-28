@@ -28,7 +28,7 @@ function isPlainRecord(value) {
 export function isSafeScenarioMediaUrl(url, mediaKind = "") {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
-  if (!trimmed) return false;
+  if (!trimmed || trimmed.includes("\\")) return false;
   if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     return true;

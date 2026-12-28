@@ -305,7 +305,7 @@ def _validate_start_url(
 
 def _is_safe_media_url(url: str) -> bool:
     raw = str(url or "").strip()
-    if not raw:
+    if not raw or "\\" in raw:
         return False
     if raw.startswith("/") and not raw.startswith("//"):
         return True
@@ -2463,54 +2463,92 @@ def _resolve_materialized_scenario_corpus_episode(
     return episode
 
 
+def _strip_untrusted_corpus_object_keys(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Remove raw object-key fields from untrusted corpus_episode payloads before sanitization."""
+    cleaned = {
+        k: v
+        for k, v in payload.items()
+        if k not in {"media_object_key", "played_media_object_key", "object_key"}
+    }
+    raw_media = cleaned.get("media")
+    if isinstance(raw_media, Mapping):
+        cleaned["media"] = {
+            k: v
+            for k, v in raw_media.items()
+            if k not in {"object_key", "played_object_key"}
+        }
+    return cleaned
+
+
+def _resolve_call_scenario_key(call_execution: Any) -> str | None:
+    meta = getattr(call_execution, "call_metadata", None)
+    if isinstance(meta, Mapping):
+        key = _non_empty_text(meta.get("harness_scenario_key"))
+        if key:
+            return key
+    try:
+        hhe = getattr(call_execution, "hosted_harness_execution", None)
+        if hhe is not None:
+            key = _non_empty_text(getattr(hhe, "scenario_key", None))
+            if key:
+                return key
+    except (ObjectDoesNotExist, AttributeError):
+        pass
+    return None
+
+
 def _enrich_corpus_episode_media(
     call_execution: Any,
     episode_payload: Any,
 ) -> Any:
-    """Resolve ``played_media_artifact_id`` and ``media_artifact_id`` against ``HostedHarnessArtifact``."""
+    """Resolve ``played_media_artifact_id`` and ``media_artifact_id`` against scoped ``HostedHarnessArtifact`` rows."""
     if not isinstance(episode_payload, Mapping):
         return episode_payload
 
-    raw_media = episode_payload.get("media")
+    # Security (P1-3): NEVER trust raw *_object_key fields from untrusted visual_timeline
+    # or world_state payloads; presigned URLs are minted ONLY from tenant/job-scoped DB rows.
+    base_payload = _strip_untrusted_corpus_object_keys(episode_payload)
+
+    raw_media = base_payload.get("media")
     media_map = raw_media if isinstance(raw_media, Mapping) else {}
-    has_existing_url = bool(
-        _non_empty_text(episode_payload.get("media_url"))
-        or _non_empty_text(media_map.get("url"))
-        or _non_empty_text(episode_payload.get("image_url"))
-        or _non_empty_text(episode_payload.get("audio_url"))
+    has_existing_url = any(
+        _is_safe_media_url(str(candidate or ""))
+        for candidate in (
+            base_payload.get("media_url"),
+            media_map.get("url"),
+            base_payload.get("image_url"),
+            base_payload.get("audio_url"),
+        )
     )
-    has_existing_key = bool(
-        _non_empty_text(episode_payload.get("media_object_key"))
-        or _non_empty_text(media_map.get("object_key"))
-        or _non_empty_text(episode_payload.get("object_key"))
-    )
-    has_existing_played = bool(
-        _non_empty_text(episode_payload.get("played_media_url"))
-        or _non_empty_text(episode_payload.get("played_media_object_key"))
-        or _non_empty_text(media_map.get("played_url"))
-        or _non_empty_text(media_map.get("played_object_key"))
+    has_existing_played = any(
+        _is_safe_media_url(str(candidate or ""))
+        for candidate in (
+            base_payload.get("played_media_url"),
+            media_map.get("played_url"),
+        )
     )
 
     _initial_canonical, initial_hex = _parse_corpus_media_artifact_id(
-        episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
+        base_payload.get("media_artifact_id") or media_map.get("artifact_id")
     )
     _played_canonical, played_hex = _parse_corpus_media_artifact_id(
-        episode_payload.get("played_media_artifact_id")
+        base_payload.get("played_media_artifact_id")
         or media_map.get("played_artifact_id")
     )
 
-    need_initial = initial_hex is not None and not (has_existing_url or has_existing_key)
+    need_initial = initial_hex is not None and not has_existing_url
     need_played = played_hex is not None and not has_existing_played
     if not need_initial and not need_played:
-        return episode_payload
+        return base_payload
 
     job_id = _resolve_hosted_job_id_for_call(call_execution)
     if job_id is None:
-        return episode_payload
+        return base_payload
+
+    from django.db.models import Q
 
     from simulate.models.hosted_harness import HostedHarnessArtifact, HostedHarnessJob
     from simulate.services.hosted_harness_ingestion import artifact_read_url
-    from tfc.utils.storage_client import PRIVATE_PREFIXES
 
     candidate_job_ids = [job_id]
     parent_env_id = (
@@ -2537,6 +2575,9 @@ def _enrich_corpus_episode_media(
         kind__in=_CORPUS_MEDIA_ARTIFACT_KINDS,
         job__deleted=False,
     )
+    call_scenario_key = _resolve_call_scenario_key(call_execution)
+    if call_scenario_key:
+        qs = qs.filter(Q(scenario_key=call_scenario_key) | Q(scenario_key=""))
     try:
         test_exec = getattr(call_execution, "test_execution", None)
         run_test = (
@@ -2555,7 +2596,9 @@ def _enrich_corpus_episode_media(
             else qs.filter(job__workspace_id__isnull=True)
         )
 
-    artifacts = list(qs.only("job_id", "sha256", "object_key", "kind", "content_type"))
+    artifacts = list(
+        qs.only("job_id", "sha256", "object_key", "kind", "content_type", "scenario_key")
+    )
 
     def _pick_artifact(digest: str | None):
         if not digest:
@@ -2563,12 +2606,16 @@ def _enrich_corpus_episode_media(
         matches = [a for a in artifacts if a.sha256 == digest]
         if not matches:
             return None
+        if call_scenario_key:
+            exact_scenario = [a for a in matches if a.scenario_key == call_scenario_key]
+            if exact_scenario:
+                matches = exact_scenario
         return next((a for a in matches if a.job_id == job_id), None) or matches[0]
 
     played_artifact = _pick_artifact(played_hex) if need_played else None
     initial_artifact = _pick_artifact(initial_hex) if need_initial else None
 
-    enriched: dict[str, Any] | None = None
+    enriched = dict(base_payload)
 
     def _infer_media_kind(artifact_obj) -> str | None:
         art_kind = str(artifact_obj.kind or "").strip().lower()
@@ -2579,17 +2626,29 @@ def _enrich_corpus_episode_media(
             return "image"
         return None
 
+    def _mint_safe_url(object_key: str) -> str | None:
+        from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+        try:
+            if object_key.startswith(PRIVATE_PREFIXES):
+                url = _resolve_media_url("", object_key)
+            else:
+                url = artifact_read_url(object_key)
+        except Exception:
+            return None
+        return url if _is_safe_media_url(url) else None
+
     if played_artifact is not None and isinstance(played_artifact.object_key, str):
         played_key = played_artifact.object_key.strip()
         if played_key:
-            enriched = dict(episode_payload) if enriched is None else enriched
-            enriched["played_media_object_key"] = played_key
-            if not played_key.startswith(PRIVATE_PREFIXES):
-                enriched["played_media_url"] = artifact_read_url(played_key)
-            if not _non_empty_text(enriched.get("media_kind")):
-                inferred = _infer_media_kind(played_artifact)
-                if inferred:
-                    enriched["media_kind"] = inferred
+            minted_played = _mint_safe_url(played_key)
+            if minted_played:
+                enriched["played_media_url"] = minted_played
+            inferred_played_kind = _infer_media_kind(played_artifact)
+            if inferred_played_kind:
+                enriched["played_media_kind"] = inferred_played_kind
+                if not _non_empty_text(enriched.get("media_kind")):
+                    enriched["media_kind"] = inferred_played_kind
             if not _non_empty_text(
                 enriched.get("played_media_mime")
             ) and _non_empty_text(played_artifact.content_type):
@@ -2600,10 +2659,9 @@ def _enrich_corpus_episode_media(
     if initial_artifact is not None and isinstance(initial_artifact.object_key, str):
         initial_key = initial_artifact.object_key.strip()
         if initial_key:
-            enriched = dict(episode_payload) if enriched is None else enriched
-            enriched["media_object_key"] = initial_key
-            if not initial_key.startswith(PRIVATE_PREFIXES):
-                enriched["media_url"] = artifact_read_url(initial_key)
+            minted_initial = _mint_safe_url(initial_key)
+            if minted_initial:
+                enriched["media_url"] = minted_initial
             if not _non_empty_text(enriched.get("media_kind")):
                 inferred = _infer_media_kind(initial_artifact)
                 if inferred:
@@ -2615,7 +2673,7 @@ def _enrich_corpus_episode_media(
                     str(initial_artifact.content_type).strip().lower()
                 )
 
-    return enriched if enriched is not None else episode_payload
+    return enriched
 
 
 def sanitize_corpus_episode_evidence(
@@ -2678,12 +2736,12 @@ def sanitize_corpus_episode_evidence(
     raw_played_url = (
         episode_payload.get("played_media_url") or media_map.get("played_url") or ""
     )
-    raw_played_object_key = episode_payload.get(
-        "played_media_object_key"
-    ) or media_map.get("played_object_key")
-    played_media_url = _resolve_media_url(
-        str(raw_played_url or ""),
-        raw_played_object_key if isinstance(raw_played_object_key, str) else None,
+    # P1-3: NEVER presign raw played_media_object_key / media.played_object_key;
+    # played_media_url must already be a safe URL (minted only via scoped DB lookup).
+    played_media_url = (
+        str(raw_played_url).strip()
+        if _is_safe_media_url(str(raw_played_url or ""))
+        else ""
     )
     media_artifact_id, _ = _parse_corpus_media_artifact_id(
         episode_payload.get("media_artifact_id") or media_map.get("artifact_id")
@@ -2708,11 +2766,20 @@ def sanitize_corpus_episode_evidence(
     played_media_mime = _clean_mime(
         episode_payload.get("played_media_mime") or media_map.get("played_mime_type")
     )
-    if media_kind is None and played_media_mime:
+    raw_played_kind = episode_payload.get("played_media_kind")
+    played_media_kind = (
+        raw_played_kind.strip().lower()
+        if isinstance(raw_played_kind, str)
+        and raw_played_kind.strip().lower() in _CORPUS_MEDIA_KINDS
+        else None
+    )
+    if played_media_kind is None and played_media_mime:
         if played_media_mime.startswith("image/"):
-            media_kind = "image"
+            played_media_kind = "image"
         elif played_media_mime.startswith("audio/"):
-            media_kind = "audio"
+            played_media_kind = "audio"
+    if media_kind is None and played_media_kind is not None:
+        media_kind = played_media_kind
 
     raw_prediction = episode_payload.get("prediction")
     prediction: Any = None
@@ -2786,11 +2853,23 @@ def sanitize_corpus_episode_evidence(
     )
     prompt = _non_empty_text(episode_payload.get("prompt"))
 
+    serving_played = bool(played_media_url)
     effective_media_url = played_media_url or media_url or None
+    effective_media_kind = (
+        played_media_kind or media_kind if serving_played else media_kind
+    )
+    effective_media_mime = (
+        played_media_mime or media_mime if serving_played else media_mime
+    )
+    effective_media_artifact_id = (
+        played_media_artifact_id or media_artifact_id
+        if serving_played
+        else media_artifact_id
+    )
     has_signal = any(
         value is not None
         for value in (
-            media_kind,
+            effective_media_kind,
             effective_media_url,
             media_artifact_id,
             played_media_artifact_id,
@@ -2809,7 +2888,7 @@ def sanitize_corpus_episode_evidence(
         return None
 
     out: dict[str, Any] = {
-        "media_kind": media_kind,
+        "media_kind": effective_media_kind,
         "media_url": effective_media_url,
         "prediction": prediction,
         "split": split,
@@ -2824,12 +2903,16 @@ def sanitize_corpus_episode_evidence(
         "license_spdx": license_spdx,
         "evaluation_only": evaluation_only,
     }
-    if media_artifact_id is not None:
-        out["media_artifact_id"] = media_artifact_id
-    if media_mime is not None:
-        out["media_mime"] = media_mime
-    if played_media_url:
+    if effective_media_artifact_id is not None:
+        out["media_artifact_id"] = effective_media_artifact_id
+    if effective_media_mime is not None:
+        out["media_mime"] = effective_media_mime
+    if serving_played:
         out["played_media_url"] = played_media_url
+        if media_url and media_url != played_media_url:
+            out["initial_media_url"] = media_url
+        if media_artifact_id is not None and media_artifact_id != effective_media_artifact_id:
+            out["initial_media_artifact_id"] = media_artifact_id
     if played_media_artifact_id is not None:
         out["played_media_artifact_id"] = played_media_artifact_id
     if played_media_mime is not None:

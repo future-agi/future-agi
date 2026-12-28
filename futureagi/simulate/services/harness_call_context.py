@@ -102,12 +102,27 @@ def _persona(value: Any) -> Any:
 def _scenario(
     metadata: Mapping[str, Any], receipt: Mapping[str, Any], channel: str | None
 ) -> dict[str, Any]:
+    from simulate.services.harness_scenarios import (
+        is_held_out_scenario,
+        is_held_out_split,
+    )
+
     row = _mapping(metadata.get("row_data"))
+    visual_ep = _mapping(_mapping(metadata.get("alk_visual_artifacts")).get("corpus_episode"))
+    ws_ep = _mapping(_mapping(_mapping(metadata.get("world_state")).get("episode")).get("corpus_episode"))
+    receipt_ep = _mapping(_mapping(receipt.get("benchmark_artifacts")).get("corpus_episode"))
+    held_out = (
+        is_held_out_scenario(doc=row)
+        or is_held_out_split(metadata.get("split"))
+        or is_held_out_split(visual_ep.get("split"))
+        or is_held_out_split(ws_ep.get("split"))
+        or is_held_out_split(receipt_ep.get("split"))
+    )
     found = {
         "key": metadata.get("harness_scenario_key") or receipt.get("scenario_key"),
         "situation": _text(row.get("situation")),
         "persona": _persona(row.get("persona")),
-        "expected_outcome": _text(row.get("outcome")),
+        "expected_outcome": None if held_out else _text(row.get("outcome")),
         "channel": channel,
     }
     return {key: value for key, value in found.items() if value not in (None, "", {})}

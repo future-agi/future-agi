@@ -75,6 +75,8 @@ const STEP_SHAPE = PropTypes.shape({
 function groupEndedInError(groupedItems, index) {
   for (let j = index + 1; j < groupedItems.length; j += 1) {
     const next = groupedItems[j];
+    // A subsequent activity group owns any error that follows it (P2-4).
+    if (next.type === "group") return false;
     if (next.type === "step" && next.step?.kind === "error") return true;
   }
   return false;
@@ -219,7 +221,7 @@ function ActivityStepGroup({ groupId, steps, turnFailed = false }) {
   const isRunning = meta.status === "running";
   const isFailed = meta.status === "failed";
   const isInterrupted = meta.status === "interrupted";
-  const hasFailures = meta.failedCount > 0;
+  const hasFailures = isFailed || meta.failedCount > 0;
   const listId = `${groupId}-list`;
 
   return (

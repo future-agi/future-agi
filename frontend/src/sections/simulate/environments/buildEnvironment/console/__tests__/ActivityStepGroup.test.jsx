@@ -249,6 +249,88 @@ describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
     );
   });
 
+  it("keeps danger styling when a multi-target tool or default Tool label fails and later succeeds without matching target (P1-1)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "submit_scenario",
+            state: "failed",
+            result: "scenario 3 rejected: missing rubric",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "submit_scenario",
+            state: "completed",
+            result: "scenario 4 saved",
+          },
+          { id: "m1", kind: "note", text: "Done." },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+    expect(screen.getByTestId("step-group-toggle")).toHaveTextContent(
+      "Ran 2 steps · 1 failed · submit_scenario",
+    );
+  });
+
+  it("keeps turn-level failure without blaming an already-recovered step or an earlier group (P2-4)", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "validate_env",
+            state: "failed",
+            result: "transient hiccup",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "validate_env",
+            state: "completed",
+            result: "ok",
+          },
+          { id: "n1", kind: "note", text: "Validation passed; deploying now." },
+          {
+            id: "s3",
+            kind: "tool",
+            label: "deploy",
+            state: "failed",
+            result: "timeout",
+          },
+          {
+            id: "s4",
+            kind: "tool",
+            label: "read_logs",
+            state: "completed",
+            result: "collected logs",
+          },
+          { id: "e1", kind: "error", text: "The turn failed." },
+        ])}
+      />,
+    );
+
+    const groups = screen.getAllByTestId("activity-step-group");
+    expect(groups).toHaveLength(2);
+    // Group 1 fully recovered and a later group owns the failure.
+    expect(groups[0]).toHaveAttribute("data-state", "completed");
+    expect(groups[0]).not.toHaveAttribute("data-has-failures");
+    // Group 2 remains red and names the unrecovered deploy failure.
+    expect(groups[1]).toHaveAttribute("data-state", "failed");
+    expect(groups[1]).toHaveAttribute("data-has-failures", "true");
+    expect(screen.getAllByTestId("step-group-toggle")[1]).toHaveTextContent(
+      "Ran 2 steps · 1 failed · deploy",
+    );
+  });
+
   it("keeps danger styling when an error occurs later in the turn after an intervening note (P1-1)", () => {
     render(
       <Turn
@@ -276,6 +358,11 @@ describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
     const group = screen.getByTestId("activity-step-group");
     expect(group).toHaveAttribute("data-state", "failed");
     expect(group).toHaveAttribute("data-has-failures", "true");
+    // P2-4: Does not blame the already-recovered check design step in failedDetail.
+    expect(screen.getByTestId("step-group-toggle")).toHaveTextContent(
+      "Ran 2 steps · 1 retried · turn failed",
+    );
+    expect(screen.queryByTestId("step-group-failed-detail")).toBeNull();
   });
 
   it("keeps danger styling across a Background run activity stage transition followed by turn failure (P1-1)", () => {
@@ -810,7 +897,55 @@ describe("stepGroups pure helpers", () => {
       "Ran 3 steps · 1 failed · validate_env",
     );
 
-    // Explicit turnFailed keeps the group failed even when retried.
+    // P1-1: Generic "Tool", run_command, and submit_scenario with different or missing targets never recover.
+    const genericTool = summarizeStepGroup([
+      { id: "s1", kind: "tool", label: "Tool", state: "failed", result: "err" },
+      { id: "s2", kind: "tool", label: "Tool", state: "completed", result: "ok" },
+    ]);
+    expect(genericTool.status).toBe("failed");
+
+    const differentTargets = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "run_command",
+        target: "pytest",
+        state: "failed",
+        result: "exit 1",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "run_command",
+        target: "ls",
+        state: "completed",
+        result: "ok",
+      },
+    ]);
+    expect(differentTargets.status).toBe("failed");
+
+    const matchingTargets = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "submit_scenario",
+        target: "scenario_3",
+        state: "failed",
+        result: "missing rubric",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "submit_scenario",
+        target: "scenario_3",
+        state: "completed",
+        result: "saved",
+      },
+    ]);
+    expect(matchingTargets.status).toBe("completed");
+    expect(matchingTargets.retriedCount).toBe(1);
+
+    // Explicit turnFailed keeps the group failed without blaming the already-recovered step (P2-4).
     const failedTurn = summarizeStepGroup(
       [
         {
@@ -831,6 +966,8 @@ describe("stepGroups pure helpers", () => {
       { turnFailed: true },
     );
     expect(failedTurn.status).toBe("failed");
-    expect(failedTurn.failedCount).toBe(1);
+    expect(failedTurn.failedStep).toBeNull();
+    expect(failedTurn.failedDetail).toBe("");
+    expect(failedTurn.summary).toBe("Ran 2 steps · 1 retried · turn failed");
   });
 });

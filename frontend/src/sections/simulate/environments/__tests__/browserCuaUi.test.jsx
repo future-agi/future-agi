@@ -217,6 +217,7 @@ describe("Browser & Computer-Use Platform UI", () => {
     expect(isSafeMediaUrl(jsScheme)).toBe(false);
     expect(isSafeMediaUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
     expect(isSafeMediaUrl("//evil.example/x.mp4")).toBe(false);
+    expect(isSafeMediaUrl("/\\evil.example/x.mp4")).toBe(false);
   });
 
   it("BrowserSurfaceFields reflects checked state on all three ToggleRow switches and toggles back off", () => {

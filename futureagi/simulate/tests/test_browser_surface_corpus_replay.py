@@ -904,16 +904,19 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
         lambda key: f"https://signed.example.com/{key}",
     )
 
-    # 1. Both initial and played artifacts present: Replay prefers played board URL, keeps INV-2 redaction.
+    # 1. Both initial and played artifacts present: Replay prefers played board URL,
+    #    keeps media_artifact_id/media_mime consistent with played media (P2-2),
+    #    exposes initial_media_url, and keeps INV-2 redaction.
     played_call = SimpleNamespace(
         hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
         call_metadata={
+            "harness_scenario_key": "wordle_1",
             "alk_visual_artifacts": {
                 "corpus_episode": {
                     "split": "test",
                     "media_kind": "image",
                     "media_artifact_id": f"sha256:{initial_sha}",
-                    "media_mime": "image/png",
+                    "media_mime": "image/jpeg",
                     "played_media_artifact_id": f"sha256:{played_sha}",
                     "played_media_mime": "image/png",
                     "verifier_id": "wordle_exact.v1",
@@ -922,13 +925,17 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
                     "reference": "CRANE",
                 }
             },
-        }
+        },
     )
     ev = build_visual_evidence(played_call)
     assert ev is not None
     corpus = ev["corpus_episode"]
     assert corpus["media_url"] == f"https://signed.example.com/{played_key}"
     assert corpus["played_media_url"] == f"https://signed.example.com/{played_key}"
+    assert corpus["initial_media_url"] == f"https://signed.example.com/{initial_key}"
+    assert corpus["media_artifact_id"] == f"sha256:{played_sha}"
+    assert corpus["initial_media_artifact_id"] == f"sha256:{initial_sha}"
+    assert corpus["media_mime"] == "image/png"
     assert corpus["played_media_artifact_id"] == f"sha256:{played_sha}"
     assert corpus["played_media_mime"] == "image/png"
     assert corpus["reference_redacted"] is True
@@ -938,6 +945,7 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
     fallback_call = SimpleNamespace(
         hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
         call_metadata={
+            "harness_scenario_key": "wordle_1",
             "alk_visual_artifacts": {
                 "corpus_episode": {
                     "split": "test",
@@ -950,7 +958,7 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
                     "passed": False,
                 }
             },
-        }
+        },
     )
     ev_fallback = build_visual_evidence(fallback_call)
     assert ev_fallback is not None
@@ -958,17 +966,110 @@ def test_build_visual_evidence_resolves_and_prefers_played_media_artifact_id(
     assert corpus_fb["media_url"] == f"https://signed.example.com/{initial_key}"
     assert "played_media_url" not in corpus_fb
 
-    # 3. Unsafe javascript: played_media_url is rejected and falls back to safe media_url.
+    # 3. P2-9: Played artifact from a DIFFERENT scenario_key on the same job is NOT resolved.
+    other_scenario_sha = "4" * 64
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=run_job,
+        sha256=other_scenario_sha,
+        kind="screenshot",
+        size=512,
+        content_type="image/png",
+        object_key=f"harness-trial-media/{organization.id}/{run_job.id}/{other_scenario_sha}",
+        scenario_key="wordle_other_scenario",
+    )
+    cross_scenario_call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "wordle_1",
+            "alk_visual_artifacts": {
+                "corpus_episode": {
+                    "split": "test",
+                    "media_kind": "image",
+                    "media_artifact_id": f"sha256:{initial_sha}",
+                    "played_media_artifact_id": f"sha256:{other_scenario_sha}",
+                    "played_media_mime": "image/png",
+                    "score": 0.5,
+                }
+            },
+        },
+    )
+    ev_cross_scn = build_visual_evidence(cross_scenario_call)
+    assert ev_cross_scn is not None
+    assert (
+        ev_cross_scn["corpus_episode"]["media_url"]
+        == f"https://signed.example.com/{initial_key}"
+    )
+    assert "played_media_url" not in ev_cross_scn["corpus_episode"]
+
+    # 4. P1-3 SECURITY: Untrusted visual_timeline carrying raw played_media_object_key
+    #    or raw media_object_key MUST NEVER be presigned!
+    attacker_call = SimpleNamespace(
+        hosted_harness_execution=SimpleNamespace(job_id=run_job.id),
+        call_metadata={
+            "harness_scenario_key": "wordle_1",
+            "alk_visual_artifacts": {
+                "timeline": {
+                    "corpus_episode": {
+                        "split": "train",
+                        "media_kind": "image",
+                        "media_object_key": foreign_key,
+                        "played_media_object_key": foreign_key,
+                        "media": {
+                            "object_key": foreign_key,
+                            "played_object_key": foreign_key,
+                        },
+                        "score": 0.9,
+                    }
+                }
+            },
+        },
+    )
+    ev_attack = build_visual_evidence(attacker_call)
+    assert ev_attack is not None
+    assert ev_attack["corpus_episode"]["media_url"] is None
+    assert "played_media_url" not in ev_attack["corpus_episode"]
+
+    # Direct sanitize_corpus_episode_evidence also ignores played_media_object_key!
+    raw_key_sanitized = sanitize_corpus_episode_evidence(
+        {
+            "split": "train",
+            "media_kind": "image",
+            "played_media_object_key": foreign_key,
+            "media": {"played_object_key": foreign_key},
+            "score": 0.5,
+        }
+    )
+    assert raw_key_sanitized is not None
+    assert raw_key_sanitized["media_url"] is None
+    assert "played_media_url" not in raw_key_sanitized
+
+    # 5. P2-8: Backslash relative URLs (/\evil.com) and javascript: URLs are rejected.
     unsafe_ep = sanitize_corpus_episode_evidence(
         {
             "split": "test",
             "media_kind": "image",
-            "media_url": "https://cdn.futureagi.com/boards/initial.png",
+            "media_url": "/\\evil.com/x.png",
             "played_media_url": "javascript:alert(1)",
             "score": 0.5,
         }
     )
     assert unsafe_ep is not None
-    assert unsafe_ep["media_url"] == "https://cdn.futureagi.com/boards/initial.png"
+    assert unsafe_ep["media_url"] is None
     assert "played_media_url" not in unsafe_ep
+
+    unsafe_played_backslash = sanitize_corpus_episode_evidence(
+        {
+            "split": "test",
+            "media_kind": "image",
+            "media_url": "https://cdn.futureagi.com/boards/initial.png",
+            "played_media_url": "/\\evil.com/played.png",
+            "score": 0.5,
+        }
+    )
+    assert unsafe_played_backslash is not None
+    assert (
+        unsafe_played_backslash["media_url"]
+        == "https://cdn.futureagi.com/boards/initial.png"
+    )
+    assert "played_media_url" not in unsafe_played_backslash
 

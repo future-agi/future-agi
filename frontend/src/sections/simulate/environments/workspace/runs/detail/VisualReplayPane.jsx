@@ -91,7 +91,7 @@ function siteChangeChipMeta(rawResult) {
 export function isSafeMediaUrl(url) {
   if (typeof url !== "string") return false;
   const trimmed = url.trim();
-  if (!trimmed) return false;
+  if (!trimmed || trimmed.includes("\\")) return false;
   if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
   try {
     const parsed = new URL(trimmed);

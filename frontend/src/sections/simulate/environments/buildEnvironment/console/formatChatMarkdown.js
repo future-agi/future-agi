@@ -2,10 +2,11 @@
 //
 // Two-stage design for strict O(N) performance and zero code corruption:
 // 1. `normalizeBuilderBlocks(text)` runs before markdown parsing with a linear
-//    fence/indented-code/table/backtick scanner to recover flattened single-line
-//    ATX headings (`##..######`) and inline bold bullets (`- **Label:**`) while
-//    leaving indented fences (inside lists), 4-space indented code blocks,
-//    inline code spans, and GFM table rows untouched.
+//    fence/blockquote-fence/indented-code/table/multiline-backtick scanner to
+//    recover flattened single-line ATX headings (`##..######`) and inline bold
+//    bullets (`- **Label:**`) while leaving indented fences, blockquote fences,
+//    4-space indented code blocks, multiline inline code spans, and GFM table
+//    rows untouched.
 // 2. `remarkNormalizeLatex` runs as a remark plugin on mdast `text` nodes AFTER
 //    CommonMark/GFM parsing, so fenced code blocks, indented code, multiline
 //    inline code spans, and URLs are never visited and underscores inside math
@@ -118,6 +119,8 @@ const TEXT_WRAPPER_RE =
 
 const UNKNOWN_MACRO_RE = /(?:^|[^\\])\\[A-Za-z]+/;
 
+const ASCII_PUNCTUATION_RE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/;
+
 function toSuperscriptDigits(str) {
   let out = "";
   for (let i = 0; i < str.length; i += 1) {
@@ -139,7 +142,7 @@ export function formatLatexExpression(raw) {
   if (!expr || expr.length > MAX_LATEX_EXPR_LENGTH) return null;
 
   // Strip \left / \right sizing prefixes while keeping their delimiter.
-  expr = expr.replace(/\\(?:left|right)([()[\]|.]|\\[{}])/g, (_, delim) =>
+  expr = expr.replace(/\\(?:left|right)([()[\]|{}.]|\\[{}])/g, (_, delim) =>
     delim === "." ? "" : delim,
   );
 
@@ -215,8 +218,9 @@ function isDigit(ch) {
 function looksLikeInlineLatex(content) {
   if (!content || content.length > MAX_LATEX_EXPR_LENGTH) return false;
   if (/^\s|\s$/.test(content)) return false;
-  // Never match dangling binary operators like `$SRC_DIR/$` or `$A=$`.
-  if (/[=/+-]$/.test(content)) return false;
+  // Never match dangling binary operators or shell delimiters like `$SRC_DIR/$`,
+  // `$A=$`, `echo $x>$y`, or `PATH=$path_a:$path_b`.
+  if (/[=/+<>:,;-]$/.test(content)) return false;
 
   const hasLatexCommand = /\\[A-Za-z]+|\\[%_,;:!&{}]/.test(content);
   if (hasLatexCommand) return true;
@@ -240,8 +244,12 @@ function looksLikeInlineLatex(content) {
 /**
  * Strictly O(N) linear scanner for display (`$$...$$`, `\[...\]`) and inline
  * (`\(...\)`, `$...$`) LaTeX inside a single markdown AST text node.
+ *
+ * When `unescapeNonMath` is true (reading directly from raw markdown source
+ * offsets), CommonMark backslash escapes like `\$` outside math are unescaped
+ * without being mistaken for math delimiters.
  */
-export function normalizeLatexInText(text) {
+export function normalizeLatexInText(text, { unescapeNonMath = false } = {}) {
   if (typeof text !== "string" || !text) return text || "";
   if (!text.includes("$") && !text.includes("\\")) return text;
 
@@ -255,30 +263,6 @@ export function normalizeLatexInText(text) {
 
   while (i < len) {
     const ch = text[i];
-
-    // Display math: $$...$$
-    if (
-      ch === "$" &&
-      i + 1 < len &&
-      text[i + 1] === "$" &&
-      (i === 0 || text[i - 1] !== "\\") &&
-      !noMoreDoubleDollar
-    ) {
-      const close = text.indexOf("$$", i + 2);
-      if (close === -1) {
-        noMoreDoubleDollar = true;
-      } else {
-        const formatted = formatLatexExpression(text.slice(i + 2, close));
-        if (formatted) {
-          out += formatted;
-          i = close + 2;
-          continue;
-        }
-      }
-      out += "$$";
-      i += 2;
-      continue;
-    }
 
     // Display math: \[...\]
     if (
@@ -298,7 +282,7 @@ export function normalizeLatexInText(text) {
           continue;
         }
       }
-      out += "\\[";
+      out += unescapeNonMath ? "[" : "\\[";
       i += 2;
       continue;
     }
@@ -324,7 +308,43 @@ export function normalizeLatexInText(text) {
           }
         }
       }
-      out += "\\(";
+      out += unescapeNonMath ? "(" : "\\(";
+      i += 2;
+      continue;
+    }
+
+    // CommonMark escaped punctuation outside math (e.g. `\$a_1\$` -> `$a_1$`).
+    if (
+      unescapeNonMath &&
+      ch === "\\" &&
+      i + 1 < len &&
+      ASCII_PUNCTUATION_RE.test(text[i + 1])
+    ) {
+      out += text[i + 1];
+      i += 2;
+      continue;
+    }
+
+    // Display math: $$...$$
+    if (
+      ch === "$" &&
+      i + 1 < len &&
+      text[i + 1] === "$" &&
+      (i === 0 || text[i - 1] !== "\\") &&
+      !noMoreDoubleDollar
+    ) {
+      const close = text.indexOf("$$", i + 2);
+      if (close === -1) {
+        noMoreDoubleDollar = true;
+      } else {
+        const formatted = formatLatexExpression(text.slice(i + 2, close));
+        if (formatted) {
+          out += formatted;
+          i = close + 2;
+          continue;
+        }
+      }
+      out += "$$";
       i += 2;
       continue;
     }
@@ -337,9 +357,11 @@ export function normalizeLatexInText(text) {
         if (close === -1) {
           noMoreSingleDollar = true;
         } else {
+          const closeEscaped = close > i + 1 && text[close - 1] === "\\";
           const next = close + 1 < len ? text[close + 1] : "";
           const inner = text.slice(i + 1, close);
           if (
+            !closeEscaped &&
             next !== "$" &&
             !isDigit(next) &&
             !inner.includes("\n") &&
@@ -363,11 +385,35 @@ export function normalizeLatexInText(text) {
   return out;
 }
 
-/** Remark plugin that normalizes inline LaTeX only inside AST `text` nodes. */
-export const remarkNormalizeLatex = () => (tree) => {
+/**
+ * Remark plugin that normalizes inline LaTeX only inside AST `text` nodes.
+ * Uses source offsets from `file.value` when escaped delimiters (`\$`, `\(`, `\[`)
+ * are present so CommonMark unescaping cannot turn `\$a_1\$` into math or break `\(\alpha\)`.
+ */
+export const remarkNormalizeLatex = () => (tree, file) => {
+  const source = typeof file?.value === "string" ? file.value : null;
+
   const walk = (node) => {
     if (!node || typeof node !== "object") return;
     if (node.type === "text" && typeof node.value === "string") {
+      const startOffset = node.position?.start?.offset;
+      const endOffset = node.position?.end?.offset;
+      if (
+        source !== null &&
+        typeof startOffset === "number" &&
+        typeof endOffset === "number" &&
+        startOffset >= 0 &&
+        endOffset <= source.length
+      ) {
+        const raw = source.slice(startOffset, endOffset);
+        if (
+          !raw.includes("&") &&
+          (raw.includes("\\$") || raw.includes("\\(") || raw.includes("\\["))
+        ) {
+          node.value = normalizeLatexInText(raw, { unescapeNonMath: true });
+          return;
+        }
+      }
       node.value = normalizeLatexInText(node.value);
       return;
     }
@@ -383,19 +429,19 @@ export const remarkNormalizeLatex = () => (tree) => {
 // ── Linear block-level normalizer for flattened builder prose ────────────────
 
 /**
- * Strictly O(N) backtick-span splitter for a single line.
- * Returns `{ segments: Array<{ isCode: boolean, text: string }>, unclosedLen: number }`.
+ * Strictly O(N) backtick-span splitter across a full paragraph (supporting
+ * multiline inline code spans without ever backtracking).
  */
-function splitLineInlineCode(line) {
-  const len = line.length;
+function splitParagraphInlineCode(paragraph) {
+  const len = paragraph.length;
   const runs = [];
   const runsByLen = new Map();
 
   let i = 0;
   while (i < len) {
-    if (line[i] === "`") {
+    if (paragraph[i] === "`") {
       const start = i;
-      while (i < len && line[i] === "`") i += 1;
+      while (i < len && paragraph[i] === "`") i += 1;
       const runLen = i - start;
       const idx = runs.length;
       runs.push({ start, end: i, len: runLen });
@@ -411,7 +457,7 @@ function splitLineInlineCode(line) {
   }
 
   if (runs.length === 0) {
-    return [{ isCode: false, text: line }];
+    return [{ isCode: false, text: paragraph, startOffset: 0 }];
   }
 
   const nextCursorByLen = new Map();
@@ -431,35 +477,53 @@ function splitLineInlineCode(line) {
       const close = runs[bucket[pos]];
       nextCursorByLen.set(open.len, pos + 1);
       if (open.start > cursor) {
-        segments.push({ isCode: false, text: line.slice(cursor, open.start) });
+        segments.push({
+          isCode: false,
+          text: paragraph.slice(cursor, open.start),
+          startOffset: cursor,
+        });
       }
-      segments.push({ isCode: true, text: line.slice(open.start, close.end) });
+      segments.push({
+        isCode: true,
+        text: paragraph.slice(open.start, close.end),
+        startOffset: open.start,
+      });
       cursor = close.end;
     }
   }
 
   if (cursor < len) {
-    segments.push({ isCode: false, text: line.slice(cursor) });
+    segments.push({
+      isCode: false,
+      text: paragraph.slice(cursor),
+      startOffset: cursor,
+    });
   }
   return segments;
 }
 
+const BLOCKQUOTE_PREFIX_RE = /^(?:[ \t]*>[ \t]?)+/;
 const FENCE_OPEN_RE = /^[\t ]*(?:(?:[-*+]|\d+[.)])[\t ]+)?(`{3,}|~{3,})/;
 
+function stripBlockquotePrefix(line) {
+  return line.replace(BLOCKQUOTE_PREFIX_RE, "");
+}
+
 function detectFenceOpen(line) {
-  const match = FENCE_OPEN_RE.exec(line);
+  const inner = stripBlockquotePrefix(line);
+  const match = FENCE_OPEN_RE.exec(inner);
   if (!match) return null;
   const marker = match[1];
   const ch = marker[0];
   // CommonMark: backtick info strings cannot contain backticks.
-  if (ch === "`" && line.slice(match.index + match[0].length).includes("`")) {
+  if (ch === "`" && inner.slice(match.index + match[0].length).includes("`")) {
     return null;
   }
   return { ch, len: marker.length };
 }
 
 function isFenceClose(line, fence) {
-  const trimmed = line.trim();
+  const trimmed = stripBlockquotePrefix(line).trim();
   if (trimmed.length < fence.len) return false;
   for (let i = 0; i < trimmed.length; i += 1) {
     if (trimmed[i] !== fence.ch) return false;
@@ -468,14 +532,14 @@ function isFenceClose(line, fence) {
 }
 
 function isIndentedCodeLine(line) {
-  return line.startsWith("    ") || line.startsWith("\t");
+  const inner = stripBlockquotePrefix(line);
+  return inner.startsWith("    ") || inner.startsWith("\t");
 }
 
 function isGfmTableRow(line) {
-  const trimmed = line.trim();
+  const trimmed = stripBlockquotePrefix(line).trim();
   if (!trimmed.includes("|")) return false;
   if (trimmed.startsWith("|") || trimmed.endsWith("|")) return true;
-  // Pipe-separated table row without outer pipes (e.g. "Col A | Col B")
   return /\S[ \t]+\|[ \t]+\S/.test(trimmed);
 }
 
@@ -483,12 +547,12 @@ function normalizeProseChunk(chunk, isLineStart) {
   let out = chunk;
 
   // Promote flattened inline ATX headings (## .. ######) after sentence punctuation
-  // onto their own paragraph block.
-  out = out.replace(/([.!?:;)])[ \t]+(#{2,6}[ \t]+\S)/g, "$1\n\n$2");
+  // onto their own paragraph block (require alphabetic heading text so numeric
+  // expressions like "Score is 5. ## 6" are not promoted).
+  out = out.replace(/([.!?:;)])[ \t]+(#{2,6}[ \t]+[A-Za-z])/g, "$1\n\n$2");
 
   // Break an inline bullet list immediately appended to an ATX heading ending with ":".
-  // Only match headings that actually begin a line (either at original line start or
-  // just promoted onto a new line by the rule above).
+  // Only match headings that actually begin a line.
   const headingBulletRe = isLineStart
     ? /(^[ \t]*#{1,6}[^\n]*?:)[ \t]+([-*][ \t]+\S)/gm
     : /(\n[ \t]*#{1,6}[^\n]*?:)[ \t]+([-*][ \t]+\S)/g;
@@ -501,52 +565,79 @@ function normalizeProseChunk(chunk, isLineStart) {
   return out;
 }
 
+function normalizeParagraph(paragraphLines) {
+  if (paragraphLines.length === 0) return [];
+  const paragraph = paragraphLines.join("\n");
+  // Fast path: skip paragraphs with neither inline heading nor bullet markers.
+  if (
+    !paragraph.includes("##") &&
+    !paragraph.includes(" - ") &&
+    !paragraph.includes(" * ")
+  ) {
+    return paragraphLines;
+  }
+
+  const segments = splitParagraphInlineCode(paragraph);
+  let rebuilt = "";
+  for (let s = 0; s < segments.length; s += 1) {
+    const seg = segments[s];
+    if (seg.isCode) {
+      rebuilt += seg.text;
+    } else {
+      const startsLine =
+        seg.startOffset === 0 || paragraph[seg.startOffset - 1] === "\n";
+      rebuilt += normalizeProseChunk(seg.text, startsLine);
+    }
+  }
+  return rebuilt.split("\n");
+}
+
 /**
  * Recover flattened single-line builder headings & bullet lists in strict O(N) time
- * without touching fenced code blocks (including indented fences inside lists),
- * 4-space indented code blocks, inline code spans, or GFM table rows.
+ * without touching fenced code blocks (including indented and blockquote-nested
+ * fences), 4-space indented code blocks, multiline inline code spans, or GFM table rows.
  */
 export function normalizeBuilderBlocks(text) {
   if (typeof text !== "string" || !text) return "";
 
   const lines = text.split("\n");
+  const out = [];
+  let paragraphBuf = [];
   let activeFence = null;
+
+  const flushParagraph = () => {
+    if (paragraphBuf.length > 0) {
+      out.push(...normalizeParagraph(paragraphBuf));
+      paragraphBuf = [];
+    }
+  };
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
 
     if (activeFence) {
+      out.push(line);
       if (isFenceClose(line, activeFence)) activeFence = null;
       continue;
     }
 
     const opened = detectFenceOpen(line);
     if (opened) {
+      flushParagraph();
       activeFence = opened;
+      out.push(line);
       continue;
     }
 
-    if (isIndentedCodeLine(line) || isGfmTableRow(line)) {
+    if (line.trim() === "" || isIndentedCodeLine(line) || isGfmTableRow(line)) {
+      flushParagraph();
+      out.push(line);
       continue;
     }
 
-    // Fast path: skip lines with neither inline heading nor bullet markers.
-    if (!line.includes("##") && !line.includes(" - ") && !line.includes(" * ")) {
-      continue;
-    }
-
-    const segments = splitLineInlineCode(line);
-    let rebuilt = "";
-    for (let s = 0; s < segments.length; s += 1) {
-      const seg = segments[s];
-      if (seg.isCode) {
-        rebuilt += seg.text;
-      } else {
-        rebuilt += normalizeProseChunk(seg.text, s === 0);
-      }
-    }
-    lines[i] = rebuilt;
+    paragraphBuf.push(line);
   }
 
-  return lines.join("\n");
+  flushParagraph();
+  return out.join("\n");
 }

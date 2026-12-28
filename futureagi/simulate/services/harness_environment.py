@@ -2864,6 +2864,9 @@ def _scenarios(
             or {}
         )
         cells = rows.get(str(reg.dataset_row_id), {}) if reg.dataset_row_id else {}
+        from simulate.services.harness_scenarios import is_held_out_scenario
+
+        is_held_out = is_held_out_scenario(reg, doc=doc)
         fixture = doc.get("fixture")
         steps = doc.get("steps")
         actors = call_actor_entries(doc.get("actors")) or []
@@ -2879,7 +2882,7 @@ def _scenarios(
                 or getattr(reg.scenario, "use_case", None)
                 or None,
                 "branch": doc.get("branch") or None,
-                "tests": doc.get("tests") or None,
+                "tests": None if is_held_out else (doc.get("tests") or None),
                 "fixture": fixture if isinstance(fixture, dict) else None,
                 "steps": steps if isinstance(steps, int) else None,
                 "sub_goals": [
@@ -2902,7 +2905,7 @@ def _scenarios(
                 "persona": _persona_of(cells)
                 or normalize_scenario_persona(doc.get("persona")),
                 "situation": cells.get("situation") or None,
-                "outcome": cells.get("outcome") or None,
+                "outcome": None if is_held_out else (cells.get("outcome") or None),
                 "status": _status_of(reg, receipts.get(str(reg.id))),
                 "call_execution_id": (
                     str(reg.call_execution_id) if reg.call_execution_id else None
