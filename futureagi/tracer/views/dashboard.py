@@ -1632,7 +1632,8 @@ def _dashboard_rollup_expression(metric):
     return None
 
 
-# Widest window the widget editor offers at minute (7 days), inclusive of both ends.
+# Widest window the widget editor offers at minute (7 days); an unaligned 7-day
+# window spans one extra partial minute bucket.
 _DASHBOARD_MAX_TIME_BUCKETS = int(timedelta(days=7) / timedelta(minutes=1)) + 1
 _DASHBOARD_GRANULARITY_ORDER = DASHBOARD_GRANULARITIES  # minute..month
 

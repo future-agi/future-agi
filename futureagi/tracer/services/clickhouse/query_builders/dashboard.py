@@ -5247,10 +5247,12 @@ def _generate_time_buckets(
     *,
     limit: int | None = None,
 ) -> list[str]:
-    """Generate all time bucket ISO strings between *start* and *end*.
+    """Generate the time bucket ISO strings covering ``[start, end)``.
 
-    Mirrors the ClickHouse ``toStartOf*`` bucketing so that the response
-    includes every expected bucket — even those with no data (filled with null).
+    Mirrors the ClickHouse ``toStartOf*`` bucketing and the SQL's exclusive end
+    so that the response includes every expected bucket — even those with no
+    data (filled with null). A partial last bucket before a non-aligned end is
+    kept.
     """
     buckets: list[str] = []
     if granularity == "minute":
@@ -5277,7 +5279,7 @@ def _generate_time_buckets(
 
     stop_at = limit + 1 if limit is not None else None
     if granularity == "month":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
@@ -5287,13 +5289,13 @@ def _generate_time_buckets(
             else:
                 cur = cur.replace(month=cur.month + 1)
     elif granularity == "year":
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break
             cur = cur.replace(year=cur.year + 1)
     else:
-        while cur <= end:
+        while cur < end:
             buckets.append(cur.isoformat())
             if stop_at is not None and len(buckets) >= stop_at:
                 break

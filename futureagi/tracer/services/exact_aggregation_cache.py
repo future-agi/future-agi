@@ -34,7 +34,9 @@ logger = structlog.get_logger(__name__)
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
 # 6: dashboard snapshots computed for skill file-read evidence keys (labels
 #    holding stored evidence values) are no longer served.
-_CACHE_VERSION = 6
+# 7: dashboard time buckets end before the window end, so snapshots with a
+#    trailing empty bucket are not served.
+_CACHE_VERSION = 7
 SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
 ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
 GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"

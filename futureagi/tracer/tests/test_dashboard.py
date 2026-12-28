@@ -8468,6 +8468,63 @@ class TestDashboardQueryExecution:
         )
         assert response.status_code == 200
 
+    @pytest.mark.django_db
+    def test_query_action_custom_range_has_no_bucket_at_exclusive_end(
+        self, auth_client, observe_project
+    ):
+        """A range ending on a day boundary charts only the days before it."""
+        analytics = MagicMock()
+        analytics.execute_ch_query.return_value = SimpleNamespace(
+            data=[{"time_bucket": datetime(2026, 12, 15, tzinfo=UTC), "value": 12.0}],
+            columns=["time_bucket", "value"],
+        )
+
+        with (
+            patch(
+                "tracer.views.dashboard.V2AnalyticsQueryService",
+                return_value=analytics,
+            ),
+            patch(
+                "tracer.views.dashboard.read_or_schedule_exact_snapshot",
+                return_value=None,
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/dashboard/query/",
+                {
+                    "project_ids": [str(observe_project.id)],
+                    "granularity": "day",
+                    "time_range": {
+                        "custom_start": "2026-12-15T00:00:00Z",
+                        "custom_end": "2026-12-22T00:00:00Z",
+                    },
+                    "metrics": [
+                        {
+                            "id": "latency",
+                            "name": "latency",
+                            "type": "system_metric",
+                            "aggregation": "avg",
+                            "source": "traces",
+                        }
+                    ],
+                },
+                format="json",
+            )
+
+        assert response.status_code == 200
+        result = response.json()["result"]
+        assert result["query_complete"] is True
+        [metric] = result["metrics"]
+        assert metric["series"]
+        for series in metric["series"]:
+            points = series["data"]
+            assert len(points) == 7
+            assert points[0]["timestamp"] == "2026-12-15T00:00:00+00:00"
+            assert points[0]["value"] == 12.0
+            assert all(
+                point["timestamp"] != "2026-12-22T00:00:00+00:00" for point in points
+            )
+
     def test_query_action_simulation_query_defect_fails_closed(
         self,
     ):
@@ -10523,16 +10580,59 @@ class TestQueryBuilderEdgeCases:
         start = datetime(2025, 1, 1, 0, 0, 0)
         end = datetime(2025, 1, 1, 1, 0, 0)
         buckets = _generate_time_buckets(start, end, "minute")
-        # 0:00 through 1:00 inclusive = 61 buckets
-        assert len(buckets) == 61
+        # 0:00 through 0:59, end exclusive = 60 buckets
+        assert len(buckets) == 60
+        assert buckets[-1] == "2025-01-01T00:59:00"
 
     def test_very_large_time_range_buckets(self):
         """Verify 12M with minute granularity produces output (potentially large but bounded)."""
         start = datetime(2024, 1, 1, 0, 0, 0)
         end = datetime(2024, 1, 2, 0, 0, 0)  # 1 day at minute granularity
         buckets = _generate_time_buckets(start, end, "minute")
-        # 1440 minutes in a day + 1 for inclusive end
-        assert len(buckets) == 1441
+        # 1440 minutes in a day, end exclusive
+        assert len(buckets) == 1440
+
+    def test_day_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 15, tzinfo=UTC)
+        end = datetime(2026, 12, 22, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "day")
+        assert len(buckets) == 7
+        assert buckets[0] == "2026-12-15T00:00:00+00:00"
+        assert buckets[-1] == "2026-12-21T00:00:00+00:00"
+        assert end.isoformat() not in buckets
+
+    def test_hour_buckets_keep_partial_last_bucket(self):
+        start = datetime(2026, 12, 15, 8, 0, tzinfo=UTC)
+        end = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "hour")
+        assert buckets[-1] == "2026-12-15T10:00:00+00:00"
+
+    def test_week_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 12, 14, tzinfo=UTC)
+        end = datetime(2026, 12, 28, tzinfo=UTC)
+        buckets = _generate_time_buckets(start, end, "week")
+        assert len(buckets) == 2
+        assert end.isoformat() not in buckets
+
+    def test_month_buckets_exclude_boundary_end(self):
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 4, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "month")) == 3
+
+    def test_year_buckets_exclude_boundary_end(self):
+        start = datetime(2025, 1, 1, tzinfo=UTC)
+        end = datetime(2027, 1, 1, tzinfo=UTC)
+        assert len(_generate_time_buckets(start, end, "year")) == 2
+
+    def test_empty_boundary_window_has_no_buckets(self):
+        moment = datetime(2026, 12, 15, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "day") == []
+
+    def test_empty_unaligned_window_has_floored_bucket(self):
+        moment = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+        assert _generate_time_buckets(moment, moment, "hour") == [
+            "2026-12-15T10:00:00+00:00"
+        ]
 
     def test_preset_ranges_all_valid(self):
         """Verify all PRESET_RANGES produce valid (start, end) tuples."""
