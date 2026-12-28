@@ -140,9 +140,7 @@ def _resolve_agent_definition_for_project(
         if not getattr(linked, "live_provider_link", False):
             return linked, False
         agent = linked
-        may_update = not replay_sessions.exclude(
-            agent_definition_id=linked.pk
-        ).exists()
+        may_update = not replay_sessions.exclude(agent_definition_id=linked.pk).exists()
     else:
         replay_session = replay_sessions.select_related("agent_definition").first()
         agent = replay_session.agent_definition if replay_session else None

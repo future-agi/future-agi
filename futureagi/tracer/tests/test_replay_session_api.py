@@ -804,7 +804,9 @@ def test_replay_create_then_generate_keeps_linked_agent_that_displaces_stray(
     # Create attaches the linked agent to the new session; generate-scenario must
     # still reuse it unchanged, as create told the client.
     stray = _stray_replay_agent(observe_project, workspace)
-    agent = _linked_agent(observe_project, workspace, owner=owner, production=production)
+    agent = _linked_agent(
+        observe_project, workspace, owner=owner, production=production
+    )
     calls = _stub_generation(monkeypatch, agent)
     before, stray_before = _stored(agent), _stored(stray)
 
