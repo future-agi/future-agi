@@ -1,0 +1,30 @@
+/* Every sample answer, by area. The first match wins. */
+import { accountRoutes } from "./data/account";
+import { libraryRoutes } from "./data/library";
+import { observeRoutes } from "./data/observe";
+import { agentRoutes } from "./data/simulate/agents";
+import { compareRoutes } from "./data/simulate/compare";
+import { environmentRoutes } from "./data/simulate/environments";
+import { epochRoutes } from "./data/simulate/epochs";
+import { runLiveRoutes } from "./data/simulate/runLive";
+import { runRoutes } from "./data/simulate/runs";
+import { scenarioRoutes } from "./data/simulate/scenarios";
+import { sourceRoutes } from "./data/simulate/sources";
+import { trainingRoutes } from "./data/simulate/training";
+import { versionRoutes } from "./data/simulate/versions";
+
+export const ROUTES = [
+  ...accountRoutes,
+  ...libraryRoutes,
+  ...observeRoutes,
+  ...runLiveRoutes,
+  ...runRoutes,
+  ...compareRoutes,
+  ...epochRoutes,
+  ...trainingRoutes,
+  ...scenarioRoutes,
+  ...versionRoutes,
+  ...sourceRoutes,
+  ...agentRoutes,
+  ...environmentRoutes,
+];

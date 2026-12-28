@@ -6,7 +6,15 @@
 // loaded or given up (then the app shows its Retry screen). A page without
 // the loader starts at once.
 if (!window.__authHandoffScrubFailed) {
-  const startApp = () => import("./main.jsx");
+  const startApp = async () => {
+    // The clickable prototype answers every request in the browser. Vite drops
+    // this branch, and src/demo with it, from a build without the flag.
+    if (import.meta.env.VITE_DEMO_MODE === "true") {
+      const { installDemoMode } = await import("./demo/demoMode");
+      installDemoMode();
+    }
+    return import("./main.jsx");
+  };
   const configReady = window.__FUTURE_AGI_CONFIG_READY__;
   if (configReady) configReady.then(startApp);
   else startApp();

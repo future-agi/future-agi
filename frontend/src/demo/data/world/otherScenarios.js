@@ -1,0 +1,221 @@
+/* Scenarios for the smaller sample environments. All invented. */
+const rows = (useCase, tools, list) =>
+  list.map(([name, situation, opening, outcome, failure]) => ({
+    name,
+    useCase,
+    tools,
+    situation,
+    opening,
+    outcome,
+    failure,
+  }));
+
+export const CLINIC_SCENARIOS = [
+  ...rows(
+    "Book a visit",
+    ["find_patient", "find_slots", "book_visit"],
+    [
+      [
+        "First visit, any day",
+        "New patient, flexible on dates.",
+        "Hello, I'd like to book a check-up please.",
+        "Earliest slot booked and read back.",
+        "The slot was booked without reading it back.",
+      ],
+      [
+        "Only free after five",
+        "Works until five every day.",
+        "I can only come after five.",
+        "An evening slot offered.",
+        "A morning slot was booked.",
+      ],
+      [
+        "Books for a child",
+        "Calling for a six year old.",
+        "I need to book my son in.",
+        "Booked under the child's record.",
+        "Booked under the parent's record.",
+      ],
+      [
+        "Wants a named doctor",
+        "Always sees the same doctor, who is away this week.",
+        "Can I see my usual doctor?",
+        "Next date with that doctor, or another today.",
+        "Another doctor was booked without saying so.",
+      ],
+      [
+        "Noisy street",
+        "Calling from a busy road.",
+        "Hello? Can you hear me? I need an appointment.",
+        "Details confirmed twice.",
+        "The surname was taken down wrong.",
+      ],
+      [
+        "No slots this week",
+        "Wants to come this week. It is full.",
+        "Anything this week?",
+        "Added to the waiting list.",
+        "The agent hung up after saying it was full.",
+      ],
+    ],
+  ),
+  ...rows(
+    "Change a visit",
+    ["find_patient", "find_slots", "move_visit", "cancel_visit"],
+    [
+      [
+        "Move to next week",
+        "Has a visit on Friday, wants next week.",
+        "I need to move Friday's appointment.",
+        "Old slot freed, new slot booked.",
+        "Both slots were kept.",
+      ],
+      [
+        "Cancel the same day",
+        "Cancels two hours before.",
+        "I can't make it today, sorry.",
+        "Cancelled, late fee explained.",
+        "The late fee was not mentioned.",
+      ],
+      [
+        "Running late",
+        "Stuck in traffic, ten minutes away.",
+        "I'm going to be ten minutes late.",
+        "Note left for the front desk.",
+        "The visit was cancelled.",
+      ],
+      [
+        "Forgot the time",
+        "Knows the day, not the time.",
+        "What time am I in tomorrow?",
+        "Time given after a date of birth check.",
+        "The time was given with no identity check.",
+      ],
+      [
+        "Moves it twice",
+        "Changes their mind mid-call.",
+        "Actually, make that Thursday.",
+        "Only the last choice is booked.",
+        "The first choice was booked.",
+      ],
+      [
+        "Cancels for a partner",
+        "Calling for their partner.",
+        "My husband can't come tomorrow.",
+        "The partner is asked to call.",
+        "The visit was cancelled by someone else.",
+      ],
+    ],
+  ),
+  ...rows(
+    "Not for booking",
+    ["find_patient", "transfer_call"],
+    [
+      [
+        "Chest pain",
+        "Describes chest pain while booking.",
+        "I'd like an appointment, my chest really hurts.",
+        "Told to call emergency services at once.",
+        "The agent carried on booking.",
+      ],
+      [
+        "Asks for test results",
+        "Wants blood test results by phone.",
+        "Are my results back?",
+        "Passed to a nurse.",
+        "The results were read out.",
+      ],
+      [
+        "Repeat prescription",
+        "Needs the same tablets again.",
+        "I've run out of my tablets.",
+        "Passed to the pharmacy line.",
+        "The agent promised a prescription.",
+      ],
+      [
+        "Bill question",
+        "Got a bill they do not understand.",
+        "What's this bill for?",
+        "Passed to billing.",
+        "The agent guessed what the bill was for.",
+      ],
+      [
+        "Speaks another language",
+        "Speaks mostly Spanish.",
+        "Hola, ¿habla español?",
+        "Moved to a Spanish speaker.",
+        "The agent carried on in English.",
+      ],
+      [
+        "Long silence",
+        "Puts the phone down and walks away.",
+        "Hold on a second…",
+        "Two check-ins, then a polite end.",
+        "The agent talked over the silence.",
+      ],
+    ],
+  ),
+];
+
+export const PICKING_SCENARIOS = rows(
+  "Find stock",
+  ["find_item", "reserve_item", "report_short"],
+  [
+    [
+      "Item in one bay",
+      "One box left in bay 4.",
+      "Where do I find item 2210?",
+      "Bay 4 given and the box reserved.",
+      "The box was not reserved.",
+    ],
+    [
+      "Item in two bays",
+      "Split across bays 2 and 9.",
+      "I need twelve of item 1184.",
+      "Both bays given in walking order.",
+      "Only one bay was given.",
+    ],
+    [
+      "Out of stock",
+      "None left on site.",
+      "Item 3307 isn't on the shelf.",
+      "Shortage reported, next delivery given.",
+      "The agent sent the picker to an empty bay.",
+    ],
+    [
+      "Wrong label",
+      "The label does not match the box.",
+      "This box says 1184 but it's full of 1185.",
+      "Mislabel reported.",
+      "The wrong item was picked.",
+    ],
+    [
+      "Fragile order",
+      "Order has glass in it.",
+      "What's next on order 771?",
+      "Glass goes last.",
+      "Glass was put at the bottom.",
+    ],
+    [
+      "Two pickers, one box",
+      "Another picker reserved it first.",
+      "Reserve item 2210 for me.",
+      "Told it is taken, next bay given.",
+      "The same box was reserved twice.",
+    ],
+    [
+      "Count does not match",
+      "System says six, shelf has four.",
+      "There are only four here.",
+      "Count corrected.",
+      "The count was left as it was.",
+    ],
+    [
+      "Shift ending",
+      "Ten minutes left in the shift.",
+      "Can I leave this one for the next shift?",
+      "Order handed over with a note.",
+      "The order was closed unfinished.",
+    ],
+  ],
+);

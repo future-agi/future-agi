@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import empties from "../empties.json";
+import { createRouter } from "../router";
+import { ROUTES } from "../routes";
+import { ENVIRONMENTS } from "../data/world/environments";
+import { EPOCHS } from "../data/world/epochs";
+import { SOURCES } from "../data/world/sources";
+
+const { answer } = createRouter(ROUTES, { empties });
+const get = (path, params) => answer("get", path, params).data;
+const store = ENVIRONMENTS.find((env) => env.key === "store");
+const runs = () =>
+  get(`/simulate/run-tests/${store.runTestId}/executions/`, {
+    page: 1,
+    limit: 50,
+  }).results;
+
+describe("sample data", () => {
+  it("opens on a store agent with 40 scenarios", () => {
+    const list = get("/simulate/api/harness-environments/");
+    const row = list.results.find((one) => one.id === store.id);
+    expect(row.name).toBe("Store support");
+    expect(store.scenarios).toHaveLength(40);
+  });
+
+  it("gives a run the same score in the list, on its page and in Compare", () => {
+    const finished = runs().filter((run) => run.status === "Completed");
+    expect(finished.length).toBeGreaterThan(3);
+    const compared = get(
+      `/simulate/api/harness-environments/${store.id}/compare-runs/`,
+      {
+        runs: finished
+          .map((run) => run.id)
+          .slice(0, 8)
+          .join(","),
+      },
+    );
+    compared.runs.forEach(({ execution, scenario_pass_rate: rate }) => {
+      const row = finished.find((run) => run.id === execution.id);
+      const page = get(`/simulate/v3/test-executions/${row.id}/calls/`);
+      expect(rate).toBe(row.scenario_pass_rate);
+      expect(page.execution.scenario_pass_rate).toBe(row.scenario_pass_rate);
+      expect(page.execution.ordinal).toBe(row.run_number);
+      expect(page.execution.suite_version).toEqual(row.suite_version);
+    });
+  });
+
+  it("pins every run to versions that exist", () => {
+    ENVIRONMENTS.forEach((env) =>
+      env.runs.forEach((run) => {
+        const labels = (list) => list.map((one) => one.n);
+        expect(labels(env.agentVersions)).toContain(run.agent);
+        expect(labels(env.environmentVersions)).toContain(run.env);
+        expect(labels(env.suiteVersions)).toContain(run.suite);
+      }),
+    );
+  });
+
+  it("points epochs and sources at real runs and scenarios", () => {
+    const keys = store.scenarios.map((one) => one.key);
+    expect(EPOCHS.length).toBeGreaterThan(0);
+    EPOCHS.forEach((epoch) =>
+      expect(store.runs.map((run) => run.n)).toContain(epoch.run),
+    );
+    SOURCES[store.id].forEach((source) =>
+      source.citedBy.forEach((one) => expect(keys).toContain(one.key)),
+    );
+  });
+
+  it("counts the live run the same way as its row", () => {
+    const row = runs().find((run) => run.status === "Running");
+    const live = get(`/simulate/v3/test-executions/${row.id}/live/`);
+    expect(live.run.counts.passed).toBe(row.outcome_passed);
+    expect(live.run.counts.total).toBe(row.calls);
+  });
+});
