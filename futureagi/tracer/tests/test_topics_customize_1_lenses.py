@@ -27,11 +27,13 @@ from tracer.tests._topics import live, switch_on  # noqa: E402
 from tracer.tests.test_instant_eval_insights_licensing import (  # noqa: E402
     _keep_service_state as _keep_service_state,
 )
+from tracer.views.topics import config as config_views  # noqa: E402
 from tracer.views.topics import enable as enable_views  # noqa: E402
 from tracer.views.topics import lenses as lens_views  # noqa: E402
 
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
 
+CONFIG = "/tracer/topics/config/"
 LENSES = "/tracer/topics/lenses/"
 PREVIEW = "/tracer/topics/lenses/preview/"
 GROUPS = "/tracer/topics/lenses/preview-groups/"
@@ -98,6 +100,50 @@ def test_a_new_lens_starts_its_sort(
     assert progress["total"] is None
     assert progress["finished_at"] is None
     assert progress["started_at"]
+
+
+@pytest.mark.parametrize("name", ["Did", "DID", "did?"])
+def test_a_lens_named_like_the_map_lens_gets_its_own_id(
+    auth_client, observe_project, organization, backfills, monkeypatch, name
+):
+    """The map-only lens's id is never handed out, so the grouping is shown,
+    sorted and kept like any other."""
+    monkeypatch.setattr(
+        config_views,
+        "_coverage",
+        lambda project: {
+            "sessions_total": None,
+            "sessions_sorted": None,
+            "last_sorted_at": None,
+            "sorting": None,
+        },
+    )
+    live(observe_project)
+
+    response = add_lens(auth_client, observe_project, name=name)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["lens_id"] == "did-2"
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.lenses[-1]["id"] == "did-2"
+    assert "did-2" in config.backfill_progress["lenses"]
+    assert "did" not in config.backfill_progress["lenses"]
+    assert backfills == [(str(observe_project.id), str(organization.id), "did-2")]
+
+    shown = auth_client.get(CONFIG, {"project_id": str(observe_project.id)})
+    assert shown.status_code == status.HTTP_200_OK, shown.content
+    lenses = shown.json()["result"]["lenses"]
+    assert any(lens["id"] == "did-2" and lens["name"] == name for lens in lenses)
+
+    saved = auth_client.put(
+        CONFIG,
+        {"project_id": str(observe_project.id), "lenses": lenses},
+        format="json",
+    )
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    kept = TopicConfig.objects.get(project=observe_project).lenses
+    assert any(isinstance(lens, dict) and lens["id"] == "did-2" for lens in kept)
 
 
 def test_an_ask_grouping_keeps_where_it_came_from(
