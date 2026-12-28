@@ -144,6 +144,21 @@ def test_patch_rebinds_principal_after_creator_deactivated(
     assert _changed_fields(schedule) == ["created_by", "interval"]
 
 
+def test_empty_patch_rebinds_principal_after_creator_deactivated(
+    auth_client, user, organization, project
+):
+    creator = _admin(organization)
+    schedule = _schedule(project, creator)
+    User.objects.filter(pk=creator.pk).update(is_active=False)
+
+    response = _patch(auth_client, schedule, {})
+
+    assert response.status_code == 200, response.content
+    schedule.refresh_from_db()
+    assert schedule.created_by_id == user.id
+    assert _changed_fields(schedule) == ["created_by"]
+
+
 def test_patch_rebinds_principal_after_creator_deleted(auth_client, user, project):
     schedule = _schedule(project, None)
 
