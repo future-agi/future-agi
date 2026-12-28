@@ -45,7 +45,7 @@ import {
   getVoiceCallRowIdentity,
   getLegacyVoiceCallNavigationTotal,
 } from "./voiceCallDetailCursorNavigation";
-import { LIST_CURSOR_CONTINUATION_NOTICE } from "src/sections/projects/LLMTracing/listCursorPagination";
+import { LIST_CURSOR_CONTINUATION_NOTICE } from "src/utils/listCursorPagination";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const BaselineVsReplayHeader = lazy(() => import("./BasLineCompare/Header"));

@@ -189,6 +189,17 @@ export function judgeCallUsd(judgeModel, { customPrices = null } = {}) {
 }
 
 /**
+ * Whether nobody here knows what a judge's calls cost: a model of the
+ * person's own that is on no price list and has no price of its own. Future
+ * AGI's judges (turing_*) are not among them.
+ */
+export const isUnpricedJudge = (judgeModel, { customPrices = null } = {}) =>
+  Boolean(judgeModel) &&
+  !/^turing/i.test(judgeModel) &&
+  !decisionModelOf(judgeModel) &&
+  !modelPriceOf(judgeModel, customPrices);
+
+/**
  * the interface contract: whether an eval makes a judge call per try (the one rule the
  * estimator counts and the run engine bills): a check or a code eval runs
  * no judge; every other eval calls its judge, the default judge when it

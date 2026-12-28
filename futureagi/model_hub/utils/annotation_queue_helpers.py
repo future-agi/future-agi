@@ -40,6 +40,10 @@ _TRAJECTORY_READ_ERRORS = (TrajectoryHydrationUnavailable, TrajectoryContentUnav
 # read error there keeps the fail-open.
 _IDENTITY_ONLY_CALLERS = frozenset({"add_items", "span_locators"})
 
+# The whole metadata of a default queue's item that nobody added: an answer in
+# the trace or session screen made it. Without an answer it is no work to do.
+MADE_BY_ANSWER = {"from_answer": True}
+
 # Maps source_type to (app_label.ModelName, fk_field_name)
 SOURCE_MODEL_MAP = {
     QueueItemSourceType.DATASET_ROW.value: ("model_hub.Row", "dataset_row"),
@@ -945,6 +949,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
             "organization": queue.organization,
             "workspace": queue.workspace,
             "status": QueueItemStatus.PENDING.value,
+            "metadata": dict(MADE_BY_ANSWER),
             **(
                 {"source_preview": preview_payload}
                 if (
@@ -1010,6 +1015,80 @@ def get_or_create_source_queue_item(
     return qs_manager.get_or_create(
         **identity, project_id=project_id or None, defaults=defaults
     )
+
+
+def hold_queue_item(item_id: uuid.UUID) -> bool:
+    """Lock a queue item until the transaction ends. False when it is gone.
+
+    Whoever saves or deletes answers on an item takes the revision writer
+    first, then the item, then the answers: in any other order two of them
+    could wait for each other. The lock leaves foreign key checks free.
+    """
+    from model_hub.models.annotation_queues import QueueItem
+
+    held = (
+        QueueItem.no_workspace_objects.select_for_update(of=("self",), no_key=True)
+        .filter(pk=item_id, deleted=False)
+        .first()
+    )
+    return held is not None
+
+
+def keep_added_items(queue, **sources):
+    """The items ``sources`` finds in the queue were added by a person or an
+    automation rule now, or are named by a feedback token, and stay without an
+    answer too, also those an answer had made before."""
+    from model_hub.models.annotation_queues import QueueItem
+
+    if queue.is_default:
+        QueueItem.objects.filter(
+            queue=queue, deleted=False, metadata=MADE_BY_ANSWER, **sources
+        ).update(metadata={})
+
+
+def attach_unlinked_scores(item, label_ids, *, project_id=None):
+    """Put the live scores of ``item``'s source that belong to no item on it.
+
+    These were given before the source had an item in its default queue, or
+    stayed when that item was removed. A person has one score per label on an
+    item, so of several only the newest goes on it, and none where the item
+    has one: a single clash would leave all of them unattached. ``project_id``
+    limits it to scores of that tracer project (or of none), for a trace or
+    span id that has a copy in several.
+    """
+    from model_hub.models.score import Score
+
+    fk_field = get_fk_field_name(item.source_type)
+    of_labels = Score.no_workspace_objects.filter(
+        source_type=item.source_type,
+        **{f"{fk_field}_id": getattr(item, f"{fk_field}_id")},
+        label_id__in=label_ids,
+        organization_id=item.organization_id,
+        deleted=False,
+    )
+    unlinked = of_labels.filter(queue_item__isnull=True)
+    if project_id:
+        unlinked = unlinked.filter(
+            Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True)
+        )
+    rows = list(
+        unlinked.order_by("-updated_at", "-id").values_list(
+            "pk", "label_id", "annotator_id"
+        )
+    )
+    if not rows:
+        return
+    taken = set(
+        of_labels.filter(queue_item=item).values_list("label_id", "annotator_id")
+    )
+    fitting = []
+    for pk, label_id, annotator_id in rows:
+        if annotator_id is not None:
+            if (label_id, annotator_id) in taken:
+                continue
+            taken.add((label_id, annotator_id))
+        fitting.append(pk)
+    unlinked.filter(pk__in=fitting).update(queue_item=item)
 
 
 def resolve_source_object(
@@ -5498,6 +5577,7 @@ def _add_source_ids_to_queue(
     identity = {f"{fk_field}_id__in": candidate_ids}
     if fk_field in PROJECT_SCOPED_QUEUE_FKS:
         identity["project_id"] = project_id
+    keep_added_items(rule.queue, **identity)
     existing_source_ids = {
         str(source_id)
         for source_id in QueueItem.objects.filter(
@@ -6253,6 +6333,12 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
             project = str(project_id) if scoped and project_id else None
             return project, str(source_pk)
 
+        matched_sources = {f"{fk_field}_id__in": {obj.pk for obj in candidates}}
+        if scoped:
+            matched_sources["project_id__in"] = {
+                obj.project_id for obj in candidates if obj.project_id
+            }
+        keep_added_items(rule.queue, **matched_sources)
         existing_keys = {
             _identity(project_id, source_pk)
             for project_id, source_pk in QueueItem.objects.filter(

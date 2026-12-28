@@ -583,8 +583,14 @@ def test_trace_chart_counts_repolled_roots_once(auth_client, repolled_fixture):
 def test_trace_latency_keeps_its_span_population(auth_client, voice_fixture):
     latency = _graph(auth_client, voice_fixture, "latency")
 
+    traffic = _graph(auth_client, voice_fixture, "traffic")
+
+    # The line is the mean of every span; the bars are the traces of Traffic.
     assert [point["value"] for point in latency] == [18_340]
-    assert sum(point["primary_traffic"] for point in latency) == len(_FIXTURE)
+    assert [point["primary_traffic"] for point in latency] == [
+        point["primary_traffic"] for point in traffic
+    ]
+    assert sum(point["primary_traffic"] for point in latency) < len(_FIXTURE)
 
 
 @override_settings(EXACT_AGGREGATION_TASK_QUEUE="exact_aggregation")

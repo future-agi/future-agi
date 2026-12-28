@@ -104,6 +104,27 @@ function badgePropsFor(kind) {
   };
 }
 
+/**
+ * @typedef {object} BuildStoppedStripProps
+ * @property {string} [envId]
+ * @property {import("src/generated/api-contracts/api.schemas").HarnessJobStatusApi} [status]
+ * @property {import("./shell/workspaceShell.types").BuildStep} step
+ * @property {import("src/generated/api-contracts/api.schemas").HarnessPublicFailureApi | null} [publicFailure]
+ * @property {() => void} [onRetry]
+ * @property {() => void} [onAnswer]
+ * @property {{ tools?: number, tables?: number, scenarios?: number }} [counts]
+ * @property {number} [credits]
+ * @property {boolean} [readsAgent]
+ * @property {boolean} [designApproved]
+ * @property {string | null} [agentId]
+ * @property {object | null} [buildLog]
+ * @property {() => void} [onOpenLogs]
+ * @property {{ id: string, triggerAgentVersion?: object | null, facts?: object | null } | null} [newerOffer]
+ * @property {boolean} [providerImport]
+ * @property {string | null} [newBuildHref]
+ */
+
+/** @param {BuildStoppedStripProps} props */
 export default function BuildStoppedStrip({
   envId,
   status,

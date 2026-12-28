@@ -1093,6 +1093,49 @@ def test_a_recheck_reads_from_the_onset_and_keeps_the_snapshot(
 
 
 @pytest.mark.django_db
+def test_a_change_still_holds_only_by_what_was_read_since_it_was_saved(
+    observe_project, monkeypatch
+):
+    """The card says "Still true" with the day of the last check. A project
+    that went quiet as its explanation was saved has shown nothing since: the
+    readings the explanation was made from are no such check."""
+    explanation = _explanation(
+        observe_project,
+        status=COMPLETED,
+        result={"change": _snapshot_change(before=30.0, after=10.0)},
+        snapshot_at=END,
+        truth_status=STILL_TRUE,
+        truth_checked_at=END,
+    )
+    until = {"end": END}
+
+    def build(project, metric, start, end, bucket, run=None, now=None):
+        hours = int((until["end"] - start) / timedelta(hours=1))
+        points = [
+            {"t": start + timedelta(hours=hour), "value": 10.0, "n": 10}
+            for hour in range(hours)
+        ]
+        return {"points": points, "unit": "%"}
+
+    def checked(now):
+        assert explanations.recheck(explanation, now=now) == STILL_TRUE
+        explanation.refresh_from_db()
+        return explanation.truth_checked_at
+
+    monkeypatch.setattr(series, "build", build)
+    week = END + timedelta(days=7)
+    assert checked(week) == END
+    # Two hours of new readings are too few, three show it.
+    until["end"] = END + timedelta(hours=2)
+    assert checked(week) == END
+    held = END + timedelta(hours=3)
+    until["end"] = held
+    assert checked(held) == held
+    # With none after those, that stays the last time it was seen.
+    assert checked(week) == held
+
+
+@pytest.mark.django_db
 def test_a_read_too_short_to_judge_leaves_the_truth_as_it_was(
     observe_project, monkeypatch
 ):

@@ -788,10 +788,20 @@ describe("the status line", () => {
       },
     });
     await table();
-    expect(status()).toHaveTextContent(/^1k sessions · 10% read$/);
+    expect(status()).toHaveTextContent(/^1k of 10.2k sessions read$/);
     expect(status()).toHaveAccessibleDescription(
-      /^Live: 1,024 of 10,240 sessions this week counted\..* 10% coverage$/,
+      /^Live: 1,024 of 10,240 sessions this week counted\..* Topics reads 10% of sessions$/,
     );
+  });
+
+  it("says what the share is of where the whole is not known", async () => {
+    const week = overviewOf([REFUNDS], { sessions: 1024 });
+    serve({ overview: () => ok(week) });
+    setup({
+      config: { coverage_rate: 0.1, coverage: { sessions_sorted: 1024 } },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^1k sessions · 10% of sessions read$/);
   });
 
   // Counts under 10,000 were exact ("6,233 runs"); the design compacts
@@ -920,7 +930,7 @@ describe("the status line", () => {
     await waitFor(
       () =>
         expect(status()).toHaveTextContent(
-          /^Filtered · 0 of 184k sessions · 70% read$/,
+          /^Filtered · 0 of 184k sessions · 70% of sessions read$/,
         ),
       { timeout: 8000 },
     );
@@ -1866,6 +1876,7 @@ describe("How users feel, by request", () => {
             feelTopic("neu", "Neutral", 250),
             feelTopic("con", "Confused", 50),
             feelTopic("fru", "Frustrated", 100),
+            feelTopic("ign", "Agent ignores feedback", 19),
           ]),
           feelings: FEELINGS,
         });
@@ -1979,6 +1990,12 @@ describe("How users feel, by request", () => {
       name: "Track an order: 10% frustrated",
     });
     expect(within(track).queryByTestId("feel-call-out")).toBeNull();
+    // A topic of feeling that no part of the bar opens has a way in.
+    const own = within(within(picture).getByTestId("feel-topics"));
+    expect(own.getAllByRole("link")).toHaveLength(1);
+    expect(
+      own.getByRole("link", { name: "Agent ignores feedback (19)" }),
+    ).toHaveAttribute("href", expect.stringContaining("/topics/feel/ign"));
     expect(
       screen.getByRole("button", { name: "Measure: Frustrated share" }),
     ).toBeVisible();
@@ -2428,6 +2445,30 @@ describe("Opening Topics again", () => {
       expect(at - Date.now()).toBeLessThanOrEqual(3600000);
       expect(at - Date.parse(start)).toBe(7 * 86400000);
     }
+  });
+
+  // ?start=2026-12-16&end=2026-12-19 read and showed Past 7D.
+  it("reads the dates its address names, and shows them as the range", async () => {
+    setup({ entry: "/?start=2026-12-16&end=2026-12-19" });
+    await table();
+    // It ends as Dec 19 begins.
+    const range = screen.getByRole("button", {
+      name: "Time range: Dec 16 – Dec 18",
+    });
+    for (const kind of ["overview", "changes"])
+      expect(
+        state.get.mock.calls.findLast(([url]) => url.endsWith(`/${kind}/`))[1]
+          .params,
+      ).toMatchObject({
+        start: "2026-12-16T00:00:00.000Z",
+        end: "2026-12-19T00:00:00.000Z",
+      });
+    // A preset takes their place.
+    fireEvent.click(range);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));
+    expect(
+      await screen.findByRole("button", { name: "Time range: Past 30D" }),
+    ).toBeVisible();
   });
 
   it("waits with a skeleton for a period it has not read", async () => {

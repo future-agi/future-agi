@@ -361,10 +361,8 @@ def test_list_clusters_projects_only_required_fields():
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", return_value=set()),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
     ):
         resp = feed.list_clusters(["p1"])
 
@@ -397,10 +395,8 @@ def test_list_clusters_builds_sanitized_root_cause_preview():
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", return_value=set()),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", return_value=(set(), {})),
     ):
         resp = feed.list_clusters(["p1"])
 
@@ -422,15 +418,13 @@ def test_list_clusters_deduplicates_voice_project_ids():
 
     def _capture_voice(pids):
         seen_pids.append(pids)
-        return set()
+        return set(), {}
 
     with (
         patch.object(feed, "_base_qs", return_value=qs),
         patch.object(feed, "_apply_filters", return_value=qs),
-        patch.object(feed, "_fetch_trends_batch", return_value={}),
-        patch.object(feed, "_user_and_session_counts", return_value=({}, {})),
-        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
-        patch.object(feed, "voice_project_ids", side_effect=_capture_voice),
+        patch.object(feed, "_page_members", return_value=({}, {})),
+        patch.object(feed, "_voice_projects", side_effect=_capture_voice),
     ):
         feed.list_clusters(["p1", "p2"])
 

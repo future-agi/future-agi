@@ -11,6 +11,15 @@ export const FIT_STEPS = [
  * The steps in order: the version step, then the fit's.
  * `version`: "running" | "done" | {failed: reason}. `progress`: the server's, or null.
  * `fitRunning`: the fit request is under way. `error`: why the fit failed, if it did.
+ *
+ * @typedef {{ key: string, label: string, state: string, detail?: string | null }} AdaptStep
+ * @param {{
+ *   version: string | { failed: string },
+ *   progress?: { steps?: AdaptStep[] } | null,
+ *   fitRunning: boolean,
+ *   error: string | null,
+ * }} read
+ * @returns {AdaptStep[]}
  */
 export function adaptSteps({ version, progress, fitRunning, error }) {
   const versionStep = {

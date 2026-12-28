@@ -103,7 +103,7 @@ class TestAuthorizedEmptyScope:
     ):
         _assert_no_projects(user, workspace)
         with (
-            patch.object(feed_queries, "_fetch_trends_batch") as trends,
+            patch.object(feed_queries, "_page_members") as page_members,
             patch.object(feed_queries, "_fetch_users_affected_batch") as users,
         ):
             users.return_value = {}
@@ -112,7 +112,7 @@ class TestAuthorizedEmptyScope:
 
         assert list_response.status_code == 200
         assert stats_response.status_code == 200
-        trends.assert_not_called()
+        page_members.assert_not_called()
         # the list asks the batch helper with an empty id list at most; it must
         # never be asked for real cluster ids when there are no projects.
         for call in users.call_args_list:
@@ -235,10 +235,10 @@ class TestPopulatedScopeUnchanged:
             unique_traces=1,
         )
         with (
-            patch.object(feed_queries, "_fetch_trends_batch", return_value={}),
+            patch.object(feed_queries, "_page_members", return_value=({}, {})),
             patch.object(feed_queries, "_fetch_users_affected_batch", return_value={}),
             patch.object(feed_queries, "_fetch_sessions_batch", return_value={}),
-            patch.object(feed_queries, "_fetch_latest_trace_id_batch", return_value={}),
+            patch.object(feed_queries, "_voice_projects", return_value=(set(), {})),
         ):
             response = auth_client.get(LIST_URL)
 
@@ -302,10 +302,10 @@ class TestMultiProjectFilter:
         )
         joined = f"{observe_project.id},{second_project.id}"
         with (
-            patch.object(feed_queries, "_fetch_trends_batch", return_value={}),
+            patch.object(feed_queries, "_page_members", return_value=({}, {})),
             patch.object(feed_queries, "_fetch_users_affected_batch", return_value={}),
             patch.object(feed_queries, "_fetch_sessions_batch", return_value={}),
-            patch.object(feed_queries, "_fetch_latest_trace_id_batch", return_value={}),
+            patch.object(feed_queries, "_voice_projects", return_value=(set(), {})),
         ):
             list_resp = auth_client.get(LIST_URL, {"project_id": joined})
             stats_resp = auth_client.get(STATS_URL, {"project_id": joined})

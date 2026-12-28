@@ -278,6 +278,17 @@ describe("analyticsUrl", () => {
     );
   });
 
+  it("removes the token from the sign-in unlock page address", () => {
+    expect(
+      analyticsUrl(
+        `https://app.example.test/auth/jwt/unlock-account?token=${CODE}&lang=en`,
+      ),
+    ).toBe("https://app.example.test/auth/jwt/unlock-account?lang=en");
+    expect(analyticsUrl(`/auth/jwt/unlock-account/?token=${CODE}`)).toBe(
+      "/auth/jwt/unlock-account/",
+    );
+  });
+
   it("removes a two-factor challenge token from the query and the fragment", () => {
     expect(
       analyticsUrl(
@@ -364,6 +375,8 @@ describe("pageViewPath", () => {
 describe("pageParamEntries", () => {
   it.each([
     ["/sos", ["support-sign-in"]],
+    ["/auth/jwt/unlock-account", ["signin-unlock"]],
+    ["/auth/jwt/unlock-account/x", []],
     ["/api/mcp/oauth/consent/", ["mcp-authorization"]],
     ["/Backend/SAML2_AUTH/complete/", ["sso-callback"]],
     ["/integrations/slack/callback/", ["connector-callback"]],

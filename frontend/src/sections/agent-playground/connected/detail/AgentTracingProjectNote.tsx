@@ -11,7 +11,7 @@ import {
 } from "src/api/agents/agentDetail";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { sourceLabel } from "../connectedAgentLabels";
+import { sourceLabel } from "src/sections/common/agents/connectedAgentLabels";
 import {
   MOVE_PROJECT_WARNING,
   ProjectLinkConflict,
@@ -22,7 +22,7 @@ import {
 import { MONO } from "./format";
 import ObserveProjectPicker, {
   ObserveProjectOption,
-} from "./ObserveProjectPicker";
+} from "src/sections/common/agents/ObserveProjectPicker";
 
 export interface TracingNoteAgent {
   id: string;

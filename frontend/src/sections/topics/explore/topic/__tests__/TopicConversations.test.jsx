@@ -267,7 +267,7 @@ describe("the topic's conversation cards", () => {
     const { onUndo } = mount({ moved: { u1: "e1" } });
     expect(screen.queryByText("Refund claimed too early")).toBeNull();
     const moved = screen.getByTestId("topic-card-moved");
-    expect(within(moved).getByText("Moved out")).toBeVisible();
+    expect(within(moved).getByText("Removed")).toBeVisible();
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
     expect(onUndo).toHaveBeenCalledWith("u1");
   });
