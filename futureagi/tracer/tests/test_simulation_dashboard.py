@@ -448,6 +448,25 @@ class TestSimulationQueryBuilderFilters(unittest.TestCase):
         sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
         self.assertIn("c.status != ''", sql)
 
+    def test_nullable_string_presence_filter_counts_null_as_not_set(self):
+        for operator, predicate in (
+            ("is_set", "(c.ended_reason IS NOT NULL AND c.ended_reason != '')"),
+            ("is_not_set", "(c.ended_reason IS NULL OR c.ended_reason = '')"),
+        ):
+            with self.subTest(operator=operator):
+                config = self._make_config(
+                    [
+                        {
+                            "metric_type": "system_metric",
+                            "metric_name": "ended_reason",
+                            "operator": operator,
+                            "value": None,
+                        }
+                    ]
+                )
+                sql, _, _ = SimulationQueryBuilder(config).build_all_queries()[0]
+                self.assertIn(predicate, sql)
+
     def test_non_system_simulation_filter_fails_closed(self):
         config = self._make_config(
             [
@@ -1100,6 +1119,44 @@ def test_numeric_presence_selects_the_right_calls_in_clickhouse(
         "UNION ALL SELECT 2, CAST(NULL AS Nullable(Float64)), "
         "CAST(NULL AS Nullable(Float64)) "
         "UNION ALL SELECT 3, toNullable(0.0), toNullable(0.0)"
+    )
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({calls}) AS c WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1]), ("is_not_set", [2, 3])]
+)
+def test_ended_reason_presence_selects_the_right_calls_in_clickhouse(
+    operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    builder = SimulationQueryBuilder(
+        TestSimulationQueryBuilderFilters()._make_config([])
+    )
+    (predicate,) = builder._apply_filters(
+        [],
+        [
+            {
+                "metric_type": "system_metric",
+                "metric_name": "ended_reason",
+                "operator": operator,
+                "value": None,
+            }
+        ],
+        {},
+    )
+    # ended_reason is Nullable(String): both NULL and '' are not set.
+    calls = (
+        "SELECT 1 AS id, toNullable('hangup') AS ended_reason "
+        "UNION ALL SELECT 2, CAST(NULL AS Nullable(String)) "
+        "UNION ALL SELECT 3, toNullable('')"
     )
 
     with _ch_test_native_client() as client:

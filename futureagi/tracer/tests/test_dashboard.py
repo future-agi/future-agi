@@ -16079,3 +16079,36 @@ def test_numeric_presence_selects_the_right_spans_in_clickhouse(
                 f"WHERE {predicate} ORDER BY id"
             )
             assert [row[0] for row in rows] == expected_ids, predicate
+
+
+# CH25 spans types (v2/schema/002_spans_v2.sql): latency_ms Int32 DEFAULT 0 and
+# cost Float64 DEFAULT 0. Span 2 is a span with no value, stored as the default.
+_CH25_PRESENCE_SPAN_ROWS = (
+    "SELECT 1 AS id, toInt32(120) AS latency_ms, toFloat64(1.5) AS cost "
+    "UNION ALL SELECT 2, toInt32(0), toFloat64(0)"
+)
+
+
+@pytest.mark.parametrize(
+    "operator,expected_ids", [("is_set", [1, 2]), ("is_not_set", [])]
+)
+@pytest.mark.parametrize("name,column", [("latency", "latency_ms"), ("cost", "cost")])
+def test_numeric_presence_is_constant_on_ch25_span_columns(
+    name, column, operator, expected_ids
+):
+    from conftest import _ch_test_native_client
+
+    metric = {"name": "trace_count", "type": "system_metric", "aggregation": "count"}
+    config = _single_metric_config(metric)
+    config["filters"] = [_presence_filter(name, operator)]
+    builder = DashboardQueryBuilderV2(config)
+    clauses, _ = builder._build_where_clauses("spans", "start_time", [], {})
+    predicate = next(clause for clause in clauses if clause.startswith(column))
+
+    with _ch_test_native_client() as client:
+        rows = client.execute(
+            f"SELECT id FROM ({_CH25_PRESENCE_SPAN_ROWS}) AS s "
+            f"WHERE {predicate} ORDER BY id"
+        )
+
+    assert [row[0] for row in rows] == expected_ids, predicate

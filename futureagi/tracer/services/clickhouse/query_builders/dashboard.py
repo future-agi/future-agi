@@ -265,6 +265,13 @@ SYSTEM_METRICS: dict[str, tuple[str, str]] = {
     "tag": ("spans", "tags"),
 }
 
+# Filter reads that differ from the SYSTEM_METRICS display expression. The TTFT
+# map read gives 0 for a missing key; its filter expression gives NULL.
+# TODO: route comparison and range filters through this too.
+_SYSTEM_METRIC_FILTER_EXPRESSIONS: dict[str, str] = {
+    "time_to_first_token": TTFT_FILTER_EXPRESSION,
+}
+
 # These are cataloged SYSTEM_METRIC *filters*, but they are not physical
 # columns on ``spans`` and therefore must not be added to ``SYSTEM_METRICS``.
 # Treating them as ordinary system metrics either dropped the predicate on
@@ -1955,6 +1962,17 @@ class DashboardQueryBuilder:
             return self._qualify_span_expression(expression, alias)
         return expression
 
+    def _system_metric_filter_expression(
+        self, metric_name: str, fallback: str, alias: str | None = None
+    ) -> str:
+        """The expression a filter on this system metric reads."""
+        expression = _SYSTEM_METRIC_FILTER_EXPRESSIONS.get(metric_name)
+        if expression is None:
+            return fallback
+        if alias:
+            return self._qualify_span_expression(expression, alias)
+        return expression
+
     def _system_metric_presence_predicate(
         self,
         metric_name: str,
@@ -1964,18 +1982,21 @@ class DashboardQueryBuilder:
         is_string: bool,
         alias: str | None = None,
     ) -> str:
-        """is_set / is_not_set on a system metric already resolved to SQL."""
+        """is_set / is_not_set on a system metric already resolved to SQL.
+
+        Numeric metrics get a null test. On CH25 ``spans`` the latency, token
+        and cost columns are non-Nullable ``DEFAULT 0``, so there the test is
+        constant: every span is set and none is not set.
+        """
         if metric_name == "environment":
             if op == "is_set":
                 return f"({expression} != '' AND {expression} != 'default')"
             return f"({expression} = '' OR {expression} = 'default')"
         if is_string:
             return f"{expression} {FILTER_OPERATORS[op]}"
-        if metric_name == "time_to_first_token":
-            # The map reads 0 for a missing key; the filter expression is NULL.
-            expression = TTFT_FILTER_EXPRESSION
-            if alias:
-                expression = self._qualify_span_expression(expression, alias)
+        expression = self._system_metric_filter_expression(
+            metric_name, expression, alias
+        )
         return (
             build_null_test_predicate(expression, _PRESENCE_FILTER_OP_ALIAS[op])
             or "0 = 1"
