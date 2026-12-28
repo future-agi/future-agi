@@ -243,15 +243,33 @@ describe("The page that connects Slack for deployment messages", () => {
   });
 });
 
-/** The card of a deployment; `slack` is what the server says of Slack now. */
-async function openCard(slack) {
-  const state = { slack };
-  const { api, fetchImpl } = realApi(async (path) => {
-    if (path.endsWith("/notifications"))
-      return [
+const RULE = {
+  id: "n1",
+  events: ["failed", "rolled_back"],
+  notificationSubscriptionId: "sub-1",
+};
+
+/**
+ * The card of a deployment; `slack` is what the server says of Slack now. A
+ * list that is `held` says what was true when it was asked for.
+ */
+async function openCard(slack, { rules = [], targets = [] } = {}) {
+  const state = { slack, rules, held: null, adding: null };
+  const { api, fetchImpl } = realApi(async (path, { method }) => {
+    if (method === "DELETE" && path.endsWith(`/notifications/${RULE.id}`)) {
+      state.rules = [];
+      return [200, {}];
+    }
+    if (method === "POST" && path.endsWith("/notifications")) {
+      await state.adding;
+      state.rules = [RULE];
+      return [201, RULE];
+    }
+    if (path.endsWith("/notifications")) {
+      const answer = [
         200,
         {
-          notifications: [],
+          notifications: state.rules,
           targetKinds: [
             { kind: "webhook", state: "ready" },
             state.slack,
@@ -259,7 +277,10 @@ async function openCard(slack) {
           ],
         },
       ];
-    if (path.endsWith("/notification-targets")) return [200, { targets: [] }];
+      await state.held;
+      return answer;
+    }
+    if (path.endsWith("/notification-targets")) return [200, { targets }];
     return [404, { error: { code: "not_found" } }];
   });
   renderDeployments(
@@ -267,7 +288,9 @@ async function openCard(slack) {
     { api, route: `/dashboard/deployments/${ID}/settings?section=automation` },
   );
   const card = within(await screen.findByTestId("settings-notifications"));
-  await card.findByText("No notification rules configured.");
+  await (rules.length
+    ? card.findByTestId(`notification-row-${RULE.id}`)
+    : card.findByText("No notification rules configured."));
   return { state, card, fetchImpl };
 }
 const MISSING = {
@@ -325,5 +348,88 @@ describe("The card that says who is told about a deployment", () => {
     fireEvent.focus(window);
     await act(async () => {});
     expect(fetchImpl.mock.calls).toHaveLength(before);
+  });
+
+  /** A look that began now; the function lets its answer come, and waits. */
+  const beginLook = async ({ state, card }) => {
+    let come;
+    state.held = new Promise((resolve) => {
+      come = resolve;
+    });
+    fireEvent.focus(window);
+    const button = card.getByTestId("notification-slack-look");
+    await waitFor(() => expect(button).toHaveTextContent("Looking…"));
+    state.held = null;
+    return async () => {
+      come();
+      await waitFor(() =>
+        expect(button).toHaveTextContent("Look for Slack channels again"),
+      );
+    };
+  };
+  const TARGETS = [{ id: "sub-1", name: "PagerDuty", channel: "webhook" }];
+  const chooseTarget = async (card) => {
+    await userEvent.click(
+      await card.findByRole("combobox", { name: "Webhook subscription" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("option", { name: "PagerDuty (webhook)" }),
+    );
+  };
+
+  it("keeps a rule that was added while an older look was on its way", async () => {
+    const opened = await openCard(MISSING, { targets: TARGETS });
+    const { card } = opened;
+    await chooseTarget(card);
+    const lateAnswer = await beginLook(opened);
+    await userEvent.click(card.getByTestId("notification-create-btn"));
+    expect(
+      await card.findByText("Deployment notification rule added."),
+    ).toBeInTheDocument();
+    expect(
+      await card.findByTestId("notification-row-n1"),
+    ).toBeInTheDocument();
+
+    await lateAnswer();
+    expect(card.getByTestId("notification-row-n1")).toBeInTheDocument();
+    expect(card.queryByText("No notification rules configured.")).toBeNull();
+  });
+
+  it("does not bring back a rule that was removed while an older look was on its way", async () => {
+    const opened = await openCard(MISSING, { rules: [RULE], targets: TARGETS });
+    const { card } = opened;
+    await card.findByTestId("notification-slack-look");
+    const lateAnswer = await beginLook(opened);
+    await userEvent.click(card.getByTestId("notification-delete-n1"));
+    await screen.findByRole("dialog");
+    questionIsRead();
+    await userEvent.click(
+      screen.getByTestId("notification-delete-n1-dialog-submit"),
+    );
+    await card.findByText("No notification rules configured.");
+
+    await lateAnswer();
+    expect(card.queryByTestId("notification-row-n1")).toBeNull();
+    expect(
+      card.getByText("No notification rules configured."),
+    ).toBeInTheDocument();
+  });
+
+  it("does not look while a rule is being added", async () => {
+    const { state, card } = await openCard(MISSING, { targets: TARGETS });
+    await chooseTarget(card);
+    let added;
+    state.adding = new Promise((resolve) => {
+      added = resolve;
+    });
+    await userEvent.click(card.getByTestId("notification-create-btn"));
+    expect(card.getByTestId("notification-slack-look")).toBeDisabled();
+    added();
+    expect(
+      await card.findByTestId("notification-row-n1"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(card.getByTestId("notification-slack-look")).toBeEnabled(),
+    );
   });
 });

@@ -1025,7 +1025,7 @@ NotificationTarget.propTypes = {
 };
 
 /** The way to the page that connects Slack, or whom to ask, and another look. */
-function SlackHelp({ targetKinds, canManage, looking, onLook }) {
+function SlackHelp({ targetKinds, canManage, looking, disabled, onLook }) {
   const { pathname, search } = useLocation();
   const isMissing = isSlackMissing(targetKinds);
   if (!canManage)
@@ -1056,7 +1056,7 @@ function SlackHelp({ targetKinds, canManage, looking, onLook }) {
       <Button
         size="small"
         color="inherit"
-        disabled={looking}
+        disabled={looking || disabled}
         onClick={onLook}
         data-testid="notification-slack-look"
       >
@@ -1070,6 +1070,7 @@ SlackHelp.propTypes = {
   targetKinds: PropTypes.array,
   canManage: PropTypes.bool.isRequired,
   looking: PropTypes.bool,
+  disabled: PropTypes.bool,
   onLook: PropTypes.func.isRequired,
 };
 
@@ -1101,10 +1102,16 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     "Failed to add notification rule.",
   );
 
+  // The list is read again after a change, and an older answer can still come
+  // after that one: only the latest reading counts.
+  const reading = useRef(0);
   /** Gives the rules, or null when they could not be read. */
   const loadRules = async ({ quiet = false } = {}) => {
+    reading.current += 1;
+    const mine = reading.current;
     try {
       const res = await api.listNotifications(deployment.id);
+      if (mine !== reading.current) return null;
       const rows = Array.isArray(res?.rules) ? res.rules : [];
       setRules(rows);
       noteRules(rows);
@@ -1112,6 +1119,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
       setUnavailable(false);
       return rows;
     } catch (err) {
+      if (mine !== reading.current) return null;
       if (!rules && isFeatureUnavailable(err)) setUnavailable(true);
       else if (!quiet)
         setError(errorText(err, "Failed to load notification rules."));
@@ -1325,6 +1333,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
               targetKinds={targetKinds}
               canManage={canManage}
               looking={looking}
+              disabled={pending}
               onLook={() => look()}
             />
           ) : null}
