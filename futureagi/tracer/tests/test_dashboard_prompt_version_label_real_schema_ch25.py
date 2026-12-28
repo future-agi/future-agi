@@ -1,22 +1,27 @@
-"""Live ClickHouse 25 on the deployed schema: the Prompt Version label.
+"""Live ClickHouse 25 with the packaged CDC schema: the Prompt Version label.
 
-Seeds one prompt version through the CDC tables ``prompt_dict`` reads, reloads
-the dictionary, then runs the exact label expression the picker, the filter
-and the breakdown share over a ``prompt_version_id`` column.
+PeerDB creates the prompt CDC tables, so a test database does not carry them.
+The fixture creates them and ``prompt_dict`` from the packaged OSS CDC
+definitions in a throwaway database, seeds one prompt version, reloads the
+dictionary, then runs the exact label expression the picker, the filter and
+the breakdown share over a ``prompt_version_id`` column.
 """
 
 from __future__ import annotations
 
+import os
 import uuid
+from contextlib import ExitStack
 from datetime import datetime
 
 import pytest
 
+from conftest import _ch_test_native_client, _ch_test_owned_database
+from tracer.services.clickhouse import oss_cdc_bootstrap as core
 from tracer.services.clickhouse.query_builders.dashboard import DashboardQueryBuilder
 from tracer.services.clickhouse.query_builders.expressions import (
     prompt_version_label_expr,
 )
-from tracer.tests._users_live_ch import lane_client
 
 pytestmark = pytest.mark.integration
 
@@ -31,7 +36,27 @@ ROWS = "SELECT CAST(arrayJoin(%(ids)s) AS Nullable(UUID)) AS prompt_version_id"
 
 @pytest.fixture(scope="module")
 def ch_client():
-    with lane_client() as client:
+    with ExitStack() as stack:
+        try:
+            database = stack.enter_context(
+                _ch_test_owned_database("test_prompt_version_label_")
+            )
+            client = stack.enter_context(_ch_test_native_client(database=database))
+        except pytest.skip.Exception as exc:
+            # The CI job names its sidecar, so a skip there would hide the check.
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                pytest.fail(f"ClickHouse sidecar required in CI: {exc}")
+            raise
+        create = core._definitions(database)[0]
+        for name in ("model_hub_prompttemplate", "model_hub_promptversion"):
+            client.execute(create[name])
+        client.execute(
+            core.with_dictionary_credentials(
+                create["prompt_dict"],
+                client.connection.user,
+                client.connection.password,
+            )
+        )
         client.execute(
             "INSERT INTO model_hub_prompttemplate (id, name, created_at, "
             "updated_at, _peerdb_is_deleted, _peerdb_version) VALUES",
@@ -43,7 +68,7 @@ def ch_client():
             "_peerdb_version) VALUES",
             [(uuid.UUID(VERSION), uuid.UUID(TEMPLATE), "v1", CREATED, CREATED, 0, 1)],
         )
-        client.execute(f"SYSTEM RELOAD DICTIONARY {client.database_name}.prompt_dict")
+        client.execute(f"SYSTEM RELOAD DICTIONARY {database}.prompt_dict")
         yield client
 
 
