@@ -174,6 +174,9 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
 
 
 def test_an_alert_on_another_measure_is_a_second_alert(auth_client, observe_project):
+    """Regression guard: the lookup already keyed on the stored measure, so
+    this passes without the legacy-row change; it pins the measure_below case
+    beside the measure_above one below."""
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     first = create(auth_client, observe_project, topic_id=str(refunds.id))
@@ -199,14 +202,21 @@ def test_an_alert_on_another_measure_is_a_second_alert(auth_client, observe_proj
     ]
 
 
+@pytest.mark.parametrize(
+    "stored", ["missing", None, ""], ids=["no key", "null", "empty"]
+)
 def test_an_alert_saved_without_a_measure_is_updated_on_the_default_one(
-    auth_client, observe_project
+    auth_client, observe_project, stored
 ):
+    """A row saved before the measure was stored: matching on the stored
+    measure alone missed it and added a second alert on the default one."""
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
     first = create(auth_client, observe_project, topic_id=str(refunds.id))
     old = UserAlertMonitor.objects.get(id=first.json()["result"]["alert"]["id"])
     old.filters = {k: v for k, v in old.filters.items() if k != "measure"}
+    if stored != "missing":
+        old.filters["measure"] = stored
     old.save()
 
     again = create(
