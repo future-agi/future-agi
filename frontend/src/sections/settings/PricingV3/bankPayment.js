@@ -80,7 +80,9 @@ export function endBankPayment(result) {
 }
 
 const isDone = (payment, plans) => {
-  if (!payment.addon) return isBoughtPlan(payment, plans);
+  // Without a known plan a paid one can be the one from before.
+  if (!payment.addon)
+    return Boolean(payment.plan) && isBoughtPlan(payment, plans);
   return payment.addon === "security_pack"
     ? plans.security_pack_enabled === true
     : Number(plans.burst_packs) > Number(payment.packs || 0);

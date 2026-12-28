@@ -165,6 +165,14 @@ describe("a payment that waits for the bank, on the billing page", () => {
       }
     });
 
+    it("goes on beside a paid plan when the bought one is not known", async () => {
+      keepPayment({ plan: undefined, before: undefined });
+      await openWith(TEAM, WAITS);
+
+      expect(notice()).toBeInTheDocument();
+      expect(sessionStorage.getItem("payment-at-the-bank")).not.toBeNull();
+    });
+
     // The server names a plan then too, but it is a guess.
     it("goes on while the plan cannot be read", async () => {
       keepPayment();

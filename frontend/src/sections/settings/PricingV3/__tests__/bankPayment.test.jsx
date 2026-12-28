@@ -41,6 +41,21 @@ describe("a payment that waits for the bank", () => {
     expect(waits({ plan_v2: "team" })).toBe(true);
   });
 
+  // Back from the card page without a kept purchase: nobody knows which plan it pays.
+  it("is not over beside a paid plan when it does not know what was bought", () => {
+    const paid = { plan_v2: "team", billing_interval: "monthly" };
+    act(() => waitForTheBank(URL, {}));
+
+    expect(waits(paid)).toBe(true);
+    vi.advanceTimersByTime(5 * 60_000);
+    useInvoiceHistory.mockReturnValue({
+      data: { invoices: [{ status: "paid" }] },
+      dataUpdatedAt: Date.now(),
+    });
+    expect(waits(paid)).toBe(false);
+    useInvoiceHistory.mockReturnValue({ data: undefined, dataUpdatedAt: 0 });
+  });
+
   describe("by the list of invoices", () => {
     const TEAM = { plan_v2: "team" };
     const invoice = (status) => ({ status, hosted_invoice_url: URL });

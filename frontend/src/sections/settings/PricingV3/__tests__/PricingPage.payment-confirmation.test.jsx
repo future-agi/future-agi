@@ -352,6 +352,39 @@ describe("a payment the bank wants confirmed", () => {
     expect(messages()).toEqual([]);
   });
 
+  it.each([
+    ["is not known", () => {}],
+    [
+      "was chosen more than half an hour ago",
+      () =>
+        savePurchase({
+          plan: "business",
+          interval: "monthly",
+          before: "team",
+          savedAt: Date.now() - 31 * 60_000,
+        }),
+    ],
+  ])(
+    "says why the bank asks to a company that pays already, when the plan %s",
+    async (_name, prepare) => {
+      prepare();
+      at("?upgrade=success&session_id=cs_1");
+      // The server names the plan that runs, not the one that waits.
+      mockPut.mockResolvedValue(
+        waiting({ checkout_url: INVOICE_URL, plan: "team" }),
+      );
+      await renderPlans("team");
+      await asksWith(INVOICE_URL);
+      cleanup();
+
+      // Opened anew.
+      at("");
+      await renderPlans("team");
+      await asksWith(INVOICE_URL);
+      expect(messages()).toEqual([]);
+    },
+  );
+
   it("passes on the server's message when there is no such page", async () => {
     at("?upgrade=success&session_id=cs_1");
     mockPut.mockResolvedValue(waiting({ client_secret: "x" }));

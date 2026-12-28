@@ -10,6 +10,7 @@ import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionC
 import { endBankPayment, waitForTheBank } from "./bankPayment";
 import ExactChargeSummary from "./ExactChargeSummary";
 import { isRefusal, refusalReason, useExactCharge } from "./exactCharge";
+import { savePurchase } from "./planPurchase";
 import { firstYearlyPayment } from "./yearlyChange";
 
 const CHARGE_ID = "yearly-change-exact-charge";
@@ -51,17 +52,15 @@ export default function YearlyChangeDialog({ planKey, planName, onClose }) {
     // The window itself says what went wrong.
     meta: { errorHandled: true },
     onSuccess: (result, day) => {
+      const bought = { plan: planKey, interval: "annual", before: planKey };
       // The bank wants a confirmation, or there is no card: Stripe's page.
       if (result?.checkout_url && result.requires_action) {
-        waitForTheBank(result.checkout_url, {
-          plan: planKey,
-          interval: "annual",
-          before: planKey,
-        });
+        waitForTheBank(result.checkout_url, bought);
         onClose();
         return;
       }
       if (result?.checkout_url) {
+        savePurchase(bought);
         window.location.href = result.checkout_url;
         return;
       }
