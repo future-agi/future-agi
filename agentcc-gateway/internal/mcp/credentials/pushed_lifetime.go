@@ -167,6 +167,12 @@ func (r *Resolver) RevokePushedGrants(ctx context.Context, org, server string, t
 	u := r.users.get(k)
 	u.mu.Lock()
 	u.pushedRevoked = max(u.pushedRevoked, through)
+	if len(u.pushed) > 0 {
+		u.generation++
+		if u.epoch.revision == 0 && u.cancel != nil {
+			u.cancel()
+		}
+	}
 	if u.epoch.revision > 0 && u.epoch.revision <= through && u.cancel != nil {
 		u.cancel()
 	}

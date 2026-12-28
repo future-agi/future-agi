@@ -63,6 +63,9 @@ vi.mock("src/hooks/use-responsive", () => ({
   useResponsive: (query, key) => query === "down" && key === "sm",
 }));
 vi.mock("ag-grid-react", () => import("./__tests__/fakeAgGrid"));
+vi.mock("../hooks/useGatewayAdmin", () => ({
+  useGatewayAdmin: () => ({ canEdit: true }),
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("../hooks/useAvailableModels", () => ({
   useAvailableModels: () => [],

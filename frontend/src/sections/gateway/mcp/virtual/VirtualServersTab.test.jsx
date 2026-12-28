@@ -327,6 +327,22 @@ describe("VirtualServersTab", () => {
     await succeeded("Virtual server created");
   });
 
+  it("shows what is missing only once Create is pressed", async () => {
+    renderMcp(<VirtualServersTab gatewayId="gw-1" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "New virtual server" }),
+    );
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).queryByText("A slug is required.")).toBeNull();
+
+    await clickWhenEnabled(within(drawer), "Create");
+    expect(within(drawer).getByText("A slug is required.")).toBeInTheDocument();
+    expect(within(drawer).getByRole("alert")).toHaveTextContent(
+      "Choose at least one server.",
+    );
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
   it("refuses a slug the API would refuse, before sending anything", async () => {
     renderMcp(<VirtualServersTab gatewayId="gw-1" />);
     fireEvent.click(

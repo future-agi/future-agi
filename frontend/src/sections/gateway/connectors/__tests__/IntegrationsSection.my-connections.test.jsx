@@ -27,7 +27,7 @@ import {
   revoked,
   started,
 } from "../__fixtures__/my-connections";
-import { authorizeTarget } from "../connect-flow";
+import { authorizeTarget, signInHosts } from "../connect-flow";
 import IntegrationsSection from "../IntegrationsSection";
 import {
   useAddConnector,
@@ -41,6 +41,10 @@ import { MY_CONNECTIONS_QUERY_KEY } from "../hooks/useMyConnections";
 // the catalog beside them is the catalog API's own answer.
 const LIST = "/agentcc/mcp/connect/";
 const BINDING = "test-sealed-binding-not-real";
+
+// The yes to leave for the vendor's page.
+const leave = async () =>
+  userEvent.click(await screen.findByRole("button", { name: "Continue" }));
 
 const { api, org, mcp, snackbars, browser } = vi.hoisted(() => ({
   api: { catalog: null, list: null, post: null, remove: null, gets: [] },
@@ -214,6 +218,7 @@ describe("a member's own accounts", () => {
       }),
     );
 
+    await leave();
     await waitFor(() => expect(browser.opened).toEqual([AUTHORIZE_URL]));
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(api.post).toHaveBeenCalledWith(
@@ -221,6 +226,34 @@ describe("a member's own accounts", () => {
       {},
       { withCredentials: true },
     );
+  });
+
+  it("names both hosts before it leaves, and stays on Cancel", async () => {
+    const target = `${AUTHORIZE_URL}&resource=${encodeURIComponent("https://mcp.issues.example/mcp")}`;
+    api.list = listOf([connection(ISSUES)]);
+    api.post = vi.fn(async () => ({ data: started(target) }));
+    renderPage();
+    const connect = await screen.findByRole("button", {
+      name: `Connect your account on ${ISSUES}`,
+    });
+    for (const [answer, opened] of [
+      ["Cancel", []],
+      ["Continue", [target]],
+    ]) {
+      await userEvent.click(connect);
+      const asked = await screen.findByRole("dialog", {
+        name: `Sign in to ${ISSUES}?`,
+      });
+      expect(asked).toHaveTextContent(
+        "You sign in at auth.vendor.example. The server at mcp.issues.example gets the access. If the page that opens asks for access to something else, close it.",
+      );
+      expect(browser.opened).toEqual([]);
+      await userEvent.click(
+        within(asked).getByRole("button", { name: answer }),
+      );
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(browser.opened).toEqual(opened);
+    }
   });
 
   it("is not drawn when the reader has no account and followed no link", async () => {
@@ -709,6 +742,7 @@ describe("a gateway connect link", () => {
       }),
     );
 
+    await leave();
     await waitFor(() => expect(browser.opened).toEqual([AUTHORIZE_URL]));
     expect(api.post).toHaveBeenCalledWith(
       absolute(`/agentcc/mcp/connect/${ISSUES}/start/`),
@@ -747,6 +781,7 @@ describe("a gateway connect link", () => {
     expect(browser.opened).toEqual([]);
     await connect();
 
+    await leave();
     await waitFor(() => expect(browser.opened).toEqual([AUTHORIZE_URL]));
     expect(api.post.mock.calls.map((call) => call[1])).toEqual([
       { binding: BINDING },
@@ -1294,4 +1329,22 @@ it("offers a read instead of retrying a shared account target on the same server
   );
   expect(api.remove).not.toHaveBeenCalled();
   expect(api.post).not.toHaveBeenCalled();
+});
+
+describe("where a sign-in leads", () => {
+  it.each([
+    [
+      "names both",
+      "https://auth.example.com/a?resource=https%3A%2F%2Fmcp.example.com%2Fmcp",
+      "mcp.example.com",
+    ],
+    ["names no server", "https://auth.example.com/a", ""],
+    [
+      "has no address for the server",
+      "https://auth.example.com/a?resource=urn%3Aserver",
+      "",
+    ],
+  ])("%s", (_label, target, server) => {
+    expect(signInHosts(target)).toEqual({ page: "auth.example.com", server });
+  });
 });

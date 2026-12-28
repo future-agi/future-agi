@@ -47,7 +47,6 @@ var SharedMCPURLPendingConsolidation = map[[2]string]string{
 	{"jam-dev", "jam-dev-mcp"}:             "https://mcp.jam.dev/mcp",
 	{"launchdarkly", "launchdarkly-mcp"}:   "https://mcp.launchdarkly.com/mcp",
 	{"linear", "linear-remote-mcp"}:        "https://mcp.linear.app/mcp",
-	{"neon", "neon-mcp"}:                   "https://mcp.neon.tech/mcp",
 	{"new-relic", "new-relic-mcp"}:         "https://mcp.newrelic.com/mcp",
 	{"ngrok", "ngrok-mcp"}:                 "https://mcp.ngrok.com/mcp",
 	{"northflank", "northflank-mcp"}:       "https://mcp.northflank.com/mcp",

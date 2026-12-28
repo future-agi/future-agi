@@ -264,9 +264,9 @@ def _skips(account: ManagedCreditAccount | None) -> bool:
 
 
 def _redis():
-    from ee.usage.services.emitter import get_redis
+    from ee.usage.services.emitter import get_request_redis
 
-    return get_redis()
+    return get_request_redis()
 
 
 def _request_push(org_id: str) -> None:

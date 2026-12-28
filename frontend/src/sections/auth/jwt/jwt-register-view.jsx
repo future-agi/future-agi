@@ -63,6 +63,7 @@ import {
   rememberSocialProvider,
   signInSearch,
 } from "./social-signup";
+import { leaveNoticeForLogin } from "./password-success-notice";
 import RecaptchaAlert from "./recaptcha-alert";
 import { useAuthTranslate } from "src/locales/use-locales";
 
@@ -512,10 +513,15 @@ export default function JwtRegisterView() {
         // });
 
         if (isOSS) {
+          if (!response.result?.access) {
+            // Not the first account: the answer carries no session, and does
+            // not say whether an account was made.
+            leaveNoticeForLogin("signup", enqueueSnackbar);
+            navigate(paths.auth.jwt.login + search);
+            setLoading(false);
+            return;
+          }
           try {
-            if (!response.result?.access) {
-              throw new Error("signup response carried no access token");
-            }
             await login({ status: 200, data: response.result });
             // Stops the auth guard re-firing the conversions sent above.
             localStorage.setItem("signupProvider", "email");

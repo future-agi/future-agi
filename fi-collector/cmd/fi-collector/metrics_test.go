@@ -145,9 +145,12 @@ fi_collector_auth_grpc_refused_missing_credentials_total 33
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
-# HELP fi_collector_usage_events_failed_total Usage events whose Redis write failed since the process started.
+# HELP fi_collector_usage_events_failed_total Usage events lost after a failed Redis write since the process started.
 # TYPE fi_collector_usage_events_failed_total counter
 fi_collector_usage_events_failed_total 3
+# HELP fi_collector_usage_events_kept Usage events that Redis did not take, waiting to be sent again.
+# TYPE fi_collector_usage_events_kept gauge
+fi_collector_usage_events_kept 9
 # HELP fi_collector_usage_events_written_total Usage events written to Redis since the process started.
 # TYPE fi_collector_usage_events_written_total counter
 fi_collector_usage_events_written_total 12345678901
@@ -165,7 +168,7 @@ func TestMetricsGolden(t *testing.T) {
 	authStats := auth.AuthSnapshot{Enabled: true,
 		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
 		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
-	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Kept: 9, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
@@ -191,6 +194,7 @@ func TestMetricsGolden(t *testing.T) {
 		"fi_collector_auth_grpc_refused_missing_credentials_total": {kind: "counter", value: 33},
 		"fi_collector_usage_events_dropped_total":                  {kind: "counter", value: 5},
 		"fi_collector_usage_events_failed_total":                   {kind: "counter", value: 3},
+		"fi_collector_usage_events_kept":                           {kind: "gauge", value: 9},
 		"fi_collector_usage_events_written_total":                  {kind: "counter", value: 12345678901},
 		"fi_collector_usage_queue_depth":                           {kind: "gauge", value: 7},
 	}
@@ -345,7 +349,7 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 			t.Fatal("a refused insert succeeded")
 		}
 	}
-	handler := adminHandler(writer, nil, nil, usageStub{Queued: 1, Written: 2, Failed: 3, Dropped: 4})
+	handler := adminHandler(writer, nil, nil, usageStub{Queued: 1, Kept: 5, Written: 2, Failed: 3, Dropped: 4})
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -368,6 +372,7 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 		"fi_collector_usage_events_enabled":       1,
 		"fi_collector_usage_events_dropped_total": 4,
 		"fi_collector_usage_events_failed_total":  3,
+		"fi_collector_usage_events_kept":          5,
 		"fi_collector_usage_events_written_total": 2,
 		"fi_collector_usage_queue_depth":          1,
 		"fi_collector_start_time_seconds":         float64(processStart.Unix()),

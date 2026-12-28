@@ -267,7 +267,13 @@ export default function Router() {
   // cloud/OSS route registration (billing/pricing, root redirect, OSS setup).
   // Login is deliberately unguarded by OssSetupGuard and already handles
   // provisional deployment mode safely, so it paints without waiting on the API.
-  if (isDeploymentModeLoading && location.pathname !== paths.auth.jwt.login) {
+  // Sign-up waits in OssSetupGuard. Held here, the page would be taken away and
+  // mounted anew at every failed answer, and would ask again each time.
+  if (
+    isDeploymentModeLoading &&
+    location.pathname !== paths.auth.jwt.login &&
+    location.pathname !== paths.auth.jwt.register
+  ) {
     return <SplashScreen />;
   }
 

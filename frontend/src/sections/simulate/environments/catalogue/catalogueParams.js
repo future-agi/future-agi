@@ -34,6 +34,8 @@ export const CATALOGUE_FILTER_KEYS = [
   "sort",
 ];
 
+export const EVAL_ONLY_TIP = "You can test agents here, but not train on it";
+
 const FILTER_KEY_SET = new Set(CATALOGUE_FILTER_KEYS);
 const SORT_VALUES = new Set(CATALOGUE_SORT_OPTIONS.map((o) => o.value));
 
@@ -350,7 +352,8 @@ export function validateOpenEnvironmentLink(raw) {
       segments.length < 1 ||
       OPENREWARD_RESERVED_PATHS.has(segments[0].toLowerCase()) ||
       segments.some(
-        (seg) => !OPENREWARD_SEGMENT_RE.test(seg) || seg === "." || seg === "..",
+        (seg) =>
+          !OPENREWARD_SEGMENT_RE.test(seg) || seg === "." || seg === "..",
       )
     ) {
       return {

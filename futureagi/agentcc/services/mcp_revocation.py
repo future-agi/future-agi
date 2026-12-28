@@ -82,6 +82,7 @@ def revoke(
             client_id,
             auth_methods=auth_methods,
             org_only=org_only,
+            issuer=issuer,
         )
         if org_only and client.kind != clients.ORG:
             return Revocation("pending", _registration_gone(org, server_id, entry))

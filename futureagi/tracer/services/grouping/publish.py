@@ -3,6 +3,7 @@
 import hashlib
 import json
 import uuid
+from typing import Any
 
 from django.db import transaction
 from django.db.models import Count, F, Max, Min, Q
@@ -746,10 +747,25 @@ def _new_issue(
     )
 
 
+def _occurrence_for_move(
+    finding: TraceInvestigationFinding,
+    preserved: tuple[Any, str] | None = None,
+) -> tuple[Any, str]:
+    """Keep a captured occurrence time; fall back to the job root end time."""
+    if preserved is not None and preserved[0] is not None:
+        return preserved[0], preserved[1] or ""
+    job = finding.report.job
+    if job and job.root_end_time is not None:
+        return job.root_end_time, "omega_root_end"
+    return None, ""
+
+
 def _assign(
     finding: TraceInvestigationFinding,
     state: TraceGroupingIssueState,
     scope: TraceGroupingScope,
+    *,
+    preserved_occurrence: tuple[Any, str] | None = None,
 ) -> None:
     if (
         finding.report.project_id != scope.project_id
@@ -766,7 +782,7 @@ def _assign(
         raise GroupingConflict("finding has another active membership")
     if finding.cluster_id not in {None, state.cluster_id}:
         raise GroupingConflict("finding is owned by another issue")
-    job = finding.report.job
+    occurred_at, occurrence_source = _occurrence_for_move(finding, preserved_occurrence)
     junction, _ = ErrorClusterTraces.no_workspace_objects.get_or_create(
         cluster=state.cluster,
         finding=finding,
@@ -774,10 +790,8 @@ def _assign(
             "trace_id": finding.report.trace_id,
             "span_id": None,
             "trace_session_id": None,
-            "occurred_at": job.root_end_time if job else None,
-            "occurrence_time_source": "omega_root_end"
-            if job and job.root_end_time
-            else "",
+            "occurred_at": occurred_at,
+            "occurrence_time_source": occurrence_source,
         },
     )
     if (
@@ -842,16 +856,22 @@ def _move(
 ) -> None:
     if finding.cluster_id not in source_ids:
         raise GroupingConflict("move source membership changed")
-    ErrorClusterTraces.no_workspace_objects.filter(
+    source_qs = ErrorClusterTraces.no_workspace_objects.filter(
         finding=finding, cluster_id__in=source_ids
-    ).update(
+    )
+    preserved = (
+        source_qs.exclude(occurred_at__isnull=True)
+        .values_list("occurred_at", "occurrence_time_source")
+        .first()
+    )
+    source_qs.update(
         deleted=True,
         deleted_at=timezone.now(),
         updated_at=timezone.now(),
     )
     finding.cluster = None
     finding.save(update_fields=["cluster", "updated_at"])
-    _assign(finding, target, scope)
+    _assign(finding, target, scope, preserved_occurrence=preserved)
 
 
 def _move_merge_members(
@@ -880,27 +900,38 @@ def _move_merge_members(
     ).count() != len(ids):
         raise GroupingConflict("merge member lacks assigned grouping state")
     now = timezone.now()
-    ErrorClusterTraces.no_workspace_objects.filter(
+    source_qs = ErrorClusterTraces.no_workspace_objects.filter(
         finding_id__in=ids, cluster_id__in=source_ids
-    ).update(deleted=True, deleted_at=now, updated_at=now)
+    )
+    preserved_by_finding = {
+        fid: (occ_at, occ_src)
+        for fid, occ_at, occ_src in source_qs.exclude(
+            occurred_at__isnull=True
+        ).values_list("finding_id", "occurred_at", "occurrence_time_source")
+    }
+    source_qs.update(deleted=True, deleted_at=now, updated_at=now)
     moved = TraceInvestigationFinding.no_workspace_objects.filter(
         id__in=ids, cluster_id__in=source_ids
     ).update(cluster=target.cluster, updated_at=now)
     if moved != len(ids):
         raise GroupingConflict("merge did not move every authoritative member")
-    ErrorClusterTraces.no_workspace_objects.bulk_create(
-        [
+    new_rows = []
+    for item in findings:
+        occurred_at, occ_source = _occurrence_for_move(
+            item, preserved_by_finding.get(item.id)
+        )
+        new_rows.append(
             ErrorClusterTraces(
                 cluster=target.cluster,
                 finding=item,
                 trace_id=item.report.trace_id,
                 span_id=None,
                 trace_session_id=None,
+                occurred_at=occurred_at,
+                occurrence_time_source=occ_source,
             )
-            for item in findings
-        ],
-        batch_size=500,
-    )
+        )
+    ErrorClusterTraces.no_workspace_objects.bulk_create(new_rows, batch_size=500)
     TraceGroupingFindingState.no_workspace_objects.filter(
         finding_id__in=ids, scope=scope, disposition="assigned"
     ).update(reason="", updated_at=now)

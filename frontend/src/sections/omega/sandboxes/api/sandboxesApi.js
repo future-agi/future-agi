@@ -22,7 +22,9 @@ import {
 
 import { sandboxMessageFacts } from "../lib/offStateCopy";
 import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
+import { leftBefore, sayNotSent } from "../lib/notSent";
 import { onlyHere } from "../lib/requestPlace";
+import { readCommand, runKept } from "./keptCommands";
 
 /**
  * Client for EE's customer-scoped sandboxes (`omega-workspace-sandboxes/v1`),
@@ -65,6 +67,9 @@ export const sandboxRoutes = {
   code: (id) => `${ROOT}/${segment(id)}/code`,
   codeRestart: (id) =>
     `${ROOT}/${segment(id)}/code/contexts/default/restart`,
+  commands: (id) => `${ROOT}/${segment(id)}/processes`,
+  commandOutput: (id, execId) =>
+    `${ROOT}/${segment(id)}/processes/${segment(execId)}/logs`,
   cancel: (id, execId) =>
     `${ROOT}/${segment(id)}/exec/${segment(execId)}/cancel`,
   files: (id) => `${ROOT}/${segment(id)}/files`,
@@ -575,15 +580,41 @@ function isPrototypeBuild() {
   }
 }
 
+/** The header that lets a write replace only the file that was read. */
+function onlyOver(file) {
+  if (file === null) return { "If-None-Match": "*" };
+  return file?.version ? { "If-Match": `"${file.version}"` } : undefined;
+}
+
 /**
  * @param {{ omegaJson?: Function, omegaFetch?: Function, openOmegaStream?: Function, prototypeBuild?: boolean }} [deps]
  */
 export function createSandboxesApi({
-  omegaJson = sharedOmegaJson,
+  omegaJson: request = sharedOmegaJson,
   omegaFetch = sharedOmegaFetch,
   openOmegaStream = sharedOpenOmegaStream,
   prototypeBuild = isPrototypeBuild(),
 } = {}) {
+  const omegaJson = async (path, init) => {
+    // The client sends a request with an Idempotency-Key again by itself. When
+    // it gets no sign-in key for that, the first send has left all the same.
+    let left = false;
+    const watched = init?.headers?.["Idempotency-Key"]
+      ? {
+          ...init,
+          onSend: () => {
+            init.onSend?.();
+            left = true;
+          },
+        }
+      : init;
+    try {
+      return await (watched ? request(path, watched) : request(path));
+    } catch (error) {
+      if ((init?.method ?? "GET") === "GET") throw error;
+      throw left ? leftBefore(error) : sayNotSent(error);
+    }
+  };
   // Creates, restores and snapshots carry an Idempotency-Key when the caller
   // gives one, so a retry after a lost reply replays EE's first answer
   // instead of starting a second container.
@@ -596,6 +627,12 @@ export function createSandboxesApi({
   });
   const post = (path, json, idempotencyKey) =>
     omegaJson(path, postOptions(json, idempotencyKey));
+
+  const openStream = (path, options) =>
+    openOmegaStream(path, {
+      ...options,
+      ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
+    });
 
   const observe = async (operation, path, options) => {
     let sent = 0;
@@ -918,8 +955,11 @@ function attachAuthProxyMeta(body) {
       }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
-    destroy: (id) =>
-      omegaJson(sandboxRoutes.one(id), { method: "DELETE" }).then((body) =>
+    destroy: (id, request) =>
+      omegaJson(sandboxRoutes.one(id), {
+        method: "DELETE",
+        ...request,
+      }).then((body) =>
         normalizeSandboxRecord(body.sandbox || body, prototypeBuild),
       ),
     hibernate: (id) =>
@@ -1156,13 +1196,20 @@ function attachAuthProxyMeta(body) {
         },
       });
     },
-    /** -> { path, encoding, content, bytes, truncated, modifiedAt } */
+    /** -> { path, encoding, content, bytes, truncated, modifiedAt, version? } */
     readFile: (id, relPath) =>
       omegaJson(sandboxRoutes.file(id, relPath)).then((body) => body.file || body),
-    writeFile: (id, relPath, content) =>
+    /**
+     * `over` is the file as it was read right before, or null when there was
+     * none: the write then replaces only that one, and is refused with
+     * `file_changed` when somebody else was faster. A file without a `version`
+     * (an older server, or only a part of the file) is replaced as it is.
+     */
+    writeFile: (id, relPath, content, over) =>
       omegaJson(sandboxRoutes.file(id, relPath), {
         method: "PUT",
         json: { content, encoding: "utf8" },
+        headers: onlyOver(over),
       }).then((body) => body.file || body),
     /**
      * -> Blob: one file's bytes, streamed from inside the sandbox (EE types
@@ -1252,18 +1299,41 @@ function attachAuthProxyMeta(body) {
     cancelExec: (id, execId) => post(sandboxRoutes.cancel(id, execId)),
     /**
      * Run one command as an SSE stream. Never resumable: re-sending the POST
-     * would run the command a second time.
+     * would run the command a second time. With `keep`, for a server that has
+     * backgroundCommands, it goes on when the page is closed (keptCommands.js).
      */
-    exec: (id, input, { onEvent, onState, onAlive, signal } = {}) =>
-      openOmegaStream(sandboxRoutes.exec(id), {
-        method: "POST",
-        json: input,
-        resumable: false,
-        onEvent,
-        onState,
-        onAlive,
-        signal,
-        ...(omegaFetch !== sharedOmegaFetch ? { omegaFetch } : {}),
-      }),
+    exec: (id, input, { keep = false, ...options } = {}) => {
+      const stream = ({ onEvent, onState, onAlive, signal }) =>
+        openStream(sandboxRoutes.exec(id), {
+          method: "POST",
+          json: input,
+          resumable: false,
+          onEvent,
+          onState,
+          onAlive,
+          signal,
+        });
+      if (!keep) return stream(options);
+      return runKept(
+        {
+          start: () => post(sandboxRoutes.exec(id), { ...input, detached: true }),
+          read: (execId, more) =>
+            readCommand(openStream, sandboxRoutes.commandOutput(id, execId), more),
+          stream,
+        },
+        options,
+      );
+    },
+    /** Read a command that the sandbox keeps, from its start. */
+    readCommand: (id, execId, options) =>
+      readCommand(openStream, sandboxRoutes.commandOutput(id, execId), options),
+    /**
+     * The commands that the sandbox keeps, for a day after their end: running
+     * ones first, then the newest. Only for a server with backgroundCommands.
+     */
+    listCommands: (id) =>
+      omegaJson(sandboxRoutes.commands(id)).then((body) =>
+        Array.isArray(body?.processes) ? body.processes : [],
+      ),
   };
 }

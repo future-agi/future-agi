@@ -179,7 +179,7 @@ async function judgedRun({ name, rules, image, id, source, bundle, timeoutMs, ru
     throw new InfraError("checker shutting down during sandbox run; requeuing job");
   }
   const findings = [];
-  const judge = (message) => findings.push(block("sandbox-run", "judge", "", message, { fix: "let omega hub check finish: do not signal, trace or write to other processes" }));
+  const judge = (message) => findings.push(block("sandbox-run", "judge", "", message, { fix: "let the check finish: do not signal, trace or write to other processes" }));
   if ([125, 126, 127].includes(run.code) && !run.timedOut) {
     const errLog = redactLog(run.output.replaceAll(nonce, "<nonce>"));
     throw new InfraError(`docker run failed (${run.code}): ${errLog.slice(-400)}`);
@@ -220,8 +220,8 @@ export async function sandboxStep({ jobId, attempt = 1, image, id, source, bundl
   const safeAttempt = Number.isInteger(Number(attempt)) && Number(attempt) > 0 ? Number(attempt) : 1;
   const name = `ohc-${String(jobId).replace(/-/g, "").slice(0, 8)}-a${safeAttempt}`;
   const runs = [
-    { label: "test run (R14)", name, rules: ["R14"], bundle },
-    { label: "demo run (R15)", name: `${name}-demo`, rules: ["R15"], bundle: withoutTest(bundle) },
+    { label: "test run (R14)", about: "Only what rule R14 says counts here.", name, rules: ["R14"], bundle },
+    { label: "demo run (R15)", about: "Only what rule R15 says counts here. This run has no test file on purpose, so its answer can say that one is missing.", name: `${name}-demo`, rules: ["R15"], bundle: withoutTest(bundle) },
   ];
   const findings = [];
   const logs = [];
@@ -230,7 +230,7 @@ export async function sandboxStep({ jobId, attempt = 1, image, id, source, bundl
     if (isStopping()) throw new InfraError("checker shutting down; skipping remaining sandbox runs");
     const result = await judgedRun({ ...run, image, id, source, manifest, timeoutMs, runtime, owner, env, docker, isStopping });
     findings.push(...result.findings);
-    logs.push(`== ${run.label} ==\n${result.log}`);
+    logs.push(`== ${run.label} ==\n${run.about}\n${result.log}`);
     ms += result.ms;
   }
   return { step: { id: "sandbox-run", status: findings.length ? "fail" : "pass", ms, findings, network: "none", container: name, judge: "omega-hub-judge/v1" }, log: logs.join("\n") };

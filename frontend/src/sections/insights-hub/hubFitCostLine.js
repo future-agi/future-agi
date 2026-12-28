@@ -1,15 +1,9 @@
 import { unitWords } from "src/sections/topics/explore/api/configApi";
-import { HUB_TABS } from "./insightsHubLinks";
+import { HUB_TAB_LABELS, HUB_TABS } from "./insightsHubLinks";
 
 // The words of How they fit together's cost line (HubFitCost.jsx): what each
 // of the project's tabs costs for 1,000 of its units, from the project's
 // prices (E38) and its Topics settings.
-
-const LABEL = {
-  [HUB_TABS.TOPICS]: "Topics",
-  [HUB_TABS.ASK]: "Ask",
-  [HUB_TABS.REPORTS]: "Reports",
-};
 
 // "~2", "~1.5", "~1,000": whole credits from 10 up, one decimal below.
 function perThousandText(value) {
@@ -41,14 +35,14 @@ export function tabPrices(pricing, config, tabs) {
 }
 
 /**
- * "Credits per 1,000 sessions: Topics ~2 · Ask ~59 · Reports ~1,000", or
+ * "Credits per 1,000 sessions: Topics ~2 · Ask ~59 · Insights ~1,000", or
  * null when there is nothing to say.
  */
 export function costLine(pricing, config, tabs) {
   const prices = tabPrices(pricing, config, tabs);
   if (!prices) return null;
   const text = prices
-    .map(({ tab, value }) => `${LABEL[tab]} ${perThousandText(value)}`)
+    .map(({ tab, value }) => `${HUB_TAB_LABELS[tab]} ${perThousandText(value)}`)
     .join(" · ");
   return `Credits per 1,000 ${unitWords(config).many}: ${text}`;
 }

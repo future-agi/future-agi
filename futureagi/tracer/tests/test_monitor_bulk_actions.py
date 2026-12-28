@@ -225,4 +225,5 @@ def test_derived_metric_choice_present_and_excluded_from_system_metric_options()
     metric_types = {item["metric_type"] for item in response.data["result"]}
     assert MonitorMetricTypeChoices.DERIVED_METRIC.value not in metric_types
     assert MonitorMetricTypeChoices.EVALUATION_METRICS.value not in metric_types
+    assert MonitorMetricTypeChoices.ANNOTATION_SCORE.value not in metric_types
     assert MonitorMetricTypeChoices.SPAN_RESPONSE_TIME.value in metric_types

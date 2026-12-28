@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -19,6 +19,7 @@ import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
+import DeployFromTerminal from "../code/DeployFromTerminal";
 import { deploymentCreateRequest } from "../code/deploymentRequests";
 import { useCanManageDeployments } from "../code/manageRole";
 import ShowAsCode from "../code/ShowAsCode";
@@ -34,16 +35,20 @@ import DeploymentErrorState from "./components/DeploymentErrorState";
 import DeploymentPreviewNotice from "./components/DeploymentPreviewNotice";
 import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
+import { ConfirmDangerDialog } from "./detail/settings/SettingsPrimitives";
 import { deploymentNameFrom } from "./lib/bundle";
 import { deploymentPath, deploymentsPath } from "./lib/links";
+import { lowerMaximumQuestion } from "./lib/lowerMaximum";
+import { tracesAreSent } from "./lib/observeState";
 import {
   deployInput,
   formSettings,
+  loweredMaximum,
   noEdits,
   recordEdits,
   redeployBase,
 } from "./lib/redeploy";
-import { replicaCapOf } from "./lib/scalingTracing";
+import { replicaCapOf, saysReplicaLimit } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
 import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
@@ -124,10 +129,16 @@ function Wizard({ linked = null, initialBundle = null }) {
   } = useRedeployTarget(linked, edits.name);
   // What the deployment's own detail says counts first, limit by limit.
   const serverLimits = { ...newLimits, ...current?.limits };
-  const replicaLimit = serverLimits.maxReplicas;
+  // Its number of replicas counts only with the word whose limit it is, and
+  // then the plan that the page reads adds nothing.
+  const isOwnLimit = saysReplicaLimit(current?.limits);
+  const { maxReplicas: replicaLimit, limitedBy } = isOwnLimit
+    ? current.limits
+    : newLimits;
+  const plan = isOwnLimit ? null : workspacePlan;
   const currentCap = useMemo(
-    () => replicaCapOf({ limit: replicaLimit, plan: workspacePlan }),
-    [replicaLimit, workspacePlan],
+    () => replicaCapOf({ limit: replicaLimit, limitedBy, plan }),
+    [replicaLimit, limitedBy, plan],
   );
   // The review shows, and Deploy sends, the settings and the server's limits as
   // they were read when the review opened; a version that appears meanwhile is
@@ -166,6 +177,9 @@ function Wizard({ linked = null, initialBundle = null }) {
   );
   const [key, renewKey] = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
+  const tracesSent = tracesAreSent(newLimits, base?.observe);
+  // Undefined on an older server: then the page is offered as before.
+  const studioPage = newLimits.studioPage;
 
   const create = useDeploymentMutation(
     (api) => api.create(input, { idempotencyKey: key }),
@@ -187,6 +201,25 @@ function Wizard({ linked = null, initialBundle = null }) {
       },
     },
   );
+
+  // Asked once for each request: the same one is sent again without a word.
+  // The server counts what the replicas keep only for a change of the limits
+  // alone, so the question names no numbers here.
+  const lowered = loweredMaximum(input.scaling, current);
+  const [question, setQuestion] = useState({ open: false, answered: null });
+  const handleDeploy = () => {
+    if (!lowered || question.answered === key) create.mutate();
+    else setQuestion({ open: true, answered: null });
+  };
+  const handleDeployAnyway = () => {
+    // It can still be pressed while it fades out: answered once.
+    if (!question.open) return;
+    setQuestion({ open: false, answered: key });
+    if (ready) create.mutate();
+  };
+  const words =
+    lowered &&
+    lowerMaximumQuestion({ name: settings.name, replicaCap, ...lowered });
 
   const change = (next) => {
     setEdits((previous) => recordEdits(previous, settings, next));
@@ -228,6 +261,17 @@ function Wizard({ linked = null, initialBundle = null }) {
     [bundle, settings, checks, canManage, ready],
   );
 
+  // The same version for `omega deploy`, as far as the form says it already.
+  const project = checks.ok
+    ? {
+        name: input.name,
+        env: input.env,
+        secretRefs: input.secretRefs,
+        studio: input.studio,
+        notKept: checks.keepEnv,
+      }
+    : { name: linked?.name };
+
   return (
     <Box
       sx={{ display: "flex", flexDirection: "column", gap: 3, maxWidth: 880 }}
@@ -242,6 +286,12 @@ function Wizard({ linked = null, initialBundle = null }) {
           </Step>
         ))}
       </Stepper>
+      {!canManage && (
+        <Alert severity="info" data-testid="deploy-needs-admin">
+          Only owners and admins of the organization can deploy. Ask one of them
+          to deploy this project.
+        </Alert>
+      )}
       <Box data-testid={`wizard-step-${STEPS[step].toLowerCase()}`}>
         {step === 0 && (
           <>
@@ -250,7 +300,12 @@ function Wizard({ linked = null, initialBundle = null }) {
               bundle={bundle}
               onBundle={chooseBundle}
               tracingEnabled={Boolean(settings.tracing?.enabled)}
+              tracingSavedOn={base?.observe?.enabled === true}
               onToggleTracing={togglePreflightTracing}
+              tracesSent={tracesSent}
+              installsPackages={newLimits.installsPackages}
+              hasPython={newLimits.hasPython}
+              project={project}
             />
           </>
         )}
@@ -258,12 +313,17 @@ function Wizard({ linked = null, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
-            plan={workspacePlan}
+            plan={plan}
             replicaLimit={replicaLimit}
+            limitedBy={limitedBy}
             grandfatheredMaxReplicas={existingMaxReplicas}
             replicaFiles={replicaFiles}
+            tracesSent={tracesSent}
+            studioPage={studioPage}
+            hostOnly={base?.hostOnly}
             nameLocked={Boolean(linked)}
             existing={existing}
+            switchover={current?.switchover}
             lookup={lookup}
             onChange={change}
           />
@@ -288,6 +348,8 @@ function Wizard({ linked = null, initialBundle = null }) {
                 settings={settings}
                 checks={checks}
                 replicaFiles={replicaFiles}
+                tracesSent={tracesSent}
+                studioPage={studioPage}
               />
               {outdated && (
                 <Alert severity="warning" data-testid="review-outdated">
@@ -333,13 +395,22 @@ function Wizard({ linked = null, initialBundle = null }) {
             </Button>
           ) : (
             <DeployButton
-              onClick={() => create.mutate()}
+              onClick={handleDeploy}
               pending={create.isPending}
               disabled={!bundle || !ready || !canManage}
             />
           )}
         </Box>
       )}
+      <ConfirmDangerDialog
+        open={question.open}
+        title={words?.title ?? ""}
+        description={words?.description ?? ""}
+        confirmLabel="Deploy and lower the maximum"
+        onClose={() => setQuestion({ open: false, answered: null })}
+        onConfirm={handleDeployAnyway}
+        testId="deploy-lower-dialog"
+      />
       {/* One panel for every step, so it stays open and follows each
           change on Source and Settings, below the step's own buttons; it sends the wizard's own key. */}
       {!tracked && (
@@ -349,9 +420,10 @@ function Wizard({ linked = null, initialBundle = null }) {
           blockedText={
             canManage
               ? "Choose a project and valid settings to see the request Deploy would send."
-              : "Only workspace owners and admins can deploy, so there is no request to show. Ask one of them to deploy this project."
+              : "Only owners and admins of the organization can deploy, so there is no request to show. Ask one of them to deploy this project."
           }
           testId="deploy-show-as-code"
+          lead={<DeployFromTerminal project={project} />}
         />
       )}
     </Box>

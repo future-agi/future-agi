@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -205,16 +206,13 @@ func TestOME1159BreakerIgnoresRedisErrorReplies(t *testing.T) {
 // Transport failures still open the breaker so callers stop blocking on a
 // dead store.
 func TestOME1159BreakerStillOpensOnTransportErrors(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	addr := ln.Addr().String()
-	ln.Close() // connection refused from now on
-
 	client := &Client{
 		rdb: redis.NewClient(&redis.Options{
-			Addr: addr, DialTimeout: 200 * time.Millisecond,
+			// Not a closed port: another test can get that one.
+			Dialer: func(_ context.Context, network, _ string) (net.Conn, error) {
+				return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+			},
+			DialTimeout: 200 * time.Millisecond,
 			ReadTimeout: 200 * time.Millisecond, WriteTimeout: 200 * time.Millisecond,
 			MaxRetries: -1,
 		}),
