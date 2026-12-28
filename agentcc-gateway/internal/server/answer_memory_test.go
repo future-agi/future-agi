@@ -185,7 +185,7 @@ func TestSmallAnswersHaveMemoryOfTheirOwn(t *testing.T) {
 	for size, waits := range map[int]bool{200_000: false, 1 << 20: true} {
 		ctx, done := answer.WithMemory(t.Context(), memory, "others", answerWeight("/v1/chat/completions"))
 		call, leave := context.WithTimeout(ctx, time.Second)
-		_, err := answer.Read(call, &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, size))), ContentLength: -1}, 10<<20)
+		_, err := answer.Read(call, &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, size))), ContentLength: int64(size)}, 10<<20)
 		if answer.HasWaited(err) != waits || (err != nil) != waits {
 			t.Errorf("an answer of %d bytes waits: %v, want %t", size, err, waits)
 		}
