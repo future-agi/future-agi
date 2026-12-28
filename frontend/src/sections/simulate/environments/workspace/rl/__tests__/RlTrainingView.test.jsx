@@ -130,6 +130,13 @@ describe("RlTrainingView", () => {
     expect(live).toHaveTextContent("Running");
   });
 
+  it("names the reward versions a run was scored with, when it has any", () => {
+    renderView();
+    const line = (name) => screen.getByText(name).nextElementSibling;
+    expect(line("run 2a4c")).toHaveTextContent(/^Your model · reward v1, v2$/);
+    expect(line("rebook-ppo-3")).toHaveTextContent(/^Your agent$/);
+  });
+
   it("lists runs as the read orders them, ten a page", async () => {
     renderView();
     const rows = screen.getAllByRole("row").slice(1);

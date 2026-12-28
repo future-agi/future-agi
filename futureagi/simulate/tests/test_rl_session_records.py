@@ -823,6 +823,7 @@ class TestRlAccessScreen:
                 "environment_name": "env",
                 "active_lock": None,
                 "run": None,
+                "environment_run_count": 0,
             }
         )
         assert ws_row.is_valid(), ws_row.errors
