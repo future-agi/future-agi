@@ -2579,7 +2579,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         created_after: Any = None,
         *,
         span_entities: list[tuple[str, str]] | None = None,
-        by_project: bool = False,
+        by_project: bool = True,
     ) -> tuple[str, dict[str, Any]]:
         """Build the Phase-3 annotation query for a page of span IDs.
 
@@ -2588,9 +2588,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 rationale as ``build_eval_query`` (``model_hub_score`` is also
                 ``PARTITION BY toYYYYMM(created_at)``; a score row cannot
                 pre-date its span row).
-            by_project: Also group by and return ``tracer_project_id`` so an
-                organization-scoped page can attribute each score to its own
-                project's copy of a trace/span id held by several projects.
+            by_project: Group by and return ``tracer_project_id`` so each
+                score stays on its own project's copy of a trace/span id held
+                by several projects. On unless a caller opts out.
         """
         entities = self._normalize_span_entities(span_entities)
         if entities is not None:
