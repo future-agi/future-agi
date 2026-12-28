@@ -2759,6 +2759,8 @@ class TestScoreValueRules:
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["result"]["failed_labels"] == [str(star_label.id)]
         assert not Score.objects.filter(label=star_label).exists()
+        # The default item this save made has no answer, so it does not stay.
+        assert not QueueItem.objects.filter(observation_span=observation_span).exists()
 
     def test_bulk_create_keeps_unchanged_stored_value(
         self, auth_client, observation_span, star_label, thumbs_label
@@ -2838,6 +2840,56 @@ class TestScoreValueRules:
         assert not Score.all_objects.filter(label=star_label).exists()
         # The default item this save made has no answer, so it does not stay.
         assert not QueueItem.objects.filter(observation_span=observation_span).exists()
+
+    @pytest.mark.parametrize(
+        "value, extra",
+        [
+            ({"rating": 9}, {}),
+            ({"rating": 9}, {"span_notes": "still here"}),
+            ({"rating": 0}, {"span_notes": "still here"}),
+        ],
+    )
+    def test_bulk_save_taking_nothing_back_keeps_worked_item_status(
+        self, auth_client, observation_span, star_label, value, extra
+    ):
+        _bulk(
+            auth_client,
+            observation_span,
+            [{"label_id": str(star_label.id), "value": {"rating": 4}}],
+            span_notes="first note",
+        )
+        item_id = Score.objects.get(label=star_label, deleted=False).queue_item_id
+        Score.objects.filter(queue_item_id=item_id).update(deleted=True)
+        QueueItem.objects.filter(pk=item_id).update(
+            status=QueueItemStatus.IN_PROGRESS.value,
+            review_status="pending_review",
+        )
+
+        resp = _bulk(
+            auth_client,
+            observation_span,
+            [{"label_id": str(star_label.id), "value": value}],
+            **extra,
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["success_labels"] == []
+        item = QueueItem.all_objects.get(pk=item_id)
+        assert item.deleted is False
+        assert item.status == QueueItemStatus.IN_PROGRESS.value
+        assert item.review_status == "pending_review"
+
+    def test_bulk_notes_keep_unanswered_default_item_until_cleared(
+        self, auth_client, observation_span, star_label
+    ):
+        blank = [{"label_id": str(star_label.id), "value": {"rating": 0}}]
+        resp = _bulk(auth_client, observation_span, blank, span_notes="a note")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        item = QueueItem.objects.get(observation_span=observation_span)
+        assert item.status == QueueItemStatus.PENDING.value
+
+        resp = _bulk(auth_client, observation_span, blank, span_notes="")
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert QueueItem.all_objects.get(pk=item.pk).deleted is True
 
     @pytest.mark.parametrize("route", ["bulk", "delete"])
     @pytest.mark.parametrize("made_by_answer", [True, False])

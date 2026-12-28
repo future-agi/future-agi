@@ -1387,9 +1387,16 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         source_type, source_obj, request.user
                     )
                 )
-            if cleared_any or (queue_item.queue.is_default and not written_label_ids):
+            if cleared_any or (
+                queue_item.queue.is_default
+                and not written_label_ids
+                and queue_item.metadata == MADE_BY_ANSWER
+                and queue_item.status == QueueItemStatus.PENDING.value
+            ):
                 # As DELETE: a cleared answer, or a default item this save may
-                # have made and left without one, settles after the notes.
+                # have made and left without one, settles after the notes. An
+                # item already worked on keeps its status when nothing is
+                # taken back.
                 _settle_queue_item_after_take_back(queue_item)
 
         return self._gm.success_response(
