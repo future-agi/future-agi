@@ -2125,6 +2125,27 @@ describe("EnvironmentWorkspace route shell", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("asks for the answer, not a retry, while a builder question is parked", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: { ...BUILDING_JOB.job, job_id: "job-parked" },
+      status: { stage: "awaiting_user_input", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-parked");
+
+    expect(
+      (
+        await screen.findAllByText(
+          "Answer the question above to continue the build.",
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText("Build stopped. Retry the build to continue."),
+    ).toBeNull();
+  });
+
   it("holds composer submission with 'Chat opens when the build finishes.' during a running build", async () => {
     const user = userEvent.setup();
     axios.post.mockClear();

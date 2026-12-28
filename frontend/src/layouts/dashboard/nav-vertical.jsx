@@ -30,6 +30,7 @@ import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
 import { useSettingsOpen, syncSettingsOpen } from "./states";
 
 import { Button, IconButton, Typography } from "@mui/material";
+import RunningNow from "./RunningNow";
 import { useShellNavData } from "./useShellNavData";
 import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 import SVGColor from "src/components/svg-color";
@@ -182,6 +183,7 @@ export default function NavVertical({
           pb: 1,
         }}
       >
+        {!onGateway && <RunningNow />}
         <NavSectionVertical
           data={navUpgradeData}
           slotProps={{

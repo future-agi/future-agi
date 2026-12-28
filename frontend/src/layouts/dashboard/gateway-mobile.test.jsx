@@ -29,7 +29,8 @@ vi.mock("src/hooks/use-responsive", () => ({
 vi.mock("src/components/settings", () => ({
   useSettingsContext: () => ({ themeLayout: h.layout }),
 }));
-vi.mock("src/hooks/useCapabilities", () => ({
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
   useFeatureAllowed: () => ({ allowed: false }),
   useCapabilities: () => ({ features: {}, isLoading: false }),
 }));

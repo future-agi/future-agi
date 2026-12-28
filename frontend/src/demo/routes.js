@@ -2,6 +2,7 @@
 import { accountRoutes } from "./data/account";
 import { libraryRoutes } from "./data/library";
 import { observeRoutes } from "./data/observe";
+import { activeWorkRoutes } from "./data/simulate/activeWork";
 import { agentRoutes } from "./data/simulate/agents";
 import { compareRoutes } from "./data/simulate/compare";
 import { environmentRoutes } from "./data/simulate/environments";
@@ -17,6 +18,7 @@ export const ROUTES = [
   ...accountRoutes,
   ...libraryRoutes,
   ...observeRoutes,
+  ...activeWorkRoutes,
   ...runLiveRoutes,
   ...runRoutes,
   ...compareRoutes,

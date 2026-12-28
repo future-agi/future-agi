@@ -71,6 +71,7 @@ export const CONSOLE_COPY = {
   blockedWhileBuilding:
     "You can't send messages while the environment is building.",
   stopped: "Build stopped. Retry the build to continue.",
+  waitingForAnswer: "Answer the question above to continue the build.",
   stoppedUnstarted:
     "Build stopped before it started. Build again from the agent to continue.",
   stop: "Stop the current turn",

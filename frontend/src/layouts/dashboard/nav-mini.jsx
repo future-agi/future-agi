@@ -26,6 +26,7 @@ import { useSettingsContext } from "src/components/settings";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
 import { useSettingsOpen, syncSettingsOpen } from "./states";
 import { useNavigate } from "react-router";
+import RunningNow from "./RunningNow";
 import { useShellNavData } from "./useShellNavData";
 import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 
@@ -161,6 +162,7 @@ export default function NavMini() {
             borderTop: (theme) => `1px solid ${theme.palette.border.subtle}`,
           }}
         >
+          {!onGateway && <RunningNow collapsed />}
           <NavSectionMini
             data={navUpgradeData}
             slotProps={{

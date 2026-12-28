@@ -5,6 +5,7 @@ import {
   designOf,
   harnessEnvironmentKey,
 } from "src/api/simulate-environments/environment";
+import { AWAITING_USER_INPUT_STAGE } from "src/api/simulate-environments/environmentStatus";
 import {
   useEnvironmentVersions,
   useNudges,
@@ -81,9 +82,12 @@ export default function useBuildSteps(
         metadata,
       })
     : null;
+  // A parked question is answered in the chat; there is nothing to retry.
   const stoppedCopy = stopStep?.held
     ? CONSOLE_COPY.stoppedUnstarted
-    : CONSOLE_COPY.stopped;
+    : buildStage === AWAITING_USER_INPUT_STAGE
+      ? CONSOLE_COPY.waitingForAnswer
+      : CONSOLE_COPY.stopped;
   const buildVersions = useEnvironmentVersions(envId, {
     enabled: backed && building && Boolean(env?.versioning?.enabled),
   });

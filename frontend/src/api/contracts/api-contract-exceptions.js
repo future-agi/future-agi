@@ -44,6 +44,9 @@ const MODEL_HUB_EXPERIMENTS = modelHubException(
   "Experiment run-control and frozen results routes not yet in backend Swagger.",
 );
 
+const ACTIVE_WORK = simulateException(
+  "The workspace's active runs, fixes and builder jobs in one answer, for the side menu; asked only when the simulate.activeWork capability is on; backend route pending.",
+);
 const SOURCE_CHANGES = simulateException(
   "What a source file changed since the environment's copy, and saving the accepted changes; backend routes pending.",
 );
@@ -80,6 +83,7 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     simulateException(
       "Marks a run as a bridge run or a new baseline; backend route pending.",
     ),
+  "/simulate/api/active-work/": ACTIVE_WORK,
   "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/":
     SOURCE_CHANGES,
   "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/accept/":

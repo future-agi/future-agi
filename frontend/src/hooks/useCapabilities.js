@@ -53,6 +53,8 @@ export const CAPABILITY = Object.freeze({
   INSIGHTS: "insights",
   FIX_MY_AGENT: "fix_my_agent",
   SIMULATE_LIVE_VIEW: "simulate.liveView",
+  // The side menu's count of active runs, fixes and builder jobs.
+  SIMULATE_ACTIVE_WORK: "simulate.activeWork",
   // Service states reported directly by the capabilities view.
   CUSTOM_CODE_EVALS: "custom_code_evals",
   HUGGING_FACE_IMPORT: "huggingface_import",
