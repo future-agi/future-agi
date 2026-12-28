@@ -7994,6 +7994,86 @@ class TestDashboardQueryBuilderFilters:
         assert "cost" in sql
         assert any("val" in k for k in params)
 
+    @staticmethod
+    def _ttft_config(aggregation="avg", metric_filters=None):
+        return {
+            "project_ids": ["p1"],
+            "granularity": "day",
+            "time_range": {"preset": "7D"},
+            "metrics": [
+                {
+                    "id": "time_to_first_token",
+                    "name": "time_to_first_token",
+                    "type": "system_metric",
+                    "aggregation": aggregation,
+                    "filters": metric_filters or [],
+                }
+            ],
+        }
+
+    @pytest.mark.parametrize(
+        "builder_cls, num_map, str_map",
+        [
+            (DashboardQueryBuilder, "span_attr_num", "span_attr_str"),
+            (DashboardQueryBuilderV2, "attrs_number", "attrs_string"),
+        ],
+    )
+    def test_ttft_metric_skips_spans_without_ttft_and_reads_seconds_as_ms(
+        self, builder_cls, num_map, str_map
+    ):
+        sql, _, _ = builder_cls(self._ttft_config()).build_all_queries()[0]
+
+        assert f"mapContains({num_map}, 'gen_ai.server.time_to_first_token')" in sql
+        assert f"{str_map}['traceai.timing.server_ttft.unit'] = 's'" in sql
+        assert f"{num_map}['gen_ai.server.time_to_first_token'] * 1000" in sql
+
+    @pytest.mark.parametrize(
+        "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    )
+    def test_ttft_count_counts_only_spans_with_ttft(self, builder_cls):
+        sql, _, _ = builder_cls(self._ttft_config("count")).build_all_queries()[0]
+
+        assert "isNotNull(if(mapContains(" in sql
+        assert "parent_span_id IS NULL OR parent_span_id = ''" not in sql
+
+    @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    def test_ttft_presence_filter_tests_null_not_empty_string(
+        self, operator, null_test
+    ):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": operator,
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
+        assert ", null) = ''" not in sql
+
+    def test_ttft_negated_range_filter_leaves_spans_without_ttft_out(self):
+        config = self._ttft_config(
+            metric_filters=[
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": "time_to_first_token",
+                    "operator": "not_between",
+                    "value": [0, 500],
+                }
+            ]
+        )
+        sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
+
+        # NULL NOT BETWEEN a AND b is NULL, so a span without TTFT stays out.
+        assert ", null) NOT BETWEEN %(" in sql
+        assert "ifNull(if(mapContains(" not in sql
+
     def test_custom_attr_key_is_bound_as_data(self):
         config = {
             "project_ids": ["p1"],
@@ -12078,6 +12158,47 @@ class TestDashboardV2RewriteRouting:
         assert "s.status = %(_ann_span_filter_0_value)s" in sql
         assert params["_ann_span_filter_0_value"] == "123"
         assert isinstance(params["_ann_span_filter_0_value"], str)
+
+    @pytest.mark.parametrize(
+        "operator, null_test", [("is_set", "IS NOT NULL"), ("is_not_set", "IS NULL")]
+    )
+    @pytest.mark.parametrize(
+        "metric_name, expression_marker",
+        [
+            (
+                "time_to_first_token",
+                "mapContains(s.attrs_number, 'gen_ai.server.time_to_first_token')",
+            ),
+            ("agent_talk_percentage", "isFinite("),
+        ],
+    )
+    def test_annotation_null_absent_presence_filter_tests_null(
+        self, metric_name, expression_marker, operator, null_test
+    ):
+        label_id = "44444444-4444-4444-4444-444444444444"
+        metric = {
+            "id": label_id,
+            "name": "quality",
+            "type": "annotation_metric",
+            "label_id": label_id,
+            "output_type": "text",
+            "aggregation": "count",
+            "filters": [
+                {
+                    "metric_type": "system_metric",
+                    "metric_name": metric_name,
+                    "operator": operator,
+                }
+            ],
+        }
+
+        sql, _, _ = DashboardQueryBuilderV2(
+            _single_metric_config(metric)
+        ).build_all_queries()[0]
+
+        assert expression_marker in sql
+        assert f", null) {null_test}" in sql
+        assert ", null) != ''" not in sql
 
     @pytest.mark.parametrize(
         "builder_cls,trace_project",
