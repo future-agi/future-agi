@@ -1,6 +1,7 @@
 // How a request's cost reads in the Logs row, the drawer and a session's
-// request list, by one rule. The CSV and JSON export keep the stored cost,
-// 0 for such a request; its cost_source column tells the two apart.
+// request list, by one rule. The CSV and JSON export leave the cost empty for
+// a request whose cost is not known, and keep 0 when no charge was computed;
+// their cost_source column tells that from a charge of zero.
 //
 // - A request the gateway found no price for reads "—", titled "No price
 //   found" (isUnpriced). One whose cost the log does not have yet reads "—"
