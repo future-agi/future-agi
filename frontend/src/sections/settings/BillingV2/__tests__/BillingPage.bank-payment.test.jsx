@@ -108,6 +108,19 @@ describe("a payment that waits for the bank, on the billing page", () => {
     expect(notice()).not.toBeInTheDocument();
   });
 
+  it.each(["developer", "team"])(
+    "says so while the plan is still %s",
+    async (plan) => {
+      keepPayment({ before: plan });
+      serverSays({ plan, plan_v2: plan }, [invoice("in_1", "open")]);
+      render(<BillingPageV2 />);
+      await screen.findByText("Current Period");
+      await screen.findByText("Due");
+
+      expect(notice()).toBeInTheDocument();
+    },
+  );
+
   // Another invoice of the company, a late one for example, is open all the time.
   describe("beside another open invoice", () => {
     const TEAM = { plan: "team", plan_v2: "team" };
