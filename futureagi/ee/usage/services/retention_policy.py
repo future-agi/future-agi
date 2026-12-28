@@ -1796,6 +1796,7 @@ def _is_chosen_gateway_log_window(
     days: int,
     plan_cfg: PlanRetentionConfig,
     *,
+    saved: bool,
     shortened: bool,
     strict: bool,
 ) -> bool:
@@ -1806,7 +1807,12 @@ def _is_chosen_gateway_log_window(
     shortening (``shortened``). On a plan with days of one's own every other shorter
     number is one too: such a plan offers none of those that the smaller plans
     include, but for its minimum, and that is always a confirmed shortening.
+
+    A number that nobody saved as days (``saved``) is never one: it came with the
+    storage mode, and a later plan or contract can include fewer or more days.
     """
+    if not saved and not shortened:
+        return False
     included = _resolve_stream_included_days(
         org_id, RetentionDataTypeChoices.GATEWAY_LOGS, plan_cfg, strict=strict
     )
@@ -1929,7 +1935,12 @@ def get_effective_retention_days(
         if _runs_cloud():
             return None if agreed is None else max(agreed, effective)
         if plan_cfg is None or not _is_chosen_gateway_log_window(
-            str(org_id), effective, plan_cfg, shortened=shortened, strict=strict
+            str(org_id),
+            effective,
+            plan_cfg,
+            saved=row.days_saved_at is not None,
+            shortened=shortened,
+            strict=strict,
         ):
             return agreed
     elif plan_cfg is not None:
