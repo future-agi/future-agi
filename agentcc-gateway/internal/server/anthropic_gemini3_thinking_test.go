@@ -12,13 +12,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
+	cacheplugin "github.com/futureagi/agentcc-gateway/internal/plugins/cache"
 	validationplugin "github.com/futureagi/agentcc-gateway/internal/plugins/validation"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -2128,6 +2131,61 @@ func TestAnthropicMessages_FallbackNamesOnlyWhatTheLastModelLost(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A stored answer is served without asking a model, so it may not name an effort that the
+// fallback model which gave it did get.
+func TestAnthropicMessages_StoredFallbackAnswerNamesNoEffortThatWasSent(t *testing.T) {
+	const low = `"output_config":{"effort":"low"}`
+	for _, tc := range []struct{ name, extra, wantDrops string }{
+		{name: "effort sent", extra: low},
+		{name: "effort sent, thinking lost", extra: low + `,"thinking":{"type":"enabled","budget_tokens":2048}`, wantDrops: "thinking_unsupported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gemUp := newGemini3TestUpstream(t, nil)
+			oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
+			off := false
+			cfg := config.DefaultConfig()
+			cfg.Auth.Enabled = true
+			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "cached", Key: cachedBridgeKey, Owner: "user", KeyType: "internal", Metadata: map[string]string{"org_id": "org-cache"}}}
+			cfg.Providers["vertex"] = config.ProviderConfig{BaseURL: gemUp.srv.URL, APIKey: "test-key", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}, AutoDiscover: &off}
+			cfg.Providers["openai"] = config.ProviderConfig{BaseURL: oaiUp.srv.URL + "/v1", APIKey: "test-key", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off}
+			cfg.Routing.DefaultStrategy = "round-robin"
+			cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{503}}
+			cfg.Routing.ModelFallbacks = map[string][]string{"gpt-4o": {"gemini-3.8-flash"}}
+			registry, err := providers.NewRegistry(cfg)
+			if err != nil {
+				t.Fatalf("creating registry: %v", err)
+			}
+			store := tenant.NewStore()
+			store.Set("org-cache", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+			recDrops := &metadataDropsRecorder{}
+			engine := pipeline.NewEngine(recDrops, cacheplugin.New(cache.NewMemoryBackend(cache.NewStore(100)), time.Minute))
+			srv := New(cfg, "", registry, engine, nil, nil, nil, nil, testModelDBPtr(), store, nil)
+			releaseTestServer(t, srv)
+			srv.ready.Store(true)
+
+			for i, wantCache := range []string{"miss", "hit_exact"} {
+				rec := askBridge(srv, "/v1/messages", `{"model":"gpt-4o","max_tokens":64,`+tc.extra+`,"messages":[{"role":"user","content":"hi"}]}`)
+				if rec.Code != http.StatusOK || rec.Header().Get("x-agentcc-cache") != wantCache {
+					t.Fatalf("request %d: status=%d cache=%q, want 200 %q", i+1, rec.Code, rec.Header().Get("x-agentcc-cache"), wantCache)
+				}
+				if got := strings.Join(rec.Header().Values("x-agentcc-translation-drops"), ","); got != tc.wantDrops {
+					t.Errorf("request %d (%s): x-agentcc-translation-drops=%q, want %q", i+1, wantCache, got, tc.wantDrops)
+				}
+				if got := recDrops.last(); len(recDrops.drops) != i+1 || got != tc.wantDrops {
+					t.Errorf("request %d (%s): rc.Metadata[translation_drops]=%q after %d answers, want %q", i+1, wantCache, got, len(recDrops.drops), tc.wantDrops)
+				}
+			}
+			sent := gemUp.snapshot()
+			if len(sent) != 1 {
+				t.Fatalf("the fallback model was asked %d times, want once", len(sent))
+			}
+			if level, _, _, _, _ := geminiThinkingDetails(sent[0].Body); level != "low" {
+				t.Fatalf("fallback model got level %q, want low", level)
+			}
+		})
 	}
 }
 

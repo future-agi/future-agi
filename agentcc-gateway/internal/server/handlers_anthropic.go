@@ -313,9 +313,6 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	if effort := anthropictrans.MessagesEffort(body); effort != "" {
 		rc.Metadata["messages_effort"] = effort
 	}
-	if intent.SentEffort && len(canonicalReq.Extra["reasoning_effort"]) == 0 {
-		drops = append(drops, effortDrop)
-	}
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops
@@ -1271,7 +1268,8 @@ func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
 	return true
 }
 
-// effortDrop names an output_config.effort that the model is not sent.
+// effortDrop names an output_config.effort that the model is not sent. Only an attempt sets
+// it: a stored answer is served without one and can be a fallback model's.
 const effortDrop = "effort_unsupported"
 
 func setTranslationDrop(rc *models.RequestContext, name string, want bool) {
