@@ -394,8 +394,13 @@
     },
     {
       "pattern": "fi-collector/pkg/auth/pgresolver_test.go",
-      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links and a minimal observability-provider table in that disposable database.",
-      "sha256": "d159c16b5e4286e849b2a19472fa6378b2d7e43ba3458412b458c1a4f357f684"
+      "reason": "Inspected testing.T disposable PostgreSQL resolver fixtures, not a shipping entrypoint. The routing schema also creates the nullable agent-definition source links, a minimal observability-provider table and the workspace-membership table in that disposable database.",
+      "sha256": "841434704dd079d1249f899846b8c081fed2fd2a500cbff90ce4f451a6f5e600"
+    },
+    {
+      "pattern": "fi-collector/pkg/auth/pgresolver_workspace_grant_test.go",
+      "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): testing.T disposable PostgreSQL fixtures, not a shipping entrypoint. The ALTER TABLE statements add scope/retired_at to accounts_orgapikey and drop accounts_workspacemembership.level only in that per-test database through pgx; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
+      "sha256": "bb777276bb5802e6d107d7774e32253378e3b2594ca38042d01e8f41d7a79668"
     },
     {
       "pattern": "fi-collector/pkg/auth/pii_settings_pg_test.go",
