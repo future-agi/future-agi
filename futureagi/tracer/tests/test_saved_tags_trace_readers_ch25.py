@@ -96,9 +96,9 @@ def saved_ch(ch, monkeypatch):
     return ch
 
 
-def _seed_trace(ch, project_id, *, ingested=None):
-    """A collector trace: one root span and a ``traces`` row with ``ingested``
-    tags. Returns the trace id."""
+def _seed_trace(ch, project_id, *, ingested=None, root_tags=None):
+    """A collector trace: one root span with ``root_tags`` and a ``traces`` row
+    with ``ingested`` tags. Returns the trace id."""
     trace_id = str(uuid4())
     seed_ch_spans(
         [
@@ -115,7 +115,7 @@ def _seed_trace(ch, project_id, *, ingested=None):
                 "end_time": START + timedelta(milliseconds=50),
                 "created_at": START,
                 "updated_at": START,
-                "tags": [],
+                "tags": root_tags or [],
             }
         ],
         client=ch.http,
@@ -456,15 +456,16 @@ def _detail(
     pg_tags=None,
     ingested='["ingested"]',
     withheld=False,
+    span_id="S1",
 ):
-    """The v2 trace detail of a trace whose one span carries ``ingested`` tags
-    (JSON text). ``withheld`` serves it as a trace of a run that keeps no
-    recordings."""
+    """The v2 trace detail of a trace whose one span, ``span_id``, carries
+    ``ingested`` tags (JSON text). ``withheld`` serves it as a trace of a run
+    that keeps no recordings."""
     analytics = _DetailAnalytics(
         ch.http,
         project_rows=[{"project_id": project_id}],
         span_rows=[
-            _root_span_row(id="S1", trace_id=trace_id, tags=ingested),
+            _root_span_row(id=span_id, trace_id=trace_id, tags=ingested),
         ],
     )
     view = MagicMock()
@@ -693,3 +694,60 @@ def test_a_failed_source_adds_nothing_and_does_not_raise(current_ch, monkeypatch
         "root",
         "postgres",
     }
+
+
+# More tags than the caps allow, and one name longer than the name cap.
+OVER_CAP = [f"ingested-{i}" for i in range(saved_tags_writer.MAX_TAGS)] + [
+    "x" * (saved_tags_writer.MAX_TAG_NAME + 1)
+]
+SAVED_TRACE = ["saved", {"name": "styled", "color": "#abc"}]
+SAVED_SPAN = ["span-saved"]
+
+
+def _shown_names(tags):
+    return {(tag["name"] if isinstance(tag, dict) else tag).strip() for tag in tags}
+
+
+@pytest.mark.parametrize(
+    ("traces_row", "root", "pg", "saved_trace", "saved_span"),
+    [
+        pytest.param(OVER_CAP, [], None, None, None, id="traces-row"),
+        pytest.param([], OVER_CAP, None, None, None, id="root-span"),
+        pytest.param([], [], OVER_CAP, None, None, id="postgres-row"),
+        pytest.param(OVER_CAP, OVER_CAP, None, SAVED_TRACE, None, id="trace-saved"),
+        pytest.param(OVER_CAP, OVER_CAP, None, None, SAVED_SPAN, id="root-saved"),
+        pytest.param(
+            OVER_CAP, OVER_CAP, None, SAVED_TRACE, SAVED_SPAN, id="trace-and-root-saved"
+        ),
+    ],
+)
+def test_the_tags_each_screen_shows_are_current_names(
+    current_ch, traces_row, root, pg, saved_trace, saved_span
+):
+    # A screen seeds its tag edit from the list it shows; a name outside the
+    # current names would be capped again when the edit is sent back.
+    project_id = str(uuid4())
+    trace_id = _seed_trace(current_ch, project_id, ingested=traces_row, root_tags=root)
+    span_id = _root_identity(current_ch, project_id, trace_id)[2]
+    if saved_trace is not None:
+        _save(project_id, trace_id, saved_trace)
+    if saved_span is not None:
+        _save(project_id, span_id, saved_span, entity_type=ENTITY_SPAN)
+
+    detail = _detail(
+        current_ch,
+        project_id,
+        trace_id,
+        pg_tags=pg,
+        ingested=json.dumps(root),
+        span_id=span_id,
+    )
+    header = detail["trace"]["tags"]
+    span = detail["observation_spans"][0]["observation_span"]["tags"]
+    listed = _list_tags(current_ch, project_id, [trace_id])[trace_id]
+
+    assert header or listed
+    trace_names = _current(project_id, trace_id, postgres=pg)
+    assert _shown_names(header) <= trace_names
+    assert _shown_names(listed) <= trace_names
+    assert _shown_names(span) <= _current(project_id, span_id, entity_type=ENTITY_SPAN)
