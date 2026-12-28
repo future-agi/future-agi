@@ -1243,6 +1243,8 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
+    # Cursor mode only: serve only sources DASHBOARD_METRIC_SOURCES accepts.
+    dashboard_query = serializers.BooleanField(required=False, default=False)
     source = serializers.ChoiceField(
         choices=("", *PROPERTY_CATALOG_METRIC_SOURCES),
         required=False,

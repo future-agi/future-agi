@@ -72518,6 +72518,7 @@ export interface DashboardMetricsCatalogQueryApi {
   /** Filter by the active definition's source grain, before projection. */
   level?: DashboardMetricsCatalogQueryApiLevel;
   role?: DashboardMetricsCatalogQueryApiRole;
+  dashboard_query?: boolean;
   source?: DashboardMetricsCatalogQueryApiSource;
   /** @minimum 1 */
   page?: number;
@@ -107097,6 +107098,7 @@ export type TracerDashboardMetricsParams = {
    */
   level?: TracerDashboardMetricsLevel;
   role?: TracerDashboardMetricsRole;
+  dashboard_query?: boolean;
   source?: TracerDashboardMetricsSource;
   /**
    * @minimum 1

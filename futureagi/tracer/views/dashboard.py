@@ -42,6 +42,7 @@ from tracer.models.project import Project
 from tracer.serializers.dashboard import (
     DASHBOARD_EXPORT_SCHEMA_VERSION,
     DASHBOARD_GRANULARITIES,
+    DASHBOARD_METRIC_SOURCES,
     DashboardCreateUpdateSerializer,
     DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
@@ -3026,6 +3027,11 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                         "level": query_params.get("level", ""),
                         "property_kind": "",
                         "role": query_params.get("role", ""),
+                        "sources": (
+                            DASHBOARD_METRIC_SOURCES
+                            if query_params.get("dashboard_query")
+                            else ()
+                        ),
                         "per_eval_config": query_params.get("per_eval_config", False),
                         "search": query_params.get("search", ""),
                     },
