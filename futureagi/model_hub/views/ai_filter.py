@@ -340,6 +340,9 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     from tracer.services.clickhouse.filter_value_reads import (
         SYSTEM_FILTER_VALUE_METRICS,
     )
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
+    )
 
     ftype = field_schema.get("type") or "string"
     if ftype in _NUMERIC_FIELD_TYPES or ftype in _DATE_FIELD_TYPES:
@@ -349,7 +352,10 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     category = field_schema.get("category") or "system"
     if category == "attribute":
         return True
-    return category == "system" and metric_name in SYSTEM_FILTER_VALUE_METRICS
+    return category == "system" and (
+        metric_name in SYSTEM_FILTER_VALUE_METRICS
+        or metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+    )
 
 
 def _fetch_trace_field_values(
@@ -368,10 +374,11 @@ def _fetch_trace_field_values(
     A finite result is usable only when the underlying selector proves the
     entire searched 12-month window complete. A cap, timeout, or replay gap is
     a typed refusal; it is never converted to an empty list that lets the LLM
-    invent a literal value. Attribute values are read in ``organization``,
-    the request's, so a value holding a URL is served only where the
-    recording verdict of its trace keeps it; a read whose verdict was not
-    reached is refused as incomplete.
+    invent a literal value. End-user fields are read from the whole end-user
+    dimension, with no 12-month window. Attribute values are read in
+    ``organization``, the request's, so a value holding a URL is served only
+    where the recording verdict of its trace keeps it; a read whose verdict
+    was not reached is refused as incomplete.
 
     ``recording_memo``, the request's, is shared by every field the request
     grounds, so the evidence of a trace is read once for all of them. It is
@@ -387,8 +394,13 @@ def _fetch_trace_field_values(
     """
     from tracer.services.clickhouse.attribute_reads import AttributeReadSelector
     from tracer.services.clickhouse.filter_value_reads import (
+        FILTER_VALUE_MAX_PAGE_SIZE,
         SYSTEM_FILTER_VALUE_METRICS,
+        read_end_user_filter_value_cursor_page,
         read_span_system_filter_values,
+    )
+    from tracer.services.clickhouse.query_builders.filters import (
+        ClickHouseFilterBuilder,
     )
     from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
@@ -421,6 +433,35 @@ def _fetch_trace_field_values(
 
     try:
         if metric_type == "system_metric":
+            end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            if metric_name in end_user_columns:
+                # The compiler filters these on the end-user dimension; ground
+                # them on the same column.
+                analytics = V2AnalyticsQueryService()
+                values: list[str] = []
+                value_after: str | None = None
+                while True:
+                    page = read_end_user_filter_value_cursor_page(
+                        analytics,
+                        project_ids=[str(project_id) for project_id in project_ids],
+                        source_column=end_user_columns[metric_name],
+                        page_size=min(
+                            FILTER_VALUE_MAX_PAGE_SIZE,
+                            SMART_FILTER_VALUE_LIMIT + 1 - len(values),
+                        ),
+                        search=search,
+                        value_after=value_after,
+                        deadline=deadline,
+                        organization=organization,
+                    )
+                    values.extend(page.values)
+                    if not page.complete:
+                        raise _grounding_unavailable()
+                    if len(values) > SMART_FILTER_VALUE_LIMIT:
+                        raise _grounding_too_broad()
+                    if not page.has_more:
+                        return values
+                    value_after = page.next_value_after
             if metric_name not in SYSTEM_FILTER_VALUE_METRICS:
                 raise _grounding_too_broad()
             read = read_span_system_filter_values(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest import mock
@@ -16,14 +17,23 @@ from model_hub.views.ai_filter import (
     _authorize_smart_property_schema,
     _fetch_trace_field_values,
     _run_smart_agent,
+    _trace_row_groundable,
 )
+from tracer.services.clickhouse import filter_value_reads
 from tracer.services.clickhouse.attribute_reads import (
     AttributeReadMetadata,
     AttributeValueRead,
     AttributeValueRow,
 )
-from tracer.services.clickhouse.filter_value_reads import FilterValueRead
+from tracer.services.clickhouse.filter_value_reads import (
+    EndUserFilterValueCursorPageRead,
+    FilterValueRead,
+)
+from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
 from tracer.utils.property_registry import (
     parse_property_registry_id,
     property_row_binding_source,
@@ -371,6 +381,207 @@ def test_unknown_system_metric_does_not_construct_service(monkeypatch):
         )
     assert error.value.status_code == 422
     assert construct.called is False
+
+
+def _end_user_page(values, *, has_more=False, complete=True):
+    values = tuple(values)
+    return EndUserFilterValueCursorPageRead(
+        values,
+        has_more,
+        values[-1] if has_more and values else None,
+        "continuation" if has_more else "exhausted",
+        complete=complete,
+    )
+
+
+def _patch_end_user_reads(monkeypatch, pages):
+    """Serve ``pages`` in order from the end-user reader and record the calls
+    of both it and the span reader."""
+    reads = SimpleNamespace(calls=[], span_calls=[])
+    analytics = object()
+    remaining = iter(pages)
+
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.V2AnalyticsQueryService",
+        lambda: analytics,
+    )
+
+    def _read(service, **kwargs):
+        assert service is analytics
+        reads.calls.append(kwargs)
+        return next(remaining)
+
+    def _span_read(*args, **kwargs):
+        reads.span_calls.append(kwargs)
+        raise AssertionError("end-user fields are not read from spans")
+
+    monkeypatch.setattr(
+        filter_value_reads, "read_end_user_filter_value_cursor_page", _read
+    )
+    monkeypatch.setattr(
+        filter_value_reads, "read_span_system_filter_values", _span_read
+    )
+    return reads
+
+
+@pytest.mark.parametrize("name", ["user", "user_id", "user_id_type"])
+def test_end_user_fields_ground_on_the_column_the_compiler_filters(monkeypatch, name):
+    # Fails where grounding reads span end_user_id UUIDs, or a column other
+    # than the one the compiler matches.
+    reads = _patch_end_user_reads(
+        monkeypatch, [_end_user_page(["user-9281", "user-9282"])]
+    )
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID], name, "system_metric", search_query="user-92"
+    ) == ["user-9281", "user-9282"]
+    (call,) = reads.calls
+    assert (
+        call["source_column"] == ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS[name]
+    )
+    assert call["search"] == "user-92"
+    assert call["project_ids"] == [PROJECT_ID]
+    assert call["value_after"] is None
+    assert call["page_size"] == min(
+        filter_value_reads.FILTER_VALUE_MAX_PAGE_SIZE,
+        ai_filter.SMART_FILTER_VALUE_LIMIT + 1,
+    )
+    assert call["organization"] is None
+    assert reads.span_calls == []
+
+
+def test_end_user_grounding_passes_the_callers_organization_and_deadline(
+    monkeypatch,
+):
+    # The reader gates URL-bearing ids in the request's organization and wall.
+    reads = _patch_end_user_reads(monkeypatch, [_end_user_page(["user-9281"])])
+    organization = SimpleNamespace(id="organization")
+    deadline = ReadDeadline.start(ai_filter.SMART_FILTER_REQUEST_WALL_MS)
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID],
+        "user_id",
+        "system_metric",
+        search_query="user-92",
+        deadline=deadline,
+        organization=organization,
+    ) == ["user-9281"]
+    (call,) = reads.calls
+    assert call["organization"] is organization
+    assert call["deadline"] is deadline
+
+
+def test_end_user_grounding_walks_the_pages_in_order(monkeypatch):
+    reads = _patch_end_user_reads(
+        monkeypatch,
+        [_end_user_page(["a", "b"], has_more=True), _end_user_page(["c"])],
+    )
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID], "user_id", "system_metric", search_query="x"
+    ) == ["a", "b", "c"]
+    first, second = reads.calls
+    assert first["value_after"] is None
+    assert second["value_after"] == "b"
+
+
+def test_end_user_grounding_over_the_limit_is_too_broad(monkeypatch):
+    monkeypatch.setattr(ai_filter, "SMART_FILTER_VALUE_LIMIT", 2)
+    reads = _patch_end_user_reads(
+        monkeypatch,
+        [_end_user_page(["a", "b"], has_more=True), _end_user_page(["c"])],
+    )
+
+    with pytest.raises(SmartFilterGroundingError) as error:
+        _fetch_trace_field_values(
+            [PROJECT_ID], "user_id", "system_metric", search_query="x"
+        )
+    assert error.value.status_code == 422
+    assert error.value.code == "ai_filter_grounding_too_broad"
+    # At the limit the next page asks for the one value over it, never 0.
+    assert reads.calls[-1]["page_size"] == 1
+
+
+def test_end_user_grounding_at_the_limit_with_nothing_more_returns_values(
+    monkeypatch,
+):
+    monkeypatch.setattr(ai_filter, "SMART_FILTER_VALUE_LIMIT", 2)
+    reads = _patch_end_user_reads(
+        monkeypatch,
+        [_end_user_page(["a", "b"], has_more=True), _end_user_page([])],
+    )
+
+    assert _fetch_trace_field_values(
+        [PROJECT_ID], "user_id", "system_metric", search_query="x"
+    ) == ["a", "b"]
+    assert reads.calls[-1]["page_size"] == 1
+
+
+def test_end_user_grounding_incomplete_page_is_unavailable(monkeypatch):
+    _patch_end_user_reads(monkeypatch, [_end_user_page([], complete=False)])
+
+    with pytest.raises(SmartFilterGroundingError) as error:
+        _fetch_trace_field_values(
+            [PROJECT_ID], "user_id", "system_metric", search_query="x"
+        )
+    assert error.value.status_code == 503
+    assert error.value.code == "ai_filter_grounding_unavailable"
+
+
+def test_user_id_hash_is_still_refused_without_a_read(monkeypatch):
+    reads = _patch_end_user_reads(monkeypatch, [])
+
+    with pytest.raises(SmartFilterGroundingError) as error:
+        _fetch_trace_field_values(
+            [PROJECT_ID], "user_id_hash", "system_metric", search_query="x"
+        )
+    assert error.value.status_code == 422
+    assert reads.calls == []
+    assert reads.span_calls == []
+
+
+def test_end_user_rows_are_groundable_from_the_compiler_map():
+    for name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS:
+        assert _trace_row_groundable({"category": "system"}, name) is True
+    assert _trace_row_groundable({"category": "system"}, "user_id_type") is True
+    assert _trace_row_groundable({"category": "system"}, "user_id_hash") is False
+    assert (
+        _trace_row_groundable({"category": "system"}, "untrusted-column-name") is False
+    )
+
+
+@pytest.mark.parametrize("name", ["user", "user_id", "user_id_type"])
+@pytest.mark.parametrize("filter_op", ["equals", "in"])
+def test_a_grounded_end_user_value_compiles_to_the_end_user_column(
+    monkeypatch, name, filter_op
+):
+    # The value grounding returns is the one the compiled filter binds against
+    # the end-user column it reads.
+    _patch_end_user_reads(monkeypatch, [_end_user_page(["user-9281"])])
+    (value,) = _fetch_trace_field_values(
+        [PROJECT_ID], name, "system_metric", search_query="user-9281"
+    )
+
+    sql, params = ClickHouseFilterBuilderV2(table="spans").translate(
+        [
+            {
+                "column_id": name,
+                "filter_config": {
+                    "col_type": "SYSTEM_METRIC",
+                    "filter_type": "text",
+                    "filter_op": filter_op,
+                    "filter_value": value if filter_op == "equals" else [value],
+                },
+            }
+        ]
+    )
+
+    column = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS[name]
+    bound = value if filter_op == "equals" else (value,)
+    sql_op = "=" if filter_op == "equals" else "IN"
+    (key,) = [key for key, param in params.items() if param == bound]
+    assert "FROM end_users AS eu FINAL" in sql
+    assert re.search(rf"(?<![\w.]){column}\s*{sql_op}\s*%\({key}\)s", sql)
 
 
 def test_reader_exception_returns_sanitized_typed_unavailable(monkeypatch):
