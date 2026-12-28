@@ -9339,6 +9339,24 @@
               }
             ]
           },
+          "chat_transport": {
+            "anyOf": [
+              {
+                "title": "Chat transport",
+                "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "check_connection": {
+            "title": "Check connection",
+            "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+            "type": "boolean",
+            "default": false
+          },
           "replay_session_id": {
             "anyOf": [
               {
@@ -9477,6 +9495,8 @@
             "model_details",
             "websocket_url",
             "websocket_headers",
+            "chat_transport",
+            "check_connection",
             "replay_session_id",
             "livekit_url",
             "livekit_api_key",

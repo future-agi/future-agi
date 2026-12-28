@@ -190509,6 +190509,28 @@
                 }
             }
         },
+        "GatewayConfigDelivery": {
+            "description": "Whether the gateway skipped the organization's active config.",
+            "required": [
+                "skipped",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Whether the gateway's last config sync left out the organization's active config, so the gateway is not running it.",
+                    "type": "boolean"
+                },
+                "error": {
+                    "title": "Error",
+                    "description": "Why the config was skipped, or null.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "GatewaySummaryResult": {
             "required": [
                 "id",
@@ -190558,6 +190580,9 @@
                     "title": "Delegated batch available",
                     "description": "Whether this console can submit a batch job through the gateway.",
                     "type": "boolean"
+                },
+                "config_delivery": {
+                    "$ref": "#/definitions/GatewayConfigDelivery"
                 }
             }
         },
@@ -294380,6 +294405,18 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "chat_transport": {
+                    "title": "Chat transport",
+                    "description": "How a chat endpoint is talked to: transport (http, sse, websocket or process) and its mapping: request_template, response_path, sse or frames (completion and text rules), session_path. Omit for plain HTTP.",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "check_connection": {
+                    "title": "Check connection",
+                    "description": "Chat endpoints only: run the two-turn connection check against the endpoint and return its result as connection_check, without saving.",
+                    "type": "boolean",
+                    "default": false
+                },
                 "replay_session_id": {
                     "title": "Replay session id",
                     "type": "string",
@@ -294799,6 +294836,12 @@
                 "exists": {
                     "title": "Exists",
                     "type": "boolean",
+                    "readOnly": true
+                },
+                "connection_check": {
+                    "title": "Connection check",
+                    "description": "Only with check_connection: the two-turn session continuity result (passed, method, transport, turns) and the capability report (start, one_turn, multi_turn, streaming, cancel). Nothing is saved.",
+                    "type": "object",
                     "readOnly": true
                 }
             }
