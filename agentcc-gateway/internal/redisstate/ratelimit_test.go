@@ -84,6 +84,15 @@ func TestRateLimiter_UnavailableClient_FallsBackToLocal(t *testing.T) {
 	}
 }
 
+// A local limiter that counts one thing at a time also says how much of each is used.
+func TestRateLimiterSaysWhatIsUsedOfALimiterThatCountsOneAtATime(t *testing.T) {
+	rl := NewRateLimiter(nil, &mockLocalLimiter{allowed: true, remain: 7, resetSec: 55}, "")
+	checks := []LimitCheck{{Key: "k", Limit: 10, Cost: 1}}
+	if d := rl.AllowN(checks); !d.Allowed || checks[0].Used != 3 || checks[0].Remaining != 7 {
+		t.Errorf("%+v, %+v; want 3 used and 7 left", d, checks[0])
+	}
+}
+
 func TestRateLimiter_Stop_StopsLocal(t *testing.T) {
 	local := &mockLocalLimiter{}
 	rl := NewRateLimiter(nil, local, "")

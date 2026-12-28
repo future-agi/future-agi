@@ -152,6 +152,10 @@ class ProcessSupervisor:
             # Without an explicit budget retain the short default; the outer
             # tick/recovery deadline below always wins.
             limit = timeout if timeout is not None else self.policy.probe_timeout_seconds
+        elif program == ['docker'] and verb == 'stop' and command[1:2] == ['--time']:
+            # The client waits as long as the daemon gives the container, and must
+            # not run out first: that would leave the stop unconfirmed.
+            limit = max(self.policy.probe_timeout_seconds, int(command[2]) + 30)
         elif program in (['docker'], ['docker', 'compose'], ['docker-compose']):
             limit = (self.policy.pull_timeout_seconds if verb == 'pull' else
                      self.policy.wait_timeout_seconds if verb in ('up', 'run', 'exec') else

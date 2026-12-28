@@ -58,7 +58,10 @@ export default function GatewayFilterBar({
           }}
           InputProps={{
             endAdornment: search ? (
-              <InputAdornment position="end">
+              <InputAdornment
+                position="end"
+                sx={{ position: "absolute", right: "14px" }}
+              >
                 <IconButton
                   type="button"
                   size="small"
@@ -75,7 +78,10 @@ export default function GatewayFilterBar({
           sx={{
             minWidth: { xs: "100%", sm: 250 },
             flex: { xs: "1 1 100%", sm: "0 1 320px" },
-            "& .MuiOutlinedInput-root": { height: "32px" },
+            "& .MuiOutlinedInput-root": {
+              height: "32px",
+              ...(search && { pr: "41px" }),
+            },
             [NO_LAST_BASELINE]: { alignSelf: "flex-end" },
           }}
         />

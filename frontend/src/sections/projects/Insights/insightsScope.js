@@ -95,6 +95,24 @@ export function editableScope(saved = {}, unit, now = new Date()) {
   return { ...scope, label: scopeLabel(scope) };
 }
 
+// The periods the Topics tab offers that a report can have read, in days.
+const TOPICS_DAYS = { "7D": 7, "30D": 30, "3M": 90 };
+
+/**
+ * The Topics period that shows the days a run read, in days: its preset is
+ * one Topics offers, it read them unfiltered, and no more than a seventh of
+ * them has passed since. Null when Topics would show another period.
+ */
+export function sameTopicsDays(run, now = Date.now()) {
+  const scope = run?.scope || {};
+  const days = TOPICS_DAYS[savedDateOption(scope)];
+  const ran = Date.parse(run?.started_at || run?.created_at || "");
+  if (!days || !(now - ran <= (days / 7) * DAY_MS)) return null;
+  const narrowed =
+    scope.search?.trim() || splitWindow(scope.filters).filters.length > 0;
+  return narrowed ? null : days;
+}
+
 /** What the date pill says for a date the Observe presets don't name. */
 export const scopeDateLabel = (scope) =>
   scope?.dateOption === LEGACY_DAY

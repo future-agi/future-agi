@@ -385,7 +385,7 @@ HubRunMenu.propTypes = {
     label: PropTypes.string.isRequired,
     onClick: PropTypes.func.isRequired,
   }),
-  // Explain "<answer>" in Reports: {label, onClick, disabled, title}, or
+  // Explain "<answer>" in Insights: {label, onClick, disabled, title}, or
   // null before anything is answered.
   explain: PropTypes.shape({
     label: PropTypes.string.isRequired,

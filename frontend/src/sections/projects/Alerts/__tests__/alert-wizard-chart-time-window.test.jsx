@@ -28,7 +28,7 @@ const ONE_BUCKET = {
   result: [{ timestamp: "2026-11-29T05:00:00", value: 50 }],
 };
 
-// A preset range sends offset-less text, which the server reads as UTC.
+// A preset range is offset-less local text, read as browser-local time.
 const SEVEN_DAYS = {
   dateFilter: ["2026-11-22 12:00:20", "2026-11-29 23:59:59"],
   dateOption: "7D",

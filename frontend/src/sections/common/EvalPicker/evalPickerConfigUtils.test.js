@@ -450,6 +450,28 @@ describe("splitCodeEvaluateParams", () => {
     });
   });
 
+  it("reads the value of an escaped default, not its source text", () => {
+    const params = String.raw`sep="\n", tab='\t', pattern="\\d+", quote="\"", dash="\u2013\x2d"`;
+    const values = {
+      sep: "\n",
+      tab: "\t",
+      pattern: "\\d+",
+      quote: '"',
+      dash: "\u2013-",
+    };
+    for (const [code, language] of [
+      [`def evaluate(output, ${params}):\n    return 1`, "python"],
+      [`function evaluate({ output, ${params} }) { return 1; }`, "javascript"],
+    ]) {
+      const { functionParamsSchema } = splitCodeEvaluateParams(code, language);
+      expect(
+        Object.fromEntries(
+          Object.entries(functionParamsSchema).map(([k, v]) => [k, v.default]),
+        ),
+      ).toEqual(values);
+    }
+  });
+
   it("reports unparsed code", () => {
     expect(splitCodeEvaluateParams("x = 1", "python").parsed).toBe(false);
     expect(splitCodeEvaluateParams("", "python").parsed).toBe(false);

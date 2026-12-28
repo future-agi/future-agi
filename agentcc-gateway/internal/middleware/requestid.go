@@ -148,12 +148,17 @@ func (w *latencyWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// Flush writes the header too, so it stamps first.
+// Flush retains http.Flusher compatibility; controllers use FlushError so a
+// failed flush is reported to callers while still stamping headers first.
 func (w *latencyWriter) Flush() {
+	_ = w.FlushError()
+}
+
+// FlushError stamps the gateway headers before flushing the underlying writer
+// and returns any flush error (including http.ErrNotSupported).
+func (w *latencyWriter) FlushError() error {
 	w.stamp(http.StatusOK)
-	if f, ok := w.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // Unwrap lets http.ResponseController reach the writer below.

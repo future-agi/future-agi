@@ -181,6 +181,7 @@ class AccountPoolsAnalyticsSummarySerializer(serializers.Serializer):
     avg_latency_ms = serializers.FloatField()
     unique_users = serializers.IntegerField()
     unique_api_keys = serializers.IntegerField()
+    active_accounts = serializers.IntegerField()
 
 
 class AccountPoolsAnalyticsByAccountSerializer(serializers.Serializer):
@@ -190,8 +191,11 @@ class AccountPoolsAnalyticsByAccountSerializer(serializers.Serializer):
     scope = serializers.CharField(allow_blank=True)
     requests = serializers.IntegerField()
     tokens = serializers.IntegerField()
+    cached_tokens = serializers.IntegerField()
     cost_usd = serializers.FloatField()
+    error_count = serializers.IntegerField()
     error_rate_pct = serializers.FloatField()
+    last_used_at = serializers.CharField(allow_null=True)
     top_model = serializers.CharField(allow_blank=True)
 
 
@@ -201,8 +205,11 @@ class AccountPoolsAnalyticsByUserSerializer(serializers.Serializer):
     name = serializers.CharField(allow_blank=True)
     requests = serializers.IntegerField()
     tokens = serializers.IntegerField()
+    cached_tokens = serializers.IntegerField()
     cost_usd = serializers.FloatField()
+    error_count = serializers.IntegerField()
     error_rate_pct = serializers.FloatField()
+    last_used_at = serializers.CharField(allow_null=True)
     account_count = serializers.IntegerField()
 
 
@@ -212,8 +219,11 @@ class AccountPoolsAnalyticsByApiKeySerializer(serializers.Serializer):
     key_prefix = serializers.CharField(allow_blank=True)
     requests = serializers.IntegerField()
     tokens = serializers.IntegerField()
+    cached_tokens = serializers.IntegerField()
     cost_usd = serializers.FloatField()
+    error_count = serializers.IntegerField()
     error_rate_pct = serializers.FloatField()
+    last_used_at = serializers.CharField(allow_null=True)
     account_count = serializers.IntegerField()
 
 

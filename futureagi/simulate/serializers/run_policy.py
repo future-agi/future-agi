@@ -9,6 +9,9 @@ from rest_framework import serializers
 from simulate.models.run_policy import MAX_RUN_CREDITS
 from tfc.utils.api_serializers import StrictInputSerializer
 
+# The kinds of simulation runs, as a credit limit tells them apart.
+RUN_KINDS = ("environment", "voice", "text")
+
 
 class SimulationRunPolicySerializer(serializers.Serializer):
     """Per-workspace simulation run credit policy."""
@@ -27,6 +30,14 @@ class SimulationRunPolicySerializer(serializers.Serializer):
     can_edit = serializers.BooleanField()
     # Whether cloud billing is active in this deployment.
     billing_active = serializers.BooleanField()
+    limited_runs = serializers.ListField(
+        child=serializers.ChoiceField(choices=RUN_KINDS),
+        help_text=(
+            "The kinds of runs that the limit holds for: environment runs, and voice "
+            "or text simulations outside an environment. A kind that is missing can "
+            "start without a limit."
+        ),
+    )
 
 
 class SimulationRunPolicyWriteSerializer(StrictInputSerializer):

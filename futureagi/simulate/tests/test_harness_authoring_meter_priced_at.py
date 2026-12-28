@@ -17,7 +17,7 @@ from simulate.models import HarnessAuthoringRequest
 from simulate.services import harness_usage
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_authoring_meter import bound as bound
-from simulate.tests.test_harness_authoring_meter import entry, post
+from simulate.tests.test_harness_authoring_meter import entry, post, settle
 from simulate.tests.test_harness_usage import hosted_attempt as hosted_attempt
 
 # No ee/cloud billing needed: the charge is checked against the event's own
@@ -26,11 +26,21 @@ pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
 
 LAST_2026 = datetime(2026, 12, 31, 23, 59, 58, tzinfo=UTC)
 FIRST_2027 = datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC)
+# Either side of the Gemini token prices' start, midnight UTC on 1 Feb 2027.
+BEFORE_GEMINI_START = datetime(2027, 1, 31, 23, 59, 58, tzinfo=UTC)
+AFTER_GEMINI_START = datetime(2027, 2, 1, 0, 0, 1, tzinfo=UTC)
 CROSSINGS = (
     # (observed by the gateway, priced by the clock)
     pytest.param(LAST_2026, FIRST_2027, id="observed-2026-priced-in-2027"),
     pytest.param(FIRST_2027, LAST_2026, id="observed-2027-priced-in-2026"),
 )
+
+
+@pytest.fixture(autouse=True)
+def prices_follow_the_schedule(settings):
+    """Cloud holds the prices of 2026 for these charges until somebody decides
+    otherwise. Which instant decides is only seen where nothing is held."""
+    settings.PLATFORM_AI_PRICES_AT = None
 
 
 def set_clock(monkeypatch, instant):
@@ -71,7 +81,8 @@ def charged(request, events):
 def test_a_delivered_request_is_priced_when_it_was_observed(
     bound, monkeypatch, django_capture_on_commit_callbacks, observed, clock
 ):
-    _, key, _, events, _ = bound
+    attempt, key, _, events, _ = bound
+    settle(attempt)
     set_clock(monkeypatch, clock)
     with django_capture_on_commit_callbacks(execute=True):
         assert post(entry(key, timestamp=observed.isoformat())).status_code == 200
@@ -90,6 +101,7 @@ def test_a_replayed_request_is_priced_when_it_was_observed(
     from simulate.services import harness_authoring_meter as meter
 
     attempt, key, _, events, _ = bound
+    settle(attempt)
     # Pricing is unavailable when the request arrives, so it waits for replay.
     set_clock(monkeypatch, observed)
     with monkeypatch.context() as outage:
@@ -471,3 +483,44 @@ def test_a_gateway_model_unpriced_at_the_start_raises_nothing(
         stage=LEDGER_STAGE,
     )
     assert lines == []
+
+
+@pytest.mark.parametrize(
+    ("observed", "priced"),
+    [(BEFORE_GEMINI_START, False), (AFTER_GEMINI_START, True)],
+    ids=["before-the-start", "after-the-start"],
+)
+def test_a_gemini_2_5_request_is_priced_only_from_the_start(
+    bound, monkeypatch, django_capture_on_commit_callbacks, observed, priced
+):
+    from simulate.services import harness_authoring_meter as meter
+
+    attempt, key, _, events, _ = bound
+    settle(attempt)
+    set_clock(monkeypatch, observed)
+    log = entry(
+        key,
+        timestamp=observed.isoformat(),
+        model="vertex_ai/gemini-2.5-flash",
+        resolved_model="gemini-2.5-flash",
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        assert post(log).status_code == 200
+
+    # A replay after the start must not price a request from before it.
+    set_clock(monkeypatch, AFTER_GEMINI_START)
+    meter.replay_requests(attempt_id=attempt.id)
+
+    request = HarnessAuthoringRequest.no_workspace_objects.get()
+    if priced:
+        assert request.pricing_error == ""
+        [record] = request.report["records"]
+        assert record["cost_usd"] > 0
+        # The replay emits the same charge again, under the same request.
+        assert {(event.amount, event.timestamp) for event in events} == {
+            (record["credits"], observed)
+        }
+    else:
+        assert request.pricing_error == "authoring_model_unpriced"
+        assert request.report is None
+        assert events == []

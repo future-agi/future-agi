@@ -77,6 +77,13 @@ var removingOperations = map[string]bool{
 	"vector_stores.files.delete": true,
 }
 
+// runningOperations are the calls of the Assistants API that set a model to work.
+var runningOperations = map[string]bool{
+	"threads.runs.create":              true,
+	"threads.runs.create_and_run":      true,
+	"threads.runs.submit_tool_outputs": true,
+}
+
 // onlyRemoves reports whether rc is one of removingOperations. It reads the
 // operation on the two APIs that have them only: callers cannot set these two
 // names, but they can set the name of another endpoint's operation.
@@ -120,6 +127,12 @@ type passedThroughCall func(ctx context.Context, body []byte) (int, error)
 // embeddings and search.
 func (h *Handlers) runPassedThrough(ctx context.Context, r *http.Request, rc *models.RequestContext, body []byte, view *requestview.View, call passedThroughCall) error {
 	readGuardrailPolicyHeader(rc, r)
+	if rc.EndpointType == "assistants" && runningOperations[rc.Metadata["assistants_operation"]] {
+		_, orgCfg := h.resolveOrgConfig(rc)
+		if refusal := h.stoppedRunRefusal(ctx, r, rc, nil, orgCfg); refusal != nil {
+			return refusal
+		}
+	}
 	if view != nil {
 		rc.PassThrough = requestview.NoChatAnswerView{View: view}
 	} else {

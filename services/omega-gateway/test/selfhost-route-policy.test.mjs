@@ -9,11 +9,21 @@ import { loadRoutePolicy, checkPolicyAgainstManifest } from "../src/route-policy
 import { decideProduct, productsForPath } from "../src/product-wall.mjs";
 import { compileConsoleRouteManifest } from "../src/manifest.mjs";
 import { decideRoute } from "../src/routes.mjs";
+import { decideSessionOnly } from "../src/session-only.mjs";
 import { readSigningKey } from "../src/manifest-source.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const gatewayDir = path.resolve(here, "..");
 const POLICY_FILE = path.join(gatewayDir, "config", "selfhost-route-policy.json");
+const HELM_POLICY_FILE = path.resolve(
+  gatewayDir,
+  "../../deploy/helm/futureagi/files/omega-gateway-route-policy.json",
+);
+const CONSOLE_FAMILIES = path.join(
+  here,
+  "fixtures",
+  "console-families.fixture.json",
+);
 const INIT_SCRIPT = path.join(gatewayDir, "scripts", "init-selfhost.sh");
 
 test("shipped selfhost-route-policy.json compiles cleanly without a /workspace catch-all", () => {
@@ -214,3 +224,239 @@ test("selfhost-route-policy admits deployment /scaling and /playground/invoke un
   assert.equal(decideRoute("POST", playgroundPath, manifest).allowed, true);
 });
 
+test("selfhost-route-policy lets only a person in a session make the code that links a Slack account", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  const link = "/workspace/teammates/slack/link";
+  const route = (method, body) => ({
+    method,
+    path: link,
+    role: "member",
+    body,
+    timeout: "write",
+    rate: "write",
+  });
+  const manifest = compileConsoleRouteManifest({
+    schemaVersion: "console-route-manifest/v1",
+    about: "slack account link test",
+    params: {},
+    scopeParams: {},
+    classes: {
+      role: ["member"],
+      body: ["none", "json"],
+      timeout: ["write"],
+      rate: ["write"],
+    },
+    hidden: {},
+    routes: [route("POST", "json"), route("DELETE", "none")],
+    eeOnly: [],
+  });
+  checkPolicyAgainstManifest(policy, manifest);
+
+  // Both belong to the Console, and reach EE once its manifest lists them.
+  assert.deepEqual(productsForPath(policy.products, link), ["console"]);
+  const answer = (method, auth_method) =>
+    decideSessionOnly(
+      decideRoute(method, link, manifest).route,
+      { auth_method },
+      policy.sessionOnly,
+    );
+  assert.equal(answer("POST", "session"), null);
+  assert.equal(answer("POST", "api_key").reason, "session_only_verb");
+  // Ending the link takes access away, so a key of that person may do it, as in EE.
+  assert.equal(answer("DELETE", "api_key"), null);
+});
+
+test("every family of paths the Console calls has a row in the table, and the Helm chart ships the same table", () => {
+  const { families } = JSON.parse(fs.readFileSync(CONSOLE_FAMILIES, "utf8"));
+  const raw = fs.readFileSync(POLICY_FILE, "utf8");
+  // Both ways: a family without a row is refused with no_product, and its part
+  // of the Console is missing without a word. A row without a family is left over.
+  assert.deepEqual(
+    JSON.parse(raw)
+      .products.routes.map((row) => row.prefix)
+      .sort(),
+    [...families].sort(),
+  );
+  assert.equal(fs.readFileSync(HELM_POLICY_FILE, "utf8"), raw);
+});
+
+test("repositories follow the rules of credentials: a key reads, and only a person in a session changes them", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  const route = (method, path, role) => ({
+    method,
+    path,
+    role,
+    body: method === "POST" || method === "PUT" ? "json" : "none",
+    timeout: method === "GET" ? "read" : "write",
+    rate: method === "GET" ? "read" : "write",
+  });
+  const manifest = compileConsoleRouteManifest({
+    schemaVersion: "console-route-manifest/v1",
+    about: "repositories test",
+    params: { id: "[^/]+" },
+    scopeParams: {},
+    classes: {
+      role: ["viewer", "member", "admin"],
+      body: ["none", "json"],
+      timeout: ["read", "write"],
+      rate: ["read", "write"],
+    },
+    hidden: {},
+    routes: [
+      route("GET", "/workspace/repositories", "viewer"),
+      route("GET", "/workspace/repositories/{id}/branches", "member"),
+      route("POST", "/workspace/repositories", "admin"),
+      route("PUT", "/workspace/repositories/{id}/key", "admin"),
+      route("DELETE", "/workspace/repositories/{id}", "admin"),
+      route("GET", "/workspace/credentials", "viewer"),
+      route("POST", "/workspace/credentials", "admin"),
+      route("DELETE", "/workspace/credentials/{id}", "admin"),
+    ],
+    eeOnly: [],
+  });
+  // Every session-only entry for these paths names a route of the list.
+  checkPolicyAgainstManifest(policy, manifest);
+
+  const withKey = (method, path) => {
+    const { allowed, route: matched } = decideRoute(method, path, manifest);
+    assert.equal(allowed, true, `${method} ${path}`);
+    assert.equal(
+      decideProduct(
+        policy.products,
+        method,
+        path,
+        { products: { console: "active" } },
+        { verified: true },
+      ).ok,
+      true,
+      `${method} ${path}`,
+    );
+    assert.equal(
+      decideSessionOnly(matched, { auth_method: "session" }, policy.sessionOnly),
+      null,
+    );
+    return decideSessionOnly(
+      matched,
+      { auth_method: "api_key" },
+      policy.sessionOnly,
+    )?.reason;
+  };
+  for (const [method, path, credential] of [
+    ["GET", "/workspace/repositories", "/workspace/credentials"],
+    ["GET", "/workspace/repositories/cred_1/branches", undefined],
+    ["POST", "/workspace/repositories", "/workspace/credentials"],
+    ["PUT", "/workspace/repositories/cred_1/key", undefined],
+    ["DELETE", "/workspace/repositories/cred_1", "/workspace/credentials/cred_1"],
+  ]) {
+    const answer = withKey(method, path);
+    assert.equal(
+      answer,
+      method === "GET" ? undefined : "session_only_verb",
+      `${method} ${path}`,
+    );
+    if (credential) assert.equal(answer, withKey(method, credential));
+  }
+});
+
+test("selfhost-route-policy admits /workspace/swarms/fabric/* under console and keeps halt/pause available while paused", () => {
+  const { policy, reason } = loadRoutePolicy(POLICY_FILE);
+  assert.equal(reason, undefined);
+  assert.ok(policy);
+
+  const fabricPaths = [
+    "/workspace/swarms/fabric/swarms",
+    "/workspace/swarms/fabric/swarms/sw-1/tree",
+    "/workspace/swarms/fabric/swarms/sw-1/stream",
+    "/workspace/swarms/fabric/swarms/sw-1/halt",
+    "/workspace/swarms/fabric/swarms/sw-1/pause",
+    "/workspace/swarms/fabric/mcp",
+    "/workspace/swarms/fabric/nodes",
+    "/workspace/swarms/fabric/orgs",
+    "/workspace/swarms/fabric/fork",
+    "/workspace/swarms/fabric/evolve",
+    "/workspace/swarms/fabric/race",
+    "/workspace/swarms/fabric/merkle-proof",
+    "/workspace/swarms/fabric/github/review",
+  ];
+  for (const routePath of fabricPaths) {
+    assert.deepEqual(
+      productsForPath(policy.products, routePath),
+      ["console"],
+      routePath,
+    );
+  }
+
+  const consoleActive = { products: { console: "active" } };
+  const consolePaused = { products: { console: "paused" } };
+  const sandboxesOnly = { products: { sandboxes: "active" } };
+
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/mcp",
+      consoleActive,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "GET",
+      "/workspace/swarms/fabric/swarms/sw-1/stream",
+      consoleActive,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/mcp",
+      sandboxesOnly,
+      { verified: true },
+    ).error,
+    "product_not_admitted",
+  );
+
+  // While console is paused, read routes and halt/pause controls stay allowed,
+  // while starting a new swarm is refused with 503 product_paused.
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms/sw-1/halt",
+      consolePaused,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms/sw-1/pause",
+      consolePaused,
+      { verified: true },
+    ).ok,
+    true,
+  );
+  assert.equal(
+    decideProduct(
+      policy.products,
+      "POST",
+      "/workspace/swarms/fabric/swarms",
+      consolePaused,
+      { verified: true },
+    ).error,
+    "product_paused",
+  );
+  assert.equal(
+    policy.sessionOnly.has("POST /workspace/swarms/fabric/mcp"),
+    false,
+  );
+});

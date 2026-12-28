@@ -319,6 +319,8 @@ export default function SuggestionPanel({
     <Stack
       component="aside"
       aria-label="Suggested group"
+      // Enter on the map leads here.
+      tabIndex={-1}
       spacing={1.5}
       sx={{
         width: { xs: "100%", md: 300 },

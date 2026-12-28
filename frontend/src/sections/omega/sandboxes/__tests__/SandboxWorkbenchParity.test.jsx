@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { SandboxesApiProvider } from "../api/SandboxesApiContext";
 import ImageRegistryView from "../images/ImageRegistryView";
@@ -90,13 +91,15 @@ describe("Future AGI Sandboxes real API-wired UI surfaces (no client-side mockup
     };
 
     render(
-      <SandboxesApiProvider api={api}>
-        <LiveResizePanel sandbox={sampleSandbox} />
-        <AuthProxyPanel sandbox={sampleSandbox} />
-        <LivePreviewPanel sandbox={sampleSandbox} />
-        <CodeInterpreterPanel sandbox={sampleSandbox} />
-        <SnapshotTimelineSpine snapshots={[]} sandboxName={sampleSandbox.name} />
-      </SandboxesApiProvider>,
+      <QueryClientProvider client={new QueryClient()}>
+        <SandboxesApiProvider api={api}>
+          <LiveResizePanel sandbox={sampleSandbox} />
+          <AuthProxyPanel sandbox={sampleSandbox} />
+          <LivePreviewPanel sandbox={sampleSandbox} />
+          <CodeInterpreterPanel sandbox={sampleSandbox} />
+          <SnapshotTimelineSpine snapshots={[]} sandboxName={sampleSandbox.name} />
+        </SandboxesApiProvider>
+      </QueryClientProvider>,
     );
 
     // Live vertical resize calls authenticated api.resize (never raw fetch)

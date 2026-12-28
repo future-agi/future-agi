@@ -228,8 +228,8 @@ def test_only_metered_spend_survives_cache_eviction(
 
 
 # ─── Caps ────────────────────────────────────────────────────────────────────
-# At the fixed prices a batch of 50 fast reads is estimated at 42 credits.
-def _used(project, credits: float, when=None) -> None:
+# At the fixed prices a batch of 50 fast reads is estimated at 55.2 credits.
+def _used(project, credits: float, when=None, units: int = 1) -> None:
     when = when or datetime.now(UTC)
     import uuid
 
@@ -240,7 +240,7 @@ def _used(project, credits: float, when=None) -> None:
         defaults={
             "project": project,
             "credits": credits,
-            "units": 1,
+            "units": units,
             "occurred_at": when,
             "emitted": True,
         },
@@ -254,6 +254,29 @@ def test_the_project_cap_stops_the_next_batch(cloud, organization, project, emit
     assert billing.cap_reached(organization, project) is True
     _used(project, 100.0)  # used up
     assert billing.cap_reached(organization, project) is True
+
+
+@pytest.mark.parametrize(
+    ("used", "units", "batch"),
+    [
+        # Long sessions: 2 credits each, read and sorted, against 1.4 as usual.
+        (400.0, 200, 100.0),
+        # Short ones: the usual estimate is kept.
+        (100.0, 200, 70.08),
+        # A dearer reading model's past cost counts as the longest at most.
+        (300.0, 1, 126.48),
+    ],
+)
+def test_the_next_batch_is_counted_at_what_the_projects_own_sessions_take(
+    cloud, organization, project, used, units, batch
+):
+    config = _config(project, credit_cap=used + batch + 1)
+    _used(project, used, units=units)
+    assert billing.cap_reached(organization, project) is False
+    TopicConfig.objects.filter(pk=config.pk).update(credit_cap=used + batch - 1)
+    assert billing.cap_reached(organization, project) is True
+    # What is shown to someone choosing a model stays the usual price.
+    assert billing.price_per_1k("fast") == 1401.6
 
 
 def test_the_organization_cap_stops_the_next_batch(
@@ -287,6 +310,41 @@ def test_an_unanswerable_cap_check_is_raised(cloud, organization, project, monke
     monkeypatch.setattr("ee.usage.services.metering.check_usage", unavailable)
     with pytest.raises(billing.CreditCheckUnavailable):
         billing.cap_reached(organization, project)
+
+
+@pytest.mark.parametrize(
+    ("first_sample", "sessions"),
+    [
+        # Before it finds the topics, a start needs those of its whole sample.
+        (500, 500),
+        # Then those of a batch before each one, after the three held as well.
+        (2, 53),
+    ],
+)
+def test_a_project_is_erased_only_with_the_credits_to_read_it_again(
+    cloud, organization, project, monkeypatch, first_sample, sessions
+):
+    from tracer.models.topics import TopicSessionFact
+    from tracer.services.topics import erasure
+
+    monkeypatch.setattr(erasure, "FIRST_SAMPLE", first_sample, raising=False)
+    credits = sessions * billing.price_per_1k("fast") / 1000
+    config = _config(
+        project, enabled=False, status=TopicConfigStatus.OFF, credit_cap=credits - 1
+    )
+    for n in range(3):
+        _fact(project, f"s-{n}")
+    held = TopicSessionFact._base_manager.filter(project=project)
+
+    # Turning Topics on is let through: there are credits for a batch.
+    assert billing.cap_reached(organization, project) is False
+    with pytest.raises(erasure.NotReadAgain, match=f"credits for {sessions} sessions"):
+        erasure.erase_project(project.id)
+    assert held.count() == 3
+
+    TopicConfig.objects.filter(pk=config.pk).update(credit_cap=credits + 1)
+    assert erasure.erase_project(project.id) == 3
+    assert not held.exists()
 
 
 def test_the_summary_reads_the_month_and_the_cap(cloud, organization, project, emitted):
@@ -323,6 +381,27 @@ def test_a_paused_project_resumes_once_the_cap_is_raised(cloud, organization, pr
     assert billing.resume_if_allowed(config) is True
     config.refresh_from_db()
     assert (config.status, config.paused_reason) == (TopicConfigStatus.LIVE, "")
+
+
+def test_a_paused_first_sort_ends_when_the_project_resumes(
+    cloud, organization, project
+):
+    """Topics tells what the first sort found from what came later by when it
+    ended. A project that was live before keeps its date."""
+    config = _config(project)
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert config.enabled_at is None
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    ended = config.enabled_at
+    assert ended is not None
+
+    billing.pause_for_credits(config)
+    config.refresh_from_db()
+    assert billing.resume_if_allowed(config) is True
+    config.refresh_from_db()
+    assert config.enabled_at == ended
 
 
 def test_a_new_month_lets_a_paused_project_go_on(cloud, organization, project):
@@ -367,6 +446,24 @@ def test_reading_models_cost_more_as_they_read_more(cloud):
     assert fast < balanced < thorough
     assert billing.tier_of("fast") == FAST
     assert billing.tier_of("unknown") == FAST
+
+
+def test_the_estimates_count_sorting_beside_reading(
+    cloud, organization, project, monkeypatch
+):
+    """It is part of the charge, whichever model reads."""
+    _config(project, reading_model="balanced")
+    read = insights_billing.price(THINKING, billing.tokens_of("balanced"))
+    sort = insights_billing.price(FAST, billing.SORT_TOKENS)
+    assert 0 < sort < read
+    per_1k = insights_billing.credits(1000 * (read + sort))
+    assert billing.price_per_1k("balanced") == round(per_1k, 1)
+    asked = []
+    monkeypatch.setattr(
+        insights_billing, "check", lambda org, usd, **kwargs: asked.append(usd)
+    )
+    assert billing.cap_reached(organization, project, n_units=10) is False
+    assert asked == [pytest.approx(10 * (read + sort))]
 
 
 # ─── Insights billing keeps its behaviour ────────────────────────────────────
@@ -470,3 +567,69 @@ def test_failed_emit_stays_against_cap_and_retries_once(
     assert len(attempts) == 2 and len(set(attempts)) == 1
     assert TopicCreditEntry.objects.get().emitted
     assert billing.month_to_date(project) == first
+
+
+# ─── A charge its batch never sent ───────────────────────────────────────────
+def test_a_charge_left_behind_is_sent_once_as_it_was_recorded(
+    cloud, organization, project, emitted
+):
+    """The worker was killed once its batch was stored: the charge is
+    recorded, nothing sends it, and a repeat of the batch owes nothing, as its
+    units are read. It is sent later, also when Topics was turned off since."""
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project, enabled=False, status=TopicConfigStatus.OFF)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    assert billing.send_unsent() == 0, "its batch may still send it"
+
+    spent_at = datetime.now(UTC) - timedelta(hours=1)
+    TopicCreditEntry.objects.update(occurred_at=spent_at)
+    owed = TopicCreditEntry.objects.get()
+
+    assert [billing.send_unsent() for _ in range(2)] == [1, 0]
+    [event] = emitted
+    assert (event.event_id, event.org_id) == (str(owed.pk), str(organization.pk))
+    assert event.event_type == "insights_report"
+    assert event.amount == pytest.approx(insights_billing.credits(0.05))
+    # In the month the credits were spent, whenever it is sent.
+    assert event.timestamp == spent_at
+    assert event.properties["source"] == "topics"
+    assert event.properties["project_id"] == str(project.id)
+    assert event.properties["units"] == 5
+    assert "raw_cost_usd" not in event.properties
+    sent = TopicCreditEntry.objects.get()
+    assert sent.emitted and sent.credits == owed.credits
+
+
+def test_a_charge_left_behind_waits_for_a_meter_that_is_down(
+    cloud, organization, project, monkeypatch
+):
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    TopicCreditEntry.objects.update(occurred_at=datetime.now(UTC) - timedelta(hours=1))
+    attempts = []
+
+    def flaky(event):
+        attempts.append(event.event_id)
+        if len(attempts) == 1:
+            raise ConnectionError("temporary outage")
+
+    monkeypatch.setattr("ee.usage.services.emitter.emit", flaky)
+    assert [billing.send_unsent() for _ in range(3)] == [0, 1, 0]
+    assert len(attempts) == 2 and len(set(attempts)) == 1
+
+
+def test_nothing_left_behind_is_sent_off_cloud(
+    cloud, organization, project, emitted, monkeypatch
+):
+    from ee.usage.deployment import DeploymentMode
+    from tracer.models.topics import TopicCreditEntry
+
+    _config(project)
+    billing.owe_units(organization, project, 5, _spend(), "drain:1")
+    TopicCreditEntry.objects.update(occurred_at=datetime.now(UTC) - timedelta(hours=1))
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: False))
+    assert billing.send_unsent() == 0
+    assert emitted == []

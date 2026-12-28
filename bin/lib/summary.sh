@@ -9,12 +9,13 @@
 # their network. Each detection is best-effort with a hard timeout — never
 # blocks the success banner on a slow network.
 detect_lan_ip() {
+  # awk reads to the end: `exit` can break the pipe, and with it the installer.
   if [[ "$(uname -s)" == "Darwin" ]]; then
     # First non-loopback IPv4 from `ifconfig`. en0 is wifi, en1 is ethernet,
     # but order varies — just pick the first non-127.x.
-    ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" {print $2; exit}'
+    ifconfig 2>/dev/null | awk '/inet / && $2 != "127.0.0.1" && !found {print $2; found=1}'
   elif command -v ip >/dev/null 2>&1; then
-    ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}'
+    ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src" && !found) {print $(i+1); found=1}}'
   else
     hostname -I 2>/dev/null | awk '{print $1}'
   fi

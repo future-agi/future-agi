@@ -54,6 +54,7 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
       'correct malformed Prompt Injection JSON through Configure to instruction_override and HIGH with unknown metadata, save the intended key, reopen and send safe text',
       'reopen the existing Content Moderation policy, retain an unreachable count of 50 without writing, correct it to 3 and reopen the same metadata',
       'reject an active API alias collision including a disabled row, save it inactive, refuse activation through Save policy and save inactive without losing either raw check',
+      'in that Enforce policy dialog, read both pass-through route notes, each in light and in dark',
     ],
     backendChecks: [
       'the gateway admin config carries enabled caching and the UI-saved key policy mode, block action and key A gateway key ID during the cache phase',
@@ -499,6 +500,24 @@ test('GW-E2E-007: an admin applies a guardrail policy to one gateway key, first 
           await expect(parentR4.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(collisionStored.description, { timeout: UI_READY });
           await expect(parentR4.getByText(new RegExp(`^${collisionKey.name} \\(`))).toBeVisible({ timeout: UI_READY });
         }, { timeout: UI_READY });
+        await test.step('both pass-through route notes read as written, in light and dark', async () => {
+          const notes = {
+            'note-redaction': parentR4.getByText('Pass-through routes such as /v1/responses and /v1/completions get the redaction or are refused.', { exact: true }),
+            'note-block-refuses': parentR4.getByText('On the routes for images, rerank, transcription, translation, files and batches, a check set to Block in an Enforce policy refuses every request, even one without a match.', { exact: true }),
+          };
+          // The app's theme setting is "system", so the browser's colour scheme picks the theme.
+          for (const theme of ['light', 'dark'] as const) {
+            await page.emulateMedia({ colorScheme: theme });
+            await expect(page.locator('body')).toHaveAttribute('data-theme', theme, { timeout: UI_READY });
+            for (const [name, note] of Object.entries(notes)) {
+              await note.scrollIntoViewIfNeeded({ timeout: UI_READY });
+              await expect(note).toBeVisible({ timeout: UI_READY });
+              await testInfo.attach(`${name}-${theme}`, { body: await note.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+            }
+          }
+          await page.emulateMedia({ colorScheme: 'light' });
+          await expect(page.locator('body')).toHaveAttribute('data-theme', 'light', { timeout: UI_READY });
+        }, { timeout: 2 * UI_READY });
         await test.step('check 15: activation Save refuses duplicate canonical identities without PATCH', async () => {
           await parentR4.getByRole('checkbox', { name: 'Active', exact: true }).check();
           await parentR4.getByRole('button', { name: 'Save policy', exact: true }).click();
