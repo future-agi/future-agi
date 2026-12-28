@@ -196857,7 +196857,7 @@ export const tracerReplaySessionGenerateScenarioBodyScenarioNameMax = 255;
 
 export const tracerReplaySessionGenerateScenarioBodyAgentTypeDefault = `text`;
 export const tracerReplaySessionGenerateScenarioBodyNoOfRowsDefault = 20;
-export const tracerReplaySessionGenerateScenarioBodyNoOfRowsMax = 1000;
+export const tracerReplaySessionGenerateScenarioBodyNoOfRowsMax = 20000;
 
 export const tracerReplaySessionGenerateScenarioBodyPersonasDefault = [];
 export const tracerReplaySessionGenerateScenarioBodyCustomColumnsDefault = [];
