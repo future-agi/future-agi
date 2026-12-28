@@ -213,6 +213,10 @@ def issue_ephemeral_sandbox_key(
             owner="simulate-sandbox",
             models=scoped_models or None,
             metadata=metadata,
+            expires_at=expires_at,
+            # The simulator's models are on the gateway's own providers; the
+            # gateway takes this type only with a model list and an expiry.
+            key_type="platform_sandbox" if scoped_models else None,
         )
     except Exception as exc:
         logger.warning(

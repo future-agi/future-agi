@@ -160,11 +160,15 @@ class GatewayClient:
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
+        key_type=None,
     ):
         """Create a gateway key. ``expires_at`` (a timezone-aware datetime or
         an RFC 3339 string) makes the gateway refuse the key from that time
-        on, even if it is never revoked; None creates a key with no expiry."""
+        on, even if it is never revoked; None creates a key with no expiry.
+        ``key_type`` is for the platform's own mints only (``platform_sandbox``):
+        never pass a caller's value."""
         body = CreateKeyRequest(
+            key_type=key_type,
             name=name,
             owner=owner or None,
             models=models or None,

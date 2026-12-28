@@ -4617,6 +4617,10 @@
         "name"
       ],
       "properties": {
+        "key_type": {
+          "type": "string",
+          "enum": ["platform_sandbox"]
+        },
         "metadata_enforcement": {
           "type": "string",
           "enum": [
