@@ -322,7 +322,7 @@ func TestBodiesLeaveAPlaceToAnswers(t *testing.T) {
 	})
 }
 
-// A slow answer lets the next in, later than a body does.
+// A slow answer lets the next in.
 func TestASlowAnswerLetsTheNextIn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newMixedCaller(t, 1, 1, 100)

@@ -1320,7 +1320,7 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 - A body waits up to 30 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
 - At most 512 bodies wait, and at most half of the most requests that the gateway takes at once: `server.max_in_flight` when you set it, else half as many again as its default. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
 - The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than five seconds lets the next one in.
-- A much smaller body does not wait for the end of a large one. When a body has had its turn for a quarter of a second, one of at most a tenth of its size gets a turn beside it. At most two bodies have such a turn at once.
+- A much smaller body does not wait for the end of a large one. When the smallest body at work has had its turn for a quarter of a second, one of at most a tenth of its size gets a turn beside it. At most two bodies have such a turn at once.
 - An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them.
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 

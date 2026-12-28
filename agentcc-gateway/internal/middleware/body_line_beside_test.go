@@ -31,8 +31,9 @@ func TestAMuchSmallerBodyDoesNotWaitForTheEndOfALargeOne(t *testing.T) {
 			c.done("c2")
 			c.send(c.t.Context(), "c3", sizeS)
 			c.check("a0 c1 c2 c3", "") // one that comes later does not wait at all
-			c.done("a0", "c3", "b1")
+			c.done("a0") // the one beside it holds no place
 			c.check("a0 c1 c2 c3 b1", "")
+			c.done("c3", "b1")
 		},
 		"it leaves no place when it is done": func(c *lineCaller, pass func(time.Duration)) {
 			c.send(c.t.Context(), "a0", sizeM)
