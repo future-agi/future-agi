@@ -63607,6 +63607,25 @@ export interface RlUiHeldOutSummaryApi {
   per_harness?: RlUiHeldOutSummaryApiPerHarness;
 }
 
+export type RlUiCompareWithApiBasis =
+  (typeof RlUiCompareWithApiBasis)[keyof typeof RlUiCompareWithApiBasis];
+
+export const RlUiCompareWithApiBasis = {
+  previous: "previous",
+} as const;
+
+/**
+ * The run started just before it with the same kind on the same lock; null when there is none and for untagged attempts.
+ */
+export interface RlUiCompareWithApi {
+  /** @minLength 1 */
+  run_ref: string;
+  /** @minLength 1 */
+  name: string;
+  basis: RlUiCompareWithApiBasis;
+  lock_id: string | null;
+}
+
 export interface RlUiRunRowApi {
   /** @minLength 1 */
   run_ref: string;
@@ -63632,6 +63651,7 @@ export interface RlUiRunRowApi {
   held_out: RlUiHeldOutSummaryApi | null;
   /** The reward definitions its scored training attempts and its latest rated held-out trials name, as Compare lists them; empty when none names one. */
   reward_versions: string[];
+  compare_with: RlUiCompareWithApi;
   started_at: string;
   ended_at: string | null;
 }
@@ -63809,6 +63829,16 @@ export interface RlUiSupportApi {
   attribution?: string | null;
 }
 
+/**
+ * Every environment of the unfiltered list, whatever the page or filters.
+ */
+export interface RlUiWorkspaceEnvironmentApi {
+  environment_id: string | null;
+  suite_release_id: string | null;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface RlUiWorkspaceRunRowApi {
   environment_id: string | null;
   suite_release_id?: string | null;
@@ -63822,6 +63852,8 @@ export interface RlUiWorkspaceRunListApi {
   count: number;
   page: number;
   page_size: number;
+  /** Every environment of the unfiltered list, whatever the page or filters. */
+  environments: RlUiWorkspaceEnvironmentApi[];
   results: RlUiWorkspaceRunRowApi[];
 }
 
@@ -106167,6 +106199,10 @@ export type SimulateApiRlUiReadyCompareListParams = {
   runs?: string;
   checkpoints?: string;
   run?: string;
+  /**
+   * Compare on this lock, active or not: its attempts, held-out scores and scenarios only.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiReadyHeldOutListParams = {
@@ -106239,7 +106275,50 @@ export type SimulateApiRlUiWorkspaceRunsListParams = {
    * @maximum 200
    */
   page_size?: number;
+  /**
+   * Part of the run's name or the environment's name, any case.
+   * @maxLength 255
+   */
+  search?: string;
+  /**
+   * One built environment.
+   */
+  environment_id?: string;
+  /**
+   * One ready-made environment; not together with environment_id.
+   */
+  suite_release_id?: string;
+  /**
+   * The run's state.
+   */
+  status?: SimulateApiRlUiWorkspaceRunsListStatus;
+  trains?: SimulateApiRlUiWorkspaceRunsListTrains;
+  /**
+   * Runs started at or after this time.
+   */
+  started_after?: string;
+  /**
+   * Runs started before this time.
+   */
+  started_before?: string;
 };
+
+export type SimulateApiRlUiWorkspaceRunsListStatus =
+  (typeof SimulateApiRlUiWorkspaceRunsListStatus)[keyof typeof SimulateApiRlUiWorkspaceRunsListStatus];
+
+export const SimulateApiRlUiWorkspaceRunsListStatus = {
+  running: "running",
+  finished: "finished",
+  cancelled: "cancelled",
+} as const;
+
+export type SimulateApiRlUiWorkspaceRunsListTrains =
+  (typeof SimulateApiRlUiWorkspaceRunsListTrains)[keyof typeof SimulateApiRlUiWorkspaceRunsListTrains];
+
+export const SimulateApiRlUiWorkspaceRunsListTrains = {
+  model: "model",
+  agent: "agent",
+} as const;
 
 export type SimulateApiRlUiAttemptsListParams = {
   /**
@@ -106261,6 +106340,10 @@ export type SimulateApiRlUiCompareListParams = {
   runs?: string;
   checkpoints?: string;
   run?: string;
+  /**
+   * Compare on this lock, active or not: its attempts, held-out scores and scenarios only.
+   */
+  lock?: string;
 };
 
 export type SimulateApiRlUiHeldOutListParams = {

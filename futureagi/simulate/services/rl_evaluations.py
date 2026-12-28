@@ -747,9 +747,13 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
         if tr_uuid is not None:
             from simulate.models import RlTrainingRun
 
-            training_run_obj = RlTrainingRun.no_workspace_objects.filter(
+            training_run_obj = RlTrainingRun.all_objects.filter(
                 id=tr_uuid, organization=environment.organization
             ).first()
+            # A result for a deleted run would show as one that belongs to no run.
+            if training_run_obj is not None and training_run_obj.deleted:
+                _record_auto_held_out_error(run, "The training run was deleted.")
+                return None
     env_name = environment_name(environment)
     release = {
         "environment": {
