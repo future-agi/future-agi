@@ -123,9 +123,8 @@ AGENT_GRAPH_PAYLOAD_VERSION = 9
 OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 7
 # The same, for observe-eval-graph, which used the system version (7) until
 # now. 8: also retires Pass/Fail snapshots that plotted the pass rate for a
-# "Failed" selection. An older worker stamps the system version too, so a
-# snapshot is also served only when it carries ``pass_fail_value``
-# (``_snapshot_names_its_verdict``).
+# "Failed" selection. An older worker stamps 7 into GRAPH_PAYLOAD_VERSION_FIELD,
+# so its snapshot is a miss.
 OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION = 8
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
@@ -1048,24 +1047,6 @@ def _without_exact_window_bounds(payload: Any) -> Any:
     return payload
 
 
-EVAL_GRAPH_VERDICT_FIELD = "pass_fail_value"
-
-
-def _without_eval_verdict(namespace: str, payload: Any) -> Any:
-    """Drop the eval-graph verdict marker, which the API never serves."""
-    if (
-        namespace == "observe-eval-graph"
-        and isinstance(payload, dict)
-        and EVAL_GRAPH_VERDICT_FIELD in payload
-    ):
-        return {
-            key: value
-            for key, value in payload.items()
-            if key != EVAL_GRAPH_VERDICT_FIELD
-        }
-    return payload
-
-
 EVAL_CHOICE_DENOMINATOR_FIELD = "choice_denominator"
 EVAL_CHOICE_DENOMINATOR_COMPLETED = "completed"
 _EVAL_CHART_NAMESPACES = frozenset({"observe-eval-graph", "observe-eval-chart-series"})
@@ -1228,45 +1209,42 @@ def _without_exact_bucket_interval(payload: Any) -> Any:
 # and writes no field, or its own version, so its snapshot is a miss and a
 # current worker recomputes it. The field is removed before a hit is served.
 GRAPH_PAYLOAD_VERSION_FIELD = "computed_payload_version"
-# The namespaces whose identity carries OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION.
-_GRAPH_PAYLOAD_VERSION_NAMESPACES = frozenset(
-    {
-        "observe-system-graph",
-        "observe-session-system-graph",
-        "observe-user-system-graph",
-        "observe-eval-graph",
-        "observe-eval-chart-series",
-        "observe-annotation-graph",
-    }
-)
+# The namespaces stamped with GRAPH_PAYLOAD_VERSION_FIELD, each with the
+# payload version its identity carries.
+_GRAPH_PAYLOAD_VERSIONS: dict[str, int] = {
+    "observe-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-session-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-user-system-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-graph": OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION,
+    "observe-eval-chart-series": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+    "observe-annotation-graph": OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+}
 
 
 def stamp_graph_payload_version(namespace: str, payload: Any) -> Any:
     """Write the version a worker computes into a payload, before it is cached."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return payload
     if isinstance(payload, list):
         return [stamp_graph_payload_version(namespace, item) for item in payload]
     if isinstance(payload, dict):
-        return {
-            **payload,
-            GRAPH_PAYLOAD_VERSION_FIELD: OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
-        }
+        return {**payload, GRAPH_PAYLOAD_VERSION_FIELD: version}
     return payload
 
 
 def _snapshot_has_current_version(namespace: str, payload: Any) -> bool:
     """Whether a worker of this version computed a cached snapshot."""
 
-    if namespace not in _GRAPH_PAYLOAD_VERSION_NAMESPACES:
+    version = _GRAPH_PAYLOAD_VERSIONS.get(namespace)
+    if version is None:
         return True
     if isinstance(payload, list):
         return all(_snapshot_has_current_version(namespace, item) for item in payload)
     return (
         isinstance(payload, dict)
-        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD)
-        == OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
+        and payload.get(GRAPH_PAYLOAD_VERSION_FIELD) == version
     )
 
 
@@ -1328,18 +1306,6 @@ def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
     )
 
 
-def _snapshot_names_its_verdict(namespace: str, payload: Any) -> bool:
-    """An old worker must not publish a pass rate as a "Failed" graph.
-
-    Such a worker ignores ``payload_version`` and writes no
-    ``pass_fail_value``; its snapshot is a miss a current worker
-    recomputes. Other namespaces pass through.
-    """
-    if namespace != "observe-eval-graph":
-        return True
-    return isinstance(payload, dict) and EVAL_GRAPH_VERDICT_FIELD in payload
-
-
 def _refuse_large_topic(project_id: str, filters: list[dict[str, Any]]) -> None:
     """Before a chart that is read here and now: of a topic with more units
     than a chart reads it raises ``observe_filter.TopicTooLarge``, as
@@ -1388,20 +1354,16 @@ def _read_or_refresh_exact_graph(
             snapshot_names_its_statistic(namespace, metric_id, payload)
             and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
             and _snapshot_publishes_path_order(namespace, payload)
-            and _snapshot_names_its_verdict(namespace, payload)
             and _snapshot_reads_exact_window_bounds(namespace, payload)
             and _snapshot_counts_completed_choices(namespace, payload)
             and _snapshot_keeps_coarse_interval(namespace, identity, payload)
             and _snapshot_has_current_version(namespace, payload)
         ),
     )
-    return _without_eval_verdict(
-        namespace,
-        _without_graph_payload_version(
-            _without_exact_bucket_interval(
-                _without_eval_choice_denominator(_without_exact_window_bounds(served))
-            )
-        ),
+    return _without_graph_payload_version(
+        _without_exact_bucket_interval(
+            _without_eval_choice_denominator(_without_exact_window_bounds(served))
+        )
     )
 
 
@@ -3565,7 +3527,6 @@ def fetch_eval_graph_ch(
         )
     if not isinstance(response, dict):
         raise ExactGraphReadError("eval graph returned an invalid payload")
-    response = _without_eval_verdict("observe-eval-graph", response)
     response.update({"query_provenance": "exact_snapshot", "query_exact": True})
     return enforce_exact_graph_data_contract(response)
 

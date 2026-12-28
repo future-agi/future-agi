@@ -1,4 +1,4 @@
-"""Cached Pass/Fail eval graphs must name the verdict they plot."""
+"""Cached Pass/Fail eval graphs from a worker that ignored the verdict are misses."""
 
 from __future__ import annotations
 
@@ -44,22 +44,38 @@ def test_background_eval_graph_identity_carries_the_payload_version(monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("namespace", "payload", "accepted"),
+    ("namespace", "version"),
     [
-        ("observe-eval-graph", {"metric_name": CONFIG_ID, "data": []}, False),
-        ("observe-eval-graph", [], False),
-        ("observe-eval-graph", {"data": [], "pass_fail_value": False}, True),
-        ("observe-eval-graph", {"data": [], "pass_fail_value": True}, True),
-        ("observe-eval-graph", {"data": [], "pass_fail_value": None}, True),
-        ("observe-eval-chart-series", [{"data": []}], True),
-        ("observe-agent-graph", {"nodes": []}, True),
+        ("observe-eval-graph", graph_dispatch.OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION),
+        ("observe-system-graph", graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION),
+        (
+            "observe-eval-chart-series",
+            graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION,
+        ),
     ],
 )
-def test_snapshot_names_its_verdict(namespace, payload, accepted):
-    assert graph_dispatch._snapshot_names_its_verdict(namespace, payload) is accepted
+def test_worker_stamps_the_version_of_its_namespace(namespace, version):
+    stamped = graph_dispatch.stamp_graph_payload_version(namespace, {"data": []})
+
+    assert stamped[graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD] == version
+    assert graph_dispatch._snapshot_has_current_version(namespace, stamped)
 
 
-def test_unmarked_eval_snapshot_is_not_served(monkeypatch):
+def _cached_eval_graph(computed_version: int) -> dict[str, Any]:
+    return {
+        "metric_name": CONFIG_ID,
+        "data": [{"timestamp": "2026-01-01", "value": 40.0}],
+        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
+            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
+        ),
+        graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
+            graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
+        ),
+        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: computed_version,
+    }
+
+
+def test_eval_snapshot_an_older_worker_computed_is_not_served(monkeypatch):
     captured: dict[str, Any] = {}
 
     def read_or_schedule(namespace, identity, **kwargs):
@@ -76,93 +92,11 @@ def test_unmarked_eval_snapshot_is_not_served(monkeypatch):
         pending_payload={},
     )
     accept = captured["accept"]
-    marked = {
-        "metric_name": CONFIG_ID,
-        "data": [],
-        "pass_fail_value": False,
-        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
-            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
-        ),
-        graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
-            graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
-        ),
-        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
-            graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
-        ),
-    }
-    stale = {key: value for key, value in marked.items() if key != "pass_fail_value"}
 
-    assert accept(marked)
-    assert not accept(stale)
-
-
-@pytest.mark.parametrize(
-    ("namespace", "served_keeps_verdict"),
-    [("observe-eval-graph", False), ("observe-annotation-graph", True)],
-)
-def test_cached_verdict_marker_is_not_served(
-    monkeypatch, namespace, served_keeps_verdict
-):
-    cached = {
-        "metric_name": CONFIG_ID,
-        "data": [{"timestamp": "2026-01-01", "value": 40.0}],
-        "pass_fail_value": False,
-        graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD: (
-            graph_dispatch.EXACT_WINDOW_BOUNDS_MICROSECOND
-        ),
-        graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD: (
-            graph_dispatch.EVAL_CHOICE_DENOMINATOR_COMPLETED
-        ),
-        graph_dispatch.GRAPH_PAYLOAD_VERSION_FIELD: (
-            graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION
-        ),
-    }
-    snapshot = dict(cached)
-
-    def read_or_schedule(namespace, identity, **kwargs):
-        assert kwargs["accept_snapshot"](snapshot)
-        return snapshot
-
-    monkeypatch.setattr(
-        graph_dispatch, "read_or_schedule_exact_snapshot", read_or_schedule
+    assert accept(
+        _cached_eval_graph(graph_dispatch.OBSERVE_EVAL_GRAPH_PAYLOAD_VERSION)
     )
-    served = graph_dispatch._read_or_refresh_exact_graph(
-        namespace=namespace,
-        identity={"project_id": PROJECT_ID},
-        refresh=False,
-        pending_payload={},
+    # An older worker taking a version-8 job stamps the system version (7).
+    assert not accept(
+        _cached_eval_graph(graph_dispatch.OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION)
     )
-
-    assert ("pass_fail_value" in served) is served_keeps_verdict
-    assert graph_dispatch.EXACT_WINDOW_BOUNDS_FIELD not in served
-    assert graph_dispatch.EVAL_CHOICE_DENOMINATOR_FIELD not in served
-    assert served["data"] == cached["data"]
-    assert snapshot == cached
-
-
-def test_inline_eval_graph_does_not_serve_the_verdict_marker(monkeypatch):
-    monkeypatch.setattr(
-        graph_dispatch,
-        "_affordable_raw_log_membership_read",
-        lambda **_kwargs: None,
-    )
-    monkeypatch.setattr(
-        graph_dispatch,
-        "read_exact_eval_graph",
-        lambda **_kwargs: {
-            "metric_name": CONFIG_ID,
-            "data": [{"timestamp": "2026-01-01", "value": 40.0}],
-            "pass_fail_value": False,
-        },
-    )
-
-    served = graph_dispatch.fetch_eval_graph_ch(
-        analytics=object(),
-        project_id=PROJECT_ID,
-        filters=[],
-        interval="day",
-        req_data_config={"id": CONFIG_ID, "output_type": "bool", "value": False},
-    )
-
-    assert "pass_fail_value" not in served
-    assert served["data"] == [{"timestamp": "2026-01-01", "value": 40.0}]

@@ -2448,9 +2448,8 @@ def read_exact_eval_graph(
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
-    is_pass_fail = normalize_eval_output_type(output_type) == PASS_FAIL
     pass_fail_value = True
-    if not all_series and is_pass_fail:
+    if not all_series and normalize_eval_output_type(output_type) == PASS_FAIL:
         pass_fail_value = selected_pass_fail_value(req_data_config.get("value"))
     session_membership_sql = None
     session_membership_params = None
@@ -2545,18 +2544,10 @@ def read_exact_eval_graph(
     exact_series = [{**item, "metric_name": config_id, **metadata} for item in series]
     if all_series:
         payload: dict[str, Any] | list[dict[str, Any]] = exact_series
+    elif exact_series:
+        payload = exact_series[0]
     else:
-        payload = (
-            exact_series[0]
-            if exact_series
-            else {"metric_name": config_id, "data": [], **metadata}
-        )
-        # A cached snapshot without this key came from a worker that ignored
-        # the selected verdict (graph_dispatch._snapshot_names_its_verdict).
-        payload = {
-            **payload,
-            "pass_fail_value": pass_fail_value if is_pass_fail else None,
-        }
+        payload = {"metric_name": config_id, "data": [], **metadata}
     return _finalize_exact_graph_payload(payload, started=started)
 
 
