@@ -1,9 +1,11 @@
 """A server that is not a catalogue app and signs people in at that app's vendor
 needs the organization's own OAuth app: it does not get Future AGI's client."""
 
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
+from structlog.testing import capture_logs
 
 from agentcc.services import connector_borrowed_sign_in as borrowed
 from agentcc.services import connector_catalog_oauth as catalog
@@ -1106,8 +1108,6 @@ def test_catalog_error_fails_closed_with_503(
         ),
     )
 
-    from types import SimpleNamespace
-
     with pytest.raises(discovery.ConnectRefused) as exc_info:
         borrowed.refuse(
             OTHER,
@@ -1126,9 +1126,39 @@ def test_catalog_error_fails_closed_with_503(
     assert response.json()["code"] == "catalog_unavailable"
 
 
-def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeypatch):
-    from types import SimpleNamespace
+def test_logs_name_a_server_without_its_credentials(monkeypatch):
+    address = "https://user:pass@host.example/path?token=secret#fragment"
+    plain = "https://host.example/path"
 
+    def no_catalog():
+        raise catalog.ConnectorCatalogError("catalog_corrupt", "corrupt bundle")
+
+    def refused(url, **kwargs):
+        raise connect.ConnectRefused("discovery_failed", "no answer", 502)
+
+    monkeypatch.setattr(catalog, "load_bundle", no_catalog)
+    monkeypatch.setattr(connect, "discover", refused)
+    found = SimpleNamespace(
+        issuer=ISSUER,
+        authorization_endpoint=f"{ISSUER}/authorize",
+        token_endpoint=f"{ISSUER}/token",
+    )
+    with capture_logs() as logs:
+        with pytest.raises(discovery.ConnectRefused):
+            borrowed.lender(address, found)
+        borrowed._DiscoveryMemo().discover(address)
+        borrowed._DiscoveryMemo(budget_seconds=0).discover(address)
+
+    assert {
+        entry["event"]: entry.get("server_url") or entry["url"] for entry in logs
+    } == {
+        "connector_catalog_unavailable": plain,
+        "connector_borrowed_sign_in_discovery_refused": plain,
+        "connector_borrowed_sign_in_discovery_budget_exhausted": plain,
+    }
+
+
+def test_discovery_memoizes_duplicate_urls_and_enforces_overall_deadline(monkeypatch):
     same_url = "https://mcp.same.vendor.example/mcp"
     first_url = "https://mcp.one.vendor.example/mcp"
     second_url = "https://mcp.two.vendor.example/mcp"

@@ -26,6 +26,7 @@ from agentcc.services.connector_oauth_discovery import (
     ConnectRefused,
     is_canonical_endpoint_url,
 )
+from tfc.utils.path_redaction import redact_url_for_label
 
 if TYPE_CHECKING:
     from agentcc.services.mcp_upstream_oauth import Discovery
@@ -51,7 +52,7 @@ class _DiscoveryMemo:
         if remaining <= 0:
             logger.warning(
                 "connector_borrowed_sign_in_discovery_budget_exhausted",
-                url=url,
+                url=redact_url_for_label(url),
             )
             self._cache[url] = None
             return None
@@ -62,7 +63,7 @@ class _DiscoveryMemo:
         except ConnectRefused as exc:
             logger.warning(
                 "connector_borrowed_sign_in_discovery_refused",
-                url=url,
+                url=redact_url_for_label(url),
                 error_code=exc.code,
                 status=exc.status,
             )
@@ -366,7 +367,10 @@ def _lender_with_host(server_url: str, found) -> tuple[str, str] | None:
     try:
         bundle = catalog.load_bundle()
     except catalog.ConnectorCatalogError as exc:
-        logger.exception("connector_catalog_unavailable", server_url=server_url)
+        logger.exception(
+            "connector_catalog_unavailable",
+            server_url=redact_url_for_label(server_url),
+        )
         raise ConnectRefused(
             "catalog_unavailable",
             "Connector catalog is temporarily unavailable.",
