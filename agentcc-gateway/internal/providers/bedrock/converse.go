@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -317,6 +318,9 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 
 	switch {
 	case cr.ToolConfig == nil:
+		if slices.ContainsFunc(cr.Messages, hasToolBlock) {
+			cr.leftOut = append(cr.leftOut, "tool_history") // it goes out as text
+		}
 		cr.Messages = withoutToolBlocks(cr.Messages)
 	case takesClaudesNone(modelID, req):
 		if cr.AdditionalModelRequestFields == nil {
@@ -512,12 +516,17 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 
 	var textParts []string
 	var toolCalls []models.ToolCall
+	// Only a text after the last call says that it is whole: Bedrock can put the reasoning
+	// behind what the model wrote after it.
+	callsWhole := false
 
 	for _, part := range resp.Output.Message.Content {
 		if part.Text != nil {
+			callsWhole = len(toolCalls) > 0
 			textParts = append(textParts, *part.Text)
 		}
 		if part.ToolUse != nil {
+			callsWhole = false
 			args, _ := json.Marshal(part.ToolUse.Input)
 			toolCalls = append(toolCalls, models.ToolCall{
 				ID:   part.ToolUse.ToolUseID,
@@ -547,7 +556,8 @@ func translateConverseResponse(resp *converseResponse, model string) *models.Cha
 			Message:      msg,
 			FinishReason: mapStopReason(resp.StopReason),
 		}},
-		Usage: resp.Usage.toUsage(),
+		Usage:      resp.Usage.toUsage(),
+		CallsWhole: callsWhole,
 	}
 }
 
@@ -654,6 +664,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 		models.MarkStreamAccepted(ctx)
 
 		state := newConverseStreamState(modelID, p.errorSecrets()...)
+		var end common.StreamEnd
 		for {
 			select {
 			case <-ctx.Done():
@@ -668,14 +679,19 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 				}
 				return
 			}
-			if msg == nil {
+			if msg == nil { // EOF.
+				if broken := end.Err(ctx); broken != nil {
+					errs <- broken
+				}
 				return
 			}
 
 			if strings.HasPrefix(msg.Headers[":event-type"], "contentBlock") {
 				models.StreamStarted(ctx) // also when the model thinks, which gives no chunk
 			}
-			chunk, done, err := state.parseConverseEvent(msg)
+			var chunk *models.StreamChunk
+			var done bool
+			answer.EventInTurn(ctx, len(msg.Payload), func() { chunk, done, err = state.parseConverseEvent(msg) })
 			if err != nil {
 				if msg.Headers[":message-type"] == "exception" {
 					errs <- models.ErrUpstreamProvider(0, err.Error())
@@ -685,6 +701,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			}
 
 			if chunk != nil {
+				end.Sees(chunk)
 				select {
 				case chunks <- *chunk:
 				case <-ctx.Done():
@@ -694,6 +711,7 @@ func (p *Provider) streamChatCompletionConverse(ctx context.Context, req *models
 			if done {
 				return
 			}
+			answer.Taken(ctx, chunks, len(msg.Payload))
 		}
 	}()
 

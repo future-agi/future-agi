@@ -62,6 +62,7 @@ from agentcc.services.approval_store import (
     NO_STORE_MESSAGE,
     refused_switch_on,
 )
+from agentcc.services.budget_validation import budget_keys_note
 from agentcc.services.cap_ledger_status import (
     caps_enabled,
     require_cap_ledger_for_activation,
@@ -104,6 +105,7 @@ from agentcc.services.mcp_credentials import (
     sent_servers,
     vault_sent_tokens,
 )
+from agentcc.services.org_budget import settle_org_budget
 from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -323,7 +325,14 @@ class AgentccOrgConfigViewSet(
             lookups = Lookups(org, request.user)
             write_serializer = AgentccOrgConfigWriteSerializer(
                 data=request.data,
-                context={"lookups": lookups, "organization": org},
+                context={
+                    "lookups": lookups,
+                    "organization": org,
+                    "stored_budgets": org_config_versions(org)
+                    .filter(is_active=True)
+                    .values_list("budgets", flat=True)
+                    .first(),
+                },
             )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
@@ -639,9 +648,12 @@ class AgentccOrgConfigViewSet(
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),
-                    budgets=save_tag_budgets(
-                        org,
-                        data.get("budgets", {}),
+                    budgets=settle_org_budget(
+                        save_tag_budgets(
+                            org,
+                            data.get("budgets", {}),
+                            active.budgets if active else None,
+                        ),
                         active.budgets if active else None,
                     ),
                     cost_tracking=data.get(
@@ -707,6 +719,7 @@ class AgentccOrgConfigViewSet(
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
             data.update(older_gateway_note(org.id))
+            data.update(budget_keys_note(org, config.budgets))
             if not synced:
                 data["gateway_warning"] = _GATEWAY_SYNC_WARNING
             return self._gm.success_response(data)

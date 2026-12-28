@@ -281,6 +281,11 @@ func (p *Provider) releaseSemaphore(ctx context.Context) {
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// SupportsThoughtSignatureFallback reports that the native Gemini/Vertex
+// adapter injects Google's documented skip_thought_signature_validator sentinel
+// when an earlier assistant tool call carries no thought signature.
+func (p *Provider) SupportsThoughtSignatureFallback() bool { return true }
+
 // AddsSchema reports whether the schema of the answer goes out in another field than
 // before, AddsToolSchemas whether that of a function does with more than before, and
 // AddsParts whether a tool result does (server/added_parts.go).
@@ -336,6 +341,13 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	// The choice of a function leaves the custom tools out of prepared already.
 	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
 		drops = append(drops, "custom_tools")
+	}
+	if fitLevel(buildThinkingConfig(prepared.Extra, false), resolveModelName(prepared.Model), p.vertexAI) {
+		name := "reasoning_effort"
+		if prepared.TranslatedFrom == "anthropic" {
+			name = "thinking" // the field of a Messages client
+		}
+		drops = append(drops, name)
 	}
 	return models.RouteGemini, drops
 }
@@ -402,11 +414,12 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 	if len(prepared.Tools) > 0 && !geminiToolChoiceIsNone(prepared.ToolChoice) && geminiDisablesParallelTools(req) {
 		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce parallel_tool_calls=false")
 	}
-	// OME-1514: refuse mixed strict and non-strict function tool sets under AUTO
-	// instead of silently dropping strict schema enforcement.
-	if hasMixedStrictToolsUnderAuto(&prepared) {
-		return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce mixed strict and non-strict tools under tool_choice=auto")
-	}
+	// Mixed strict and non-strict function tool sets under AUTO degrade to AUTO
+	// with normalizeToolSchema and strict_unsupported/strict drop observability
+	// (models.GeminiToolPolicyWarning) rather than upgrading to request-wide
+	// VALIDATED (which can fail Vertex grammar compilation on unconstrained
+	// non-strict schemas such as dict[str, Any] = {"type":"object"}) or refusing
+	// mixed-strict frameworks like PydanticAI.
 	if !enforcesSchemas(&prepared) {
 		for i := range prepared.Tools {
 			tool := &prepared.Tools[i]
@@ -454,29 +467,6 @@ func geminiDisablesParallelTools(req *models.ChatCompletionRequest) bool {
 		return true
 	}
 	return false
-}
-
-func hasMixedStrictToolsUnderAuto(req *models.ChatCompletionRequest) bool {
-	if req == nil {
-		return false
-	}
-	choice, _ := parseToolChoice(req.ToolChoice)
-	if choice != nil && choice.Mode != "AUTO" {
-		return false
-	}
-	hasStrict := false
-	hasNonStrict := false
-	for _, tool := range req.Tools {
-		if !tool.IsFunction() {
-			continue
-		}
-		if tool.Function.Strict != nil && *tool.Function.Strict {
-			hasStrict = true
-		} else {
-			hasNonStrict = true
-		}
-	}
-	return hasStrict && hasNonStrict
 }
 
 func enforcesSchemas(req *models.ChatCompletionRequest) bool {
@@ -744,7 +734,8 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
 			if state.begun {
 				models.StreamStarted(ctx)
 			}
@@ -782,6 +773,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()

@@ -56,7 +56,9 @@ def test_rollup_system_metrics_promote_long_windows_to_week(monkeypatch, metric_
         return {"graph_data": [], "query_provenance": "materialized_rollup"}
 
     monkeypatch.setattr(session_graph, "_fetch_rollup_system_metric_graph", fake_rollup)
-    monkeypatch.setattr(session_graph, "_rollup_excluded_session_ids", lambda _pid: [])
+    monkeypatch.setattr(
+        session_graph, "_rollup_excluded_session_ids", lambda *_a, **_kw: ([], 0)
+    )
     analytics = SimpleNamespace(supports_per_query_read_settings=True)
 
     session_graph.fetch_session_graph_ch(

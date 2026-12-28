@@ -921,6 +921,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "credits_partial",
         "held_out",
         "reward_versions",
+        "compare_with",
         "started_at",
         "ended_at",
     }

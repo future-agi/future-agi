@@ -37,6 +37,8 @@ type Client struct {
 	// that pool holds a read lock, and Close waits for them.
 	asking atomic.Bool
 	pings  sync.RWMutex
+	// checkTurns belongs to the pool, so every client on it has the same.
+	checkTurns *CheckTurns
 }
 
 // poolOwner returns the client that closes c's connection pool.
@@ -60,7 +62,7 @@ func (c *Client) WithOwnBreaker() *Client {
 	if c.breaker.open() {
 		cb.openNow()
 	}
-	return &Client{rdb: c.rdb, breaker: cb, timeout: c.timeout, owner: c.poolOwner(), address: c.address}
+	return &Client{rdb: c.rdb, breaker: cb, timeout: c.timeout, owner: c.poolOwner(), address: c.address, checkTurns: c.checkTurns}
 }
 
 // Config holds Redis connection parameters.
@@ -110,6 +112,8 @@ func NewClient(cfg Config) (*Client, error) {
 		breaker: newCircuitBreaker(3, 15*time.Second),
 		timeout: cfg.Timeout,
 		address: cfg.Address,
+
+		checkTurns: NewCheckTurns(cfg.PoolSize),
 	}, nil
 }
 
@@ -146,7 +150,7 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 	defer cancel()
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		cb.openNow()
-		return &Client{rdb: rdb, breaker: cb, timeout: cfg.Timeout, address: cfg.Address}, false, nil
+		return &Client{rdb: rdb, breaker: cb, timeout: cfg.Timeout, address: cfg.Address, checkTurns: NewCheckTurns(cfg.PoolSize)}, false, nil
 	}
 
 	return &Client{
@@ -154,6 +158,8 @@ func NewResilientClient(cfg Config) (*Client, bool, error) {
 		breaker: cb,
 		timeout: cfg.Timeout,
 		address: cfg.Address,
+
+		checkTurns: NewCheckTurns(cfg.PoolSize),
 	}, true, nil
 }
 

@@ -108,6 +108,7 @@ func TestPostgresPlanEntitlementDrivesHardCapAllowances(t *testing.T) {
 			feature text NOT NULL,
 			plan text NOT NULL,
 			value_int bigint,
+			value_bool boolean,
 			organization_id text,
 			deleted boolean NOT NULL DEFAULT false,
 			updated_at timestamptz NOT NULL DEFAULT now()
@@ -116,7 +117,9 @@ func TestPostgresPlanEntitlementDrivesHardCapAllowances(t *testing.T) {
 			('org-free-default', 'free'),
 			('org-dev-alias', 'developer'),
 			('org-custom-zero', 'developer'),
-			('org-custom-unlim', 'free');
+			('org-custom-unlim', 'free'),
+			('org-from-before', 'free'),
+			('org-not-marked', 'free');
 		-- Plan defaults synced from billing.yaml (free_storage_gb=1 GiB, free_tracing_events=25000, free_observe_ingest_gb=2 GB)
 		INSERT INTO usage_planentitlement (feature, plan, value_int, organization_id) VALUES
 			('free_storage_gb', 'free', 1, NULL),
@@ -126,6 +129,12 @@ func TestPostgresPlanEntitlementDrivesHardCapAllowances(t *testing.T) {
 			('free_observe_ingest_gb', 'developer', 0, 'org-custom-zero'),
 			-- Per-org unlimited override on storage
 			('free_storage_gb', 'free', -1, 'org-custom-unlim');
+		-- Which organizations existed before Pricing V2 (org-not-marked has no row)
+		INSERT INTO usage_planentitlement (feature, plan, value_bool, organization_id) VALUES
+			('existed_before_pricing_v2', 'custom', false, 'org-free-default'),
+			('existed_before_pricing_v2', 'custom', false, 'org-dev-alias'),
+			('existed_before_pricing_v2', 'custom', false, 'org-custom-zero'),
+			('existed_before_pricing_v2', 'custom', true, 'org-from-before');
 	`)
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +174,30 @@ func TestPostgresPlanEntitlementDrivesHardCapAllowances(t *testing.T) {
 	_ = mr.Set(fmt.Sprintf("usage:org-custom-unlim:storage:%s", period), fmt.Sprintf("%d", 100*storageBytesPerGiB))
 	if res := m.CheckUsage(ctx, "org-custom-unlim", "observe_add", 1024); !res.Allowed {
 		t.Fatalf("expected per-org -1 override to allow unlimited storage, got %+v", res)
+	}
+
+	// 5. An organization from before Pricing V2 keeps the allowances it joined with,
+	// also when nobody marked it. A plan default above them applies to it as well.
+	for _, org := range []string{"org-from-before", "org-not-marked"} {
+		for _, tc := range []struct {
+			dimension, event string
+			kept             int64
+		}{
+			{"storage", "observe_add", freeTierAllowances["storage"]},
+			{"tracing_events", "tracing_event", freeTierAllowances["tracing_events"]},
+		} {
+			_ = mr.Set(fmt.Sprintf("usage:%s:%s:%s", org, tc.dimension, period), fmt.Sprintf("%d", tc.kept-1))
+			if res := m.CheckUsage(ctx, org, tc.event, 1); !res.Allowed {
+				t.Fatalf("%s: expected the last unit of %s to be allowed, got %+v", org, tc.dimension, res)
+			}
+			if res := m.CheckUsage(ctx, org, tc.event, 2); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+				t.Fatalf("%s: expected more than %d of %s refused, got %+v", org, tc.kept, tc.dimension, res)
+			}
+		}
+		_ = mr.Set(ObserveIngestKey(org, now), "1500000000")
+		if res := m.CheckIngestBytes(ctx, org, 500_000_000); !res.Allowed {
+			t.Fatalf("%s: expected the higher plan default to apply, got %+v", org, res)
+		}
 	}
 }
 

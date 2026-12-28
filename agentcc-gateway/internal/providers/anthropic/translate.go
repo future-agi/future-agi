@@ -804,6 +804,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 		},
 		Usage:        resp.Usage.toUsage(),
 		SchemaMissed: resp.StopReason == schemaMissed,
+		CallsWhole:   len(toolCalls) > 0 && resp.Content[len(resp.Content)-1].Type != "tool_use",
 	}
 }
 

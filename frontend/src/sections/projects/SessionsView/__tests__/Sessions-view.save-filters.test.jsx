@@ -1,7 +1,8 @@
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
 
 // The Sessions page's filter chips save, as the Trace page's do: Save keeps
@@ -172,6 +173,34 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("the chart over the Sessions list", () => {
+  const TOPIC = "want:0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e";
+
+  it("is of the topic the list is opened on", async () => {
+    window.history.replaceState({}, "", `/?topic=${TOPIC}`);
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter initialEntries={[`/?topic=${TOPIC}`]}>
+            <React.Suspense fallback={null}>
+              <SessionsView />
+            </React.Suspense>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(lastCompareGraph()?.topic).toBe(TOPIC));
+    } finally {
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it("is of every session without one", async () => {
+    renderView();
+    await waitFor(() => expect(lastCompareGraph()).toBeDefined());
+    expect(lastCompareGraph().topic).toBeUndefined();
+  });
+});
+
 describe("Sessions filter chips", () => {
   it("save the filters for this project and hide until they change", async () => {
     renderView();
@@ -204,6 +233,47 @@ describe("Sessions filter chips", () => {
     act(() => lastChips().onClearAll());
     expect(localStorage.getItem(KEY)).toBeNull();
     await waitFor(() => expect(lastToolbar().hasActiveFilter).toBe(false));
+  });
+});
+
+describe("Sessions opened from a link", () => {
+  const SCORED = {
+    column_id: "label-1",
+    display_name: "Resolved",
+    filter_config: {
+      filter_type: "score",
+      filter_op: "equals",
+      filter_value: { source_type: "trace_session" },
+      col_type: "ANNOTATION",
+    },
+  };
+  const openWith = (value) =>
+    window.history.replaceState(
+      {},
+      "",
+      `/dashboard/observe/project-1/sessions?observeLinkFilter=${encodeURIComponent(value)}`,
+    );
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  it("lists what the link asks for from the first request on, shown as a chip", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith(JSON.stringify([SCORED]));
+    renderView();
+    await waitFor(() => expect(lastToolbar()).toBeDefined());
+    expect(harness.toolbar.every((props) => props.hasActiveFilter)).toBe(true);
+    expect(lastChips().extraFilters).toEqual([
+      { ...SCORED, id: "observe-link-0" },
+    ]);
+    // What this browser saved for the project is still there next time.
+    expect(JSON.parse(localStorage.getItem(KEY)).extra_filters).toEqual([COST]);
+  });
+
+  it("keeps the saved filters when the link cannot be read", async () => {
+    localStorage.setItem(KEY, JSON.stringify({ extra_filters: [COST] }));
+    openWith("[not json");
+    renderView();
+    await waitFor(() => expect(lastToolbar()?.hasActiveFilter).toBe(true));
+    expect(lastChips().extraFilters).toHaveLength(0);
   });
 });
 

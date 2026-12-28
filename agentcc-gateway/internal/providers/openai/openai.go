@@ -109,31 +109,36 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := answer.Transport(&http.Transport{
-		MaxIdleConns:        poolSize,
-		MaxIdleConnsPerHost: poolSize,
-		IdleConnTimeout:     90 * time.Second,
-		ForceAttemptHTTP2:   true,
-		DialContext:         cfg.DialContext,
-		Proxy:               cfg.Proxy,
-	})
 	if cfg.SkipTLS {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
 		slog.Warn("TLS verification disabled for provider", "provider", id)
 	}
-
-	checkRedirect := common.ProviderCheckRedirect(cfg.Headers)
-	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: checkRedirect}
+	newClient := func(cfg config.ProviderConfig) *http.Client {
+		var tlsConfig *tls.Config
+		if cfg.SkipTLS {
+			tlsConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // user-opted skip
+		}
+		transport := answer.Transport(&http.Transport{
+			MaxIdleConns:        poolSize,
+			MaxIdleConnsPerHost: poolSize,
+			IdleConnTimeout:     90 * time.Second,
+			ForceAttemptHTTP2:   true,
+			DialContext:         cfg.DialContext,
+			Proxy:               cfg.Proxy,
+			TLSClientConfig:     tlsConfig,
+		})
+		return &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: common.ProviderCheckRedirect(cfg.Headers)}
+	}
+	client := newClient(cfg)
 	decisionClient := client
 	if cfg.DecisionProxy != nil || cfg.DecisionDialContext != nil {
-		decisionTransport := transport.Clone()
+		decision := cfg
 		if cfg.DecisionProxy != nil {
-			decisionTransport.Proxy = cfg.DecisionProxy
+			decision.Proxy = cfg.DecisionProxy
 		}
 		if cfg.DecisionDialContext != nil {
-			decisionTransport.DialContext = cfg.DecisionDialContext
+			decision.DialContext = cfg.DecisionDialContext
 		}
-		decisionClient = &http.Client{Transport: decisionTransport, Timeout: timeout, CheckRedirect: checkRedirect}
+		decisionClient = newClient(decision)
 	}
 
 	return &Provider{
@@ -702,7 +707,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				return
 			}
 
-			if failure, evidence := streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure != nil {
+			var chunk, evidence models.StreamChunk
+			var failure *models.APIError
+			var err error
+			answer.EventInTurn(ctx, len(data), func() {
+				if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey, p.credential(ctx)); failure == nil {
+					err = json.Unmarshal([]byte(data), &chunk)
+				}
+			})
+			if failure != nil {
 				if evidence.Usage != nil || evidence.UpstreamProvider != "" || evidence.ID != "" || evidence.Model != "" {
 					select {
 					case chunks <- evidence:
@@ -713,8 +726,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- failure
 				return
 			}
-			var chunk models.StreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			if err != nil {
 				slog.Warn("failed to parse stream chunk",
 					models.ErrorTypeAttr(err),
 					"provider", p.id,
@@ -738,6 +750,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			case <-ctx.Done():
 				return
 			}
+			answer.Taken(ctx, chunks, len(data))
 		}
 
 		if err := scanner.Err(); err != nil {

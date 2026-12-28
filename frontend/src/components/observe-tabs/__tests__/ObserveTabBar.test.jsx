@@ -16,6 +16,10 @@ import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeader
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
+import {
+  commandScore,
+  useCommandStore,
+} from "src/sections/common/CommandPalette/commandRegistry";
 
 // Creating a view needs edit rights on Observe projects in this workspace.
 const workspace = vi.hoisted(() => ({
@@ -117,6 +121,46 @@ const typeAndSubmit = async (name) => {
   const saveBtn = screen.getByRole("button", { name: /save|create/i });
   fireEvent.click(saveBtn);
 };
+
+describe("ObserveTabBar — Annotation scores", () => {
+  const command = () =>
+    (
+      useCommandStore.getState().sources["observe-annotation-scores"] ?? []
+    ).find((entry) => entry.id === "go.annotation-scores");
+
+  it("is found in the search of commands, by its earlier name too", () => {
+    const onTabChange = vi.fn();
+    const { unmount } = renderWithCtx({ onTabChange, projectName: "Shop" });
+    expect(command()).toMatchObject({
+      label: "Go to Annotation scores",
+      hint: "Shop",
+    });
+    for (const words of ["annotation scores", "score analytics", "feedback"])
+      expect(commandScore(command(), words)).toBeGreaterThan(0);
+    command().run();
+    expect(onTabChange).toHaveBeenCalledWith("score-analytics");
+    unmount();
+    expect(command()).toBeUndefined();
+  });
+
+  it("is not offered where the project has no such tab", () => {
+    renderWithCtx({ projectSource: "simulator" });
+    expect(command()).toBeUndefined();
+  });
+
+  it("brings the open tab into view", () => {
+    const seen = [];
+    Element.prototype.scrollIntoView = function scrollIntoView() {
+      seen.push(this.getAttribute("aria-label"));
+    };
+    try {
+      renderWithCtx({ activeTab: "score-analytics" });
+      expect(seen).toEqual(["Annotation scores"]);
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+});
 
 describe("ObserveTabBar — Query integration", () => {
   beforeEach(() => {
@@ -538,7 +582,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     setTopicsTabOverride(true);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for Support bot: Topics, Ask and Insights tabs · Press T",
     );
   });
 
@@ -547,16 +591,16 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     setTopicsTabOverride(true);
     renderWithCtx();
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for this project: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for this project: Topics, Ask and Insights tabs · Press T",
     );
   });
 
-  it("names Topics, Ask and Reports, with the T hint, for a voice project", async () => {
+  it("names Topics, Ask and Insights, with the T hint, for a voice project", async () => {
     setInsightsHubOverride(true);
     setTopicsTabOverride(true);
     renderWithCtx({ projectSource: "simulator", projectName: "Concierge" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Opens Insights for Concierge: Topics, Ask and Reports · Press T",
+      "Opens the Insights hub for Concierge: Topics, Ask and Insights tabs · Press T",
     );
   });
 
@@ -566,7 +610,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
     capabilities.denied = new Set(["insights"]);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe(
-      "Enterprise feature · Opens Insights for Support bot: Topics, Ask and Reports · Press T",
+      "Enterprise feature · Opens the Insights hub for Support bot: Topics, Ask and Insights tabs · Press T",
     );
   });
 

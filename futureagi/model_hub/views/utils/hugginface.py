@@ -13,6 +13,7 @@ import requests
 import structlog
 from django.db import close_old_connections
 
+from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.models.choices import (
     CellStatus,
     DataTypeChoices,
@@ -191,12 +192,22 @@ def _extract_row_dict(data_dict):
     return {}
 
 
-def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
-    """Build Cell field values for one (row, column), uploading media when needed."""
+def _build_huggingface_cell_fields(
+    row_data, dataset, column, rows, index, usage_scope=None
+):
+    """Build Cell field values for one (row, column), uploading media when needed.
+
+    ``usage_scope`` is the scheduled activity of the import, which the threads that
+    build the cells do not see."""
     col_key = str(column.name)
     value = row_data[col_key] if col_key in row_data else ""
     cell_value_infos = {}
     column_metadata = {}
+
+    def usage_event_id() -> str | None:
+        return activity_event_id(
+            usage_scope, "huggingface_media", dataset.id, column.id, index
+        )
 
     if column.data_type == DataTypeChoices.IMAGE.value:
         try:
@@ -206,6 +217,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 os.getenv("S3_FOR_DATA"),
                 image_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = image_url
             cell_status = CellStatus.PASS.value
@@ -228,6 +240,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 os.getenv("S3_FOR_DATA"),
                 audio_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = audio_url
             cell_status = CellStatus.PASS.value
@@ -251,6 +264,7 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
                 bucket_name=os.getenv("S3_FOR_DATA"),
                 object_key=document_key,
                 org_id=str(dataset.organization_id),
+                usage_event_id=usage_event_id(),
             )
             cell_value = document_url
             cell_value_infos["document_url"] = document_url
@@ -278,10 +292,14 @@ def _build_huggingface_cell_fields(row_data, dataset, column, rows, index):
     }
 
 
-def _build_huggingface_cell_safe(row_data, dataset, column, rows, index):
+def _build_huggingface_cell_safe(
+    row_data, dataset, column, rows, index, usage_scope=None
+):
     try:
         close_old_connections()
-        fields = _build_huggingface_cell_fields(row_data, dataset, column, rows, index)
+        fields = _build_huggingface_cell_fields(
+            row_data, dataset, column, rows, index, usage_scope
+        )
         return Cell(dataset_id=dataset.id, column_id=column.id, **fields)
     except Exception as e:
         traceback.print_exc()
@@ -427,6 +445,7 @@ def process_huggingface_dataset(
                 any_chunk_flushed = True
             chunk_rows = 0
 
+        usage_scope = scheduled_activity()
         with ThreadPoolExecutor(max_workers=10) as executor:
             try:
                 if num_rows > 0:
@@ -442,6 +461,7 @@ def process_huggingface_dataset(
                                     column,
                                     rows,
                                     i,
+                                    usage_scope,
                                 )
                                 futures.append(future)
                             submitted_row_indices.add(i)

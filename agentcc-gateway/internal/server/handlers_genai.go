@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
@@ -563,7 +564,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		answer.holdAll()
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
@@ -847,7 +848,7 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	rc.Response.JoinAnswerParts() // a cached one can be a chat client's
-	out, err := translator.ResponseFromCanonical(rc.Response)
+	out, err := translator.ResponseFromCanonical(withOpenCut(rc, rc.Response))
 	if err != nil {
 		h.setAgentccErrorHeaders(w, rc)
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL",
@@ -1045,7 +1046,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 
 	var respBody []byte
 	var marshalErr error
-	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(canonicalResp) })
+	answerInTurn(ctx, nil, func() { respBody, marshalErr = translator.ResponseFromCanonical(withOpenCut(rc, canonicalResp)) })
 	if marshalErr != nil {
 		status, errBody, ct := translator.ErrorFromCanonical(&models.APIError{
 			Status:  http.StatusInternalServerError,
@@ -1105,7 +1106,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 			admitted, rest, err := awaitCanonicalStreamStart(ctx, chunks, errs)
 			errCh = rest
 			if err == nil {
-				first, prefixes, err = waitForManagedStreamStart(ctx, chunks, rest, false, *admitted)
+				first, prefixes, _, err = waitForStreamStart(ctx, ctx, time.Now(), chunks, rest, false, *admitted)
 			}
 			return err
 		})
@@ -1169,7 +1170,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		capture.holdAll()
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)

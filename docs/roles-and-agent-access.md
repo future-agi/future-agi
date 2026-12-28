@@ -1,9 +1,17 @@
 # Roles and agent access
 
 Roles are fixed to the built-in set below. You assign one of them when you
-invite a user or edit their role. Use `Operator` (organization role) or
-`Workspace Operator` (workspace role) when someone should be able to view and
-run agents without creating, changing or deleting them.
+invite a user or edit their role.
+
+`Operator` (organization role) and `Workspace Operator` (workspace role) are set
+aside for people who run agents without creating, changing or deleting them.
+**Omega Console, where agents run, isn't open to them yet.** Today a `Workspace
+Operator` can look at everything in the workspace, as a `Workspace Viewer` can,
+and cannot change anything there or run agents. To let someone run agents,
+choose `Member` and `Workspace Member`: for Omega Console an organization
+`Operator` stays one in every workspace, whatever the workspace role is. A
+refusal that names the role says "Operators can't ..." or "Viewers can't ...";
+its code is `viewer_read_only` for both.
 
 ## Organization roles
 
@@ -17,20 +25,25 @@ workspace and is capped by the organization role for delegated Console access:
 - **Member**: delegated role in each workspace follows their workspace role
   (`member` for Workspace Admin or Workspace Member; `operator` for Workspace
   Operator; not admitted to Console for Workspace Viewer).
-- **Operator**: run-only organization role; in any workspace where they hold
-  Workspace Operator or higher, delegated Console access is capped at
-  `operator` (view and run agents without creating, changing or deleting them).
+- **Operator**: in any workspace where they hold Workspace Operator or higher,
+  the delegated role is capped at `operator`.
 - **Viewer**: read-only organization role; not admitted to delegated Console
   agent execution.
 
 ## Workspace roles
 
-| Workspace role     | View agents | Run agents | Create, change and delete agents |
-| ------------------ | ----------- | ---------- | -------------------------------- |
-| Workspace Admin    | Yes         | Yes        | Yes                              |
-| Workspace Member   | Yes         | Yes        | Yes                              |
-| Workspace Operator | Yes         | Yes        | No                               |
-| Workspace Viewer   | Yes         | No         | No                               |
+| Workspace role     | View agents | Run agents     | Create, change and delete agents |
+| ------------------ | ----------- | -------------- | -------------------------------- |
+| Workspace Admin    | Yes         | Yes            | Yes                              |
+| Workspace Member   | Yes         | Yes            | Yes                              |
+| Workspace Operator | Yes         | No (see below) | No                               |
+| Workspace Viewer   | Yes         | No             | No                               |
+
+The session exchange signs an `operator` key, and Omega Console itself knows
+what the role may do. The Omega gateway in front of it takes keys of owners,
+admins and members only (`CUSTOMER_ROLES` in
+`services/omega-gateway/src/assertion.mjs`), so the Console page tells an
+operator that the role can't use it.
 
 The backend applies this through `delegation_role`
 (`futureagi/accounts/omega_session.py`), `Level`
@@ -44,4 +57,6 @@ The Invite User and Edit role dialogs (Settings > Members) list each role's
 agent access and state that roles are fixed. The text lives in
 `frontend/src/pages/dashboard/settings/UserManagementV2/constant.js`
 (`ROLE_DESCRIPTIONS`, `FIXED_ROLES_NOTICE`, `WORKSPACE_ROLES_NOTE`); update this
-page and that file together when the role model changes.
+page and that file together when the role model changes. The Console page's own
+words for an operator are `OPERATOR_COPY` in
+`frontend/src/sections/omega/console/console-copy.js`.

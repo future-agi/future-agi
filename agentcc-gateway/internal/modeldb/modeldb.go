@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -71,6 +72,9 @@ type ModelDB struct {
 	// listPrices lets a lookup for a provider answer another vendor's price
 	// (WithListPrices).
 	listPrices bool
+	// byVendor are the databases of ServedBy, nil when no price in the config is
+	// for one vendor only.
+	byVendor map[string]*ModelDB
 }
 
 var (
@@ -109,12 +113,16 @@ func NewWithExtra(bundled, extra map[string]*ModelInfo, overrides map[string]Mod
 // newManagedDB is newWithZero with the managed providers' models over bundled,
 // and keeps the database without them.
 func newManagedDB(bundled, managed map[string]*ModelInfo, overrides map[string]ModelOverride, zero priceDeclarations) *ModelDB {
-	own := newWithZero(bundled, overrides, zero)
+	named := vendorPrices(bundled, overrides, zero)
+	own := withVendorPrices(bundled, overrides, zero, named)
 	if len(managed) == 0 {
 		return own
 	}
-	db := newWithZero(withManaged(bundled, managed), overrides, zero)
+	db := withVendorPrices(withManaged(bundled, managed), overrides, zero, named)
 	db.own = own
+	for vendor, view := range db.byVendor {
+		view.own = own.byVendor[vendor]
+	}
 	return db
 }
 
@@ -712,23 +720,22 @@ func (db *ModelDB) ImageCost(modelID, size, quality string, n int) (float64, boo
 	return 0, false
 }
 
-// ImageTokenCost returns the cost of an image call billed in tokens, as the
-// gpt-image models are: text and image tokens in, image tokens out. Returns
-// 0, false if the model has no token price.
-func (db *ModelDB) ImageTokenCost(modelID string, textIn, imageIn, out int) (float64, bool) {
+// ImageTokens are the tokens of an image call, as the gpt-image models report them.
+type ImageTokens struct{ TextIn, ImageIn, TextOut, ImageOut int }
+
+// ImageTokenCost returns the cost of an image call billed in tokens, as the gpt-image
+// models are. It is 0, false for a model without a price per token of a made image, and for
+// one with a price per image, which stands for all of it.
+func (db *ModelDB) ImageTokenCost(modelID string, used ImageTokens) (float64, bool) {
 	m, ok := db.Get(modelID)
-	if !ok || (m.Pricing.InputPerToken == 0 && m.Pricing.OutputPerImageToken == 0) {
+	if !ok || m.Pricing.OutputPerImageToken <= 0 || m.Pricing.outputPerImageSet || imagePrice(m) > 0 {
 		return 0, false
 	}
-	imageInRate := m.Pricing.InputPerImageToken
-	if imageInRate == 0 {
-		imageInRate = m.Pricing.InputPerToken
-	}
-	outRate := m.Pricing.OutputPerImageToken
-	if outRate == 0 {
-		outRate = m.Pricing.OutputPerToken
-	}
-	return float64(textIn)*m.Pricing.InputPerToken + float64(imageIn)*imageInRate + float64(out)*outRate, true
+	// A rate that the list does not state is that of the other kind of token.
+	imageIn := cmp.Or(m.Pricing.InputPerImageToken, m.Pricing.InputPerToken)
+	textOut := cmp.Or(m.Pricing.OutputPerToken, m.Pricing.OutputPerImageToken)
+	return float64(used.TextIn)*m.Pricing.InputPerToken + float64(used.ImageIn)*imageIn +
+		float64(used.TextOut)*textOut + float64(used.ImageOut)*m.Pricing.OutputPerImageToken, true
 }
 
 // imagePrice is a model's price for one generated image. The table states it

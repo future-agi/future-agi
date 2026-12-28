@@ -89,7 +89,9 @@ func TestACallThatCannotBeReadIsLeftOut(t *testing.T) {
 		{"tool_calls", "", []string{``}, "STOP", []string{call(1, `{}`)}}, // it has no parameters
 		{"tool_calls", "", []string{` `}, "STOP", []string{call(1, `{}`)}},
 		{"tool_calls", "", []string{`{}`}, "STOP", []string{call(1, `{}`)}},
-		{"length", "", []string{``}, "MAX_TOKENS", []string{call(1, `{}`)}},
+		{"length", "", []string{``}, "MAX_TOKENS", nil}, // its parameters can be what is missing
+		{"length", "", []string{``, ``}, "MAX_TOKENS", []string{call(1, `{}`)}},
+		{"length", "", []string{`{}`}, "MAX_TOKENS", []string{call(1, `{}`)}},
 	} {
 		for form, answer := range map[string]string{"plain": plainAnswer(t, tc.finish, tc.text, tc.arguments...), "streamed": streamedAnswer(t, tc.finish, tc.text, tc.arguments...)} {
 			calls := strings.Count(strings.Join(tc.parts, ","), "functionCall")
@@ -173,5 +175,72 @@ func TestACallWithAHighNumberIsNotLost(t *testing.T) {
 	all := streamOf(t, piece(5, "last"), piece(2, "first"), `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
 	if want := `"parts":[{"functionCall":{"id":"c-first","name":"first","args":{"a":1}}},{"functionCall":{"id":"c-last","name":"last","args":{"a":1}}}]`; !strings.Contains(all, want) {
 		t.Errorf("no %s in %s", want, all)
+	}
+}
+
+// With several candidates their pieces come in turn, or beside each other. The answer has
+// the one that came first, as an answer that is not streamed: nothing of the others is
+// mixed into its text or its calls, and only its own end ends it.
+func TestAStreamHasOneCandidate(t *testing.T) {
+	piece := func(candidate int, name, arguments string) string {
+		quoted, _ := json.Marshal(arguments)
+		return fmt.Sprintf(`{"index":%d,"delta":{"tool_calls":[{"index":0,"id":"c%d","function":{"name":%q,"arguments":%s}}]}}`, candidate, candidate, name, quoted)
+	}
+	text := func(candidate int, text string) string {
+		return fmt.Sprintf(`{"index":%d,"delta":{"content":%q}}`, candidate, text)
+	}
+	end := func(candidate int, reason string) string {
+		return fmt.Sprintf(`{"index":%d,"delta":{},"finish_reason":%q}`, candidate, reason)
+	}
+	const usage = `{"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`
+	for name, tc := range map[string]struct {
+		first  int
+		pieces []string // of the first and the other candidate, in turn
+	}{
+		"in turn":            {0, []string{text(0, "I run"), text(1, "Me too"), text(0, " it."), piece(0, "run", `{"a":`), piece(1, "stop", `{"b":`), piece(0, "", `1}`), piece(1, "", `2}`), end(0, "tool_calls"), end(1, "tool_calls")}},
+		"the other ends":     {0, []string{text(0, "I run"), end(1, "stop"), text(0, " it."), piece(0, "run", `{"a":1}`), end(0, "tool_calls"), piece(1, "stop", `{"b":`), end(1, "length")}},
+		"beside each other":  {0, []string{text(0, "I run") + "," + text(1, "Me too"), text(1, "!") + "," + text(0, " it."), piece(0, "run", `{"a":1}`) + "," + piece(1, "stop", `{"b":2}`), end(0, "tool_calls") + "," + end(1, "stop")}},
+		"another number":     {1, []string{text(1, "I run"), text(0, "Me too"), text(1, " it."), piece(1, "run", `{"a":1}`), end(0, "stop"), end(1, "tool_calls")}},
+		"only one, numbered": {3, []string{text(3, "I run"), text(3, " it."), piece(3, "run", `{"a":1}`), end(3, "tool_calls")}},
+	} {
+		var chunks []string
+		for _, p := range tc.pieces {
+			chunks = append(chunks, `{"choices":[`+p+`]}`)
+		}
+		all := streamOf(t, append(chunks, usage)...)
+		said := strings.NewReplacer(`"parts":[{"text":""}]`, "").Replace(all)
+		if strings.Contains(said, "Me too") || strings.Contains(said, `"stop"`) || strings.Count(said, `"finishReason":"STOP"`) != 1 || strings.Count(said, "finishReason") != 1 ||
+			!strings.Contains(said, `{"text":"I run"}`) || !strings.Contains(said, `{"text":" it."}`) ||
+			strings.Count(said, "functionCall") != 1 || !strings.Contains(said, fmt.Sprintf(`{"functionCall":{"id":"c%d","name":"run","args":{"a":1}}}`, tc.first)) || strings.Count(said, "usageMetadata") != 1 {
+			t.Errorf("%s: the stream is %s", name, all)
+		}
+	}
+}
+
+// Some servers stream parallel calls under one number. A new id with a name after a whole
+// call begins another one. A server that writes a new id on each piece has one call.
+func TestTwoCallsUnderOneNumberStayTwo(t *testing.T) {
+	piece := func(index int, id, name, arguments string) string {
+		quoted, _ := json.Marshal(arguments)
+		return fmt.Sprintf(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":%d,"id":%q,"function":{"name":%q,"arguments":%s}}]}}]}`, index, id, name, quoted)
+	}
+	call := func(id, name, args string) string {
+		return fmt.Sprintf(`{"functionCall":{"id":%q,"name":%q,"args":%s}}`, id, name, args)
+	}
+	for name, tc := range map[string]struct {
+		pieces []string
+		want   []string
+	}{
+		"each in one piece":          {[]string{piece(0, "a", "run", `{"n":1}`), piece(0, "b", "stop", `{"n":2}`), piece(0, "c", "run", `{}`)}, []string{call("a", "run", `{"n":1}`), call("b", "stop", `{"n":2}`), call("c", "run", `{}`)}},
+		"each in pieces":             {[]string{piece(0, "a", "run", ``), piece(0, "", "", `{"n":`), piece(0, "", "", `1}`), piece(0, "b", "run", ``), piece(0, "", "", `{"n":2}`)}, []string{call("a", "run", `{"n":1}`), call("b", "run", `{"n":2}`)}},
+		"beside another number":      {[]string{piece(1, "a", "run", `{"n":1}`), piece(0, "b", "run", `{"n":2}`), piece(1, "c", "run", `{"n":3}`)}, []string{call("b", "run", `{"n":2}`), call("a", "run", `{"n":1}`), call("c", "run", `{"n":3}`)}},
+		"a new id on each piece":     {[]string{piece(0, "a", "run", `{"n":`), piece(0, "b", "run", `1`), piece(0, "c", "run", `}`)}, []string{call("a", "run", `{"n":1}`)}},
+		"a new id without a name":    {[]string{piece(0, "a", "run", `{"n":1}`), piece(0, "b", "", ` `)}, []string{call("a", "run", `{"n":1}`)}},
+		"the same id and name again": {[]string{piece(0, "a", "run", `{"n":1}`), piece(0, "a", "run", ``)}, []string{call("a", "run", `{"n":1}`)}},
+	} {
+		all := streamOf(t, append(tc.pieces, `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)...)
+		if want := `"parts":[` + strings.Join(tc.want, ",") + `]`; !strings.Contains(all, want) || !strings.Contains(all, `"finishReason":"STOP"`) {
+			t.Errorf("%s: no %s in %s", name, want, all)
+		}
 	}
 }

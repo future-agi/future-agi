@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -112,6 +113,11 @@ func ProviderFailureAnswer(err error) bool {
 // ErrServerShutdown is the cause of a request context that the gateway's own
 // shutdown deadline ended.
 var ErrServerShutdown = errors.New("server shutdown")
+
+// ErrBatchCut is ErrServerShutdown for an item of a batch: its call still ran when the
+// gateway had to end, or this gateway lost the batch. Nobody gets the answer, so the
+// organization does not pay for the call on Future AGI credits.
+var ErrBatchCut = fmt.Errorf("%w: the batch ends", ErrServerShutdown)
 
 type serverStopKey struct{}
 

@@ -73,6 +73,7 @@ from agentcc.contracts.gateway_admin import (
 )
 from agentcc.mcp_settings import MCP_CREDENTIAL_PLACEHOLDER
 from agentcc.models.mcp_credential import URL_MAX_LENGTH, AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPRegistrationHost
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.services import (
     config_push,
@@ -1528,8 +1529,10 @@ def _locked_oauth_client(credential: AgentccMCPCredential) -> AgentccMCPCredenti
 def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     """Revoke the active org client keyed to each of ``server_ids``; returns
     their ids. An id no client can be keyed to (a managed one, or one a
-    forged config holds) has none. The caller holds the lock, and each
-    revocation is logged once its transaction commits."""
+    forged config holds) has none. The registration host an admin confirmed
+    for such a server is forgotten with it: the yes was for that server. The
+    caller holds the lock, and each revocation is logged once its transaction
+    commits."""
     keys = [
         f"server:{server_id}"
         for server_id in server_ids
@@ -1539,6 +1542,10 @@ def _revoke_server_clients(org: Organization, server_ids, reason: str) -> list:
     ]
     if not keys:
         return []
+    AgentccMCPRegistrationHost.objects.filter(
+        organization=org,
+        server_id__in=[key.removeprefix("server:") for key in keys],
+    ).delete()
     rows = list(
         AgentccMCPCredential.objects.filter(
             organization=org,

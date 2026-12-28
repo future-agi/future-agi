@@ -42,6 +42,13 @@ from agentcc.services import (
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.auth_bridge import SecretRotationRefused
 from agentcc.services.gateway_client import GatewayClientError
+from agentcc.services.key_budget_follow import (
+    follow_key_budget_after_rename,
+    follow_key_budget_on_rotation,
+    key_name_budget_conflict,
+    owner_budget_refusal,
+    prepare_key_budget_before_rename,
+)
 from agentcc.services.key_metadata import (
     KEY_LIMITS,
     KEY_LIMITS_ENFORCED,
@@ -240,6 +247,20 @@ class AgentccAPIKeyViewSet(
                 # True for a key without an expiry too: the new one has none.
                 expiry_copied = data["expires_at"] == source_key.expires_at
 
+            if conflict := key_name_budget_conflict(
+                org,
+                data["name"],
+                allow_name=source_key.name if source_key is not None else None,
+            ):
+                return self._gm.bad_request(conflict)
+            if refusal := owner_budget_refusal(
+                is_gateway_admin(request),
+                org,
+                old_owner=source_key.owner if source_key is not None else "",
+                new_owner=data.get("owner", ""),
+            ):
+                return self._gm.forbidden_response(refusal)
+
             project = None
             if data.get("project_id"):
                 project = AgentccProject.no_workspace_objects.filter(
@@ -386,6 +407,15 @@ class AgentccAPIKeyViewSet(
                     actor=request.user,
                 )
 
+            if source_key is not None:
+                follow_key_budget_on_rotation(
+                    org,
+                    source_key,
+                    api_key,
+                    revoke_rotated_key=revoke_rotated_key,
+                    user=request.user,
+                )
+
             result = AgentccAPIKeySerializer(api_key).data
             result["key"] = raw_key  # Only returned on creation.
             if source_key is not None:
@@ -493,15 +523,48 @@ class AgentccAPIKeyViewSet(
             ):
                 return refusal
 
+            org = getattr(request, "organization", None) or api_key.organization
+            if "name" in data and (
+                conflict := key_name_budget_conflict(
+                    org, data["name"], allow_name=api_key.name
+                )
+            ):
+                return self._gm.bad_request(conflict)
+            if "owner" in data and (
+                refusal := owner_budget_refusal(
+                    is_gateway_admin(request),
+                    org,
+                    old_owner=api_key.owner,
+                    new_owner=data["owner"],
+                )
+            ):
+                return self._gm.forbidden_response(refusal)
+
             # Read first: update_key changes api_key in place.
             before = {field: _key_field_value(api_key, field) for field in data}
+            old_name = api_key.name
+            moved_before = False
+            if (
+                "name" in data
+                and (data["name"] or "").strip() != (old_name or "").strip()
+            ):
+                moved_before = prepare_key_budget_before_rename(
+                    org, api_key, old_name, data["name"], user=request.user
+                )
             api_key = auth_bridge.update_key(api_key, **data)
+            if (
+                not moved_before
+                and "name" in data
+                and (api_key.name or "").strip() != (old_name or "").strip()
+            ):
+                follow_key_budget_after_rename(
+                    org, api_key, old_name, api_key.name, user=request.user
+                )
             changed = sorted(
                 field
                 for field in data
                 if _key_field_value(api_key, field) != before[field]
             )
-            org = getattr(request, "organization", None) or api_key.organization
             if org is not None and changed:
                 from accounts.models.audit_log import AuditAction, AuditScope
                 from tfc.utils.audit import log_audit

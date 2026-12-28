@@ -64,7 +64,14 @@ vi.mock("src/api/project/project-detail", () => ({
   }),
 }));
 vi.mock("../LLMTracing/common", () => ({
+  PROJECT_SWITCHER_LIMIT: 50,
   useProjectList: () => ({ data: [], isLoading: false }),
+  useProjectSwitcherPage: () => ({
+    data: { projects: [] },
+    isLoading: false,
+    isFetching: false,
+    isPlaceholderData: false,
+  }),
   DOC_LINKS: {
     llmTracing: "https://example.test/tracing",
     sessions: "https://example.test/sessions",
@@ -94,7 +101,10 @@ vi.mock("src/utils/axios", () => ({
     },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid={icon} />,
 }));
@@ -114,9 +124,6 @@ vi.mock("../SharedComponents", () => {
 });
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("src/sections/project/TagEditor", () => ({ default: () => null }));
-vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
-  default: () => ({ canEdit: true, canDelete: true }),
-}));
 vi.mock("../../project-detail/ConfigureProject", () => ({
   default: (props) => {
     h.configureProps = props;
