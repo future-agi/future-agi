@@ -67,4 +67,14 @@ describe("Observe search width on a phone", () => {
     expect(style.minWidth).toBe("140px");
     expect(style.flexShrink).toBe("1");
   });
+
+  it("shows words that fit beside its icon at 140px", () => {
+    render(<InputOutputSearch value="" onChange={() => {}} />);
+    // Measured in the browser: 88px are left, and "Search input or output"
+    // takes 120px. A screen reader still hears it in full.
+    const field = screen.getByRole("textbox", {
+      name: "Search input or output",
+    });
+    expect(field).toHaveAttribute("placeholder", "Input or output");
+  });
 });

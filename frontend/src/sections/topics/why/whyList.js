@@ -574,18 +574,29 @@ export function rowChip(row, snapshot = null) {
   return saysAlready(row.headline, word) ? null : word;
 }
 
+// A change last seen to hold longer ago than this is not said to hold now:
+// the project went quiet, or its explanation is too old to be checked.
+const TRUTH_FRESH_MS = 2 * 24 * 60 * 60 * 1000;
+
 /**
  * Whether the change has held since it was saved, as a row says it:
- * "Recovered on Dec 3", or "Still true". Null when not known, and for a
- * noise row, where there was no change to hold.
+ * "Recovered on Dec 3", or "Still true on Dec 27", the day newer readings
+ * last showed it. Null when none did since it was saved or in the last two
+ * days, when not known, and for a noise row, where there was no change to
+ * hold.
  */
-export function truthNote(row) {
+export function truthNote(row, now = Date.now()) {
   const recovered = snapshotNotes(row).find((n) => n.key === "recovered");
   if (recovered) return recovered;
-  if (row?.truth_status === "still_true" && row.family !== "noise") {
+  const checked = timeOf(row?.truth_checked_at);
+  const seen =
+    checked !== null &&
+    checked > (timeOf(row?.snapshot_at) ?? checked) &&
+    now - checked <= TRUTH_FRESH_MS;
+  if (row?.truth_status === "still_true" && row.family !== "noise" && seen) {
     return {
       key: "still_true",
-      text: "Still true",
+      text: `Still true on ${formatWhen(row.truth_checked_at).split(",")[0]}`,
       tip: "The number has not gone back since this was saved",
     };
   }

@@ -811,6 +811,25 @@ export const useRemoveQueueItem = () => {
   });
 };
 
+/** How many answers go, and how many stay, when these items are removed: read
+ * anew each time somebody is asked. */
+export const useQueueRemovalCounts = (queueId, itemIds, { enabled }) =>
+  useQuery({
+    queryKey: ["queue-removal-counts", queueId, itemIds],
+    queryFn: () =>
+      axios
+        .post(annotationQueueEndpoints.bulkRemoveItems(queueId), {
+          item_ids: itemIds,
+          dry_run: true,
+        })
+        .then((response) => response.data?.result),
+    enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+
 export const useBulkRemoveQueueItems = () => {
   const queryClient = useQueryClient();
   return useMutation({
