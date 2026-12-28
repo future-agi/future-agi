@@ -52,6 +52,10 @@ export const withEnv =
       : reply(404, { detail: "This environment was not found." });
   };
 
+/** The number behind a version id; the fallback without one. */
+export const numberOf = (env, piece, id, fallback) =>
+  env[`${piece}Versions`].find((one) => one.id === id)?.n ?? fallback;
+
 /** `{id, label}` of a pinned version. */
 export const pin = (env, piece, n) => {
   const version = n ? versionOf(env, piece, n) : null;

@@ -8,6 +8,9 @@ const LIVE = new Set(["queued", "in_progress"]);
 const NOT_SCORED = new Set(["queued", "in_progress", "cancelled", "error"]);
 
 const outcomeOf = (env, run, scenario, trial, place) => {
+  // An epoch's check run says how many trials of each scenario passed.
+  if (run.passes)
+    return trial <= run.passes[scenario.key] ? "passed" : "failed";
   if (run.finished != null && place >= run.finished) {
     if (run.state !== "running") return "cancelled";
     return place < run.finished + (run.live ?? 0) ? "in_progress" : "queued";

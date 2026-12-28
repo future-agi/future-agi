@@ -118,6 +118,7 @@ const environment = (key, spec) => ({
   status: "completed",
   stage: "completed",
   runs: [],
+  checkRuns: [],
   sourceKind: "github",
   ...spec,
 });
@@ -784,9 +785,14 @@ export const envById = (id) => ENVIRONMENTS.find((env) => env.id === id);
 export const envByRunTest = (id) =>
   ENVIRONMENTS.find((env) => env.runTestId === id);
 export const envOfRun = (runId) =>
-  ENVIRONMENTS.find((env) => env.runs.some((one) => one.id === runId));
+  ENVIRONMENTS.find((env) =>
+    [...env.runs, ...env.checkRuns].some((one) => one.id === runId),
+  );
 export const runById = (runId) =>
-  envOfRun(runId)?.runs.find((one) => one.id === runId);
+  [
+    ...(envOfRun(runId)?.runs ?? []),
+    ...(envOfRun(runId)?.checkRuns ?? []),
+  ].find((one) => one.id === runId);
 /** The version of a piece by its number; the newest without one. */
 export const versionOf = (env, piece, n) => {
   const list = env[`${piece}Versions`];

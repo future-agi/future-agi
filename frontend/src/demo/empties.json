@@ -1,214 +1,8 @@
 {
-  "get /accounts/2fa/status/": {
-    "two_factor_enabled": false,
-    "methods": {
-      "totp": {
-        "enabled": false,
-        "confirmed_at": null
-      },
-      "passkey": {
-        "enabled": false,
-        "count": 0
-      }
-    },
-    "recovery_codes_remaining": null
-  },
-  "get /accounts/credentials-since-invite/": {
-    "since": null,
-    "mailbox_confirmed": false,
-    "items": []
-  },
-  "get /accounts/get-user-profile-details/": {
-    "name": null,
-    "email": "",
-    "org_name": null
-  },
-  "get /accounts/key/get_secret_keys/": {
-    "status": true,
-    "result": {
-      "metadata": {
-        "total_rows": 0,
-        "total_pages": 1,
-        "page_number": 0,
-        "page_size": 0
-      },
-      "table": []
-    }
-  },
-  "get /accounts/passkeys/": [],
-  "get /agentcc/connectors/catalog/": {
-    "count": 0,
-    "next": null,
-    "previous": null,
-    "total_pages": 1,
-    "current_page": 1,
-    "results": [],
-    "catalog": {
-      "version": "",
-      "sha256": "",
-      "source_commit": ""
-    }
-  },
-  "get /agentcc/gateways/{id}/config/": {
-    "status": true,
-    "result": {
-      "providers": {},
-      "gateway": {
-        "status": ""
-      }
-    }
-  },
-  "get /agentcc/gateways/{id}/mcp-status/": {
-    "status": true,
-    "result": {
-      "enabled": false,
-      "sessions": 0,
-      "tools": 0,
-      "resources": 0,
-      "prompts": 0,
-      "servers": []
-    }
-  },
-  "get /agentcc/gateways/{id}/providers/": {
-    "status": true,
-    "result": {
-      "providers": []
-    }
-  },
-  "get /agentcc/managed-models/": {
-    "status": true,
-    "result": {
-      "available": false,
-      "enabled": false,
-      "balance_usd": null
-    }
-  },
-  "get /agentcc/org-configs/active/": {
-    "count": 0,
-    "results": []
-  },
-  "get /falcon-ai/conversations/": {
-    "status": true,
-    "results": [],
-    "total": 0,
-    "limit": 0,
-    "offset": 0,
-    "has_more": false
-  },
-  "get /falcon-ai/mcp-connectors/": {
-    "status": true,
-    "results": []
-  },
-  "get /falcon-ai/skills/": {
-    "status": true,
-    "results": []
-  },
-  "get /integrations/connections/": {
-    "status": true,
-    "result": {
-      "metadata": {
-        "total_count": 0,
-        "current_page": 1,
-        "page_size": 0,
-        "total_pages": 1
-      },
-      "connections": []
-    }
-  },
-  "get /model-hub/annotation-queues/": {
-    "count": 0,
-    "results": []
-  },
-  "get /model-hub/dataset-folders/": {
-    "status": true,
-    "result": {
-      "folders": [],
-      "all_count": 0,
-      "no_folder_count": 0,
-      "starred_count": 0
-    }
-  },
-  "get /model-hub/develops/get-datasets/": {
-    "status": true,
-    "result": {
-      "datasets": [],
-      "total_pages": 1,
-      "total_count": 0
-    }
-  },
-  "get /model-hub/knowledge-base/get/": {
-    "status": true,
-    "result": {}
-  },
-  "get /model-hub/knowledge-base/readiness/": {
-    "status": true,
-    "result": {
-      "ready": false,
-      "message": ""
-    }
-  },
-  "get /model-hub/prompt-executions/": {
-    "count": 0,
-    "results": []
-  },
-  "get /model-hub/prompt-folders/": {
-    "status": true,
-    "result": []
-  },
-  "get /model-hub/skills/contexts/capabilities/": {
-    "status": true,
-    "result": {
-      "campaigns_enabled": false
-    }
-  },
-  "get /simulate/agent-definitions/": {
-    "count": 0,
-    "next": null,
-    "previous": null,
-    "total_pages": 1,
-    "current_page": 1,
-    "results": []
-  },
-  "get /simulate/agents/connect/availability/": {},
-  "get /simulate/api/agent-fix-runs/": {
-    "count": 0,
-    "next": null,
-    "previous": null,
-    "total_pages": 1,
-    "current_page": 1,
-    "results": [],
-    "environment_counts": {},
-    "environments": []
-  },
   "get /simulate/api/agent-prompt-optimiser/": {
     "count": 0,
     "next": null,
     "previous": null,
-    "results": []
-  },
-  "get /simulate/api/harness-environments/": {
-    "count": 0,
-    "next": null,
-    "previous": null,
-    "total_pages": 1,
-    "current_page": 1,
-    "results": [],
-    "status_counts": {
-      "reading": 0,
-      "reading_sources": 0,
-      "applying_sources": 0,
-      "source_failed": 0,
-      "needs_review": 0,
-      "awaiting_approval": 0,
-      "needs_input": 0,
-      "building": 0,
-      "running": 0,
-      "completed": 0,
-      "failed": 0
-    },
-    "listed_total": 0
-  },
-  "get /simulate/api/harness-releases/": {
     "results": []
   },
   "get /simulate/api/harness-releases/catalogue/": {
@@ -224,36 +18,6 @@
       "release": []
     }
   },
-  "get /simulate/api/rl-ui/workspace/runs/": {
-    "count": 0,
-    "page": 1,
-    "page_size": 0,
-    "environments": [],
-    "results": []
-  },
-  "get /simulate/run-tests/": {
-    "results": []
-  },
-  "get /simulate/scenarios/": {
-    "results": []
-  },
-  "get /simulate/v3/test-executions/{test_execution_id}/live/trials/{call_execution_id}/": {
-    "turns": [],
-    "subgoals": [],
-    "evals": [],
-    "recording": null,
-    "listen": {
-      "available": false
-    },
-    "final": false
-  },
-  "get /tracer/alerts/": {
-    "status": true,
-    "result": {
-      "alerts": []
-    }
-  },
-  "get /tracer/dashboard/": [],
   "get /tracer/eval-task/list_eval_tasks_with_project_name/": {
     "status": true,
     "result": {
@@ -303,10 +67,6 @@
       "table": []
     }
   },
-  "get /tracer/project/project_sdk_code/": {
-    "count": 0,
-    "results": []
-  },
   "get /tracer/saved-views/": {
     "status": true,
     "result": {
@@ -318,29 +78,9 @@
       }
     }
   },
-  "get /tracer/user-alerts/list_monitors/": {
-    "status": true,
-    "result": {
-      "column_config": [],
-      "table": [],
-      "metadata": {
-        "total_rows": 0,
-        "total_pages": 1
-      }
-    }
-  },
   "get /tracer/users/get_code_example/": {
     "status": true,
     "result": ""
-  },
-  "get /usage/v2/notifications/": {
-    "status": true,
-    "result": {
-      "banners": []
-    }
-  },
-  "post /accounts/handoff/ws-ticket/": {
-    "ticket": ""
   },
   "post /model-hub/eval-templates/list-charts/": {
     "status": true,
@@ -350,35 +90,6 @@
       "query_status": "complete",
       "query_sampled": false,
       "data_stale": false
-    }
-  },
-  "post /model-hub/eval-templates/list/": {
-    "status": true,
-    "result": {
-      "items": [],
-      "total": 0,
-      "page": 1,
-      "page_size": 0
-    }
-  },
-  "post /model-hub/get-eval-template-names": {
-    "status": true,
-    "result": []
-  },
-  "post /model-hub/skills/search/": {
-    "status": true,
-    "result": {
-      "count": 0,
-      "page": 1,
-      "page_size": 0,
-      "total_pages": 1,
-      "results": [],
-      "stats": {
-        "total": 0,
-        "in_production": 0,
-        "fetches_7d": 0,
-        "my_drafts": 0
-      }
     }
   },
   "post /tracer/users/": {

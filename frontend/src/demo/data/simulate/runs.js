@@ -17,10 +17,11 @@ import {
   scenarioRowsOf,
   summaryOf,
 } from "../world/results";
+import { sandboxLog } from "./sandboxLog";
 import { analyticsOf } from "./runAnalytics";
 import { conversationOf } from "./callTranscript";
 import { facetsOf, filterCalls, groupsOf } from "./callFilters";
-import { defaultsOf, pin, parse, withEnv } from "./shared";
+import { defaultsOf, pin, parse, withEnv, numberOf } from "./shared";
 import { executionOf, runListItem } from "./runRow";
 
 const missing = () => reply(404, { detail: "This run was not found." });
@@ -186,9 +187,40 @@ const listCalls = withRun((env, run, { query }) => {
   };
 });
 
+const runLog = (env, run) => {
+  const calls = callsOf(env, run);
+  const done = calls.filter((call) => call.completed_at);
+  return sandboxLog({
+    id: `sample-run-${run.n}`,
+    scope: "run",
+    title: `Run ${run.n}`,
+    startedAt: run.startedAt,
+    finishedAt: run.completedAt ?? null,
+    outcome: { failed: "failed", cancelled: "stopped" }[run.state],
+    steps: [
+      { id: "start", name: "Start", lines: [`Started ${env.name}`] },
+      {
+        id: "scenarios",
+        name: "Run scenarios",
+        running: !run.completedAt,
+        lines: done.map((call) => `${call.scenario}: ${call.outcome}`),
+      },
+      ...(run.completedAt
+        ? [
+            {
+              id: "score",
+              name: "Score",
+              lines: [`${done.length} of ${calls.length} scored`],
+            },
+          ]
+        : []),
+    ],
+  });
+};
+
 const findCall = (id) => {
   for (const env of ENVIRONMENTS) {
-    for (const run of env.runs) {
+    for (const run of [...env.runs, ...env.checkRuns]) {
       const call = callsOf(env, run).find((one) => one.id === id);
       if (call) return { env, run, call };
     }
@@ -427,9 +459,6 @@ const cancel = withRun((env, run) => {
   return { success: true, message: "Run stopped", test_execution_id: run.id };
 });
 
-const numberOf = (env, piece, id, fallback) =>
-  env[`${piece}Versions`].find((one) => one.id === id)?.n ?? fallback;
-
 export const startRun = (env, body = {}) => {
   const now = defaultsOf(env);
   const picks = {
@@ -663,12 +692,24 @@ export const runRoutes = [
       reliability: reliabilityOf(env, run),
     })),
   ),
+  on(
+    "get /simulate/test-executions/{test_execution_id}/grader-agreement/",
+    withRun((env, run) => ({ test_execution_id: run.id, graders: [] })),
+  ),
   moving("get /simulate/test-executions/{test_execution_id}/kpis/", kpis),
   on(
     "get /simulate/v3/test-executions/{test_execution_id}/resume-plan/",
     resumePlan,
   ),
+  on(
+    "get /simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+    withRun(runLog),
+  ),
   on("get /simulate/v3/test-executions/{test_execution_id}/traces/", traces),
+  // No hand-offs between workers in the sample agents.
+  on("get /simulate/v3/call-executions/{call_execution_id}/workers/", () =>
+    reply(204, null),
+  ),
   on(
     "get /simulate/v3/test-executions/{test_execution_id}/cost/",
     withRun(costOf),

@@ -61,7 +61,7 @@ export const analyticsOf = (env, run) => {
   });
   const csats = done.map((call) => call.csat);
   const latencies = done.map((call) => call.latency_ms);
-  const satisfied = csats.filter((v) => v >= 7).length;
+  const satisfied = csats.filter((v) => v >= 8).length;
   const target = 1500;
   const slow = latencies.filter((v) => v >= target).length;
   const slot = (key) => ({
@@ -89,7 +89,7 @@ export const analyticsOf = (env, run) => {
   const ranked = (key) =>
     [...done]
       .sort((a, b) => b[key] - a[key])
-      .slice(0, 5)
+      .slice(0, 8)
       .map((call, i) => ({
         rank: i + 1,
         id: call.id,
@@ -114,8 +114,39 @@ export const analyticsOf = (env, run) => {
     (row) => before.has(row.key) && row.scored,
   );
   const cost = summary.cost_cents.total_value;
-  const evals = done.flatMap((call) => call.evaluations);
-  const passedEvals = evals.filter((one) => one.passed).length;
+  const voice = env.type === "voice";
+  const average = (key) => {
+    const values = done.map((call) => call[key]).filter((v) => v != null);
+    return values.length
+      ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) /
+          10
+      : null;
+  };
+  const costPart = (key) => {
+    const values = done
+      .map((call) => call.cost_breakdown_cents[key])
+      .filter((v) => v != null);
+    return {
+      total: values.length
+        ? Math.round(values.reduce((a, b) => a + b, 0) * 100) / 100
+        : null,
+      measured: values.length,
+      calls: calls.length,
+    };
+  };
+  const costParts = Object.fromEntries(
+    ["stt", "llm", "tts", "storage", "customer"].map((key) => [
+      key,
+      costPart(key),
+    ]),
+  );
+  const costSum = ["llm", "tts", "stt"].reduce(
+    (sum, key) => sum + (costParts[key].total ?? 0),
+    0,
+  );
+  const goodCalls = done.filter((call) =>
+    call.evaluations.every((one) => one.passed),
+  ).length;
   return {
     dashboard: {
       metrics: [
@@ -130,17 +161,31 @@ export const analyticsOf = (env, run) => {
             : null,
           "number",
         ),
-        metric("latency", "Average reply time", summary.latency.average, "ms"),
+        metric("trial_pass", "Trial pass", rate, "percent", summary.measured),
+        metric("drop_off", "Drop-off", done.length ? 0 : null, "percent"),
         metric(
-          "duration",
-          "Average length",
-          summary.duration.average,
-          "seconds",
+          "cost_per_pass",
+          "Cost / pass",
+          outcomes.passed ? cost / outcomes.passed : null,
+          "cents",
         ),
-        metric("cost", "Cost", cost, "cents"),
+        metric("total", "Total calls", calls.length, "number"),
+        metric("agent_latency", "Agent latency", summary.latency.average, "ms"),
+        ...(voice
+          ? [
+              metric(
+                "stop",
+                "Agent stop latency",
+                average("avg_stop_time_after_interruption"),
+                "ms",
+              ),
+            ]
+          : []),
+        metric("duration", "Avg duration", summary.duration.average, "seconds"),
+        metric("turns", "Avg turns", average("turn_count"), "number"),
       ],
       breakdowns: [
-        breakdown("outcome", "Outcome", [
+        breakdown("goal_outcome", "Goal outcome", [
           ["Passed", outcomes.passed, ["passed"]],
           ["Failed", outcomes.failed, ["failed"]],
           [
@@ -148,6 +193,10 @@ export const analyticsOf = (env, run) => {
             outcomes.cancelled + outcomes.queued + outcomes.in_progress,
             ["cancelled"],
           ],
+        ]),
+        breakdown("disconnection", "How calls ended", [
+          ["Customer ended the call", done.length],
+          ["Not finished", calls.length - done.length],
         ]),
       ],
       voice_slos: [],
@@ -174,8 +223,8 @@ export const analyticsOf = (env, run) => {
         value: summary.latency[`p${p}`],
       })),
       distributions: [
-        { key: "latency", ...slot("latency") },
-        { key: "duration", ...slot("duration") },
+        { key: "latency_ms", ...slot("latency") },
+        { key: "duration_seconds", ...slot("duration") },
       ],
       csat: {
         bins: binned(
@@ -210,13 +259,17 @@ export const analyticsOf = (env, run) => {
         at_or_above_target_percent: percent(slow, latencies.length),
       },
       pipeline_cost: [
-        {
-          key: "llm",
-          label: "LLM",
-          total_cents: cost,
-          share: cost ? 100 : null,
-        },
-      ],
+        ["llm", "LLM"],
+        ["tts", "TTS"],
+        ["stt", "STT"],
+      ].map(([key, label]) => ({
+        key,
+        label,
+        total_cents: costParts[key].total,
+        share: costParts[key].total
+          ? share(costParts[key].total, costSum)
+          : null,
+      })),
       tools: {
         total_invocations: volume.reduce(
           (sum, one) => sum + one.invocations,
@@ -224,16 +277,16 @@ export const analyticsOf = (env, run) => {
         ),
         total_tools: volume.length,
         volume,
-        failures: [],
+        failures: volume,
       },
       slowest_tasks: ranked("duration_seconds"),
       most_expensive_tasks: ranked("cost_cents"),
       unavailable_features: [],
       evaluation_summary: {
         graders: env.evals.length,
-        passed: passedEvals,
-        measured: evals.length,
-        pass_rate: percent(passedEvals, evals.length),
+        passed: goodCalls,
+        measured: done.length,
+        pass_rate: percent(goodCalls, done.length),
         errored_checks: 0,
       },
       use_case_risk: [...new Set(calls.map((call) => call.goal))].map(
@@ -299,5 +352,62 @@ export const analyticsOf = (env, run) => {
         scenario_key: row.key,
       }))
       .sort((a, b) => a.pass_rate - b.pass_rate),
+    turn_distribution: [...Map.groupBy(done, (call) => call.turn_count)]
+      .sort(([a], [b]) => a - b)
+      .map(([turn_count, list]) => ({ ...countOutcomes(list), turn_count })),
+    evaluations: env.evals.map((one) => {
+      const scored = done.map((call) =>
+        call.evaluations.find((result) => result.id === one.id),
+      );
+      const passed = scored.filter((result) => result.passed).length;
+      return {
+        id: one.id,
+        name: one.name,
+        passed,
+        failed: scored.length - passed,
+        measured: scored.length,
+        errored: 0,
+        input_missing: 0,
+        missing: calls.length - scored.length,
+        pass_rate: percent(passed, scored.length),
+        average_score: scored.length
+          ? Math.round(
+              (scored.reduce((sum, result) => sum + result.score, 0) /
+                scored.length) *
+                100,
+            ) / 100
+          : null,
+        required: Boolean(one.required),
+      };
+    }),
+    failure_breakdown: [
+      ...Map.groupBy(
+        calls.filter((call) => call.outcome === "failed"),
+        (call) => call.outcome_reason,
+      ),
+    ].map(([reason, list]) => ({
+      reason,
+      failures: list.length,
+      share: share(list.length, outcomes.failed),
+    })),
+    distributions: {
+      duration_seconds: summary.duration,
+      latency_ms: summary.latency,
+      tokens: summary.tokens,
+      cost_cents: summary.cost_cents,
+    },
+    cost_breakdown_cents: costParts,
+    provider_breakdown: voice ? [{ ...summary, provider: "vapi" }] : [],
+    modality_breakdown: [{ ...summary, modality: voice ? "voice" : "text" }],
+    trends: newestFirst(env.runs)
+      .filter((one) => one.n <= run.n)
+      .slice(0, 10)
+      .reverse()
+      .map((one) => ({
+        ...summaryOf(callsOf(env, one)),
+        execution_id: one.id,
+        started_at: one.startedAt,
+        excluded_not_comparable: 0,
+      })),
   };
 };

@@ -60,12 +60,14 @@ const listPersonas = ({ query }) => {
   );
   const limit = Number(query.limit ?? query.page_size) || 25;
   const page = Number(query.page) || 1;
-  return {
+  const answer = {
     count: rows.length,
     next: null,
     previous: null,
     results: rows.slice((page - 1) * limit, page * limit),
   };
+  // Screens read the list both bare and under `result`.
+  return { ...answer, status: true, result: { ...answer, current_page: page } };
 };
 const createPersona = ({ body }) => {
   const one = {

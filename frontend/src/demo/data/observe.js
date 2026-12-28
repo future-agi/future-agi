@@ -3,15 +3,27 @@ import { DAY, HOUR, MINUTE, ago, chance, uid } from "../ids";
 import { on, reply } from "../router";
 import { STORE_SCENARIOS } from "./world/storeScenarios";
 import { CLINIC_SCENARIOS } from "./world/otherScenarios";
-import { PERSONAS } from "./world/people";
+import { AGENT_IDS, PERSONAS } from "./world/people";
 
 export const ENV_PROJECTS = {
   store: { id: uid("project:store"), name: "store-support-live" },
   clinic: { id: uid("project:clinic"), name: "clinic-line-live" },
 };
 const PROJECTS = [
-  { ...ENV_PROJECTS.store, asks: STORE_SCENARIOS, kind: "chat", daily: 220 },
-  { ...ENV_PROJECTS.clinic, asks: CLINIC_SCENARIOS, kind: "voice", daily: 64 },
+  {
+    ...ENV_PROJECTS.store,
+    asks: STORE_SCENARIOS,
+    kind: "chat",
+    daily: 220,
+    agent: { id: AGENT_IDS.store, name: "Store support agent" },
+  },
+  {
+    ...ENV_PROJECTS.clinic,
+    asks: CLINIC_SCENARIOS,
+    kind: "voice",
+    daily: 64,
+    agent: { id: AGENT_IDS.clinic, name: "Appointment line" },
+  },
 ];
 const projectById = (id) => PROJECTS.find((one) => one.id === id);
 
@@ -149,13 +161,130 @@ const projectDetail = ({ params }) => {
           config: [],
           session_config: [],
           tags: [],
+          model_type: "GenerativeLLM",
+          sampling_rate: 1,
+          has_traces: true,
+          linked_agent: project.agent,
           created_at: ago(60 * DAY),
         },
       }
     : reply(404, { detail: "This project was not found." });
 };
 
+const COLUMNS = [
+  ["trace_name", "Trace Name"],
+  ["input", "Input"],
+  ["output", "Output"],
+  ["start_time", "Timestamp"],
+  ["status", "Status"],
+  ["latency", "Latency"],
+  ["total_tokens", "Tokens"],
+  ["cost", "Cost"],
+].map(([id, name]) => ({ id, name, is_visible: true }));
+
+const listTraces = ({ query, body }) => {
+  const ask = { ...query, ...body };
+  const project = projectById(ask.project_id) ?? PROJECTS[0];
+  const rows = tracesOf(project);
+  const size = Number(ask.page_size) || 25;
+  const page = Number(ask.page_number) || 0;
+  return {
+    status: true,
+    result: {
+      metadata: {
+        total_rows: rows.length,
+        has_more: (page + 1) * size < rows.length,
+        query_complete: true,
+        query_status: "complete",
+        query_exact: true,
+      },
+      table: rows.slice(page * size, (page + 1) * size),
+      config: COLUMNS,
+    },
+  };
+};
+
+const spanOf = (trace, name, type, parent, more = {}) => ({
+  id: uid(`${trace.id}:${name}`),
+  trace: trace.id,
+  project: trace.project_id,
+  name,
+  observation_type: type,
+  parent_span_id: parent,
+  start_time: trace.start_time,
+  end_time: trace.end_time,
+  latency_ms: trace.latency_ms,
+  status: trace.status,
+  input: trace.input,
+  output: trace.output,
+  span_attributes: {},
+  span_events: [],
+  ...more,
+});
+
+const traceDetail = ({ params }) => {
+  const trace = PROJECTS.flatMap(tracesOf).find((one) => one.id === params.id);
+  if (!trace) return reply(404, { detail: "This trace was not found." });
+  const root = spanOf(trace, "conversation", "agent", null);
+  const answer = spanOf(trace, "reply", "llm", root.id, {
+    latency_ms: Math.round(trace.latency_ms * 0.8),
+    total_tokens: trace.total_tokens,
+    cost: trace.cost,
+  });
+  const entry = (observation_span, children = []) => ({
+    observation_span,
+    children,
+    eval_scores: [],
+    annotations: [],
+  });
+  return {
+    status: true,
+    result: {
+      trace: { ...trace, project: trace.project_id },
+      observation_spans: [entry(root, [entry(answer)])],
+      summary: {
+        total_spans: 2,
+        total_tokens: trace.total_tokens,
+        total_cost: trace.cost,
+        total_duration_ms: trace.latency_ms,
+      },
+      graph: {},
+      issues: [],
+    },
+  };
+};
+
+const traceGraph = ({ query, body }) => {
+  const ask = { ...query, ...body };
+  const project = projectById(ask.project_id) ?? PROJECTS[0];
+  const byDay = Map.groupBy(tracesOf(project), (one) =>
+    one.start_time.slice(0, 10),
+  );
+  return {
+    status: true,
+    result: {
+      metric_name: "latency",
+      data: [...byDay].reverse().map(([day, list]) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value: Math.round(
+          list.reduce((sum, one) => sum + one.latency, 0) / list.length,
+        ),
+        primary_traffic: list.length,
+      })),
+      query_complete: true,
+      query_exact: true,
+      query_status: "complete",
+      query_provenance: "exact_snapshot",
+      query_sampled: false,
+    },
+  };
+};
+
 export const observeRoutes = [
+  on("get /tracer/trace/list_traces_of_session/", listTraces),
+  on("post /tracer/trace/list_traces_of_session/", listTraces),
+  on("post /tracer/trace/get_graph_methods/", traceGraph),
+  on("get /tracer/trace/{id}/", traceDetail),
   on("get /tracer/project/list_projects/", listProjects),
   on("get /tracer/project/{id}/", projectDetail),
   on("get /tracer/users/", listUsers),

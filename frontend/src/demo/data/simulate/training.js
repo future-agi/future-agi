@@ -410,7 +410,7 @@ const attemptDetail = withAttempt((one) => {
     replay: [
       { role: "customer", text: scenario.opening },
       ...scenario.tools.slice(0, 2).map((tool) => ({
-        role: "agent",
+        role: "tool",
         tool,
         arguments: { order_number: "48213" },
         ok: true,

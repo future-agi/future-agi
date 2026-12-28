@@ -1,7 +1,7 @@
 /* Epochs: attempts to improve an agent from a run's failures. Epoch 3 made
    agent v4, which the version list and the later runs also show. */
-import { DAY, HOUR, MINUTE, ago, newId, nowIso, uid } from "../../ids";
-import { store, runById, versionOf } from "./environments";
+import { DAY, MINUTE, ago, newId, nowIso, uid } from "../../ids";
+import { envOfRun, runById, store, versionOf } from "./environments";
 import { membersOf } from "./members";
 import { callsOf, scenarioRowsOf } from "./results";
 
@@ -42,12 +42,12 @@ export const EPOCHS = [
       candidate("e1", 1, {
         summary: "Adds a reminder to check the policy",
         outcome: "rejected",
-        target: [40, 53],
+        target: [39, 53],
         heldBack: [50, 50],
         checks: [
           PASS("static"),
-          PASS("target", "8 of 15, was 6"),
-          FAIL("held-back", "3 of 6, no better than before"),
+          PASS("target", "19 of 36, was 14"),
+          FAIL("held-back", "9 of 18, no better than before"),
           SKIP("must-pass"),
         ],
         spent: 41,
@@ -56,12 +56,12 @@ export const EPOCHS = [
       candidate("e1", 2, {
         summary: "Asks for the delivery date first",
         outcome: "rejected",
-        target: [40, 47],
+        target: [39, 47],
         heldBack: [50, 33],
         checks: [
           PASS("static"),
-          PASS("target", "7 of 15, was 6"),
-          FAIL("held-back", "2 of 6, was 3"),
+          PASS("target", "17 of 36, was 14"),
+          FAIL("held-back", "6 of 18, was 9"),
           SKIP("must-pass"),
         ],
         spent: 38,
@@ -84,7 +84,7 @@ export const EPOCHS = [
     base: 3,
     state: "ready",
     spent: 131,
-    startedAt: ago(5 * DAY + 2 * HOUR),
+    startedAt: ago(5 * DAY + 48 * MINUTE),
     finishedAt: ago(5 * DAY),
     causes: [
       "The agent agrees to a return before it reads the final sale flag.",
@@ -96,11 +96,11 @@ export const EPOCHS = [
         summary: "Lists the refund rules in the prompt",
         outcome: "rejected",
         target: [33, 58],
-        heldBack: [40, 60],
+        heldBack: [42, 58],
         checks: [
           PASS("static"),
-          PASS("target", "7 of 12, was 4"),
-          PASS("held-back", "3 of 5, was 2"),
+          PASS("target", "14 of 24, was 8"),
+          PASS("held-back", "7 of 12, was 5"),
           FAIL("must-pass", "Damaged on arrival now fails"),
         ],
         regressions: ["store-03"],
@@ -113,12 +113,12 @@ export const EPOCHS = [
         versionId: versionOf(store, "agent", 4).id,
         version: 4,
         target: [33, 83],
-        heldBack: [40, 80],
+        heldBack: [42, 83],
         checks: [
           PASS("static"),
           PASS("model-lock"),
-          PASS("target", "10 of 12, was 4"),
-          PASS("held-back", "4 of 5, was 2"),
+          PASS("target", "20 of 24, was 8"),
+          PASS("held-back", "10 of 12, was 5"),
           PASS("must-pass", "All 5 still pass"),
           PASS("repeats", "Same result three times"),
         ],
@@ -163,7 +163,8 @@ export const epochById = (id) => EPOCHS.find((one) => one.id === id);
 /** What the source run's failures hand an epoch: practise, unseen, must pass. */
 export const casesOf = (epochOrRun) => {
   const run = runById(epochOrRun.runId ?? epochOrRun.id);
-  const rows = scenarioRowsOf(callsOf(store, run));
+  const env = envOfRun(run.id);
+  const rows = scenarioRowsOf(callsOf(env, run));
   const failing = rows
     .filter((row) => row.result === "failed" || row.result === "flaky")
     .map((row) => row.key);
@@ -171,10 +172,57 @@ export const casesOf = (epochOrRun) => {
   return {
     target: failing.filter((key) => !held.includes(key)),
     held,
-    mustPass: membersOf(store, run.suite)
+    mustPass: membersOf(env, run.suite)
       .filter((one) => one.mustPass && !failing.includes(one.key))
       .map((one) => one.key),
   };
+};
+
+const REPEATS = 3;
+/* How many of a scenario's three trials passed, for an overall pass rate. */
+const spread = (keys, rate, full) => {
+  let left = Math.round((rate / 100) * keys.length * REPEATS);
+  const most = full ? REPEATS : Math.ceil(left / keys.length);
+  return Object.fromEntries(
+    keys.map((key) => {
+      const passed = Math.min(most, left);
+      left -= passed;
+      return [key, passed];
+    }),
+  );
+};
+
+/** The runs behind an epoch's numbers: the agent before, then one candidate. */
+export const checkRunOf = (one, change) => {
+  const id = uid(`${one.id}:check:${change?.id ?? "before"}`);
+  const known = runById(id);
+  if (known) return known;
+  const sample = change ?? one.candidates.find((each) => each.target);
+  if (!sample?.target) return null;
+  const env = envOfRun(one.runId);
+  const { target, held, mustPass } = casesOf(one);
+  const side = change ? 1 : 0;
+  const run = {
+    ...runById(one.runId),
+    id,
+    only: [...target, ...held, ...mustPass],
+    trials: REPEATS,
+    state: "completed",
+    finished: null,
+    startedAt: one.startedAt,
+    passes: {
+      ...spread(target, sample.target[side], change),
+      ...spread(held, sample.heldBack[side], change),
+      ...Object.fromEntries(
+        mustPass.map((key) => [
+          key,
+          change?.regressions?.includes(key) ? 1 : REPEATS,
+        ]),
+      ),
+    },
+  };
+  env.checkRuns.push(run);
+  return run;
 };
 
 const STEP_MS = 9000;

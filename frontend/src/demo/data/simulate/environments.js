@@ -15,6 +15,7 @@ import { ENVIRONMENTS, newestFirst, versionOf } from "../world/environments";
 import { membersOf } from "../world/members";
 import { countOutcomes, callsOf, personaDetails } from "../world/results";
 import { defaultsOf, has, paged, runResults, withEnv } from "./shared";
+import { sandboxLog } from "./sandboxLog";
 import { advanceBuilds, startBuild } from "../world/builds";
 import { connectAgent, connectedAgent } from "../world/connectedAgents";
 import { answerParkedQuestion, hotelConversation } from "./parkedQuestion";
@@ -661,70 +662,21 @@ const addSuite = (env, { body }) => {
   return reply(201, one);
 };
 
-const buildLogs = (env) => {
-  const started = Date.parse(env.createdAt);
-  const steps = eventsOf(env).map((event, i, all) => {
-    const now = i === all.length - 1 && env.stage !== "completed";
-    const [, name] = STEPS[i];
-    return {
-      id: event.stage,
-      name,
-      summary: now ? "In progress" : "Done",
-      status: now ? "running" : "done",
-      start_ms: Date.parse(event.emitted_at) - started,
-      duration_ms: now ? null : 6 * MINUTE,
-      duration_share_pct: Math.round(100 / all.length),
-      error_count: 0,
-      warning_count: 0,
-      entries: [
-        {
-          id: event.event_id,
-          ts: event.emitted_at,
-          ts_ms: Date.parse(event.emitted_at) - started,
-          level: "info",
-          source: "system",
-          message: name,
-          world: null,
-          trial_key: null,
-          turn_index: null,
-          detail: null,
-        },
-      ],
-    };
-  });
-  const live = env.stage !== "completed";
-  return {
-    sandbox_id: `sample-${env.key}`,
+const buildLogs = (env) =>
+  sandboxLog({
+    id: `sample-${env.key}`,
     scope: "build",
     title: `Build · ${env.name}`,
-    available: true,
-    unavailable_reason: null,
-    live,
-    outcome: live ? "running" : "passed",
-    status_line: live ? "Running" : "Finished",
-    exit_code: live ? null : 0,
-    cpu: 2,
-    memory_gb: 4,
-    disk_gb: 10,
-    kept_days: 30,
-    total_duration_ms: live ? null : steps.length * 6 * MINUTE,
-    slowest_step_id: steps[0]?.id ?? null,
-    error_count: 0,
-    warning_count: 0,
-    started_at: env.createdAt,
-    finished_at: live ? null : env.updatedAt,
-    cleaned_at: null,
-    host: null,
-    span: null,
-    trial_spans: {},
-    turn_error_markers: {},
-    truncated: false,
-    total_entries: steps.length,
-    returned_entries: steps.length,
-    next_cursor: null,
-    steps,
-  };
-};
+    startedAt: env.createdAt,
+    finishedAt: env.stage === "completed" ? env.updatedAt : null,
+    steps: eventsOf(env).map((event, i, all) => ({
+      id: event.stage,
+      name: STEPS[i][1],
+      at: event.emitted_at,
+      running: i === all.length - 1 && env.stage !== "completed",
+      lines: [STEPS[i][1]],
+    })),
+  });
 
 /* "Build environment" on a connected agent, or on one connected with it. */
 const create = ({ body }) => {

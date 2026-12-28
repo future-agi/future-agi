@@ -9,6 +9,7 @@ import { connectRoutes } from "./data/simulate/connect";
 import { environmentRoutes } from "./data/simulate/environments";
 import { epochRoutes } from "./data/simulate/epochs";
 import { imageWorldRoutes } from "./data/simulate/imageWorlds";
+import { readinessRoutes } from "./data/simulate/readiness";
 import { releaseRoutes } from "./data/simulate/releases";
 import { runLiveRoutes } from "./data/simulate/runLive";
 import { runRoutes } from "./data/simulate/runs";
@@ -24,6 +25,7 @@ export const ROUTES = [
   ...activeWorkRoutes,
   ...connectRoutes,
   ...imageWorldRoutes,
+  ...readinessRoutes,
   ...releaseRoutes,
   ...runLiveRoutes,
   ...runRoutes,

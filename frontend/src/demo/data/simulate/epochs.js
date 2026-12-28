@@ -12,10 +12,12 @@ import {
   EPOCHS,
   advanceEpoch,
   casesOf,
+  checkRunOf,
   epochById,
   startEpoch,
 } from "../world/epochs";
 import { callsOf, scenarioRowsOf } from "../world/results";
+import { sandboxLog } from "./sandboxLog";
 import { defaultsOf, has, paged } from "./shared";
 
 const LIVE = ["queued", "running", "stopping"];
@@ -44,7 +46,7 @@ const agentRef = (env, version) => ({
 const checkRuns = (epoch, state) => [
   {
     run_id: null,
-    test_execution_id: null,
+    test_execution_id: checkRunOf(epoch)?.id ?? null,
     label: "baseline",
     state,
     cost_credits: Math.min(12, epoch.spent),
@@ -77,7 +79,17 @@ const candidateRow = (env, epoch, one, detailed) => ({
   summary: one.summary,
   outcome: one.outcome,
   verdict: verdictOf(env, one),
-  check_runs: [],
+  check_runs: one.target
+    ? [
+        {
+          run_id: null,
+          test_execution_id: checkRunOf(epoch, one)?.id ?? null,
+          label: "candidate",
+          state: "completed",
+          cost_credits: one.spent,
+        },
+      ]
+    : [],
   cost_credits: one.spent,
   pull_request_url: "",
   created_at: epoch.startedAt,
@@ -264,14 +276,38 @@ const patchOf = (one) =>
         `diff --git a/${path} b/${path}`,
         `--- a/${path}`,
         `+++ b/${path}`,
-        `@@ -4,${removed ? 3 : 2} +4,3 @@`,
-        " Find the order first.",
+        `@@ -4,${removed ? 3 : 2} +4,${2 + added.split("\n").length} @@`,
+        ` ${path.endsWith(".py") ? "def start_refund(item, amount):" : "Find the order first."}`,
         ...(removed ? [`-${removed}`] : []),
         `+${added}`,
-        " Keep replies short.",
+        ` ${path.endsWith(".py") ? "    return refunds.create(item, amount)" : "Keep replies short."}`,
       ].join("\n"),
     )
     .join("\n");
+
+const epochLogs = (epoch) => {
+  const at = Object.keys(STAGES).indexOf(epoch.step ?? "verify");
+  const live = LIVE.includes(epoch.state);
+  return sandboxLog({
+    id: `sample-epoch-${epoch.n}`,
+    scope: "epoch",
+    title: `Epoch ${epoch.n}`,
+    startedAt: epoch.startedAt,
+    finishedAt: epoch.finishedAt,
+    outcome: { stopped: "stopped" }[epoch.state],
+    steps: Object.entries(STAGES)
+      .slice(0, epoch.state === "stopped" ? 2 : at + 1)
+      .map(([id, name], i) => ({
+        id,
+        name,
+        running: live && i === at,
+        lines: [
+          name,
+          ...(id === "search" ? epoch.candidates.map((c) => c.summary) : []),
+        ],
+      })),
+  });
+};
 
 const launchOptions = ({ query }) => {
   const env =
@@ -436,6 +472,7 @@ export const epochRoutes = [
   on(`post ${BASE}/`, start),
   on(`get ${BASE}/launch-options/`, launchOptions),
   on(`get ${BASE}/verify-options/`, verifyOptions),
+  on(`get ${BASE}/{id}/logs/`, withEpoch(epochLogs)),
   on(
     `get ${BASE}/{id}/`,
     withEpoch((epoch) => epochRow(epoch, true)),

@@ -67,6 +67,45 @@ describe("sample data", () => {
     );
   });
 
+  it("backs an epoch's pass rates with the trials of its check runs", () => {
+    const epoch = EPOCHS.find((one) => one.n === 3);
+    const { candidates, check_runs, request } = get(
+      `/simulate/api/agent-fix-runs/${epoch.id}/`,
+    );
+    const rate = (run, keys) => {
+      const calls = get(
+        `/simulate/v3/test-executions/${run.test_execution_id}/calls/`,
+        { page_size: 100 },
+      ).results.filter((call) => keys.includes(call.source_scenario_key));
+      const passed = calls.filter((call) => call.outcome === "passed").length;
+      return Math.round((passed / calls.length) * 100) / 100;
+    };
+    candidates.forEach(({ verdict, check_runs: [after] }) => {
+      const runs = [check_runs[0], after];
+      const target = request.target_scenario_keys;
+      const held = request.held_back_scenario_keys;
+      expect(runs.map((run) => rate(run, target))).toEqual(
+        verdict.target_pass_rate,
+      );
+      expect(runs.map((run) => rate(run, held))).toEqual(
+        verdict.held_back_pass_rate,
+      );
+    });
+    // Check runs stay out of the environment's own list of runs.
+    expect(runs()).toHaveLength(12);
+  });
+
+  it("starts a run on the scenarios picked", () => {
+    const env = `/simulate/api/harness-environments/${store.id}`;
+    const scenario_ids = ["store-01", "store-02"];
+    const ready = answer("post", `${env}/capabilities/`, {}, { scenario_ids });
+    expect(ready.data.selection).toMatchObject({ running: 2, suite_total: 40 });
+    const before = runs().length;
+    answer("post", `${env}/run/`, {}, { scenario_ids });
+    expect(runs()).toHaveLength(before + 1);
+    store.runs.pop();
+  });
+
   it("counts the live run the same way as its row", () => {
     const row = runs().find((run) => run.status === "Running");
     const live = get(`/simulate/v3/test-executions/${row.id}/live/`);

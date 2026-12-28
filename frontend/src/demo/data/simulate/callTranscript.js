@@ -57,7 +57,8 @@ export const conversationOf = (env, call) => {
         .map((key) => [
           key,
           key.includes("order")
-            ? `48${100 + Math.floor(chance(scenario.key) * 899)}`
+            ? scenario.opening.match(/\d{5}/)?.[0] ??
+              `48${100 + Math.floor(chance(scenario.key) * 899)}`
             : "on file",
         ]),
     );

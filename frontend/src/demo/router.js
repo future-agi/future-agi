@@ -86,6 +86,7 @@ export const createRouter = (routes, { empties = {}, basePath = "" } = {}) => {
       return {
         status: 200,
         data: { status: true, result: method === "get" ? [] : {} },
+        missing: { method, path },
       };
     }
     const result = hit.route.handler({

@@ -23,6 +23,19 @@ const wait = (ms, signal) =>
     });
   });
 
+/* The sample answer, else an empty one in the contract's shape. The contract
+   is big, so it loads with the first request that needs it. */
+const respond = async (router, ...request) => {
+  const answered = router.answer(...request);
+  if (!answered.missing) return answered;
+  const { contractAnswer } = await import("./contractAnswers");
+  const { method, path } = answered.missing;
+  return {
+    status: answered.status,
+    data: contractAnswer(method, path) ?? answered.data,
+  };
+};
+
 export const createDemoAdapter = (router, { latency = LATENCY_MS } = {}) =>
   async function demoAdapter(config) {
     try {
@@ -31,7 +44,8 @@ export const createDemoAdapter = (router, { latency = LATENCY_MS } = {}) =>
       throw new axios.CanceledError(undefined, config);
     }
     const base = /^https?:/.test(config.url || "") ? "" : config.baseURL || "";
-    const { status, data } = router.answer(
+    const { status, data } = await respond(
+      router,
       config.method,
       `${base}${config.url || ""}`,
       config.params,
@@ -103,7 +117,13 @@ export function installDemoMode() {
   window.fetch = async (input, init = {}) => {
     const url = typeof input === "string" ? input : input?.url || String(input);
     if (!url.startsWith(host)) return realFetch(input, init);
-    const { status, data } = router.answer(init.method, url, {}, init.body);
+    const { status, data } = await respond(
+      router,
+      init.method,
+      url,
+      {},
+      init.body,
+    );
     return new Response(JSON.stringify(data ?? null), {
       status,
       headers: { "Content-Type": "application/json" },
