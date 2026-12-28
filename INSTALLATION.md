@@ -2239,8 +2239,11 @@ That only counts them. To add them, repeat it with
 was added:
 `docker compose exec -T backend cat /tmp/seats.json > seats.json`. A Member gets
 a member seat and a Viewer a viewer seat. Anyone who was ever removed from a
-workspace of the organization is left out, and a second run adds nothing.
-`--rollback-file /tmp/seats.json --apply` takes the added seats back. On Helm:
+workspace of the organization is left out, and a second run adds nothing. It
+adds every active Member and Viewer who is in no workspace now, also those who
+joined after the upgrade or whom you left without one on purpose, so look at the
+count first. `--rollback-file /tmp/seats.json --apply` takes the added seats
+back. On Helm:
 `kubectl -n futureagi exec deploy/futureagi-backend -c backend -- env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false python manage.py backfill_default_workspace_access`.
 
 **Agent provider keys.** Simulation agents now store their Vapi, Retell or

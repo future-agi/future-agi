@@ -9,10 +9,11 @@ rehearse_real_standalone.sh runs this with REHEARSAL_MEMBERS=1:
       some are removed. STATE (mode 0600) keeps their addresses.
   member_access.py verify STATE API_URL COMMAND...
       On the newer release, runs backfill_default_workspace_access twice with
-      COMMAND (the prefix that runs manage.py in the app container) when the
-      release has it, then signs every member in and makes a dataset and an
-      annotation label. Active members can write, Viewers and removed members
-      cannot, and the second run adds nothing and changes no seat.
+      COMMAND (the prefix that runs manage.py in the app container), then signs
+      every member in and makes a dataset and an annotation label. Active
+      members can write, Viewers and removed members cannot, and the second run
+      adds nothing and changes no seat. A release that cannot run the command
+      passes only when its members can write without it.
 
 MEMBERS_OWNER_EMAIL and MEMBERS_OWNER_PASSWORD name the organization's Owner.
 Every line printed is PASS, FAIL or INFO, a tab and a label; the exit code is 1
@@ -29,6 +30,9 @@ import uuid
 from urllib.parse import urlsplit
 
 COMMAND = 'backfill_default_workspace_access'
+# The startup guard answers the same for a command the release does not have and
+# for one it has but does not let an operator run.
+CANNOT_RUN = re.compile(rf"{COMMAND} is disabled during mutation-free startup|Unknown command: '{COMMAND}'")
 VIEWER, MEMBER, ADMIN = 1, 3, 8
 # name: organization level, invited to the default workspace, writes before the update
 MEMBERS = {
@@ -143,34 +147,37 @@ def seed(state_path, api):
     report(True, f'{len(people)} members joined through the API')
 
 
-def manage(command, *args):
-    done = subprocess.run([*command, *args], capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
-    return done.returncode, done.stdout
-
-
 def backfill(command):
-    code, out = manage(command, COMMAND, '--apply', '--backup-file', f'/tmp/{uuid.uuid4().hex}.json')
-    written = re.search(r'^memberships written: (\d+)$', out, re.M)
-    return int(written[1]) if code == 0 and written else None
+    """How many seats the command wrote, or in words why it wrote none."""
+    done = subprocess.run([*command, COMMAND, '--apply', '--backup-file', f'/tmp/{uuid.uuid4().hex}.json'],
+                          capture_output=True, text=True, timeout=600, stdin=subprocess.DEVNULL)
+    if done.returncode and CANNOT_RUN.search(done.stderr):
+        return 'cannot run in this release'
+    written = re.search(r'^memberships written: (\d+)$', done.stdout, re.M)
+    if done.returncode or not written:
+        return f'failed with exit {done.returncode}: {(done.stderr.strip().splitlines() or [""])[-1][:200]}'
+    return int(written[1])
 
 
 def verify(state_path, api, command):
     with open(state_path, encoding='utf-8') as handle:
         state = json.load(handle)
     people, password = state['people'], state['password']
-    has_command = manage(command, 'help', COMMAND)[0] == 0
-    if has_command:
-        written = backfill(command)
-        report(written is not None and written >= 2, f'{COMMAND} adds the members with no seat: {written}')
+    written = backfill(command)
+    can_run = written != 'cannot run in this release'
+    if can_run:
+        report(isinstance(written, int) and written >= 2, f'{COMMAND} adds the members with no seat: {written}')
     else:
-        print(f'INFO\tthis release has no {COMMAND}', flush=True)
+        print(f'INFO\t{COMMAND} {written}', flush=True)
     for name in CAN_WRITE:
         statuses = first_writes(api, people[name], password)
-        report(statuses == [200, 200], f'{name} writes after the update: {statuses}')
+        ok = statuses == [200, 200]
+        why = '' if ok or can_run else f'; {COMMAND} {written}'
+        report(ok, f'{name} writes after the update: {statuses}{why}')
     for name in REFUSED:
         statuses = first_writes(api, people[name], password)
         report(all(status == 403 for status in statuses), f'{name} cannot write after the update: {statuses}')
-    if has_command:
+    if can_run:
         token = owner(api)
         before = access(api, token)
         written = backfill(command)
