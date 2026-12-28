@@ -76,7 +76,13 @@ vi.mock("notistack", async (importOriginal) => {
 vi.mock("src/components/share-dialog", () => ({ ShareDialog: () => null }));
 vi.mock("../useAnalyzeRunner", () => ({ useAnalyzeRunner: () => {} }));
 vi.mock("../components/ErrorMetadataPanel", () => ({
-  default: () => null,
+  default: ({ onHide }) => (
+    <div data-testid="metadata-panel">
+      <button type="button" onClick={onHide}>
+        Hide panel
+      </button>
+    </div>
+  ),
   LinearTeamPicker: () => null,
 }));
 vi.mock("../components/OverviewTab", () => ({ default: () => null }));
@@ -284,5 +290,33 @@ describe("Error Feed detail: header chips (TH-16385)", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "qa_eval_tags_continuous_2026_09_24_with_a_long_name",
     );
+  });
+});
+
+describe("Error Feed detail: hide the right panel", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it("hides the panel to a strip, shows it again, and remembers the choice", async () => {
+    const { unmount } = render(<ErrorFeedDetailView />);
+    expect(screen.getByTestId("metadata-panel")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    expect(screen.queryByTestId("metadata-panel")).not.toBeInTheDocument();
+    expect(screen.getByTestId("error-panel-strip")).toBeInTheDocument();
+    expect(window.localStorage.getItem("error-feed:side-panel-hidden")).toBe(
+      "1",
+    );
+
+    // Still hidden after a reload.
+    unmount();
+    render(<ErrorFeedDetailView />);
+    expect(screen.queryByTestId("metadata-panel")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show panel" }));
+    expect(screen.getByTestId("metadata-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("error-panel-strip")).not.toBeInTheDocument();
+    expect(
+      window.localStorage.getItem("error-feed:side-panel-hidden"),
+    ).toBeNull();
   });
 });

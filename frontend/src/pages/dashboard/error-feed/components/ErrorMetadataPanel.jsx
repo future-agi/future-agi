@@ -159,25 +159,44 @@ MetaRow.propTypes = {
 };
 
 // ── Section ──────────────────────────────────────────────────────────────────
-function Section({ title, children }) {
+function Section({ title, action, children }) {
+  const heading = (
+    <Typography
+      sx={{
+        fontSize: "10px",
+        fontWeight: 600,
+        color: "text.tertiary",
+        textTransform: "none",
+        letterSpacing: "0.01em",
+      }}
+    >
+      {title}
+    </Typography>
+  );
   return (
     <Stack gap={0.85}>
-      <Typography
-        sx={{
-          fontSize: "10px",
-          fontWeight: 600,
-          color: "text.tertiary",
-          textTransform: "none",
-          letterSpacing: "0.01em",
-        }}
-      >
-        {title}
-      </Typography>
+      {action ? (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          sx={{ minHeight: 20 }}
+        >
+          {heading}
+          {action}
+        </Stack>
+      ) : (
+        heading
+      )}
       {children}
     </Stack>
   );
 }
-Section.propTypes = { title: PropTypes.string, children: PropTypes.node };
+Section.propTypes = {
+  title: PropTypes.string,
+  action: PropTypes.node,
+  children: PropTypes.node,
+};
 
 // ── Status dropdown ──────────────────────────────────────────────────────────
 const STATUS_OPTIONS = [
@@ -1124,7 +1143,7 @@ const EVAL_TYPE_MAP = {
   deterministic: "deterministic",
 };
 
-export default function ErrorMetadataPanel({ error }) {
+export default function ErrorMetadataPanel({ error, onHide }) {
   const errorSeverity = error?.severity ?? "high";
   const errorAssignee = error?.assignees?.[0] ?? null;
   const [severity, setSeverityLocal] = useState(errorSeverity);
@@ -1250,7 +1269,26 @@ export default function ErrorMetadataPanel({ error }) {
     >
       <Stack gap={2.25} sx={{ p: 2, pb: 9, minWidth: 0 }}>
         {/* ── Triage (single source of truth for Status & Severity) ── */}
-        <Section title="Triage">
+        <Section
+          title="Triage"
+          action={
+            onHide && (
+              <Tooltip title="Hide panel" placement="left" arrow>
+                <IconButton
+                  size="small"
+                  aria-label="Hide panel"
+                  onClick={onHide}
+                  sx={{ p: 0.25, mr: -0.5, color: "text.secondary" }}
+                >
+                  <Iconify
+                    icon="solar:double-alt-arrow-right-linear"
+                    width={14}
+                  />
+                </IconButton>
+              </Tooltip>
+            )
+          }
+        >
           <Stack gap={0.9}>
             <FieldRow label="Status">
               {readOnlyTriage ? (
@@ -1489,4 +1527,6 @@ export default function ErrorMetadataPanel({ error }) {
 
 ErrorMetadataPanel.propTypes = {
   error: PropTypes.object,
+  /* Shows a "Hide panel" button beside the Triage heading. */
+  onHide: PropTypes.func,
 };

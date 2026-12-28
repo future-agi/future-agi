@@ -166,8 +166,29 @@ ActionItem.propTypes = {
   disabled: PropTypes.bool,
 };
 
+// The right panel's hidden/shown choice, kept across issues and reloads.
+const PANEL_HIDDEN_KEY = "error-feed:side-panel-hidden";
+
+function readPanelHidden() {
+  try {
+    return window.localStorage.getItem(PANEL_HIDDEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export default function ErrorFeedDetailView() {
   const theme = useTheme();
+  const [panelHidden, setPanelHiddenState] = useState(readPanelHidden);
+  const setPanelHidden = useCallback((hidden) => {
+    setPanelHiddenState(hidden);
+    try {
+      if (hidden) window.localStorage.setItem(PANEL_HIDDEN_KEY, "1");
+      else window.localStorage.removeItem(PANEL_HIDDEN_KEY);
+    } catch {
+      // Private mode or storage full: the choice lasts until reload.
+    }
+  }, []);
   const isDark = theme.palette.mode === "dark";
   // On the public /shared/<token> page the issue arrives with the share and
   // the page is read-only: no fetches, no triage, no analysis runs.
@@ -1102,8 +1123,39 @@ export default function ErrorFeedDetailView() {
         </Box>
       </Box>
 
-      {/* ── Right sidebar ── */}
-      <ErrorMetadataPanel key={currentError.cluster_id} error={currentError} />
+      {/* ── Right sidebar: can be hidden to a thin strip; the choice is kept ── */}
+      {panelHidden ? (
+        <Stack
+          component="aside"
+          aria-label="Issue details"
+          alignItems="center"
+          data-testid="error-panel-strip"
+          sx={{
+            width: 40,
+            flexShrink: 0,
+            pt: 1.5,
+            borderLeft: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Tooltip title="Show panel" placement="left" arrow>
+            <IconButton
+              size="small"
+              aria-label="Show panel"
+              onClick={() => setPanelHidden(false)}
+              sx={{ color: "text.secondary" }}
+            >
+              <Iconify icon="solar:double-alt-arrow-left-linear" width={16} />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+      ) : (
+        <ErrorMetadataPanel
+          key={currentError.cluster_id}
+          error={currentError}
+          onHide={() => setPanelHidden(true)}
+        />
+      )}
 
       {!shared && (
         <>

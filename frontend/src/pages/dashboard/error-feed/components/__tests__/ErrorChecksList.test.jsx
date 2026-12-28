@@ -148,3 +148,23 @@ describe("ErrorMetadataPanel checks", () => {
     expect(rows[3].getAttribute("data-status")).toBe("Passed");
   });
 });
+
+describe("ErrorMetadataPanel hide button", () => {
+  const error = {
+    cluster_id: "E-2",
+    status: "escalating",
+    severity: "high",
+    assignees: [],
+  };
+
+  it("shows Hide panel beside Triage only when the page can hide it", async () => {
+    const { unmount } = render(<ErrorMetadataPanel error={error} />);
+    expect(screen.queryByRole("button", { name: "Hide panel" })).toBeNull();
+    unmount();
+
+    const onHide = vi.fn();
+    render(<ErrorMetadataPanel error={error} onHide={onHide} />);
+    await userEvent.click(screen.getByRole("button", { name: "Hide panel" }));
+    expect(onHide).toHaveBeenCalledTimes(1);
+  });
+});
