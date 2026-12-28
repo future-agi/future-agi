@@ -26,6 +26,7 @@ export default function ErrorState({
   title = "Something went wrong",
   detail,
   onRetry,
+  action,
   retrying = false,
   sx,
   ...other
@@ -37,7 +38,8 @@ export default function ErrorState({
       title={title}
       description={detail}
       action={
-        onRetry ? (
+        action ??
+        (onRetry ? (
           <Button
             variant="outlined"
             color="inherit"
@@ -55,7 +57,7 @@ export default function ErrorState({
           >
             {retrying ? "Retrying…" : "Retry"}
           </Button>
-        ) : undefined
+        ) : undefined)
       }
       sx={sx}
       {...other}
@@ -67,6 +69,7 @@ ErrorState.propTypes = {
   title: PropTypes.node,
   detail: PropTypes.node,
   onRetry: PropTypes.func,
+  action: PropTypes.node,
   retrying: PropTypes.bool,
   sx: PropTypes.object,
 };

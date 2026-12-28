@@ -398,6 +398,7 @@ def test_feed_wsgi(monkeypatch):
     page.count.return_value = 1
     page.order_by.return_value = page
     page.only.return_value = page
+    page.annotate.return_value = page
     page.__getitem__.return_value = [
         queries.TraceErrorGroup(cluster_id="wire-fixture", issue_group="Example")
     ]

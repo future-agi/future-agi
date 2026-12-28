@@ -26,7 +26,7 @@ type capHold struct {
 
 func capStateUnavailable() *models.APIError {
 	return &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeInvalidRequest,
-		Code: "budget_state_unavailable", Message: "durable admission-cap ledger cannot answer: activation missing, state unavailable, stale policy, or an unresolved prior hold; request not admitted"}
+		Code: "budget_state_unavailable", Message: "durable admission-cap ledger cannot answer: activation missing, state unavailable, stale policy, or an unresolved prior hold; request not admitted" + capsOnHint}
 }
 
 func (p *Plugin) reserveCaps(ctx context.Context, rc *models.RequestContext) (refusal *models.APIError) {

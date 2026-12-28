@@ -425,6 +425,19 @@ class EvalTaskIdQuerySerializer(StrictInputSerializer):
     eval_task_id = serializers.UUIDField(required=True)
 
 
+class EvalTaskResumeQuerySerializer(EvalTaskIdQuerySerializer):
+    from_now = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For a continuous task: go on with what arrives from now on. What "
+            "came while it was stopped, and what it had not answered before, "
+            "stays unanswered and costs nothing. Without it a resumed task "
+            "answers those too."
+        ),
+    )
+
+
 class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
     eval_task_ids = serializers.ListField(
         child=serializers.UUIDField(),
@@ -739,6 +752,16 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
         fields = ["id", "eval_task", "status", "errors"]
 
 
+class EvalConfigUpdateItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    eval_template = serializers.UUIDField(required=False)
+    name = serializers.CharField(required=False)
+    model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    mapping = serializers.DictField(required=False)
+    config = serializers.DictField(required=False)
+    error_localizer = serializers.BooleanField(required=False)
+
+
 class EditEvalTaskSerializer(serializers.Serializer):
     sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
     weekly_spend_limit_usd = serializers.DecimalField(
@@ -769,6 +792,7 @@ class EditEvalTaskSerializer(serializers.Serializer):
         choices=[(tag.value, tag.name) for tag in EvalTaskStatus], required=False
     )
     evals = serializers.ListField(child=serializers.UUIDField(), required=False)
+    eval_config_updates = EvalConfigUpdateItemSerializer(many=True, required=False)
     edit_type = serializers.ChoiceField(
         choices=[("edit_rerun", "edit_rerun"), ("fresh_run", "fresh_run")],
         required=True,

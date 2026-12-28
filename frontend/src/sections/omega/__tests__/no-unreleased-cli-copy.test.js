@@ -60,6 +60,10 @@ const GATED = {
     importers: DEPLOY_CLI,
     lines: 1,
   },
+  // It shows nothing without the part (deployFromTerminal.test.jsx), on each
+  // of the three pages that have it.
+  "code/DeployFromTerminal.jsx": { self: DEPLOY_CLI, lines: 3 },
+  "code/terminalDeploy.js": { importers: DEPLOY_CLI, lines: 1 },
   "sandboxes/components/SandboxSdkModal.jsx": {
     importers: SDK_PYTHON,
     lines: 2,

@@ -1734,8 +1734,10 @@ export const useUpdateAutomationRule = () => {
         queryKey: automationRuleKeys.all(variables.queueId),
       });
     },
-    onError: () => {
-      enqueueSnackbar("Failed to update rule", { variant: "error" });
+    onError: (error) => {
+      enqueueSnackbar(extractErrorMessage(error, "Failed to update rule"), {
+        variant: "error",
+      });
     },
   });
 };

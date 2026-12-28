@@ -318,7 +318,7 @@ describe("InsightsHubPage", () => {
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Ask",
-      "Reports",
+      "Insights",
     ]);
     // Ask and Reports render no toolbar into Observe's portal slots.
     expect(document.getElementById("observe-toolbar-slot")).toBeNull();
@@ -373,7 +373,7 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Back to Insights" }),
+      screen.getByRole("link", { name: "Back to the Insights hub" }),
     ).toHaveAttribute("href", "/dashboard/insights/reports");
   });
 
@@ -391,7 +391,7 @@ describe("InsightsHubPage", () => {
       renderHub("/dashboard/insights/not-a-project/ask");
       expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
       expect(
-        screen.getByRole("link", { name: "Back to Insights" }),
+        screen.getByRole("link", { name: "Back to the Insights hub" }),
       ).toHaveAttribute("href", "/dashboard/insights/ask");
       expect(screen.queryByText("Could not load this project")).toBeNull();
       expect(
@@ -426,7 +426,7 @@ describe("InsightsHubPage", () => {
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Ask",
-      "Reports",
+      "Insights",
     ]);
   });
 
@@ -605,7 +605,7 @@ describe("InsightsHubPage", () => {
       state: { from: "ask" },
     });
     const row = within(tabRow());
-    expect(row.getByRole("button", { name: "Reports" })).toHaveAttribute(
+    expect(row.getByRole("button", { name: "Insights" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -618,7 +618,7 @@ describe("InsightsHubPage", () => {
   it("goes back to Reports when its tab is clicked on a page below it", () => {
     renderHub("/dashboard/insights/p1/reports/why/e1");
     expect(screen.getByText("why page")).toBeInTheDocument();
-    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Insights" }));
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(screen.getByText("reports page")).toBeInTheDocument();
     // Still the same tab: no tab change is recorded.
@@ -779,7 +779,7 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/ask");
     expect(
       within(tabRow()).getByRole("button", {
-        name: "Reports, Enterprise feature",
+        name: "Insights, Enterprise feature",
       }),
     ).toBeInTheDocument();
     expect(
@@ -847,7 +847,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Topics",
       "Ask",
-      "Reports",
+      "Insights",
     ]);
   });
 
@@ -985,7 +985,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Ask",
-      "Reports",
+      "Insights",
     ]);
   });
 
@@ -999,7 +999,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
       "Topics",
       "Ask",
-      "Reports",
+      "Insights",
     ]);
   });
 
@@ -1062,7 +1062,7 @@ describe("InsightsHubPage with the topicsTab flag", () => {
   it.each([
     ["Topics", "What's happening?"],
     ["Ask", "Is this happening?"],
-    ["Reports", "Why is it happening?"],
+    ["Insights", "Why is it happening?"],
   ])(
     "gives the %s tab its question as a tooltip, keeping its name",
     async (name, question) => {
@@ -1097,13 +1097,13 @@ describe("the hub's How they fit together popover", () => {
     setTopicsTabOverride(null);
   });
 
-  it("keeps the Ask and Reports tooltip, with no popover button, while the topicsTab flag is off", () => {
+  it("keeps the Ask and Insights tooltip, with no popover button, while the topicsTab flag is off", () => {
     setTopicsTabOverride(false);
     tooltipSpy.mockClear();
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.queryByRole("button", { name: NAME })).toBeNull();
     expect(tooltipSpy).toHaveBeenCalledWith(
-      "Ask answers one question for every row. Reports find patterns in a sample.",
+      "The Ask tab answers one question for every row. The Insights tab finds patterns in a sample.",
     );
   });
 
@@ -1119,7 +1119,7 @@ describe("the hub's How they fit together popover", () => {
     expect(linksIn(dialog)).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
-      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+      ["Insights, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     expect(within(dialog).getByRole("link", { name: /^Ask/ })).toHaveAttribute(
       "aria-current",
@@ -1136,9 +1136,9 @@ describe("the hub's How they fit together popover", () => {
     expect(handOffs[0]).toHaveTextContent(
       "check one thing in every session of this topic",
     );
-    expect(handOffs[1]).toHaveTextContent("Topics to Reports");
+    expect(handOffs[1]).toHaveTextContent("Topics to Insights");
     expect(handOffs[1]).toHaveTextContent("explain this topic");
-    expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
+    expect(handOffs[2]).toHaveTextContent("Ask / Insights to Topics");
     expect(handOffs[2]).toHaveTextContent("track as a topic");
     // No cost line while the project's prices are unread.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
@@ -1153,7 +1153,7 @@ describe("the hub's How they fit together popover", () => {
     renderHub("/dashboard/insights/p1/ask");
     vi.mocked(trackEvent).mockClear();
     fireEvent.click(infoButton());
-    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Insights/ }));
     expect(location()).toBe("/dashboard/insights/p1/reports");
     expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
       [
@@ -1168,7 +1168,7 @@ describe("the hub's How they fit together popover", () => {
     setTopicsTabOverride(true);
     renderHub("/dashboard/insights/p1/reports?report=r1");
     fireEvent.click(infoButton());
-    fireEvent.click(within(fit()).getByRole("link", { name: /^Reports/ }));
+    fireEvent.click(within(fit()).getByRole("link", { name: /^Insights/ }));
     expect(location()).toBe("/dashboard/insights/p1/reports?report=r1");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
@@ -1181,7 +1181,7 @@ describe("the hub's How they fit together popover", () => {
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
       [
-        "Reports, Why is it happening?",
+        "Insights, Why is it happening?",
         "/dashboard/insights/p1/reports?report=r1#summary",
       ],
     ]);
@@ -1194,7 +1194,7 @@ describe("the hub's How they fit together popover", () => {
     fireEvent.click(infoButton());
     const dialog = fit();
     const reports = within(dialog).getByRole("link", {
-      name: "Reports, Why is it happening?, Enterprise feature",
+      name: "Insights, Why is it happening?, Enterprise feature",
     });
     // Still a link, as the marked tab is still a tab: it opens onto the gate.
     expect(reports).toHaveAttribute("href", "/dashboard/insights/p1/reports");
@@ -1218,7 +1218,7 @@ describe("the hub's How they fit together popover", () => {
     renderHub("/dashboard/insights/p1/ask");
     fireEvent.click(infoButton());
     vi.mocked(trackEvent).mockClear();
-    const link = within(fit()).getByRole("link", { name: /^Reports/ });
+    const link = within(fit()).getByRole("link", { name: /^Insights/ });
     // Read last, then cancelled, so jsdom does not try to follow the link.
     let prevented;
     const record = (event) => {
@@ -1298,15 +1298,15 @@ describe("the hub's How they fit together popover", () => {
     expect(linksIn(dialog)).toEqual([
       ["Topics, What's happening?", "/dashboard/insights/p1/topics"],
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
-      ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
+      ["Insights, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
-    expect(handOffs[1]).toHaveTextContent("Topics to Reports");
-    expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
+    expect(handOffs[1]).toHaveTextContent("Topics to Insights");
+    expect(handOffs[2]).toHaveTextContent("Ask / Insights to Topics");
   });
 
   describe("on a project's Topics tab", () => {

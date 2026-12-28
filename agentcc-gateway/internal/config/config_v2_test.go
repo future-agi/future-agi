@@ -27,6 +27,11 @@ func TestV2KeyDefaults(t *testing.T) {
 		"managed.spend_guard": {m.SpendGuard, SpendGuardConfig{
 			MaxUSDPerMinute: 5, MaxUSDPerHour: 100, AlertUSDPerHour: 25, NewOrgDailyCapUSD: 25,
 		}},
+		"managed.stopped_streams": {m.StoppedStreams, StoppedStreamsConfig{
+			CostLookups: []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+				time.Minute, 2 * time.Minute, 5 * time.Minute, 10 * time.Minute},
+			MaxPending: 2000, MaxPendingPerOrg: 500, MaxLookups: 16,
+		}},
 		"managed.upstream_key_mode":           {m.UpstreamKeyMode, "shared"},
 		"managed.upstream_user_hash_key":      {m.UpstreamUserHashKey, ""},
 		"managed.account_missing_retry_after": {m.AccountMissingRetryAfter, 30 * time.Second},
@@ -100,7 +105,6 @@ managed:
 catalog:
   blocked_models: ["x/y"]
 runtime_tokens:
-  enabled: true
   issuer: https://runtime.example
   public_keys:
     - kid: k1
@@ -133,7 +137,7 @@ otel:
 	if !reflect.DeepEqual(c.Catalog.BlockedModels, []string{"x/y"}) || c.Catalog.HistorySize != 50 {
 		t.Errorf("catalog = %+v", c.Catalog)
 	}
-	if !c.RuntimeTokens.Enabled || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
+	if c.RuntimeTokens.Issuer != "https://runtime.example" || len(c.RuntimeTokens.PublicKeys) != 1 || c.RuntimeTokens.Audience != "futureagi-agentcc-gateway" || c.RuntimeTokens.MaxTTL != 15*time.Minute {
 		t.Errorf("runtime_tokens = %+v", c.RuntimeTokens)
 	}
 	if c.Privacy.DefaultContentMode != "metadata" || !c.OTel.PropagateForAgents {

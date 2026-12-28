@@ -22,6 +22,7 @@ from tracer.models.trace_investigation import (
 )
 from tracer.services.grouping.control import GroupingConflict
 from tracer.services.grouping.publish import _protected, _recount
+from tracer.services.grouping.severity import reconcile_severity_after_deprojection
 
 
 def deproject_superseded_report(
@@ -156,6 +157,7 @@ def deproject_retired_report(old: TraceInvestigationReport) -> dict:
             ]
         )
         _recount(state, structural=True)
+        reconcile_severity_after_deprojection(issue=state, now=now)
     if states:
         scope.registry_revision = F("registry_revision") + 1
         scope.save(update_fields=["registry_revision", "updated_at"])

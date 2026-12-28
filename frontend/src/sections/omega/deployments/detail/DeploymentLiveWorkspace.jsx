@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Link from "@mui/material/Link";
 import Table from "@mui/material/Table";
@@ -31,8 +32,10 @@ import DeploymentSettingsSections from "./settings/DeploymentSettingsSections";
 import { ConfirmDangerDialog } from "./settings/SettingsPrimitives";
 import { deploymentPath } from "../lib/links";
 import { TRACING, tracingStateOf } from "../lib/observeState";
+import { isHostOnly } from "../lib/reach";
 import {
   cannotBeAsked,
+  doesNotKnowQuestion,
   holdsConversations,
   lowerMaximumQuestion,
 } from "../lib/lowerMaximum";
@@ -41,6 +44,7 @@ import {
   planMaxReplicasFor,
   readScaleContract,
   replicaCapOf,
+  saysReplicaLimit,
 } from "../lib/scalingTracing";
 import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import {
@@ -96,7 +100,21 @@ export function DeploymentTracesPane({ deployment }) {
       <ObserveCard deployment={deployment} />
 
       {tracesQuery.isError && !tracesUnavailable && (
-        <Alert severity="error" data-testid="traces-error-alert">
+        <Alert
+          severity="error"
+          data-testid="traces-error-alert"
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              disabled={tracesQuery.isFetching}
+              onClick={() => tracesQuery.refetch()}
+              data-testid="traces-retry"
+            >
+              Try again
+            </Button>
+          }
+        >
           {tracesQuery.error?.message || "Could not load Observe traces for this deployment."}
         </Alert>
       )}
@@ -132,6 +150,13 @@ export function DeploymentTracesPane({ deployment }) {
               <TableRow data-testid="traces-loading-state">
                 <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
                   Loading Observe traces…
+                </TableCell>
+              </TableRow>
+            ) : tracesQuery.isError && traces.length === 0 ? (
+              // Not "none": nobody has answered how many there are.
+              <TableRow data-testid="traces-unknown-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  The traces of this agent could not be read.
                 </TableCell>
               </TableRow>
             ) : traces.length === 0 ? (
@@ -213,6 +238,12 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
+/** The question of a server that does not know it: nothing was counted. */
+const UNCOUNTED = Object.freeze({
+  status: 409,
+  code: "replicas_hold_conversations",
+});
+
 const isRefusedNumber = (error) =>
   error?.status === 400 && error.code === "validation";
 
@@ -248,9 +279,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
   // number than it takes, and the plan the page reads can be another one than
   // the server counts with, so there the server decides when the change is sent.
   const { limits } = effectiveDeployment;
-  const isLimitKnown =
-    ["server", "plan"].includes(limits?.limitedBy) ||
-    limits?.maxReplicas === null;
+  const isLimitKnown = saysReplicaLimit(limits);
   // The card and the question before a lower maximum go by the same limit.
   const knownLimit = {
     plan: null,
@@ -325,7 +354,10 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
     try {
       return await putScaling({ ...payload, keepConversations: true });
     } catch (err) {
+      // An older server cannot say what is stored there: asked without numbers.
+      if (doesNotKnowQuestion(err)) throw UNCOUNTED;
       if (!cannotBeAsked(err)) throw err;
+      // Refused for the number itself, which the plain change is told as well.
       return putWithoutQuestion(payload);
     }
   };
@@ -356,6 +388,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
       if (holdsConversations(err)) {
         // Asked again later, the server counts again.
         scalingKeysRef.current.clear();
+        unansweredRef.current = "";
         if (!isOpenRef.current)
           enqueueSnackbar(
             `The maximum of ${effectiveDeployment.name} is not lowered yet: there is a question to answer first. Save it again in the settings.`,
@@ -490,6 +523,7 @@ export function DeploymentEnvSecretsPane({ deployment, plan }) {
             scaleContract ? savedScaling.minReplicas : undefined
           }
           replicaFiles={effectiveDeployment.replicaFiles}
+          hostOnly={isHostOnly(effectiveDeployment)}
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}

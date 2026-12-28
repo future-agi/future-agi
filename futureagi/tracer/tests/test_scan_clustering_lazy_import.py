@@ -129,8 +129,8 @@ def test_passing_baseline_trace_ids_degrades_gracefully_on_import_error(
         compile(ast.Module(body=fn_nodes, type_ignores=[]), str(feed_path), "exec"), ns
     )
 
-    monkeypatch.delitem(sys.modules, "tracer.queries.scan_clustering", raising=False)
-    finder = _BlockingFinder("tracer.queries.scan_clustering")
+    monkeypatch.delitem(sys.modules, "tracer.queries.scan_baseline", raising=False)
+    finder = _BlockingFinder("tracer.queries.scan_baseline")
     monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
     fn = ns["_passing_baseline_trace_ids"]
     assert callable(fn)

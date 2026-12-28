@@ -33,12 +33,17 @@ const catalogTestModel = "anthropic/claude-sonnet-5.5"
 type catalogUpstream struct {
 	*httptest.Server
 	prompt atomic.Value // the claude model's prompt price, a decimal string
+	// first, when set, sees each request first and reports whether it answered it.
+	first atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
 }
 
 func newCatalogUpstream(t *testing.T) *catalogUpstream {
 	u := &catalogUpstream{}
 	u.prompt.Store("0.000003")
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if first := u.first.Load(); first != nil && (*first)(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/api/v1/models":
 			fmt.Fprintf(w, `{"data":[{"id":%q,"name":"Claude Sonnet 5.5","created":1790000000,"context_length":1000000,`+

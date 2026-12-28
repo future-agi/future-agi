@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/billing"
+	"github.com/futureagi/agentcc-gateway/internal/billing/finalcost"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
@@ -37,8 +38,9 @@ func orgHeld(t *testing.T, p *Plugin) int64 {
 	return a.HeldMicros
 }
 
-// One call holds 15,782 micros: 10 input and 1,000 output tokens.
-const orgHold = 15_782
+// The attempt that runs holds the most that it can cost, 625 input and 1,000
+// output tokens. An ended one keeps its estimate, 10 input and 1,000 output tokens.
+const orgHold, orgEstimate = 17_719, 15_782
 
 func orgCall(p *Plugin, id string) (*models.RequestContext, int) {
 	rc := managedRequest(id, 1_000)
@@ -59,12 +61,13 @@ func TestFallbackHopSentTwiceIsHeldOnce(t *testing.T) {
 	if !ok || err != nil || proxy.picked() != 1 {
 		t.Fatalf("hop %v, %v, %d connections broken", ok, err, proxy.picked())
 	}
-	if got := orgHeld(t, p); got != 2*orgHold {
-		t.Errorf("%d held for two attempts, want %d", got, 2*orgHold)
+	const both = orgEstimate + orgHold
+	if got := orgHeld(t, p); got != both {
+		t.Errorf("%d held for two attempts, want %d", got, both)
 	}
 	other, status := orgCall(p, "req-2")
 	if status != http.StatusOK {
-		t.Errorf("another call: HTTP %d with %d free for a hold of %d", status, 50_000-2*orgHold, orgHold)
+		t.Errorf("another call: HTTP %d with %d free for an estimate of %d", status, 50_000-both, orgEstimate)
 	}
 	other.Release()
 	rc.Release()
@@ -86,18 +89,19 @@ func TestOrgHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		pick string
+		held int64
 		hold func(p *Plugin, rc *models.RequestContext) bool
 	}{
-		{"the first attempt", "new", func(p *Plugin, rc *models.RequestContext) bool {
+		{"the first attempt", "new", orgHold, func(p *Plugin, rc *models.RequestContext) bool {
 			res := p.ProcessRequest(context.Background(), rc)
 			return res.Error != nil && res.Error.Status == http.StatusServiceUnavailable
 		}},
 		// The attempts before it ran on the org's own key and held nothing.
-		{"a fallback hop", "add", func(p *Plugin, rc *models.RequestContext) bool {
+		{"a fallback hop", "add", orgHold, func(p *Plugin, rc *models.RequestContext) bool {
 			ok, err := p.ReserveAdd(rc, rc.Provider, rc.Request.Model)
 			return !ok && err != nil
 		}},
-		{"an owned attempt", "req-1.1", func(p *Plugin, rc *models.RequestContext) bool {
+		{"an owned attempt", "req-1.1", orgEstimate, func(p *Plugin, rc *models.RequestContext) bool {
 			rc.Billing.OwnedRequired = true
 			res := p.ProcessRequest(context.Background(), rc)
 			return res.Error != nil && res.Error.Status == http.StatusServiceUnavailable
@@ -107,7 +111,7 @@ func TestOrgHoldWithALostAnswerEndsWithItsCall(t *testing.T) {
 			p, proxy := newLossyOrg(t, 20_000)
 			proxy.set(carries(tc.pick), loseAnswer, 1)
 			rc := managedRequest("req-1", 1_000)
-			if refused := tc.hold(p, rc); !refused || proxy.picked() != 1 || orgHeld(t, p) != orgHold {
+			if refused := tc.hold(p, rc); !refused || proxy.picked() != 1 || orgHeld(t, p) != tc.held {
 				t.Fatalf("refused %v, %d answers lost, %d held", refused, proxy.picked(), orgHeld(t, p))
 			}
 			rc.Release()
@@ -206,6 +210,110 @@ func TestVoidIsDroppedWhenItsHoldHasEnded(t *testing.T) {
 	}
 }
 
+// The void of a call with a mark waits as a settlement does: after its hold's end, and in
+// the next gateway, which reads it from its file. An older gateway settles it at 0.
+func TestVoidOfAMarkedCallOutlivesItsHoldAndItsGateway(t *testing.T) {
+	bg := context.Background()
+	for name, tc := range map[string]struct {
+		older, expired bool
+		kind           string
+	}{
+		"the next gateway":               {kind: billing.KindVoid},
+		"the next gateway, hold expired": {kind: billing.KindVoid, expired: true},
+		"an older gateway":               {kind: billing.KindSpend, older: true},
+		"an older gateway, hold expired": {kind: billing.KindSpend, older: true, expired: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proxy, _, _ := newLossyRedis(t)
+			prefix := fmt.Sprintf("test:marked-void:%d:", time.Now().UnixNano())
+			ledger := NewOrgLedger(redisstate.NewManagedCreditStore(proxy.client, prefix))
+			ledger.SetMicros(testOrg, 20_000)
+			p := newManagedGateway(t, 0).plugin
+			if tc.expired {
+				s := p.settings
+				s.HoldTTL = 50 * time.Millisecond
+				p.SetSettings(s)
+			}
+			dir := t.TempDir()
+			spool, err := billing.NewFileSettlementSpool(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.SetSettlementStore(spool)
+			p.SetOrgLedger(ledger, true)
+			rc, status := orgCall(p, "req-1")
+			if status != http.StatusOK {
+				t.Fatalf("HTTP %d", status)
+			}
+			marks := redisstate.NewCallMarkStore(proxy.client, prefix)
+			record := fmt.Appendf(nil, `{"version":%d,"org_id":%q,"hold_id":"req-1","fallback":{"BilledMicros":100}}`, finalcost.RecordVersion, testOrg)
+			due := time.Now().Add(time.Hour)
+			if err := marks.Put(bg, finalcost.Mark{OrgID: testOrg, HoldID: "req-1", Record: record, Due: due, Number: 1}); err != nil {
+				t.Fatal(err)
+			}
+			rc.Billing.Mark = &callMark{ended: make(chan struct{}), stored: true}
+			rc.Billing.UpstreamMicros, rc.Billing.BilledMicros = 90, 100
+			proxy.set(carries("void"), refuseWrite, 100)
+			p.void(rc, testOrg, "test")
+			if spends, voids := p.PendingSettlementCount(), p.voidQueue().PendingCount(); spends != 1 || voids != 0 {
+				t.Fatalf("%d wait as settlements and %d as voids, want 1 and 0", spends, voids)
+			}
+			proxy.set(carries("void"), refuseWrite, 0)
+			if tc.expired {
+				time.Sleep(60 * time.Millisecond)
+			}
+
+			var replayer billing.SettlementReplayer = settlementReplayer{ledger}
+			if tc.older {
+				replayer = ledger
+			}
+			next := billing.NewSettlementRetryQueue(replayer, billing.SettlementRetryOptions{Store: spool})
+			if err := next.Load(bg); err != nil || next.PendingCount() != 1 {
+				t.Fatalf("the next gateway has %d (%v), want 1", next.PendingCount(), err)
+			}
+			if left := next.Flush(bg); left != 0 {
+				t.Fatalf("%d wait after the replay", left)
+			}
+			if files, err := spool.LoadAll(bg); err != nil || len(files) != 0 {
+				t.Errorf("%d files left (%v)", len(files), err)
+			}
+			if a, err := ledger.Account(bg, testOrg); err != nil || a.SpentMicros != 0 || a.HeldMicros != 0 {
+				t.Errorf("account %+v (%v)", a, err)
+			}
+			out, err := proxy.client.Redis().XRange(bg, prefix+"mc:{"+testOrg+"}:outbox", "-", "+").Result()
+			if err != nil || len(out) != 1 || out[0].Values["kind"] != tc.kind || out[0].Values["billed_micros"] != "0" || out[0].Values["upstream_micros"] != "0" {
+				t.Errorf("records %+v (%v), want one %s of 0", out, err, tc.kind)
+			}
+			if left, err := marks.Claim(bg, due.Add(time.Minute), due.Add(time.Hour)); err != nil || left != nil {
+				t.Errorf("a mark is left: %+v (%v)", left, err)
+			}
+			late, err := ledger.Settle(bg, testOrg, "req-1", billing.Settlement{OrgID: testOrg, RequestID: "req-1", BilledMicros: 100})
+			if a, _ := ledger.Account(bg, testOrg); err != nil || late.Applied || a.SpentMicros != 0 {
+				t.Errorf("a later charge: %+v (%v), account %+v", late, err, a)
+			}
+		})
+	}
+}
+
+// The void of a call with a mark waits as long as a settlement also when many wait: its
+// call is charged without it.
+func TestVoidOfAMarkedCallWaitsBesideManySettlements(t *testing.T) {
+	p, proxy := newLossyOrg(t, 20_000)
+	rc, status := orgCall(p, "req-1")
+	if status != http.StatusOK {
+		t.Fatalf("HTTP %d", status)
+	}
+	for i := range maxWaitingVoids / 2 {
+		p.settlementQueue().Enqueue(testOrg, fmt.Sprintf("other-%d", i), billing.Settlement{}, billing.ErrUnavailable)
+	}
+	proxy.set(carries("void"), refuseWrite, 100)
+	rc.Billing.Mark, rc.Billing.HoldUnconfirmed = &callMark{ended: make(chan struct{}), stored: true}, true
+	p.void(rc, testOrg, "test")
+	if spends, voids := p.PendingSettlementCount(), p.voidQueue().PendingCount(); spends != maxWaitingVoids/2+1 || voids != 0 {
+		t.Errorf("%d wait as settlements and %d as voids, want %d and 0", spends, voids, maxWaitingVoids/2+1)
+	}
+}
+
 // A void of a hold that may not exist does not wait when half of the queue is
 // full. The void of a hold that exists still does.
 func TestUnconfirmedVoidsDoNotFillTheQueue(t *testing.T) {
@@ -287,7 +395,7 @@ func TestLostHopHoldIsNotTheNextHops(t *testing.T) {
 				if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
 					t.Fatal(res.Error)
 				}
-				want += orgHold
+				want = orgHold + 2*orgEstimate // each hop uses what the first attempt held above its estimate
 			}
 			proxy.set(isOrgHold("add"), loseAnswer, 1)
 			if ok, err := p.ReserveAdd(rc, rc.Provider, rc.Request.Model); ok || err == nil || proxy.picked() != 1 {

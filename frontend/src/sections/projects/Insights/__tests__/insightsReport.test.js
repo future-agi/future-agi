@@ -55,12 +55,22 @@ afterEach(() => {
 });
 
 describe("reportMetaParts", () => {
-  it("says what was sampled, analysed and left out, who and when", () => {
+  // "300 sessions · 78 users" gave the 104 failing sessions' users to all 300,
+  // which had 185: the users are said beside the sessions they are of.
+  it("says what was sampled, analysed and kept, from whom and when", () => {
     expect(reportMetaParts(run, "failures")).toEqual([
       "108 sessions sampled of 108",
-      "72 analysed (34 had no failure)",
-      "39 users",
+      "106 analysed",
+      "72 with a failure, from 39 users",
       "Oct 9–15",
+    ]);
+  });
+
+  it("says the users of all it read when the lens left none out", () => {
+    const usage = { ...run, result: { ...run.result, excluded: 0 } };
+    expect(reportMetaParts(usage, "usage").slice(1, 3)).toEqual([
+      "72 analysed",
+      "39 users",
     ]);
   });
 
@@ -72,7 +82,8 @@ describe("reportMetaParts", () => {
     };
     expect(reportMetaParts(users, "personas")).toEqual([
       "108 users sampled of 108",
-      "40 analysed (6 not relevant to the question)",
+      "46 analysed",
+      "40 relevant to the question",
     ]);
   });
 });

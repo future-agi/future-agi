@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Runs the Studio tab e2e in Chromium, Firefox and WebKit.
-#   PLAYWRIGHT_NODE_MODULES  a node_modules holding playwright (1.60, matching
-#                            the browsers in PLAYWRIGHT_BROWSERS_PATH)
-#   STUDIO_OMEGA_REPO        an Omega checkout with packages/cli/dist built from
-#                            the accepted studio-embed head (default:
-#                            <worktree>/.omega/build/omega-studio-embed)
+#   PLAYWRIGHT_NODE_MODULES  a node_modules holding playwright, in the version
+#                            of the browsers in PLAYWRIGHT_BROWSERS_PATH
+#   STUDIO_OMEGA_REPO        an Omega checkout with packages/cli/dist built
+#                            (default: <worktree>/.omega/build/omega)
 #   STUDIO_E2E_WORK          scratch dir for the build, results and evidence
 #   STUDIO_SCREENS_DIR       where screenshots go
 # Extra arguments go to `playwright test` (e.g. --project=chromium).

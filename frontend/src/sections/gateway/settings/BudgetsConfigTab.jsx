@@ -39,6 +39,7 @@ import {
   RemoveButton,
 } from "./budgets-config/BudgetGrid";
 import ModelAddRow from "./budgets-config/ModelAddRow";
+import { useTyped } from "./typedEntries";
 
 export { matchBudgetKeyEntry } from "./budgets-config/matchBudgetKeyEntry";
 
@@ -73,7 +74,7 @@ const SCOPES = [
   {
     levelKey: "tags",
     title: "Tag budgets",
-    note: "A spend limit for each request tag.",
+    note: 'A spend limit for each request tag, such as project:alpha. A request carries it in the header x-agentcc-tags, or in its metadata as {"project": "alpha"}. In a batch, each call needs it in its own metadata.',
     addLabel: "Tag",
     placeholder: "e.g. project:alpha",
   },
@@ -151,6 +152,11 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  // The config read's waiting_tag_budgets.
+  waitingTags = undefined,
+  // What is typed and not added yet (typedEntries.js), kept by the editor.
+  typed: editorTyped = undefined,
+  onTypedChange = undefined,
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
@@ -165,7 +171,8 @@ const BudgetsConfigTab = ({
   const costConfig = costTracking || {};
   const customPricing =
     costConfig.custom_pricing || costConfig.customPricing || {};
-  const [newModel, setNewModel] = useState("");
+  const [typed, type] = useTyped(editorTyped, onTypedChange);
+  const newModel = typed.pricedModel ?? "";
   const [localAlertEntry, setLocalAlertEntry] = useState(null);
   const alertEntry = onAlertEntryChange
     ? controlledAlertEntry
@@ -207,13 +214,15 @@ const BudgetsConfigTab = ({
   };
 
   const handleAddPricing = () => {
-    if (!newModel.trim()) return;
-    const updated = {
-      ...customPricing,
-      [newModel.trim()]: { input_per_mtok: 0, output_per_mtok: 0 },
-    };
-    updateCost("custom_pricing", updated);
-    setNewModel("");
+    const model = newModel.trim();
+    if (!model) return;
+    // The prices of a model that is listed already stay.
+    if (!Object.prototype.hasOwnProperty.call(customPricing, model))
+      updateCost("custom_pricing", {
+        ...customPricing,
+        [model]: { input_per_mtok: 0, output_per_mtok: 0 },
+      });
+    type({ pricedModel: "" });
   };
 
   const handlePricingChange = (model, field, value) => {
@@ -421,6 +430,9 @@ const BudgetsConfigTab = ({
                 entries={budgetConfig[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                waiting={scope.levelKey === "tags" ? waitingTags : undefined}
+                typed={typed}
+                onType={type}
               />
             </React.Fragment>
           ))}
@@ -518,7 +530,7 @@ const BudgetsConfigTab = ({
           <ModelAddRow
             options={availableModels}
             value={newModel}
-            onChange={setNewModel}
+            onChange={(pricedModel) => type({ pricedModel })}
             onAdd={handleAddPricing}
             sx={{ mt: 1.5 }}
           />

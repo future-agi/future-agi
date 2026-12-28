@@ -78,4 +78,51 @@ describe("TrendsTab windows", () => {
       screen.getByText("Activity Heatmap (errors by hour, last 30 days)"),
     ).toBeInTheDocument();
   });
+
+  it("hides vs prev when a score trend has only current-half scores", () => {
+    state.data = payload({
+      score_trends: [
+        { label: "Faithfulness", current: 0.4, prev: null, sparkline: [0.4] },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByText("0.40")).toBeInTheDocument();
+    expect(screen.queryByText("vs prev")).not.toBeInTheDocument();
+  });
+
+  it("renders em-dash and hides vs prev when current half has no scores", () => {
+    state.data = payload({
+      score_trends: [
+        { label: "Faithfulness", current: null, prev: 0.7, sparkline: [0.7] },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("vs prev")).not.toBeInTheDocument();
+  });
+
+  it("shows vs prev delta when both halves have scores and renders 0.00 cleanly", () => {
+    state.data = payload({
+      score_trends: [
+        {
+          label: "Faithfulness",
+          current: 0.8,
+          prev: 0.5,
+          sparkline: [0.5, 0.8],
+        },
+        { label: "Relevancy", current: 0, prev: null, sparkline: [0] },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByText("0.80")).toBeInTheDocument();
+    expect(screen.getByText("+0.30")).toBeInTheDocument();
+    expect(screen.getByText("0.00")).toBeInTheDocument();
+    expect(screen.getAllByText("vs prev")).toHaveLength(1);
+  });
 });

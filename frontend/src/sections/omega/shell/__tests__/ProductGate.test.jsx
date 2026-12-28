@@ -1,9 +1,15 @@
 import React from "react";
+import PropTypes from "prop-types";
+import { QueryClient } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
+import {
+  CAPABILITIES_QUERY_KEY,
+  useCapabilities,
+} from "src/hooks/useCapabilities";
+import axios from "src/utils/axios";
 
 import ProductGate from "../ProductGate";
 import {
@@ -12,7 +18,7 @@ import {
   REQUEST_ACCESS_HREF,
   capabilityIdFor,
 } from "../rollout";
-import { rolloutQueryClient } from "./rollout-fixtures";
+import { capabilitiesAnswer, rolloutQueryClient } from "./rollout-fixtures";
 import { ShellTestProviders } from "./test-providers";
 
 const authState = vi.hoisted(() => ({ orgRole: "Owner", role: null }));
@@ -157,6 +163,120 @@ describe("ProductGate not-admitted behavior on self-hosted vs hosted", () => {
       expect(
         screen.queryByTestId(`product-not-enabled-yet-${product}`),
       ).toBeNull();
+    },
+  );
+});
+
+describe("ProductGate's pages for somebody who has nowhere else to go", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const mounts = { frame: 0 };
+  // The app's layout asks for the same answer as it appears, as its menu does.
+  function AppFrame({ children }) {
+    useCapabilities();
+    React.useEffect(() => {
+      mounts.frame += 1;
+    }, []);
+    return <div data-testid="app-frame">{children}</div>;
+  }
+  AppFrame.propTypes = { children: PropTypes.node };
+
+  const renderFramed = (queryClient) =>
+    render(
+      <ShellTestProviders queryClient={queryClient}>
+        <MemoryRouter>
+          <ProductGate product="console" refusalFrame={AppFrame}>
+            <div>Product content</div>
+          </ProductGate>
+        </MemoryRouter>
+      </ShellTestProviders>,
+    );
+
+  it("stand inside the frame of the route, and the product does not", async () => {
+    for (const [options, text] of [
+      [
+        { admitted: [], displayMode: "cloud" },
+        /enabled for this workspace yet/,
+      ],
+      [{ admitted: [], displayMode: "oss" }, /turned on for this organization/],
+      [{ paused: ["console"] }, /is paused$/],
+    ]) {
+      const { unmount } = renderFramed(rolloutQueryClient(options));
+      expect(screen.getByTestId("app-frame")).toContainElement(
+        screen.getByRole("heading", { name: text }),
+      );
+      unmount();
+    }
+    renderFramed(rolloutQueryClient());
+    expect(screen.getByText("Product content")).toBeInTheDocument();
+    expect(screen.queryByTestId("app-frame")).toBeNull();
+  });
+
+  it("keep the frame while a failed answer is asked for again, and open when it comes", async () => {
+    mounts.frame = 0;
+    const get = vi.spyOn(axios, "get").mockRejectedValue(new Error("503"));
+    renderFramed(new QueryClient());
+    const again = await screen.findByRole(
+      "button",
+      { name: "Try again" },
+      { timeout: 10_000 },
+    );
+    // The frame's own question has failed too; nothing asks after that.
+    await waitFor(() => expect(again).not.toBeInTheDocument(), {
+      timeout: 5_000,
+    }).catch(() => {});
+    await screen.findByRole(
+      "button",
+      { name: "Try again" },
+      { timeout: 10_000 },
+    );
+    const asked = get.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(get.mock.calls.length).toBe(asked);
+    expect(mounts.frame).toBe(1);
+
+    get.mockResolvedValue({ data: capabilitiesAnswer() });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Product content")).toBeInTheDocument();
+    expect(screen.queryByTestId("app-frame")).toBeNull();
+  }, 40_000);
+
+  it("ask again from the paused page, which opens when the pause is over", async () => {
+    const get = vi
+      .spyOn(axios, "get")
+      .mockResolvedValue({ data: capabilitiesAnswer({ paused: ["console"] }) });
+    renderFramed(rolloutQueryClient({ paused: ["console"] }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled(),
+    );
+    expect(
+      screen.getByRole("heading", { name: "Omega Console is paused" }),
+    ).toBeInTheDocument();
+
+    get.mockResolvedValue({ data: capabilitiesAnswer() });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Product content")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["Owner", null, 0],
+    ["Admin", null, 0],
+    ["Member", "workspace_admin", 0],
+    ["Member", "workspace_member", 1],
+  ])(
+    "hosted, not enabled: a person who is %s, %s in the workspace, has %i links for an admin",
+    (orgRole, role, links) => {
+      Object.assign(authState, { orgRole, role });
+      renderFramed(rolloutQueryClient({ admitted: [], displayMode: "cloud" }));
+      expect(
+        screen.queryAllByRole("button", { name: "Copy link for your admin" }),
+      ).toHaveLength(links);
+      expect(
+        screen.getByRole("link", { name: /Request access/ }),
+      ).toBeInTheDocument();
+      Object.assign(authState, { orgRole: "Owner", role: null });
     },
   );
 });

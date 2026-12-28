@@ -150,3 +150,78 @@ func TestShapeAndSaysChecksSideBySide(t *testing.T) {
 		})
 	}
 }
+
+// A refusal can also be a part of the answer's content. The checks read it as
+// they read the refusal field: a rule on the answer's shape does not.
+func TestRefusalPartIsReadAsARefusal(t *testing.T) {
+	q, _ := json.Marshal(shapeRefusal)
+	content := `[{"type":"refusal","refusal":` + string(q) + `}]`
+	answer := refusalAudioMessage{name: "a refusal part", message: `{"role":"assistant","content":` + content + `}`}
+	rule := func(name string, value interface{}) guardrails.Guardrail {
+		return validation.New(map[string]interface{}{name: value})
+	}
+	type refusalCheck struct {
+		name    string
+		g       guardrails.Guardrail
+		blocked bool
+	}
+	checks := []refusalCheck{
+		{"length", rule("max_message_length", 40), false},
+		{"pattern", rule("require_patterns", []interface{}{`^[^']*$`}), false}, // the prompt matches it too
+		{"deny pattern", rule("deny_patterns", []interface{}{"something else"}), true},
+		{"keywords", blocklist.New(map[string]interface{}{"words": []interface{}{"something else"}}), true},
+	}
+	for _, probe := range unknownKindProbes("something else") {
+		if probe.p.name != "schema-webhook" { // a webhook gets the answer's JSON
+			checks = append(checks, refusalCheck{probe.p.name, probe.g, false})
+		}
+	}
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newPostBlockGateway(t, postBlockSetup{staticRule: tc.g.Name(), capture: true,
+				checks: map[string]guardrails.Guardrail{tc.g.Name(): tc.g}, upstream: refusalAudioUpstream(answer)})
+			code, body := g.chat(t, false)
+			if tc.blocked != (code == http.StatusForbidden) || tc.blocked == strings.Contains(body, shapeRefusal[:12]) {
+				t.Errorf("status %d, body %s; want blocked %v", code, body, tc.blocked)
+			}
+			if !tc.blocked && !strings.Contains(body, content) {
+				t.Errorf("body %s, want the refusal as it came", body)
+			}
+		})
+	}
+}
+
+// The rules on an answer's length and format judge its text parts. Every other
+// check reads the other parts too, and so do deny_patterns.
+func TestShapeRulesJudgeTheTextPartsOfAnAnswer(t *testing.T) {
+	const title = `{"type":"new_part","title":"the zebra's long way home, told by an old friend of ours"}`
+	rule := func(name string, value interface{}) guardrails.Guardrail {
+		return validation.New(map[string]interface{}{name: value})
+	}
+	for name, content := range map[string]string{
+		"a text and a title": `[{"type":"text","text":"{\"a\":1}"},` + title + `]`,
+		"a title in a part":  `[{"text":"{\"a\":1}","title":"the zebra's long way home, told by an old friend of ours"}]`,
+		"only a title":       `[` + title + `]`,
+	} {
+		answer := refusalAudioMessage{message: `{"role":"assistant","content":` + content + `}`}
+		for _, tc := range []struct {
+			name    string
+			g       guardrails.Guardrail
+			blocked bool
+		}{
+			{"length", rule("max_message_length", 40), false},
+			{"pattern", rule("require_patterns", []interface{}{`^[^']*$`}), false}, // the prompt matches it too
+			{"deny pattern", rule("deny_patterns", []interface{}{"zebra"}), true},
+			{"keywords", blocklist.New(map[string]interface{}{"words": []interface{}{"zebra"}}), true},
+		} {
+			t.Run(name+", "+tc.name, func(t *testing.T) {
+				g := newPostBlockGateway(t, postBlockSetup{staticRule: tc.g.Name(), capture: true,
+					checks: map[string]guardrails.Guardrail{tc.g.Name(): tc.g}, upstream: refusalAudioUpstream(answer)})
+				code, body := g.chat(t, false)
+				if tc.blocked != (code == http.StatusForbidden) || !tc.blocked && !strings.Contains(body, content) {
+					t.Errorf("status %d, body %s; want blocked %v", code, body, tc.blocked)
+				}
+			})
+		}
+	}
+}

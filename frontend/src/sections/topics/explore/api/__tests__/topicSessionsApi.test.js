@@ -28,7 +28,9 @@ import {
   errorStatus,
   fetchTopicSessions,
   postRootCause,
+  readingQuery,
   sessionsParams,
+  tracesQuery,
   useRootCause,
   useTopicSessions,
   useTranscript,
@@ -91,6 +93,12 @@ describe("sessionsParams", () => {
       project_id: "p1",
       kind: "all",
     });
+  });
+
+  it("sends a switch only when it is on", () => {
+    expect(
+      sessionsParams("p1", { kind: "ids", outcomes: true, words: false }),
+    ).toEqual({ project_id: "p1", kind: "ids", outcomes: true });
   });
 });
 
@@ -210,6 +218,46 @@ describe("useTranscript", () => {
     });
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(http.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a reading without its words", () => {
+  beforeEach(() => {
+    http.get.mockResolvedValue({
+      data: { result: { exchanges: [{ turn: 1, trace_id: "t-1" }] } },
+    });
+  });
+
+  it("is asked for without them, and a refusal is not told of", async () => {
+    await client.fetchQuery(readingQuery("p1", "u1"));
+    const [[url, config]] = http.get.mock.calls;
+    expect(url).toBe("/tracer/topics/transcript/");
+    expect(config).toMatchObject({ upgradeRefusalHandled: true });
+    expect(config.params).toEqual({
+      project_id: "p1",
+      unit_id: "u1",
+      lens: "want",
+      words: false,
+    });
+  });
+
+  it("reads every trace of the conversation only when somebody asks", async () => {
+    const every = await client.fetchQuery(tracesQuery("p1", "u1"));
+    expect(every).toEqual([{ turn: 1, trace_id: "t-1" }]);
+    expect(http.get.mock.calls[0][1].params).toMatchObject({
+      words: false,
+      all_traces: true,
+    });
+  });
+
+  it("is refreshed by whatever refreshes the conversation", () => {
+    const whole = topicsKeys.transcript("p1", "u1", "want");
+    [readingQuery("p1", "u1", "want"), tracesQuery("p1", "u1")].forEach(
+      ({ queryKey }) => {
+        expect(queryKey.slice(0, whole.length)).toEqual(whole);
+        expect(queryKey).not.toEqual(whole);
+      },
+    );
   });
 });
 
