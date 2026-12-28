@@ -759,6 +759,113 @@ def test_generate_scenario_hosted_production_link_keeps_update_rules(
         assert len(versions) == len(versions_before) + 1
 
 
+def _create_replay(auth_client, project, ids, replay_type="session"):
+    response = auth_client.post(
+        REPLAY_SESSION_PATH,
+        data={
+            "project_id": str(project.id),
+            "replay_type": replay_type,
+            "ids": ids,
+            "select_all": False,
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    return result(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("production", [False, True], ids=["provider-only", "hosted"])
+@pytest.mark.parametrize("owner", [None, "connected", "environment"])
+def test_replay_create_then_generate_keeps_linked_agent_that_displaces_stray(
+    auth_client,
+    observe_project,
+    trace_session,
+    workspace,
+    monkeypatch,
+    owner,
+    production,
+):
+    # Create attaches the linked agent to the new session; generate-scenario must
+    # still reuse it unchanged, as create told the client.
+    stray = _stray_replay_agent(observe_project, workspace)
+    agent = _linked_agent(observe_project, workspace, owner=owner, production=production)
+    calls = _stub_generation(monkeypatch, agent)
+    before, stray_before = _stored(agent), _stored(stray)
+
+    created = _create_replay(auth_client, observe_project, [str(trace_session.id)])
+    assert created["agent_definition_id"] == str(agent.id)
+    assert created["suggestions"]["agent_editable"] is False
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data=RENAMED,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert result(response)["agent_definition_id"] == str(agent.id)
+    assert _stored(agent) == before
+    assert _stored(stray) == stray_before
+    assert calls == ["scenario", "workflow"]
+
+    again = _create_replay(auth_client, observe_project, [str(trace_session.id)])
+    assert again["suggestions"]["agent_editable"] is False
+
+
+@pytest.mark.django_db
+def test_voice_replay_does_not_copy_a_disabled_provider_agent(
+    auth_client, observe_project, session_trace, workspace, monkeypatch
+):
+    # A disabled provider does not link its agent, so replay makes a new one and
+    # carries neither its description nor its API key.
+    provider = ObservabilityProvider.objects.create(
+        project=observe_project,
+        provider=ProviderChoices.VAPI,
+        organization=observe_project.organization,
+        workspace=workspace,
+        enabled=False,
+    )
+    disabled = AgentDefinition.objects.create(
+        agent_name="Disabled provider agent",
+        description="Disabled provider description",
+        agent_type="voice",
+        provider="vapi",
+        api_key="disabled-provider-test-value",
+        inbound=True,
+        organization=observe_project.organization,
+        workspace=workspace,
+        languages=["en"],
+        observability_provider=provider,
+    )
+    span = _ch_conversation_span(json.dumps(_VAPI_RAW_LOG))
+    reader = MagicMock()
+    reader.__enter__ = lambda s: s
+    reader.list_by_trace_ids.return_value = [span]
+    reader.list_by_trace.return_value = [span]
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    _stub_generation(monkeypatch, disabled)
+
+    created = _create_replay(
+        auth_client, observe_project, [str(session_trace.id)], replay_type="trace"
+    )
+    assert created["exists"] is False
+    assert created["suggestions"]["agent_type"] == "voice"
+    assert created["suggestions"]["agent_description"] == ""
+
+    response = auth_client.post(
+        f"{REPLAY_SESSION_PATH}{created['id']}/generate-scenario/",
+        data={**RENAMED, "agent_type": "voice", "agent_description": ""},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    new_agent = AgentDefinition.objects.get(pk=result(response)["agent_definition_id"])
+    assert new_agent.pk != disabled.pk
+    assert not new_agent.api_key
+    assert new_agent.description == ""
+
+
 @pytest.mark.django_db
 def test_generate_scenario_passes_no_of_rows_limit_to_get_transcripts(
     auth_client, observe_project, trace_session, workspace, monkeypatch

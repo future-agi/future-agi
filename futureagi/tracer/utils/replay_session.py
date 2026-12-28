@@ -118,28 +118,25 @@ def _resolve_agent_definition_for_project(
     The agent ``linked_agents`` ranks first wins (the same one the project list
     shows); a prior replay session's agent is used only when nothing is linked.
     Replay only updates an agent it reached the way it did before production
-    links were honoured; agents reached only through the new production-link
-    paths are owned by the Agents page or an environment and are reused
-    unchanged.
+    links were honoured: a live provider link with no other agent ever attached
+    to a replay session of the project. Production-only links, and links that
+    displace another replay agent, are reused unchanged. Sessions already
+    pointing at the linked agent are ignored, so attaching it does not flip the
+    answer between create and generate-scenario.
     """
-    linked = linked_agents(project.id, project.organization_id).first()
-    if linked is not None and linked.production_project_id != project.id:
-        return linked, True
-    replay_session = (
-        ReplaySession.objects.filter(
-            project=project,
-            agent_definition__isnull=False,
-            agent_definition__deleted=False,
-        )
-        .select_related("agent_definition")
-        .first()
+    replay_sessions = ReplaySession.objects.filter(
+        project=project,
+        agent_definition__isnull=False,
+        agent_definition__deleted=False,
     )
-    replay_agent = replay_session.agent_definition if replay_session else None
-
+    linked = linked_agents(project.id, project.organization_id).first()
     if linked is not None:
         if not getattr(linked, "live_provider_link", False):
             return linked, False
-        return linked, replay_agent is None or replay_agent.pk == linked.pk
+        displaced = replay_sessions.exclude(agent_definition_id=linked.pk).exists()
+        return linked, not displaced
+    replay_session = replay_sessions.select_related("agent_definition").first()
+    replay_agent = replay_session.agent_definition if replay_session else None
     return replay_agent, replay_agent is not None
 
 

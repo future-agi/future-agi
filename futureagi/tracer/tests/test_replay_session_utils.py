@@ -1431,7 +1431,41 @@ class TestResolveAgentDefinitionForProject:
             observability_provider=provider,
         )
 
-        assert _resolve_agent_definition_for_project(project) == (agent, True)
+        # The link wins, but it displaces the earlier replay agent: read only.
+        assert _resolve_agent_definition_for_project(project) == (agent, False)
+
+    @pytest.mark.parametrize("production", [False, True])
+    @pytest.mark.parametrize("stray_session", [False, True])
+    def test_sessions_on_the_linked_agent_do_not_change_editability(
+        self, project, production, stray_session
+    ):
+        from tracer.models.replay_session import ReplaySession, ReplayType
+        from tracer.tests.test_project_agent_link import _make_agent as _linked
+        from tracer.tests.test_project_agent_link import _make_provider
+        from tracer.utils.replay_session import _resolve_agent_definition_for_project
+
+        if stray_session:
+            ReplaySession.objects.create(
+                project=project,
+                replay_type=ReplayType.SESSION,
+                agent_definition=_make_agent(project, name="Stray"),
+            )
+        provider = _make_provider(project.organization, project.workspace, project)
+        agent = _linked(
+            project.organization,
+            project.workspace,
+            "Hosted",
+            production_project=project if production else None,
+            observability_provider=provider,
+        )
+        before = _resolve_agent_definition_for_project(project)
+        # A newer session pointing at the linked agent, as replay create stores.
+        ReplaySession.objects.create(
+            project=project, replay_type=ReplayType.SESSION, agent_definition=agent
+        )
+
+        assert before == (agent, not stray_session)
+        assert _resolve_agent_definition_for_project(project) == before
 
 
 def _project_list_linked_agent_id(project):
