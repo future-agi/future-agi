@@ -15,7 +15,8 @@
 //                   the app boots and does not wait: until the answer the
 //                   switch is off and Omega paths show the loading screen
 //                   (routes/sections/omega.jsx); then the router and the nav
-//                   build again (useOmegaConsole.js). No gateway: off. No
+//                   build again (useOmegaConsole.js). No gateway: off, and
+//                   asked again only while the page that says so is open. No
 //                   answer: off, and asked again until there is one.
 // Any other value counts as unset.
 //
