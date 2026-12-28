@@ -887,6 +887,14 @@ def _resolve_resource(link):
                 else:
                     roots.append(entry)
 
+            from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+                trace_summary_from_spans,
+            )
+
+            # The same rollup the in-app trace detail serves; None (a repeated
+            # span id) leaves the totals unknown, as the drawer does.
+            rollup = trace_summary_from_spans(ch_spans) or {}
+
             header = _shared_trace_header(trace_id, project_id, roots, trace_row)
             if saved_trace_tags is not None:
                 header["tags"] = saved_trace_tags
@@ -914,6 +922,9 @@ def _resolve_resource(link):
                     "observation_spans": roots,
                     "summary": {
                         "total_spans": len(spans_data),
+                        "total_duration_ms": rollup.get("total_duration_ms"),
+                        "total_tokens": rollup.get("total_tokens"),
+                        "total_cost": rollup.get("total_cost"),
                     },
                 },
                 project_id,

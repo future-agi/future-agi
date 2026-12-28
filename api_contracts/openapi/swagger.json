@@ -394500,6 +394500,21 @@
                 "total_spans": {
                     "title": "Total spans",
                     "type": "integer"
+                },
+                "total_duration_ms": {
+                    "title": "Total duration ms",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_tokens": {
+                    "title": "Total tokens",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total_cost": {
+                    "title": "Total cost",
+                    "type": "number",
+                    "x-nullable": true
                 }
             }
         },
