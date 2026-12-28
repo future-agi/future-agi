@@ -20,6 +20,14 @@ export function stringifyUrlValue(value) {
 
 const NO_PENDING_URL_UPDATE = Symbol("no-pending-url-update");
 
+// A replaced entry of the history is the same step with another address: what
+// was noted at it, as that a session is open there, stays. Read from the
+// window, as the address is below.
+const written = ({ replace }) => ({
+  replace,
+  ...(replace && { state: window.history.state?.usr }),
+});
+
 export function useUrlState(key, defaultValue) {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawUrlValue = searchParams.get(key);
@@ -91,7 +99,7 @@ export function useUrlState(key, defaultValue) {
       }
       pendingInternalRawUrlRef.current = nextUrlValue;
       newSearchParams.set(key, nextUrlValue);
-      setSearchParamsRef.current(newSearchParams, { replace: options.replace });
+      setSearchParamsRef.current(newSearchParams, written(options));
     },
     [key],
   );
@@ -102,9 +110,7 @@ export function useUrlState(key, defaultValue) {
       if (newSearchParams.has(key)) {
         pendingInternalRawUrlRef.current = null;
         newSearchParams.delete(key);
-        setSearchParamsRef.current(newSearchParams, {
-          replace: options.replace,
-        });
+        setSearchParamsRef.current(newSearchParams, written(options));
       } else {
         pendingInternalRawUrlRef.current = NO_PENDING_URL_UPDATE;
       }

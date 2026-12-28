@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -25,16 +25,44 @@ export function errorText(err, fallback = "The change could not be saved.") {
   return err.message || fallback;
 }
 
+/** Codes of the sign-in step and of the gateway: about the way to EE. */
+const ON_THE_WAY = /^(?:(?:invalid_)?(?:session|omega)|verification)_/;
+
+/**
+ * Whether EE itself says that it does not have this. A connection that breaks,
+ * or a server that is busy or restarting (a 503 without such a code), says
+ * nothing about it.
+ */
 export function isFeatureUnavailable(err) {
   if (!err) return false;
+  const code = String(err.code || "");
+  if (ON_THE_WAY.test(code)) return false;
   return (
-    err.status === 404 ||
-    err.status === 503 ||
-    err.status === 501 ||
-    String(err.code || "").endsWith("_unavailable") ||
-    String(err.code || "").endsWith("_off")
+    err.status === 404 || err.status === 501 || /_(?:unavailable|off)$/.test(code)
   );
 }
+
+/** Whether a row has everything that was asked for. An older EE may not list a field. */
+export const hasFields = (row, input, names) =>
+  names.every((name) => row[name] === undefined || row[name] === input[name]);
+
+/**
+ * What stands in a card in place of a form or a list that was not read. An
+ * empty one would say something that nobody knows, and could be saved over what
+ * is there. The reason stands below, with a button to read again.
+ */
+export function Unread({ error }) {
+  return error ? null : (
+    <Typography typography="s2" color="text.secondary">
+      Loading…
+    </Typography>
+  );
+}
+
+Unread.propTypes = { error: PropTypes.string };
+
+export const sameSet = (a = [], b = []) =>
+  a.length === b.length && a.every((item) => b.includes(item));
 
 export function metadataVersionOf(deployment) {
   return Number.isSafeInteger(deployment?.metadataVersion) &&
@@ -109,7 +137,8 @@ SettingsCard.propTypes = {
 export function RoleReadOnlyNotice({ verb = "change these settings" }) {
   return (
     <Alert severity="info" variant="outlined" data-testid="settings-role-readonly">
-      Only workspace owners and admins can {verb}. You have read-only access.
+      Only owners and admins of the organization can {verb}. You have read-only
+      access.
     </Alert>
   );
 }
@@ -200,7 +229,11 @@ export function CopyableValue({ label, value, testId, secret = false }) {
         ) : null}
         <Typography
           typography="s2"
-          sx={{ fontFamily: MONO_FONT, overflowWrap: "anywhere" }}
+          sx={{
+            fontFamily: MONO_FONT,
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+          }}
         >
           {value}
         </Typography>
@@ -228,6 +261,9 @@ CopyableValue.propTypes = {
   secret: PropTypes.bool,
 };
 
+/** The second click of a double click comes within this time. */
+const DOUBLE_CLICK_MS = 500;
+
 export function ConfirmDangerDialog({
   open,
   title,
@@ -243,9 +279,17 @@ export function ConfirmDangerDialog({
   const [typed, setTyped] = useState("");
   const lossId = React.useId();
   const canSubmit = !pending && (!requireText || typed === requireText);
+  // The second half of a double click on the button that asks lands in the
+  // question. That can be its last button, beside it the dark page: neither is
+  // an answer. A name that has to be typed takes longer anyway.
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    if (open) openedAt.current = Date.now();
+  }, [open]);
+  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
 
   const handleClose = (event, reason) => {
-    if (pending) return;
+    if (pending || (reason === "backdropClick" && tooSoon())) return;
     setTyped("");
     onClose(event, reason);
   };
@@ -308,7 +352,9 @@ export function ConfirmDangerDialog({
           variant="contained"
           color="error"
           disabled={!canSubmit}
-          onClick={onConfirm}
+          onClick={(event) => {
+            if (requireText || !tooSoon()) onConfirm(event);
+          }}
           data-testid={testId ? `${testId}-submit` : "confirm-danger-submit"}
         >
           {pending ? "Working…" : confirmLabel}
@@ -331,9 +377,6 @@ ConfirmDangerDialog.propTypes = {
   testId: PropTypes.string,
 };
 
-/** The second click of a double click comes within this time. */
-const DOUBLE_CLICK_MS = 500;
-
 /**
  * A button that takes something away: it asks once and says what is lost.
  * `color` is for a button that also gives something new, like a new secret.
@@ -344,6 +387,7 @@ export function DangerButton({
   description,
   color = "error",
   disabled = false,
+  describedBy,
   onConfirm,
   testId,
 }) {
@@ -351,16 +395,10 @@ export function DangerButton({
   // The question can still be pressed while it fades out. It is answered once:
   // a double click sends one request, and after Cancel none.
   const open = useRef(false);
-  const openedAt = useRef(0);
   const ask = (next) => {
-    if (next) openedAt.current = Date.now();
     open.current = next;
     setAsking(next);
   };
-  // The second half of a double click on the button lands in the question. On
-  // a phone that can be its last button, beside it the dark page: neither is
-  // an answer.
-  const tooSoon = () => Date.now() - openedAt.current < DOUBLE_CLICK_MS;
   return (
     <>
       <Button
@@ -368,6 +406,7 @@ export function DangerButton({
         variant="outlined"
         color={color}
         disabled={disabled}
+        aria-describedby={describedBy}
         onClick={() => ask(true)}
         data-testid={testId}
       >
@@ -378,12 +417,9 @@ export function DangerButton({
         title={title}
         description={description}
         confirmLabel={children}
-        onClose={(_, reason) => {
-          if (reason === "backdropClick" && tooSoon()) return;
-          ask(false);
-        }}
+        onClose={() => ask(false)}
         onConfirm={() => {
-          if (!open.current || tooSoon()) return;
+          if (!open.current) return;
           ask(false);
           onConfirm();
         }}
@@ -400,6 +436,8 @@ DangerButton.propTypes = {
   description: PropTypes.string.isRequired,
   color: PropTypes.string,
   disabled: PropTypes.bool,
+  /** The ID of the text that says why it cannot be pressed. */
+  describedBy: PropTypes.string,
   onConfirm: PropTypes.func.isRequired,
   testId: PropTypes.string,
 };

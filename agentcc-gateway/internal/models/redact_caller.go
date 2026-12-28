@@ -7,7 +7,7 @@ import "context"
 // gateway's configured secrets and recognized key-shaped values.
 func RedactForCallerWithSecrets(message string, secrets ...string) string {
 	message = removeNamed(RedactCredentials(message), namedSecrets(secrets))
-	return keyShapes.ReplaceAllString(message, "${1}"+redacted)
+	return keyShapes.ReplaceAllString(message, redacted)
 }
 
 // CallerRedactor captures a detached snapshot of the request's provider

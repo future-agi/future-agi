@@ -400,6 +400,18 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         last: dict[str, Any] = {"phase": "pending"}
         return_code = 1
 
+        if input.org_id:
+            with contextlib.suppress(Exception):
+                if activity.info().attempt > 1:
+                    from simulate.services.hosted_runner_slots import (
+                        renew_runner_slot,
+                    )
+
+                    await asyncio.to_thread(
+                        renew_runner_slot, input.job_id, input.org_id
+                    )
+                    last_slot_renew = time.monotonic()
+
         proc = await asyncio.create_subprocess_exec(
             python,
             "-m",
@@ -412,6 +424,25 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             env=child_env,
             cwd=work_dir,
         )
+
+        async def _periodic_heartbeat() -> None:
+            nonlocal last_slot_renew
+            interval = max(1.0, float(_CHILD_SLOT_HEARTBEAT_SECONDS))
+            while True:
+                await asyncio.sleep(interval)
+                activity.heartbeat(last.get("phase", "running"))
+                if input.org_id and time.monotonic() - last_slot_renew >= 30.0:
+                    from simulate.services.hosted_runner_slots import (
+                        renew_runner_slot,
+                    )
+
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(
+                            renew_runner_slot, input.job_id, input.org_id
+                        )
+                    last_slot_renew = time.monotonic()
+
+        hb_task = asyncio.create_task(_periodic_heartbeat())
         try:
             assert proc.stdout is not None
             async for raw in proc.stdout:
@@ -443,6 +474,9 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             await _terminate(proc)
             raise
         finally:
+            hb_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await hb_task
             # Remove both scratch and run-root artifacts on a clean exit so
             # finished runs do not accumulate on the shared runner disk.
             # On non-zero exit, keep the run root for diagnostics (bounded by

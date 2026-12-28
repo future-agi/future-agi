@@ -499,10 +499,114 @@ def test_sessions_are_sorted_into_groups_by_what_they_ran():
     assert topic_compare.side_of("v9", {"v2"}, {"v1"}) is None
     assert topic_compare.side_of("", {"v2"}, None) is None
     assert topic_compare.side_of("gpt-5", {"claude"}, None) is False
+    # Neither is a model first seen after the one compared.
+    assert topic_compare.side_of("gpt-5", {"claude"}, None, {"gpt-5"}) is None
     assert topic_compare.model_values("anthropic/claude-haiku-5-5") == {
         "anthropic/claude-haiku-5-5",
         "claude-haiku-5-5",
     }
+
+
+# ─── What later versions kept of a change ────────────────────────────────────
+RATE = {"type": topic_series.TYPE, "id": "resolution_rate"}
+
+
+def _became(kind, days, line, **given):
+    """``topic_compare._lasting`` of the first change of ``line`` (``(name,
+    day it landed)``), over ``days``: ``{day: {name: (sessions, resolved)}}``.
+    The names of what kept it, moved further and could not be told."""
+    lane = f"ran_{kind}"
+    peer = f"ran_{topic_compare.other_lane(kind)}"
+    rows = [
+        {
+            "day": DAY + timedelta(days=day),
+            lane: name,
+            peer: None,
+            "sessions": sessions,
+            "total": float(good),
+            "squares": float(good),
+        }
+        for day, ran in days.items()
+        for name, (sessions, good) in ran.items()
+    ]
+    changes = [
+        topic_compare.Ran(
+            name,
+            kind,
+            DAY + timedelta(days=day, hours=10),
+            {name},
+            **given.get(name, {}),
+        )
+        for name, day in line
+    ]
+    cells = topic_compare._day_cells(RATE, kind, rows)
+    found = topic_compare._lasting(RATE, cells, changes[0], changes)
+    return tuple([one.id for one in group] for group in found)
+
+
+# r2 breaks the number on the second day and r3 goes out on top of it.
+BROKEN = {
+    0: {"r1": (80, 68)},
+    1: {"r1": (40, 34), "r2": (40, 12)},
+    2: {"r2": (40, 12), "r3": (40, 12)},
+}
+
+
+def test_a_later_release_keeps_moves_or_undoes_what_a_change_did():
+    line = [("r2", 1), ("r3", 2), ("r4", 3)]
+
+    def then(good):
+        after = {3: {"r3": (40, 12), "r4": (40, good)}}
+        return _became("agent", {**BROKEN, **after}, line)
+
+    assert then(12) == (["r3", "r4"], [], [])
+    # Half of the 55 points or more the same way again, or back.
+    assert then(0) == (["r3"], ["r4"], [])
+    assert then(34) == (["r3"], [], [])
+    # What came after the one that put it right followed that one.
+    after = {3: {"r3": (40, 12), "r4": (40, 34)}, 4: {"r4": (40, 34), "r5": (40, 12)}}
+    assert _became("agent", {**BROKEN, **after}, [*line, ("r5", 4)]) == (["r3"], [], [])
+    # Going back to a release that ran before the change ends it too.
+    after = {3: {"r3": (40, 12), "r1": (40, 34)}}
+    line = [("r2", 1), ("r3", 2), ("r1", 3)]
+    assert _became("agent", {**BROKEN, **after}, line) == (["r3"], [], [])
+
+
+def test_too_few_sessions_or_a_gap_by_chance_tell_nothing_of_the_later_ones():
+    line = [("r2", 1), ("r3", 2)]
+    assert _became("agent", BROKEN, line) == (["r3"], [], [])
+    # r3 ran beside a handful of r2's sessions.
+    few = {**BROKEN, 2: {"r2": (9, 3), "r3": (71, 21)}}
+    assert _became("agent", few, line) == ([], [], ["r3"])
+    # A gap that one change of two would rarely show by chance (p 0.0009) is
+    # one that a release a day for two weeks shows more often than it should.
+    small = {
+        0: {"r1": (40, 34)},
+        1: {"r1": (20, 17), "r2": (20, 8)},
+        2: {"r2": (40, 16), "r3": (40, 16)},
+    }
+    assert _became("agent", small, line) == (["r3"], [], [])
+    more = [(f"s{day}", day) for day in range(3, 15)]
+    same, further, unsure = _became("agent", small, [*line, *more])
+    assert (same, further) == ([], []) and unsure[0] == "r3"
+
+
+def test_a_model_follows_the_one_whose_place_it_took():
+    """An agent runs several models side by side: another one that comes later
+    counts as going on with a change only when it took its place, and is left
+    open when nothing says so, unless it plainly does not."""
+    days = {
+        0: {"m1": (80, 68)},
+        1: {"m1": (40, 34), "m2": (40, 12)},
+        2: {"m2": (40, 12), "m3": (40, 12)},
+        3: {"m2": (40, 12), "m4": (40, 34)},
+    }
+    line = [("m2", 1), ("m3", 2), ("m4", 3)]
+    took = {"m3": {"took": frozenset({"m2"})}}
+    assert _became("model", days, line, **took) == (["m3"], [], [])
+    assert _became("model", days, line) == ([], [], ["m3"])
+    back = {"m3": {"took": frozenset({"m2"}), "back": True}}
+    assert _became("model", days, line, **back) == ([], [], [])
 
 
 def test_the_metric_phrase_reads_as_one_noun_phrase():
@@ -511,17 +615,23 @@ def test_the_metric_phrase_reads_as_one_noun_phrase():
         "name": "Refund status",
         "measure_label": "Resolution rate",
     }
+    phrase = explanations.metric_phrase
     assert (
-        explanations.metric_phrase(topic, "Refund status · Resolution rate")
+        phrase(topic, "Refund status · Resolution rate", "day")
         == "the Refund status resolution rate"
     )
     assert (
-        explanations.metric_phrase({**topic, "measure_label": "Eval · Tone"}, "x")
+        phrase({**topic, "measure_label": "Eval · Tone"}, "x", "day")
         == "the Tone pass rate in Refund status"
     )
     system = {"type": "system_metric", "id": "error_rate"}
-    assert explanations.metric_phrase(system, "error rate") == "error rate"
-    assert explanations.metric_phrase(system, "") == "the number"
+    assert phrase(system, "error rate", "hour") == "error rate"
+    assert phrase(system, "", "hour") == "the number"
+    # A total is one of each bucket, and says of which.
+    cost = {"type": "system_metric", "id": "cost"}
+    assert phrase(cost, "cost", "hour") == "cost per hour"
+    spans = {"type": "system_metric", "id": "span_count"}
+    assert phrase(spans, "span count", "day") == "span count per day"
 
 
 def test_a_topic_split_reads_no_skill_file_read_evidence(observe_project):

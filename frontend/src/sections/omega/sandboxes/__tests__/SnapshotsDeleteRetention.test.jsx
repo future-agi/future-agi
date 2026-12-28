@@ -1,6 +1,7 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import SnapshotsTab from "../detail/SnapshotsTab";
 import { renderSandboxes, sandboxView } from "./helpers";
@@ -98,9 +99,10 @@ describe("deleting snapshots", () => {
     expect(api.deleteSnapshot).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
     expect(await screen.findByText("Deleted 2 snapshots.")).toBeInTheDocument();
+    // The oldest goes first: when it stops halfway, the newer ones are left.
     expect(api.deleteSnapshot.mock.calls).toEqual([
-      ["sbx-1", "snap-older"],
       ["sbx-1", "snap-oldest"],
+      ["sbx-1", "snap-older"],
     ]);
     await waitFor(() =>
       expect(screen.getAllByTestId("snapshot-row")).toHaveLength(1),
@@ -138,7 +140,7 @@ describe("deleting snapshots", () => {
     api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => forget(id));
     fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
     await waitFor(() =>
-      expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-older"]]),
+      expect(api.deleteSnapshot.mock.calls).toEqual([["sbx-1", "snap-oldest"]]),
     );
     await waitFor(() =>
       expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
@@ -203,6 +205,142 @@ describe("deleting snapshots", () => {
     expect(api.deleteSnapshot).toHaveBeenCalledTimes(1);
   });
 
+  it("stays open and says how many were not tried when the refused one is gone too", async () => {
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => {
+      // A teammate was quicker, and this person may not delete here.
+      forget(id);
+      throw Object.assign(new Error("Only its creator can change it."), {
+        status: 403,
+      });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "1 snapshot was already gone. 1 snapshot was not tried: Only its creator can change it.",
+    );
+    expect(screen.getByTestId("snapshot-prune-dialog")).toHaveTextContent(
+      "Delete 1 snapshot?",
+    );
+  });
+
+  it("runs once on a double-click", async () => {
+    const { api } = three();
+    await askToKeep("1");
+    const confirm = screen.getByTestId("snapshot-prune-confirm");
+    // Both clicks come before the page is drawn again.
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    await screen.findByText("Deleted 2 snapshots.");
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that it reads the list first, and nothing is deleted without one", async () => {
+    const { api } = three();
+    await askToKeep("1");
+    let answer;
+    api.snapshots.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Checking the list…",
+    );
+    await act(async () => answer(Promise.reject(new Error("No list."))));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "so nothing was deleted. No list.",
+    );
+    expect(api.deleteSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("doesn't say that nothing was deleted when an earlier try deleted some", async () => {
+    const { api } = three();
+    api.deleteSnapshot.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("Busy."), { status: 503 });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "Deleted 1 snapshot. 1 snapshot could not be deleted: Busy.",
+    );
+    api.snapshots.mockRejectedValueOnce(new Error("The server had a problem."));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("snapshot-prune-error")).toHaveTextContent(
+        "so nothing more was deleted.",
+      ),
+    );
+  });
+
+  it("says when nobody knows whether some were deleted", async () => {
+    const { api, forget } = three();
+    await askToKeep("1");
+    let away = false;
+    const lost = new Error("No connection.");
+    api.deleteSnapshot.mockImplementation(async (_sandboxId, id) => {
+      forget(id);
+      away = true;
+      throw lost;
+    });
+    const read = api.snapshots.getMockImplementation();
+    api.snapshots.mockImplementation(async () => {
+      if (away) throw lost;
+      return read();
+    });
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    const error = await screen.findByTestId("snapshot-prune-error");
+    expect(error).toHaveTextContent(
+      "It is not known whether 2 snapshots were deleted: No connection.",
+    );
+    expect(error).not.toHaveTextContent("could not be deleted");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("snapshot-prune-error")).toHaveTextContent(
+        "The list of snapshots could not be read. No connection.",
+      ),
+    );
+    away = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
+    );
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that some may still be deleted when the server takes too long", async () => {
+    const tooLong = Object.assign(new Error("Omega took too long to answer."), {
+      status: 504,
+    });
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementationOnce(async () => {
+      throw tooLong;
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    const error = await screen.findByTestId("snapshot-prune-error");
+    expect(error).toHaveTextContent(
+      "Deleted 1 snapshot. 1 snapshot may still be deleted: the server is taking longer than usual. Look at the list again in a few minutes.",
+    );
+    expect(error).not.toHaveTextContent("could not be deleted");
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() =>
+      expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
+    );
+
+    api.deleteSnapshot.mockRejectedValueOnce(tooLong);
+    fireEvent.click(screen.getAllByTestId("snapshot-delete")[0]);
+    fireEvent.click(await screen.findByTestId("snapshot-delete-confirm"));
+    expect(
+      await screen.findByTestId("snapshot-delete-error"),
+    ).toHaveTextContent(/^This snapshot may still be deleted: /);
+    forget("snap-newest");
+  });
+
   it("gives each different reason once", async () => {
     const { api } = three();
     const reasons = ["Reason one.", "Reason two."];
@@ -214,6 +352,106 @@ describe("deleting snapshots", () => {
     expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
       "2 snapshots could not be deleted: Reason one. Reason two.",
     );
+  });
+
+  it("says why it stopped, also when another one failed for another reason", async () => {
+    const answers = [
+      Object.assign(new Error("Broken."), { status: 500 }),
+      Object.assign(new Error("Not allowed any more."), { status: 403 }),
+    ];
+    three({
+      // The second one is gone by the time the list is read again.
+      snapshots: vi.fn(async () => [
+        makeSnapshot("snap-newest", "2026-12-18T11:00:00Z"),
+        makeSnapshot("snap-older", "2026-12-10T11:00:00Z"),
+        ...(answers.length > 0
+          ? [makeSnapshot("snap-second", "2026-12-05T11:00:00Z")]
+          : []),
+        makeSnapshot("snap-oldest", "2026-12-01T11:00:00Z"),
+      ]),
+      deleteSnapshot: vi.fn(async () => {
+        throw answers.shift();
+      }),
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(await screen.findByTestId("snapshot-prune-error")).toHaveTextContent(
+      "1 snapshot was already gone. 1 snapshot could not be deleted: Broken. The other 1 was not tried: Not allowed any more.",
+    );
+  });
+
+  it("closes when those it did not try are gone too", async () => {
+    const { api, forget } = three();
+    api.deleteSnapshot.mockImplementation(async () => {
+      // A teammate has deleted both meanwhile.
+      forget("snap-older");
+      forget("snap-oldest");
+      throw Object.assign(new Error("Only its creator can change it."), {
+        status: 403,
+      });
+    });
+    await askToKeep("1");
+    fireEvent.click(screen.getByTestId("snapshot-prune-confirm"));
+    expect(
+      await screen.findByText("2 snapshots were already gone."),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByTestId("snapshot-prune-dialog")).toBeNull(),
+    );
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["snapshot-prune-confirm", "snapshot-prune-error"],
+    ["snapshot-delete-confirm", "snapshot-delete-error"],
+  ])(
+    "without a connection it fails at once and deletes nothing later (%s)",
+    async (confirm, error) => {
+      const { api } = three();
+      if (confirm === "snapshot-prune-confirm") await askToKeep("1");
+      else {
+        await screen.findByTestId("snapshots-list");
+        fireEvent.click(screen.getAllByTestId("snapshot-delete")[0]);
+      }
+      const remove = api.deleteSnapshot.getMockImplementation();
+      const read = api.snapshots.getMockImplementation();
+      const lost = async () => {
+        throw new Error("No connection.");
+      };
+      try {
+        act(() => onlineManager.setOnline(false));
+        api.snapshots.mockImplementation(lost);
+        api.deleteSnapshot.mockImplementation(lost);
+        fireEvent.click(await screen.findByTestId(confirm));
+        expect(await screen.findByTestId(error)).toHaveTextContent(
+          "No connection.",
+        );
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+        api.snapshots.mockImplementation(read);
+        api.deleteSnapshot.mockImplementation(remove);
+      } finally {
+        api.deleteSnapshot.mockClear();
+        act(() => onlineManager.setOnline(true));
+      }
+      await waitFor(() =>
+        expect(screen.getAllByTestId("snapshot-row")).toHaveLength(3),
+      );
+      expect(api.deleteSnapshot).not.toHaveBeenCalled();
+    },
+  );
+
+  it("deletes one snapshot once on a double-click", async () => {
+    const { api } = three();
+    fireEvent.click((await screen.findAllByTestId("snapshot-delete"))[1]);
+    const confirm = await screen.findByTestId("snapshot-delete-confirm");
+    // Both clicks come before the page is drawn again.
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
+    expect(await screen.findByText("Snapshot deleted.")).toBeInTheDocument();
+    expect(api.deleteSnapshot).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/already gone/)).toBeNull();
   });
 
   it("does not go on with a number it can't use", async () => {
@@ -244,6 +482,36 @@ describe("deleting snapshots", () => {
       expect(screen.getAllByTestId("snapshot-row")).toHaveLength(2),
     );
     expect(screen.queryByTestId("snapshot-delete-dialog")).toBeNull();
+  });
+
+  it("doesn't call a snapshot deleted when neither the deletion nor the list was answered", async () => {
+    const lost = Object.assign(
+      new Error("Your browser couldn't reach Omega."),
+      {
+        state: "unavailable",
+      },
+    );
+    const { api, forget } = three();
+    await screen.findByTestId("snapshots-list");
+    api.deleteSnapshot.mockRejectedValueOnce(lost);
+    fireEvent.click(screen.getAllByTestId("snapshot-delete")[0]);
+    await screen.findByTestId("snapshot-delete-dialog");
+    api.snapshots.mockRejectedValueOnce(lost);
+    fireEvent.click(screen.getByTestId("snapshot-delete-confirm"));
+
+    expect(
+      await screen.findByTestId("snapshot-delete-error"),
+    ).toHaveTextContent(
+      "It is not known whether this snapshot was deleted. Your browser couldn't reach Omega.",
+    );
+    expect(screen.queryByText("Snapshot deleted.")).toBeNull();
+
+    // It was, as the next try finds out.
+    forget("snap-newest");
+    fireEvent.click(screen.getByTestId("snapshot-delete-confirm"));
+    expect(
+      await screen.findByText("1 snapshot was already gone."),
+    ).toBeInTheDocument();
   });
 
   it("preserves the read-only guard for agent-run sandboxes without fetching or showing controls", () => {

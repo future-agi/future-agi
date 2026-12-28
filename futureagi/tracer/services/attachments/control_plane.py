@@ -36,7 +36,8 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import F, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from tracer.models.attachment import (
@@ -61,10 +62,13 @@ from tracer.services.attachments.binding import (
 )
 from tracer.services.attachments.contract import AttachmentError
 from tracer.services.attachments.reads import (
+    HIDDEN_STATES,
     MAX_PER_PARENT,
     AuthorizedStatus,
     ReadTarget,
     StatusPage,
+    Truncation,
+    is_shown,
 )
 from tracer.services.attachments.recording_gate import RecordingGatedAuthority
 from tracer.services.attachments.references import (
@@ -88,8 +92,9 @@ MAX_TICK_BATCHES = 8
 # One scope gets at most this many claims per tick, so a backlog in one
 # project never consumes a whole tick while another project waits.
 PER_SCOPE_TICK_CAP = 512
-# One trace or Voice read authorizes at most this many occurrences in total.
-MAX_READ_ROWS = MAX_PER_PARENT
+# One trace or Voice read authorizes at most this many occurrences in total
+# (16 full spans), keeping a deliberate trace-wide bound.
+MAX_READ_ROWS = 16 * MAX_PER_PARENT
 # The binder reads parents whose span started within this window around the
 # uploads it claims. The parent span normally starts before its upload; the
 # lookback covers long calls and the slack covers SDK clock skew. A span that
@@ -589,10 +594,10 @@ class ControlPlaneReader:
         the gate ``get_occurrence`` applies. Nothing here reads the blob: only a
         ready standalone recording needs its facts (``standalone_recording``).
         """
-        statuses, complete = self._scan_authorized(
+        statuses, complete, truncation = self._scan_authorized(
             viewer, targets, per_parent_limit=per_parent_limit
         )
-        return StatusPage(statuses, complete=complete)
+        return StatusPage(statuses, complete=complete, truncation=truncation)
 
     def recording_is_unique(self, viewer, targets, *, recording_id, occurrence_id):
         """Look for a second authorized recording independently of the display page.
@@ -612,29 +617,30 @@ class ControlPlaneReader:
         )
         # The whole call's traces, not only the displayed parents: a second
         # recording may sit on a span beyond the display window.
-        rows, complete = self._scan_authorized(
+        rows, complete, _ = self._scan_authorized(
             viewer,
             targets,
             per_parent_limit=MAX_READ_ROWS,
             match_rows=alternatives,
             whole_trace=True,
         )
-        return complete and not any(
-            row.state not in ("expired", "deleted", "rejected") for row in rows
-        )
+        return complete and not any(row.state not in HIDDEN_STATES for row in rows)
 
     def _scan_authorized(
         self, viewer, targets, *, per_parent_limit, match_rows=None, whole_trace=False
     ):
         if not getattr(settings, "FI_ATTACHMENTS_ENABLED", False) or not targets:
-            return [], False
+            return [], False, Truncation()
         groups: dict[Scope, list[ReadTarget]] = {}
         for target in targets:
             groups.setdefault(target.scope, []).append(target)
         statuses, budget, complete = [], MAX_READ_ROWS, True
+        truncated: set[ReadTarget] = set()
+        budget_cut = False
         for scope_key, group in groups.items():
             if budget <= 0:
                 complete = False
+                budget_cut = True
                 break
             app_viewer = self._viewer(viewer, scope_key)
             parents = self._parents(group)
@@ -658,23 +664,48 @@ class ControlPlaneReader:
                     match |= Q(trace_id=trace_id, span_id=span_id)
             if match_rows is not None:
                 match &= match_rows
-            limit = min(budget, len(parents) * per_parent_limit)
-            rows = list(
-                occurrences.metadata_rows(AttachmentOccurrence.objects)
-                .filter(
-                    match,
-                    scope=scope,
-                    bound_at__isnull=False,
-                    deleted_at__isnull=True,
-                )
-                .order_by("trace_id", "span_id", "id")[: limit + 1]
+            base = occurrences.metadata_rows(AttachmentOccurrence.objects).filter(
+                match,
+                scope=scope,
+                bound_at__isnull=False,
+                deleted_at__isnull=True,
             )
-            if len(rows) > limit:
-                complete = False
-                rows = rows[:limit]
+            if whole_trace:
+                rows = list(base.order_by("trace_id", "span_id", "id")[: budget + 1])
+                if len(rows) > budget:
+                    complete = False
+                    budget_cut = True
+                    rows = rows[:budget]
+                non_sentinel_count = len(rows)
+            else:
+                ranked = base.annotate(
+                    parent_rank=Window(
+                        RowNumber(),
+                        partition_by=[F("trace_id"), F("span_id")],
+                        order_by=F("id").asc(),
+                    )
+                ).filter(parent_rank__lte=per_parent_limit + 1)
+                fetched = list(
+                    ranked.order_by("trace_id", "span_id", "id")[
+                        : budget + len(parents) + 1
+                    ]
+                )
+                rows = []
+                non_sentinel_count = 0
+                for row in fetched:
+                    if row.parent_rank > per_parent_limit:
+                        complete = False
+                        rows.append(row)
+                    elif non_sentinel_count < budget:
+                        non_sentinel_count += 1
+                        rows.append(row)
+                    else:
+                        complete = False
+                        budget_cut = True
+                        break
             if not rows:
                 continue
-            budget -= len(rows)
+            budget -= non_sentinel_count
             # The traces of every row, and of every other occurrence of their
             # attachments, are decided at once; a withheld attachment reads as
             # a denied row.
@@ -705,6 +736,7 @@ class ControlPlaneReader:
                 complete = False
                 continue
             now = timezone.now()
+            emitted_per_target: dict[ReadTarget, int] = {}
             for row in rows:
                 if row.attachment_id in withheld:
                     continue
@@ -724,6 +756,14 @@ class ControlPlaneReader:
                 target = parents.get((row.trace_id, row.span_id)) or ReadTarget(
                     scope_key, Parent(str(row.trace_id), row.span_id)
                 )
+                if not whole_trace:
+                    if not is_shown(document["state"], expiry, now):
+                        continue
+                    emitted = emitted_per_target.get(target, 0)
+                    if emitted >= per_parent_limit:
+                        truncated.add(target)
+                        continue
+                    emitted_per_target[target] = emitted + 1
                 statuses.append(
                     AuthorizedStatus(
                         target=target,
@@ -735,7 +775,7 @@ class ControlPlaneReader:
                         recording_id=document.get("recording_id"),
                     )
                 )
-        return statuses, complete
+        return statuses, complete, Truncation(frozenset(truncated), budget_cut)
 
     def recording_manifest(self, viewer, target, recording_id):
         if not getattr(settings, "FI_ATTACHMENTS_ENABLED", False):

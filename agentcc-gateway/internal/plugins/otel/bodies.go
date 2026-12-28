@@ -111,8 +111,12 @@ func redactMessageForExport(msg models.Message, r *privacy.Redactor, mode string
 		return msg
 	}
 	msg.CloneCalls()
-	for _, call := range msg.FunctionCalls() {
+	for i, call := range msg.FunctionCalls() {
 		arguments := suppressInputAudioJSON(json.RawMessage(call.Arguments), imageToolEnvelope)
+		if i < len(msg.ToolCalls) && msg.ToolCalls[i].IsCustom() {
+			call.Arguments = redaction.RedactFreeText(string(arguments), r, mode)
+			continue
+		}
 		call.Arguments = redaction.RedactJSON(string(arguments), r, mode)
 	}
 	return msg

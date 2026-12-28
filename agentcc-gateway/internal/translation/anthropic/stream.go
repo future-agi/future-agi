@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -115,7 +116,11 @@ func streamEvents(
 						emitStreamError(ctx, redactForCaller, events, err)
 						return
 					}
-					// Stream closed — flush any pending stop reason.
+					// Stream closed — flush any pending stop reason. One that never got
+					// a reason says so when a call was cut: older tool runners run it.
+					if state.pendingStopReason == "" && state.cutInACall() {
+						state.pendingStopReason = "max_tokens"
+					}
 					if state.pendingStopReason != "" {
 						flushPendingStop(ctx, state, events)
 					} else if state.currentBlockType != "" {
@@ -260,7 +265,7 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 		if err := finishTools(ctx, state, events); err != nil {
 			return err
 		}
-		state.pendingStopReason = reverseMapFinishReasonForStream(*choice.FinishReason)
+		state.pendingStopReason = streamStopReason(state, *choice.FinishReason)
 		// Flush once when chunks close, after every trailing usage report.
 		// This does not wait for the provider's auxiliary error channel.
 	}
@@ -351,4 +356,5 @@ func emit(ctx context.Context, ch chan<- []byte, frame []byte) {
 	case ch <- frame:
 	case <-ctx.Done():
 	}
+	answer.Taken(ctx, ch, len(frame))
 }

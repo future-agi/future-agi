@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -82,12 +83,11 @@ func (h *Handlers) mirrorRefusal(ctx context.Context, rc *models.RequestContext,
 // key's own model allow-list and the key's model access groups.
 func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTargetCheck {
 	allowedCSV, limited := rc.Metadata["auth_allowed_providers"]
-	allowedProviders := splitCSV(allowedCSV)
 	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
 	checker := h.accessGroupChecker
 	key := h.lookupRequestKey(rc)
 	return func(provider, model string) bool {
-		if limited && !slices.Contains(allowedProviders, provider) {
+		if limited && !authpkg.MatchesPatternCSV(allowedCSV, provider) {
 			return false
 		}
 		if checker.IsEnabled() && len(keyGroups) > 0 {
@@ -266,7 +266,7 @@ func (h *Handlers) dispatchRequestMirror(ctx context.Context, rc *models.Request
 		if p == nil || targetProvider == "" {
 			continue
 		}
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !slices.Contains(splitCSV(allowedCSV), targetProvider) {
+		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && !authpkg.MatchesPatternCSV(allowedCSV, targetProvider) {
 			slog.DebugContext(ctx, "traffic mirror refused",
 				"reason", "provider_acl", "request_id", rc.RequestID,
 				"target_provider", targetProvider, "target_model", targetModel,

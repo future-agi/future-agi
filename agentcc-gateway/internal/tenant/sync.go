@@ -34,6 +34,12 @@ const (
 	// orgSyncPageRetries is how many times a page that failed in passing
 	// (passingError) is asked for again before the load fails.
 	orgSyncPageRetries = 3
+	// usageStateHeader carries the mark that the control plane keeps in the
+	// Redis it writes usage pauses to (futureagi agentcc/services/usage_state.py).
+	// An older one, or one that counts no usage, does not send it.
+	usageStateHeader = "X-Agentcc-Usage-State-Mark"
+	// orgConfigsPath is the bulk endpoint, on the control plane's base URL.
+	orgConfigsPath = "/agentcc/org-configs/bulk/"
 )
 
 // Variables so tests can shorten them.
@@ -69,6 +75,8 @@ type orgConfigPage struct {
 	Result        map[string]json.RawMessage `json:"result"`
 	UnbuiltOrgIDs []string                   `json:"unbuilt_org_ids"`
 	NextAfterID   string                     `json:"next_after_id"`
+
+	usageState string // usageStateHeader
 }
 
 // passingError is a failure of one page that may be gone at the next try: no
@@ -78,10 +86,17 @@ type passingError struct{ error }
 
 func (e passingError) Unwrap() error { return e.error }
 
-// fetchOrgConfigPage fetches the page of orgs after afterID (the first page
-// when empty) and returns it with its size in bytes.
-func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string) (*orgConfigPage, int, error) {
-	pageURL := endpoint + "?limit=" + strconv.Itoa(orgSyncPageLimit)
+var (
+	// errBadQuestion is a 400: the control plane does not take the query.
+	errBadQuestion = errors.New("the control plane refused the query")
+	// errPageTooLarge is an answer of more than orgSyncPageMaxBytes.
+	errPageTooLarge = errors.New("sync response is larger")
+)
+
+// fetchOrgConfigPage fetches the page of up to limit orgs after afterID (the
+// first page when empty) and returns it with its size in bytes.
+func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID string, limit int) (*orgConfigPage, int, error) {
+	pageURL := endpoint + "?limit=" + strconv.Itoa(limit)
 	if afterID != "" {
 		pageURL += "&after_id=" + url.QueryEscape(afterID)
 	}
@@ -104,6 +119,8 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 		err := fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
 		if resp.StatusCode >= http.StatusInternalServerError || resp.StatusCode == http.StatusTooManyRequests {
 			err = passingError{err}
+		} else if resp.StatusCode == http.StatusBadRequest {
+			err = fmt.Errorf("%w: %w", errBadQuestion, err)
 		}
 		return nil, 0, err
 	}
@@ -113,7 +130,7 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 		return nil, 0, passingError{fmt.Errorf("reading sync response: %w", err)}
 	}
 	if len(body) > orgSyncPageMaxBytes {
-		return nil, 0, fmt.Errorf("sync response is larger than %d bytes", orgSyncPageMaxBytes)
+		return nil, 0, fmt.Errorf("%w than %d bytes", errPageTooLarge, orgSyncPageMaxBytes)
 	}
 	var page orgConfigPage
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -127,6 +144,7 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 	if page.Result == nil {
 		return nil, 0, fmt.Errorf("sync response has no result")
 	}
+	page.usageState = resp.Header.Get(usageStateHeader)
 	return &page, len(body), nil
 }
 
@@ -136,7 +154,7 @@ func fetchOrgConfigPage(ctx context.Context, endpoint, adminToken, afterID strin
 // caller's own schedule.
 func fetchOrgConfigPageRetrying(ctx context.Context, endpoint, adminToken, afterID string, n int) (*orgConfigPage, int, error) {
 	for retry := 0; ; retry++ {
-		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID)
+		page, size, err := fetchOrgConfigPage(ctx, endpoint, adminToken, afterID, orgSyncPageLimit)
 		var passing passingError
 		if !errors.As(err, &passing) || n == 1 || retry == orgSyncPageRetries || ctx.Err() != nil {
 			return page, size, err
@@ -175,7 +193,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 	ctx, cancel := context.WithTimeout(ctx, orgSyncLoadTimeout)
 	defer cancel()
 
-	endpoint := baseURL + "/agentcc/org-configs/bulk/"
+	endpoint := baseURL + orgConfigsPath
 	start := time.Now()
 	// Pushes numbered after this may not be in a page (MergeFetched), so it is
 	// taken before the first one is asked for.
@@ -192,6 +210,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		totalBytes  int
 		pages       int
 		afterID     string
+		usageState  string
 	)
 	for {
 		if pages >= maxOrgSyncPages {
@@ -203,6 +222,9 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		}
 		pages++
 		totalBytes += size
+		if pages == 1 {
+			usageState = page.usageState
+		}
 		// The load fails as a whole. Applied without the pages after this one,
 		// it would drop their orgs.
 		if totalBytes > store.syncMaxBytes {
@@ -245,7 +267,17 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		return err
 	}
 	store.SuspendUnbuilt(unbuilt, configs, fetchedAt)
+	unread := map[string]struct{}{}
+	for orgID := range allOrgIDs {
+		if configs[orgID] == nil {
+			unread[orgID] = struct{}{}
+		}
+	}
+	store.settingsLoaded(start, unread)
 	store.orgConfigsLoaded.Store(true)
+	if store.onUsageState != nil {
+		store.onUsageState(ctx, usageState)
+	}
 	if parseErrors == 0 && len(unbuilt) == 0 {
 		store.initialSyncComplete.Store(true)
 	}
