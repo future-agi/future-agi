@@ -464,7 +464,8 @@ def _plan(query: dict) -> dict:
 
 def _first_day(plan: dict) -> datetime:
     """The midnight a plan's per-day series start on."""
-    return plan["start"].replace(hour=0, minute=0, second=0, microsecond=0)
+    start: datetime = plan["start"]
+    return start.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def _point(at, value, n) -> dict | None:
