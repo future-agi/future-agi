@@ -102,7 +102,7 @@ test(
           drawer.getByTestId('session-facts').getByText('$1.20 observed', { exact: true }),
           'known two-turn session cost must be $1.20',
         ).toBeVisible({ timeout: UI_READY });
-        await expect(drawer.getByTestId('session-facts').getByText('2 traces', { exact: true })).toBeVisible({
+        await expect(drawer.getByTestId('session-facts').getByText('2 turns', { exact: true })).toBeVisible({
           timeout: UI_READY,
         });
         const trace = page.waitForResponse(
@@ -203,7 +203,7 @@ test(
           expect(row.system_metrics.output_tokens).toBe(c.completion.reduce((n, v) => n + v, 0));
           if (c.cost === null) expect(row.system_metrics.total_cost).toBeNull();
           else expect(row.system_metrics.total_cost).toBeCloseTo(c.cost, 8);
-          await expect(facts.getByText('1 trace', { exact: true })).toBeVisible({ timeout: UI_READY });
+          await expect(facts.getByText('1 turn', { exact: true })).toBeVisible({ timeout: UI_READY });
 
           await shot(page, testInfo, `${key}-session-drawer`);
         });

@@ -500,6 +500,11 @@ class Command(BaseCommand):
 
         async def run_worker():
             """Run the Temporal worker(s) with graceful shutdown support."""
+            from tfc.temporal.common.lookup_threads import give_lookups_own_threads
+
+            # Before anything connects by name, with activity pools on or off.
+            give_lookups_own_threads(asyncio.get_running_loop())
+
             from datetime import timedelta
 
             from temporalio.worker import ResourceBasedSlotConfig, WorkerTuner

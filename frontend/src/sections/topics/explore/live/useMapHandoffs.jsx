@@ -37,15 +37,16 @@ const MAP_MOVE_MAX = 5000;
 
 /**
  * The map's hand-offs and changes for one grouping. `range` is the map's
- * window ({start, end, filters}); `onNavigate(href)` opens a page;
- * `onRenamed(id, name)`, `onMoved(move, on)` and `onSelect(points)` update
- * the map itself.
+ * window ({start, end, filters}) and `drawn` the days of it on screen
+ * ({start, end}); `onNavigate(href)` opens a page; `onRenamed(id, name)`,
+ * `onMoved(move, on)` and `onSelect(points)` update the map itself.
  */
 export function useMapHandoffs({
   projectId,
   lens,
   meta,
   range = null,
+  drawn = null,
   canWrite = false,
   onNavigate,
   onOpenTopic,
@@ -182,7 +183,8 @@ export function useMapHandoffs({
 
   // A topic's list: Sessions (Trace where the project counts runs or
   // calls) filtered to the topic, as "Topic is <name>". The list's server
-  // narrows the rows, so a topic of any size opens whole.
+  // narrows the rows, so a topic of any size opens whole. It holds the days
+  // drawn, which the group's count is of.
   const topicLink = (topic) =>
     topicSessionsLink({
       projectId,
@@ -191,6 +193,7 @@ export function useMapHandoffs({
       topicId: topic.topic_id,
       name: topic.name,
       back: liveTopicHref(projectId, lens, topic.topic_id),
+      range: drawn,
     });
   // The exact dots, by id: the Trace list takes at most MAP_ID_LINK_MAX.
   const dotsLink = (points) =>

@@ -1608,6 +1608,8 @@
     "started_at": "2026-10-15T18:17:06.451825Z",
     "finished_at": "2026-10-15T18:18:08.388114Z",
     "previous_run_id": "7e7952be-8275-460d-ab35-70515af95dc2",
-    "next_run_id": null
+    "next_run_id": null,
+    "run_number": 2,
+    "run_count": 2
   }
 }

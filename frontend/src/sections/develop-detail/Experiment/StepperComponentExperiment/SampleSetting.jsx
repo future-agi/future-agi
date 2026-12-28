@@ -50,7 +50,8 @@ const SampleSetting = ({
     <Stack spacing={0.5} data-testid="sample-setting">
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
         <FormControlLabel
-          sx={{ mr: 0 }}
+          // Its own shift to the left would be cut off by the step's edge.
+          sx={{ mx: 0 }}
           control={
             <Checkbox
               size="small"

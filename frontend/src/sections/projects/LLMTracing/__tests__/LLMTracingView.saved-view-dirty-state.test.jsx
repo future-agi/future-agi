@@ -351,8 +351,12 @@ const viewConfig = () =>
 const saveViewButton = () =>
   screen.queryByRole("button", { name: "Save view" });
 
+// The year stands there in every other year.
+const rangeButton = () =>
+  screen.getByRole("button", { name: /^1 Sep( 2026)? to 9 Sep( 2026)?$/ });
+
 async function editCustomRange() {
-  fireEvent.click(screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }));
+  fireEvent.click(rangeButton());
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Custom range" }),
   );
@@ -473,9 +477,7 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
 
   it("keeps the exact stored bounds and stays clean after opening and accepting the calendar", async () => {
     await mountView();
-    fireEvent.click(
-      screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }),
-    );
+    fireEvent.click(rangeButton());
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Custom range" }),
     );
@@ -512,9 +514,7 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
 
   it("switching to a preset still reveals Save view and updates the existing view id", async () => {
     await mountView();
-    fireEvent.click(
-      screen.getByRole("button", { name: "9/1/2026 - 9/9/2026" }),
-    );
+    fireEvent.click(rangeButton());
     fireEvent.click(await screen.findByRole("menuitem", { name: "Past 7D" }));
     fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
     expect(harness.updateSavedView).toHaveBeenCalledWith(
