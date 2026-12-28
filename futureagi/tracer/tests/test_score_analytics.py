@@ -669,15 +669,33 @@ class TestScoreAnalyticsApi:
         ]
         assert dist["n"] == 0
 
-    def test_read_bound_fails_closed(
+    def test_read_bound_fails_closed(self, project, numeric_label, monkeypatch):
+        """Never statistics over a silently cut sample: the caller hears of
+        the bound, and the page (test_score_page) says from when it counts."""
+        monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 2)
+        for value in range(3):
+            _score(numeric_label, {"value": value}, project=project)
+        with pytest.raises(
+            score_analytics.ScoreAnalyticsReadBoundExceeded, match="narrow"
+        ):
+            score_analytics.score_analytics(
+                project,
+                project.organization,
+                start=DAY1 - timedelta(days=1),
+                end=DAY1 + timedelta(days=1),
+                label=numeric_label,
+            )
+
+    def test_answers_given_at_one_instant_over_the_bound_are_refused(
         self, auth_client, project, numeric_label, monkeypatch
     ):
+        """There is no later instant to count from."""
         monkeypatch.setattr(score_analytics, "SCORE_ANALYTICS_MAX_ROWS", 2)
         for value in range(3):
             _score(numeric_label, {"value": value}, project=project)
         response = _get(auth_client, project, label_id=str(numeric_label.id))
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "narrow" in str(response.json()).lower()
+        assert response.json()["code"] == "too_many_scores"
 
     def test_tenant_filter_is_the_shared_helper(self):
         # The read once took this name via getattr with a pass-through
@@ -791,7 +809,8 @@ class TestScoreAnalyticsReviewR2:
         assert agreement["n"] == 10
         assert agreement["pearson"] == pytest.approx(1.0)
         point = agreement["points"][0]
-        assert point["trace_id"] is None
+        # The trace says where the span is opened; it is not what pairs them.
+        assert point["trace_id"] == str(shared_trace)
         assert point["span_id"].startswith("span-")
 
     def test_spans_of_one_trace_are_not_merged(

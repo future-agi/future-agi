@@ -273,7 +273,7 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   await test.step('UI: the sidebar\'s Insights reopens the project in the hub', async () => {
     await page.getByRole('navigation').getByRole('link', { name: NAV_ITEM }).click();
     // The hub remembers the project it last opened (insights-hub/hubContext.js), this one, so the
-    // nav item reopens it on its default tab: Reports here, Topics where that tab is on.
+    // nav item reopens it on its default tab: Insights here, Topics where that tab is on.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
     await ui(page.getByRole('combobox', { name: PICKER, exact: true })).toHaveValue(projectName);
   }, { timeout: UI_READY });

@@ -5,11 +5,15 @@ Every moderation email names the appeal route (SPEC §3.4).
 
 from __future__ import annotations
 
+from typing import cast
+
 import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.core.mail import send_mail
-from django.template.loader import render_to_string
+from django.template import Context
+from django.template.backends.django import Template as DjangoTemplate
+from django.template.loader import get_template
 
 from omega_hub import conf, rules
 from omega_hub.services import outbox
@@ -33,6 +37,12 @@ def _deliver_message(
     )
 
 
+def _plain(name: str, context: dict) -> str:
+    """A text email shows its words as they were written: nothing is escaped as for a web page."""
+    template = cast(DjangoTemplate, get_template(f"omega_hub/email/{name}"))
+    return str(template.template.render(Context(context, autoescape=False)))
+
+
 def _send(template: str, recipients: list[str], context: dict) -> None:
     recipients = sorted({address for address in recipients if address})
     if not recipients:
@@ -44,10 +54,9 @@ def _send(template: str, recipients: list[str], context: dict) -> None:
         "discord": contacts.get("discord"),
         **context,
     }
-    subject = render_to_string(
-        f"omega_hub/email/{template}.subject.txt", context
-    ).strip()
-    body = render_to_string(f"omega_hub/email/{template}.txt", context)
+    # One line, whatever a publisher put into a name.
+    subject = " ".join(_plain(f"{template}.subject.txt", context).split())
+    body = _plain(f"{template}.txt", context)
 
     outbox.enqueue(template=template, recipients=recipients, subject=subject, body=body)
 
@@ -135,10 +144,17 @@ def moderation(
 
 
 def unsuspended(
-    publisher, *, restored: list[str], removed: list[str], gone: list[str], days: int
+    publisher,
+    *,
+    restored: list[str],
+    removed: list[str],
+    gone: list[str],
+    off: list[str],
+    days: int,
 ) -> None:
-    """The suspension ended: which entries are back, which are still removed, and which stay so
-    because their files may be deleted, as they may be `days` days after a removal."""
+    """The suspension ended: which entries are back, which versions of these are off because of
+    their files, which entries are still removed, and which stay so because their files may be
+    deleted, as they may be `days` days after a removal."""
     _send(
         "unsuspended",
         publisher_emails(publisher),
@@ -147,6 +163,7 @@ def unsuspended(
             "restored": restored,
             "removed": removed,
             "gone": gone,
+            "off": off,
             "days": days,
         },
     )

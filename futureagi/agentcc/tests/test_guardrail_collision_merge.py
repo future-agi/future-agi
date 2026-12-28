@@ -713,3 +713,34 @@ def test_sync_global_policy_with_stored_duplicate_checks_merges_field_by_field(u
     assert entry["threshold"] == 0.4
     assert entry["config"]["entities"] == ["email", "ssn"]
     assert entry["config"]["max_entities"] == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "first,second,found",
+    [
+        ({"international_formats": True}, {}, True),
+        ({"international_formats": True, "entities": ["phone"]}, {}, True),
+        ({"international_formats": True, "entities": ["iban"]}, {}, True),
+        # It looks for neither, so it says nothing about how to find them.
+        ({"international_formats": True, "entities": ["email"]}, {}, False),
+        ({"international_formats": False}, {}, False),
+        ({}, {}, False),
+    ],
+)
+def test_two_pii_rules_find_the_formats_that_one_of_them_finds(first, second, found):
+    for configs in ([first, second], [second, first]):
+        merged, unmerged = _merge_configs("pii-detection", configs)
+        assert unmerged == []
+        assert ("international_formats" in (merged or {})) is found
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "entities", [5, "phone", {"phone": 1}, [["phone"]], ["phone", 5]]
+)
+def test_types_that_are_no_list_of_texts_do_not_stop_the_merge(entities):
+    first = {"international_formats": True, "entities": entities}
+    for configs in ([first, {}], [{}, first]):
+        merged, _ = _merge_configs("pii-detection", configs)
+        assert "international_formats" not in (merged or {})

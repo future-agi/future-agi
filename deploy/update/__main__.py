@@ -42,11 +42,11 @@ from .trust import Verifier, VerificationError, fetch_manifest, remove_workdir, 
 from .contracts import ReasonCode, VerificationSnapshot
 from .discovery import DiscoveredRelease, DiscoveryResult
 from .download import Downloader
-from .host_facts import (EnrolledFacts, HostInstallation as Installation, binding_status_overlay,
+from .host_facts import (DOCKER_CONTEXT_INVALID, EnrolledFacts, HostInstallation as Installation, binding_status_overlay,
                          check_status_deployment, daemon_space_available, installation_binding,
                          overlay_discovery, production_status_overlay, registered_status_overlay,
                          safe_path, selected_store, valid_docker_context)
-from .orchestrator import (GuardRefused, StageConfigurationChanged, fingerprints, prepare_update,
+from .orchestrator import (GuardRefused, PrerequisiteRefused, StageConfigurationChanged, fingerprints, prepare_update,
                            registered_installation, require)
 from .processes import ProcessError, ProcessSupervisor
 from .public_status import PublicationConflict, PublicStatusPublisher, build_status, retry_busy as _retry_busy, stamp
@@ -734,7 +734,9 @@ class _Publication:
 
     @staticmethod
     def warning(error=None, *, registration=False):
-        if isinstance(error, PublicationConflict):
+        if getattr(error, 'prerequisite', ''):
+            message = 'status_reporting_unavailable; public report not recorded' + _failing_check(error)
+        elif isinstance(error, PublicationConflict):
             message = 'status_reporting_unavailable; newer operation report retained (publication conflict)'
         elif isinstance(error, StoreBusy):
             message = 'status_reporting_unavailable; public report busy; nothing recorded in public slot'
@@ -841,6 +843,12 @@ def _enroll(store, context, settings, *, status_overlay=False):
         safe_path(path)
     registration = Registration(1, binding, launcher, _now())
     _retry_busy(lambda: store.register(registration))
+
+
+def _failing_check(exc):
+    """The line that setup prints for a failed check, for every other command: the code alone says nothing to do."""
+    prerequisite = getattr(exc, 'prerequisite', '')
+    return '\nFailing check: ' + prerequisite + '.' if prerequisite else ''
 
 
 def setup_refusal_lines(reason, not_covered=(), prerequisite=''):
@@ -988,7 +996,8 @@ def _automation(args, root, env_file):
     if args.command == 'schedule':
         if args.action == 'init':
             # Plain input validation first: a bad spelling is a refusal whatever the filesystem looks like.
-            require(valid_docker_context(args.docker_context), ReasonCode.OWNERSHIP_UNCONFIRMED)
+            if not valid_docker_context(args.docker_context):
+                raise PrerequisiteRefused(ReasonCode.OWNERSHIP_UNCONFIRMED, DOCKER_CONTEXT_INVALID)
             if hasattr(args, 'root'):
                 safe_path(Path(args.root), directory=True)
             if hasattr(args, 'env_file'):
@@ -1332,9 +1341,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     except StageConfigurationChanged:
         return fail(_stage_configuration_hint(installation, command_options), 3)
     except (StoreError, ProcessError) as exc:
-        return fail(exc.reason_code.value, 2)
+        return fail(exc.reason_code.value + _failing_check(exc), 2)
     except (Blocked, InterruptedRun, UpdateError) as exc:
-        return fail(str(exc), exc.exit_code)
+        return fail(str(exc) + _failing_check(exc), exc.exit_code)
     except (KeyboardInterrupt, Interrupted):
         if args.command == 'setup':
             return fail('setup interrupted; retain partial setup/activation evidence and inspect durable control '

@@ -80,8 +80,15 @@ _THREAD_FILTER_FIELDS: dict[str, FilterField] = {
     "trace_count": FilterField("number", "traces_count", NUMBER_OPS),
 }
 
+SPAN_OWN_TAGS_COLUMN = "span_tags"
+
+_RUN_FILTER_FIELDS: dict[str, FilterField] = {
+    **_SPAN_FILTER_FIELDS,
+    "tags": FilterField("tags", SPAN_OWN_TAGS_COLUMN, frozenset({"contains"})),
+}
+
 FILTER_FIELDS: dict[str, dict[str, FilterField]] = {
-    RUNS: _SPAN_FILTER_FIELDS,
+    RUNS: _RUN_FILTER_FIELDS,
     TRACES: _SPAN_FILTER_FIELDS,
     THREADS: _THREAD_FILTER_FIELDS,
 }

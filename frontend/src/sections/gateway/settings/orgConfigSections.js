@@ -45,6 +45,12 @@ function genericState(section) {
   return "Set";
 }
 
+// An address rule that is on and names no address lets every caller through.
+export const isOpenIpList = (section) =>
+  section?.enabled === true && !count(section.allow) && !count(section.deny);
+export const OPEN_IP_LIST_NOTE =
+  "On, but no address is listed, so everybody with a key may call.";
+
 // `tab`: the editor tab id (OrgConfigEditor ORG_CONFIG_EDITOR_TABS).
 // `reported`: the section key the gateway reports on in
 // org_sections_enforced. `gaps`: enforcement.js ids for the parts of the
@@ -118,6 +124,8 @@ const SECTIONS = [
     section: "IP access list",
     tab: "security",
     reported: "ip_acl",
+    saved: (s) => (isOpenIpList(s) ? "On, no address listed" : genericState(s)),
+    note: (s) => (isOpenIpList(s) ? OPEN_IP_LIST_NOTE : null),
   },
   {
     id: "tool_policy",
@@ -232,7 +240,11 @@ export function orgConfigSections(config, gatewayConfigQuery) {
       opens: def.opens ?? null,
       saved: (def.saved || genericState)(section),
       gap: gapFor(state, ids, def.partial),
-      reasons: [...reported, ...ids.map((id) => ENFORCEMENT[id].reason)],
+      reasons: [
+        ...reported,
+        def.note?.(section),
+        ...ids.map((id) => ENFORCEMENT[id].reason),
+      ].filter(Boolean),
       gapIds: ids,
     };
   });

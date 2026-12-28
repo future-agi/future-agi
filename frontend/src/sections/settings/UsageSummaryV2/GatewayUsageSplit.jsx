@@ -101,8 +101,10 @@ export default function GatewayUsageSplit({ now }) {
     split.managedRequests !== null &&
     !statement.isError;
   const ownKeyAvailable = split.ownKeyCost !== null && !requestCost.isError;
+  const withoutLog = requestCost.isError ? 0 : split.requestsWithoutLog;
+  // The share is only right when every request is in one of the two amounts.
   const total =
-    managedAvailable && ownKeyAvailable
+    managedAvailable && ownKeyAvailable && !withoutLog
       ? split.managedSpend + split.ownKeyCost
       : 0;
   const managedShare = total > 0 ? (split.managedSpend / total) * 100 : 0;
@@ -179,12 +181,17 @@ export default function GatewayUsageSplit({ now }) {
                 )
               }
             />
-            {ownKeyAvailable && (
+            {(ownKeyAvailable || withoutLog > 0) && (
               <Figure
                 label={OWN_KEY_LABEL}
-                value={formatAmount(split.ownKeyCost)}
-                title={`${split.ownKeyCost} USD`}
+                value={ownKeyAvailable ? formatAmount(split.ownKeyCost) : "—"}
+                title={ownKeyAvailable ? `${split.ownKeyCost} USD` : undefined}
                 caption="Billed by your providers directly"
+                note={
+                  withoutLog > 0
+                    ? `${withoutLog.toLocaleString("en-US")} ${withoutLog === 1 ? "request has" : "requests have"} no stored log, so it is not known whether your own keys paid for ${withoutLog === 1 ? "it" : "them"}. Not in this amount.`
+                    : undefined
+                }
               />
             )}
           </Stack>

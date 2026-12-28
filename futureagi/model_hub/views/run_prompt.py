@@ -50,7 +50,10 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+from agentic_eval.core_evals.run_prompt.available_models import (
+    AVAILABLE_MODELS,
+    RETIRED_MODELS,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -60,7 +63,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.model_pricing import (
     get_model_pricing,
-    scheduled_rates,
+    price_changes,
 )
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
@@ -284,7 +287,7 @@ def _request_run_prompter_queryset(request):
 
 _CATALOGUE_BY_NAME = {
     model["model_name"]: model
-    for model in AVAILABLE_MODELS
+    for model in (*RETIRED_MODELS, *AVAILABLE_MODELS)
     if isinstance(model, dict) and isinstance(model.get("model_name"), str)
 }
 
@@ -303,9 +306,9 @@ def _display_pricing(model: dict) -> Any:
     entry = _CATALOGUE_BY_NAME.get(name)
     if entry is None or not pricing or pricing != entry.get("pricing"):
         return pricing
-    # Only a scheduled name's price changes with the date; for the rest the
+    # Few names have a price that changes with the date; for the rest the
     # catalogue's pricing is already in force, so the list skips the lookup.
-    if scheduled_rates(name) is None:
+    if not price_changes(name):
         return pricing
     return get_model_pricing(name)
 
@@ -4266,13 +4269,21 @@ class LiteLLMModelListView(APIView):
             workspace_id=getattr(workspace, "id", None),
         )
 
+        # The rows the model manager lists and runs in this workspace: its own
+        # and the organization's rows saved without a workspace.
+        custom_models = (
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace=workspace) | Q(workspace__isnull=True)
+            )
+            if workspace is not None
+            else CustomAIModel.objects.all()
+        )
         valid_providers.update(
-            CustomAIModel.objects.filter(organization=organization).values_list(
+            custom_models.filter(organization=organization).values_list(
                 "provider", flat=True
             )
         )
 
-        workspace = getattr(request, "workspace", None)
         workspace_id = getattr(workspace, "id", None)
 
         from model_hub.services.gateway_provider_keys import (
@@ -4475,6 +4486,8 @@ class LiteLLMModelVoicesView(APIView):
                 ),
                 None,
             )
+            if model_info is None:
+                model_info = model_manager.find_hidden_model(model_name)
 
             if not model_info:
                 return self._gm.not_found(f"Model '{model_name}' not found")

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -125,6 +126,10 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 		models.WriteError(w, apiErr)
 		return
 	}
+	if refusal := h.stoppedRunRefusal(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 	target, err := h.resolveDecision(r.Context(), r.Header, rc, req, providerKey, hasProviderKey, orgID, orgCfg)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
@@ -199,7 +204,7 @@ func (h *Handlers) serveDecision(w http.ResponseWriter, r *http.Request, routeFo
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(rc.DecisionResponse.Body)
+	sendAnswer(ctx, w, rc.DecisionResponse.Body)
 }
 
 // errDecisionRewriteUnsent refuses a decision whose rewrite by a check
@@ -217,7 +222,7 @@ func errDecisionRewriteUnsent() *models.APIError {
 // records them inside the pipeline, so the check runs in the provider call.
 func checkDecisionProviderACL(rc *models.RequestContext) error {
 	allowed, ok := rc.Metadata["auth_allowed_providers"]
-	if !ok || slices.Contains(splitCSV(allowed), rc.Provider) {
+	if !ok || authpkg.MatchesPatternCSV(allowed, rc.Provider) {
 		return nil
 	}
 	return models.ErrForbidden("API key does not have access to provider: " + rc.Provider)

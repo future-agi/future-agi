@@ -18,6 +18,7 @@ import {
   isValidPublicKeyPem,
 } from "../../api/deploymentSettingsApi";
 import { newIdempotencyKey } from "../../api/idempotency";
+import { useDeploymentLimits } from "../../lib/useDeploymentLimits";
 import {
   DangerButton,
   FeedbackBanners,
@@ -25,27 +26,36 @@ import {
   RoleReadOnlyNotice,
   SettingsCard,
   errorText,
+  hasFields,
   isFeatureUnavailable,
   metadataVersionOf,
+  sameSet,
 } from "./SettingsPrimitives";
+import { useMake } from "./useMake";
 
-const NO_MESSAGE = "No message, only shown in the app";
+/** The app shows whether a metric is over its limit; an event leaves no mark. */
+const noMessage = (kind) =>
+  kind === "event" ? "No message" : "No message, only shown in the app";
 
 /** Whom an alert tells; the server sends a message only to the rule's own target. */
 const toldBy = (rule, targets) => {
   const id = rule.notificationSubscriptionId;
   if (!id) return "sends no message";
   const target = (targets ?? []).find((row) => row.id === id);
-  return target ? `to ${target.name}` : "to a webhook subscription";
+  if (target) return `to ${target.name}`;
+  // The list has the reader's own, and only those that can be sent to.
+  return targets
+    ? "to a webhook subscription that is not in your list: a colleague's, or one that is switched off"
+    : "to a webhook subscription";
 };
 
 /** Why nobody can be chosen for a new alert; "" when somebody can. */
-function noTargetWords(targets) {
+function noTargetWords(targets, kind) {
   if (targets === null)
     return "Your webhook subscriptions could not be read, so a new alert would send no message. Reload the page to choose one.";
-  return targets?.length === 0
-    ? "A new alert sends no message, it is only shown in the app: you have no webhook subscription that is active and has a signing secret."
-    : "";
+  if (targets?.length !== 0) return "";
+  const shown = kind === "event" ? "" : ", it is only shown in the app";
+  return `A new alert sends no message${shown}: you have no webhook subscription that is active and has a signing secret.`;
 }
 
 /** What an alert is called, in its row and in the question before it goes. */
@@ -54,26 +64,81 @@ const alertName = (rule) =>
     ? `Lifecycle: ${(rule.events || []).join(", ")}`
     : `${rule.metric} > ${rule.threshold} (${rule.windowMinutes}m)`;
 
+/** Whether a rule of the list is what was asked for. */
+const isAlertLike = (input) => (rule) =>
+  (rule.notificationSubscriptionId ?? null) ===
+    (input.notificationSubscriptionId ?? null) &&
+  (input.kind === "event"
+    ? rule.kind === "event" && sameSet(rule.events, input.events)
+    : rule.kind !== "event" &&
+      hasFields(rule, input, [
+        "metric",
+        "threshold",
+        "windowMinutes",
+        "minCalls",
+      ]));
+
+const sameCheck = (one, other) =>
+  one.path === other.path &&
+  one.intervalSeconds === other.intervalSeconds &&
+  one.timeoutSeconds === other.timeoutSeconds;
+
+/** What a server does without a setting, where it does not say it itself. */
+const WITHOUT_SETTING = Object.freeze({
+  path: "/health",
+  intervalSeconds: 1,
+  timeoutSeconds: 120,
+});
+/** The server gives every start this long, however short the setting is. */
+const LEAST_START_SECONDS = 60;
+/** The longest wait the server takes as a setting. */
+const MOST_START_SECONDS = 1800;
+
+const fieldsOf = (check) => ({
+  path: check.path,
+  intervalSeconds: String(check.intervalSeconds),
+  timeoutSeconds: String(check.timeoutSeconds),
+});
+
 function HealthCheckCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
+  const { limits } = useDeploymentLimits();
   const existing = deployment.healthCheck || null;
-  const [path, setPath] = useState(existing?.path ?? "/health");
-  const [intervalSeconds, setIntervalSeconds] = useState(
-    String(existing?.intervalSeconds ?? 15),
-  );
-  const [timeoutSeconds, setTimeoutSeconds] = useState(
-    String(existing?.timeoutSeconds ?? 5),
-  );
+  // What the server does without a setting. Its wait is its own limit too: no
+  // setting makes it longer. An older server says neither.
+  const said = limits.healthCheck;
+  const initial = said ?? WITHOUT_SETTING;
+  const least = Math.min(LEAST_START_SECONDS, initial.timeoutSeconds);
+  const most = said
+    ? Math.min(MOST_START_SECONDS, said.timeoutSeconds)
+    : MOST_START_SECONDS;
+  const range = least === most ? `${least}s` : `${least}–${most}s`;
+  const shown = existing ?? initial;
+  // Only what a person typed is kept. Untouched, the fields show the setting,
+  // or what the server does without one, whenever that arrives.
+  const [typed, setTyped] = useState(null);
+  const fields = typed ?? fieldsOf(shown);
+  const { path, intervalSeconds, timeoutSeconds } = fields;
+  const type = (name) => (e) =>
+    setTyped({ ...fields, [name]: e.target.value });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  // Another setting was saved, here or by somebody else: it is shown.
   useEffect(() => {
-    const cur = deployment.healthCheck || null;
-    setPath(cur?.path ?? "/health");
-    setIntervalSeconds(String(cur?.intervalSeconds ?? 15));
-    setTimeoutSeconds(String(cur?.timeoutSeconds ?? 5));
-  }, [deployment.healthCheck, deployment.id]);
+    setTyped(null);
+  }, [
+    existing?.path,
+    existing?.intervalSeconds,
+    existing?.timeoutSeconds,
+    deployment.id,
+  ]);
+
+  const refuse = (reason) => {
+    setNotice("");
+    setError(reason);
+  };
 
   const handleSave = async (reset = false) => {
     if (typeof api?.updateHealthCheck !== "function") return;
@@ -82,7 +147,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
       const iv = Number(intervalSeconds);
       const to = Number(timeoutSeconds);
       if (!isValidHealthPath(path.trim())) {
-        setError(
+        refuse(
           "Health path must be a relative path starting with / (no query or .. segments).",
         );
         return;
@@ -92,10 +157,18 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
         iv < 1 ||
         iv > 60 ||
         !Number.isSafeInteger(to) ||
-        to < 1 ||
-        to > 1800
+        to < least
       ) {
-        setError("Interval must be 1–60s and timeout must be 1–1800s.");
+        refuse(
+          `Interval must be 1–60s, and the longest wait for a start ${range}: an agent that is ended before it can be up never comes up.`,
+        );
+        return;
+      }
+      // A longer wait that is saved already may stay: it does no harm.
+      if (to > most && to !== existing?.timeoutSeconds) {
+        refuse(
+          `The longest wait for a start is ${most} seconds${said ? " on this server" : ""}.`,
+        );
         return;
       }
       healthCheck = {
@@ -103,6 +176,16 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
         intervalSeconds: iv,
         timeoutSeconds: to,
       };
+      // These hold already, so saving them must change nothing.
+      if (!existing && sameCheck(healthCheck, initial)) {
+        setError("");
+        setNotice(
+          said
+            ? "Nothing to save: these values hold already."
+            : "These are the usual values; nothing was saved.",
+        );
+        return;
+      }
     }
     setSaving(true);
     setError("");
@@ -129,7 +212,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
   return (
     <SettingsCard
       title="Health check probe"
-      description="HTTP path, polling interval, and timeout used to verify replica readiness."
+      description="How a start is checked, for a new version, a restart and an agent that wakes up: the path that must answer, how often it is asked, and how long the whole start may take."
       testId="settings-health-check"
     >
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -137,7 +220,7 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           size="small"
           label="Path"
           value={path}
-          onChange={(e) => setPath(e.target.value)}
+          onChange={type("path")}
           disabled={!canManage || saving}
           inputProps={{
             "data-testid": "health-check-path",
@@ -149,18 +232,23 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           type="number"
           label="Interval (1–60s)"
           value={intervalSeconds}
-          onChange={(e) => setIntervalSeconds(e.target.value)}
+          onChange={type("intervalSeconds")}
           disabled={!canManage || saving}
           inputProps={{ min: 1, max: 60, "data-testid": "health-check-interval" }}
         />
         <TextField
           size="small"
           type="number"
-          label="Timeout (1–1800s)"
+          label={`Longest wait for a start (${range})`}
           value={timeoutSeconds}
-          onChange={(e) => setTimeoutSeconds(e.target.value)}
+          onChange={type("timeoutSeconds")}
           disabled={!canManage || saving}
-          inputProps={{ min: 1, max: 1800, "data-testid": "health-check-timeout" }}
+          inputProps={{
+            min: least,
+            max: most,
+            "data-testid": "health-check-timeout",
+          }}
+          sx={{ minWidth: 260 }}
         />
       </Box>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
@@ -186,6 +274,30 @@ function HealthCheckCard({ deployment, canManage, onUpdated }) {
           </Button>
         ) : null}
       </Box>
+      {existing && existing.timeoutSeconds < least && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="health-check-short"
+        >
+          The saved wait of {existing.timeoutSeconds} seconds is too short for a
+          start.{" "}
+          {said
+            ? `This server waits ${least} seconds all the same.`
+            : "A new version, and an agent that wakes up, may fail with it."}{" "}
+          Raise it, or reset to the defaults.
+        </Typography>
+      )}
+      {existing && existing.timeoutSeconds > most && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="health-check-long"
+        >
+          This server waits {most} seconds at most, also with the saved{" "}
+          {existing.timeoutSeconds}.
+        </Typography>
+      )}
       <FeedbackBanners error={error} notice={notice} testIdPrefix="health-check" />
     </SettingsCard>
   );
@@ -218,6 +330,7 @@ function AutoRollbackCard({ deployment, canManage, onUpdated }) {
     if (typeof api?.updateAutoRollback !== "function") return;
     const secs = Number(unhealthySecs);
     if (enabled && (!Number.isSafeInteger(secs) || secs < 60 || secs > 1800)) {
+      setNotice("");
       setError("Unhealthy duration must be an integer between 60 and 1800 seconds.");
       return;
     }
@@ -274,6 +387,7 @@ function AutoRollbackCard({ deployment, canManage, onUpdated }) {
           onChange={(e) => setUnhealthySecs(e.target.value)}
           disabled={!canManage || saving}
           inputProps={{ min: 60, max: 1800, "data-testid": "auto-rollback-seconds" }}
+          helperText="Counts while no copy of the version answers. Without a public address the first copy alone counts."
           sx={{ maxWidth: 260 }}
         />
       ) : null}
@@ -342,6 +456,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
     if (typeof api?.updateVerifiedImages !== "function") return;
     const trimmedPem = newKeyPem.trim();
     if (trimmedPem && !isValidPublicKeyPem(trimmedPem)) {
+      setNotice("");
       setError("Signing key must be a valid PEM PUBLIC KEY block.");
       return;
     }
@@ -403,6 +518,7 @@ function VerifiedImagesAndVulnCard({ deployment, canManage, onUpdated }) {
   const handleAddWaiver = async () => {
     if (typeof api?.createVulnerabilityWaiver !== "function") return;
     if (!waiverAdvisory.trim() || !waiverPkg.trim() || !waiverExpires || !waiverReason.trim()) {
+      setNotice("");
       setError("Advisory ID, package name, expiration date, and reason are required.");
       return;
     }
@@ -710,27 +826,49 @@ function DeploymentAlertsCard({ deployment, canManage }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [makeAlert, noteAlerts] = useMake(
+    deployment.id,
+    "alert",
+    "Failed to create alert rule.",
+  );
+
+  /** Gives the rules, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listAlerts !== "function") return;
+    if (typeof api?.listAlerts !== "function") return null;
     const loadTargets = async () => {
       if (typeof api.listAlertNotificationTargets !== "function") return;
       const listed = await api
         .listAlertNotificationTargets(deployment.id)
         .catch(() => null);
-      setTargets(Array.isArray(listed) ? listed : null);
+      if (!Array.isArray(listed)) {
+        // What was read before stays, and with it the choice made from it.
+        setTargets((before) => before ?? null);
+        return;
+      }
+      setTargets(listed);
+      // The server refuses a target that is gone, and nobody could see it here.
+      setTargetId((chosen) =>
+        listed.some((row) => row.id === chosen) ? chosen : "",
+      );
     };
     const loadAlerts = async () => {
       try {
-        const rows = await api.listAlerts(deployment.id);
-        setAlerts(Array.isArray(rows) ? rows : []);
+        const listed = await api.listAlerts(deployment.id);
+        const rows = Array.isArray(listed) ? listed : [];
+        setAlerts(rows);
+        noteAlerts(rows);
         setUnavailable(false);
+        return rows;
       } catch (err) {
-        if (isFeatureUnavailable(err)) setUnavailable(true);
+        // What was read once is there: a later reading that fails takes nothing away.
+        if (!alerts && isFeatureUnavailable(err)) setUnavailable(true);
         else setError(errorText(err, "Failed to load deployment alerts."));
         setAlerts((before) => before ?? null);
+        return null;
       }
     };
-    await Promise.all([loadAlerts(), loadTargets()]);
+    const [rows] = await Promise.all([loadAlerts(), loadTargets()]);
+    return rows;
   };
 
   useEffect(() => {
@@ -752,6 +890,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
       const win = Number(windowMinutes);
       const calls = Number(minCalls);
       if (!Number.isFinite(thr) || thr <= 0) {
+        setNotice("");
         setError("Alert threshold must be a positive number.");
         return;
       }
@@ -766,17 +905,22 @@ function DeploymentAlertsCard({ deployment, canManage }) {
     setPending(true);
     setError("");
     setNotice("");
-    try {
-      await api.createAlert(deployment.id, payload, {
-        idempotencyKey: newIdempotencyKey("alert"),
-      });
+    const { answer, error: failed } = await makeAlert({
+      input: payload,
+      send: (asked, idempotencyKey) =>
+        api.createAlert(deployment.id, asked, { idempotencyKey }),
+      rows: alerts,
+      read: load,
+      like: isAlertLike(payload),
+    });
+    if (failed) {
+      setError(failed);
+    } else {
+      setError("");
       setNotice("Deployment alert rule created.");
-      await load();
-    } catch (err) {
-      setError(errorText(err, "Failed to create alert rule."));
-    } finally {
-      setPending(false);
+      if (answer) await load();
     }
+    setPending(false);
   };
 
   const handleDelete = async (ruleId) => {
@@ -979,7 +1123,7 @@ function DeploymentAlertsCard({ deployment, canManage }) {
                   InputLabelProps={{ shrink: true }}
                   SelectProps={{ displayEmpty: true }}
                 >
-                  <MenuItem value="">{NO_MESSAGE}</MenuItem>
+                  <MenuItem value="">{noMessage(alertKind)}</MenuItem>
                   {targets.map((t) => (
                     <MenuItem key={t.id} value={t.id}>
                       {t.name} ({t.channel})
@@ -997,14 +1141,14 @@ function DeploymentAlertsCard({ deployment, canManage }) {
               >
                 {pending ? "Adding…" : "Add alert"}
               </Button>
-              {noTargetWords(targets) ? (
+              {noTargetWords(targets, alertKind) ? (
                 <Typography
                   typography="s2"
                   color="text.secondary"
                   sx={{ flexBasis: "100%" }}
                   data-testid="alert-no-target"
                 >
-                  {noTargetWords(targets)}
+                  {noTargetWords(targets, alertKind)}
                 </Typography>
               ) : null}
             </Box>

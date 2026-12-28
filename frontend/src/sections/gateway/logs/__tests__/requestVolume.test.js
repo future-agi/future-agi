@@ -70,7 +70,7 @@ describe("request volume window", () => {
       start: "2026-10-20T09:38:06.404Z",
       end: "2026-10-22T08:00:00.000Z",
       granularity: "hour",
-      since: true,
+      openEnd: true,
     });
     expect(volumeTitle(window)).toMatch(
       /^Requests per hour, since \w{3} \d{1,2}, \d\d:\d\d [AP]M$/,
@@ -89,7 +89,16 @@ describe("request volume window", () => {
       "2026-10-20T09:38:06.404Z",
     );
     expect(window.start).toBe("2026-10-22T06:00:00.000Z");
-    expect(window.since).toBe(false);
+  });
+
+  // This computer's clock can be wrong, and the page can be open for a while.
+  it("names no end that was not set", () => {
+    const from = { startedAfter: "2026-10-21T06:00:00.000Z" };
+    expect(volumeTitle(volumeWindow(from, now))).toMatch(
+      /^Requests per hour, since \w{3} \d{1,2}, \d\d:\d\d [AP]M$/,
+    );
+    const to = { ...from, startedBefore: "2026-10-21T20:00:00.000Z" };
+    expect(volumeTitle(volumeWindow(to, now))).toMatch(/ [AP]M to \w{3} /);
   });
 });
 
@@ -114,6 +123,13 @@ describe("the heights the bars are drawn with", () => {
       [1000, 0, 0],
       [40, 40, 0],
     ]);
+  });
+
+  it("keeps the height of a bar that is nearly all errors", () => {
+    const [busy, outage] = heights([at(1050, 0, 0), at(965, 950, 10)]);
+    expect(busy).toEqual([1050, 0, 0]);
+    expect(outage).toEqual([42, 881, 42]);
+    expect(outage.reduce((sum, height) => sum + height, 0)).toBe(965);
   });
 
   it("changes nothing where every part can be seen, and draws no part of zero", () => {

@@ -33,6 +33,8 @@ const TURN = "Revision 2 waits for its turn to start again on this server.";
 const ENDED =
   "Revision 2 ended soon after it started. The server starts it again after a wait, longer each time.";
 const DOWN = "Revision 2 is down. The server keeps trying to start it again.";
+const STARTS =
+  "Revision 2 is starting again. Calls are answered as soon as it is up.";
 const TRIES = "This server keeps trying to start it.";
 const REASON = "The upstream did not answer.";
 
@@ -83,7 +85,7 @@ beforeEach(() => {
 });
 
 describe("an agent that is down and that the server starts again", () => {
-  it.each([TURN, ENDED, DOWN])("is not live: %s", (sentence) => {
+  it.each([TURN, ENDED, DOWN, STARTS])("is not live: %s", (sentence) => {
     for (const message of [sentence, `${REASON} ${sentence}`]) {
       expect(startWaitOf(waits(message))).toBe(sentence);
       expect(deriveDeploymentStatus(waits(message))).toMatchObject({
@@ -115,14 +117,19 @@ describe("an agent that is down and that the server starts again", () => {
       expect(startWaitOf({ ...waits(DOWN), ...more })).toBeNull();
   });
 
-  it.each([TURN, ENDED, DOWN])(
+  it.each([TURN, ENDED, DOWN, STARTS])(
     "says so on its page in the server's words: %s",
     async (sentence) => {
       open(waits(sentence));
       const notice = await screen.findByTestId("hold-notice");
-      expect(notice).toHaveTextContent("greeter is down");
       expect(notice).toHaveTextContent(sentence);
-      expect(notice).toHaveTextContent("Until it runs, it answers no calls.");
+      const starts = sentence === STARTS;
+      expect(notice).toHaveTextContent(
+        `greeter is ${starts ? "starting again" : "down"}`,
+      );
+      if (!starts)
+        expect(notice).toHaveTextContent("Until it runs, it answers no calls.");
+      else expect(notice).not.toHaveTextContent(/is down|Until it runs/);
       expect(screen.getByTestId("deployment-live-status")).toHaveTextContent(
         /^Waiting to start$/,
       );
@@ -208,19 +215,15 @@ describe("what the page says around an agent that is down", () => {
     };
   };
 
-  it("says that calls may fail, not that none is answered, while there are other copies", async () => {
-    const copies = [{ state: "serving" }, { state: "serving" }];
-    open({ ...waits(DOWN), replicas: copies, scale: { min: 1, max: 2 } });
-    const notice = await screen.findByTestId("hold-notice");
-    expect(notice).toHaveTextContent(`${DOWN} Until it runs, calls may fail.`);
-    expect(notice).not.toHaveTextContent("answers no calls");
-  });
-
-  it("does not take a copy that rests for one that answers", async () => {
-    const copies = [{ state: "serving" }, { state: "stopped" }];
-    open({ ...waits(DOWN), replicas: copies, scale: { min: 0, max: 2 } });
+  // The server says that it is down only while no copy of it runs.
+  it.each([
+    ["one copy", [{ state: "serving" }], 1],
+    ["two copies", [{ state: "serving" }, { state: "serving" }], 2],
+    ["a copy that rests", [{ state: "serving" }, { state: "stopped" }], 2],
+  ])("says that no call is answered, with %s", async (_, replicas, max) => {
+    open({ ...waits(DOWN), replicas, scale: { min: 1, max } });
     expect(await screen.findByTestId("hold-notice")).toHaveTextContent(
-      "Until it runs, it answers no calls.",
+      `${DOWN} Until it runs, it answers no calls.`,
     );
   });
 
@@ -308,6 +311,22 @@ describe("what the page says around an agent that is down", () => {
         expect(dialog).toHaveTextContent("Revision 2 is down now.");
     },
   );
+
+  it("promises no answers in the question when all of several copies are down", async () => {
+    open({
+      ...waits(DOWN),
+      url: "https://greeter.agents.example.com",
+      urlReach: "network",
+      // Of the copies as they were recorded.
+      rollbackContinuity: "continuous",
+      replicas: [{ state: "serving" }, { state: "serving" }],
+      scale: { min: 2, max: 2 },
+    });
+    fireEvent.click(await screen.findByTestId("deployment-rollback-btn"));
+    expect(await screen.findByTestId("switchover-note")).toHaveTextContent(
+      /^The agent answers calls again once revision 1 has started\.$/,
+    );
+  });
 
   it("says in the list too that it comes back by itself, in words on the screen", async () => {
     renderDeployments(<DeploymentsListPage />, { api: apiOf(waits(DOWN)) });

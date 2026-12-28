@@ -233,6 +233,13 @@ describe("format and links (unit)", () => {
     expect(formatLimits({ cpus: 0.5, memoryMb: 2048 })).toBe("0.5 CPU · 2 GiB");
     expect(formatLimits(null)).toBe("—");
     expect(formatDuration(5400)).toBe("1 h 30 min");
+    // Rounded as a whole, so no unit ever reaches the next one.
+    expect(formatDuration(59 * 60 + 40)).toBe("1 h");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 40)).toBe("4 h");
+    expect(formatDuration(23 * 3600 + 59 * 60 + 40)).toBe("1 d");
+    expect(formatDuration(6 * 86400 + 23 * 3600 + 40 * 60)).toBe("7 d");
+    expect(formatDuration(3 * 3600 + 59 * 60 + 20)).toBe("3 h 59 min");
+    expect(formatDuration(26 * 3600)).toBe("1 d 2 h");
     expect(timeAgo("2026-10-13T11:55:00Z", now)).toBe("5 min ago");
     expect(hibernatesIn("2026-10-13T12:28:00Z", now)).toBe("in 28 min");
     expect(hibernatesIn(undefined, now)).toBe("—");

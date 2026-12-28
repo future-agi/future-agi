@@ -16,6 +16,12 @@ import (
 )
 
 func TestConverseToolPolicies(t *testing.T) {
+	for _, model := range []string{"us.test-profile", "amazon.nova-pro-v1:0"} {
+		t.Run(model, func(t *testing.T) { testConverseToolPolicies(t, model) })
+	}
+}
+
+func testConverseToolPolicies(t *testing.T, model string) {
 	for _, policy := range []string{"none", "allowed", "required", "named", "parallel"} {
 		for _, stream := range []bool{false, true} {
 			name := policy
@@ -65,7 +71,7 @@ func TestConverseToolPolicies(t *testing.T) {
 						t.Error(err)
 					}
 				}()
-				body := `{"model":"us.test-profile","messages":[{"role":"user","content":"synthetic"}],"tools":[{"type":"function","function":{"name":"permitted_tool","parameters":{"type":"object"}}},{"type":"function","function":{"name":"restricted_tool","parameters":{"type":"object"}}}]`
+				body := `{"model":"` + model + `","messages":[{"role":"user","content":"synthetic"}],"tools":[{"type":"function","function":{"name":"permitted_tool","parameters":{"type":"object"}}},{"type":"function","function":{"name":"restricted_tool","parameters":{"type":"object"}}}]`
 				switch policy {
 				case "none":
 					body += `,"tool_choice":"none"`

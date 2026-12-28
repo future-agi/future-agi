@@ -290,13 +290,21 @@ describe("a lower maximum number of replicas", () => {
     ]);
   });
 
-  it("still saves on a server that does not know the question", async () => {
+  it("asks without numbers on a server that does not know the question", async () => {
     const { sent } = open((body) =>
       body.keepConversations
         ? refusal(400, "validation", "Scaling requires only min and max.")
         : saved(body),
     );
     await lower(2);
+    const dialog = await readQuestion();
+    expect(dialog).toHaveTextContent(
+      "Conversations and runs may be stored on replicas that will be switched off. What is stored there cannot be opened while the maximum is 2. Nothing is deleted.",
+    );
+    expect(sent).toHaveLength(1);
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Lower the maximum" }),
+    );
     await screen.findByText("Scaling settings saved.");
     expect(sent.map((s) => s.body)).toEqual([
       { min: 0, max: 2, expectedGeneration: 7, keepConversations: true },
@@ -304,6 +312,36 @@ describe("a lower maximum number of replicas", () => {
     ]);
     expect(sent[1].key).not.toBe(sent[0].key);
     expect(screen.queryByTestId("scaling-save-error")).toBeNull();
+  });
+
+  it("asks again about a number that was confirmed before another question was cancelled", async () => {
+    let plain = 0;
+    const { sent } = open((body) => {
+      if (body.keepConversations) return held();
+      plain += 1;
+      if (plain === 1) throw new TypeError("Failed to fetch");
+      return saved(body);
+    });
+    const answer = async (name) => {
+      const dialog = await readQuestion();
+      await userEvent.click(within(dialog).getByRole("button", { name }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await lower(1);
+    await answer("Lower the maximum");
+    await screen.findByTestId("scaling-save-error");
+    await lower(2);
+    await answer("Cancel");
+    await lower(1);
+    await question();
+    expect(
+      sent.map(({ body }) => [body.max, Boolean(body.keepConversations)]),
+    ).toEqual([
+      [1, true],
+      [1, false],
+      [2, true],
+      [1, true],
+    ]);
   });
 
   it("shows any other refusal and does not try again without the question", async () => {

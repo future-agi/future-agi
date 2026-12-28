@@ -100,7 +100,10 @@ class SQLViewMixin:
                 build_error_envelope(str(exc), status_code=status), status=status
             )
         elif isinstance(exc, service.AdmissionFull):
-            return Response(build_error_envelope(str(exc), status_code=429), status=429)
+            return Response(
+                build_error_envelope(str(exc), status_code=429, code=exc.code),
+                status=429,
+            )
         return super().handle_exception(exc)
 
 

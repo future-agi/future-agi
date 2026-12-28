@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, NamedTuple, Optional
 
 if TYPE_CHECKING:
     from tracer.services.clickhouse.query_builders.monitor_metrics import (
@@ -24,9 +24,12 @@ from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.redaction import http_client_span_url_scope
+from tfc.utils.slack import escape_slack_text
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
+    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
+    UNSUPPORTED_ALERT_METRIC_TYPES,
     AlertTypeChoices,
     ComparisonOperatorChoices,
     MonitorMetricTypeChoices,
@@ -130,6 +133,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
     if monitor.metric_type in TOPIC_METRIC_TYPES:
         raise MonitorConfigError("Topic alerts are drawn on their topic page.")
+    if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
+        raise MonitorConfigError(UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE)
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -217,7 +222,33 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
     return "minute"
 
 
-def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) -> None:
+class AlertTold(NamedTuple):
+    """What an alert says beside its message where it is not about a metric of
+    the Alerts page: the page it leads to, and whether it is good news (a
+    failure that came to its end), which no reader should take for an alarm."""
+
+    headline: str
+    url: str
+    action: str
+    hint: str
+    good: bool = False
+
+
+def _alert_title(
+    monitor: UserAlertMonitor, alert_type: str, told: AlertTold | None = None
+) -> str:
+    """The subject of an alert's email and the header of its Slack message."""
+    if told is not None and told.good:
+        return told.headline
+    return f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
+
+
+def _send_alert_email(
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    told: AlertTold | None = None,
+) -> None:
     """Sends an email notification for an alert."""
     # Re-read the recipients: the monitor was loaded before the metric query,
     # and someone may have unsubscribed (or been removed) since.
@@ -235,14 +266,26 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
         return
     if not monitor.notification_emails:
         return
+    page = {}
+    if told is not None:
+        page = {
+            "alert_name": told.headline if told.good else monitor.name,
+            "alert_good": told.good,
+            "alert_url": told.url,
+            "alert_action": told.action,
+            "alert_hint": told.hint,
+            # The button leads there.
+            "alert_message": message.removesuffix(told.url).rstrip(),
+        }
     try:
         email_helper(
-            mail_subject=f"[{alert_type.upper()}] Alert Triggered: {monitor.name}",
+            mail_subject=_alert_title(monitor, alert_type, told),
             template_name="alert_user.html",
             template_data={
                 "alert_name": monitor.name,
                 "alert_message": message,
                 "alert_type": alert_type,
+                **page,
             },
             to_email_list=list(monitor.notification_emails),
             notification_category=MONITOR_ALERTS,
@@ -290,7 +333,10 @@ def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
 
 
 def _send_slack_notification(
-    monitor: UserAlertMonitor, message: str, alert_type: str
+    monitor: UserAlertMonitor,
+    message: str,
+    alert_type: str,
+    told: AlertTold | None = None,
 ) -> None:
     """Sends a Slack notification for an alert."""
     url = monitor.slack_webhook_url
@@ -302,14 +348,19 @@ def _send_slack_notification(
         logger.warning("monitor_slack_destination_invalid", monitor_id=str(monitor.id))
         return
 
-    title = f"[{alert_type.upper()}] Alert Triggered: {monitor.name}"
+    sign = ":white_check_mark:" if told is not None and told.good else ":bell:"
+    # Slack refuses a header over 150 characters.
+    title = f"{sign} {_alert_title(monitor, alert_type, told)}"[:150]
 
     blocks = [
         {
             "type": "header",
-            "text": {"type": "plain_text", "text": f":bell: {title}", "emoji": True},
+            "text": {"type": "plain_text", "text": title, "emoji": True},
         },
-        {"type": "section", "text": {"type": "mrkdwn", "text": message}},
+        {
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": escape_slack_text(message)},
+        },
     ]
 
     if monitor.slack_notes:
@@ -319,7 +370,7 @@ def _send_slack_notification(
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": f"*Notes:*\n{monitor.slack_notes}",
+                    "text": f"*Notes:*\n{escape_slack_text(monitor.slack_notes)}",
                 },
             }
         )
@@ -509,6 +560,7 @@ def _handle_alert_trigger(
     now: datetime | None = None,
     current_value: float | None = None,
     threshold_value: float | None = None,
+    told: AlertTold | None = None,
 ) -> None:
     """Handles the actions when an alert is triggered."""
     # Re-check mute status and window uniqueness under a row lock so a
@@ -552,8 +604,13 @@ def _handle_alert_trigger(
         metric_type=monitor.metric_type,
         alert_type=str(alert_type),
     )
-    _send_alert_email(monitor, message, alert_type)
-    _send_slack_notification(monitor, message, alert_type)
+    words = () if told is None else (told,)
+    if told is not None and told.good:
+        # The log keeps its two types; what is sent to people and to other
+        # tools is no alarm.
+        alert_type = "info"
+    _send_alert_email(monitor, message, alert_type, *words)
+    _send_slack_notification(monitor, message, alert_type, *words)
     _send_webhook_notification(
         monitor, message, alert_type, current_value, threshold_value
     )
