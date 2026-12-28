@@ -1620,14 +1620,36 @@ def test_a_second_start_while_one_runs_is_refused_and_writes_nothing(
 
 
 @pytest.mark.django_db
-def test_a_completed_rescore_is_not_started_again(tone, billed, started, user):
-    first = start_again(tone, user)
-    EvalTask.no_workspace_objects.filter(id=first.eval_task_id).update(
+def test_a_completed_rescore_is_not_started_again(tone, rescored, user):
+    # Its run finished with 7 of 8 rows answered by both versions.
+    EvalTask.no_workspace_objects.filter(id=rescored.eval_task_id).update(
         status=EvalTaskStatus.COMPLETED
     )
     with pytest.raises(rescore.Refused) as refused:
         start_again(tone, user)
     assert refused.value.code == rescore.ALREADY_RESCORED
+
+
+@pytest.mark.django_db
+def test_a_rescore_whose_run_finished_with_no_row_answered_can_start_again(
+    tone, billed, started, user
+):
+    first = start_again(tone, user)
+    EvalTask.no_workspace_objects.filter(id=first.eval_task_id).update(
+        status=EvalTaskStatus.COMPLETED
+    )
+    state = rescore_results.latest(tone.explanation)
+    assert (state["status"], state["error"], state["answered"]) == (
+        FAILED,
+        rescore_results.UNANSWERED_ERROR,
+        0,
+    )
+    assert rescore_results.allowed(state) is True
+    start_again(tone, user)
+    assert (
+        WhyRescore.no_workspace_objects.filter(explanation=tone.explanation).count()
+        == 2
+    )
 
 
 @pytest.mark.django_db

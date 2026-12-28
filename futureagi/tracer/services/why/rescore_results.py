@@ -179,18 +179,22 @@ STOPPED = (EvalTaskStatus.FAILED, EvalTaskStatus.DELETED, EvalTaskStatus.PAUSED)
 GIVE_UP_AFTER = timedelta(hours=6)
 STOPPED_ERROR = "The re-score's run stopped before it finished."
 LATE_ERROR = "The re-score didn't finish."
+UNANSWERED_ERROR = "The re-score finished without scoring any rows."
 
 
 def _status(rescore_row: WhyRescore, answered: int, expected: int) -> tuple:
     """``(status, error)``: failed when the re-score failed, its run stopped
-    unfinished (failed, paused or deleted) or it has run longer than
-    ``GIVE_UP_AFTER``; completed once its run is done or every row is
-    answered by both versions; running otherwise."""
+    unfinished (failed, paused or deleted), it finished with no row answered
+    by both versions or it has run longer than ``GIVE_UP_AFTER``; completed
+    once its run is done or every row is answered by both versions; running
+    otherwise."""
     task = rescore_row.eval_task
     if rescore_row.status == FAILED:
         return FAILED, rescore_row.error or STOPPED_ERROR
     done = task is not None and task.status == EvalTaskStatus.COMPLETED
     if rescore_row.status == COMPLETED or done or (expected and answered >= expected):
+        if not answered:
+            return FAILED, UNANSWERED_ERROR
         return COMPLETED, ""
     if task is None or task.deleted or task.status in STOPPED:
         return FAILED, STOPPED_ERROR
