@@ -609,6 +609,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		handlers.deprecations = cal
 	}
 	handlers.providerHosts = providerHostsFor(cfg, registry)
+	handlers.operatorPolicies = operatorPoliciesFor(cfg)
 	// catalog.thought_signature_models as the operator set it: nil
 	// keeps the eligibility engine's own rule.
 	handlers.thoughtSignatureModels = cfg.Catalog.ThoughtSignatureModels
