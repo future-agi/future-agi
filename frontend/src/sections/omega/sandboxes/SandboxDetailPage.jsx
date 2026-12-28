@@ -17,7 +17,7 @@ import {
   SIGN_IN_EXPIRED_TITLE,
 } from "src/sections/omega/shared";
 
-import { useSandbox, useSandboxList } from "./api/queries";
+import { useActivity, useSandbox, useSandboxList } from "./api/queries";
 import CopyIdButton from "./components/CopyIdButton";
 import RelativeTime from "./components/RelativeTime";
 import SandboxErrorState from "./components/SandboxErrorState";
@@ -36,6 +36,7 @@ import {
   chatOfComputer,
   isAgentComputer,
 } from "./lib/agentComputer";
+import { mayResume, notSavedReason } from "./lib/format";
 import {
   SANDBOX_TABS,
   isSandboxId,
@@ -58,7 +59,6 @@ const DESTROYED_TABS = [
   { key: "overview", label: "Overview" },
   { key: "activity", label: "Activity" },
 ];
-
 const BACK = { href: sandboxesPath(), label: "Sandboxes" };
 
 const ROUTE_REFUSALS = new Set(["route_not_in_manifest", "path_refused"]);
@@ -162,6 +162,45 @@ TabPanels.propTypes = {
   active: PropTypes.string.isRequired,
   keepRun: PropTypes.bool.isRequired,
 };
+
+// The newest of these says how the sandbox came to rest.
+const RESTS = new Set([
+  "sandbox.hibernate",
+  "sandbox.hibernate-refused",
+  "sandbox.resume",
+  "sandbox.start",
+]);
+
+/**
+ * A sandbox whose files could not be saved is stopped with its files where they
+ * are, and reads as hibernated. Only its Activity says so, and why.
+ */
+function NotSavedNotice({ sandbox }) {
+  const { data } = useActivity(sandbox.id);
+  const last = (data ?? [])
+    .filter((line) => RESTS.has(line.verb))
+    .reduce(
+      (newest, line) =>
+        newest && Date.parse(newest.at) >= Date.parse(line.at) ? newest : line,
+      null,
+    );
+  if (last?.verb !== "sandbox.hibernate-refused") return null;
+  const [why, next] = notSavedReason(last.detail) ?? [];
+  return (
+    <Alert severity="warning" sx={{ mb: 2 }} data-testid="sandbox-not-saved">
+      {[
+        "This sandbox was stopped, but its files could not be saved for hibernation.",
+        why,
+        "The programs in it have ended. Its files are kept where they are.",
+        next && mayResume(sandbox) && `To let it hibernate, resume it. ${next}`,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    </Alert>
+  );
+}
+
+NotSavedNotice.propTypes = { sandbox: PropTypes.object.isRequired };
 
 function DetailBody({ id, tab }) {
   const navigate = useNavigate();
@@ -366,6 +405,7 @@ function DetailBody({ id, tab }) {
           {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
         </Alert>
       )}
+      {sandbox.state === "hibernated" && <NotSavedNotice sandbox={sandbox} />}
       <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
         <Tabs
           sx={{ boxShadow: "none" }}

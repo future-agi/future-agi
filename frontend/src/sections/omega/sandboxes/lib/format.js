@@ -237,6 +237,10 @@ const VERBS = {
   "network-policy": ["Changed the network rules", "change the network rules"],
   "sandbox.pause": ["Paused", "pause it"],
   "sandbox.hibernate": ["Hibernated", "hibernate it"],
+  "sandbox.hibernate-refused": [
+    "Stopped, with its files where they are",
+    "hibernate it; it was stopped, and its files stay where they are",
+  ],
   "sandbox.resume": ["Resumed", "resume it"],
   "sandbox.stop-intent": ["Emergency stop", "stop it in an emergency"],
   "sandbox.stop-kept-in-place": [
@@ -256,4 +260,55 @@ export function verbLabel(verb, done = true) {
   const [past, tried, unknown] = VERBS[verb];
   if (done === null && unknown) return unknown;
   return done ? past : `Tried to ${tried}`;
+}
+
+const DELETE_SOME =
+  "Delete files it does not need, for example node_modules or a cache.";
+
+/**
+ * Why the files of a sandbox could not be saved, and what helps, from the
+ * `detail` of its `sandbox.hibernate-refused` line. `limit` is a number of
+ * files or of bytes; null for a reason that has no words here.
+ */
+export function notSavedReason({ reason, limit } = {}) {
+  const known = Number.isFinite(limit);
+  const count = known ? limit.toLocaleString("en-US") : "";
+  const size = known ? formatBytes(limit) : "";
+  switch (reason) {
+    case "too_many_files":
+      return [
+        known
+          ? `It holds more than ${count} files, the most that can be saved.`
+          : "It holds more files than can be saved.",
+        DELETE_SOME,
+      ];
+    case "file_too_large":
+      return [
+        known
+          ? `It holds a file larger than ${size}, the most that can be saved in one file.`
+          : "It holds a file that is too large to be saved.",
+        "Delete, split or compress that file.",
+      ];
+    case "file_name":
+      return [
+        "It holds a file with a backslash or a control character in its name, and such a name can't be saved.",
+        "Rename or delete that file.",
+      ];
+    case "too_large_when_it_wakes":
+      return [
+        known
+          ? `Its files would take more than the ${size} it has after hibernation.`
+          : "Its files would take more space than it has after hibernation.",
+        DELETE_SOME,
+      ];
+    case "too_many_when_it_wakes":
+      return [
+        known
+          ? `It holds more files and folders than the ${count} that fit into it after hibernation.`
+          : "It holds more files and folders than fit into it after hibernation.",
+        DELETE_SOME,
+      ];
+    default:
+      return null;
+  }
 }
