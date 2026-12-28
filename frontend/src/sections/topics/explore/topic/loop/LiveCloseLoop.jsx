@@ -71,6 +71,7 @@ export default function LiveCloseLoop({
   window,
   goal = null,
   goalWhy = null,
+  behind,
   countGoal = null,
   route = null,
   errors = null,
@@ -255,6 +256,7 @@ export default function LiveCloseLoop({
           unit={unit}
           now={now ?? undefined}
           goal={goal ?? undefined}
+          behind={behind}
           basic={basic}
           result={simulation}
         />
@@ -267,6 +269,7 @@ export default function LiveCloseLoop({
         now={now ?? undefined}
         // On a route the plan's guard is what Watch after release keeps.
         goal={(route ? route.guard : goal) ?? undefined}
+        behind={route ? undefined : behind}
         countGoal={watchCount ? countGoal : null}
         alert={alert}
         filtered={filtered}
@@ -495,9 +498,9 @@ export default function LiveCloseLoop({
             sx={{ color: "text.secondary", mt: 0.25 }}
           />
           <Typography variant="s1" color="text.secondary">
-            No errors: these {units.many} end badly without an error, so Error
-            Feed shows nothing. Only behaviour shows the problem, and the eval
-            is the way to catch it.
+            No errors: these {units.many} go wrong and no error is logged, so
+            Error Feed shows nothing. Only behaviour shows the problem, and the
+            eval is the way to catch it.
           </Typography>
         </Stack>
       )}
@@ -514,6 +517,8 @@ LiveCloseLoop.propTypes = {
   window: PropTypes.object.isRequired,
   goal: PropTypes.number,
   goalWhy: PropTypes.string,
+  // Whether the topic is behind, as the server says; undefined when unknown.
+  behind: PropTypes.bool,
   countGoal: PropTypes.object,
   route: PropTypes.object,
   errors: PropTypes.number,

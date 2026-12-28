@@ -208,8 +208,11 @@ from tracer.services.simulation_recordings import (
     strict_mode_payload,
 )
 from tracer.services.topics.observe_filter import (
+    TopicTooLarge,
     apply_topic_filter,
     attach_topic_meta,
+    chart_topic_filters,
+    holds_topic,
     project_of_query,
 )
 from tracer.services.user_filter_capabilities import is_native_user_id_filter
@@ -2502,6 +2505,13 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             _refuse_inexact_session_message_filter(
                 project_id=project_id, filters=filters
             )
+            # A list opened from a topic holds the topic's sessions: so does
+            # the chart over it. Only ``topic`` names one, never a filter.
+            if holds_topic(filters):
+                return finish(self._gm.bad_request("Filter column is not valid"))
+            if body.get("topic"):
+                with graph_action_postgres_budget(deadline):
+                    filters += chart_topic_filters(request, project_id, body["topic"])
             graph_organization_id, graph_workspace_id = _session_graph_scope(
                 request, project
             )
@@ -2601,6 +2611,10 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Project.DoesNotExist:
             return self._gm.bad_request("Project not found")
+        except TopicTooLarge as exc:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_400_BAD_REQUEST, exc.message, code=exc.code
+            )
         except AnnotationLabelNotAvailableError:
             return self._gm.bad_request(
                 "Annotation label is not available for this project"

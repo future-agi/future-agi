@@ -32,7 +32,16 @@ from django.core.cache import cache
 from django.db.models import Count, F, Max, Min, Q, Sum
 from django.db.models.functions import TruncDate
 
-from tracer.services.topics import freshness, hour_counts, measures, pg_memory, stats
+from tracer.services.topics import (
+    first_seen,
+    freshness,
+    growth,
+    hour_counts,
+    measures,
+    night,
+    pg_memory,
+    stats,
+)
 
 # Kept here for the callers that read them from the analytics.
 short_of_memory = pg_memory.short_of_memory
@@ -61,24 +70,27 @@ TOTALS_DAYS = 7
 # its life only bounds what neither catches; the page says counts update
 # about every 10 minutes.
 OVERVIEW_CACHE_S = 600
-OVERVIEW_CACHE_PREFIX = "topics-ov:v3"
+OVERVIEW_CACHE_PREFIX = "topics-ov:v4"
 # The grouped reads a page's reads share (``shared_read``): the Topics list
 # and its change cards read the same lens over the same window, and a new
 # measure, compare or order reads only what it changes. The version moves with
 # the counts a kept row holds (one missing from an older copy would read as 0)
 # and with what a copy is kept under.
-SHARED_CACHE_PREFIX = "topics-shared:v3"
-# A read that finds the same read already running waits for its copy this
-# long (polling every SHARED_POLL_S) before reading by itself.
-SHARED_WAIT_S = 30.0
+SHARED_CACHE_PREFIX = "topics-shared:v5"
+# A read that finds the same read already running waits for its copy (polling
+# every SHARED_POLL_S) for as long as that read may hold its lock, and never
+# starts the same one beside it: on a database that is behind, where a read
+# takes minutes, every person who opened the page would add one more. A read
+# whose process died holds its lock LOCK_LIFE_S at most.
+SHARED_LOCK_S = 600
+SHARED_WAIT_S = float(SHARED_LOCK_S)
 SHARED_POLL_S = 0.05
-SHARED_LOCK_S = 120
 # A page's last build (``serve_last``) is served while one read in the
 # background builds the next, so nobody waits for a build of a page someone
 # read lately. Never one with anything in it read more than STALE_MAX_S ago
 # (``freshness``): a page nobody read for longer is built again before it is
 # shown.
-STALE_PREFIX = "topics-last:v2"
+STALE_PREFIX = "topics-last:v3"
 STALE_MAX_S = freshness.MAX_AGE_S
 # A last build begun less than this long ago is the page as it is: no other is
 # built for a batch read since. A page asked for again every few seconds while
@@ -169,13 +181,14 @@ SILENT_POINTS = 0.10  # new
 SILENT_MAX_ERRORS = 0.02  # new
 MIN_N = 30
 COSTS_MOST_SHARE = 0.20  # new
-VOLUME_CHANGE = 0.30  # new
 REL_CHANGE = 0.12
 RATE_POINTS = 0.05
 ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
 
 SIGNAL_KEYS = measures.SIGNALS
 FEELING_KEYS = measures.FEELINGS
+# The feelings a user's words can show; neutral is none.
+FELT = tuple(feeling for feeling in FEELING_KEYS if feeling != "neutral")
 SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 
 
@@ -374,45 +387,77 @@ def shared_read(
     and the lens's ``data_stamp``, so the Topics list and its change cards
     (read beside each other on one window) and a switch of measure, compare
     or order read each grouped read once. A read that finds the same read
-    running waits up to SHARED_WAIT_S for its copy instead of reading the
+    running waits for its copy (up to SHARED_WAIT_S) instead of reading the
     same rows again; a cache outage only costs the read. The copy says when
     the oldest of it was read, and any part it is short of
     (``mark_degraded``), for the page built from it, and is kept for the
-    shorter time those leave it (``freshness``)."""
+    shorter time those leave it (``freshness``). While the project's nightly
+    run is under way it is kept until that ends (``night``), so that a page
+    built meanwhile has the numbers of those built before."""
     raw = json.dumps({"payload": payload, "stamp": stamp}, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
-    found = _kept_copy(key)
+    stands = night.standing(project)
+    found = _kept_copy(key, stands)
     if found is not None:
         return cast(_T, found["value"])
     lock = f"{key}:running"
-    token, taken = _take(lock, LOCK_LIFE_S)
-    if taken is False:
-        deadline = time.monotonic() + SHARED_WAIT_S
-        while time.monotonic() < deadline:
-            time.sleep(SHARED_POLL_S)
-            # Read before the copy: a lock seen gone was let go after its copy
-            # was kept, so that copy is found below.
-            held = _cache_call("get", lock) is not None
-            found = _kept_copy(key)
-            if found is not None:
-                return cast(_T, found["value"])
-            if not held:
-                break
+    deadline = time.monotonic() + SHARED_WAIT_S
+    waited = False
+    while True:
+        # None (the cache is down): nobody can be waited for.
+        token, taken = _take(lock, LOCK_LIFE_S)
+        if taken is not False or time.monotonic() >= deadline:
+            break
+        found = _await_copy(key, lock, deadline, stands)
+        if found is not None:
+            return cast(_T, found["value"])
+        # That read failed, or its process died: those that waited for it take
+        # turns, one reading while the others wait for its copy.
+        waited = True
     with _held(lock, token, SHARED_LOCK_S) if taken else nullcontext():
+        # Another that waited may have read it before this one's turn.
+        found = _kept_copy(key, stands) if waited else None
+        if found is not None:
+            return cast(_T, found["value"])
         with freshness.building() as made_of:
             value = compute()
         kept = made_of.entry(value=value)
         _cache_call("set", key, kept, made_of.life(OVERVIEW_CACHE_S))
+        if not made_of.degraded:
+            night.keep_on(key, stands, made_of.since)
     return value
 
 
-def _kept_copy(key: str) -> dict | None:
+def _await_copy(
+    key: str, lock: str, deadline: float, stands: night.Standing
+) -> dict | None:
+    """The copy (``_kept_copy``) of the read that holds ``lock``, once it is
+    there. None when the lock is let go without one, or at ``deadline``."""
+    while time.monotonic() < deadline:
+        time.sleep(SHARED_POLL_S)
+        # Read before the copy: a lock seen gone was let go after its copy
+        # was kept, so that copy is found below.
+        reading = _cache_call("get", lock) is not None
+        found = _kept_copy(key, stands)
+        if found is not None or not reading:
+            return found
+    return None
+
+
+def _kept_copy(key: str, stands: night.Standing) -> dict | None:
     """The copy ``shared_read`` kept under ``key``, or None. The read that
     finds it is as old as it is, and short of the same parts
-    (``freshness.note_kept``)."""
+    (``freshness.note_kept``). A whole copy that a night holds (``stands``) is
+    kept until it ends, and does not age; one that none does is kept no longer
+    than any other (``night.left_over``)."""
     found = _cache_call("get", key)
     if not isinstance(found, dict) or "value" not in found:
+        return None
+    read_at = found.get("at")
+    if not found.get("degraded") and night.keep_on(key, stands, read_at):
+        return found
+    if night.left_over(key, read_at, OVERVIEW_CACHE_S):
         return None
     freshness.note_kept(found, OVERVIEW_CACHE_S)
     return found
@@ -436,6 +481,8 @@ def serve_last(
     current: Callable[[], _T | None],
     build: Callable[[], tuple[_T, bool]],
     behind: Callable[[_T], _T] | None = None,
+    project=None,
+    since: float = 0.0,
 ) -> _T:
     """A page's copy (``current()``, None when there is none), else its last
     build (under ``last``, ``last_key``) while one read in the background
@@ -462,23 +509,46 @@ def serve_last(
 
     A read ahead (``freshness.fresh``) is not answered with a build before
     it: it leaves this read's own copy in the cache, building it here once a
-    build under way is done, unless that build was of the same copy."""
+    build under way is done, unless that build was of the same copy.
+
+    While the nightly run of the ``project`` the page is of is under way
+    (``night``), its last build is the page as it is, for a read ahead too: it
+    is answered unmarked, however long the night takes, and nothing is built.
+    A page without one is built here, once. While the night moves its sessions
+    at the end both are marked by ``behind``, though nothing is built yet. After
+    it a last build from before is behind, and the next is read in the
+    background as ever.
+    So is one begun before ``since``, for a page of many projects: no night
+    holds that (``org_overview``)."""
     from django.db import connection
 
     found = current()
     if found is not None:
-        return found
+        return marked_while_ending(project, found, behind)
     if last is None or connection.in_atomic_block:
         with freshness.building():
             return build()[0]
     lock = f"{last}:building"
+    stands = night.standing(project)
+    since = max(since, stands.since)
+    kept = _last_build(last, stands)
+    began = 0.0 if kept is None else float(kept.get("began") or 0)
+    # While the night ends, what it moved is in a page in part, or not yet.
+    ending = behind if behind is not None and stands.ending else None
+    held = stands.left > 0 and began > since
+    if kept is not None and held and stands.removal_after(kept["at"]) is None:
+        # Until the night ends, and then while the next is built.
+        _cache_call("touch", last, stands.left + STALE_MAX_S)
+        page = cast(_T, kept["value"])
+        return page if ending is None else ending(page)
     fresh = freshness.wanted()
-    kept = None if fresh else _last_build(last)
+    if fresh:
+        kept = None
     if kept is not None:
-        if time.time() - float(kept.get("began") or 0) < REBUILD_EVERY_S:
+        if began > since and time.time() - began < REBUILD_EVERY_S:
             return _shown(kept)
         if tried_lately(last) or _rebuild_later(
-            lock, lambda: build_and_keep(last, build)
+            lock, lambda: build_and_keep(last, build, stands.left)
         ):
             return _shown(kept, behind)
     # Every read of the page waits on one build, whatever each one's own
@@ -508,9 +578,19 @@ def serve_last(
         # LOCK_LIFE_S): the reads that waited for it take turns, one building
         # while the others wait for it.
     with _held(lock, token, REBUILD_LOCK_S) if mine else nullcontext():
-        value, whole = _build_now(last, build)
-    kept = None if whole or kept is None else _last_build(last)
-    return value if kept is None else _shown(kept, behind)
+        value, whole = _build_now(last, build, stands.left)
+    kept = None if whole or kept is None else _last_build(last, stands)
+    if kept is not None:
+        return _shown(kept, behind)
+    return value if ending is None else ending(value)
+
+
+def marked_while_ending(project, page: _T, behind: Callable[[_T], _T] | None) -> _T:
+    """A page's own copy, marked by ``behind`` while the project's nightly run
+    moves its sessions (``night.ENDING``), as its last build is."""
+    if behind is None or not night.standing(project).ending:
+        return page
+    return behind(page)
 
 
 def _shown(kept: dict, behind: Callable[[_T], _T] | None = None) -> _T:
@@ -532,14 +612,14 @@ def refreshing_result(kept: dict) -> dict:
     return {**kept, "result": refreshing(kept["result"])}
 
 
-def _last_build(last: str) -> dict | None:
+def _last_build(last: str, stands: night.Standing | None = None) -> dict | None:
     """The page's last build (``{"value", "at"}``) while it may be served:
-    ``at`` is when the oldest of it was read, at most STALE_MAX_S ago."""
+    ``at`` is when the oldest of it was read, at most STALE_MAX_S ago, or
+    longer as the page ``stands`` to a nightly run (``Standing.shows``)."""
     kept = _cache_call("get", last)
-    if not isinstance(kept, dict) or "value" not in kept:
+    if not isinstance(kept, dict) or "value" not in kept or not kept.get("at"):
         return None
-    age = time.time() - float(kept.get("at") or 0)
-    return kept if age <= STALE_MAX_S else None
+    return kept if (stands or night.Standing()).shows(float(kept["at"])) else None
 
 
 def _await_build(last: str, lock: str, deadline: float) -> dict | None:
@@ -567,18 +647,24 @@ def _await_release(lock: str, deadline: float) -> None:
         time.sleep(FIRST_BUILD_POLL_S)
 
 
-def build_and_keep(last: str, build: Callable[[], tuple[_T, bool]]) -> _T:
+def build_and_keep(
+    last: str, build: Callable[[], tuple[_T, bool]], held: int = 0
+) -> _T:
     """``build()`` now, kept as the page's last build (``serve_last``) for
-    as long as the oldest of what it read may be shown. One short of a part
-    another read may find (``mark_degraded``) never takes the last build's
-    place: it is only handed to the reads waiting for it. It says when it was
-    begun too: the oldest of what it read may be a copy read long before."""
-    return _build_now(last, build)[0]
+    as long as the oldest of what it read may be shown, or through a night that
+    holds the page for ``held`` more seconds. One short of a part another read
+    may find (``mark_degraded``) never takes the last build's place: it is only
+    handed to the reads waiting for it. It says when it was begun too: the
+    oldest of what it read may be a copy read long before."""
+    return _build_now(last, build, held)[0]
 
 
-def _build_now(last: str, build: Callable[[], tuple[_T, bool]]) -> tuple[_T, bool]:
+def _build_now(
+    last: str, build: Callable[[], tuple[_T, bool]], held: int = 0
+) -> tuple[_T, bool]:
     """``build_and_keep``, and whether the build was kept: that one was not,
-    or failed, is noted (``note_tried``)."""
+    or failed, is noted (``note_tried``). ``held`` is for how many more
+    seconds a night holds the page (``serve_last``)."""
     began = time.time()
     try:
         with freshness.building() as made_of:
@@ -589,7 +675,8 @@ def _build_now(last: str, build: Callable[[], tuple[_T, bool]]) -> tuple[_T, boo
     whole = keep and not made_of.degraded
     made = made_of.entry(value=value, began=began)
     if whole:
-        _cache_call("set", last, made, freshness.left(made_of.since))
+        left = freshness.left(made_of.since)
+        _cache_call("set", last, made, held + STALE_MAX_S if held else left)
     else:
         _cache_call("set", f"{last}:handed", made, HANDOVER_S)
         note_tried(last)
@@ -612,12 +699,15 @@ def tried_lately(page: str) -> bool:
     return isinstance(at, int | float) and time.time() - at < REBUILD_EVERY_S
 
 
-def short_of_last(last: str | None) -> bool:
+def short_of_last(last: str | None, project=None) -> bool:
     """Whether the build under way is short of a part (``mark_degraded``)
-    while the page's last build, which never is, may still be shown. It is
-    then not kept as the page's own copy either: that is found before the last
-    build (``serve_last``), and every read would lose the part."""
-    return last is not None and freshness.short() and _last_build(last) is not None
+    while the page's last build, which never is, may still be shown: for longer
+    after a nightly run of the ``project`` the page is of (``serve_last``). It
+    is then not kept as the page's own copy either: that is found before the
+    last build, and every read would lose the part."""
+    if last is None or not freshness.short():
+        return False
+    return _last_build(last, night.standing(project)) is not None
 
 
 def _rebuild_later(lock: str, rebuild: Callable[[], object]) -> bool:
@@ -1370,19 +1460,22 @@ def topic_groups(
     return hour_counts.merged(rows, more, keys=hour_counts.GROUP_KEYS)
 
 
-def group_value(measure_id: str, row: dict) -> tuple[bool, float | None]:
-    """``(held, value)``: a measure over the units a row of counts sums
-    (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads it
-    from those units; not held for a measure the counts have no part of."""
+def group_value(measure_id: str, row: dict) -> tuple[bool, float | None, int]:
+    """``(held, value, readings)``: a measure over the units a row of counts
+    sums (``topic_groups``, ``unit_counts``), as ``measures.aggregates`` reads
+    it from those units, and how many of them have a reading of it; not held
+    for a measure the counts have no part of."""
+    held = dict(row)
     if derived_parts(measure_id):
-        held = dict(row)
         _derive([held], measure_id)
-        return True, measures.from_aggregates(measure_id, held)
-    if measure_id == "cost_per_session" and "cost_n" in row:
+    elif measure_id == "cost_per_session" and "cost_n" in row:
         n = int(row["cost_n"] or 0)
-        mean = float(row["cost_sum"] or 0) / n if n else None
-        return True, measures.from_aggregates(measure_id, {"m_v": mean})
-    return False, None
+        held["m_v"] = float(row["cost_sum"] or 0) / n if n else None
+        held["m_n"] = n
+    else:
+        return False, None, 0
+    value = measures.from_aggregates(measure_id, held)
+    return True, value, measures.readings(measure_id, held)
 
 
 def topic_users(
@@ -1605,6 +1698,18 @@ def _open_topics(project, lens: str):
     )
 
 
+def _open_sub_topics(project, lens: str, parent_id):
+    """A topic's open sub-topics."""
+    from tracer.models.topics import Topic
+
+    return Topic.objects.filter(
+        project=project,
+        lens=lens,
+        status__in=("active", "candidate"),
+        parent_id=parent_id,
+    )
+
+
 def _facts_of(qs, unit_ids, *, joined: bool = True):
     """What a grouped read of the assignments ``qs`` with their facts runs
     under (``joined`` False: it reads no fact). Under a hub filter each unit's
@@ -1657,6 +1762,7 @@ def topic_aggregates(
     measure_id: str | None,
     topic_ids=None,
     with_users: bool = True,
+    under: str | None = None,
     _stamp: str | None = None,
 ) -> dict:
     """{topic_id | None: counts} over the lens's assignments in the window:
@@ -1665,7 +1771,8 @@ def topic_aggregates(
     the measure's aggregates (with its ``value``). Merged topics count under
     the topic they went into; hidden topics count as Other (None), or under
     the lens's own Other topic when it has one, as its row, its page and its
-    daily bars all read it.
+    daily bars all read it. ``under`` is the one topic read when that is a
+    sub-topic: its units, which are its topic's too, count under it.
 
     With ``_stamp`` (the lens's ``data_stamp``) the grouped rows and the
     users are each kept (``shared_read``): the users do not depend on the
@@ -1744,6 +1851,7 @@ def topic_aggregates(
             key = None
         if key is None:
             key = other
+        key = under or key
         members.setdefault(key, []).append(raw)
         group = groups.get(key)
         if group is None:
@@ -1771,13 +1879,11 @@ def topic_aggregates(
                 if None in raw:
                     scope = scope | qs.filter(topic_id__isnull=True)
                 scope = holding(scope, project, measure_id, window)
-                extra = scope.order_by().aggregate(
-                    **measures.aggregates(measure_id, "fact__")
+                group.update(
+                    scope.order_by().aggregate(
+                        **measures.aggregates(measure_id, "fact__")
+                    )
                 )
-                if kind == measures.EVAL:
-                    group["m_s"] = extra.get("m_s")
-                else:
-                    group["m_v"] = extra.get("m_v")
         group["value"] = (
             measures.from_aggregates(measure_id, group) if measure_id else None
         )
@@ -1791,6 +1897,16 @@ def _outcomes(group: dict) -> dict:
 def _feelings(group: dict) -> dict | None:
     counts = {f: int(group.get(f"f_{f}") or 0) for f in FEELING_KEYS}
     return counts if any(counts.values()) else None
+
+
+def _cost(group: dict) -> dict | None:
+    """What a group's units cost: all of them, and each of those whose cost is
+    known. None when none is."""
+    known = int(group.get("cost_n") or 0)
+    if not known:
+        return None
+    total = float(group.get("cost_sum") or 0)
+    return {"total_usd": total, "per_session_usd": total / known}
 
 
 def _signal_rates(group: dict) -> dict:
@@ -1839,8 +1955,21 @@ def silent_detail(group: dict, base_rates: dict) -> dict | None:
     }
 
 
+def moved_far(value, previous) -> bool:
+    """Whether money, time or a score moved by REL_CHANGE or more: enough to
+    ask why, though nothing tests it against chance. From nothing there is no
+    telling how much: a cost of 0 is often one that was not recorded."""
+    if value is None or not previous:
+        return False
+    far: bool = abs(value - previous) / abs(previous) >= REL_CHANGE
+    return far
+
+
 def _change(measure_id, now_group, prev_group, q):
-    """{value, previous, delta, q, significant} of a topic's measure."""
+    """{value, previous, delta, q, significant} of a topic's measure. Only a
+    rate's change is tested (``q``). That of money, time or a score has no
+    ``q`` and is never ``significant``, however large, so no page colours it
+    or calls it worse."""
     value = now_group.get("value") if now_group else None
     previous = prev_group.get("value") if prev_group else None
     delta = (value - previous) if value is not None and previous is not None else None
@@ -1857,11 +1986,6 @@ def _change(measure_id, now_group, prev_group, q):
                 min_points=RATE_POINTS,
                 q=q,
             )
-        else:
-            n1 = int(now_group.get("n") or 0)
-            n0 = int(prev_group.get("n") or 0)
-            rel = abs(delta) / abs(previous) if previous else (1.0 if delta else 0.0)
-            significant = n1 >= MIN_N and n0 >= MIN_N and rel >= REL_CHANGE
     return {
         "value": value,
         "previous": previous,
@@ -1912,26 +2036,24 @@ def is_worse(delta, hib: bool) -> bool:
 def _chips(
     topic,
     *,
-    start,
+    new: bool,
     now_group,
-    prev_group,
     change,
     hib,
     silent,
     costs_most,
-    scale: float = 1.0,
+    volume: str = growth.STEADY,
 ) -> list:
-    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``scale`` sets the
-    compare window's count against the window's (a week against the 30 days
-    before it) for Grew and Fewer."""
+    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``new``: the topic was
+    first seen in the window (``first_seen.Seen.new``). ``volume``: whether it
+    grew or is fading (``growth.kind``), for Grew and Fewer."""
     n = int(now_group.get("n") or 0) if now_group else 0
     found = set()
     if _sorting(topic):
         found.add("sorting")
     elif _unsorted(topic):
         found.add("unsorted")
-    first_seen = getattr(topic, "first_seen_at", None)
-    if first_seen is not None and first_seen >= start:
+    if new:
         found.add("new")
     if change["significant"] and is_worse(change["delta"], hib):
         found.add("got_worse")
@@ -1943,14 +2065,10 @@ def _chips(
         found.add("expected_handoff")
     if costs_most:
         found.add("costs_most")
-    prev_n = int(prev_group.get("n") or 0) if prev_group else 0
-    if prev_n >= MIN_N:
-        expected = prev_n * scale
-        jump = (n - expected) / expected
-        if jump >= VOLUME_CHANGE:
-            found.add("grew")
-        elif jump <= -VOLUME_CHANGE:
-            found.add("fewer")
+    if volume == growth.GROWN:
+        found.add("grew")
+    elif volume == growth.FADING:
+        found.add("fewer")
     origin_chip = ORIGIN_CHIPS.get(getattr(topic, "origin", "") or "")
     if origin_chip:
         found.add(origin_chip)
@@ -2008,17 +2126,40 @@ def prefetch_scopes(project, config, window, compare: str, filters) -> None:
     )
 
 
-def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> dict:
+def why_refs(
+    project,
+    lens: str,
+    rows: list[dict],
+    window,
+    measure_id: str,
+    compare: str | None = None,
+) -> dict:
     """{topic_id: WhyRef} from the why lookup (why-explainer-4); {} where it
     isn't installed. A row whose change is significant is looked up in
-    full; one that held, after those, in the saved explanations only (its
-    normal ups and downs), so the map's Why different? reaches it without
-    reading a series."""
+    full, with which way it moved and the days it moved from (``compare``),
+    so what it opens, or starts, is about that change, and so is one of money,
+    time or a score, which nothing tests, that ``moved_far``; one that held,
+    after those, in the saved explanations only (its normal ups and downs), so
+    the map's Why different? reaches it without reading a series.
+
+    A compare that ends before the window starts (a day against the same day
+    last week) says where it does (``against_end``): the days between are in
+    neither, as on the topic's page."""
     try:
         from tracer.services.why.lookup import lookup
     except ImportError:
         return {}
     start, end = window
+    prior = _previous(window, compare) if compare in COMPARE_DAYS else {}
+    days: dict = {"against": _iso(prior["start"]) if prior else None}
+    if prior and prior["end"] < start:
+        days["against_end"] = _iso(prior["end"])
+
+    def moved_from(row) -> dict:
+        delta = row["measure"].get("delta")
+        if not delta:
+            return {}
+        return {"moved": "up" if delta > 0 else "down", **days}
 
     def query(row, saved_only):
         return {
@@ -2028,15 +2169,19 @@ def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> d
             "lens": lens,
             "start": _iso(start),
             "end": _iso(end),
-            **({"saved_only": True} if saved_only else {}),
+            **({"saved_only": True} if saved_only else moved_from(row)),
         }
 
-    moved = [row for row in rows if (row.get("measure") or {}).get("significant")]
-    held = [
-        row
-        for row in rows
-        if row.get("measure") and not row["measure"].get("significant")
-    ]
+    def asked(row) -> bool:
+        measure = row["measure"]
+        if measure.get("significant"):
+            return True
+        untested = measure.get("q") is None and row.get("sessions", MIN_N) >= MIN_N
+        return untested and moved_far(measure.get("value"), measure.get("previous"))
+
+    measured = [row for row in rows if row.get("measure")]
+    moved = [row for row in measured if asked(row)]
+    held = [row for row in measured if not asked(row)]
     queries = [query(row, False) for row in moved]
     queries += [query(row, True) for row in held]
     queries = queries[:MAX_WHY_QUERIES]
@@ -2048,6 +2193,81 @@ def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> d
         logger.warning("topics_overview_why_lookup_failed", exc_info=True)
         return {}
     return {str(key): ref for key, ref in found.items() if isinstance(ref, dict)}
+
+
+def listed_q(
+    project, lens: str, measure_id, now, prior, *, parent=None, stamp=None
+) -> dict[str, float]:
+    """{topic id: q} of the changes the Topics list tests, all of its topics'
+    at once; with a ``parent``, of its sub-topics', judged together the same
+    way. ``now`` and ``prior``: ``(window, unit ids)`` each. With the
+    ``stamp``, from the list's own copies of the same reads."""
+    if parent is None:
+        topics = _open_topics(project, lens)
+    else:
+        topics = _open_sub_topics(project, lens, parent)
+    ids = [str(pk) for pk in topics.values_list("id", flat=True)]
+
+    def counted(span, sub: str | None = None) -> dict:
+        return topic_aggregates(
+            project,
+            lens,
+            window=span[0],
+            unit_ids=span[1],
+            measure_id=measure_id,
+            topic_ids=[sub] if sub else None,
+            with_users=False,
+            # A sub-topic's units are its topic's too: each is read by itself,
+            # as on its own page.
+            under=sub,
+            _stamp=stamp,
+        )
+
+    subs: list[str | None] = [None] if parent is None else [*ids]
+    if stamp is not None:
+        prefetch(
+            [
+                functools.partial(counted, span, sub)
+                for sub in subs
+                for span in (now, prior)
+            ]
+        )
+    after: dict = {}
+    before: dict = {}
+    for sub in subs:
+        after.update(counted(now, sub))
+        before.update(counted(prior, sub))
+    p_values = {}
+    for pk in ids:
+        p = _p_value(measure_id, after.get(pk), before.get(pk))
+        if p is not None:
+            p_values[pk] = p
+    return dict(zip(p_values, stats.bh(list(p_values.values())), strict=True))
+
+
+def _prior_counts(project, lens: str, unit: str, prior, prior_ids, stamp) -> dict:
+    """The compare window's ``unit_counts``, kept once with the ``stamp``
+    (``shared_read``) for every derivable rate and for how many units it held
+    in all (``growth``)."""
+
+    def compute() -> dict:
+        return unit_counts(project, unit, prior, prior_ids)
+
+    if stamp is None:
+        return compute()
+    counts: dict = shared_read(
+        "prior-counts",
+        project,
+        lens,
+        {
+            "window": [_iso(prior[0]), _iso(prior[1])],
+            "ids": ids_digest(prior_ids),
+            "unit": unit,
+        },
+        compute,
+        stamp=stamp,
+    )
+    return counts
 
 
 def _matched_total(project, config, window, unit_ids) -> int:
@@ -2079,7 +2299,7 @@ def topic_rows(
     from tracer.models.topics import Topic
 
     config = (_context or {}).get("config") or _config(project)
-    start, end = window
+    end = window[1]
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, window)
     hib = measures.higher_is_better(measure_id)
@@ -2134,6 +2354,8 @@ def topic_rows(
             else _prev_unit_ids(project, config, filters, _daily_span(end))
         )
     with_measure = bool((_context or {}).get("daily_measure"))
+    # A sub-topic read by itself (its own page) counts its units.
+    under = ids[0] if topic_ids and len(ids) == 1 and topics[0].parent_id else None
 
     def read_now() -> dict:
         return topic_aggregates(
@@ -2144,6 +2366,7 @@ def topic_rows(
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
             with_users=not lean,
+            under=under,
             _stamp=stamp,
         )
 
@@ -2159,6 +2382,7 @@ def topic_rows(
             measure_id=agg_measure,
             topic_ids=ids if topic_ids else None,
             with_users=False,
+            under=under,
             _stamp=stamp,
         )
 
@@ -2173,15 +2397,75 @@ def topic_rows(
             measure_id=measure_id,
             unit_ids=series_ids,
             with_measure=with_measure,
+            under=under,
             _stamp=stamp,
         )
 
+    def read_before() -> int:
+        """How many units the compare window held in all, in a topic or not:
+        under the list's own filters, on a topic's page too. A caller that
+        reads that window's units anyway says how (``before_of``): filtered,
+        the hour counts cannot, and it is a pass over them of its own. Not
+        read for one that leaves the window's own out (``matched`` 0)."""
+        if prior is None or (_context or {}).get("matched") == 0:
+            return 0
+        before_of = (_context or {}).get("before_of")
+        if before_of is not None:
+            return int(before_of())
+        every = (_context or {}).get("list_unit_ids", prior_ids)
+        counts = _prior_counts(project, lens, _unit(config), prior, every, stamp)
+        return int(counts.get("_units") or 0)
+
+    def alone(now: dict, prev: dict) -> tuple[dict[int, float], list[int]]:
+        """``{row: q}`` of the changes that can be tested, judged among each
+        other, and those of them that pass there."""
+        p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
+        tested = [i for i, p in enumerate(p_values) if p is not None]
+        known = [p for p in p_values if p is not None]
+        q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+        passes = [
+            index
+            for index in tested
+            if _change(
+                agg_measure, now.get(ids[index]), prev.get(ids[index]), q_values[index]
+            )["significant"]
+        ]
+        return q_values, passes
+
+    def read_listed(now: dict, prev: dict) -> dict[str, float]:
+        """Read by itself (its page), a change is judged as the list judges
+        it, among every topic's, and a sub-topic's among its topic's others
+        (``listed_q``): alone it would be told from chance more easily. Only
+        one that passes alone can pass there, so nothing is read for others."""
+        if not topic_ids or prior is None or not alone(now, prev)[1]:
+            return {}
+        every = (_context or {}).get("list_unit_ids", unit_ids)
+        return listed_q(
+            project,
+            lens,
+            agg_measure,
+            (window, every),
+            (prior, every),
+            parent=topics[0].parent_id if under else None,
+            stamp=stamp,
+        )
+
     if stamp is not None:
-        # Kept under the stamp, the three grouped reads run at once; each is
-        # then read from its copy.
-        prefetch([read_now, read_prev, read_series])
+        # Kept under the stamp, the grouped reads run at once; each is then
+        # read from its copy.
+        calls: list[Callable[[], object]] = [
+            read_now,
+            read_prev,
+            read_series,
+            read_before,
+        ]
+        if topic_ids and prior is not None:
+            # As soon as the topic's own change is in, beside its series.
+            calls.append(lambda: read_listed(read_now(), read_prev()))
+        prefetch(calls)
     now = read_now()
     prev = read_prev()
+    all_before = read_before()
 
     matched = (_context or {}).get("matched")
     matched_of = (_context or {}).get("matched_of")
@@ -2203,12 +2487,27 @@ def topic_rows(
         top_cost[1] if spend and top_cost[0] >= COSTS_MOST_SHARE * spend else None
     )
 
-    p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
-    tested = [i for i, p in enumerate(p_values) if p is not None]
-    known = [p for p in p_values if p is not None]
-    q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
+    q_values, passes = alone(now, prev)
+    listed = read_listed(now, prev)
+    if listed:
+        for index in passes:
+            q_values[index] = listed.get(ids[index], q_values[index])
 
     series = read_series()
+    seen = first_seen.read(project, lens, ids)
+    whole = seen.tells_growth(compared)
+    # Whether each topic grew or is fading, against what the others did.
+    volume = {
+        tid: growth.kind(
+            int((now.get(tid) or {}).get("n") or 0),
+            int((prev.get(tid) or {}).get("n") or 0),
+            matched,
+            all_before,
+            whole=whole,
+            scale=count_scale(compared),
+        )
+        for tid in ids
+    }
     parents = {
         str(p)
         for p in Topic.objects.filter(
@@ -2234,7 +2533,6 @@ def topic_rows(
                 "q": None,
                 "significant": False,
             }
-        cost_n = int(now_group.get("cost_n") or 0)
         rows.append(
             {
                 "id": tid,
@@ -2249,15 +2547,7 @@ def topic_rows(
                 "outcomes": _outcomes(now_group),
                 "feelings": _feelings(now_group),
                 "measure": change,
-                "cost": (
-                    {
-                        "total_usd": float(now_group.get("cost_sum") or 0),
-                        "per_session_usd": float(now_group.get("cost_sum") or 0)
-                        / cost_n,
-                    }
-                    if cost_n
-                    else None
-                ),
+                "cost": _cost(now_group),
                 "sparkline": [
                     {"date": point["date"], "value": point["sessions"]}
                     for point in series.get(tid, [])
@@ -2267,7 +2557,11 @@ def topic_rows(
                 # read that draws it (``daily_measure``) has it.
                 "measure_daily": (
                     [
-                        {"date": point["date"], "value": point.get("measure")}
+                        {
+                            "date": point["date"],
+                            "value": point.get("measure"),
+                            "readings": point.get("readings"),
+                        }
                         for point in series.get(tid, [])
                     ]
                     if with_measure
@@ -2275,14 +2569,13 @@ def topic_rows(
                 ),
                 "chips": _chips(
                     topic,
-                    start=start,
+                    new=seen.new(tid, window),
                     now_group=now_group,
-                    prev_group=prev_group,
                     change=change,
                     hib=hib,
                     silent=bool(silent_signal(now_group, lens_rates)),
                     costs_most=costs_most_id == tid,
-                    scale=count_scale(compared),
+                    volume=volume[tid],
                 ),
                 # The No errors chip's signal and its rates, for its words.
                 "silent": silent_detail(now_group, lens_rates),
@@ -2293,12 +2586,12 @@ def topic_rows(
                 # The row's name tooltip ("<description> · 7% of all
                 # sessions") and its New chip ("First seen Nov 26").
                 "description": getattr(topic, "description", "") or "",
-                "first_seen_at": _iso(getattr(topic, "first_seen_at", None)),
+                "first_seen_at": _iso(seen.of(tid)),
             }
         )
     _keep_split_counts(rows, topics, now, matched)
     if with_why and rows:
-        refs = why_refs(project, lens, rows, window, measure_id)
+        refs = why_refs(project, lens, rows, window, measure_id, compare)
         for row in rows:
             row["why"] = refs.get(row["id"])
     if _context is not None:
@@ -2310,6 +2603,15 @@ def topic_rows(
                 "agg_measure": agg_measure,
                 "matched": matched,
                 "series": series if with_measure else None,
+                "seen": seen,
+                "volume": volume,
+                # What all units did meanwhile, said beside a topic's own
+                # change; None where they held, or a part is held of before.
+                "all_change": (
+                    growth.all_change(matched, all_before * count_scale(compared))
+                    if whole
+                    else None
+                ),
             }
         )
     return rows
@@ -2385,6 +2687,76 @@ def sort_rows(rows: list[dict], sort: str | None, hib: bool) -> list[dict]:
     return [r for r in ordered if not _is_other(r)] + others
 
 
+def other_row(
+    lens: str,
+    now: dict,
+    prev: dict,
+    *,
+    measure_id: str | None,
+    matched: int,
+    unplaced: int = 0,
+    clean: int = 0,
+    felt: dict | None = None,
+) -> dict:
+    """The window's units in none of the listed topics, as a row beside them,
+    so that the rows add up to every unit: unsorted or in a hidden topic
+    (``topic_aggregates``' None group), and the ``unplaced`` the lens holds no
+    row of. It is no kind of request, so its change is never tested with the
+    topics' own.
+
+    Where it falls short, most of them had no problem and have a row of their
+    own (``clean``): what is left fell short in a way none of the topics is.
+    Their outcomes and measure can't be told from the others' here, so the row
+    holds none. The same on How users feel, where most of them showed no
+    feeling: the row counts those who showed one (``felt``, ``felt_in_none``)."""
+    group = now.get(None) or {}
+    units = int(group.get("n") or 0) + unplaced
+    row: dict = {
+        "sessions": units,
+        "label": OTHER_LABEL,
+        "share": _ratio(units, matched) or 0.0,
+        "users": None,
+        "outcomes": None,
+        "feelings": None,
+        "measure": None,
+        "cost": None,
+    }
+    if lens == "short":
+        units = max(0, units - clean)
+        return {**row, "sessions": units, "share": _ratio(units, matched) or 0.0}
+    if felt is not None and sum(felt.values()) < units:
+        row.update(sessions=sum(felt.values()), feelings=felt)
+        row["share"] = _ratio(row["sessions"], matched) or 0.0
+        return row
+    if group:
+        before = prev.get(None) or {}
+        row.update(
+            users=int(group["users"]) if group.get("users") is not None else None,
+            outcomes=_outcomes(group),
+            feelings=_feelings(group),
+            # By itself: its ``q`` is its own chance.
+            measure=_change(
+                measure_id, group, before, _p_value(measure_id, group, before)
+            ),
+            cost=_cost(group),
+        )
+    return row
+
+
+def felt_in_none(now: dict, feelings: dict, unplaced: int) -> dict:
+    """Of the units in none of How users feel's topics, those whose words
+    showed a feeling, by feeling: the grouped read's (``topic_aggregates``'
+    None group) and, of the ``unplaced`` the lens holds no row of, what the
+    window's own counts (``feelings``) hold past every group's."""
+    group = now.get(None) or {}
+    felt = {f: int(group.get(f"f_{f}") or 0) for f in FELT}
+    if unplaced:
+        for feeling in FELT:
+            held = sum(int(g.get(f"f_{feeling}") or 0) for g in now.values())
+            felt[feeling] += max(0, int(feelings.get(feeling) or 0) - held)
+    return {f: felt.get(f, 0) for f in FEELING_KEYS}
+
+
 def _lens_sorting(config, lens: str) -> dict | None:
     """A new lens's first sort, from the config's backfill progress."""
     progress = (
@@ -2398,19 +2770,28 @@ def _lens_sorting(config, lens: str) -> dict | None:
 
 
 def _latest_read(project):
+    """When the project's newest read was made; while its nightly run holds
+    the pages, the newest when that began to (``night.newest_read``)."""
     # Only the read watermark is needed to identify the cached overview.
     # Population counting and ClickHouse scope resolution belong to config.
     from tracer.models.topics import TopicSessionFact
 
-    return (
-        TopicSessionFact.no_workspace_objects.filter(project=project)
-        .order_by("-read_at")
-        .values_list("read_at", flat=True)
-        .first()
-    )
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    newest = facts.order_by("-read_at").values_list("read_at", flat=True)
+    return night.newest_read(project, newest.first)
 
 
 def _taxonomy_version(project, lens: str) -> int:
+    """The lens's newest taxonomy version; while the project's nightly run is
+    under way, the newest when that began: what a person makes meanwhile shows
+    in ``topics_stamp``."""
+    mark = night.mark_of(project)
+    if mark is not None:
+        return int(mark["versions"].get(lens, 0))
+    return _newest_version(project, lens)
+
+
+def _newest_version(project, lens: str) -> int:
     from tracer.models.topics import TopicTaxonomyVersion
 
     versions = TopicTaxonomyVersion.all_objects.filter(project=project, lens=lens)
@@ -2423,13 +2804,14 @@ def topics_stamp(project, lens: str) -> str:
     first seen and sorting progress, plus the newest edit (a session moved
     by hand changes no topic row), the project's settings and its releases
     (a compare names one). It is read from the rows, so it catches changes
-    however they were written, queryset.update() included."""
+    however they were written, queryset.update() included. The topics of a
+    night under way are out of sight, and out of it (``night``)."""
     from tracer.models.topics import Topic, TopicConfig, TopicEdit
     from tracer.models.why import ChangeMarker
 
     digest = hashlib.sha1(usedforsecurity=False)
     rows = (
-        Topic.objects.filter(project=project, lens=lens)
+        night.in_sight(Topic.objects.filter(project=project, lens=lens))
         .order_by("id")
         .values_list(
             "id",
@@ -2501,20 +2883,28 @@ def note_moved(project) -> None:
     )
     said = uuid.uuid4().hex
     # Once the move can be read: a copy made before that is of before it.
-    transaction.on_commit(
-        lambda: _cache_call("set", _moved_key(project), said, MOVED_KEPT_S)
-    )
+    transaction.on_commit(lambda: say_moved(project, said))
+
+
+def say_moved(project, said: str) -> None:
+    _cache_call("set", _moved_key(project), said, MOVED_KEPT_S)
 
 
 def _moved_key(project) -> str:
     return f"{MOVED_PREFIX}:{_pid_of(project)}"
 
 
-def moved_stamp(projects) -> str | None:
+def moved_stamp(projects, *, shown: bool = False) -> str | None:
     """What ``note_moved`` last said of any of the projects, None when it has
-    said nothing of them lately."""
+    said nothing of them lately. ``shown`` is for where a page's last build is
+    kept (``serve_last``): what the end of a night said is left out of it, so
+    the build from before is found (``night.shown_moved``)."""
     said = _cache_call("get_many", [_moved_key(project) for project in projects])
-    return "|".join(sorted(said.values())) if said else None
+    if said and shown:
+        by_key = {_moved_key(project): project for project in projects}
+        said = {key: night.shown_moved(by_key[key], one) for key, one in said.items()}
+    found = sorted(one for one in (said or {}).values() if one is not None)
+    return "|".join(found) if found else None
 
 
 def _cache_key(project, lens, payload, last_sorted_at) -> str:
@@ -2571,6 +2961,26 @@ def unit_counts(project, unit: str, window, unit_ids) -> dict:
         return row
     rest = facts.filter(hour_counts.uncounted(found))
     return hour_counts.added(row, rest.order_by().aggregate(**counts))
+
+
+def fell_short(project, unit: str, window) -> int:
+    """The window's units the reading found something wrong in: all but those
+    with no problem, in a topic of Where it falls short or in none, as the
+    Topics list's rows and its Other add up to. Read as ``unit_counts``."""
+    facts = _store().facts(project, unit=unit, window=window)
+    counts = {
+        "_units": Count("id"),
+        "_clean": measures.count_if(measures.no_problem_q()),
+    }
+    found = _hours(project, hour_counts.EVERY_UNIT, window, None)
+    if found is None:
+        row = facts.order_by().aggregate(**counts)
+    else:
+        row = _counted_totals(project, "short", unit, found)
+        if found.stretches:
+            rest = facts.filter(hour_counts.uncounted(found))
+            row = hour_counts.added(row, rest.order_by().aggregate(**counts))
+    return max(0, int(row["_units"] or 0) - int(row["_clean"] or 0))
 
 
 def _fact_totals(
@@ -2797,7 +3207,7 @@ def overview(
             stamp=data_stamp(last_sorted_at, version, topics),
         )
         built = freshness.entry(result=result, order=order)
-        if short_of_last(last):
+        if short_of_last(last, project):
             return built, True
         try:
             cache.set(key, built, freshness.life(OVERVIEW_CACHE_S))
@@ -2807,9 +3217,20 @@ def overview(
 
     # A new batch of reads (the newest read moved) serves the build before
     # it while the next is read; a topic, taxonomy or settings change does
-    # not (its stamp is in the request), so it reads again at once.
-    last = last_key("overview", project.id, {"lens": lens, **request})
-    cached = serve_last(last, current, build, refreshing_result)
+    # not (its stamp is in the request), so it reads again at once. What the
+    # nightly run changed is shown as a new batch is (``night.shown``).
+    shown_version, shown_topics = night.shown(project, lens, version, topics)
+    last = last_key(
+        "overview",
+        project.id,
+        {
+            "lens": lens,
+            **request,
+            "taxonomy_version": shown_version,
+            "topics": shown_topics,
+        },
+    )
+    cached = serve_last(last, current, build, refreshing_result, project)
     result = cast(dict, cached["result"])
     result["topics"] = sort_rows(
         result["topics"], sort, measures.higher_is_better(measure_id)
@@ -2819,7 +3240,7 @@ def overview(
         # lookup's cap picks the same rows whatever the sort.
         by_id = {row["id"]: row for row in result["topics"]}
         ordered = [by_id[i] for i in cached["order"] if i in by_id]
-        refs = why_refs(project, lens, ordered, window, measure_id)
+        refs = why_refs(project, lens, ordered, window, measure_id, compare)
         for row in result["topics"]:
             row["why"] = refs.get(row["id"])
     return result
@@ -2853,16 +3274,7 @@ def _overview_body(
         return shared_read(kind, project, lens, payload, compute, stamp=stamp)
 
     def prior_counts(prior, prior_ids):
-        """The prior window's counts, kept once for every derivable rate."""
-        return shared(
-            "prior-counts",
-            {
-                "window": [_iso(prior[0]), _iso(prior[1])],
-                "ids": ids_digest(prior_ids),
-                "unit": unit,
-            },
-            lambda: unit_counts(project, unit, prior, prior_ids),
-        )
+        return _prior_counts(project, lens, unit, prior, prior_ids, stamp)
 
     def every_unit() -> int:
         """The window's units before any filter."""
@@ -2936,8 +3348,8 @@ def _overview_body(
                     _stamp=stamp,
                 )
             )
-            if agg_measure and derived_parts(agg_measure):
-                calls.append(lambda: prior_counts(prior, prior_ids))
+            # Its units, and with them every derivable rate over them.
+            calls.append(lambda: prior_counts(prior, prior_ids))
         if unit_ids is not None:
             calls.append(every_unit)
         if daily_measure:
@@ -2972,7 +3384,36 @@ def _overview_body(
     compared = context["compare"]
     agg_measure = context["agg_measure"]
 
-    other_units = int((now.get(None) or {}).get("n") or 0)
+    sorting = _lens_sorting(config, lens) or store.sorting_progress(
+        project, config, lens
+    )
+    # Units the lens holds no row of (a reading in another embedding model
+    # waits for the nightly refit) are in no topic either; while a sort is
+    # under way they are only not sorted yet, as its progress says.
+    unplaced = 0
+    if sorting is None and not any(_is_other(row) for row in rows):
+        placed = sum(int(group.get("n") or 0) for group in now.values())
+        unplaced = max(0, matched - placed)
+    felt = None
+    no_feeling = None
+    if lens == "feel":
+        # A user who showed no feeling is in no topic because there is nothing
+        # to sort: they have a row of their own, and Other counts the rest, as
+        # on the map (``map_read._felt``).
+        felt = felt_in_none(now, totals["feelings"], unplaced)
+        in_none = int((now.get(None) or {}).get("n") or 0) + unplaced
+        none = max(0, in_none - sum(felt.values()))
+        no_feeling = {"sessions": none, "share": _ratio(none, matched) or 0.0}
+    other = other_row(
+        lens,
+        now,
+        context["prev"],
+        measure_id=agg_measure,
+        matched=matched,
+        unplaced=unplaced,
+        clean=totals["clean"],
+        felt=felt,
+    )
     no_problem = None
     if lens == "short":
         clean = totals["clean"]
@@ -3041,8 +3482,9 @@ def _overview_body(
             ),
         },
         "topics": rows,
-        "other": {"sessions": other_units, "label": OTHER_LABEL},
+        "other": other,
         "no_problem": no_problem,
+        "no_feeling": no_feeling,
         "feelings": feelings,
         "totals": {
             "sessions": all_units,
@@ -3058,8 +3500,7 @@ def _overview_body(
             },
         },
         "filters_note": filters_note,
-        "sorting": _lens_sorting(config, lens)
-        or store.sorting_progress(project, config, lens),
+        "sorting": sorting,
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
@@ -3155,13 +3596,16 @@ def daily(
     measure_id: str,
     unit_ids,
     with_measure: bool = True,
+    under: str | None = None,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
-    """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
-    at the window's end, zero-filled (a day with no units has measure
-    None). Merged topics count under the topic they went into; the lens's
-    own Other topic counts hidden topics' units and unsorted ones too, as
-    its row does.
+    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the 14
+    days ending at the window's end, zero-filled (a day with no units has
+    measure None). ``readings`` is how many of the day's units the measure
+    was read from: all of them for an outcome, the scored ones for an eval.
+    Merged topics count under the topic they went into; the lens's own Other
+    topic counts hidden topics' units and unsorted ones too, as its row
+    does, and a sub-topic read by itself (``under``) its own.
 
     ``with_measure=False`` counts the units only (every measure None): the
     assignments hold that alone, so the read never joins the facts. With
@@ -3240,37 +3684,46 @@ def daily(
         tid = row["topic_id"] and alias.get(str(row["topic_id"]), str(row["topic_id"]))
         if not tid or tid in hidden:
             tid = other
+        tid = under or tid
         if tid not in wanted:
             continue
         day = row["day"]
         cell = cells.setdefault(
-            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0, "m_v": None}
+            (tid, day), {"n": 0, "m_k": 0, "m_n": 0, "w": 0.0, "wn": 0}
         )
-        n = int(row.get("n") or 0)
-        cell["n"] += n
+        cell["n"] += int(row.get("n") or 0)
         if kind in (measures.RATE, measures.EVAL):
             cell["m_k"] += float(row.get("m_k") or 0)
             cell["m_n"] += int(row.get("m_n") or 0)
-            if row.get("m_s") is not None:
-                cell["m_s"] = row.get("m_s")
-        elif row.get("m_v") is not None:
-            cell["w"] += float(row["m_v"]) * n
-            cell["wn"] += n
+        # A mean of topics counted as one: each weighs as many units as have a
+        # reading of it.
+        mean, over = (
+            (row.get("m_s"), int(row.get("m_sn") or 0))
+            if kind == measures.EVAL
+            else (row.get("m_v"), int(row.get("m_n") or 0))
+        )
+        if mean is not None and over:
+            cell["w"] += float(mean) * over
+            cell["wn"] += over
     out: dict[str, list[dict]] = {}
     for tid in wanted:
         points = []
         for day in _days(end):
             cell = cells.get((tid, day))
-            value = None
+            value, readings = None, 0
             if cell and agg_measure:
+                mean = cell["w"] / cell["wn"] if cell["wn"] else None
                 if kind in (measures.RATE, measures.EVAL):
-                    value = measures.from_aggregates(agg_measure, cell)
-                elif cell["wn"]:
-                    value = cell["w"] / cell["wn"]
+                    value = measures.from_aggregates(agg_measure, {**cell, "m_s": mean})
+                    readings = cell["m_n"] or cell["wn"]
+                else:
+                    value = mean
+                    readings = cell["wn"]
             points.append(
                 {
                     "date": day.isoformat(),
                     "sessions": cell["n"] if cell else 0,
+                    "readings": readings,
                     "measure": value,
                 }
             )
@@ -3384,8 +3837,13 @@ def bridge_overview(
             "marker": None,
         },
         "topics": sort_rows(rows, sort, hib),
-        "other": {"sessions": len(grouped.get(None, [])), "label": OTHER_LABEL},
+        "other": {
+            **other_row(lens, {}, {}, measure_id=None, matched=matched),
+            "sessions": len(grouped.get(None, [])),
+            "share": _ratio(len(grouped.get(None, [])), matched) or 0.0,
+        },
         "no_problem": None,
+        "no_feeling": None,
         "feelings": None,
         "totals": {
             "sessions": len(facts),

@@ -32,6 +32,7 @@ import os
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from datetime import timedelta
 from types import SimpleNamespace
@@ -1519,6 +1520,40 @@ def test_a_shared_read_past_its_lock_lets_no_other_reads_lock_go(monkeypatch):
     # One that is still its reader's goes with the read.
     assert read("short", lambda: cache.get(locks[1])) is not None
     assert cache.get(locks[1]) is None
+
+
+@pytest.mark.usefixtures("lock_cache")
+def test_the_same_shared_read_never_runs_twice_at_once():
+    """Those that find it running wait for its copy, however long it takes. One
+    that fails leaves its turn to one of them, not to all: on a database that
+    was behind, thirty people waiting for a page read the same rows at once."""
+    project = uuid.uuid4()
+    running, most, begun = [], [], []
+
+    def compute():
+        running.append(1)
+        begun.append(1)
+        most.append(len(running))
+        try:
+            time.sleep(0.5)
+            if len(begun) == 1:
+                raise ValueError("short of memory")
+            return len(begun)
+        finally:
+            running.pop()
+
+    def read(_):
+        try:
+            return analytics.shared_read("rows", project, "want", {}, compute, stamp="")
+        except ValueError:
+            return "failed"
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        found = list(pool.map(read, range(6)))
+
+    assert sorted(found, key=str) == [2] * 5 + ["failed"]
+    assert most == [1, 1]
+    assert analytics.SHARED_WAIT_S >= analytics.SHARED_LOCK_S
 
 
 @pytest.fixture

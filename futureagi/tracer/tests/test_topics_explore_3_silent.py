@@ -114,6 +114,22 @@ def test_silent_rows_first_expected_hand_off_last_and_the_answer():
     assert "Talk to a human" not in asked["answer"]["text"]
 
 
+def test_a_higher_rate_on_a_few_sessions_says_why_it_is_not_the_answer():
+    stats = {
+        "want": {"promo": _row(100, reasked=23), "small": _row(20, reasked=6)},
+        "short": {},
+    }
+    topics = {
+        "want": {"promo": {"name": "Promo code"}, "small": {"name": "Gift cards"}},
+        "short": {},
+    }
+    out = _shape(stats, topics, signal="reasked")
+    assert out["answer"]["text"] == "Promo code · 23% re-asked · 0 errors"
+    assert out["extra"]["others_label"] == (
+        "Other topics · fewer than 30 sessions is too few to judge"
+    )
+
+
 def test_an_expected_hand_off_never_counts_as_quiet():
     # Asking for a person on the hand-off topic is expected: it must not pick
     # the default signal, borrow rows, or hide the See link.
@@ -274,6 +290,7 @@ def _fact(project, at, **fields):
     from tracer.models.topics import TopicSessionFact
 
     values = {
+        "unit": "sessions",
         "user_id": "",
         "summary": "",
         "lens_readings": {},
@@ -299,7 +316,6 @@ def _fact(project, at, **fields):
     values.update(fields)
     return TopicSessionFact.objects.create(
         project=project,
-        unit="sessions",
         unit_id=str(uuid.uuid4()),
         started_at=at,
         last_seen_at=at,
@@ -368,6 +384,49 @@ def test_live_reads_signals_errors_and_the_previous_window(observe_project):
     assert out["items"][0]["name"] == "Promo code"
     assert out["extra"]["avg_signal_rate"] == pytest.approx(28 / 200)
     assert out["answer"]["text"] == "Promo code · 50% re-asked · 0 errors"
+
+
+@pytest.mark.django_db
+def test_too_few_to_judge_is_said_in_the_projects_own_unit(observe_project):
+    from tracer.models.topics import Topic, TopicConfig
+
+    project = observe_project
+    type(project).objects.filter(pk=project.pk).update(source="simulator")
+    project.refresh_from_db()
+    TopicConfig.objects.create(
+        project=project, enabled=True, status="live", unit="traces"
+    )
+    now = END - timedelta(days=2)
+    for name, calls, reasked in (("Promo code", 40, 20), ("Gift cards", 10, 8)):
+        found = Topic.objects.create(project=project, lens="want", name=name)
+        for i in range(calls):
+            signals = {"reasked": 1 if i < reasked else 0}
+            _assign(
+                project,
+                "want",
+                _fact(project, now, unit="traces", signals=signals),
+                found,
+            )
+    # The calls of no topic, which set the average.
+    for _ in range(150):
+        _fact(project, now, unit="traces")
+
+    out = compute(
+        project,
+        lens="want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={"signal": "reasked"},
+        source="live",
+    )
+
+    assert out["answer"]["text"].startswith("Promo code · 50% re-asked")
+    assert out["extra"]["others_label"] == (
+        "Other topics · fewer than 30 calls is too few to judge"
+    )
 
 
 @pytest.mark.django_db

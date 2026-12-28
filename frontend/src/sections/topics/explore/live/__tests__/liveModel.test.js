@@ -22,10 +22,13 @@ import {
   overviewCall,
   viewMenu,
   newTopicDays,
+  noFeelingRow,
   opensSavedWhy,
+  otherRow,
   rankedHighlights,
   reportWindow,
   scopeParams,
+  shownChange,
   shownChips,
   simulateTip,
   smoothPath,
@@ -466,6 +469,61 @@ describe("live Topics", () => {
     expect(row).toBe('"Fix CI",10,50,60,70,-10,6,1,1,2');
   });
 
+  it("ends the CSV with the sessions in none of the topics", () => {
+    const source = {
+      other: {
+        sessions: 649,
+        label: "Other",
+        share: 0.63,
+        users: 40,
+        outcomes: { resolved: 400, unresolved: 249 },
+        measure: { value: 0.6, previous: 0.5, delta: 0.1 },
+      },
+    };
+    const split = {
+      values: [{ v: "mobile" }, { v: "web" }],
+      other: { cells: [{ v: "web", sessions: 600, value: 0.58 }] },
+    };
+    const model = { measure: overview.measure, splits: ["Mobile", "Web"] };
+    const last = (options) =>
+      liveCsv(model, [], otherRow(source, options)).split("\n").at(-1);
+    expect(last({ split })).toBe('"Other",649,63,60,50,10,,58,400,0,0,249');
+    // Basic reading has no outcomes to count.
+    expect(otherRow(source, { basic: true }).outcomes).toBeNull();
+    // None of them, or a read that doesn't say: no row.
+    expect(otherRow({ other: { sessions: 0 } })).toBeNull();
+    expect(otherRow({})).toBeNull();
+  });
+
+  it("names those who showed no feeling in the CSV, after Other", () => {
+    const source = {
+      other: { sessions: 3, label: "Other", share: 0.004, measure: null },
+      no_feeling: { sessions: 778, share: 0.964 },
+    };
+    const none = noFeelingRow(source, "feel");
+    const model = { measure: overview.measure, splits: [] };
+    const lines = liveCsv(model, [], otherRow(source), none).split("\n");
+    expect(lines.slice(1)).toEqual([
+      '"Other",3,0,,,,,,,',
+      '"Showed no feeling",778,96,,,,,,,',
+    ]);
+    // Another grouping, none of them, or a read that doesn't say: no row.
+    expect(noFeelingRow(source, "want")).toBeNull();
+    expect(noFeelingRow({ no_feeling: { sessions: 0 } }, "feel")).toBeNull();
+    expect(noFeelingRow({}, "feel")).toBeNull();
+  });
+
+  it("calls no change strong that the server can't tell from noise", () => {
+    const up = { value: 0.71, previous: 0.5, delta: 0.21 };
+    expect(strongChange({ ...up, significant: true }, "pct")).toBe(true);
+    expect(strongChange({ ...up, significant: false }, "pct")).toBe(false);
+    // A saved report's change carries no verdict: by its size, as before.
+    expect(strongChange(up, "pct")).toBe(true);
+    const measure = { unit: "pct", higher_is_better: false };
+    expect(worsened({ ...up, significant: false }, measure)).toBe(false);
+    expect(worsened({ ...up, significant: true }, measure)).toBe(true);
+  });
+
   it("opens scoped live actions without serializing customer filters", () => {
     const url = liveTopicPath(
       { ...scope, basic: true },
@@ -656,10 +714,24 @@ describe("calm topics table", () => {
     expect(strongChange({ delta: 0, previous: 0.5 }, "pct")).toBe(false);
   });
   it("shows a change chip for a tenth or more of any other measure", () => {
-    expect(strongChange({ delta: 0.01, previous: 0.1 }, "usd")).toBe(true);
-    expect(strongChange({ delta: 0.009, previous: 0.1 }, "usd")).toBe(false);
-    expect(strongChange({ delta: 120, previous: 900 }, "ms")).toBe(true);
-    expect(strongChange({ delta: 50, previous: null }, "ms")).toBe(false);
+    expect(shownChange({ delta: 0.01, previous: 0.1 }, "usd")).toBe(true);
+    expect(shownChange({ delta: 0.009, previous: 0.1 }, "usd")).toBe(false);
+    expect(shownChange({ delta: 120, previous: 900 }, "ms")).toBe(true);
+    expect(shownChange({ delta: 50, previous: null }, "ms")).toBe(false);
+    // A rate's only where it takes a colour.
+    const rate = { delta: 0.2, previous: 0.5, q: 0.4, significant: false };
+    expect(shownChange({ delta: 0.2, previous: 0.5 }, "pct")).toBe(true);
+    expect(shownChange(rate, "pct")).toBe(false);
+  });
+  it("gives a colour only to a change that was tested", () => {
+    const cost = { unit: "usd", higher_is_better: false };
+    const twice = { delta: 0.1, previous: 0.1, significant: true };
+    expect(strongChange(twice, "usd")).toBe(false);
+    expect(worsened(twice, cost)).toBe(false);
+    // An eval read by its mean score is written as a rate, and not tested.
+    const score = { delta: -0.3, previous: 0.8, q: null, significant: false };
+    expect(strongChange(score, "pct")).toBe(false);
+    expect(shownChange(score, "pct")).toBe(true);
   });
   it("keeps full colour only for a strong change the wrong way", () => {
     expect(worsened({ delta: -0.31, previous: 0.92 }, rate)).toBe(true);
@@ -819,6 +891,9 @@ describe("attention side cards", () => {
       "Still sorting past calls into this topic",
     );
     expect(chipTip("new", "runs")).toBe("First seen this period");
+    // What a topic grew against: the ones outside it.
+    expect(chipTip("grew", "runs")).toMatch(/compared with the other runs$/);
+    expect(chipTip("fewer")).toMatch(/compared with the other sessions$/);
     expect(chipTip("nope")).toBeNull();
   });
   it("leaves today off a topic's chart while it holds nothing yet", () => {

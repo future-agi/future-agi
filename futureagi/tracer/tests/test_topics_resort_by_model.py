@@ -16,8 +16,12 @@ from ee.agenthub.insights.llm import InsightModelError
 from ee.agenthub.topics import choose, claim
 from ee.agenthub.topics.tests.test_sort_by_model import Picker
 from tfc.temporal.topics import resort
-from tracer.models.topics import TopicTaxonomyVersion
-from tracer.services.topics import store
+from tracer.models.topics import (
+    TopicAssignment,
+    TopicReviewItem,
+    TopicTaxonomyVersion,
+)
+from tracer.services.topics import night, store
 from tracer.tests._topics import live, switch_on, topic
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -222,10 +226,11 @@ def test_what_the_questions_cost_is_logged(observe_project, orders, monkeypatch)
     assert (asked["sessions"], asked["cost_usd"]) == (3, 0.25)
 
 
-def test_without_the_model_the_vectors_decide(observe_project, orders, monkeypatch):
-    def down(*args, **kwargs):
-        raise InsightModelError("Down", unavailable=True)
+def down(*args, **kwargs):
+    raise InsightModelError("Down", unavailable=True)
 
+
+def test_without_the_model_the_vectors_decide(observe_project, orders, monkeypatch):
     monkeypatch.setattr(choose, "chat_json", down)
     sessions(observe_project, 3, "voucher", Y, orders)
     sessions(observe_project, 3, "parcel", X, orders)
@@ -235,6 +240,122 @@ def test_without_the_model_the_vectors_decide(observe_project, orders, monkeypat
     found = held(observe_project)
     assert found["voucher-000"] == ("Gift cards", None)
     assert found["parcel-000"] == ("Orders", None)
+
+
+def put_aside(project, goal, *words):
+    """What a nightly run under way writes for the sessions in no topic that
+    are about one of ``words``: they wait for its end to go to ``goal``."""
+    topic_id, sub_id = night.place(project, "want", goal.pk)
+    rows = TopicAssignment.no_workspace_objects.filter(project=project, topic=None)
+    for word in words:
+        rows.filter(unit_id__startswith=word).update(
+            topic_id=topic_id, sub_topic_id=sub_id, distance=None
+        )
+
+
+def suggested(project, name, **fields):
+    """A suggestion of an earlier night a person accepts now, as a topic."""
+    item = TopicReviewItem.objects.create(
+        project=project, lens="want", proposed_name=name, **fields
+    )
+    ref = {**SEED, "review_id": str(item.pk)}
+    return item, topic(project, name, origin="review", origin_ref=ref)
+
+
+@pytest.mark.parametrize("model_up", [True, False], ids=["asked", "by vectors"])
+@pytest.mark.parametrize("by", ["added", "accepted"])
+@pytest.mark.parametrize("goal", ["a topic there was", "a topic of the run"])
+def test_a_new_topic_takes_what_a_nightly_run_under_way_put_aside(
+    observe_project, orders, monkeypatch, goal, by, model_up
+):
+    """The sessions the run has sorted name no topic until it ends, only where
+    they wait: a topic a person adds, or accepts, meanwhile takes those about
+    it, and at the end the others go where the run had them go."""
+    night.begin(observe_project)
+    home = orders
+    if goal == "a topic of the run":
+        out_of_sight = {"status": "hidden", "origin_ref": dict(night.OUT_OF_SIGHT)}
+        home = topic(observe_project, "Shipping", **out_of_sight)
+    sessions(observe_project, 3, "voucher", Y)
+    # Near enough to the new topic, but nearer to Orders.
+    near = [0.8, 0.6, 0.0] if home is orders else Z
+    sessions(observe_project, 3, "parcel", near)
+    put_aside(observe_project, home, "voucher", "parcel")
+    if by == "added":
+        cards = added(observe_project)
+    else:
+        item, cards = suggested(observe_project, "Gift cards")
+        sessions(observe_project, 2, "coupon", Y)
+        marked = store.facts(observe_project).filter(unit_id__startswith="coupon")
+        store.mark_suggestion(
+            observe_project, "want", [fact.pk for fact in marked], item.pk
+        )
+    picks = {"voucher": "Gift cards", "coupon": "Gift cards", "parcel": home.name}
+    monkeypatch.setattr(choose, "chat_json", Picker(picks) if model_up else down)
+
+    run(observe_project, cards)
+
+    new = {"voucher"} if by == "added" else {"voucher", "coupon"}
+
+    def taken():
+        return {
+            unit.split("-")[0]
+            for unit, place in held(observe_project).items()
+            if place == ("Gift cards", None)
+        }
+
+    assert taken() == new
+    if by == "added":
+        # Undoing the add gives them back to the topic the run had them go to.
+        cards.refresh_from_db()
+        (noted,) = store.took_note(cards.origin_ref)["from"]
+        assert (noted["topic"], len(noted["units"])) == (str(home.pk), 3)
+    assert night.settle(observe_project)
+    night.end(observe_project)
+    assert taken() == new
+    assert held(observe_project)["parcel-001"] == (home.name, None)
+
+
+def test_an_accepted_suggestion_leaves_what_a_nightly_run_sorts_meanwhile(
+    observe_project, orders, monkeypatch
+):
+    """The run makes a topic and puts sessions of the suggestion aside for it
+    between the look for them and the write: they go on waiting. The others
+    are in the new topic, and in no subtopic."""
+    night.begin(observe_project)
+    item, cards = suggested(observe_project, "Gift cards")
+    sessions(observe_project, 2, "voucher", Y)
+    sessions(observe_project, 2, "coupon", Y)
+    marked = [fact.pk for fact in store.facts(observe_project)]
+    store.mark_suggestion(observe_project, "want", marked, item.pk)
+    # In no topic, with what is left of a place there was.
+    rows = TopicAssignment.no_workspace_objects.filter(project=observe_project)
+    late = topic(observe_project, "Late orders", parent=orders)
+    rows.filter(unit_id="coupon-000").update(sub_topic=late)
+    made, lock = [], store.lock_project
+
+    def locking(project):
+        lock(project)
+        if not made:
+            ref = dict(night.OUT_OF_SIGHT)
+            made.append(topic(project, "Shipping", status="hidden", origin_ref=ref))
+            put_aside(project, made[0], "voucher")
+
+    monkeypatch.setattr(store, "lock_project", locking)
+    now = timezone.now()
+    window = (now - timedelta(days=30), now)
+
+    moved = resort._claim_members(
+        store, observe_project, "want", [cards], window, 1, now
+    )
+
+    assert moved == 2
+    assert held(observe_project) == {
+        "voucher-000": (None, "Shipping"),
+        "voucher-001": (None, "Shipping"),
+        "coupon-000": ("Gift cards", None),
+        "coupon-001": ("Gift cards", None),
+    }
 
 
 @pytest.mark.parametrize("model_up", [True, False])

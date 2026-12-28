@@ -29,7 +29,8 @@ from tracer.models.topics import (
     TopicAssignment,
     TopicSessionFact,
 )
-from tracer.services.topics.store import HUMAN, OPEN_STATUSES, _pid, resolve_topic
+from tracer.services.topics import night
+from tracer.services.topics.store import HUMAN, _pid, resolve_topic
 
 # Beside the lenses' answers in ``lens_readings``; no lens has this id.
 MARK = "_same"
@@ -95,17 +96,29 @@ def read_before(project, unit: str, marks, *, lenses=()) -> dict[str, TopicSessi
     return found
 
 
-def _place_of(row: TopicAssignment, topics: dict) -> tuple | None:
-    """(topic id, subtopic id) of a row, (None, None) in Other; None when its
-    topic was closed since."""
+def _spot_of(row: TopicAssignment, homes: dict) -> tuple[str | None, str | None]:
+    """(topic id, subtopic id) of a row, (None, None) in Other. One that a
+    nightly run under way has sorted is where it goes in the end (``homes``:
+    ``night.homes``)."""
+    sub_id = str(row.sub_topic_id) if row.sub_topic_id else None
     if row.topic_id is None:
+        home: tuple[str | None, str | None] = homes.get(sub_id, (None, None))
+        return home
+    return str(row.topic_id), sub_id
+
+
+def _place_of(topic_id: str | None, sub_id: str | None, topics: dict) -> tuple | None:
+    """Where units of the topic and subtopic are now, (None, None) in Other;
+    None when the topic was closed since."""
+    if topic_id is None:
         return None, None
-    if row.topic_id not in topics:
+    topic = topics.get(uuid.UUID(topic_id))
+    if topic is None:
         return None
-    topic = resolve_topic(topics[row.topic_id])
-    if topic.deleted or topic.status not in OPEN_STATUSES:
+    topic = resolve_topic(topic)
+    if not night.is_sorted_into(topic):
         return None
-    return str(topic.pk), str(row.sub_topic_id) if row.sub_topic_id else None
+    return str(topic.pk), sub_id
 
 
 def sorted_before(project, answers: dict[str, set[str]]) -> dict[str, dict]:
@@ -144,8 +157,10 @@ def sorted_before(project, answers: dict[str, set[str]]) -> dict[str, dict]:
             "fact__failure_present",
         )
     }
+    homes = night.homes(r.sub_topic_id for r in rows.values() if r.topic_id is None)
+    spots = {pk: _spot_of(row, homes) for pk, row in rows.items()}
     topics = Topic._base_manager.in_bulk(
-        {row.topic_id for row in rows.values() if row.topic_id}
+        {spot[0] for spot in spots.values() if spot[0]}
     )
     found: dict[str, dict] = {}
     for (lens, answer), ids in named.items():
@@ -156,7 +171,7 @@ def sorted_before(project, answers: dict[str, set[str]]) -> dict[str, dict]:
                 lens, said, bool(row.fact.failure_present)
             ):
                 continue
-            place = _place_of(row, topics)
+            place = _place_of(*spots[row.pk], topics)
             if place is not None:
                 found.setdefault(lens, {})[answer] = place
                 break

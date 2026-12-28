@@ -198,7 +198,7 @@ function ProjectCard({ project, tab, workspaceId, headline, measuring }) {
           component="span"
           sx={{ color: "text.tertiary" }}
         >
-          {lastActiveText(project)}
+          {[total?.read, lastActiveText(project)].filter(Boolean).join(" · ")}
         </Typography>
       </Box>
     </ButtonBase>
@@ -218,13 +218,14 @@ ProjectCard.propTypes = {
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
   // {label, text, total}: "Resolution rate", "71%", and what Topics counted
-  // this week ({count, label}) or null.
+  // this week ({count, label, read}) or null.
   headline: PropTypes.shape({
     label: PropTypes.string.isRequired,
     text: PropTypes.string.isRequired,
     total: PropTypes.shape({
       count: PropTypes.number.isRequired,
       label: PropTypes.string.isRequired,
+      read: PropTypes.string,
     }),
   }),
   // The headline read is still out: the numbers wait for it.
@@ -237,7 +238,8 @@ const PICK_TIP = {
   [HUB_TABS.TOPICS]:
     "Topics reads one project at a time. All projects opens this page, where you pick one.",
   [HUB_TABS.ASK]: "Ask reads one project at a time",
-  [HUB_TABS.REPORTS]: "Reports reads one project at a time",
+  // "tab": the hub, Insights too, reads All projects on Topics.
+  [HUB_TABS.REPORTS]: "The Insights tab reads one project at a time",
 };
 
 // Three cards across, centred on a wide screen; on a narrower one the block

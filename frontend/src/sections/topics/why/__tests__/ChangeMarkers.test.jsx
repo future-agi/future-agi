@@ -307,6 +307,33 @@ describe("changeMarkers", () => {
     expect(cause.events[0].when).toBe("Nov 24, 22:10 UTC");
   });
 
+  it("leaves the cause where it landed when two stretches of days are compared", () => {
+    // "vs the previous 7 days": the later week starts four days after it.
+    const base = explanation().result;
+    const split = "2026-11-29T00:00:00+00:00";
+    const levels = [
+      { start: "2026-11-22T00:00:00+00:00", end: split, mean: 92, n: 900 },
+      { start: split, end: "2026-12-02T00:00:00+00:00", mean: 61, n: 700 },
+    ];
+    const result = {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, t: split },
+        segments: levels,
+      },
+    };
+    const landed = Date.parse("2026-11-24T22:10:00+00:00");
+    const [cause] = changeMarkers(result, RANGE).filter((m) => m.main);
+    expect(cause.label).toBe("Prompt v2.4");
+    expect(cause.t).toBe(landed);
+    expect(cause.frac).toBeCloseTo((landed - FROM) / (TO - FROM));
+    // One that landed before the days drawn sits at their start.
+    const later = { from: landed + 3600 * 1000, to: TO };
+    const [first] = changeMarkers(result, later).filter((m) => m.main);
+    expect(first.frac).toBe(0);
+  });
+
   it("puts changes less than an hour apart on one dot, 'A + B'", () => {
     const result = withEvents([
       change("gateway:1", "gateway", "2026-11-24T22:40:00+00:00", "Routing"),
@@ -670,6 +697,49 @@ describe("ChangeMarkers", () => {
     expect(getComputedStyle(button).right).toBe("32px");
   });
 
+  it("gives 'All changes' a line of its own where it would cover the main dot", () => {
+    // The row and the button as wide as a browser lays them out.
+    const width = vi
+      .spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function wide() {
+        const id = this.dataset.testid;
+        if (id === "why-change-markers") return 390;
+        return id === "why-all-changes" ? 100 : 0;
+      });
+    try {
+      // A phone's chart: the cause's dot, 288px in, is where the button is.
+      const range = { from: FROM, to: ONSET + (ONSET - FROM) / 3 };
+      const phone = { left: 60, width: 304, bottom: 190, outer: 390 };
+      const { unmount } = renderMarkers(explanation().result, range, phone);
+      const button = screen.getByTestId("why-all-changes");
+      expect(getComputedStyle(button).top).toBe("38px");
+      expect(
+        getComputedStyle(screen.getByTestId("why-change-markers")).height,
+      ).toBe("48px");
+      // Its label is whole, and the dashed line still ends at the dot.
+      const label = screen.getByTestId("why-change-label");
+      expect(label).toHaveTextContent("Prompt v2.4");
+      expect(parseFloat(getComputedStyle(label).maxWidth)).toBeGreaterThan(76);
+      expect(
+        getComputedStyle(screen.getByTestId("why-change-connector")).bottom,
+      ).toBe("39px");
+      unmount();
+      // On a wide chart it stays on the dots' line.
+      width.mockImplementation(function wide() {
+        const id = this.dataset.testid;
+        if (id === "why-change-markers") return 1200;
+        return id === "why-all-changes" ? 100 : 0;
+      });
+      const desk = { left: 60, width: 1100, bottom: 190, outer: 1200 };
+      renderMarkers(explanation().result, range, desk);
+      expect(getComputedStyle(screen.getByTestId("why-all-changes")).top).toBe(
+        "14px",
+      );
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it("renders nothing with no changes to mark", () => {
     const noOnset = explanation({
       result: { change: { onset: null, segments: [], is_noise: true } },
@@ -762,7 +832,7 @@ describe("All changes", () => {
     const rows = within(dialog).getAllByTestId("why-all-changes-row");
     expect(rows).toHaveLength(5);
     expect(rows[2]).toHaveTextContent("Prompt v2.4");
-    // Each lane by its full name, as What changed this week's list says it.
+    // Each lane by its full name, as What changed's list says it.
     expect(rows[2]).toHaveTextContent("Prompts · Cause");
     expect(rows[2]).toHaveTextContent("Nov 24");
     expect(rows[0]).toHaveTextContent("Docs index");
@@ -812,7 +882,7 @@ describe("All changes", () => {
 });
 
 describe("All changes from the project's two weeks", () => {
-  // The events read What changed this week lists: the version the run named
+  // The events read What changed lists: the version the run named
   // as the cause, seen at another id; a label moved onto it; a change the
   // run never saw.
   const VERSION = "prompt:3f1c9a52-0000-4000-8000-000000000024:20261124T2300";

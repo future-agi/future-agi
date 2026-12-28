@@ -37,7 +37,7 @@ import structlog
 from django.core.cache import cache
 from rest_framework import status
 
-from tracer.services.topics import freshness
+from tracer.services.topics import freshness, night
 
 logger = structlog.get_logger(__name__)
 
@@ -371,6 +371,10 @@ class UnitIds(set):
     # an answer that is not kept under the ids is no newer
     # (``freshness.note_units``).
     read_at: float | None = None
+    # While a nightly run holds the ids as they are (``night``), when they were
+    # read: ``read_at`` is then when they were asked for, as what is built from
+    # them is to be as new as the pages the run holds. A copy says this one.
+    held_from: float | None = None
     # The ids as the reads narrowed to them bind them (``store._bound_ids``).
     bound: tuple[int, list[str] | str] | None = None
 
@@ -425,11 +429,13 @@ def _cache_key(project_id, unit, narrowing, start, end, limit) -> str:
 
 
 def _packed(ids: set[str]):
-    """The ids as the cache keeps them: a sorted list up to CACHE_MAX_IDS,
-    else ``{"z": zlib of the newline-joined ids}`` (with ``"all"``, the
-    window, for AllUnits, ``"t"`` for ids that tile, ``UnitIds.tiles``, kept
-    so at any size, and ``"at"``, when they were read); None when even that
-    is over CACHE_MAX_BYTES."""
+    """The ids as the cache keeps them: ``{"ids": a sorted list}`` up to
+    CACHE_MAX_IDS, else ``{"z": zlib of the newline-joined ids}`` (with
+    ``"all"``, the window, for AllUnits, and ``"t"`` for ids that tile,
+    ``UnitIds.tiles``, kept so at any size), each with ``"at"``, when they
+    were read; None when even that is over CACHE_MAX_BYTES."""
+    read_at = _first_read(ids)
+    dated = {} if read_at is None else {"at": read_at}
     ordered = sorted(ids)
     text = "\n".join(ordered)
     tiles = bool(getattr(ids, "tiles", False))
@@ -437,26 +443,35 @@ def _packed(ids: set[str]):
         # Sorted and joined here anyway: the set's name, for its reads.
         ids.digest = (len(ids), _digest_of(text))
     if len(ordered) <= CACHE_MAX_IDS and not isinstance(ids, AllUnits) and not tiles:
-        return ordered
+        return {"ids": ordered, **dated}
     blob = zlib.compress(text.encode("utf-8"), 1)
     if len(blob) > CACHE_MAX_BYTES:
         return None
-    packed: dict = {"z": blob}
+    packed: dict = {"z": blob, **dated}
     if isinstance(ids, AllUnits) and ids.window is not None:
         packed["all"] = [ids.window[0].isoformat(), ids.window[1].isoformat()]
     if tiles:
         packed["t"] = True
-    read_at = getattr(ids, "read_at", None)
-    if read_at is not None:
-        packed["at"] = read_at
     return packed
+
+
+def _first_read(ids) -> float | None:
+    """When the ids were read, however long a nightly run has held them."""
+    held_from: float | None = getattr(ids, "held_from", None)
+    read_at: float | None = getattr(ids, "read_at", None)
+    return read_at if held_from is None else held_from
 
 
 def _unpacked(hit) -> UnitIds | None:
     """The ids a cache entry holds (``_packed``), or None when it holds
     none it can read."""
     if isinstance(hit, list | tuple):
+        # As they were kept before they said when they were read.
         return UnitIds(hit)
+    if isinstance(hit, dict) and isinstance(hit.get("ids"), list):
+        few = UnitIds(hit["ids"])
+        few.read_at = hit.get("at")
+        return few
     if isinstance(hit, dict) and isinstance(hit.get("z"), bytes):
         try:
             text = zlib.decompress(hit["z"]).decode("utf-8")
@@ -755,7 +770,8 @@ def matching_unit_ids(
         raise ScopeUnavailable(BAD_UNIT)
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
     key = _cache_key(project_id, unit, narrowing, start, end, limit)
-    cached = _kept(key)
+    stands = night.standing(project_id)
+    cached = _kept(key, stands)
     if cached is not None:
         return cached
     # Keeping too many units is kept as an answer is (TOO_MANY_REFUSED_S):
@@ -773,14 +789,14 @@ def matching_unit_ids(
         token, marked = analytics._take(mark, analytics.LOCK_LIFE_S)
         if marked is not False or time.monotonic() >= deadline:
             break
-        found = _wait_for(key, deadline)
+        found = _wait_for(key, deadline, stands)
         if found is not None:
             return found
         # That read kept nothing, or its process was killed: those waiting for
         # it take turns, one reading while the others wait for it.
         waited = True
     with analytics._held(mark, token, READ_LOCK_S) if marked else nullcontext():
-        found = _kept(key) if waited else None
+        found = _kept(key, stands) if waited else None
         if found is not None:
             return found
         owner = marked is not False
@@ -824,32 +840,42 @@ def _cache_call(method: str, *args):
         return None
 
 
-def _kept(key: str) -> set[str] | None:
-    """The ids kept under ``key``, or None."""
+def _kept(key: str, stands: night.Standing) -> set[str] | None:
+    """The ids kept under ``key``, or None. Those a nightly run holds (as the
+    project ``stands`` to it, ``night``) are kept until it ends and are the ids
+    as they are: read again they would be others, and name another page. Those
+    none does are kept no longer than any others (``night.left_over``)."""
     ids = _unpacked(_cache_call("get", key))
     if ids is None:
         return None
-    if ids.read_at is None:
-        # The entry does not say when they were read (a plain list, or one
-        # kept before entries did): as long ago as it can be.
+    said = ids.read_at
+    if said is None:
+        # One kept before entries said when they were read: as long ago as it
+        # can be.
         ids.read_at = time.time() - CACHE_SECONDS
+    if night.keep_on(key, stands, ids.read_at):
+        ids.held_from, ids.read_at = ids.read_at, time.time()
+        return ids
+    if night.left_over(key, said, CACHE_SECONDS):
+        return None
     freshness.note_units(ids)
     return ids
 
 
-def _wait_for(key: str, deadline: float) -> set[str] | None:
+def _wait_for(key: str, deadline: float, stands: night.Standing) -> set[str] | None:
     """The ids another request is reading under ``key``, once it keeps
-    them, waited for until ``deadline``. Raises its ScopeUnavailable when it
-    was refused. None when it ended without keeping any (ids too many to
-    keep, a failure, a process killed) or took too long."""
+    them (``_kept``), waited for until ``deadline``. Raises its
+    ScopeUnavailable when it was refused. None when it ended without keeping
+    any (ids too many to keep, a failure, a process killed) or took too
+    long."""
     while time.monotonic() < deadline:
         time.sleep(READ_POLL_S)
-        found = _kept(key)
+        found = _kept(key, stands)
         if found is not None:
             return found
         if _cache_call("get", f"{key}:running") is None:
             # Done: kept just now, refused, or neither.
-            found = _kept(key)
+            found = _kept(key, stands)
             if found is not None:
                 return found
             refused = _cache_call("get", f"{key}:refused")
@@ -1033,19 +1059,29 @@ def _read_unit_ids(
     return ids
 
 
-def _keep(key: str, ids: UnitIds) -> None:
+def _keep(key: str, ids: UnitIds, stands: night.Standing | None = None) -> None:
     """Keeps ``ids`` under ``key`` for CACHE_SECONDS (when they pack), or for
-    what is left of the oldest of them (``freshness.left``) when less is.
-    They were read just now, whether they pack or not: a read of them that
-    ran out of time before was a passing one."""
+    what is left of the oldest of them (``freshness.left``) when less is. They
+    were read just now, whether they pack or not: a read of them that ran out
+    of time before was a passing one. Ids joined of some that a nightly run
+    holds (``stands``) are held with them."""
     freshness.not_missed(key)
     packed = _packed(ids)
-    if packed is not None:
-        read_at = time.time() if ids.read_at is None else ids.read_at
-        try:
-            cache.set(key, packed, min(CACHE_SECONDS, freshness.left(read_at)))
-        except Exception:  # noqa: BLE001
-            logger.warning("topics_scope_cache_unwritable", exc_info=True)
+    if packed is None:
+        return
+    read_at = _first_read(ids)
+    life = CACHE_SECONDS
+    if read_at is not None:
+        life = min(life, freshness.left(read_at))
+    if stands is not None and stands.holds(read_at):
+        life = max(life, stands.left)
+    try:
+        cache.set(key, packed, life)
+    except Exception:  # noqa: BLE001
+        logger.warning("topics_scope_cache_unwritable", exc_info=True)
+        return
+    if stands is not None:
+        night.keep_on(key, stands, read_at)
 
 
 def reads_tile(project_id: str, unit: str, filters: list[dict], window: Window) -> bool:
@@ -1134,7 +1170,12 @@ def joined_unit_ids(
     # been kept a while already.
     known = [part_ids.read_at for part_ids in sets if part_ids.read_at is not None]
     ids.read_at = min(known, default=None)
-    _keep(_cache_key(project_id, unit, narrowing, start, end, None), ids)
+    stands = None
+    if any(part_ids.held_from is not None for part_ids in sets):
+        first = [at for at in map(_first_read, sets) if at is not None]
+        ids.held_from = min(first, default=None)
+        stands = night.standing(project_id)
+    _keep(_cache_key(project_id, unit, narrowing, start, end, None), ids, stands)
     return ids
 
 

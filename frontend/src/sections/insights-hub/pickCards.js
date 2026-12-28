@@ -1,12 +1,6 @@
-import { HUB_TABS, projectKindLabel } from "./insightsHubLinks";
+import { HUB_TAB_LABELS, projectKindLabel } from "./insightsHubLinks";
 
 // The pick page's cards: their order and their tips, as the design has them.
-
-const TAB_LABEL = {
-  [HUB_TABS.TOPICS]: "Topics",
-  [HUB_TABS.ASK]: "Ask",
-  [HUB_TABS.REPORTS]: "Reports",
-};
 
 /**
  * A pick card's tip, as the design words it: the tab and project it opens,
@@ -16,7 +10,7 @@ export function pickTip(project, tab) {
   const about =
     String(project.description || "").trim() ||
     projectKindLabel(project.kind, project.source);
-  const tabLabel = TAB_LABEL[tab] || "Insights";
+  const tabLabel = HUB_TAB_LABELS[tab] || "Insights";
   return `Open ${tabLabel} for ${project.name}${about ? ` · ${about}` : ""}`;
 }
 

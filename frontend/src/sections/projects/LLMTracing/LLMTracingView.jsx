@@ -412,15 +412,21 @@ const AgentVisualizationProjectScopePrompt = () => (
  * The query remains disabled and the empty graph stays hidden until that
  * project resolves.
  */
-export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
+export const CompareAgentGraph = ({
+  projectId,
+  filters,
+  topic,
+  onNodeClick,
+}) => {
   const skillTracesEnabled = useSkillTracesEnabled();
   const hasProjectScope = Boolean(projectId);
   const skillFilterBlocked = !skillTracesEnabled && hasSkillFilter(filters);
-  const { data, isLoading, isError, pollingPaused } = useAgentGraph(
+  const { data, isLoading, isError, refusal, pollingPaused } = useAgentGraph(
     projectId,
     filters,
     {
       enabled: hasProjectScope && !skillFilterBlocked,
+      topic,
     },
   );
 
@@ -438,6 +444,7 @@ export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
         data={data}
         isLoading={isLoading}
         isError={isError}
+        refusal={refusal}
         pollingPaused={pollingPaused}
         onNodeClick={onNodeClick}
       />
@@ -448,6 +455,7 @@ export const CompareAgentGraph = ({ projectId, filters, onNodeClick }) => {
 CompareAgentGraph.propTypes = {
   projectId: PropTypes.string,
   filters: PropTypes.arrayOf(PropTypes.object),
+  topic: PropTypes.string,
   onNodeClick: PropTypes.func,
 };
 
@@ -1829,6 +1837,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     ],
   );
 
+  // The Trace tab's list, opened from a topic, holds the topic's traces (a
+  // voice project's, its calls): so do the chart and the graphs over it. The
+  // Spans list takes no topic.
+  const listTopic =
+    !isUserMode && selectedTab === "trace"
+      ? topicParamOf(globalThis.location?.search) ?? undefined
+      : undefined;
+
   // Agent Graph and Agent Path share one exact aggregate payload.
   // Cross-project user detail has no single topology identity. A Project
   // filter supplies that identity; until then the Display panel keeps this
@@ -1837,12 +1853,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: agentGraphData,
     isLoading: isAgentGraphLoading,
     isError: isAgentGraphError,
+    refusal: agentGraphRefusal,
     pollingPaused: isAgentGraphPollingPaused,
   } = useAgentGraph(primaryAgentGraphProjectId, primaryAgentGraphFilters, {
     enabled:
       Boolean(primaryAgentGraphProjectId) &&
       !(hasSkillFilter(primaryAgentGraphFilters) && !skillTracesEnabled) &&
       (effectiveViewMode === "agentGraph" || effectiveViewMode === "agentPath"),
+    topic: listTopic,
   });
 
   // Agent Path keeps its existing compare request lifecycle. Agent Graph uses
@@ -1851,6 +1869,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     data: compareAgentPathData,
     isLoading: isCompareAgentPathLoading,
     isError: isCompareAgentPathError,
+    refusal: compareAgentPathRefusal,
     pollingPaused: isCompareAgentPathPollingPaused,
   } = useAgentGraph(compareAgentGraphProjectId, compareAgentGraphFilters, {
     enabled:
@@ -1858,6 +1877,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       !(hasSkillFilter(compareAgentGraphFilters) && !skillTracesEnabled) &&
       showCompare &&
       effectiveViewMode === "agentPath",
+    topic: listTopic,
   });
 
   const [customAttributeSearch, setCustomAttributeSearch] = useState("");
@@ -4736,6 +4756,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }
                 observeType={traceGraphObserveType}
                 removeSimulationCalls={!!excludeSimulationCalls}
+                topic={listTopic}
                 onFilterToggle={
                   showCompare
                     ? (e) => handleCompareFilterToggle(e, "primary")
@@ -4780,6 +4801,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   }
                   observeType={traceGraphObserveType}
                   removeSimulationCalls={!!excludeSimulationCalls}
+                  topic={listTopic}
                   onFilterToggle={(e) =>
                     handleCompareFilterToggle(e, "compare")
                   }
@@ -4832,6 +4854,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={agentGraphData}
                     isLoading={isAgentGraphLoading}
                     isError={isAgentGraphError}
+                    refusal={agentGraphRefusal}
                     pollingPaused={isAgentGraphPollingPaused}
                     onNodeClick={handleAgentNodeClick}
                   />
@@ -4867,6 +4890,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   <CompareAgentGraph
                     projectId={compareAgentGraphProjectId}
                     filters={compareAgentGraphFilters}
+                    topic={listTopic}
                     onNodeClick={handleCompareAgentNodeClick}
                   />
                 </Box>
@@ -4911,6 +4935,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   data={agentGraphData}
                   isLoading={isAgentGraphLoading}
                   isError={isAgentGraphError}
+                  refusal={agentGraphRefusal}
                   pollingPaused={isAgentGraphPollingPaused}
                   onNodeClick={handleAgentNodeClick}
                 />
@@ -4948,6 +4973,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     data={compareAgentPathData}
                     isLoading={isCompareAgentPathLoading}
                     isError={isCompareAgentPathError}
+                    refusal={compareAgentPathRefusal}
                     pollingPaused={isCompareAgentPathPollingPaused}
                     onNodeClick={handleCompareAgentNodeClick}
                   />

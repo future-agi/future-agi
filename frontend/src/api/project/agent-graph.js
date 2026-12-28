@@ -6,6 +6,7 @@ import {
   awaitAggregationRequestWithDeadline,
   createAggregationPollController,
   getAggregationRefreshState,
+  getChartRefusalMessage,
   getExactAggregationReadState,
 } from "src/utils/queryReadState";
 import { parseAgentGraphResponse } from "./agent-graph-contract";
@@ -49,11 +50,15 @@ export const getAgentGraphPresentationState = (query) => {
  * envelope and never exposes its empty arrays as a completed graph. A manual
  * Observe refresh asks the backend to recompute atomically; if a prior exact
  * snapshot exists it remains visible while that refresh runs.
+ *
+ * `topic` ("<lens>:<topic id>") is the topic the list under the graph is
+ * narrowed to: the graph is then of the same traces. `refusal` says why the
+ * server draws none of it, where asking again would not help.
  */
 export const useAgentGraph = (
   projectId,
   filters = [],
-  { enabled = true } = {},
+  { enabled = true, topic } = {},
 ) => {
   const forceRefreshRef = useRef(false);
   const pollingControllerRef = useRef(null);
@@ -69,7 +74,12 @@ export const useAgentGraph = (
     useState(false);
 
   const query = useQuery({
-    queryKey: ["agent-graph", projectId, filters],
+    queryKey: [
+      "agent-graph",
+      projectId,
+      filters,
+      ...(topic ? [{ topic }] : []),
+    ],
     queryFn: async ({ queryKey, signal }) => {
       const requestScope = JSON.stringify(queryKey);
       if (requestScopeRef.current !== requestScope) {
@@ -91,6 +101,7 @@ export const useAgentGraph = (
               params: {
                 project_id: projectId,
                 filters: JSON.stringify(filters || []),
+                ...(topic ? { topic } : {}),
                 ...(refresh ? { refresh: true } : {}),
               },
               signal: requestSignal,
@@ -220,6 +231,7 @@ export const useAgentGraph = (
   return {
     ...query,
     ...presentationState,
+    refusal: getChartRefusalMessage(query.error),
     refresh,
   };
 };

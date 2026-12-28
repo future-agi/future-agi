@@ -607,13 +607,13 @@ RELEASED = {
 
 
 def _sides(world, days, key, down_on: int, down_off: int):
-    """30 of Refunds' sessions on the release and 30 off it, ``days`` ago, the
-    first 10 of each with a vote under ``key``, that many of them down."""
+    """35 of Refunds' sessions on the release and 35 off it, ``days`` ago, the
+    first 30 of each with a vote under ``key``, that many of them down."""
     for version, down in (("v2.4", down_on), ("v2.3", down_off)):
-        for n in range(30):
+        for n in range(35):
             row = fact(world["project"], world["refunds"], at(days=days, minutes=n))
             row.attrs = {"prompt_version": version}
-            if n < 10:
+            if n < 30:
                 row.attrs[key] = n < down
             row.save(update_fields=["attrs"])
 

@@ -249,6 +249,12 @@ class TopicSparkPointSerializer(serializers.Serializer):
     value = serializers.FloatField(allow_null=True)
 
 
+class TopicMeasurePointSerializer(TopicSparkPointSerializer):
+    # How many of the day's sessions the value was read from: the scored ones
+    # for an eval.
+    readings = serializers.IntegerField(allow_null=True, required=False)
+
+
 class TopicSortingSerializer(serializers.Serializer):
     class Meta:
         ref_name = "OverviewTopicSorting"
@@ -298,7 +304,7 @@ class TopicRowSerializer(serializers.Serializer):
     first_seen_at = serializers.CharField(required=False, allow_null=True)
     # The measure a day over the sparkline's 14 days (null on a day with no
     # reading).
-    measure_daily = TopicSparkPointSerializer(many=True, required=False)
+    measure_daily = TopicMeasurePointSerializer(many=True, required=False)
     # The release the topic is clearly worse on over those 14 days, by the
     # release attribution rule, which its Over time card draws; only a read
     # that draws the measure a day has it.
@@ -314,11 +320,28 @@ class TopicSampleSerializer(serializers.Serializer):
 
 
 class TopicOtherSerializer(serializers.Serializer):
+    """The sessions in no listed topic, as a row beside the topics: with no
+    problem, on Where AI falls short, they are ``no_problem`` instead, and with
+    no feeling shown, on How users feel, ``no_feeling``. How they ended, felt
+    and measured is null where it isn't known (those two, a report's
+    sample)."""
+
     sessions = serializers.IntegerField()
     label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
+    share = serializers.FloatField()
+    users = serializers.IntegerField(allow_null=True)
+    outcomes = TopicOutcomesSerializer(allow_null=True)
+    feelings = TopicFeelingsSerializer(allow_null=True)
+    measure = TopicRowMeasureSerializer(allow_null=True)
+    cost = TopicCostSerializer(allow_null=True)
 
 
 class TopicNoProblemSerializer(serializers.Serializer):
+    sessions = serializers.IntegerField()
+    share = serializers.FloatField()
+
+
+class TopicNoFeelingSerializer(serializers.Serializer):
     sessions = serializers.IntegerField()
     share = serializers.FloatField()
 
@@ -347,6 +370,9 @@ class TopicOverviewSerializer(serializers.Serializer):
     topics = TopicRowSerializer(many=True)
     other = TopicOtherSerializer()
     no_problem = TopicNoProblemSerializer(allow_null=True)
+    # How users feel: the sessions in no topic whose user showed no feeling.
+    # Left out of a copy kept from before the field was there.
+    no_feeling = TopicNoFeelingSerializer(allow_null=True, required=False)
     feelings = TopicFeelingsSerializer(allow_null=True)
     totals = TopicTotalsSerializer()
     filters_note = serializers.CharField(allow_null=True, allow_blank=True)

@@ -114,6 +114,9 @@ class SplitValueSerializer(serializers.Serializer):
 class SplitCellSerializer(serializers.Serializer):
     v = serializers.CharField()
     sessions = serializers.IntegerField()
+    # How many of them have a reading of the measure (a vote, an eval's
+    # result): what ``value`` is over, and what ``too_few`` counts.
+    measured = serializers.IntegerField()
     value = serializers.FloatField(allow_null=True)
     worse = serializers.BooleanField()
     better = serializers.BooleanField()
@@ -156,6 +159,10 @@ class TopicSplitResultSerializer(serializers.Serializer):
     note = serializers.CharField(allow_null=True)
     values = SplitValueSerializer(many=True)
     rows = SplitRowSerializer(many=True)
+    # The sessions in none of the rows' topics, split the same way and never
+    # called out; the values' counts hold them. Null when there are none, for
+    # one topic's split, and on a report.
+    other = SplitRowSerializer(allow_null=True)
     quiet_count = serializers.IntegerField()
     sessions_total = serializers.IntegerField()
     floor = serializers.IntegerField()

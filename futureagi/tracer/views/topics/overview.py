@@ -13,10 +13,11 @@ in the caller's organization and workspace. Viewers may read all three, and
 an API key pair (X-Api-Key, X-Secret-Key, optional X-Workspace-Id) works as a
 signed-in session does: there is no authentication override here.
 
-E07 and E09 need Topics live (409 ``topics_off``); E07 also answers from a
-finished report run (``source=insights_report&run_id=…``), the Phase 1
-bridge. E08 works while Topics is off. Hub filters narrow every number to
-the units they keep, resolved once by ``tracer.services.topics.scope``.
+E07 and E09 need Topics live (409 ``topics_off``); E07 also answers with the
+counts so far while the project's first sort runs, and from a finished
+report run (``source=insights_report&run_id=…``), the Phase 1 bridge. E08
+works while Topics is off. Hub filters narrow every number to the units they
+keep, resolved once by ``tracer.services.topics.scope``.
 """
 
 from datetime import UTC, datetime
@@ -46,6 +47,7 @@ from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
+    first_sorting,
     lens_ids,
     read_beside,
     scoped_project,
@@ -176,10 +178,12 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
         """A lens's topics over the window: each topic's units, outcomes and
         measure with its change against the compare, plus Other, totals and
         the filters in words. ``source=insights_report`` reads a finished
-        report run's kept units instead (no compare)."""
-        return self._read(request, request.validated_query_data)
+        report run's kept units instead (no compare). While the project's
+        first sort runs, the counts are the ones so far, with no change
+        against the compare, as the days before are sorted last."""
+        return self._read(request, request.validated_query_data, sorting=True)
 
-    def _read(self, request, data):
+    def _read(self, request, data, *, sorting: bool = False):
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
@@ -219,9 +223,11 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
                 return _data_unavailable(self._gm)
             return self._gm.success_response(result)
 
-        off = topics_off(self._gm, config, read_only=True)
+        off = topics_off(self._gm, config, read_only=True, sorting=sorting)
         if off is not None:
             return off
+        first_sort = first_sorting(config)
+        compare = "none" if first_sort else data["compare"]
         unit = getattr(config, "unit", None) or "sessions"
         unit_ids, refused = _unit_ids(
             self._gm,
@@ -230,7 +236,7 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
             filters,
             window,
             beside=lambda: analytics.prefetch_scopes(
-                project, config, window, data["compare"], filters
+                project, config, window, compare, filters
             ),
         )
         if refused is not None:
@@ -244,11 +250,11 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
                 project,
                 lens,
                 window=window,
-                compare=data["compare"],
+                compare=compare,
                 measure_id=data["measure"],
                 unit_ids=unit_ids,
                 sort=data.get("sort"),
-                with_why=bool(data.get("with_why")),
+                with_why=bool(data.get("with_why")) and not first_sort,
                 filters=filters,
                 daily_measure=bool(data.get("daily_measure")),
             )
@@ -256,6 +262,13 @@ class TopicOverviewView(TopicsLicenseRequired, APIView):
             return _compare_refused(self._gm, exc)
         except ImportError:
             return _data_unavailable(self._gm)
+        if first_sort:
+            # Every topic was made minutes ago: none is new to the project.
+            rows = [
+                {**row, "chips": [c for c in row["chips"] if c != "new"]}
+                for row in result["topics"]
+            ]
+            return self._gm.success_response({**result, "topics": rows})
         # The landing was read: the topic sweep keeps its Who is hit hardest
         # worked out ahead for the next 7 days.
         hurt_snapshot.mark_viewed(project.id)

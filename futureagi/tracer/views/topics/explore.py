@@ -128,9 +128,9 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
         },
     )
     def get(self, request, view):
-        """One Explore view of a lens's topics over the window, in the common
-        envelope: title, scope tag, a numbers-first answer, the state, a note,
-        the per-view items and extras."""
+        """One Explore view of a lens's topics over the window, in the envelope
+        every view has (title, scope tag, a numbers-first answer, the state,
+        a note, the per-view items and extras)."""
         data = request.validated_query_data
         if view not in explore.VIEWS:
             return self._gm.not_found("Unknown Explore view")
@@ -210,7 +210,7 @@ class TopicExploreView(TopicsLicenseRequired, APIView):
                 topic_id=topic_id,
                 params=params,
             )
-            found = explore.kept(keep_as)
+            found = explore.kept(keep_as, project)
             # The E2E fault switch fails the calculation itself: an armed
             # view is read, never served from a kept answer.
             if found is not None and not faults.armed("explore", project.id, view=view):

@@ -390,6 +390,60 @@ def test_snapshot_keeps_earlier_chart_breaks_out_of_the_cause_search(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("bucket", ["hour", "day"])
+def test_an_eval_that_scored_one_trace_an_hour_is_explained_by_its_new_version(
+    observe_project, organization, workspace, explainer_on, monkeypatch, bucket
+):
+    """Six results that pass, then six that fail, and version 2 made ten
+    minutes before the first that fails: the eval changed."""
+    step = explain.STEP[bucket]
+    end = H0.replace(hour=0)
+    onset = end - 6 * step
+    used = template(organization, workspace)
+    config = config_for(observe_project, used)
+    old = version(used, 1, at=onset - timedelta(days=3))
+    new = version(used, 2, at=onset - 10 * MINUTE, is_default=True)
+    metric = {"type": "eval_metric", "id": str(config.id), "output": "pass_fail"}
+    row = WhyExplanation.no_workspace_objects.create(
+        project=observe_project,
+        organization=organization,
+        workspace=workspace,
+        request=explanations.request_for(
+            metric, "Tone", end - timedelta(days=14), end, bucket
+        ),
+    )
+    points = [
+        {"t": onset + i * step, "value": 100.0 if i < 0 else 0.0, "n": 1}
+        for i in range(-6, 6)
+    ]
+    monkeypatch.setattr(events, "clickhouse_rows", reads(column=False))
+    monkeypatch.setattr(
+        explanations.series, "build", lambda *a, **kw: {"points": points, "unit": "%"}
+    )
+    for stage in (
+        explanations.read_series,
+        explanations.collect_events,
+        explanations.compare_candidates,
+        explanations.decide,
+    ):
+        stage(str(row.id))
+    explanations.save(str(row.id))
+    row.refresh_from_db()
+    assert row.result["change"]["onset"]["t"] == onset.isoformat()
+    assert row.result["family"] == explain.MEASUREMENT
+    assert row.result["verdict"]["kind"] == explain.EVAL_CHANGED
+    assert row.result["verdict"]["headline"] == "Eval changed: Tone v2"
+    (cause,) = [
+        event
+        for event in row.result["events"]
+        if event["id"] == row.result["cause_event_id"]
+    ]
+    assert cause["kind"] == "eval" and cause["diff"]["version"] == 2
+    assert cause["diff"]["new_version_id"] == str(new.id)
+    assert cause["diff"]["old_version_id"] == str(old.id)
+
+
+@pytest.mark.django_db
 def test_chart_associates_hashes_across_the_cause_window_boundary(
     observe_project, organization, workspace, explainer_on, monkeypatch
 ):

@@ -153052,7 +153052,7 @@
         "/tracer/topics/explore/{view}/": {
             "get": {
                 "operationId": "tracer_topics_explore_read",
-                "description": "One Explore view of a lens's topics over the window, in the common",
+                "description": "One Explore view of a lens's topics over the window, in the envelope\nevery view has (title, scope tag, a numbers-first answer, the state,\na note, the per-view items and extras).",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -153458,7 +153458,7 @@
         "/tracer/topics/lenses/preview/": {
             "post": {
                 "operationId": "tracer_topics_lenses_preview_create",
-                "description": "Read a few of the project's sessions through a lens before adding",
+                "description": "Read a few of the project's sessions through a lens before it is\nadded, for each session's opening words and the label it gets.\nNothing is stored. With ``preview_id`` they are units that grouping\npreview put in its groups, read with no model (``page`` moves on to\nthe next ones); without one they are read with the model, and a\nproject that can't reach one is answered 409 ``no_model``.",
                 "parameters": [
                     {
                         "name": "data",
@@ -154052,7 +154052,7 @@
         "/tracer/topics/overview/": {
             "get": {
                 "operationId": "tracer_topics_overview_list",
-                "description": "A lens's topics over the window: each topic's units, outcomes and\nmeasure with its change against the compare, plus Other, totals and\nthe filters in words. ``source=insights_report`` reads a finished\nreport run's kept units instead (no compare).",
+                "description": "A lens's topics over the window: each topic's units, outcomes and\nmeasure with its change against the compare, plus Other, totals and\nthe filters in words. ``source=insights_report`` reads a finished\nreport run's kept units instead (no compare). While the project's\nfirst sort runs, the counts are the ones so far, with no change\nagainst the compare, as the days before are sorted last.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -154374,7 +154374,7 @@
         "/tracer/topics/review/": {
             "get": {
                 "operationId": "tracer_topics_review_list",
-                "description": "The possible new topics still waiting for a decision, largest",
+                "description": "The possible new topics still waiting for a decision, the largest\nfirst, of one lens, or of every lens when none is named.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -157269,6 +157269,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "topic",
+                        "in": "query",
+                        "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128
                     }
                 ],
                 "responses": {
@@ -395953,6 +395961,7 @@
             "required": [
                 "done",
                 "total",
+                "capped",
                 "started_at"
             ],
             "type": "object",
@@ -395965,6 +395974,10 @@
                     "title": "Total",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "capped": {
+                    "title": "Capped",
+                    "type": "boolean"
                 },
                 "started_at": {
                     "title": "Started at",
@@ -396020,6 +396033,7 @@
                 "environment",
                 "reading_model",
                 "reading_mode",
+                "agent_description",
                 "backfill",
                 "topics_per_lens",
                 "pipeline"
@@ -396197,6 +396211,10 @@
                         "model",
                         "basic"
                     ]
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string"
                 },
                 "backfill": {
                     "$ref": "#/definitions/TopicBackfill"
@@ -396438,6 +396456,11 @@
                         "model",
                         "basic"
                     ]
+                },
+                "agent_description": {
+                    "title": "Agent description",
+                    "type": "string",
+                    "maxLength": 500
                 },
                 "credit_cap": {
                     "title": "Credit cap",
@@ -397905,6 +397928,10 @@
                     "title": "Sessions",
                     "type": "integer"
                 },
+                "measured": {
+                    "title": "Measured",
+                    "type": "integer"
+                },
                 "value": {
                     "title": "Value",
                     "type": "number",
@@ -398677,12 +398704,23 @@
                     "title": "Total all",
                     "type": "integer"
                 },
+                "all_change": {
+                    "title": "All change",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "days": {
                     "type": "array",
                     "items": {
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "starts_at": {
+                    "title": "Starts at",
+                    "type": "string",
+                    "minLength": 1
                 },
                 "window": {
                     "$ref": "#/definitions/TopicMapWindow"
@@ -400663,6 +400701,7 @@
                 "sessions",
                 "sessions_all",
                 "previous_sessions",
+                "coverage_rate",
                 "daily",
                 "outcomes",
                 "measure",
@@ -400726,6 +400765,11 @@
                 "previous_sessions": {
                     "title": "Previous sessions",
                     "type": "integer",
+                    "x-nullable": true
+                },
+                "coverage_rate": {
+                    "title": "Coverage rate",
+                    "type": "number",
                     "x-nullable": true
                 },
                 "daily": {
@@ -400930,6 +400974,10 @@
                 },
                 "improved": {
                     "title": "Improved",
+                    "type": "boolean"
+                },
+                "significant": {
+                    "title": "Significant",
                     "type": "boolean"
                 },
                 "sparkline": {
@@ -401305,6 +401353,30 @@
             },
             "x-nullable": true
         },
+        "TopicMeasurePoint": {
+            "required": [
+                "date",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "readings": {
+                    "title": "Readings",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
         "TopicRow": {
             "required": [
                 "id",
@@ -401430,7 +401502,7 @@
                 "measure_daily": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/TopicSparkPoint"
+                        "$ref": "#/definitions/TopicMeasurePoint"
                     }
                 },
                 "release": {
@@ -401441,7 +401513,13 @@
         "TopicOther": {
             "required": [
                 "sessions",
-                "label"
+                "label",
+                "share",
+                "users",
+                "outcomes",
+                "feelings",
+                "measure",
+                "cost"
             ],
             "type": "object",
             "properties": {
@@ -401453,10 +401531,49 @@
                     "title": "Label",
                     "type": "string",
                     "minLength": 1
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                },
+                "users": {
+                    "title": "Users",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "outcomes": {
+                    "$ref": "#/definitions/OverviewTopicOutcomes"
+                },
+                "feelings": {
+                    "$ref": "#/definitions/TopicFeelings"
+                },
+                "measure": {
+                    "$ref": "#/definitions/TopicRowMeasure"
+                },
+                "cost": {
+                    "$ref": "#/definitions/OverviewTopicCost"
                 }
             }
         },
         "TopicNoProblem": {
+            "required": [
+                "sessions",
+                "share"
+            ],
+            "type": "object",
+            "properties": {
+                "sessions": {
+                    "title": "Sessions",
+                    "type": "integer"
+                },
+                "share": {
+                    "title": "Share",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "TopicNoFeeling": {
             "required": [
                 "sessions",
                 "share"
@@ -401587,6 +401704,9 @@
                 },
                 "no_problem": {
                     "$ref": "#/definitions/TopicNoProblem"
+                },
+                "no_feeling": {
+                    "$ref": "#/definitions/TopicNoFeeling"
                 },
                 "feelings": {
                     "$ref": "#/definitions/TopicFeelings"
@@ -402383,6 +402503,7 @@
                 "error",
                 "kind",
                 "daily",
+                "judged",
                 "first_finding"
             ],
             "type": "object",
@@ -402432,6 +402553,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicDailyCount"
                     }
+                },
+                "judged": {
+                    "title": "Judged",
+                    "type": "boolean"
                 },
                 "first_finding": {
                     "$ref": "#/definitions/TopicFirstFinding"
@@ -402972,6 +403097,7 @@
             "required": [
                 "v",
                 "sessions",
+                "measured",
                 "value",
                 "worse",
                 "better",
@@ -402986,6 +403112,10 @@
                 },
                 "sessions": {
                     "title": "Sessions",
+                    "type": "integer"
+                },
+                "measured": {
+                    "title": "Measured",
                     "type": "integer"
                 },
                 "value": {
@@ -403112,6 +403242,7 @@
                 "note",
                 "values",
                 "rows",
+                "other",
                 "quiet_count",
                 "sessions_total",
                 "floor",
@@ -403148,6 +403279,9 @@
                     "items": {
                         "$ref": "#/definitions/SplitRow"
                     }
+                },
+                "other": {
+                    "$ref": "#/definitions/SplitRow"
                 },
                 "quiet_count": {
                     "title": "Quiet count",
@@ -403991,6 +404125,10 @@
                 "omitted_before": {
                     "title": "Omitted before",
                     "type": "integer"
+                },
+                "steps_unlisted": {
+                    "title": "Steps unlisted",
+                    "type": "boolean"
                 }
             }
         },
@@ -404589,6 +404727,11 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "readings": {
+                    "title": "Readings",
+                    "type": "integer",
+                    "x-nullable": true
+                },
                 "ended_badly": {
                     "title": "Ended badly",
                     "type": "integer",
@@ -405174,6 +405317,11 @@
                     "title": "Goal why",
                     "type": "string",
                     "minLength": 1,
+                    "x-nullable": true
+                },
+                "goal_behind": {
+                    "title": "Goal behind",
+                    "type": "boolean",
                     "x-nullable": true
                 },
                 "count_goal": {
@@ -406213,6 +406361,12 @@
                         "type"
                     ],
                     "additionalProperties": false
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the chart is of the sessions the session list shows for that topic.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -407458,6 +407612,12 @@
                     "description": "Recompute and atomically replace the last exact graph snapshot.",
                     "type": "boolean",
                     "default": false
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the graph is of every trace of that topic in the window.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -407721,6 +407881,12 @@
                         "include",
                         "only"
                     ]
+                },
+                "topic": {
+                    "title": "Topic",
+                    "description": "A topic from Insights › Topics as <lens>:<topic id>: the chart is of every trace of that topic in the window, however many the list shows.",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
@@ -408113,6 +408279,11 @@
                 },
                 "user_id": {
                     "title": "User id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "trace_session_id": {
+                    "title": "Trace session id",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -415159,9 +415330,7 @@
                 "kind",
                 "label",
                 "at",
-                "origin",
-                "moved",
-                "explanation_id"
+                "origin"
             ],
             "type": "object",
             "properties": {
@@ -415195,6 +415364,10 @@
                 },
                 "origin": {
                     "title": "Origin",
+                    "type": "string"
+                },
+                "replaces": {
+                    "title": "Replaces",
                     "type": "string"
                 },
                 "moved": {
@@ -415691,6 +415864,7 @@
                 "effect",
                 "p",
                 "share",
+                "later_share",
                 "balance",
                 "reweighted_effect",
                 "also_moved",
@@ -415718,6 +415892,11 @@
                 },
                 "share": {
                     "title": "Share",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "later_share": {
+                    "title": "Later share",
                     "type": "number",
                     "x-nullable": true
                 },
@@ -416370,7 +416549,8 @@
                 "recovered_at",
                 "snapshot_at",
                 "saved_at",
-                "created_at"
+                "created_at",
+                "topic_gone"
             ],
             "type": "object",
             "properties": {
@@ -416465,6 +416645,10 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "topic_gone": {
+                    "title": "Topic gone",
+                    "type": "boolean"
                 }
             }
         },
@@ -416764,6 +416948,11 @@
                     "title": "Split at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "before_end": {
+                    "title": "Before end",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -416959,6 +417148,7 @@
                 "snapshot_at",
                 "saved_at",
                 "created_at",
+                "topic_gone",
                 "progress",
                 "request",
                 "result",
@@ -417058,6 +417248,10 @@
                     "title": "Created at",
                     "type": "string",
                     "format": "date-time"
+                },
+                "topic_gone": {
+                    "title": "Topic gone",
+                    "type": "boolean"
                 },
                 "progress": {
                     "title": "Progress",

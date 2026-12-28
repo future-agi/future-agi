@@ -444,7 +444,8 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         # The fact is found by any spelling of its id; its spans have only one.
         stored_id = fact.unit_id if fact else unit_id
         try:
-            text = transcript.load_turns(project.id, unit, [stored_id]).get(stored_id)
+            loaded = transcript.load_turns(project.id, unit, [stored_id], whole=True)
+            text = loaded.get(stored_id)
             if (
                 not text
                 and fact
@@ -481,11 +482,21 @@ class TopicTranscriptView(TopicsLicenseRequired, APIView):
         unavailable = bool(text.get("content_unavailable"))
         turns: list[dict] = []
         if not missing:
+            broke_turn = fact.broke_turn if fact else None
             turns = transcript.parse_turns(
                 text["content"],
                 unit=unit,
-                broke_turn=fact.broke_turn if fact else None,
+                broke_turn=broke_turn,
                 quotes=fact.quotes if fact else None,
+            )
+            # Nothing marked in a recorded call means that no quote holds the
+            # agent's words: its last reply is not where it broke either.
+            if transcript.holds_call(text["content"]):
+                broke_turn = None
+            # A person reads what was written, every turn of it, not the
+            # one-line, cut text the model reads.
+            turns = transcript.whole_messages(
+                turns, text.get("said"), broke_turn=broke_turn
             )
         reading = _reading(fact) if fact and missing else None
         started_at = fact.started_at if fact else text.get("time")

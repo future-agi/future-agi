@@ -209,13 +209,13 @@ test('OBS-E2E-058: without a licence, Find patterns opens the Insights upgrade p
 
   await test.step('UI: Find patterns opens the Insights upgrade page', async () => {
     await items.filter({ hasText: LOCKED_ACTIONS[1] }).click();
-    // With the Insights hub on (the E2E frontend's build), Reports live only there.
+    // With the Insights hub on (the E2E frontend's build), reports live only there.
     await ui(page).toHaveURL(new RegExp(`/dashboard/insights/${projectId}/reports(\\?.*)?$`));
     await expectUpgradeGate(page, INSIGHTS_TITLE);
     await testInfo.attach('insights-gate', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
-  await test.step('UI: a bookmarked Observe Insights link opens the hub\'s Reports with the same upgrade page', async () => {
+  await test.step('UI: a bookmarked Observe Insights link opens the hub\'s Insights tab with the same upgrade page', async () => {
     await page.goto(`/dashboard/observe/${projectId}/insights`, { waitUntil: 'domcontentloaded' });
     await ui(page).toHaveURL(url => url.pathname === `/dashboard/insights/${projectId}/reports`);
     await expectUpgradeGate(page, INSIGHTS_TITLE);
