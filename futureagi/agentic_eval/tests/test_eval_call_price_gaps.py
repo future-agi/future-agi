@@ -265,11 +265,17 @@ def test_the_five_gemini_rows_are_priced_by_tokens(model, uncached, cached):
 
 
 def test_gemini_2_5_pro_has_the_gemini_api_rates_and_vertex_keeps_its_own():
-    assert model_pricing.get_model_pricing("gemini/gemini-2.5-pro") == {
-        "input_per_1M_tokens": 1.5,
-        "cached_input_per_1M_tokens": 0.15,
-        "output_per_1M_tokens": 7.5,
-    }
+    for name in (
+        "gemini/gemini-2.5-pro",
+        "gemini-2.5-pro",
+        "google/gemini-2.5-pro",
+        "openrouter/google/gemini-2.5-pro",
+    ):
+        assert model_pricing.get_model_pricing(name) == {
+            "input_per_1M_tokens": 1.5,
+            "cached_input_per_1M_tokens": 0.15,
+            "output_per_1M_tokens": 7.5,
+        }, name
     assert model_pricing.get_model_pricing("vertex_ai/gemini-2.5-pro") == {
         "input_per_1M_tokens": 1.25,
         "cached_input_per_1M_tokens": 0.125,
