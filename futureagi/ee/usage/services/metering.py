@@ -14,9 +14,11 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Protocol
 
@@ -408,40 +410,88 @@ def _is_of_an_earlier_month(flag: Any) -> bool:
     )
 
 
+# Names under which the monthly spend limit, and that of a contract, are stored.
+_SPEND_LIMIT_NAMES = frozenset(
+    {"Spend limit (hard cap)", "Contract spend limit (hard cap)"}
+)
+
+
+def _reached_spend_limit(org_id: str) -> tuple[str, Decimal] | None:
+    """Name and amount of the total-spend limit that pauses, as noted beside the
+    pause. The saved budgets do not have the limit of a contract."""
+    try:
+        noted = json.loads(get_redis().get(f"warn:{org_id}:total_spend"))
+        if noted["budget_action"] == "pause":
+            return str(noted["name"]), Decimal(noted["threshold"])
+    except (ArithmeticError, KeyError, RedisError, TypeError, ValueError):
+        logger.debug("reached_spend_limit_unread", org_id=org_id)
+    return None
+
+
+def _budget_scope_words(scope: str, limit: Decimal) -> tuple[str, str]:
+    """What a budget on ``scope`` watches, and its limit in the budget's unit."""
+    try:
+        from ee.cloud.billing.budget_words import notice_words
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        if scope == "total_spend":
+            return "Usage", f"${limit:,.2f}"
+        dimension = BillingConfig.get().get_dimension(scope)
+        unit = dimension.display_unit
+        words = unit.removesuffix("s") if limit == 1 else unit
+        return dimension.display_name, f"{limit.normalize():,f} {words}"
+    name, _, size = notice_words(scope, "0", str(limit))
+    if name == scope.replace("_", " "):
+        raise KeyError(scope)  # it has no words for people
+    return name, size
+
+
 def _budget_pause_words(org_id: str, scope: str) -> str:
     """What is paused, by which budget, and who can let it go on. Everybody in the
     organization can read it, so it blames nobody. Only asked once usage is paused."""
     is_total = scope == "total_spend"
-    what, name = "Usage", None
+    what, name, size = "Usage", None, None
     try:
         from ee.usage.models.usage import UsageBudget
 
-        budgets = UsageBudget.objects.filter(
-            organization_id=org_id,
-            scope=scope,
-            action="pause",
-            is_active=True,
-            deleted=False,
-        )
-        if is_total:
-            # The monthly spend limit pauses under the same scope.
-            budgets = budgets.filter(last_triggered_period=_get_current_period())
-        else:
-            what = BillingConfig.get().get_dimension(scope).display_name
-        name = (
-            budgets.order_by("threshold_value").values_list("name", flat=True).first()
-        )
+        reached = _reached_spend_limit(org_id) if is_total else None
+        if reached is None:
+            budgets = UsageBudget.objects.filter(
+                organization_id=org_id,
+                scope=scope,
+                action="pause",
+                is_active=True,
+                deleted=False,
+            )
+            if is_total:
+                # The monthly spend limit pauses under the same scope.
+                budgets = budgets.filter(last_triggered_period=_get_current_period())
+            reached = (
+                budgets.order_by("threshold_value")
+                .values_list("name", "threshold_value")
+                .first()
+            )
+        name, limit = reached or (None, None)
+        named, words = _budget_scope_words(scope, limit or Decimal(0))
+        what = what if is_total else named
+        size = words if limit is not None else None
     except Exception:
         logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
-    if name:
-        reached = f'the budget "{name}" is reached'
+    of_size = f" of {size}" if size else ""
+    if name and not (is_total and name in _SPEND_LIMIT_NAMES):
+        because = f'the budget "{name}"{of_size} is reached'
     elif is_total:
-        reached = "the monthly spend limit of your organization is reached"
+        because = (
+            f"the monthly spend limit{of_size or ' of your organization'} is reached"
+        )
     else:
-        reached = "a budget of your organization is reached"
+        because = "a budget of your organization is reached"
     paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
     return (
-        f"{paused}, because {reached}. An owner or admin can raise it under "
+        f"{paused}, because {because}. An owner or admin can raise it under "
         "Settings > Billing."
     )
 

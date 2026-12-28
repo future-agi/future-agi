@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,12 +16,28 @@ pytestmark = pytest.mark.django_db
 WHO = " An owner or admin can raise it under Settings > Billing."
 
 
+@pytest.fixture(autouse=True)
+def credits_have_a_name(monkeypatch):
+    """The names and units come with the prices, which not every install has."""
+    if not metering.BillingConfig.get().get_all_dimensions():
+        known = {
+            "ai_credits": SimpleNamespace(
+                display_name="AI Credits", display_unit="credits"
+            )
+        }
+        monkeypatch.setattr(
+            metering.BillingConfig, "get_dimension", lambda _, scope: known[scope]
+        )
+
+
 @pytest.fixture
 def refusal(organization):
     redis = MagicMock()
-    redis.get.return_value = b"1"
 
-    def ask(scope):
+    def ask(scope, noted=None):
+        """``noted``: what is written beside the pause about the limit it is for."""
+        note = noted and json.dumps(noted).encode()
+        redis.get.side_effect = lambda key: note if key.startswith("warn:") else b"1"
         with patch.object(metering, "get_redis", return_value=redis):
             result = metering._budget_pause_refusal(str(organization.id), scope)
         assert (result.allowed, result.error_code) == (False, "BUDGET_PAUSED")
@@ -48,8 +66,50 @@ def test_it_names_the_budget_and_what_is_paused(organization, refusal):
     name = metering.BillingConfig.get().get_dimension("ai_credits").display_name
 
     assert refusal("ai_credits") == (
-        f'{name}: usage is paused, because the budget "Code checks" is reached.' + WHO
+        f'{name}: usage is paused, because the budget "Code checks" of 3 credits is '
+        "reached." + WHO
     )
+
+
+@pytest.mark.parametrize(
+    ("limit", "said"),
+    [("1", "1 credit"), ("2.5", "2.5 credits"), ("5000", "5,000 credits")],
+)
+def test_it_gives_the_limit_in_the_unit_of_the_budget(
+    organization, refusal, limit, said
+):
+    _budget(organization, "ai_credits", threshold_value=limit)
+
+    assert f'the budget "Code checks" of {said} is reached' in refusal("ai_credits")
+
+
+@pytest.mark.parametrize(
+    ("scope", "limit", "said"),
+    [
+        (
+            "eval_code_checks",
+            3,
+            'Code Evals: usage is paused, because the budget "Code checks" of 3 runs',
+        ),
+        (
+            "eval_judge_runs",
+            1,
+            'usage is paused, because the budget "Code checks" of 1 run is reached',
+        ),
+        (
+            "ai_feature_usd",
+            20,
+            'usage is paused, because the budget "Code checks" of $20.00 is reached',
+        ),
+    ],
+)
+def test_a_kind_of_usage_of_the_newer_plans_has_its_words_too(
+    organization, refusal, scope, limit, said
+):
+    pytest.importorskip("ee.cloud.billing.budget_words")
+    _budget(organization, scope, threshold_value=limit)
+
+    assert said in refusal(scope)
 
 
 def test_the_monthly_spend_limit_is_not_called_a_budget(organization, refusal):
@@ -62,7 +122,37 @@ def test_the_monthly_spend_limit_is_not_called_a_budget(organization, refusal):
 
     UsageBudget.objects.update(last_triggered_period=metering._get_current_period())
     assert refusal("total_spend") == (
-        'Usage is paused, because the budget "Everything" is reached.' + WHO
+        'Usage is paused, because the budget "Everything" of $500.00 is reached.' + WHO
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "limit", "said"),
+    [
+        ("Spend limit (hard cap)", "1200", "the monthly spend limit of $1,200.00"),
+        (
+            "Contract spend limit (hard cap)",
+            "300",
+            "the monthly spend limit of $300.00",
+        ),
+        ("Everything", "42.5", 'the budget "Everything" of $42.50'),
+    ],
+)
+def test_of_several_spend_limits_it_gives_the_one_that_pauses(
+    organization, refusal, name, limit, said
+):
+    """A lower limit of the contract marks the organization's own one as reached."""
+    _budget(
+        organization,
+        "total_spend",
+        "Spend limit (hard cap)",
+        threshold_value=2000,
+        last_triggered_period=metering._get_current_period(),
+    )
+    noted = {"budget_action": "pause", "name": name, "threshold": limit}
+
+    assert refusal("total_spend", noted) == (
+        f"Usage is paused, because {said} is reached." + WHO
     )
 
 
