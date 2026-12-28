@@ -34,12 +34,11 @@ from tracer.services.clickhouse.filter_value_reads import (
     read_span_system_filter_value_cursor_page,
     read_span_system_filter_values,
 )
-from tracer.services.clickhouse.read_budget import ReadDeadline
+from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
 from tracer.services.clickhouse.value_recording_gate import (
-    _URL_SOURCE_MAX_SLICES,
     _micros,
     _window_slices,
     decide_url_values,
@@ -1869,8 +1868,8 @@ def _source_params(store: _FakeTraceStore) -> list[dict[str, Any]]:
     [
         (SLICE_START, SLICE_END, 7),
         (SLICE_END - timedelta(days=30), SLICE_END, 30),
-        (SLICE_END - timedelta(days=31), SLICE_END, 30),
-        (SLICE_END - timedelta(days=365), SLICE_END, 30),
+        (SLICE_END - timedelta(days=31), SLICE_END, 31),
+        (SLICE_END - timedelta(days=365), SLICE_END, 365),
         (SLICE_END - timedelta(hours=6), SLICE_END, 1),
         (SLICE_END - timedelta(hours=24), SLICE_END, 1),
         (
@@ -1885,16 +1884,12 @@ def test_url_window_slices_cover_window_newest_first(start, end, count):
     slices = _window_slices(start, end)
 
     assert len(slices) == count
-    assert len(slices) <= _URL_SOURCE_MAX_SLICES
     assert slices[0][1] == end
     assert slices[-1][0] == start
+    # Every slice, the oldest included, is at most 24 h at any window length.
     for low, high in slices:
         assert low <= high
-    # Every slice is at most 24 h; past the cap only the oldest takes the rest.
-    for low, high in slices[:-1]:
         assert high - low <= timedelta(hours=24)
-    if end - start <= timedelta(hours=24 * _URL_SOURCE_MAX_SLICES):
-        assert slices[-1][1] - slices[-1][0] <= timedelta(hours=24)
     # Newest first, disjoint and gap-free under inclusive µs bounds.
     for (newer_low, _), (_, older_high) in zip(slices, slices[1:], strict=False):
         assert _micros(newer_low) - _micros(older_high) == 1
@@ -2048,11 +2043,10 @@ def test_decide_url_values_slice_failure_keeps_decided(monkeypatch):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("widen_on_miss", [False, True])
-def test_decide_url_values_long_window_caps_slice_statements(
-    monkeypatch, widen_on_miss
-):
+def test_decide_url_values_long_window_keeps_day_slices(monkeypatch, widen_on_miss):
     # 12M window: values that never decide early (fewer withheld traces than
-    # the limit, or no source at all) run a bounded number of statements.
+    # the limit, or no source at all) walk every slice, and no statement is
+    # wider than 24 h, the oldest included.
     _stub_recording_visibility(monkeypatch)
     year_start = SLICE_END - timedelta(days=365)
     spec: _SliceSpec = {
@@ -2096,10 +2090,41 @@ def test_decide_url_values_long_window_caps_slice_statements(
     )
     source_calls = _source_params(store)
     windowed = [p for p in source_calls if "sv_from" in p]
-    assert len(windowed) == _URL_SOURCE_MAX_SLICES
-    assert len(source_calls) == _URL_SOURCE_MAX_SLICES + (1 if widen_on_miss else 0)
+    assert len(windowed) == 365
+    assert len(source_calls) == 365 + (1 if widen_on_miss else 0)
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in windowed)
     assert windowed[0]["sv_to"] == _micros(SLICE_END)
     assert windowed[-1]["sv_from"] == _micros(year_start)
+
+
+@pytest.mark.unit
+def test_decide_url_values_long_window_stops_at_shared_deadline(monkeypatch):
+    # A walk that outlasts its deadline stops there: decided values keep their
+    # verdict, undecided ones are omitted and the verdicts are errored.
+    _stub_recording_visibility(monkeypatch)
+    year_start = SLICE_END - timedelta(days=365)
+    store = _sliced_store(
+        {
+            URL_A: {"a-keep": (True, [_in_slice(2)])},
+            URL_B: {"b-keep-200": (True, [_in_slice(200)])},
+            URL_C: {},
+        },
+        fail_source=lambda number, _params: (
+            ReadDeadlineExceeded("read deadline exceeded") if number == 40 else None
+        ),
+    )
+
+    verdicts = _decide_in_window(
+        [URL_A, URL_B, URL_C], store, slice_window=True, window_start=year_start
+    )
+
+    assert verdicts.served == {URL_A}
+    assert verdicts.withheld == frozenset()
+    assert verdicts.omitted == {URL_B, URL_C}
+    assert verdicts.errored is True
+    source_calls = _source_params(store)
+    assert len(source_calls) == 40
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
 
 
 @pytest.mark.unit
@@ -2195,3 +2220,82 @@ def test_dashboard_url_breakdown_slices_window_under_read_cap(monkeypatch, path)
     if path == "worker":
         assert control_info["query_complete"] is False
         assert control_info["query_status"] == "degraded"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("path", ["foreground", "worker"])
+def test_dashboard_url_breakdown_12m_window_stays_under_read_cap(monkeypatch, path):
+    # A 365-day (12M) window: a URL seen only 200 days ago and a URL with
+    # fewer withheld traces than the limit walk to the oldest slice, and no
+    # statement is wider than 24 h, so the read cap never trips.
+    _stub_recording_visibility(monkeypatch)
+    year_start = SLICE_END - timedelta(days=365)
+    url_new = "https://api.example.test/new"
+    url_old = "https://api.example.test/old"
+    url_held = "https://api.example.test/held"
+    spec: _SliceSpec = {
+        url_new: {"new-keep": (True, [_in_slice(1)])},
+        url_old: {"old-keep": (True, [_in_slice(200)])},
+        url_held: {"held-2": (False, [_in_slice(2)])},
+    }
+
+    def over_read_cap(_number: int, params: dict[str, Any]) -> BaseException | None:
+        low, high = params.get("sv_from"), params.get("sv_to")
+        if low is None or high is None or high - low > 2 * DAY_MICROS:
+            return ServerException("too many bytes to read", code=307)
+        return None
+
+    metric = {
+        "id": "m_spans",
+        "name": "span_count",
+        "type": "system_metric",
+        "aggregation": "count",
+    }
+    config = _dashboard_config(
+        metric=metric,
+        breakdowns=[
+            {"type": "custom_attribute", "name": "http.url", "attribute_type": "string"}
+        ],
+    )
+    config["time_range"] = {
+        "preset": "custom",
+        "custom_start": year_start.isoformat(),
+        "custom_end": SLICE_END.isoformat(),
+    }
+    builder = DashboardQueryBuilderV2(config)
+    metric_info = {
+        **builder.metric_info(metric),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+    bucket = datetime(2026, 4, 7, tzinfo=UTC)
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": count}
+        for count, label in enumerate([url_new, url_old, url_held, "plain"], 1)
+    ]
+    store = _sliced_store(spec, fail_source=over_read_cap)
+    org = SimpleNamespace(id=ORG_ID)
+
+    if path == "foreground":
+        formatted = builder.format_results(
+            [(metric_info, rows)], organization=org, trace_execute=store
+        )
+        info = formatted["metrics"][0]
+        names = {series["name"] for series in info["series"]}
+    else:
+        [(info, gated)] = builder.gate_breakdown_results(
+            [(metric_info, rows)],
+            organization=org,
+            trace_execute=store,
+            degrade_on_lookup_error=True,
+        )
+        names = {row["breakdown_value"] for row in gated}
+
+    assert names == {url_new, url_old, "plain"}
+    assert info["query_complete"] is True
+    assert info["query_status"] == "complete"
+    assert info.get("query_error_code") is None
+    source_calls = _source_params(store)
+    assert all(p["sv_to"] - p["sv_from"] <= DAY_MICROS for p in source_calls)
+    assert source_calls[-1]["sv_from"] == _micros(year_start)
