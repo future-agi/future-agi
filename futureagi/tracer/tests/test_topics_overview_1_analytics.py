@@ -585,6 +585,75 @@ def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
     assert row["measure"]["previous"] == pytest.approx(0.75)
 
 
+def test_daily_reads_as_many_days_as_asked(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    old = NOW - timedelta(days=25)
+    many(observe_project, refunds, 10, 4, started_at=old)
+    many(observe_project, refunds, 10, 9)
+    old_day = old.date().isoformat()
+
+    def read(**kwargs):
+        return analytics.daily(
+            observe_project,
+            "want",
+            [str(refunds.id)],
+            window=(NOW - timedelta(days=30), NOW),
+            measure_id="resolution_rate",
+            unit_ids=None,
+            **kwargs,
+        )[str(refunds.id)]
+
+    month = read(days=30)
+    assert len(month) == 30
+    [point] = [p for p in month if p["date"] == old_day]
+    assert point["sessions"] == 10
+    assert point["measure"] == pytest.approx(0.4)
+    fortnight = read()
+    assert len(fortnight) == analytics.DAILY_DAYS
+    assert old_day not in {p["date"] for p in fortnight}
+
+
+def test_a_topic_move_three_weeks_back_on_past_30_days_has_a_see_why(
+    observe_project, monkeypatch
+):
+    """A topic's rate stepped up 20 days ago, just after a release: on Past
+    30 days its See why opens with the release fitting it. A week's window
+    does not reach back to it, as before."""
+    from tracer.services.why import events, lookup
+
+    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    low, high = [4, 5, 3, 5, 4, 5, 4], [9, 8, 9, 9, 8, 9, 8, 9, 9]
+    for days_back, resolved in zip(range(27, 11, -1), low + high, strict=True):
+        started_at = NOW - timedelta(days=days_back)
+        many(observe_project, refunds, 10, resolved, started_at=started_at)
+    step = (NOW - timedelta(days=20)).replace(hour=0, minute=0, second=0)
+    marker(observe_project, at=step - timedelta(hours=1))
+
+    def query(key, days):
+        return {
+            "key": key,
+            "metric": {"type": "topic_measure", "id": "resolution_rate"},
+            "topic_id": str(refunds.id),
+            "lens": "want",
+            "start": NOW - timedelta(days=days),
+            "end": NOW,
+            "moved": "up",
+        }
+
+    found = lookup.lookup(observe_project, [query("month", 30), query("week", 7)])
+    month = found["month"]
+    assert month["clickable"] is True
+    assert month["direction"] == "up"
+    assert month["fits"] >= 1
+    assert month["create"]["metric"]["topic_id"] == str(refunds.id)
+    assert month["create"]["bucket"] == "day"
+    week = found["week"]
+    assert (week["clickable"], week["fits"], week["create"]) == (False, 0, None)
+
+
 def test_with_why_and_no_lookup_module_gives_no_why(observe_project, monkeypatch):
     monkeypatch.setitem(sys.modules, "tracer.services.why.lookup", None)
     live(observe_project)

@@ -3605,10 +3605,12 @@ def daily(
     unit_ids,
     with_measure: bool = True,
     under: str | None = None,
+    days: int = DAILY_DAYS,
     _stamp: str | None = None,
 ) -> dict[str, list[dict]]:
-    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the 14
-    days ending at the window's end, zero-filled (a day with no units has
+    """{topic_id: [{"date", "sessions", "readings", "measure"}]} for the
+    ``days`` days ending at the window's end (DAILY_DAYS by default),
+    zero-filled (a day with no units has
     measure None). ``readings`` is how many of the day's units the measure
     was read from: all of them for an outcome, the scored ones for an eval.
     Merged topics count under the topic they went into; the lens's own Other
@@ -3621,7 +3623,7 @@ def daily(
     if not topic_ids:
         return {}
     end = window[1]
-    span = (end - timedelta(days=DAILY_DAYS), end)
+    span = (end - timedelta(days=days), end)
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, span) if with_measure else None
     wanted = {str(t) for t in topic_ids}
@@ -3668,6 +3670,7 @@ def daily(
             lens,
             {
                 "end": _iso(end),
+                "days": days,
                 "ids": ids_digest(unit_ids),
                 # The topics actually read (every one, for the Other topic).
                 "topics": (
@@ -3716,7 +3719,7 @@ def daily(
     out: dict[str, list[dict]] = {}
     for tid in wanted:
         points = []
-        for day in _days(end):
+        for day in _days(end, days):
             cell = cells.get((tid, day))
             value, readings = None, 0
             if cell and agg_measure:
