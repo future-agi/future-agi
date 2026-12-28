@@ -131,6 +131,9 @@ def test_batch_keeps_last_carried_hash_and_metadata(spans, want_hash, want_metad
 FULL = uuid.uuid4()  # full row, then identity-only
 BARE_FIRST = uuid.uuid4()  # identity-only, then full
 ONLY_BARE = uuid.uuid4()  # identity-only rows only: the user still exists
+HASH_LATER = uuid.uuid4()  # full row, then a later batch with only a hash
+META_LATER = uuid.uuid4()  # full row, then a later batch with only metadata
+FREE = {"plan": "free"}
 
 
 @pytest.fixture(scope="module")
@@ -151,10 +154,14 @@ def owned_db():
                 [
                     _eu(FULL, user_id_hash="H1", metadata=PRO),
                     _eu(BARE_FIRST, metadata={}),
+                    _eu(HASH_LATER, user_id_hash="H1", metadata=PRO),
+                    _eu(META_LATER, user_id_hash="H1", metadata=PRO),
                 ],
                 [
                     _eu(FULL, metadata={}),
                     _eu(BARE_FIRST, user_id_hash="H1", metadata=PRO),
+                    _eu(HASH_LATER, user_id_hash="H2", metadata={}),
+                    _eu(META_LATER, metadata=FREE),
                 ],
                 [_eu(ONLY_BARE, metadata={})],
                 [_eu(ONLY_BARE, metadata={})],
@@ -212,3 +219,26 @@ def test_identity_only_span_keeps_stored_hash_and_metadata_after_merge(
     assert stored[str(FULL)] == '{"plan": "pro"}'
     assert stored[str(BARE_FIRST)] == '{"plan": "pro"}'
     assert stored[str(ONLY_BARE)] == "{}"
+
+
+@pytest.mark.integration
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "end_users is a whole-row RMT: a later batch carrying only one of hash /"
+        " metadata still writes the other as ''/'{}' at now() and erases it"
+    ),
+)
+def test_one_field_span_in_later_batch_keeps_the_other_field(owned_db):
+    stored = {
+        end_user_id: (user_id_hash, metadata)
+        for end_user_id, user_id_hash, metadata in owned_db.execute(
+            "SELECT toString(end_user_id), user_id_hash, metadata "
+            "FROM end_users FINAL WHERE project_id = %(p)s",
+            {"p": PROJECT},
+        )
+    }
+
+    assert stored[str(HASH_LATER)] == ("H2", '{"plan": "pro"}')
+    assert stored[str(META_LATER)] == ("H1", '{"plan": "free"}')
