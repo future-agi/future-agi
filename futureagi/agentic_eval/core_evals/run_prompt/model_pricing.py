@@ -1000,7 +1000,7 @@ def platform_model_cost(model_name: str, gateway_cost: float) -> float:
 
     instant = _utcnow()
     held = platform_price_instant(instant)
-    if held == instant or is_decision_model(model_name):
+    if held is None or held == instant or is_decision_model(model_name):
         return gateway_cost
     resolved = _catalogue_pricing(model_name)
     if resolved is None:
