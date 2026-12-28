@@ -21,8 +21,9 @@ type FrontierModelSpec struct {
 	InputPerMTok      float64
 	OutputPerMTok     float64
 	CachedInputPerM   float64
-	// PriceRow is the price list row with this model's price at Provider, for a
-	// vendor whose rows the list files under another name.
+	// PriceRow is the price list row with this model's price on a connection to
+	// Provider's own API (geminiRow), where the name "<Provider>/<ID>" is also
+	// what other services call the model.
 	PriceRow        string
 	DeprecationDate string
 	SourceURL       string
@@ -791,12 +792,7 @@ func addFrontierModels(bundled map[string]*ModelInfo) {
 	for _, spec := range frontierModelSpecs {
 		upsertFrontierModel(bundled, spec.ID, spec.Provider, spec)
 		listUnderVendor(bundled, spec.ID, spec.Provider)
-		key := spec.Provider + "/" + spec.ID
-		_, listed := bundled[key]
-		upsertFrontierModel(bundled, key, spec.Provider, spec)
-		if !listed {
-			priceFromRow(bundled, key, spec.PriceRow)
-		}
+		upsertFrontierModel(bundled, spec.Provider+"/"+spec.ID, spec.Provider, spec)
 		for _, alias := range spec.Aliases {
 			if alias == "" {
 				continue
@@ -822,19 +818,6 @@ func listUnderVendor(bundled map[string]*ModelInfo, id, vendor string) {
 	}
 	own := *listed
 	own.ID, own.copyOf = key, id
-	bundled[key] = &own
-}
-
-// priceFromRow gives the entry under key the whole price of row, tiers
-// included, and marks it as a copy, so a fetched price of row moves it too.
-// Where the list has no such row, the entry keeps the spec's price.
-func priceFromRow(bundled map[string]*ModelInfo, key, row string) {
-	from, ok := bundled[row]
-	if !ok || !from.Pricing.HasPricing() {
-		return
-	}
-	own := *bundled[key]
-	own.Pricing, own.copyOf = from.Pricing, row
 	bundled[key] = &own
 }
 
@@ -891,6 +874,46 @@ func upsertFrontierModel(bundled map[string]*ModelInfo, key, provider string, sp
 	if spec.Capabilities.PromptCaching && !existing.Capabilities.PromptCaching {
 		existing.Capabilities.PromptCaching = true
 	}
+}
+
+// priceRows is each spec's PriceRow under its "<Provider>/<ID>".
+var priceRows = func() map[string]string {
+	rows := map[string]string{}
+	for _, spec := range frontierModelSpecs {
+		if spec.PriceRow != "" {
+			rows[spec.Provider+"/"+spec.ID] = spec.PriceRow
+		}
+	}
+	return rows
+}()
+
+// geminiRow is the row with model's price on a connection known to reach
+// Google's Gemini API: by the price table it states, or by its id where it
+// states none. Vertex AI and resellers use the name "google/<model>" too, so
+// the entry under it keeps its price for every other connection. A price that
+// the operator set under a name the connection is looked up by stands.
+func (db *ModelDB) geminiRow(model, providerID, table string) (string, bool) {
+	where := table
+	if where == "" {
+		where = providerID
+	}
+	if db.onVertex || providerVendor(where) != "gemini" {
+		return "", false
+	}
+	bare := strings.TrimPrefix(model, "google/")
+	row, ok := priceRows["google/"+bare]
+	if !ok {
+		return "", false
+	}
+	if info := db.models[row]; info == nil || !info.Pricing.HasPricing() {
+		return "", false
+	}
+	for _, name := range []string{model, bare, providerID + "/" + model, providerID + "/" + bare} {
+		if name != row && db.priceOverridden[name] {
+			return "", false
+		}
+	}
+	return row, true
 }
 
 // FrontierCatalog returns a sorted copy of the canonical frontier and

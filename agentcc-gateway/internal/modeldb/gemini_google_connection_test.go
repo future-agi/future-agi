@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// A connection to Google's Gemini API has the id "google" or "gemini", and a
-// request may name the model with "google/". Each is charged the "gemini/" row,
-// at every tier and with no dearer step for a long prompt. Vertex AI's price is
-// its own.
+// A connection to Google's Gemini API is known by its id, "google" or "gemini",
+// or by the price table it states, and a request may name the model with
+// "google/". Each is charged the "gemini/" row, at every tier and with no dearer
+// step for a long prompt. Vertex AI's price is its own.
 func TestGemini25ProCostsTheSameOnAGoogleConnection(t *testing.T) {
 	db := New(BundledModels, nil)
 	for _, call := range []struct{ provider, table, model string }{
@@ -19,6 +19,8 @@ func TestGemini25ProCostsTheSameOnAGoogleConnection(t *testing.T) {
 		{"google", "", "google/gemini-2.5-pro"},
 		{"gemini", "", "google/gemini-2.5-pro"},
 		{"gemini", "", "gemini-2.5-pro"},
+		{"my-gemini", "gemini", "gemini-2.5-pro"},
+		{"my-gemini", "gemini", "google/gemini-2.5-pro"},
 	} {
 		for _, tc := range []struct {
 			name    string
@@ -45,26 +47,39 @@ func TestGemini25ProCostsTheSameOnAGoogleConnection(t *testing.T) {
 	}
 }
 
-// Vertex AI spells the model "google/gemini-2.5-pro". Its calls keep its own
-// price, long-prompt step included, also where the list price lends the rest.
-func TestAVertexConnectionNamingGoogleGemini25ProPaysVertexsPrice(t *testing.T) {
+// "google/gemini-2.5-pro" is also Vertex AI's name for the model, and
+// resellers'. A connection that is not known to reach the Gemini API keeps the
+// price that the entry under that name states.
+func TestGemini25ProKeepsItsPriceOnOtherConnections(t *testing.T) {
 	db := New(BundledModels, nil)
-	for _, provider := range []string{"vertex", "vertex_ai", "vertex_ai_global"} {
-		for name, lookup := range map[string]*ModelDB{"own price": db, "list price": db.WithListPrices()} {
-			for _, tc := range []struct {
-				in   int
-				opts CostOptions
-				want float64
-			}{
-				{100_000, CostOptions{}, 0.135},
-				{300_000, CostOptions{}, 0.765},
-				{100_000, CostOptions{ReadTokens: 100_000}, 0.0225},
-			} {
-				got, ok := lookup.CalculateProviderCost("google/gemini-2.5-pro", provider, "", tc.in, 1_000, tc.opts)
-				if !ok || !sameUSD(got, tc.want) {
-					t.Errorf("%s, %s, %d tokens: $%v (%v), want $%v", provider, name, tc.in, got, ok, tc.want)
-				}
+	for _, provider := range []string{"vertex_ai_global", "my-vertex", "my-proxy"} {
+		prices, ok := db.PricesAt(provider, "google/gemini-2.5-pro", Now())
+		if !ok || !sameUSD(prices.Card.Prompt*1e6, 1.25) || !sameUSD(prices.Card.Completion*1e6, 10) {
+			t.Errorf("%s: $%v / $%v (%v), want $1.25 / $10", provider, prices.Card.Prompt*1e6, prices.Card.Completion*1e6, ok)
+		}
+	}
+	for _, c := range []struct{ provider, table string }{
+		{"vertex", "vertex_ai"}, {"vertex_ai_global", "vertex_ai"}, {"my-vertex", "vertex_ai"},
+		{"google", "vertex_ai"}, {"my-proxy", ""},
+	} {
+		for _, model := range []string{"gemini-2.5-pro", "google/gemini-2.5-pro"} {
+			if key := db.PriceKey(model, c.provider, c.table); c.provider != "google" && key == "gemini/gemini-2.5-pro" {
+				t.Errorf("%s on %q (%q) reads %s", model, c.provider, c.table, key)
 			}
+		}
+	}
+}
+
+// A price that the operator sets for a connection's model stands.
+func TestGemini25ProOperatorPriceStandsOnAGoogleConnection(t *testing.T) {
+	in, out := 3e-6, 9e-6
+	db := New(BundledModels, map[string]ModelOverride{
+		"google/gemini-2.5-pro": {Pricing: &PricingOverride{InputPerToken: &in, OutputPerToken: &out}},
+	})
+	for _, model := range []string{"gemini-2.5-pro", "google/gemini-2.5-pro"} {
+		got, ok := db.CalculateProviderCost(model, "google", "", 100_000, 1_000, CostOptions{})
+		if !ok || !sameUSD(got, 0.309) {
+			t.Errorf("%s: $%v (%v), want $0.309", model, got, ok)
 		}
 	}
 }
@@ -76,8 +91,8 @@ func TestSync_AGoogleConnectionFollowsTheFetchedGeminiRow(t *testing.T) {
 	f := newFakeCatalogue(t, strings.TrimSuffix(catalogueJSON(60, 1e-6), "}")+row)
 	s, ptr, _ := newTestSyncer(f.URL, 100)
 	s.syncOnce(context.Background(), time.Second)
-	for _, provider := range []string{"google", "gemini"} {
-		got, ok := ptr.Load().CalculateProviderCost("gemini-2.5-pro", provider, "", 100_000, 1_000, CostOptions{})
+	for provider, table := range map[string]string{"google": "", "gemini": "", "my-gemini": "gemini"} {
+		got, ok := ptr.Load().CalculateProviderCost("gemini-2.5-pro", provider, table, 100_000, 1_000, CostOptions{})
 		if !ok || !sameUSD(got, 0.208) {
 			t.Errorf("%s: $%v (%v), want $0.208", provider, got, ok)
 		}

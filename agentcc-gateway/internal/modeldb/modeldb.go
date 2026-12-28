@@ -50,8 +50,7 @@ type ModelInfo struct {
 	// undated is the stored entry a dated copy was made from, whose prices
 	// the bundled extended prices are matched against.
 	undated *ModelInfo
-	// copyOf is the id of the entry whose price this one repeats
-	// (listUnderVendor, priceFromRow).
+	// copyOf is the id of the entry listUnderVendor made this one from.
 	copyOf string
 }
 
@@ -76,6 +75,8 @@ type ModelDB struct {
 	// byVendor are the databases of ServedBy, nil when no price in the config is
 	// for one vendor only.
 	byVendor map[string]*ModelDB
+	// onVertex marks a view for a connection that reaches Vertex AI (OnTable).
+	onVertex bool
 }
 
 var (
@@ -133,7 +134,21 @@ func (db *ModelDB) WithoutManaged() *ModelDB {
 	if db == nil || db.own == nil {
 		return db
 	}
+	if db.onVertex {
+		return db.own.OnTable("vertex_ai")
+	}
 	return db.own
+}
+
+// OnTable is db for a connection whose price table is table. On Vertex AI's, no
+// id makes it read the Gemini API's row (geminiRow).
+func (db *ModelDB) OnTable(table string) *ModelDB {
+	if db == nil || providerVendor(table) != "vertex_ai" {
+		return db
+	}
+	view := *db
+	view.onVertex = true
+	return &view
 }
 
 // WithListPrices is db for a call on a customer's own key to a provider that db
@@ -414,21 +429,15 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
+	if row, ok := db.geminiRow(model, provider, table); ok {
+		return row
+	}
 	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
 		if prefixed := name + "/" + model; db.listsExactly(prefixed) {
 			return prefixed
-		}
-	}
-	// Vertex AI names Google's models "google/<model>". Where the entry under
-	// that name repeats another service's price, Vertex's own is the bare row.
-	if bare, ok := strings.CutPrefix(model, "google/"); ok && !db.priceOverridden[model] &&
-		(entryVendor(provider) == "vertex_ai" || entryVendor(table) == "vertex_ai") {
-		named, plain := db.models[model], db.models[bare]
-		if named != nil && named.copyOf != "" && plain != nil && entryVendor(plain.Provider) == "vertex_ai" {
-			return bare
 		}
 	}
 	return model

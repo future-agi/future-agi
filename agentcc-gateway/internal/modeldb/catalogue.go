@@ -139,7 +139,7 @@ func (c *Catalogue) overlay(fetched map[string]*ModelInfo, zero priceDeclaration
 	// price of the fetched entry it mirrors.
 	for id, m := range merged {
 		if m.copyOf != "" {
-			if plain := fetched[m.copyOf]; plain != nil && entryVendor(plain.Provider) == entryVendor(m.Provider) {
+			if plain := fetched[m.copyOf]; plain != nil && plain.Provider == m.Provider {
 				own := *m
 				own.Pricing = plain.Pricing
 				merged[id] = &own
