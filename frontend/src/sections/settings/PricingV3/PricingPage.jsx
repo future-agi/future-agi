@@ -13,6 +13,7 @@ import LoadFailedState from "src/components/load-failed-state";
 import PageHeader from "src/components/page-header";
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
+import { ErrorBoundary } from "react-error-boundary";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   usePlansAndAddons,
@@ -58,6 +59,7 @@ import { formatUsdCents } from "src/sections/common/format/money";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { canonicalEntries } from "src/utils/utils";
 import CustomContractAndCreditsCard from "src/sections/settings/BillingV2/CustomContractAndCreditsCard";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useCustomBillingSummary } from "src/sections/settings/BillingV2/useCustomBillingSummary";
 import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import PendingCancelNotice from "src/sections/settings/BillingV2/PendingCancelNotice";
@@ -587,6 +589,17 @@ V2PlanCard.propTypes = {
 // Loaded only when our team has set up a pack.
 const PackCards = lazyWithRetry(() => import("./PackCards"));
 
+const PACKS_NOT_LOADED = (
+  <Alert severity="warning" sx={{ mb: 4 }}>
+    More packs could not be loaded. Load the page again to see them.
+  </Alert>
+);
+
+const ADDON_ADMIN_ONLY =
+  "Only an organization Owner or Admin can add or remove an add-on.";
+const ADDON_PLAN_IS_ENDING =
+  "Your plan is set to end. Keep your plan first to add this.";
+
 const ADDON_ELIGIBLE_PLANS = [
   "payg",
   "boost",
@@ -605,6 +618,8 @@ function AddonCard({
   currentPlan,
   pendingCancel,
   endsWithPlan = false,
+  isPlanEnding = false,
+  canEdit = true,
   cancelAt,
   onAdd,
   onRemove,
@@ -635,6 +650,10 @@ function AddonCard({
     blockedReason = eligiblePlans
       ? `Available on ${planNames(eligiblePlans, plans)}.`
       : "Upgrade your plan to enable add-ons.";
+  } else if (!canEdit) {
+    blockedReason = ADDON_ADMIN_ONLY;
+  } else if (isPlanEnding) {
+    blockedReason = ADDON_PLAN_IS_ENDING;
   }
 
   return (
@@ -740,6 +759,7 @@ function AddonCard({
                 color="primary"
                 size="small"
                 fullWidth
+                disabled={!canEdit}
                 onClick={() => onReinstate(addon.key)}
               >
                 Reinstate add-on
@@ -751,6 +771,7 @@ function AddonCard({
               color="error"
               size="small"
               fullWidth
+              disabled={!canEdit}
               onClick={() => onRemove(addon.key)}
             >
               Remove add-on
@@ -792,6 +813,11 @@ function AddonCard({
             Add {addon.display_name}
           </Button>
         )}
+        {isCurrent && !canEdit && (
+          <Typography variant="caption" color="text.secondary">
+            {ADDON_ADMIN_ONLY}
+          </Typography>
+        )}
       </Box>
     </Section>
   );
@@ -811,6 +837,8 @@ AddonCard.propTypes = {
   currentPlan: PropTypes.string,
   pendingCancel: PropTypes.bool,
   endsWithPlan: PropTypes.bool,
+  isPlanEnding: PropTypes.bool,
+  canEdit: PropTypes.bool,
   cancelAt: PropTypes.string,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
@@ -1038,6 +1066,16 @@ export function formatCatalogUnitPrice(price) {
   return `$${parts[0]}.${decimals}`;
 }
 
+// What a dollar of direct model use costs, from the price list.
+const gatewayFactor = (pricing) =>
+  Number(pricing?.model_passthrough_usd?.tiers?.[0]?.price_per_unit) || 1;
+
+const gatewayMarkup = (pricing) =>
+  `${((gatewayFactor(pricing) - 1) * 100).toLocaleString("en-US", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  })}% markup`;
+
 export function buildPlatformSummaryRateRows(pricing) {
   if (!pricing || typeof pricing !== "object") {
     return PLATFORM_RATE_CARD_ROWS;
@@ -1051,10 +1089,14 @@ export function buildPlatformSummaryRateRows(pricing) {
   };
   const vcpuRate = firstPaid("sandbox_vcpu_hours");
   const ramRate = firstPaid("sandbox_ram_gib_hours");
-  const computeCombo =
-    vcpuRate || ramRate
-      ? `${vcpuRate || "$0.048"}/vCPU-hr + ${ramRate || "$0.015"}/GiB-hr`
-      : null;
+  // A rate that the price list does not have is left out.
+  const computeCombo = [
+    vcpuRate && `${vcpuRate}/vCPU-hr`,
+    ramRate && `${ramRate}/GiB-hr`,
+  ]
+    .filter(Boolean)
+    .join(" + ");
+  const callScoringRate = firstPaid("real_call_scoring_minutes");
 
   return PLATFORM_RATE_CARD_ROWS.map((row) => {
     if (row.key === "sandboxes_deployments" && computeCombo) {
@@ -1063,8 +1105,17 @@ export function buildPlatformSummaryRateRows(pricing) {
     if (row.key === "rl_environments" && computeCombo) {
       return {
         ...row,
-        rule: `Active sandbox time (${computeCombo}) + model credits + Evals · real-call scoring $0.02/min`,
+        rule: `Active sandbox time (${computeCombo}) + model credits + Evals${
+          callScoringRate ? ` · real-call scoring ${callScoringRate}/min` : ""
+        }`,
       };
+    }
+    if (row.key === "ai_gateway_direct") {
+      const factor = gatewayFactor(pricing).toLocaleString("en-US", {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 4,
+      });
+      return { ...row, rate: `${gatewayMarkup(pricing)} (${factor}×)` };
     }
     return row;
   });
@@ -1134,7 +1185,7 @@ export function buildCatalogUsageRateRows(pricing) {
   const coveredSurfaces = new Set(
     catalogRows.map((r) => String(r.surface || "").toLowerCase()),
   );
-  const supplement = PLATFORM_RATE_CARD_ROWS.filter((row) => {
+  const supplement = buildPlatformSummaryRateRows(pricing).filter((row) => {
     const surfaceCovered = coveredSurfaces.has(
       String(row.surface || "").toLowerCase(),
     );
@@ -1399,6 +1450,10 @@ export default function PricingPage() {
     if (!purchase) stopLooking();
     announceNewSpendLimit(result);
   };
+
+  // The server decides; while the role is not known, nothing is switched off.
+  const role = useSafeAuthContext().user?.organization_role;
+  const canEditAddons = !role || ["Owner", "Admin"].includes(role);
 
   const [downgradeOpen, setDowngradeOpen] = useState(false);
   const [cardProblem, setCardProblem] = useState(null);
@@ -2669,7 +2724,7 @@ export default function PricingPage() {
               </Box>
             )}
           </Stack>
-          <Stack direction="row" spacing={2} mb={4}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={2} mb={4}>
             {tiers.map((tier) => {
               // Honor explicit V2 is_current when present (e.g. expired Enterprise
               // must not falsely mark Pay-as-you-go as the current plan).
@@ -2744,7 +2799,7 @@ export default function PricingPage() {
           <Typography variant="subtitle1" fontWeight={600} mb={2}>
             Add-ons
           </Typography>
-          <Stack direction="row" spacing={2} mb={4}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={2} mb={4}>
             {addons.map((addon) => {
               const planOrder = {
                 free: 0,
@@ -2788,6 +2843,8 @@ export default function PricingPage() {
                   currentPlan={planInForce}
                   pendingCancel={isAddonCurrent && !!data?.pending_cancel}
                   endsWithPlan={isAddonCurrent && planIsEnding}
+                  isPlanEnding={planIsEnding}
+                  canEdit={canEditAddons}
                   cancelAt={data?.cancel_at}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
@@ -2797,9 +2854,11 @@ export default function PricingPage() {
             })}
           </Stack>
           {packs.length > 0 && (
-            <React.Suspense fallback={null}>
-              <PackCards packs={packs} plans={tiers} />
-            </React.Suspense>
+            <ErrorBoundary fallback={PACKS_NOT_LOADED}>
+              <React.Suspense fallback={null}>
+                <PackCards packs={packs} plans={tiers} />
+              </React.Suspense>
+            </ErrorBoundary>
           )}
         </Stack>
       )}
@@ -2839,8 +2898,9 @@ export default function PricingPage() {
           </Stack>
           <Typography variant="body2" color="text.secondary" mb={2}>
             All plans include free usage allowances. Direct AI Gateway model
-            calls pass through at 0.0% markup; RL Environments &amp; Simulate
-            bill active sandbox compute + model credits + Evals.
+            calls pass through at {gatewayMarkup(data?.pricing)}; RL
+            Environments &amp; Simulate bill active sandbox compute + model
+            credits + Evals.
           </Typography>
           {storageNote && (
             <Typography
@@ -3223,9 +3283,9 @@ export default function PricingPage() {
               All usage rates
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              1 credit = $1 USD · AI Gateway direct calls are 0.0% markup · RL
-              Environments &amp; Simulate bill active sandbox compute + model
-              credits + Evals.
+              1 credit = $1 USD · AI Gateway direct calls are{" "}
+              {gatewayMarkup(data?.pricing)} · RL Environments &amp; Simulate
+              bill active sandbox compute + model credits + Evals.
             </Typography>
           </Box>
           <IconButton
