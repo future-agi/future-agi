@@ -449,11 +449,31 @@ func newKeySeedRecorder() *keySeedRecorder {
 	return &keySeedRecorder{seeds: make(map[[4]string]float64), times: make(map[[4]string]time.Time)}
 }
 
+func (r *keySeedRecorder) SeedSpendAt(org, level, key, period string, at time.Time, spend float64, models map[string]float64) bool {
+	return r.SeedSpendFloorAt(org, level, key, period, at, spend, models)
+}
+
 func (r *keySeedRecorder) SeedSpendFloorAt(org, level, key, period string, at time.Time, spend float64, _ map[string]float64) bool {
 	scope := [4]string{org, level, key, period}
 	r.seeds[scope] = spend
 	r.times[scope] = at
 	return true
+}
+
+// The recorded spend counts in Redis as soon as it is known, while the start still reads
+// the rest. Not in a counter of the default period: the start makes that with all logs.
+func TestTheFirstAnswerRaisesTheCounterOfAnotherPeriodOnly(t *testing.T) {
+	for period, want := range map[string]float64{"daily": 5, "monthly": 0} {
+		store := testTenantStore("org-1", &tenant.BudgetsConfig{Enabled: true, OrgLimit: 100, OrgPeriod: period, HardLimit: true})
+		p, ledger := New(nil, testPricing(), true, store), newKeySeedRecorder()
+		p.SetRedisBudget(ledger)
+		p.RequireSpendSeed()
+		p.SeedOrgFromSummary("org-1", &tenant.SpendSummary{Period: period, PeriodStart: budgetpkg.PeriodStart(period, time.Now()).Format(time.RFC3339),
+			Orgs: map[string]tenant.OrgSpendSummary{"org-1": {TotalSpend: 5}}})
+		if got := ledger.seeds[[4]string{"org-1", "org", "", period}]; got != want {
+			t.Errorf("%s: Redis counts %v, want %v", period, got, want)
+		}
+	}
 }
 
 func TestPerOrg_RestartRestoresNamedKeyBudgets(t *testing.T) {

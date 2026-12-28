@@ -25,6 +25,7 @@ import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import {
   isAgentInfrastructurePath,
   isGatewayPath,
+  isOmegaShellPath,
   rememberHostPath,
 } from "src/sections/omega/shell/products";
 
@@ -144,8 +145,7 @@ export default function DashboardLayout({ children }) {
 
   const { enabled: omegaEnabled } = useOmegaConsole();
   const relaxWidth =
-    relaxesMinWidth(pathname) ||
-    (omegaEnabled && isAgentInfrastructurePath(pathname));
+    relaxesMinWidth(pathname) || (omegaEnabled && isOmegaShellPath(pathname));
   const narrow = relaxWidth && !lgUp;
   const onHub = /^\/dashboard\/hub(\/|$)/.test(pathname);
   // Override the rendered layout on gateway pages; horizontal nav has no gateway destinations.
@@ -211,6 +211,9 @@ export default function DashboardLayout({ children }) {
         tabIndex={-1}
         sx={{ height: 0, flexShrink: 0, outline: "none" }}
       />
+      {/* Notices scroll with the page: above this region, whose height is the
+          window's, they would push its end out of reach. */}
+      <TwoFactorBanner />
       <HostUpdateNotice />
       <PaymentNotice />
       {children}
@@ -253,7 +256,6 @@ export default function DashboardLayout({ children }) {
             }
           />
         )}
-        <TwoFactorBanner />
         <NoWorkspaceAccessBanner />
         {!isPrototypeMode() && <CreateWorkspaceModal />}
         <ShowComponent condition={isSOSMode}>

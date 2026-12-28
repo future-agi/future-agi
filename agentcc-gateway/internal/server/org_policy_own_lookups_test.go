@@ -286,7 +286,7 @@ func TestMirrorCopyIsJudgedAsACallOnAProviderKey(t *testing.T) {
 			Routing:   &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{ZDR: true}},
 			Providers: map[string]*tenant.ProviderConfig{"shadow": {Enabled: true, APIKey: "fixture-own", ZDRAttested: attested}},
 		}
-		if refusal := (&Handlers{}).mirrorOrgRefusal(rc, org, "shadow", "m-shadow", nil); (refusal == nil) != attested {
+		if refusal := (&Handlers{}).ownKeyPolicyRefusal(rc, org, "shadow", "m-shadow", nil); (refusal == nil) != attested {
 			t.Errorf("attested %t: refusal %v", attested, refusal)
 		}
 		if got := rc.Metadata["billing_mode"]; got != billingManaged {

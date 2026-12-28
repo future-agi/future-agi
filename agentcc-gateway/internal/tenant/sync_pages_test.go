@@ -31,11 +31,10 @@ type pagedControlPlane struct {
 	configs map[string]string
 	unbuilt []string // orgs named in unbuilt_org_ids of their page
 	perPage int
-	// before runs before page n (from 1, per load) is answered. It may answer
-	// itself and return true.
+	// before runs before page n (from 1) is answered, each time it is asked
+	// for. It may answer itself and return true.
 	before   func(n int, w http.ResponseWriter, r *http.Request) bool
 	requests atomic.Int32
-	n        atomic.Int32 // the page of the current load
 }
 
 func newPagedControlPlane(t *testing.T, perPage int, configs map[string]string) *pagedControlPlane {
@@ -49,12 +48,6 @@ func newPagedControlPlane(t *testing.T, perPage int, configs map[string]string) 
 			http.Error(w, "limit must be 1 to 500", http.StatusBadRequest)
 			return
 		}
-		if q.Get("after_id") == "" {
-			cp.n.Store(0)
-		}
-		if n := cp.n.Add(1); cp.before != nil && cp.before(int(n), w, r) {
-			return
-		}
 		ids := slices.Sorted(maps.Keys(cp.configs))
 		ids = slices.Concat(ids, cp.unbuilt)
 		slices.Sort(ids)
@@ -62,7 +55,11 @@ func newPagedControlPlane(t *testing.T, perPage int, configs map[string]string) 
 		if from < len(ids) && ids[from] == q.Get("after_id") {
 			from++
 		}
-		page := ids[from:min(from+min(limit, cp.perPage), len(ids))]
+		perPage := min(limit, cp.perPage)
+		if cp.before != nil && cp.before(from/perPage+1, w, r) {
+			return
+		}
+		page := ids[from:min(from+perPage, len(ids))]
 		result, unbuilt := map[string]json.RawMessage{}, []string{}
 		for _, id := range page {
 			if slices.Contains(cp.unbuilt, id) {
@@ -108,6 +105,15 @@ func requireVersions(t *testing.T, s *Store, want map[string]int) {
 	}
 }
 
+// shortenPageRetry makes the wait before a failed page is asked for again
+// test-sized.
+func shortenPageRetry(t *testing.T) {
+	t.Helper()
+	saved := orgSyncPageRetryWait
+	orgSyncPageRetryWait = time.Millisecond
+	t.Cleanup(func() { orgSyncPageRetryWait = saved })
+}
+
 func loadPages(cp *pagedControlPlane, s *Store) error {
 	return SyncFromControlPlane(context.Background(), cp.URL, "token", s)
 }
@@ -134,10 +140,11 @@ func TestOrgSync_LoadsEveryPage(t *testing.T) {
 	}
 }
 
-// Whatever is wrong with page 3 of 5, the load fails and the store does not
+// Whatever stays wrong with page 3 of 5, the load fails and the store does not
 // change: the orgs of pages 1 and 2 are not half-applied, an org the pages
 // leave out is not dropped. The next load applies all of it.
 func TestOrgSync_AFailedPageLeavesTheStoreAsItWas(t *testing.T) {
+	shortenPageRetry(t)
 	answer := func(body string) func(http.ResponseWriter) {
 		return func(w http.ResponseWriter) { fmt.Fprint(w, body) }
 	}
@@ -196,6 +203,204 @@ func TestOrgSync_AFailedPageLeavesTheStoreAsItWas(t *testing.T) {
 				t.Fatal("a load that succeeded does not count as loaded")
 			}
 		})
+	}
+}
+
+// A page that fails is asked for again, not the pages before it, and the load
+// then applies every org.
+func TestOrgSync_AsksAgainForAFailedPageOnly(t *testing.T) {
+	shortenPageRetry(t)
+	cp := newPagedControlPlane(t, 2, orgsAt(10, 2))
+	asked := map[int]int{}
+	cp.before = func(n int, w http.ResponseWriter, _ *http.Request) bool {
+		asked[n]++
+		if n == 3 && asked[n] <= orgSyncPageRetries {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	}
+	s := NewStore()
+	requireMutation(t, s.Set("org-gone", versioned(1)))
+	if err := loadPages(cp, s); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int]int{1: 1, 2: 1, 3: 1 + orgSyncPageRetries, 4: 1, 5: 1}; !maps.Equal(asked, want) {
+		t.Errorf("requests for each page = %v, want %v", asked, want)
+	}
+	want := map[string]int{}
+	for id := range orgsAt(10, 2) {
+		want[id] = 2
+	}
+	requireVersions(t, s, want)
+}
+
+// Only a failure that may be gone at the next try is worth one.
+func TestOrgSync_AsksAgainOnlyForWhatCanPass(t *testing.T) {
+	shortenPageRetry(t)
+	saved := syncHTTPClient
+	// On a connection used before, net/http itself asks again when no answer comes.
+	syncHTTPClient = &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	t.Cleanup(func() { syncHTTPClient = saved })
+	status := func(code int) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	answer := func(body string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, body) }
+	}
+	for _, tc := range []struct {
+		name   string
+		page2  func(http.ResponseWriter, *http.Request)
+		passes bool
+	}{
+		{"no answer", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }, true},
+		{"a cut connection", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			fmt.Fprint(w, `{"status":true`)
+		}, true},
+		{"a timeout", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, true},
+		{"500", status(500), true},
+		{"503", status(503), true},
+		{"429", status(429), true},
+		{"400", status(400), false},
+		{"401", status(401), false},
+		{"403", status(403), false},
+		{"not JSON", answer(`<html>`), false},
+		{"status false", answer(`{"status":false,"result":{}}`), false},
+		{"no result", answer(`{"status":true}`), false},
+		{"over the page limit", answer(strings.Repeat(" ", orgSyncPageMaxBytes+1)), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp := newPagedControlPlane(t, 2, orgsAt(4, 2))
+			var asked atomic.Int32
+			cp.before = func(n int, w http.ResponseWriter, r *http.Request) bool {
+				if n != 2 || asked.Add(1) > 1 {
+					return false
+				}
+				tc.page2(w, r)
+				return true
+			}
+			err := loadPages(cp, NewStore())
+			if want := map[bool]int32{true: 2, false: 1}[tc.passes]; (err == nil) != tc.passes || asked.Load() != want {
+				t.Errorf("page 2 was asked for %d times (err = %v), want %d", asked.Load(), err, want)
+			}
+		})
+	}
+}
+
+// A failed first page has no page before it to keep: the caller's own schedule
+// tries the load again.
+func TestOrgSync_AFailedFirstPageIsLeftToTheCaller(t *testing.T) {
+	shortenPageRetry(t)
+	cp := newPagedControlPlane(t, 2, orgsAt(4, 2))
+	cp.before = func(_ int, w http.ResponseWriter, _ *http.Request) bool {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	if err := loadPages(cp, NewStore()); err == nil || !strings.Contains(err.Error(), "page 1") {
+		t.Fatalf("err = %v, want page 1 to fail", err)
+	}
+	if n := cp.requests.Load(); n != 1 {
+		t.Errorf("asked %d times, want once", n)
+	}
+}
+
+// What is pushed while a failed page waits for its next try stays: the pages
+// read before it may predate the push.
+func TestOrgSync_KeepsWhatWasPushedWhileAPageIsTriedAgain(t *testing.T) {
+	shortenPageRetry(t)
+	cp := newPagedControlPlane(t, 2, orgsAt(6, 2))
+	s := NewStore()
+	failed := false
+	cp.before = func(n int, w http.ResponseWriter, _ *http.Request) bool {
+		if n != 2 || failed {
+			return false
+		}
+		failed = true
+		requireMutation(t, s.Set("org-001", versioned(3)))    // its page was read
+		requireMutation(t, s.Set("org-000new", versioned(1))) // on no page
+		requireMutation(t, s.Delete("org-002"))
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	if err := loadPages(cp, s); err != nil {
+		t.Fatal(err)
+	}
+	requireVersions(t, s, map[string]int{"org-000new": 1, "org-001": 3, "org-003": 2, "org-004": 2, "org-005": 2, "org-006": 2})
+}
+
+// Shutdown ends the wait before a page's next try.
+func TestOrgSync_ShutdownEndsTheWaitForAFailedPage(t *testing.T) {
+	saved := orgSyncPageRetryWait
+	orgSyncPageRetryWait = time.Hour
+	t.Cleanup(func() { orgSyncPageRetryWait = saved })
+	cp := newPagedControlPlane(t, 2, orgsAt(4, 2))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	failed := make(chan struct{})
+	cp.before = func(n int, w http.ResponseWriter, _ *http.Request) bool {
+		if n != 2 {
+			return false
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		close(failed)
+		return true
+	}
+	s := NewStore()
+	done := make(chan error, 1)
+	go func() { done <- SyncFromControlPlane(ctx, cp.URL, "", s) }()
+	<-failed
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || s.Count() != 0 {
+			t.Fatalf("err = %v with %d orgs stored, want a failed load", err, s.Count())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the load still waits after its context ended")
+	}
+}
+
+// Pages that are each in size do not add up to an endless load. One over the
+// limit fails with an error in the log and leaves every stored org as it was:
+// also those on the pages it did not read.
+func TestOrgSync_ALoadOverTheTotalSizeDropsNoOrg(t *testing.T) {
+	logs := recordLogs(t)
+	if limit := config.DefaultOrgSyncMaxBytes; limit <= orgSyncWarnBytes || limit/orgSyncPageMaxBytes >= maxOrgSyncPages {
+		t.Errorf("the default limit of %d bytes is not between the warning and %d full pages", limit, maxOrgSyncPages)
+	}
+	cp := newPagedControlPlane(t, 1, orgsAt(10, 2))
+	s := NewStore()
+	before := map[string]int{"org-001": 1, "org-009": 1, "org-gone": 1}
+	for id, v := range before {
+		requireMutation(t, s.Set(id, versioned(v)))
+	}
+
+	s.SetOrgSyncMaxBytes(300) // about three of the ten pages
+	const tooLarge = "control plane sync: the org configs are too large to load, keeping the ones this gateway has"
+	if err := loadPages(cp, s); err == nil || !strings.Contains(err.Error(), "larger than 300 bytes together") {
+		t.Fatalf("err = %v, want the total size named", err)
+	}
+	if n := cp.requests.Load(); n < 2 || n > 5 {
+		t.Errorf("asked for %d pages, want the load to stop at the limit", n)
+	}
+	requireVersions(t, s, before)
+	if s.OrgConfigsLoaded() {
+		t.Error("a load over the limit counts as loaded")
+	}
+	if n := logs.count(slog.LevelError, tooLarge); n != 1 {
+		t.Errorf("logged %d errors, want 1", n)
+	}
+	if got := logs.attrs(slog.LevelError, tooLarge, "setting"); !slices.Equal(got, []string{"control_plane.org_sync_max_bytes"}) {
+		t.Errorf("the error names the setting %q", got)
+	}
+
+	s.SetOrgSyncMaxBytes(3000) // a raised limit lets the same load through
+	if err := loadPages(cp, s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Count() != 10 || s.Get("org-gone") != nil {
+		t.Errorf("%d orgs after a load within the limit, want 10", s.Count())
 	}
 }
 
@@ -325,8 +530,9 @@ func TestOrgSync_StopsAtThePageCap(t *testing.T) {
 	}
 }
 
-// One page that hangs fails the load at the page deadline.
+// One page that hangs every time fails the load at the page deadline.
 func TestOrgSync_AHungPageFailsTheLoad(t *testing.T) {
+	shortenPageRetry(t)
 	saved := syncHTTPClient
 	if saved.Timeout != orgSyncPageTimeout {
 		t.Errorf("the sync client's timeout is %v, want %v for each page", saved.Timeout, orgSyncPageTimeout)

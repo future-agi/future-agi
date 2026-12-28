@@ -10,6 +10,7 @@ import { useAddPick, useHubMe, useRemovePick, useReviewPicks } from "./api/queri
 import { formatDate, mondayOf } from "./lib/format";
 import { HubEmpty, HubError, HubSection, HubSkeletonCards } from "./components/HubStates";
 import MaintainerGate from "./components/MaintainerGate";
+import { NO_ANSWER, problemText } from "./components/PublisherSettings";
 
 // Weekly maintainer picks (SPEC §6.4): at most 6 a week, each with a 20–140
 // character why that the card shows.
@@ -23,6 +24,12 @@ export default function HubPicksPage() {
   const [why, setWhy] = useState("");
   const whyOk = why.trim().length >= PICK_WHY[0] && why.trim().length <= PICK_WHY[1];
   const rows = picks.data || [];
+  // A pick another maintainer already removed answers 404: the list is read
+  // again, so the row goes away and the message says why.
+  const removePick = (id) =>
+    remove.mutate(id, {
+      onError: (error) => error.status === 404 && picks.refetch(),
+    });
   return (
     <MaintainerGate title="Maintainer picks" documentTitle="Picks" description="The strip at the top of the Hub, at most six a week." testId="hub-picks-admin">
       <HubSection title="Add a pick">
@@ -38,6 +45,13 @@ export default function HubPicksPage() {
           </Button>
         </Box>
       </HubSection>
+      {remove.isError && (
+        <Alert severity={remove.error.status === 404 ? "info" : "error"}>
+          {remove.error.status === 404
+            ? "That pick was already removed. This is the current list."
+            : problemText(remove.error, `The pick was not removed. ${NO_ANSWER}`)}
+        </Alert>
+      )}
       {picks.isLoading ? (
         <HubSkeletonCards count={2} />
       ) : picks.isError ? (
@@ -52,7 +66,7 @@ export default function HubPicksPage() {
                 <Typography typography="s1" fontWeight={600}>{pick.entry}</Typography>
                 <Typography typography="s2" color="text.secondary">{`Week of ${formatDate(pick.week)} · ${pick.why}`}</Typography>
               </Box>
-              <Button size="small" color="error" disabled={remove.isPending} onClick={() => remove.mutate(pick.id)}>Remove</Button>
+              <Button size="small" color="error" disabled={remove.isPending} onClick={() => removePick(pick.id)}>Remove</Button>
             </Box>
           ))}
         </Box>

@@ -430,7 +430,7 @@ func TestVertexOAuthErrorOmittedAcrossAllProviderMethods(t *testing.T) {
 		defer upstream.Close()
 
 		p := newVertexProviderWithMetadata(t, upstream)
-		body, status, err := p.GenerateContent(context.Background(), "gemini-2.5-flash", []byte(`{}`), nil)
+		body, status, _, err := p.GenerateContent(context.Background(), "gemini-2.5-flash", []byte(`{}`), nil)
 		if err != nil || status != http.StatusUnauthorized || body != nil {
 			t.Fatalf("GenerateContent = (%q, %d, %v), want (nil, 401, nil)", string(body), status, err)
 		}

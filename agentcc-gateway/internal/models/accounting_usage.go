@@ -21,6 +21,7 @@ func SnapshotAccountingUsage(source *Usage) *Usage {
 		CompletionTokens:         parsed.CompletionTokens,
 		TotalTokens:              parsed.TotalTokens,
 		CacheCreationInputTokens: parsed.CacheCreationInputTokens,
+		HalfDayWriteTokens:       parsed.HalfDayWriteTokens,
 		PromptDetails:            parsed.PromptDetails,
 		CompletionDetails:        parsed.CompletionDetails,
 		CostDecimal:              parsed.CostDecimal,

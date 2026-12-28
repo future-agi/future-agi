@@ -3,6 +3,7 @@ package gemini
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -34,6 +36,9 @@ type Provider struct {
 	httpClient    *http.Client
 	slots         *admission.Limiter
 	headers       map[string]string
+	// partners serve the models of Vertex AI that are not Gemini
+	// (vertex_partner.go).
+	partners map[vertexAPI]PartnerAdapter
 }
 
 func New(id string, cfg config.ProviderConfig) (*Provider, error) {
@@ -50,13 +55,13 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 		poolSize = admission.DefaultConnPoolSize
 	}
 
-	transport := &http.Transport{
+	transport := answer.Transport(&http.Transport{
 		MaxIdleConns:        poolSize,
 		MaxIdleConnsPerHost: poolSize,
 		IdleConnTimeout:     90 * time.Second,
 		ForceAttemptHTTP2:   true,
 		DialContext:         cfg.DialContext,
-	}
+	})
 
 	baseURL := strings.TrimRight(cfg.BaseURL, "/")
 
@@ -152,6 +157,9 @@ func vertexMultiRegionURL(base string) bool {
 }
 func (p *Provider) ID() string { return p.id }
 
+// Address is where the requests go, for what is remembered of it.
+func (p *Provider) Address() string { return p.baseURL }
+
 // PriceTableName is "vertex_ai" on Vertex AI and "gemini" on the Gemini API,
 // the names the price table keys each one's models under
 // (providers.PriceTableNamer).
@@ -175,7 +183,10 @@ func priceTableName(vertexAI bool) string {
 // UpstreamModelName is the id every translated call sends the host for
 // model (providers.UpstreamModelNamer). The native GenAI pass-through sends
 // the model it is given as it is.
-func (p *Provider) UpstreamModelName(model string) string { return resolveModelName(model) }
+func (p *Provider) UpstreamModelName(model string) string {
+	_, name := p.modelTarget(model)
+	return name
+}
 
 // ClientTimeout reports the timeout on this provider's HTTP client. It bounds
 // the whole exchange, a streamed body included, so it is a hard ceiling on any
@@ -263,15 +274,57 @@ func (p *Provider) acquireSemaphore(ctx context.Context) error {
 	return p.slots.Acquire(ctx)
 }
 
-func (p *Provider) releaseSemaphore() {
-	p.slots.Release()
+func (p *Provider) releaseSemaphore(ctx context.Context) {
+	p.slots.Release(ctx)
 }
 
 // Admission is the instance's upstream slots (providers.SlotHolder).
 func (p *Provider) Admission() *admission.Limiter { return p.slots }
 
+// AddsSchema reports whether the schema of the answer goes out in another field than
+// before, AddsToolSchemas whether that of a function does with more than before, and
+// AddsParts whether a tool result does (server/added_parts.go).
+func (p *Provider) AddsSchema(req *models.ChatCompletionRequest) bool {
+	schema := models.AnswerSchema(req.ResponseFormat)
+	return schema != nil && p.ServesNativeGenAI(req.Model) && !genaifmt.FitsResponseSchema(schema)
+}
+
+func (p *Provider) AddsToolSchemas(req *models.ChatCompletionRequest) bool {
+	return p.ServesNativeGenAI(req.Model) && slices.ContainsFunc(req.Tools, func(t models.Tool) bool {
+		return t.IsFunction() && len(t.Function.Parameters) > 0 && req.SaysMoreToGemini(t.Function.Parameters)
+	})
+}
+
+// SentTools is req with the schemas of its functions as model is sent them here, for what
+// they cost.
+func (p *Provider) SentTools(model string, req *models.ChatCompletionRequest) *models.ChatCompletionRequest {
+	if !p.ServesNativeGenAI(model) {
+		return req
+	}
+	return models.WithGeminiToolSchemas(req)
+}
+
+func (p *Provider) AddsParts(req *models.ChatCompletionRequest) models.Added {
+	api, model := p.modelTarget(req.Model)
+	if api == vertexGemini {
+		return models.AddsParts(models.RouteGemini, req)
+	}
+	partner, ok := p.partners[api].(interface {
+		AddsParts(*models.ChatCompletionRequest) models.Added
+	})
+	if !ok {
+		return models.AddsNothing
+	}
+	asked := *req
+	asked.Model = model
+	return partner.AddsParts(&asked)
+}
+
 // ChatRouteDrops reports drops only for an otherwise valid Gemini attempt.
 func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.ChatRoute, []string) {
+	if req != nil && !p.ServesNativeGenAI(req.Model) {
+		return "", nil
+	}
 	if req == nil || rejectUnsupportedTools(req.Tools, false) != nil {
 		return models.RouteGemini, nil
 	}
@@ -279,7 +332,19 @@ func (p *Provider) ChatRouteDrops(req *models.ChatCompletionRequest) (models.Cha
 	if err != nil {
 		return models.RouteGemini, nil
 	}
-	return models.RouteGemini, models.GeminiOmittedParams(prepared)
+	drops := models.GeminiOmittedParams(prepared)
+	// The choice of a function leaves the custom tools out of prepared already.
+	if models.HasCustomTool(req.Tools) && !slices.Contains(drops, "custom_tools") {
+		drops = append(drops, "custom_tools")
+	}
+	if fitLevel(buildThinkingConfig(prepared.Extra, false), resolveModelName(prepared.Model), p.vertexAI) {
+		name := "reasoning_effort"
+		if prepared.TranslatedFrom == "anthropic" {
+			name = "thinking" // the field of a Messages client
+		}
+		drops = append(drops, name)
+	}
+	return models.RouteGemini, drops
 }
 
 func logToolPolicyDrops(req *models.ChatCompletionRequest) {
@@ -288,9 +353,25 @@ func logToolPolicyDrops(req *models.ChatCompletionRequest) {
 	}
 }
 
+// LackedTool is the refusal of a request for its custom tools, which Gemini does not have:
+// one with no other tool, a call of one in the history, or a choice that allows only them.
+func (p *Provider) LackedTool(req *models.ChatCompletionRequest) error {
+	if !p.ServesNativeGenAI(req.Model) {
+		return nil
+	}
+	if err := rejectUnsupportedTools(req.Tools, false); err != nil {
+		return common.LackedTool(err)
+	}
+	_, err := prepareToolRequest(req)
+	return common.LackedTool(err)
+}
+
 // prepareToolRequest selects the callable declarations before checking their
 // schemas. Translation receives that same set; retries keep the caller's tools.
 func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompletionRequest, error) {
+	if err := cmp.Or(common.RefuseCustomCalls("gemini", req), common.RefuseCustomChoice("gemini", req)); err != nil {
+		return nil, err
+	}
 	for _, tool := range req.Tools {
 		if !tool.IsFunction() && tool.HasNonDirectCallerPolicy() {
 			return nil, models.ErrToolRefusal("unsupported_tool_policy", "gemini cannot enforce allowed_callers")
@@ -317,6 +398,9 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 		if err != nil {
 			return nil, models.ErrToolRefusal("invalid_tool_choice", err.Error())
 		}
+		if common.OnlyCustomTools(prepared.Tools) {
+			return nil, common.ErrNoCustomTools("gemini")
+		}
 	} else {
 		prepared.Tools = slices.Clone(req.Tools)
 	}
@@ -335,7 +419,7 @@ func prepareToolRequest(req *models.ChatCompletionRequest) (*models.ChatCompleti
 			tool := &prepared.Tools[i]
 			fn := &tool.Function
 			if tool.IsFunction() && fn.Strict != nil && *fn.Strict && len(fn.Parameters) != 0 {
-				fn.Parameters = normalizeToolSchema(fn.Parameters)
+				fn.Parameters, _ = req.GeminiTool(fn.Parameters)
 			}
 		}
 		return &prepared, nil
@@ -422,6 +506,9 @@ func enforcesSchemas(req *models.ChatCompletionRequest) bool {
 
 // ChatCompletion sends a non-streaming request to Gemini.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.chatPartner(ctx, req, api, model)
+	}
 	if err := RejectUnsupportedTools(req.Tools); err != nil {
 		return nil, err
 	}
@@ -433,9 +520,10 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	gr, model := translateRequest(req)
+	fitThinking(gr, model, p.vertexAI)
 
 	body, err := json.Marshal(gr)
 	if err != nil {
@@ -469,7 +557,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
 		return nil, common.ReadError(err, resp.StatusCode, "gemini: reading response")
 	}
@@ -488,7 +576,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	var gr2 geminiResponse
-	if err := json.Unmarshal(respBody, &gr2); err != nil {
+	if err := answer.Unmarshal(ctx, respBody, &gr2); err != nil {
 		return nil, models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing response: %v", err))
 	}
 
@@ -530,11 +618,15 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 	if data.Len() == 0 {
 		return "", io.EOF
 	}
-	return strings.TrimSuffix(data.String(), "\n"), nil
+	event := strings.TrimSuffix(data.String(), "\n")
+	return event, answer.Check(event)
 }
 
 // StreamChatCompletion sends a streaming request to Gemini.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
+	if api, model := p.modelTarget(req.Model); api != vertexGemini {
+		return p.streamPartner(ctx, req, api, model)
+	}
 	// Capture routing fields before returning, not after the goroutine waits
 	// for admission. Nested payloads remain read-only for the call's lifetime.
 	snapshot := *req
@@ -561,9 +653,10 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			errs <- err
 			return
 		}
-		defer p.releaseSemaphore()
+		defer p.releaseSemaphore(ctx)
 
 		gr, model := translateRequest(req)
+		fitThinking(gr, model, p.vertexAI)
 
 		body, err := json.Marshal(gr)
 		if err != nil {
@@ -593,7 +686,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
-		resp, err := p.httpClient.Do(httpReq)
+		resp, err := common.DoStream(p.httpClient, httpReq)
 		if err != nil {
 			if common.TimedOut(ctx, err) {
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
@@ -629,10 +722,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner.Buffer(make([]byte, 0, 64*1024), maxStreamData+len("data: \r\n"))
 
 		state := newStreamState(model)
+		sent := false
 
 		for {
 			data, err := nextStreamData(scanner)
 			if err != nil {
+				// Its finish reason ends the stream below, so none has come. A stream
+				// that ends before any chunk is the server's to judge.
+				if err == io.EOF && ctx.Err() == nil && sent {
+					errs <- models.ErrStreamEnded("upstream stream ended before completing")
+				}
 				if err != io.EOF && ctx.Err() == nil {
 					if errors.Is(err, errStreamDataTooLarge) || errors.Is(err, bufio.ErrTooLong) {
 						errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: stream read: %v", err))
@@ -646,28 +745,17 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				continue
 			}
 
-			// A failing upstream sends an error object in place of a chunk. Read it
-			// through parseStreamError/parseError so Vertex bodies that echo the
-			// bearer token are withheld, and drop a token the upstream rejected.
-			if apiErr := parseStreamError(data, p.apiKey, sentSecret); apiErr != nil || isStreamErrorEvent(data) {
-				if apiErr == nil {
-					apiErr = p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
-					apiErr.ProviderStatus = 0
-					apiErr.ProviderRejected = true
-				} else if strings.TrimSpace(sentSecret) != "" {
-					if withheld := p.parseError(http.StatusBadGateway, []byte(data), sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
-						withheld.ProviderRejected = true
-						apiErr = withheld
-					}
-				}
-				if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
-					p.tokenProvider.Invalidate(sentToken(httpReq))
-				}
+			// A failing upstream sends an error object in place of a chunk.
+			if apiErr := p.errorEvent(data, sentSecret); apiErr != nil {
 				errs <- apiErr
 				return
 			}
 
-			chunk, err := state.parseStreamData(data)
+			var chunk *models.StreamChunk
+			answer.EventInTurn(ctx, len(data), func() { chunk, err = state.parseStreamData(data) })
+			if state.begun {
+				models.StreamStarted(ctx)
+			}
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {
@@ -691,6 +779,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				}
 				select {
 				case chunks <- *chunk:
+					sent = true
 				case <-ctx.Done():
 					return
 				}
@@ -701,6 +790,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					cancelUpstream()
 					return
 				}
+				answer.Taken(ctx, chunks, len(data))
 			}
 		}
 	}()
@@ -717,17 +807,17 @@ func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error)
 // --- GenAINativeProvider implementation (native Google GenAI pass-through) ---
 
 // GenerateContent sends a raw Google GenAI generateContent request.
-func (p *Provider) GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) GenerateContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "generateContent", reqBody, headers)
 }
 
 // GenAICountTokens sends a raw Google GenAI countTokens request.
-func (p *Provider) GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) GenAICountTokens(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "countTokens", reqBody, headers)
 }
 
 // EmbedContent sends a raw Google GenAI embedContent request.
-func (p *Provider) EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+func (p *Provider) EmbedContent(ctx context.Context, model string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	return p.doGenAIRequest(ctx, model, "embedContent", reqBody, headers)
 }
 
@@ -742,16 +832,16 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		return nil, 0, models.ErrInternal("gemini: streaming request could not be built")
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
 	sentSecret := sentToken(httpReq)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := common.DoStream(p.httpClient, httpReq)
 	if err != nil {
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: streaming request timed out")
 		}
@@ -760,7 +850,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
-		p.releaseSemaphore()
+		p.releaseSemaphore(ctx)
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentSecret)
 		}
@@ -770,7 +860,9 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 				return nil, resp.StatusCode, withheld
 			}
 		}
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal := common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey, sentSecret)
+		refusal.RetryAfter = strings.TrimSpace(resp.Header.Get("Retry-After"))
+		return nil, resp.StatusCode, refusal
 	}
 
 	body := resp.Body
@@ -778,21 +870,22 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		body = newVertexSSEFilter(body, p, sentSecret)
 	}
 
-	return &semaphoreReadCloser{ReadCloser: body, release: p.releaseSemaphore}, resp.StatusCode, nil
+	return &semaphoreReadCloser{ReadCloser: body, release: func() { p.releaseSemaphore(ctx) }}, resp.StatusCode, nil
 }
 
-// doGenAIRequest is a shared helper for non-streaming native GenAI requests.
-func (p *Provider) doGenAIRequest(ctx context.Context, model string, action string, reqBody []byte, headers map[string]string) ([]byte, int, error) {
+// doGenAIRequest is a shared helper for non-streaming native GenAI requests. The
+// headers are the answer's: Retry-After goes back to the caller of a refused call.
+func (p *Provider) doGenAIRequest(ctx context.Context, model string, action string, reqBody []byte, headers map[string]string) ([]byte, int, http.Header, error) {
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
-	defer p.releaseSemaphore()
+	defer p.releaseSemaphore(ctx)
 
 	url := p.buildNativeURL(model, action)
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, 0, models.ErrInternal("gemini: native request could not be built")
+		return nil, 0, nil, models.ErrInternal("gemini: native request could not be built")
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
@@ -801,15 +894,15 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
-			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
+			return nil, 0, nil, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
-		return nil, 502, models.ErrUpstreamProvider(0, "gemini: native request failed: "+common.NativeRelayFailure(err))
+		return nil, 502, nil, models.ErrUpstreamProvider(0, "gemini: native request failed: "+common.NativeRelayFailure(err))
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
+	respBody, err := answer.Read(ctx, resp, 10*1024*1024)
 	if err != nil {
-		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
+		return nil, resp.StatusCode, nil, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
@@ -817,7 +910,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		}
 		if strings.TrimSpace(sentSecret) != "" {
 			if withheld := p.parseError(resp.StatusCode, respBody, sentSecret); withheld != nil && withheld.InspectedUpstreamRejection() != nil {
-				return nil, resp.StatusCode, nil
+				return nil, resp.StatusCode, resp.Header, nil
 			}
 		}
 		// The adapter's own keys go first, exactly: the shared patterns do not
@@ -827,7 +920,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 
-	return respBody, resp.StatusCode, nil
+	return respBody, resp.StatusCode, resp.Header, nil
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests. The
@@ -974,3 +1067,16 @@ func (p *Provider) Close() error {
 	p.httpClient.CloseIdleConnections()
 	return nil
 }
+
+// OutputLimitVendor implements providers.OutputLimitVendor.
+func (p *Provider) OutputLimitVendor() string {
+	if googleVertexEndpoint(p.baseURL) {
+		return "google"
+	}
+	return common.VendorAt(p.baseURL, "google", "generativelanguage.googleapis.com")
+}
+
+// DocumentsAnswerSchemas implements providers.DocumentsAnswerSchemas:
+// https://ai.google.dev/gemini-api/docs/structured-output
+// https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/control-generated-output
+func (p *Provider) DocumentsAnswerSchemas() bool { return p.OutputLimitVendor() != "" }

@@ -1,6 +1,7 @@
 package modeldb
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -57,6 +58,10 @@ type liteLLMEntry struct {
 	Read512k      *float64     `json:"cache_read_input_token_cost_above_512k_tokens"`
 	Write512k     *float64     `json:"cache_creation_input_token_cost_above_512k_tokens"`
 	Tiers         []promptTier `json:"tiered_pricing"`
+
+	// OpenAI's longer write lifetime, in the place of Anthropic's hour.
+	HalfDayWrite     *float64 `json:"cache_creation_input_token_cost_above_12hr"`
+	HalfDayWrite272k *float64 `json:"cache_creation_input_token_cost_above_12hr_above_272k_tokens"`
 
 	InputCostPerToken               float64  `json:"input_cost_per_token"`
 	OutputCostPerToken              float64  `json:"output_cost_per_token"`
@@ -133,8 +138,12 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		mode := mapMode(entry.Mode)
+		billed := mode // a classifier is called and priced as a chat model
 		if mode == ModeChat && IsSafetyClassifierModel(key) {
 			mode = ModeModeration
+		}
+		if mode == ModeChat && isRealtimeAPIModel(key) {
+			mode, billed = ModeRealtime, ModeRealtime
 		}
 
 		if strict && !statesRate(rawEntry) {
@@ -146,9 +155,9 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 		}
 
 		if zero != nil {
-			if mode == ModeChat || mode == ModeEmbedding {
+			if billed == ModeChat || billed == ModeEmbedding || billed == ModeRealtime {
 				state := priceNonzero
-				if isZeroPricing(mode, entry) {
+				if isZeroPricing(billed, entry) {
 					state = declaredPrice(rawEntry, nil)
 				}
 				zero[key] = priceDeclaration{raw: rawEntry, state: state, readRate: entry.CacheReadInputTokenCost}
@@ -178,7 +187,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				CachedInputPerToken: rateOr(entry.CacheReadInputTokenCost, 0),
 				cachedInputSet:      entry.CacheReadInputTokenCost != nil,
 				writeRate:           entry.CacheWriteInputTokenCost,
-				hourWriteRate:       entry.HourWriteInputTokenCost,
+				hourWriteRate:       cmp.Or(entry.HourWriteInputTokenCost, entry.HalfDayWrite),
 				tiers:               entry.promptTiers(),
 				BatchInputPerToken:  entry.InputCostPerTokenBatches,
 				BatchOutputPerToken: entry.OutputCostPerTokenBatches,
@@ -201,7 +210,7 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 				AudioInput:        entry.SupportsAudioInput,
 				AudioOutput:       entry.SupportsAudioOutput,
 				PDFInput:          entry.SupportsPDFInput,
-				Streaming:         mode == ModeChat,
+				Streaming:         mode == ModeChat || mode == ModeRealtime,
 				ResponseSchema:    stated(entry.SupportsResponseSchema),
 				SystemMessages:    entry.SupportsSystemMessages,
 				PromptCaching:     entry.SupportsPromptCaching,
@@ -215,8 +224,10 @@ func loadLiteLLM(data []byte, strict bool, zero priceDeclarations) (map[string]*
 			Regions:         entry.SupportedRegions,
 		}
 
+		m.Pricing.serviceTiers = parseServiceTiers(key, rawEntry, m.Pricing)
 		models[key] = m
 	}
+	shareServiceTiers(models)
 
 	slog.Info("parsed litellm pricing data", "loaded", len(models), "skipped", skipped)
 	return models, nil
@@ -227,12 +238,22 @@ func stated(flag *bool) bool {
 	return flag != nil && *flag
 }
 
+// isRealtimeAPIModel is for OpenAI's Realtime models that the price table lists as chat.
+// It is asked for the table's own names only: elsewhere the word can be in any name.
+func isRealtimeAPIModel(key string) bool {
+	name := key[strings.LastIndexByte(key, '/')+1:]
+	return strings.HasPrefix(name, "gpt-4o-realtime-preview") || strings.HasPrefix(name, "gpt-4o-mini-realtime-preview") ||
+		strings.HasPrefix(name, "gpt-realtime")
+}
+
 func mapMode(s string) ModelMode {
 	switch s {
 	case "chat", "completion":
 		return ModeChat
 	case "embedding":
 		return ModeEmbedding
+	case "realtime":
+		return ModeRealtime
 	case "image_generation", "image_edit":
 		return ModeImageGeneration
 	case "audio_transcription":
@@ -311,7 +332,7 @@ func (e *liteLLMEntry) promptTiers() []promptTier {
 	tiers = appendFlatTier(tiers, 128_000, e.Input128k, e.Output128k, e.Read128k, e.Write128k, nil)
 	tiers = appendFlatTier(tiers, 200_000, e.Input, e.Output, e.Read, e.Write, e.HourWrite)
 	tiers = appendFlatTier(tiers, 256_000, e.Input256k, e.Output256k, e.Read256k, e.Write256k, nil)
-	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, nil)
+	tiers = appendFlatTier(tiers, 272_000, e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite272k)
 	tiers = appendFlatTier(tiers, 512_000, e.Input512k, e.Output512k, e.Read512k, e.Write512k, nil)
 	return append(tiers, e.Tiers...)
 }
@@ -330,7 +351,7 @@ func (e *liteLLMEntry) rates() []*float64 {
 		e.Input100k, e.Output100k, e.Read100k, e.Write100k, e.HourWrite100k,
 		e.Input128k, e.Output128k, e.Read128k, e.Write128k,
 		e.Input256k, e.Output256k, e.Read256k, e.Write256k,
-		e.Input272k, e.Output272k, e.Read272k, e.Write272k,
+		e.Input272k, e.Output272k, e.Read272k, e.Write272k, e.HalfDayWrite, e.HalfDayWrite272k,
 		e.Input512k, e.Output512k, e.Read512k, e.Write512k,
 	}
 	for _, t := range e.Tiers {
@@ -373,7 +394,7 @@ func statesRate(raw json.RawMessage) bool {
 
 func isZeroPricing(mode ModelMode, entry liteLLMEntry) bool {
 	switch mode {
-	case ModeChat:
+	case ModeChat, ModeRealtime:
 		return entry.InputCostPerToken == 0
 	case ModeEmbedding:
 		return entry.InputCostPerToken == 0 && entry.OutputCostPerToken == 0

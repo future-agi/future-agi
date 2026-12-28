@@ -51,7 +51,7 @@ type recordingShared struct {
 	usd            float64
 }
 
-func (r *recordingShared) RecordSpend(_, _, _, period, _ string, cost float64) (float64, bool) {
+func (r *recordingShared) RecordSpendOnce(_, _, _, _, period, _ string, cost float64) (float64, bool) {
 	r.periods = append(r.periods, period)
 	if !r.up || r.recordDown {
 		return -1, false
@@ -191,4 +191,9 @@ func TestBudgetRefusalMessageDistinguishesUnreadableFromSpent(t *testing.T) {
 			t.Errorf("spent_%s: message %q must not contain %q", period, err.Message, "cannot be read")
 		}
 	}
+}
+
+func (r *recordingShared) RecordLateSpend(id, org, level, key, period, model string, cost float64) bool {
+	_, ok := r.RecordSpendOnce(id, org, level, key, period, model, cost)
+	return ok
 }

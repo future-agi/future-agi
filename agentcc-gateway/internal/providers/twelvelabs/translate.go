@@ -259,6 +259,14 @@ type embedResponse struct {
 	TextEmbedding *struct {
 		Segments []embedSegment `json:"segments"`
 	} `json:"text_embedding,omitempty"`
+	Usage *embedUsage `json:"usage,omitempty"`
+}
+
+type embedUsage struct {
+	Tokens       int `json:"tokens,omitempty"`
+	PromptTokens int `json:"prompt_tokens,omitempty"`
+	InputTokens  int `json:"input_tokens,omitempty"`
+	TotalTokens  int `json:"total_tokens,omitempty"`
 }
 
 type embedSegment struct {
@@ -273,6 +281,30 @@ func (e *embedResponse) firstFloatVector() []float64 {
 		return nil
 	}
 	return e.TextEmbedding.Segments[0].Float
+}
+
+// reportedTokenCount returns the upstream-reported token count and true when
+// present and positive, or (0, false) when the upstream response omits usage.
+func (e *embedResponse) reportedTokenCount() (int, bool) {
+	if e.Usage != nil {
+		for _, count := range []int{
+			e.Usage.PromptTokens,
+			e.Usage.InputTokens,
+			e.Usage.Tokens,
+			e.Usage.TotalTokens,
+		} {
+			if count > 0 {
+				return count, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// estimateEmbeddingTokens is the larger of ~4 characters a token and ~1.3 tokens
+// a word, matching the gateway's embedding estimation heuristic.
+func estimateEmbeddingTokens(text string) int {
+	return max((utf8.RuneCountInString(text)+3)/4, len(strings.Fields(text))*13/10)
 }
 
 // parseEmbeddingInput parses an OpenAI embedding input (string or []string).

@@ -214,6 +214,44 @@ describe("CallLogsGrid empty voice project", () => {
     );
   });
 
+  it("says the provider rejected the API key when sync_health reports auth_failed", () => {
+    providerListState.response = providerList(
+      provider({
+        provider: "vapi",
+        sync_health: {
+          status: "error",
+          last_error_code: "auth_failed",
+          last_error_at: "2026-12-23T12:00:00Z",
+        },
+      }),
+    );
+    simulationAgentsState.data = [
+      { id: "agent-1", observability_project_id: "project-1" },
+    ];
+
+    renderProject();
+
+    expect(screen.getByText(KEY_REJECTED_COPY)).toBeInTheDocument();
+    expect(screen.getByText(FETCH_COPY)).toBeInTheDocument();
+  });
+
+  it("does not show API key rejected copy for non-auth sync_health errors", () => {
+    providerListState.response = providerList(
+      provider({
+        provider: "vapi",
+        sync_health: {
+          status: "error",
+          last_error_code: "timeout",
+          last_error_at: "2026-12-23T12:00:00Z",
+        },
+      }),
+    );
+
+    renderProject();
+
+    expect(screen.queryByText(KEY_REJECTED_COPY)).not.toBeInTheDocument();
+  });
+
   it("links to Connected agents when no agent owns the project", () => {
     providerListState.response = providerList(provider());
 

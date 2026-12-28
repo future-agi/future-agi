@@ -26,12 +26,13 @@ from datetime import UTC, datetime
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.utils import timezone
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
+from ee.usage.services.credit_gateway_sync import is_auto_reload_available
 from ee.usage.services.money_freeze import freeze_reason_for
 from tfc.settings.stripe_billing import stripe_key_mode
 
@@ -149,8 +150,60 @@ def _is_stripe_live_configured() -> bool:
     return stripe_key_mode(getattr(settings, "STRIPE_SECRET_KEY", None)) == "live"
 
 
-def claim_auto_topup(org: Organization):
+def _may_charge(account: ManagedCreditAccount, now: datetime) -> bool:
+    """Whether the settings, the consent, a freeze and today's caps allow one
+    more charge, whatever the balance is. Call with the account row locked."""
     from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
+
+    # No current receipt, no charge. A database error propagates and aborts;
+    # it never charges.
+    if not has_current_auto_reload_consent(account):
+        return False
+    if not account.autoreload_enabled:
+        return False
+    amount = account.autoreload_amount_micros
+    if (
+        account.autoreload_threshold_micros is None
+        or not amount
+        or not account.autoreload_payment_method_id
+    ):
+        return False
+    count_cap = account.autoreload_daily_count_cap
+    amount_cap = account.autoreload_daily_amount_cap_micros
+    if count_cap is None or amount_cap is None:
+        # A NULL cap is not "unlimited" (FA ledger G-06): no charge. Read
+        # here, under the row lock, so a save that clears a cap while this
+        # claim waits for the row is seen.
+        return False
+    if freeze_reason_for(account.organization_id, debt_micros=account.debt_micros):
+        # Frozen (a receivable or an open dispute): no charge. Read under
+        # the row lock, so a reversal or dispute hold committed while this
+        # claim waited for the row is seen.
+        return False
+    today = ManagedCreditEntry.objects.filter(
+        organization_id=account.organization_id,
+        kind=ManagedCreditEntry.Kind.TOPUP,
+        category=AUTO_TOPUP_CATEGORY,
+        occurred_at__gte=_today_start(now),
+    ).aggregate(total=Sum("amount_micros"), count=Count("id"))
+    return (
+        today["count"] + 1 <= count_cap and (today["total"] or 0) + amount <= amount_cap
+    )
+
+
+def auto_topup_will_charge(account: ManagedCreditAccount) -> bool:
+    """Whether a balance that falls to the threshold now leads to a charge.
+
+    An enabled flag alone is not enough. Costs up to three queries.
+    """
+    return (
+        account.autoreload_enabled
+        and is_auto_reload_available()
+        and _may_charge(account, timezone.now())
+    )
+
+
+def claim_auto_topup(org: Organization):
     from ee.usage.services.managed_credits import (
         AutoTopupClaim,
         StripeMode,
@@ -163,30 +216,14 @@ def claim_auto_topup(org: Organization):
     now = timezone.now()
     with transaction.atomic():
         account = _locked(org)
-        # Under the same row lock as a settings save: no current receipt, no
-        # charge. A database error propagates and aborts; it never charges.
-        if not has_current_auto_reload_consent(account):
+        # Under the same row lock as a settings save.
+        if not _may_charge(account, now):
             return None
-        if (
-            not account.autoreload_enabled
-            or account.autoreload_in_flight_seq is not None
-        ):
+        if account.autoreload_in_flight_seq is not None:
             return None
         threshold = account.autoreload_threshold_micros
         amount = account.autoreload_amount_micros
-        if threshold is None or not amount or not account.autoreload_payment_method_id:
-            return None
-        count_cap = account.autoreload_daily_count_cap
-        amount_cap = account.autoreload_daily_amount_cap_micros
-        if count_cap is None or amount_cap is None:
-            # A NULL cap is not "unlimited" (FA ledger G-06): no charge. Read
-            # here, under the row lock, so a save that clears a cap while this
-            # claim waits for the row is seen.
-            return None
-        if freeze_reason_for(org.pk, debt_micros=account.debt_micros):
-            # Frozen (a receivable or an open dispute): no charge. Read under
-            # the row lock, so a reversal or dispute hold committed while this
-            # claim waited for the row is seen.
+        if threshold is None or amount is None:  # _may_charge refused these
             return None
         balance = (
             account.promo_balance_micros
@@ -195,22 +232,6 @@ def claim_auto_topup(org: Organization):
             - account.debt_micros
         )
         if balance > threshold:
-            return None
-        today = ManagedCreditEntry.objects.filter(
-            organization=org,
-            kind=ManagedCreditEntry.Kind.TOPUP,
-            category=AUTO_TOPUP_CATEGORY,
-            occurred_at__gte=_today_start(now),
-        ).aggregate(total=Sum("amount_micros"))
-        count = ManagedCreditEntry.objects.filter(
-            organization=org,
-            kind=ManagedCreditEntry.Kind.TOPUP,
-            category=AUTO_TOPUP_CATEGORY,
-            occurred_at__gte=_today_start(now),
-        ).count()
-        if count + 1 > count_cap:
-            return None
-        if (today["total"] or 0) + amount > amount_cap:
             return None
         account.autoreload_seq += 1
         account.autoreload_in_flight_seq = account.autoreload_seq

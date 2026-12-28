@@ -95,11 +95,14 @@ export default function UploadDropZone({
       setStage("idle");
       return;
     }
+    const uploadedName =
+      typeof uploaded?.name === "string" ? uploaded.name.trim() : "";
     const stored = {
       ...summary,
       files: uploaded.file_count ?? summary.files,
       bytes: uploaded.total_bytes ?? summary.bytes,
       sourceId: uploaded.source_id,
+      ...(uploadedName ? { uploadedName } : {}),
     };
     setStage("scanning");
     startScan.mutate(

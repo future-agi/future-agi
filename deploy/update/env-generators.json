@@ -17,14 +17,15 @@
     },
     {
       "variables": [
-        "INTEGRATION_ENCRYPTION_KEY"
+        "INTEGRATION_ENCRYPTION_KEY",
+        "GATEWAY_POOL_MASTER_KEY"
       ],
       "path": "bin/lib/secrets.sh",
       "language": "shell",
       "symbol": "gen_fernet_key",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills an absent Fernet key without replacing an existing key."
+      "reason": "The installer fills an absent Fernet key without replacing an existing key. deploy/setup.sh and a manual bin/update apply (deploy/update/gateway_pool_key.py) fill GATEWAY_POOL_MASTER_KEY as well."
     },
     {
       "variables": [

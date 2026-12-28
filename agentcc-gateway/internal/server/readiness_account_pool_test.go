@@ -8,25 +8,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
-// OME-1510: In hosted/cloud mode, /readyz must fail with 503 and an explicit
-// reason naming GATEWAY_POOL_MASTER_KEY when the vault master key is missing,
-// and succeed once a valid master key and durable store path are configured.
+// OME-1510: In hosted/cloud mode, /readyz must fail with 503 and a reason when
+// the vault master key is missing, with GATEWAY_POOL_MASTER_KEY named on the
+// admin's /-/health only, and succeed once a valid master key and durable
+// store path are configured.
 func TestOME1510_ReadyzFailsExplicitlyWhenPoolMasterKeyMissingInHostedMode(t *testing.T) {
 	t.Setenv("CLOUD_DEPLOYMENT", "US")
 	t.Setenv("GATEWAY_POOL_MASTER_KEY", "")
 	t.Setenv("GATEWAY_POOL_STORE_PATH", "")
 
 	cfg := config.DefaultConfig()
+	cfg.Admin.Token = budgetHoldAdminToken
 	registry, err := providers.NewRegistry(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, testModelDBPtr(), nil, nil)
 	defer srv.asyncWorker.Stop()
 	srv.ready.Store(true)
 
@@ -42,17 +45,21 @@ func TestOME1510_ReadyzFailsExplicitlyWhenPoolMasterKeyMissingInHostedMode(t *te
 	if body["reason"] != "account_pool_vault_unavailable" {
 		t.Fatalf("reason = %v, want account_pool_vault_unavailable", body["reason"])
 	}
-	detail, _ := body["detail"].(string)
-	if !strings.Contains(detail, "GATEWAY_POOL_MASTER_KEY") {
-		t.Fatalf("detail = %q, want explicit mention of GATEWAY_POOL_MASTER_KEY", detail)
+	if strings.Contains(w.Body.String(), "GATEWAY_POOL_MASTER_KEY") {
+		t.Fatalf("/readyz = %s, want the reason without the error's text", w.Body)
+	}
+	health := holdServe(srv, http.MethodGet, "/-/health", budgetHoldAdminToken)
+	if health.Code != http.StatusOK || !strings.Contains(health.Body.String(), "GATEWAY_POOL_MASTER_KEY") {
+		t.Fatalf("/-/health = %d %s, want explicit mention of GATEWAY_POOL_MASTER_KEY", health.Code, health.Body)
 	}
 
 	// With a strong master key and durable store path, /readyz passes.
 	t.Setenv("GATEWAY_POOL_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	t.Setenv("GATEWAY_POOL_STORE_PATH", filepath.Join(t.TempDir(), "pools.json"))
 
-	srvOK := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srvOK := New(cfg, "", registry, pipeline.NewEngine(), auth.NewKeyStore(cfg.Auth), nil, nil, nil, testModelDBPtr(), nil, nil)
 	defer srvOK.asyncWorker.Stop()
+	readyEpoch733(srvOK)
 	srvOK.ready.Store(true)
 
 	w2 := httptest.NewRecorder()

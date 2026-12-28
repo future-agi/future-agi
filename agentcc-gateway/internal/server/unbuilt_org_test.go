@@ -158,7 +158,7 @@ func TestUnbuiltOrgIsServedByNoProvider(t *testing.T) {
 	requireUnbuiltOrgRefusal(t, "locked provider for an internal key", err)
 	// Embeddings, images, audio, rerank, OCR, search and responses resolve
 	// with no org config of their own: the org's state is read from the store.
-	_, _, err = h.resolveProvider(context.Background(), orgRC("synthetic-org", "internal"), "synthetic-model")
+	_, _, err = h.resolveProvider(context.Background(), orgRC("synthetic-org", "internal"), nil, "synthetic-model")
 	requireUnbuiltOrgRefusal(t, "provider resolved without an org config for an internal key", err)
 
 	// An org built without providers is not affected: its internal key is
@@ -170,7 +170,7 @@ func TestUnbuiltOrgIsServedByNoProvider(t *testing.T) {
 	if p, _, err := h.resolveOpenAIProvider(context.Background(), orgRC("synthetic-plain", "internal")); err != nil || p != want {
 		t.Fatalf("org built without providers: assistants provider %v, err %v; want the configured one", p, err)
 	}
-	if p, _, err := h.resolveProvider(context.Background(), orgRC("synthetic-plain", "internal"), "synthetic-model"); err != nil || p == nil {
+	if p, _, err := h.resolveProvider(context.Background(), orgRC("synthetic-plain", "internal"), nil, "synthetic-model"); err != nil || p == nil {
 		t.Fatalf("org built without providers: provider resolved without an org config %v, err %v; want the configured one", p, err)
 	}
 

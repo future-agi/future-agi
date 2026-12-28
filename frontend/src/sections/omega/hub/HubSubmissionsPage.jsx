@@ -285,7 +285,7 @@ const CHEVRON_SX = {
 function nextAction(row, next) {
   if (next.who === "you") {
     return {
-      href: hubPaths.publish,
+      href: hubPaths.answer(row.publisher, row.name || row.hints?.name),
       text: "Upload a new version",
       name: `Upload a new version of ${entryOf(row)}`,
     };

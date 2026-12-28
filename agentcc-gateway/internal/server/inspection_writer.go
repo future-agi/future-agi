@@ -25,6 +25,8 @@ type inspectionWriter struct {
 	blocked           bool
 	errorBody         bool // one write by the trusted, sanitized gateway error encoder
 	errorStatus       int
+	body              bool                    // a part of the answer itself is on its way
+	compared          models.InspectionDigest // of the request, once body is set
 }
 
 func (w *inspectionWriter) Header() http.Header { return w.dst.Header() }
@@ -43,11 +45,21 @@ func (w *inspectionWriter) resetRefusalHeaders() {
 	}
 }
 
+// permit says whether what comes next may go out. The request is compared until a part
+// of the body goes out, and after that only when it has a receipt for other content.
+// This rests on the routes: each has its answer from the provider, or from the cache,
+// before that part and asks no provider after it, so a later change of the request does
+// not reach the answer. A route that goes on at another provider in the middle of an
+// answer has to have the request compared again: compared must be reset for it.
 func (w *inspectionWriter) permit() bool {
 	if w.blocked {
 		return false
 	}
-	if err := w.state.ReleaseError(); err != nil {
+	compared, err := w.state.ReleaseErrorAfter(w.compared)
+	if w.body {
+		w.compared = compared
+	}
+	if err != nil {
 		w.blocked = true
 		if !w.wrote {
 			w.resetRefusalHeaders()
@@ -79,6 +91,7 @@ func (w *inspectionWriter) Write(p []byte) (int, error) {
 		w.errorBody, w.blocked, w.wrote = false, true, true
 		return w.dst.Write(p)
 	}
+	w.body = w.body || len(p) > 0
 	if !w.permit() {
 		return 0, errInspectionRelease
 	}
@@ -120,6 +133,14 @@ func (w *inspectionWriter) GuardrailError(err *models.APIError) *models.APIError
 func safeInspectionError(err *models.APIError) *models.APIError {
 	if rejection := err.InspectedUpstreamRejection(); rejection != nil {
 		return rejection
+	}
+	// The gateway's own limit refused the call. Its text is the gateway's.
+	if refusal := err.InspectedLimitRefusal(); refusal != nil {
+		return refusal
+	}
+	// So is the text of a request that the policy did not check as it is sent.
+	if refusal := err.InspectedRefusal(); refusal != nil {
+		return refusal
 	}
 	status := err.Status
 	if status < 400 || status > 599 {

@@ -86,6 +86,27 @@ func CallerMetadataKeysFromContext(ctx context.Context) []string {
 	return slices.Clone(keys)
 }
 
+type routingOptionsContextKey struct{}
+
+// WithRoutingOptions attaches the validated routing options from a queued job
+// to ctx so a remote replica's ProviderFunc can restore RequestContext.Routing.
+func WithRoutingOptions(ctx context.Context, routing *models.RoutingOptions) context.Context {
+	if routing == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, routingOptionsContextKey{}, cloneRoutingOptions(routing))
+}
+
+// RoutingOptionsFromContext returns a fresh copy of the routing options carried
+// on ctx, or nil if none were attached.
+func RoutingOptionsFromContext(ctx context.Context) *models.RoutingOptions {
+	if ctx == nil {
+		return nil
+	}
+	routing, _ := ctx.Value(routingOptionsContextKey{}).(*models.RoutingOptions)
+	return cloneRoutingOptions(routing)
+}
+
 // Worker processes async jobs from a queue. It runs each job with the
 // executor the job carries; it has no provider of its own.
 type Worker struct {
@@ -331,7 +352,9 @@ const MetaGatewayTimeoutMS = "gateway_timeout_ms"
 // cause, as a synchronous request does (models.EndedByCaller).
 func (w *Worker) jobContext(metadata map[string]string) (context.Context, context.CancelFunc) {
 	timeout := w.jobTimeout(metadata["timeout_ms"])
-	ctx := models.WithGatewayTimeout(context.Background())
+	// A job records whether it was sent to a model, as a request does.
+	scope, _ := models.WithRequestScope(context.Background(), "")
+	ctx := models.WithGatewayTimeout(scope)
 	var cause error
 	if ms, err := strconv.ParseInt(metadata[MetaGatewayTimeoutMS], 10, 64); err == nil && ms > 0 {
 		own := time.Duration(ms) * time.Millisecond
@@ -462,7 +485,8 @@ func (w *Worker) processSharedJob(jobID string) {
 	snap.CompletedAt = &completedAt
 	if callErr != nil {
 		snap.Status = StatusFailed
-		if apiErr, ok := callErr.(*models.APIError); ok {
+		var apiErr *models.APIError
+		if errors.As(callErr, &apiErr) {
 			snap.Error = redactedJobError(ctx, apiErr)
 		} else {
 			snap.Error = models.ErrInternal(models.RedactForContext(ctx, callErr.Error()))
@@ -527,6 +551,7 @@ func (w *Worker) processJob(jobID string) {
 		err = models.ErrInternal("async job has no executor")
 	} else {
 		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
+		providerCtx = WithRoutingOptions(providerCtx, snap.Routing)
 		result, err = exec(providerCtx)
 	}
 	if err == nil && (result == nil || result.Response == nil) {
@@ -548,7 +573,8 @@ func (w *Worker) processJob(jobID string) {
 
 		if err != nil {
 			job.Status = StatusFailed
-			if apiErr, ok := err.(*models.APIError); ok {
+			var apiErr *models.APIError
+			if errors.As(err, &apiErr) {
 				job.Error = redactedJobError(ctx, apiErr)
 			} else {
 				job.Error = models.ErrInternal(models.RedactForContext(ctx, err.Error()))

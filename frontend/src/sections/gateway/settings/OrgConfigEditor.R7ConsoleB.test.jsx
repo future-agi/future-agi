@@ -182,6 +182,51 @@ describe("NG-16 / NG-17: tabs", () => {
     expect(JSON.stringify(STORED)).toBe(snapshot);
   });
 
+  it.each([
+    ["audit", "Audit logging", "Stored audit settings", "webhook"],
+    ["a2a", "A2A (agent-to-agent)", "Stored A2A settings", "helper"],
+  ])(
+    "%s shows its stored values, says they are not used and offers no edit",
+    async (tab, heading, field, stored) => {
+      renderEditor({ defaultTab: tab });
+      expect(
+        screen.getByText(/The gateway does not use these settings yet/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: heading }),
+      ).toBeInTheDocument();
+      const values = screen.getByLabelText(field);
+      expect(values.value).toContain(stored);
+      expect(values).toHaveAttribute("readonly");
+      // That field and the change note are the only inputs left.
+      expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+      expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+    },
+  );
+
+  it("masks a stored secret on the read-only tabs", () => {
+    renderEditor({
+      defaultTab: "audit",
+      initialConfig: {
+        ...STORED,
+        audit: {
+          sinks: [
+            {
+              type: "webhook",
+              url: "https://siem.example/hook/url-secret",
+              headers: { "X-Auth": "header-secret" },
+            },
+          ],
+        },
+      },
+    });
+    const { value } = screen.getByLabelText("Stored audit settings");
+    expect(value).toContain("https://siem.example/");
+    expect(value).toContain("X-Auth");
+    expect(value).not.toContain("url-secret");
+    expect(value).not.toContain("header-secret");
+  });
+
   // The Sections panel already says MCP opens its own page; the editor
   // does not repeat it on every tab.
   it("does not repeat the MCP pointer under the tabs", () => {
@@ -480,6 +525,31 @@ describe("NG-15: the Cache tab", () => {
     await waitFor(() => expect(second.onClose).toHaveBeenCalled());
     expect(post).toHaveBeenCalledTimes(1);
     expect(savedConfig.cache.semantic).toEqual(STORED.cache.semantic);
+  });
+
+  it("saves another setting beside a stored threshold that nobody can enter any more", async () => {
+    gatewayConfig.current = { org_sections_enforced: ["cache"] };
+    const { onClose } = renderEditor({
+      defaultTab: "cache",
+      initialConfig: {
+        ...STORED,
+        cache: {
+          ...STORED.cache,
+          semantic: { enabled: true, threshold: 0.25 },
+        },
+      },
+    });
+    fireEvent.change(await screen.findByLabelText(/Default TTL/), {
+      target: { value: "1h" },
+    });
+    const save = screen.getByRole("button", { name: "Save and activate" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(post.mock.calls[0][1].cache).toEqual({
+      default_ttl: "1h",
+      semantic: { threshold: 0.95 },
+    });
   });
 
   it("keeps an unsaved edit and sends it if the gateway report flips off", async () => {

@@ -84,7 +84,8 @@ export function useObserveEnvironment() {
         params.set(ENVIRONMENT_URL_KEY, nextValue);
         return params;
       },
-      { replace: true },
+      // The same step of the history: what was noted at it stays.
+      { replace: true, state: window.history.state?.usr },
     );
   };
   return [value, set];

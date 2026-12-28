@@ -1,13 +1,15 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import CacheConfigTab from "../CacheConfigTab";
 
-// The gateway applies an organization's cache on/off, default TTL, and opt-in
-// semantic cache toggle + similarity threshold. Stored backend, connection,
-// size limits, and edge settings are never shown and never dropped.
+// The gateway applies an organization's cache on/off, default TTL, and whether the same
+// words written another way match. It reads no threshold. A stored threshold, backend,
+// connection, size limits, and edge settings are never shown and never dropped.
+
+const SAME_WORDS = "Match the same words written another way";
 
 const STORED = {
   enabled: true,
@@ -36,7 +38,7 @@ function renderTab(cache = STORED, props = {}) {
 }
 
 describe("Org config > Cache", () => {
-  it("edits on/off, default TTL, semantic toggle, and threshold while keeping every other stored key", async () => {
+  it("edits on/off, default TTL, and the same words while keeping every other stored key", async () => {
     const user = userEvent.setup();
     const onChange = renderTab();
 
@@ -52,49 +54,40 @@ describe("Org config > Cache", () => {
       default_ttl: "10ms",
     });
 
-    await user.click(
-      screen.getByRole("checkbox", { name: "Enable semantic cache" }),
-    );
+    await user.click(screen.getByRole("checkbox", { name: SAME_WORDS }));
     expect(onChange).toHaveBeenLastCalledWith({
       ...STORED,
       semantic: { ...STORED.semantic, enabled: false },
     });
-
-    const threshold = screen.getByRole("spinbutton", {
-      name: "Similarity threshold",
-    });
-    fireEvent.change(threshold, { target: { value: "0.93" } });
-    expect(onChange).toHaveBeenLastCalledWith({
-      ...STORED,
-      semantic: { ...STORED.semantic, threshold: 0.93 },
-    });
   });
 
-  it("defaults semantic cache OFF when omitted and sets a default threshold when opted in", async () => {
+  it("is off when nothing is stored, and turning it on stores no threshold", async () => {
     const user = userEvent.setup();
     const onChange = renderTab({ enabled: true, default_ttl: "5m" });
-
-    const semanticToggle = screen.getByRole("checkbox", {
-      name: "Enable semantic cache",
-    });
-    expect(semanticToggle).not.toBeChecked();
-    expect(
-      screen.queryByRole("spinbutton", { name: "Similarity threshold" }),
-    ).toBeNull();
-
-    await user.click(semanticToggle);
+    const toggle = screen.getByRole("checkbox", { name: SAME_WORDS });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
     expect(onChange).toHaveBeenLastCalledWith({
       enabled: true,
       default_ttl: "5m",
-      semantic: { enabled: true, threshold: 0.95 },
+      semantic: { enabled: true },
     });
+  });
+
+  it("says what matches, what does not, and what else it needs", () => {
+    renderTab();
+    const text = document.body.textContent;
+    expect(text).toContain("the same words in the same order");
+    expect(text).toContain("Other words with the same meaning do not match.");
+    expect(text).toContain("turns on cache.semantic too");
+    expect(text).not.toMatch(/similar|semantic cache|threshold|cosine/i);
   });
 
   it("offers no control and shows no secret or backend value the gateway does not read", () => {
     renderTab();
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
+    expect(screen.queryByRole("spinbutton")).toBeNull();
     const text = document.body.textContent;
     for (const stored of [
       "20,000",
@@ -113,83 +106,45 @@ describe("Org config > Cache", () => {
       screen.getByRole("checkbox", { name: "Enable response cache" }),
     ).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "Default TTL" })).toBeDisabled();
-    expect(
-      screen.getByRole("checkbox", { name: "Enable semantic cache" }),
-    ).toBeDisabled();
-    expect(
-      screen.getByRole("spinbutton", { name: "Similarity threshold" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: SAME_WORDS })).toBeDisabled();
   });
 
-  it("shows the TTL and semantic controls only while the cache is on", () => {
+  it("shows the TTL and the same words only while the cache is on", () => {
     renderTab({ enabled: false, default_ttl: "5m" });
     expect(screen.queryByRole("textbox", { name: "Default TTL" })).toBeNull();
-    expect(
-      screen.queryByRole("checkbox", { name: "Enable semantic cache" }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("spinbutton", { name: "Similarity threshold" }),
-    ).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: SAME_WORDS })).toBeNull();
   });
 
-  it("rejects out-of-range thresholds (0.25, 1.01, empty) and accepts 0.50, 0.85, and 1.00", () => {
-    const onChange = renderTab();
-    const threshold = screen.getByRole("spinbutton", {
-      name: "Similarity threshold",
-    });
-
-    for (const invalid of ["0.25", "1.01", ""]) {
-      onChange.mockClear();
-      fireEvent.change(threshold, { target: { value: invalid } });
-      expect(onChange).not.toHaveBeenCalled();
-      expect(threshold).toHaveAttribute("aria-invalid", "true");
-      expect(
-        screen.getByText("Enter a threshold between 0.50 and 1.00"),
-      ).toBeInTheDocument();
-    }
-
-    for (const [raw, numeric] of [
-      ["0.50", 0.5],
-      ["0.85", 0.85],
-      ["1.00", 1],
-    ]) {
-      onChange.mockClear();
-      fireEvent.change(threshold, { target: { value: raw } });
-      expect(onChange).toHaveBeenCalledWith({
-        ...STORED,
-        semantic: { ...STORED.semantic, threshold: numeric },
-      });
-      expect(threshold).toHaveAttribute("aria-invalid", "false");
-    }
-  });
-
-  it("flags an out-of-range stored threshold as invalid and resets it when re-enabled", async () => {
+  // The server refuses a threshold outside 0.5 to 1, and there is no field for it.
+  it("sends back a stored threshold that the server takes, and no other one", async () => {
     const user = userEvent.setup();
-    renderTab({
-      ...STORED,
-      semantic: { ...STORED.semantic, enabled: true, threshold: 0.25 },
-    });
-    const threshold = screen.getByRole("spinbutton", {
-      name: "Similarity threshold",
-    });
-    expect(threshold).toHaveAttribute("aria-invalid", "true");
-    expect(
-      screen.getByText("Enter a threshold between 0.50 and 1.00"),
-    ).toBeInTheDocument();
-
-    const onChangeDisabled = renderTab({
-      enabled: true,
-      default_ttl: "5m",
-      semantic: { enabled: false, threshold: 0.25 },
-    });
-    const toggles = screen.getAllByRole("checkbox", {
-      name: "Enable semantic cache",
-    });
-    await user.click(toggles[1]);
-    expect(onChangeDisabled).toHaveBeenLastCalledWith({
-      enabled: true,
-      default_ttl: "5m",
-      semantic: { enabled: true, threshold: 0.95 },
-    });
+    for (const [stored, sent] of [
+      [0.5, 0.5],
+      ["0.85", "0.85"],
+      [1, 1],
+      [null, null],
+      [0.25, 0.95],
+      [1.01, 0.95],
+      ["", 0.95],
+      ["high", 0.95],
+      [true, 0.95],
+    ]) {
+      const onChange = vi.fn();
+      const cache = {
+        ...STORED,
+        semantic: { enabled: true, threshold: stored },
+      };
+      const view = render(<CacheConfigTab cache={cache} onChange={onChange} />);
+      await user.type(
+        screen.getByRole("textbox", { name: "Default TTL" }),
+        "s",
+      );
+      expect(onChange).toHaveBeenLastCalledWith({
+        ...cache,
+        default_ttl: "10ms",
+        semantic: { enabled: true, threshold: sent },
+      });
+      view.unmount();
+    }
   });
 });

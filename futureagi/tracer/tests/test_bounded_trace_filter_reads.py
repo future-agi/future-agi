@@ -5753,7 +5753,7 @@ def test_page_500_slow_candidate_admits_every_exact_enrichment_wave():
         ),
         mock.patch(
             "tracer.views.trace.update_span_column_config_based_on_annotations",
-            side_effect=lambda config, _labels: config,
+            side_effect=lambda config, _labels, **_kwargs: config,
         ),
         mock.patch(
             "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
@@ -10942,6 +10942,18 @@ def test_trace_list_is_unavailable_where_a_recording_lookup_fails(
         raise OperationalError("recording lookup timed out")
 
     monkeypatch.setattr(f"simulate.utils.recording_visibility.{lookup}", unavailable)
+
+    content = _trace_list_content
+
+    def url_holding_content(query: str, params: Any = None, **kwargs: Any) -> Any:
+        result = content(query, params, **kwargs)
+        for row in result.data:
+            # A row strict mode leaves as it is needs no verdict and asks no
+            # lookup: this one holds a URL, so its trace is decided.
+            row["output"] = "heard https://recordings.example.test/a.wav"
+        return result
+
+    monkeypatch.setitem(globals(), "_trace_list_content", url_holding_content)
 
     response = _trace_list_page(surface)
 

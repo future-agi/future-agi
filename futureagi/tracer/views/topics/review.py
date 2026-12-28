@@ -46,7 +46,10 @@ from tracer.serializers.topics_review_extra import (
     TopicReviewDecisionV2ResponseSerializer,
     TopicReviewListV2ResponseSerializer,
 )
+from tracer.services.topics import night
+from tracer.services.topics.erasure import example_text
 from tracer.services.topics.gate import topics_gated
+from tracer.services.topics.store import lock_project
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
     ERROR_RESPONSES,
@@ -75,7 +78,6 @@ DAILY_DAYS = 14
 # Accepted topics carry up to three of the suggestion's quotes as examples,
 # the seed text the resort sorts the last 30 days with.
 EXAMPLES_KEPT = 3
-EXAMPLE_CHARS = 120
 # Following merges stops here, so a cycle can't loop.
 MAX_MERGE_HOPS = 10
 RESORT_NONE = "none"
@@ -223,7 +225,7 @@ def _examples(item: TopicReviewItem) -> list[str]:
     topic's examples."""
     kept = []
     for quote in item.quotes or []:
-        text = " ".join(_quote(quote)["quote"].split())[:EXAMPLE_CHARS]
+        text = example_text(quote)
         if text:
             kept.append(text)
         if len(kept) == EXAMPLES_KEPT:
@@ -253,15 +255,17 @@ class TopicReviewListView(TopicsLicenseRequired, APIView):
         responses={200: TopicReviewListV2ResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        """The possible new topics still waiting for a decision, largest
-        first: of one lens, or of every lens when none is named."""
+        """The possible new topics still waiting for a decision, the largest
+        first, of one lens, or of every lens when none is named."""
         data = request.validated_query_data
         project = scoped_project(request, data["project_id"])
         if project is None:
             return self._gm.not_found("Project not found")
-        items = TopicReviewItem.objects.filter(
+        opened = TopicReviewItem.objects.filter(
             project=project, state=TopicReviewState.OPEN
-        ).exclude(lens=MAP_ONLY_LENS)
+        )
+        # Those a nightly run under way has found are listed at its end.
+        items = night.from_before(project, opened).exclude(lens=MAP_ONLY_LENS)
         if data.get("lens"):
             items = items.filter(lens=data["lens"])
         items = items.select_related("merge_suggestion").order_by(
@@ -344,7 +348,8 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
 
     def _revert_absorbed(self, item: TopicReviewItem, target_id, merge_version):
         """Sends the units the nightly refit moved into the merge target
-        back to Other: only rows the refit wrote under the merge's version.
+        back to Other: only rows the refit wrote under the merge's version,
+        also those of a refit under way, which wait to go there (``night``).
         A person's rows are never touched."""
         if not target_id or not merge_version:
             return 0
@@ -353,7 +358,9 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         except ImportError:
             # Without the store nothing was ever moved.
             return 0
-        moved = assignments(item.project, item.lens, topic_ids=[str(target_id)])
+        project, lens = item.project, item.lens
+        holding = [str(target_id), *night.waiting_for(project, lens, target_id)]
+        moved = assignments(project, lens, topic_ids=holding)
         ids = list(
             moved.filter(
                 assigned_by=REFIT_ASSIGNED, taxonomy_version=merge_version
@@ -362,7 +369,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         if not ids:
             return 0
         return moved.model._base_manager.filter(id__in=ids).update(
-            topic=None, distance=None
+            topic=None, sub_topic=None, distance=None
         )
 
     def _reopen(self, request, item: TopicReviewItem):
@@ -516,9 +523,16 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
         topic_id = None
         try:
             with transaction.atomic():
+                asked = TopicReviewItem.objects.filter(
+                    id=item_id, project__in=scoped_projects(request)
+                )
+                # The item's project before the item: a removal holds the
+                # project while it drops quotes from the item, and saving the
+                # decision takes the project again.
+                for project_id in asked.values_list("project_id", flat=True):
+                    lock_project(project_id)
                 item = (
-                    TopicReviewItem.objects.select_for_update(of=("self",))
-                    .filter(id=item_id, project__in=scoped_projects(request))
+                    asked.select_for_update(of=("self",))
                     .select_related("project")
                     .first()
                 )

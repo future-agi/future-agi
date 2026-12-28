@@ -14,6 +14,9 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   const original = await importOriginal();
   return { ...original, default: { post: state.post } };
 });
+vi.mock("../../custom-properties/hooks/useCustomProperties", () => ({
+  useCustomProperties: () => ({ data: [] }),
+}));
 vi.mock("../AccessListField", () => ({ default: () => null }));
 vi.mock("../AllowedProvidersField", () => ({ default: () => null }));
 vi.mock("../useKeyAccessOptions", () => ({
@@ -43,8 +46,13 @@ function renderDialog() {
 }
 
 async function submit(user) {
-  await user.type(screen.getByRole("textbox", { name: /Name/ }), "Personal key");
-  await user.click(screen.getByRole("button", { name: "Create key", exact: true }));
+  await user.type(
+    screen.getByRole("textbox", { name: /Name/ }),
+    "Personal key",
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Create key", exact: true }),
+  );
 }
 
 describe("personal-key workspace refusal", () => {
@@ -72,7 +80,9 @@ describe("personal-key workspace refusal", () => {
       const alert = await within(dialog).findByRole("alert");
       expect(alert.textContent).toBe(REMEDY);
       expect(screen.queryByText(UNTRUSTED_MESSAGE)).toBeNull();
-      expect(screen.getByRole("textbox", { name: /Name/ })).toHaveValue("Personal key");
+      expect(screen.getByRole("textbox", { name: /Name/ })).toHaveValue(
+        "Personal key",
+      );
       expect(onCreated).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
       expect(state.post).toHaveBeenCalledExactlyOnceWith(
@@ -80,6 +90,7 @@ describe("personal-key workspace refusal", () => {
         {
           gateway_id: "fixture-gateway",
           name: "Personal key",
+          metadata_enforcement: "off",
           allowed_models: [],
           allowed_providers: [],
         },
@@ -88,26 +99,41 @@ describe("personal-key workspace refusal", () => {
   );
 
   it("preserves other creation errors", async () => {
-    state.post.mockRejectedValue({ code: "invalid", message: "Name is required" });
+    state.post.mockRejectedValue({
+      code: "invalid",
+      message: "Name is required",
+    });
     const { user, onCreated, onClose } = renderDialog();
     await submit(user);
-    expect((await screen.findByRole("alert")).textContent).toBe("Name is required");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Name is required",
+    );
     expect(screen.queryByText(REMEDY)).toBeNull();
     expect(onCreated).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
   });
 
   it("keeps the successful one-time reveal callback", async () => {
-    state.post.mockResolvedValue({ data: { result: {
-      id: "fixture-key", name: "Personal key", key: "synthetic-show-once",
-    } } });
+    state.post.mockResolvedValue({
+      data: {
+        result: {
+          id: "fixture-key",
+          name: "Personal key",
+          key: "synthetic-show-once",
+        },
+      },
+    });
     const { user, onCreated, onClose } = renderDialog();
     await submit(user);
-    await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        id: "fixture-key", name: "Personal key", secret: "synthetic-show-once",
-      }),
-    ));
+    await waitFor(() =>
+      expect(onCreated).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          id: "fixture-key",
+          name: "Personal key",
+          secret: "synthetic-show-once",
+        }),
+      ),
+    );
     expect(onClose).toHaveBeenCalledOnce();
     expect(screen.queryByRole("alert")).toBeNull();
   });

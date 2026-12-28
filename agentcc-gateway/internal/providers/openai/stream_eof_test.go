@@ -32,6 +32,12 @@ func TestStreamChatCompletionCleanEOFRequiresTerminalSignal(t *testing.T) {
 			wantChunks: 0,
 		},
 		{
+			name:       "truncated_in_a_legacy_function_call",
+			body:       "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"function_call\":{\"name\":\"f\",\"arguments\":\"{\"}}}]}\n\n",
+			wantErr:    true,
+			wantChunks: 1,
+		},
+		{
 			name: "finish_reason_without_done_succeeds",
 			body: "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n" +
 				"data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",

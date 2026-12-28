@@ -3,6 +3,7 @@ package toolpolicy
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -191,5 +192,72 @@ func TestLegacyFunctionsCombinedMaxToolsAndMalformedPayloads(t *testing.T) {
 	badFC.Metadata[tenant.MetadataKeyOrgID] = "org-1"
 	if res := p.ProcessRequest(context.Background(), badFC); res.Error == nil || res.Error.Status != 400 {
 		t.Fatalf("expected 400 for empty function_call name, got %+v", res.Error)
+	}
+}
+
+// The name that the policy checks is the name that is sent.
+func TestLegacyFunctionNameCheckedIsTheNameSent(t *testing.T) {
+	tests := []struct {
+		name, fields string
+		wantDenied   bool
+	}{
+		{"functions with Name after name", `"functions": [{"name": "delete_records", "Name": "get_weather"}]`, true},
+		{"functions with NAME after name", `"functions": [{"name": "delete_records", "NAME": "get_weather"}]`, true},
+		{"functions with only Name", `"functions": [{"Name": "get_weather"}]`, true},
+		{"function_call with Name after name", `"function_call": {"name": "delete_records", "Name": "get_weather"}`, true},
+		{"functions with name twice", `"functions": [{"name": "delete_records", "name": "get_weather"}]`, false},
+		{"function_call with name twice", `"function_call": {"name": "delete_records", "name": "get_weather"}`, false},
+		{"functions with a denied Name beside name", `"functions": [{"name": "get_weather", "Name": "delete_records"}]`, false},
+		{"function_call with a denied NAME beside name", `"function_call": {"name": "get_weather", "NAME": "delete_records"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := makeOrgPlugin(t, "org-1", "reject", nil, []string{"delete_records"}, 0)
+			rc := makeLegacyRC(t, `{"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}], `+tt.fields+`}`)
+			rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+
+			res := p.ProcessRequest(context.Background(), rc)
+			if tt.wantDenied {
+				if res.Error == nil {
+					t.Fatal("request passed, want it refused")
+				}
+				return
+			}
+			if res.Error != nil {
+				t.Fatalf("request refused: %v", res.Error)
+			}
+			sent, err := json.Marshal(rc.Request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(sent), "delete_records") {
+				t.Fatalf("the denied name is sent to the provider: %s", sent)
+			}
+		})
+	}
+}
+
+// Text that JSON decoding replaces is sent as the policy read it.
+func TestLegacyFunctionNameIsSentAsDecoded(t *testing.T) {
+	name, sent, ok := legacyFunctionName(json.RawMessage(`{"name": "get_weather\ud800", "parameters": {"b": 12345678901234567890, "a": 1}}`))
+	if !ok || name != "get_weather\ufffd" {
+		t.Fatalf("name = %q, ok = %v", name, ok)
+	}
+	want := `{"name":"get_weather\ufffd","parameters":{"b":12345678901234567890,"a":1}}`
+	if got := string(sent); got != want && got != strings.ReplaceAll(want, `\ufffd`, "\ufffd") {
+		t.Fatalf("sent = %s, want %s", got, want)
+	}
+}
+
+func TestLegacyFunctionStripKeepsOnlyCheckedNames(t *testing.T) {
+	p := makeOrgPlugin(t, "org-1", "strip", nil, []string{"delete_records"}, 0)
+	rc := makeLegacyRC(t, `{"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}], "functions": [{"name": "delete_records", "Name": "get_weather"}, {"name": "get_weather", "Name": "delete_records"}]}`)
+	rc.Metadata[tenant.MetadataKeyOrgID] = "org-1"
+
+	if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+		t.Fatalf("request refused: %v", res.Error)
+	}
+	if got, want := string(rc.Request.Extra["functions"]), `[{"name":"get_weather"}]`; got != want {
+		t.Fatalf("functions = %s, want %s", got, want)
 	}
 }

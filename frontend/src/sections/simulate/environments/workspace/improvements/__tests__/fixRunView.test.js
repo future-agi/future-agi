@@ -386,6 +386,69 @@ describe("headline", () => {
       "This epoch stopped on something only you can change: The engine stopped: the model provider refused the key.",
     );
   });
+
+  it("treats sandbox launch and operator config failures as a problem on our side, not something only the user can change", () => {
+    for (const [code, message] of [
+      ["fix_sandbox_failed", "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set"],
+      [
+        "fix_sandbox_unavailable",
+        "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+      ],
+      ["public_base_url_missing", "HARNESS_PUBLIC_BASE_URL is required"],
+      [
+        "fix_verify_unavailable",
+        "Verification could not be advanced after repeated errors.",
+      ],
+      [
+        "fix_recheck_prepare_failed",
+        "Could not prepare the saved change on the current agent version.",
+      ],
+    ]) {
+      const text = headline({
+        ...byId("fix-failed"),
+        retryable: true,
+        failure: { code, message },
+      });
+      expect(text).toBe(
+        "This epoch stopped because of a problem on our side, not your agent. Nothing changed. Retry it.",
+      );
+      expect(text).not.toContain("something only you can change");
+      expect(text).not.toContain("AGENT_FIX_E2B_TEMPLATE_REFERENCE");
+    }
+
+    // Verify-change workflow outage reads as our side, not the user's version.
+    const verifyText = headline({
+      ...byId("fix-failed"),
+      request: {
+        verify_change: {
+          candidate_agent_version_id: "v-2",
+          candidate_version_number: 2,
+          number: 1,
+        },
+      },
+      failure: {
+        code: "fix_verify_unavailable",
+        message: "Verification could not be advanced after repeated errors.",
+      },
+    });
+    expect(verifyText).toBe(
+      "This verification stopped because of a problem on our side, not your version. Nothing changed.",
+    );
+
+    // Outside coding-agent attempt with sandbox launch failure reads as our side.
+    const attemptText = headline({
+      ...byId("fix-failed"),
+      request: { outside_candidate: { number: 1 } },
+      failure: {
+        code: "fix_sandbox_failed",
+        message: "AGENT_FIX_E2B_TEMPLATE_REFERENCE is not set",
+      },
+    });
+    expect(attemptText).toMatch(
+      /^This attempt stopped because of a problem on our side, not your change\. Nothing changed\./,
+    );
+    expect(attemptText).not.toContain("AGENT_FIX_E2B_TEMPLATE_REFERENCE");
+  });
 });
 
 describe("verdict", () => {

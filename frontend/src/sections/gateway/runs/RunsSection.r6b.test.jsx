@@ -11,14 +11,22 @@ import { typography } from "src/theme/typography";
 
 import RunsSection from "./RunsSection";
 import RunDetailSection from "./RunDetailSection";
+import { runsApi } from "./testing/runsApi";
 
 vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
 
 const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { get: (...args) => mockGet(...args) },
-  endpoints: { gateway: { requestLogs: "/agentcc/request-logs/" } },
+  endpoints: {
+    gateway: {
+      requestLogs: "/agentcc/request-logs/",
+      agentRuns: "/agentcc/agent-runs/",
+      agentRunSummary: "/agentcc/agent-runs/summary/",
+    },
+  },
 }));
+vi.mock("./RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../logs/RequestDetailDrawer", () => ({ default: () => null }));
 vi.mock("../shell/page-status", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -78,7 +86,7 @@ function renderAt(url) {
 
 beforeEach(() => {
   mockGet.mockReset();
-  mockGet.mockResolvedValue({ data: { count: ROWS.length, results: ROWS } });
+  mockGet.mockImplementation(runsApi(ROWS));
 });
 
 // Raw ids (A6): a run id is never content; it sits behind Copy reference.

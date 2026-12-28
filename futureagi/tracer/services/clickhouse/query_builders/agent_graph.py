@@ -41,6 +41,8 @@ from tracer.services.clickhouse.query_builders.time_series import (
 AGENT_GRAPH_MAX_VISIBLE_NODES = 64
 AGENT_GRAPH_OTHER_NODE_ID = "aggregate:__other_nodes__"
 AGENT_GRAPH_OTHER_NODE_NAME = "__other_nodes__"
+# Display label for spans sent with an empty name; the node id keeps the raw name.
+AGENT_GRAPH_UNNAMED_NODE_LABEL = "(unnamed)"
 # Path edges come from observed sibling start order, not a recorded causal
 # relation; clients must be able to tell the two apart.
 AGENT_GRAPH_PATH_ORDERING_BASIS = "observed_start_order"
@@ -68,10 +70,15 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         project_id: str,
         filters: list[dict] | None = None,
         annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+        topic_units: list[dict] | None = None,
         **kwargs: Any,
     ) -> None:
+        """``topic_units`` are the id filters of the topic the graph is of
+        (``topics.observe_filter``): the trace or session ids of its units."""
         super().__init__(project_id, **kwargs)
-        self.filters = list(filters or [])
+        self.topic_units = list(topic_units or [])
+        # Last, so that their predicates are the plan's last.
+        self.filters = [*(filters or []), *self.topic_units]
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
@@ -246,13 +253,26 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
         # must then replay candidate membership across all child timestamps;
         # ``groupArrayIf`` below still prevents those remote witnesses from
         # becoming graph nodes or edges.
+        #
+        # A topic's units ask for no such replay: a unit is of the topic by its
+        # root (a trace's own id, or the session its root is in), and the root
+        # is in the window. Their predicates are the plan's last.
+        others = len(plan.predicates) - len(self.topic_units)
         physical_window = ""
-        if not plan.predicates:
+        if not others:
             physical_window = (
                 "\n                  AND toStartOfHour(start_time) >= "
                 f"toStartOfHour(toDateTime64({start_bound}, 6, 'UTC'))"
                 f"\n                  AND toStartOfHour(start_time) < toDateTime64({end_bound}, 6, 'UTC')"
             )
+        for item, predicate in zip(
+            self.topic_units, plan.predicates[others:], strict=True
+        ):
+            # Every span carries its trace's id and no later version changes
+            # it, so the first read can keep to the topic's traces. A session
+            # id may be on the root alone, and can change.
+            if item["column_id"] == "trace_id":
+                physical_window += f"\n                  AND ({predicate})"
 
         monetary_rows = graph_monetary_rows_sql(
             source="graph_latest_spans",
@@ -750,7 +770,11 @@ class AgentGraphQueryBuilder(BaseQueryBuilder):
                 nodes.append(
                     {
                         "id": source_id,
-                        "name": "Other nodes" if is_aggregate else source_name,
+                        "name": (
+                            "Other nodes"
+                            if is_aggregate
+                            else source_name or AGENT_GRAPH_UNNAMED_NODE_LABEL
+                        ),
                         "type": "aggregate" if is_aggregate else source_type,
                         "span_count": count,
                         "avg_latency_ms": round(avg_latency, 2),

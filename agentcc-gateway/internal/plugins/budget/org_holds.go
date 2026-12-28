@@ -2,6 +2,7 @@ package budget
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
 	"sync"
@@ -46,21 +47,23 @@ func (p *Plugin) orgHoldTTL(ctx context.Context) time.Duration {
 // holds nothing (amount 0): a later attempt can cost more, or have a limit for
 // its own model there (HoldAttempt).
 type orgHold struct {
-	counter  *orgBudgetCounter
-	orgID    string
-	level    string
-	key      string
-	period   string
-	limit    float64 // 0: the level limits single models only
-	perModel map[string]float64
-	model    string // bookedModel of the attempt it is for
-	amount   int64  // micro-dollars
-	id       string // of the hold in the shared ledger
+	counter    *orgBudgetCounter
+	orgID      string
+	level      string
+	counted    string // the counter in the shared ledger; level names the budget
+	key        string
+	period     string
+	limit      float64 // 0: the level limits single models only
+	perModel   map[string]float64
+	isProvider func(string) bool
+	model      string // bookedModel of the attempt it is for
+	amount     int64  // micro-dollars
+	id         string // of the hold in the shared ledger
 }
 
 // modelLimit is the level's limit for the model the hold is booked under, or 0.
 func (h *orgHold) modelLimit() float64 {
-	limit, _ := perModelLimit(h.perModel, h.model)
+	limit, _ := perModelLimit(h.perModel, h.model, h.isProvider)
 	return max(limit, 0)
 }
 
@@ -70,7 +73,7 @@ func (h *orgHold) bookedModel(rc *models.RequestContext) string {
 	if len(h.perModel) == 0 {
 		return ""
 	}
-	return bookedModel(rc, h.perModel)
+	return bookedModel(rc, h.perModel, h.isProvider)
 }
 
 // place makes amount, booked under model, what the hold counts for in this
@@ -109,7 +112,8 @@ type orgBudgetReservation struct {
 	mu       sync.Mutex // guards what follows; taken after reserveMu
 	released bool
 	holds    []*orgHold
-	amount   int64  // the most any attempt of the call was held for
+	amount   int64  // the most any attempt of the call was held for, but for one with no price
+	quoted   int64  // the most an attempt with an estimate was held for
 	provider string // the attempt it was last held for
 	model    string
 	estimate CallEstimate // of that attempt alone
@@ -129,14 +133,24 @@ func (r *orgBudgetReservation) Release() {
 		model := h.model
 		h.place(0, model)
 		if r.durable != nil && h.id != "" {
-			r.durable.ReleaseHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id)
+			r.durable.ReleaseHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id)
 		}
 	}
+}
+
+// keepShared leaves the holds in the shared ledger to the call's settlement (Book).
+func (r *orgBudgetReservation) keepShared() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.durable = nil
 }
 
 func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 	if v, ok := p.orgHolds.LoadAndDelete(rc); ok {
 		if res, ok := v.(*orgBudgetReservation); ok {
+			if rc.Billing.WaitsForCost {
+				res.keepShared()
+			}
 			res.Release()
 		}
 	}
@@ -144,19 +158,76 @@ func (p *Plugin) releaseOrgHolds(rc *models.RequestContext) {
 
 // unpricedSpend is what a call whose answer has no price is booked at: the
 // estimate of the attempt that answered, which is the last one held, as
-// attempts run one after another. It is unpricedCost for a call with no
-// estimate (a default hold is a guess), with no blocking level, or whose answer
-// has no token usage, as after a failure.
+// attempts run one after another. With no estimate it is the most that a
+// blocking level holds a call with no price at (unpricedHold), or a hard
+// budget would let such calls through without end. It is 0 with no blocking
+// level, for an answer with no token usage, as after a failure, and for one
+// served on Future AGI credits, which charge nothing for it. It is a budget's
+// own figure: no log or report shows it as the call's cost.
 func (p *Plugin) unpricedSpend(rc *models.RequestContext) float64 {
-	if v, ok := p.orgHolds.Load(rc); ok && chatAccountingUsage(rc) != nil {
-		res := v.(*orgBudgetReservation)
-		res.mu.Lock()
-		defer res.mu.Unlock()
-		if res.estimate.State == Estimated {
-			return res.estimate.USD
+	v, ok := p.orgHolds.Load(rc)
+	if !ok || chatAccountingUsage(rc) == nil || servedOnCredits(rc) {
+		return 0
+	}
+	res := v.(*orgBudgetReservation)
+	res.mu.Lock()
+	defer res.mu.Unlock()
+	if res.estimate.State == Estimated {
+		return res.estimate.USD
+	}
+	var booked int64
+	for _, h := range res.holds {
+		amount := h.amount
+		if res.estimate.State == Unestimated { // it holds the default, which is a guess
+			amount = unpricedHold(h.counter, h.limit, res.quoted)
+		}
+		booked = max(booked, amount)
+	}
+	return float64(booked) / 1e6
+}
+
+// unpricedHold is what a blocking level with limit holds a call with no price
+// at, and what such a call is booked at, in micro-dollars: what the attempts
+// before it were quoted, or the most that one call of the level has cost since
+// the gateway began to count, if that is more; the whole limit when neither is
+// known. Nobody can say what the call costs, so a hard budget stops soon rather
+// than never. A new period keeps what is known, or its first such call would
+// close the budget for every other. A level that limits single models only
+// holds it at nothing.
+func unpricedHold(bc *orgBudgetCounter, limit float64, quoted int64) int64 {
+	if limit <= 0 {
+		return 0
+	}
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	if amount := max(quoted, bc.largest); amount > 0 {
+		return amount
+	}
+	return models.SpendMicros(limit)
+}
+
+// unpricedOnOwnKey reports whether e is that of a call with no price that the
+// org pays for itself: one on Future AGI credits costs it nothing.
+func unpricedOnOwnKey(rc *models.RequestContext, e CallEstimate) bool {
+	return e.State == Unpriced && rc.Metadata["billing_mode"] != models.BillingModeManaged
+}
+
+// servedOnCredits reports whether the attempt that answered rc was paid with
+// Future AGI credits: the last that succeeded, else the last that was sent. The
+// billing mode decides only when none is on record: a chain that mixes credits
+// and the org's own keys changes it on the way, also for a model it never calls.
+func servedOnCredits(rc *models.RequestContext) bool {
+	paid, answered := models.CredentialType(rc.Metadata["billing_mode"]), false
+	for _, a := range rc.AttemptsSnapshot() {
+		if a.Outcome == models.OutcomeSuccess {
+			paid, answered = a.CredentialType, true
+		} else if !answered && !a.NeverSent() {
+			paid = a.CredentialType
 		}
 	}
-	return unpricedCost(rc.Provider)
+	// An internal key may call a managed provider with no credits involved.
+	return paid == models.CredentialManaged &&
+		(rc.Metadata["key_type"] != "internal" || rc.Metadata["billing_mode"] == models.BillingModeManaged)
 }
 
 // roll starts the counter's current period when a new one has begun. What is
@@ -169,6 +240,8 @@ func (bc *orgBudgetCounter) roll(period string, now time.Time) {
 	}
 	bc.totalSpend = 0
 	bc.modelSpend = make(map[string]float64)
+	bc.doubts = budgetpkg.Doubts{}
+	bc.warnedThresholds = nil
 	bc.periodStart = start
 }
 
@@ -207,16 +280,16 @@ func (p *PricingLookup) lookupModelPricing(model string) (modelPricing, bool) {
 // holdAmount is what a call holds of a blocking limit while it is in flight, in
 // micro-dollars: its estimate, or the default when the call has a price but nothing to
 // estimate its cost from. It is never the limit itself, which would let one
-// such call at a time through.
-func (p *Plugin) holdAmount(provider string, e CallEstimate) int64 {
-	usd := p.defaultHold
+// such call at a time through. A call with no price holds nothing here: what it
+// holds is each level's own (unpricedHold).
+func (p *Plugin) holdAmount(e CallEstimate) int64 {
 	switch e.State {
 	case Estimated:
-		usd = e.USD
+		return models.SpendMicros(e.USD)
 	case Unpriced:
-		usd = unpricedCost(provider)
+		return 0
 	}
-	return models.SpendMicros(usd)
+	return models.SpendMicros(p.defaultHold)
 }
 
 // holdVerdict is a blocking limit's answer to a call.
@@ -270,16 +343,28 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 	if len(holds) == 0 {
 		return nil
 	}
-	amount := p.holdAmount(rc.Provider, e)
+	uniform, unpriced := p.holdAmount(e), unpricedOnOwnKey(rc, e)
 	res := &orgBudgetReservation{admit: admit, expires: time.Now().Add(p.orgHoldTTL(ctx)),
-		holds: holds, amount: amount, provider: rc.Provider, model: e.Model, estimate: e}
+		holds: holds, amount: uniform, provider: rc.Provider, model: e.Model, estimate: e}
+	if e.State == Estimated {
+		res.quoted = uniform
+	}
 	res.durable, _ = p.redisBudget.(budgetpkg.GlobalBudgetHoldBackend)
 	for _, h := range holds {
+		amount := uniform
+		if unpriced {
+			amount = unpricedHold(h.counter, h.limit, 0)
+		}
 		if amount <= 0 || (h.limit <= 0 && h.modelLimit() <= 0) {
 			continue
 		}
-		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), e.strict(admit), now) {
+		// A call with no price must fit as a strict one: let through alone and
+		// then booked at the limit, it would close the budget for every other.
+		if !p.reserveShared(res, h, amount, h.model, h.limit, h.modelLimit(), unpriced || e.strict(admit)) {
 			res.Release()
+			if unpriced {
+				return blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
+			}
 			limit := h.limit
 			if limit <= 0 {
 				limit = h.modelLimit()
@@ -301,14 +386,14 @@ func (p *Plugin) placeOrgHolds(ctx context.Context, rc *models.RequestContext, h
 // ledger, and reports false when it does not fit there. A limit of 0 is not
 // checked. The ledger's silence is not a refusal: the script may still have
 // run, so the id is kept and the release takes back what it may hold.
-func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) bool {
+func (p *Plugin) reserveShared(res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool) bool {
 	if res.durable == nil {
 		return true
 	}
 	if h.id == "" {
-		h.id = fmt.Sprintf("obh-%p-%d-%d", p, now.UnixNano(), p.orgHoldSeq.Add(1))
+		h.id = "obh-" + rand.Text() // no other gateway on this ledger may have it
 	}
-	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.level, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
+	_, allowed, ok := res.durable.ReserveHold(h.orgID, h.counted, redisKeyPart(h.key), h.period, model, h.id, float64(amount)/1e6, limit, modelLimit, time.Until(res.expires), !strict)
 	return allowed || !ok
 }
 
@@ -336,7 +421,7 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 			return err
 		}
 	}
-	amount := p.holdAmount(provider, e)
+	uniform, unpriced := p.holdAmount(e), unpricedOnOwnKey(rc, e)
 
 	hc := p.getOrgHierarchy(rc.Metadata[tenant.MetadataKeyOrgID])
 	hc.reserveMu.Lock()
@@ -346,7 +431,9 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	if res.released {
 		return nil
 	}
-	amount = max(amount, res.amount)
+	if res.amount > uniform {
+		uniform, e.LongPrompt = res.amount, res.estimate.LongPrompt
+	}
 	now := p.clock()
 	type held struct {
 		hold   *orgHold
@@ -356,8 +443,13 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 	var moved []held
 	for _, h := range res.holds {
 		booked := h.bookedModel(rc)
-		modelLimit, _ := perModelLimit(h.perModel, booked)
+		modelLimit, _ := perModelLimit(h.perModel, booked, h.isProvider)
 		modelLimit = max(modelLimit, 0)
+		amount := uniform
+		if unpriced {
+			amount = unpricedHold(h.counter, h.limit, res.quoted)
+		}
+		amount = max(amount, h.amount) // a level can hold more than uniform for an attempt with no price
 		if amount <= 0 || (h.limit <= 0 && modelLimit <= 0 && h.amount <= 0) || (h.amount == amount && h.model == booked) {
 			continue
 		}
@@ -366,16 +458,19 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		if h.amount == amount {
 			limit = 0
 		}
-		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now)
-		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, e.strict(res.admit), now) {
+		err := p.judgeMove(rc, res, h, amount, booked, limit, modelLimit, e, now)
+		if err == nil && !p.reserveShared(res, h, amount, booked, limit, modelLimit, unpriced || e.strict(res.admit)) {
 			err = holdsFullRefusal(rc, h.level, h.key, h.period, max(limit, modelLimit), now)
+			if unpriced {
+				err = blockedMove(rc, h, unpricedMessage(h, amount), nil, now)
+			}
 		}
 		if err != nil {
 			for _, m := range moved {
 				if m.amount > 0 {
-					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false, now)
+					p.reserveShared(res, m.hold, m.amount, m.model, 0, 0, false)
 				} else if res.durable != nil {
-					res.durable.ReleaseHold(m.hold.orgID, m.hold.level, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
+					res.durable.ReleaseHold(m.hold.orgID, m.hold.counted, redisKeyPart(m.hold.key), m.hold.period, m.hold.model, m.hold.id)
 				}
 				m.hold.place(m.amount, m.model)
 			}
@@ -384,28 +479,98 @@ func (p *Plugin) HoldAttempt(ctx context.Context, rc *models.RequestContext, kin
 		moved = append(moved, held{h, h.amount, h.model})
 		h.place(amount, booked)
 	}
-	res.amount, res.provider, res.model, res.estimate = amount, provider, model, e
+	res.amount, res.provider, res.model, res.estimate = uniform, provider, model, e
+	if e.State == Estimated {
+		res.quoted = max(res.quoted, models.SpendMicros(e.USD))
+	}
 	return nil
 }
 
 // judgeMove holds a move of h to amount under model to the level's limits, as
 // checkLevel does a new call, leaving out what h holds already. A limit of 0
 // is not checked.
-func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, strict bool, now time.Time) *models.APIError {
-	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.level, h.key, h.period, now)
+func (p *Plugin) judgeMove(rc *models.RequestContext, res *orgBudgetReservation, h *orgHold, amount int64, model string, limit, modelLimit float64, e CallEstimate, now time.Time) *models.APIError {
+	strict := e.strict(res.admit)
+	spend, modelSpend, ledgerOK := p.getCounterSpendLedger(h.counter, h.orgID, h.counted, h.key, h.period, now)
 	if res.admit && !ledgerOK {
 		return ledgerUnreadableRefusal(h.level, h.key)
 	}
 	others, modelOthers := h.counter.currentHeld(h.period, now)
 	others -= h.amount
-	if h.model != "" {
-		modelOthers[h.model] -= h.amount
+	if h.amount > 0 && h.model != "" {
+		modelOthers[h.model] = max(modelOthers[h.model]-h.amount, 0)
 	}
-	if limit > 0 && judgeHold(limit, spend, others, amount, strict) != holdFits {
+	refusal := func(v holdVerdict, limit, spent float64, named string) *models.APIError {
+		switch v {
+		case holdFits:
+			return nil
+		case limitSpent:
+			return blockedMove(rc, h, spentMessage(h.level, h.key, named, spent, limit, h.period), nil, now)
+		case overWorstCase:
+			msg := worstCaseMessage(h.level, h.key, float64(amount)/1e6, limit-spent)
+			if named != "" {
+				msg += " (" + named + " per-model budget)"
+			}
+			return blockedMove(rc, h, msg, &e, now)
+		}
 		return holdsFullRefusal(rc, h.level, h.key, h.period, limit, now)
 	}
-	if modelLimit > 0 && judgeHold(modelLimit, modelSpend[model], modelOthers[model], amount, strict) != holdFits {
-		return holdsFullRefusal(rc, h.level, h.key, h.period, modelLimit, now)
+	if limit > 0 {
+		if err := refusal(judgeHold(limit, spend, others, amount, strict), limit, spend, ""); err != nil {
+			return err
+		}
+	}
+	if modelLimit > 0 {
+		canon := func(m string) string {
+			return budgetpkg.CanonicalModelWithProviders(m, h.isProvider)
+		}
+		ms := canonicalModelSpend(modelSpend, canon, model)
+		mh := canonicalModelHeld(modelOthers, canon, model)
+		// As at admission, the model named is the one the caller asked for.
+		named := "model '" + rc.Model + "'"
+		if model != canon(rc.Model) {
+			named += " as routed"
+		}
+		return refusal(judgeHold(modelLimit, ms, mh, amount, strict), modelLimit, ms, named)
 	}
 	return nil
+}
+
+// blockedMove is the refusal of a move that no call in flight can make room
+// for, as the limit is spent or the move alone costs more than is left: the one
+// a new call gets (checkLevel), which asks for no retry. onEstimate is the
+// move's estimate when that is what the limit refuses, nil when it is spent.
+func blockedMove(rc *models.RequestContext, h *orgHold, detail string, onEstimate *CallEstimate, now time.Time) *models.APIError {
+	period := budgetpkg.RefusalPeriod(h.period)
+	start := budgetpkg.PeriodStart(period, now)
+	rc.Metadata["org_budget_blocked"] = "true"
+	stampRefusal(rc, budgetpkg.RefusalLevel(h.level, h.key), period, start, tenant.BudgetActionBlock)
+	if onEstimate != nil {
+		return orgEstimateBlock(orgScope(h.level, h.key), detail, onEstimate.LongPrompt, period, start, now)
+	}
+	return orgBudgetBlock(orgScope(h.level, h.key), detail, period, start, now)
+}
+
+// unpricedMessage says that a call with no price, held at amount, does not fit in
+// what the ledger the replicas share has left of h's limit.
+func unpricedMessage(h *orgHold, amount int64) string {
+	name := "org budget"
+	if h.level != "org" {
+		name = fmt.Sprintf("%s '%s' budget", h.level, h.key)
+	}
+	return fmt.Sprintf("%s: this model has no price, so its request counts as $%s, and that is more than is left of the $%s %s limit. A price for the model, in the budget settings, lets its requests be counted at their cost",
+		name, usdAmount(float64(amount)/1e6), usdAmount(max(h.limit, h.modelLimit())), h.period)
+}
+
+// spentMessage says that a limit is spent: the level's, or with named the one
+// it has for that model.
+func spentMessage(level, key, named string, spent, limit float64, period string) string {
+	of := fmt.Sprintf("spent $%s of $%s %s limit", usdAmount(spent), usdAmount(limit), period)
+	switch {
+	case named != "":
+		return fmt.Sprintf("%s '%s' per-model budget exceeded: %s %s", level, key, named, of)
+	case level != "org":
+		return fmt.Sprintf("%s '%s' budget exceeded: %s", level, key, of)
+	}
+	return "org budget exceeded: " + of
 }

@@ -2,6 +2,8 @@ package budget
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -185,40 +187,37 @@ func TestHoldAttemptOfTheSameModelOnADearerProvider(t *testing.T) {
 	})
 }
 
-// Calls to a model with no price hold nothing, so all are admitted; those that
-// fall back to a model with one are held at it, at once.
+// Calls to a model with no price run one at a time, and one that falls back to a
+// model with a price keeps what it holds and is booked at its cost.
 func TestHoldAttemptOfCallsAdmittedWithNoPrice(t *testing.T) {
 	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
 		p := build(keyBudget(&tenant.BudgetLevelConfig{Limit: 1}), priceList(map[string]float64{"priced": 0.25}))
 		calls := make([]*models.RequestContext, 50)
 		var wg sync.WaitGroup
+		var admitted atomic.Pointer[models.RequestContext]
+		var n atomic.Int64
 		for i := range calls {
 			calls[i] = holdRulesRC("in-house")
 			wg.Go(func() {
-				if res := p.ProcessRequest(context.Background(), calls[i]); res.Error != nil {
-					t.Errorf("call %d refused: %s", i, res.Error.Message)
+				if res := p.ProcessRequest(context.Background(), calls[i]); res.Error == nil {
+					admitted.Store(calls[i])
+					n.Add(1)
 				}
 			})
 		}
 		wg.Wait()
+		if n.Load() != 1 {
+			t.Fatalf("%d calls with no price were admitted at once, want 1", n.Load())
+		}
+		wantHeld(t, p, 1, nil)
+		rc := admitted.Load()
+		if err := moveTo(p, rc, "priced"); err != nil {
+			t.Fatalf("the move to a model with a price was refused: %s", err.Message)
+		}
+		wantHeld(t, p, 1, nil)
+		settle(p, rc, "0.25")
 		wantHeld(t, p, 0, nil)
-
-		var moved atomic.Int64
-		for _, rc := range calls {
-			wg.Go(func() {
-				if moveTo(p, rc, "priced") == nil {
-					moved.Add(1)
-				}
-			})
-		}
-		wg.Wait()
-		if n := moved.Load(); n != 4 {
-			t.Errorf("%d calls of $0.25 were sent to the fallback on a $1 limit, want 4", n)
-		}
-		for _, rc := range calls {
-			rc.RunFinalizers()
-		}
-		wantHeld(t, p, 0, nil)
+		wantSpend(t, p, 0.25)
 	})
 }
 
@@ -280,14 +279,87 @@ func TestHoldAttemptUnderStrictAdmission(t *testing.T) {
 		cfg.AdmissionEstimate = true
 		p := build(cfg, priceList(map[string]float64{"cheap": 0.1, "dear": 5}))
 		rc := admit(t, p, holdRulesRC("cheap"))
-		if err := moveTo(p, rc, "dear"); err == nil {
-			t.Error("a $5 call was sent on a $1 limit")
-		}
+		wantNoRetry(t, moveTo(p, rc, "dear"), "worst-case cost $5.00 exceeds the $1.00 left")
 		if err := moveTo(p, rc, "in-house"); err == nil || err.Code != "budget_unenforceable" {
 			t.Errorf("a model with no price: %+v, want budget_unenforceable", err)
 		}
 		wantHeld(t, p, 0.1, nil)
 	})
+}
+
+// wantNoRetry checks that a refusal says detail and asks for no retry: no call
+// in flight gives back what the move needs.
+func wantNoRetry(t *testing.T, err *models.APIError, detail string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the move was not refused")
+	}
+	if err.Status != 429 || err.Code != "org_budget_exceeded" || err.Type != models.ErrTypeInsufficientQuota || err.RetryAfterSec != 0 {
+		t.Errorf("got %d %s/%s Retry-After %d, want 429 org_budget_exceeded with no Retry-After", err.Status, err.Type, err.Code, err.RetryAfterSec)
+	}
+	if !strings.Contains(err.Message, detail) {
+		t.Errorf("message %q, want %q in it", err.Message, detail)
+	}
+}
+
+// Once a limit is spent no call in flight gives anything back, so a move gets
+// the refusal of a new call, strict or not.
+func TestHoldAttemptOnceTheLimitIsSpentAsksForNoRetry(t *testing.T) {
+	prices := map[string]float64{"cheap": 0.1, "dear": 0.5}
+	for _, tc := range []struct {
+		name  string
+		level tenant.BudgetLevelConfig
+		want  string
+	}{
+		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "budget exceeded: spent $1.00 of $1.00 daily limit"},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 5, "dear": 1}},
+			"per-model budget exceeded: model 'cheap' as routed spent $1.00 of $1.00 daily limit"},
+	} {
+		for _, strict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/strict=%t", tc.name, strict), func(t *testing.T) {
+				onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+					cfg := keyBudget(&tc.level)
+					cfg.AdmissionEstimate = strict
+					p := build(cfg, priceList(prices))
+					moving, beside := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("dear"))
+					settle(p, beside, "1.00")
+					wantNoRetry(t, moveTo(p, moving, "dear"), tc.want)
+				})
+			})
+		}
+	}
+}
+
+// Under strict admission a move that is too dear alone gets the refusal of a
+// new call, and one that only waits for the calls in flight is told to retry.
+func TestHoldAttemptUnderStrictAdmissionSaysWhetherWaitingHelps(t *testing.T) {
+	prices := map[string]float64{"cheap": 0.1, "fits alone": 0.95, "dear": 5}
+	for _, tc := range []struct {
+		name    string
+		level   tenant.BudgetLevelConfig
+		tooDear string
+	}{
+		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "exceeds the $1.00 left"},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 1, "fits alone": 1, "dear": 1}},
+			"exceeds the $1.00 left (model 'cheap' as routed per-model budget)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
+				cfg := keyBudget(&tc.level)
+				cfg.AdmissionEstimate = true
+				p := build(cfg, priceList(prices))
+				rc, beside := admit(t, p, holdRulesRC("cheap")), admit(t, p, holdRulesRC("cheap"))
+				if err := moveTo(p, beside, "fits alone"); tc.level.Limit > 0 {
+					wantRetry(t, err)
+				} else if err != nil {
+					t.Fatalf("refused with nothing held for the model: %s", err.Message)
+				} else {
+					wantRetry(t, moveTo(p, rc, "fits alone"))
+				}
+				wantNoRetry(t, moveTo(p, rc, "dear"), tc.tooDear)
+			})
+		})
+	}
 }
 
 // A call that ends while an attempt starts leaves no hold behind.

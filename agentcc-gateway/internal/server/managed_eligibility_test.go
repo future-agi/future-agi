@@ -368,16 +368,20 @@ func TestManagedEligibilityOrgFirstResolution(t *testing.T) {
 			deny: "alpha", selected: "alpha", refuse: "org_provider_denied",
 		},
 		{
-			name: "model map precedes listing", providers: map[string]*tenant.ProviderConfig{"alpha": provider(model), "zeta": provider("vendor/alias")},
-			modelMap: map[string]string{model: "zeta"}, deny: "zeta", selected: "zeta", refuse: "org_provider_denied",
+			name: "listing serves when the rules refuse the model map", providers: map[string]*tenant.ProviderConfig{"alpha": provider(model), "zeta": provider("vendor/alias")},
+			modelMap: map[string]string{model: "zeta"}, deny: "zeta", selected: "alpha", refuse: "managed_model_not_offered",
 		},
 		{
 			name: "provider prefix precedes sorted listing", providers: map[string]*tenant.ProviderConfig{"alpha": provider(model), "vendor": provider("allowed")},
 			deny: "vendor", selected: "vendor", refuse: "org_provider_denied",
 		},
 		{
-			name: "sorted listing wins", providers: map[string]*tenant.ProviderConfig{"zeta": provider(model), "alpha": provider(model)},
-			deny: "alpha", selected: "alpha", refuse: "org_provider_denied",
+			name: "sorted listing wins among the allowed", providers: map[string]*tenant.ProviderConfig{"zeta": provider(model), "alpha": provider(model)},
+			deny: "alpha", selected: "zeta", refuse: "managed_model_not_offered",
+		},
+		{
+			name: "every listing refused is not managed", providers: map[string]*tenant.ProviderConfig{"zeta": provider(model), "alpha": provider(model)},
+			deny: "*", selected: "alpha", refuse: "org_provider_denied",
 		},
 		{
 			name: "allowed org route is not managed", providers: map[string]*tenant.ProviderConfig{"alpha": provider(model)},

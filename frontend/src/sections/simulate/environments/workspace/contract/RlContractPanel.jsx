@@ -1,23 +1,17 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
 import { Box, Stack, Typography } from "@mui/material";
-import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import SectionCard from "../../components/SectionCard";
-import useSimulationAccess from "../../hooks/useSimulationAccess";
-import { WORKSPACE_COPY } from "../workspace.constants";
 import { Label } from "./ContractPart";
 import ContractListCard from "./ContractListCard";
 import ContractEditDialog from "./ContractEditDialog";
 import WorkersCard from "./WorkersCard";
-import { contractInstruction } from "./contractInstructions";
-import {
-  CONTRACT_COPY,
-  CONTRACT_EDIT_COPY,
-  CONTRACT_LISTS_COPY,
-} from "./contract.constants";
+import useContractEdits from "./useContractEdits";
+import { CONTRACT_COPY, CONTRACT_LISTS_COPY } from "./contract.constants";
 
 const EC = CONTRACT_COPY.endConditions;
+const KIND = { rule: "rule", useCase: "use_case", objective: "objective" };
 
 function durationLabel(seconds) {
   if (seconds >= 60 && seconds % 60 === 0) {
@@ -67,13 +61,14 @@ export default function RlContractPanel({
   coverageReady = true,
   onGo,
 }) {
-  const { canEdit } = useSimulationAccess();
+  const edits = useContractEdits({ env, chat, locked });
   const [editing, setEditing] = useState(null);
   const episode = realEpisode(env);
   const rules = (env?.rules || []).map(String).filter(Boolean);
   const useCases = (env?.useCases || []).map(String).filter(Boolean);
 
-  const showActions = !locked && typeof chat?.send === "function";
+  const showActions = edits.editable;
+  const { blockedReason } = edits;
   const coverageOf = (text) => {
     const subGoal = (env?.ruleDetails || []).find(
       (detail) => detail?.text === text,
@@ -86,27 +81,33 @@ export default function RlContractPanel({
       ).length,
     };
   };
-  const blockedReason = !canEdit
-    ? WORKSPACE_COPY.viewer.edit
-    : !chat?.live
-      ? CONTRACT_LISTS_COPY.notLive
-      : chat?.busy
-        ? CONTRACT_LISTS_COPY.busy
-        : null;
-
-  const open = (target, op) => (index, text) =>
+  const open = (target, op) => (index, text) => {
+    edits.reset();
     setEditing({ target, op, index, text: text ?? "" });
+  };
 
+  // `key` is the row's text as the API sent it; `handEdit` sends only the keys the kind and op take.
   const confirm = (next) => {
-    const instruction = contractInstruction({ ...editing, next });
-    setEditing(null);
-    if (!instruction || blockedReason) return;
-    chat.send(instruction);
-    enqueueSnackbar(CONTRACT_EDIT_COPY.sent, { variant: "info" });
+    const { target, op, text } = editing;
+    edits.submit(
+      { kind: KIND[target], op, key: text, text: next },
+      { onSuccess: () => setEditing(null) },
+    );
   };
 
   return (
     <Box sx={{ p: 2 }}>
+      {env?.contractReady && (
+        <ContractListCard
+          list={CONTRACT_LISTS_COPY.objective}
+          items={[env?.objective || ""]}
+          showActions={showActions}
+          blockedReason={blockedReason}
+          onEdit={open("objective", "edit")}
+          sx={{ mb: 2 }}
+        />
+      )}
+
       {(rules.length > 0 || showActions) && (
         <ContractListCard
           list={CONTRACT_LISTS_COPY.rules}
@@ -193,6 +194,8 @@ export default function RlContractPanel({
           edit={editing}
           onClose={() => setEditing(null)}
           onConfirm={confirm}
+          pending={edits.pending}
+          error={edits.error}
         />
       )}
     </Box>
@@ -272,6 +275,10 @@ EndingColumn.propTypes = {
 
 RlContractPanel.propTypes = {
   env: PropTypes.shape({
+    id: PropTypes.string,
+    versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    contractReady: PropTypes.bool,
+    objective: PropTypes.string,
     rules: PropTypes.arrayOf(PropTypes.string),
     useCases: PropTypes.arrayOf(PropTypes.string),
     ruleDetails: PropTypes.arrayOf(PropTypes.object),

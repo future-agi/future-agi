@@ -7,7 +7,8 @@ from tfc.temporal.schedules.config import ScheduleConfig
 
 logger = structlog.get_logger(__name__)
 
-# Due webhook events one schedule run delivers; the rest wait for the next run.
+# The events of one webhook that one schedule run sends at most; the rest wait for
+# the next run.
 WEBHOOK_EVENTS_PER_RUN = 500
 
 

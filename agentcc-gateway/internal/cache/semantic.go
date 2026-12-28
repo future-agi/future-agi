@@ -8,144 +8,83 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// SemanticStore provides vector similarity-based caching.
+// SemanticStore caches responses by prompt text (see TextToken).
 // Thread-safe with per-store mutex. Uses brute-force linear scan.
 type SemanticStore struct {
-	mu        sync.Mutex
-	entries   []*semanticEntry
-	threshold float64
-	dims      int
-	maxSize   int
-	bytes     int64 // what the entries hold, see responseSize
-	maxBytes  int64 // 0 = no limit
+	mu       sync.Mutex
+	entries  []*semanticEntry
+	maxSize  int
+	bytes    int64 // what the entries hold, see responseSize
+	maxBytes int64 // 0 = no limit
 }
 
 type semanticEntry struct {
-	vector    []float32
+	token     string // TextToken of the prompt
 	scope     string // tenant partition (OrgScope); search never crosses it
 	model     string
 	key       string // exact-match key for dedup
-	entitySig string // canonical signature of distinctive IDs/numbers in prompt
 	response  *models.ChatCompletionResponse
 	size      int64
 	expiresAt time.Time
 	lastUsed  time.Time
 }
 
-// NewSemanticStore creates a new semantic cache store.
-func NewSemanticStore(threshold float64, dims, maxEntries int) *SemanticStore {
-	if threshold <= 0 || threshold > 1 {
-		threshold = 0.95
-	}
-	if dims <= 0 {
-		dims = 256
-	}
+// NewSemanticStore creates a new text-match cache store.
+func NewSemanticStore(maxEntries int) *SemanticStore {
 	if maxEntries <= 0 {
 		maxEntries = 50000
 	}
 	return &SemanticStore{
-		entries:   make([]*semanticEntry, 0, 1024),
-		threshold: threshold,
-		dims:      dims,
-		maxSize:   maxEntries,
+		entries: make([]*semanticEntry, 0, 1024),
+		maxSize: maxEntries,
 	}
 }
 
 // NewSemanticStoreWithMaxBytes is NewSemanticStore with a limit on the memory
 // the entries hold too. 0 is no limit.
-func NewSemanticStoreWithMaxBytes(threshold float64, dims, maxEntries int, maxBytes int64) *SemanticStore {
-	s := NewSemanticStore(threshold, dims, maxEntries)
+func NewSemanticStoreWithMaxBytes(maxEntries int, maxBytes int64) *SemanticStore {
+	s := NewSemanticStore(maxEntries)
 	s.maxBytes = maxBytes
 	return s
 }
 
-// SearchResult contains a semantic cache hit.
-type SearchResult struct {
-	Response   *models.ChatCompletionResponse
-	Similarity float64
-}
+// Search returns the response stored under scope for the same text and model,
+// or nil.
+func (s *SemanticStore) Search(scope, text, model string) *models.ChatCompletionResponse {
+	token := TextToken(text)
 
-// Search finds the most similar cached response for the given vector and model
-// among the entries stored under scope. Returns nil if no match exceeds the
-// threshold.
-func (s *SemanticStore) Search(scope string, vector []float32, model string) *SearchResult {
-	return s.search(scope, "", false, vector, model)
-}
-
-// SearchWithText finds the most similar cached response while requiring exact
-// agreement on any distinctive identifier or numeric tokens in promptText.
-// Entries stored without text-guard metadata fail closed (cache miss).
-func (s *SemanticStore) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
-	return s.search(scope, EntityGuardToken(promptText), true, vector, model)
-}
-
-func (s *SemanticStore) search(scope, entitySig string, checkEntity bool, vector []float32, model string) *SearchResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	now := time.Now()
-	var bestEntry *semanticEntry
-	var bestSim float64
-
 	for _, e := range s.entries {
-		// Skip expired.
-		if now.After(e.expiresAt) {
+		// Scope is the tenant.
+		if e.token != token || e.scope != scope || e.model != model || now.After(e.expiresAt) {
 			continue
 		}
-		// Scope (the tenant) and model must match.
-		if e.scope != scope || e.model != model {
-			continue
-		}
-		if checkEntity && (e.entitySig == "" || e.entitySig != entitySig) {
-			continue
-		}
-
-		sim := CosineSimilarity(vector, e.vector)
-		if sim >= s.threshold && sim > bestSim {
-			bestSim = sim
-			bestEntry = e
-		}
+		e.lastUsed = now
+		return copyResponse(e.response)
 	}
-
-	if bestEntry == nil {
-		return nil
-	}
-
-	bestEntry.lastUsed = now
-	return &SearchResult{
-		Response:   copyResponse(bestEntry.response),
-		Similarity: bestSim,
-	}
+	return nil
 }
 
-// Set stores a vector entry in the semantic cache under scope.
-func (s *SemanticStore) Set(scope, key string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	s.set(scope, key, "", vector, model, resp, ttl)
-}
-
-// SetWithText stores a vector entry together with the prompt's distinctive
-// identifier/numeric token signature for exact-entity verification on SearchWithText.
-func (s *SemanticStore) SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
-	s.set(scope, key, EntityGuardToken(promptText), vector, model, resp, ttl)
-}
-
-func (s *SemanticStore) set(scope, key, entitySig string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
+// Set stores the response to text under scope.
+func (s *SemanticStore) Set(scope, key, text, model string, resp *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || resp == nil {
 		return
 	}
 
 	now := time.Now()
 	entry := &semanticEntry{
-		vector:    vector,
+		token:     TextToken(text),
 		scope:     scope,
 		model:     model,
 		key:       key,
-		entitySig: entitySig,
 		response:  resp,
 		expiresAt: now.Add(ttl),
 		lastUsed:  now,
 	}
-	entry.size = entryOverhead + int64(4*cap(vector)+len(scope)+len(model)+len(key)+len(entitySig)) + responseSize(resp)
+	entry.size = entryOverhead + int64(len(entry.token)+len(scope)+len(model)+len(key)) + responseSize(resp)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,11 +115,6 @@ func (s *SemanticStore) Len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.entries)
-}
-
-// Dims returns the configured vector dimensions.
-func (s *SemanticStore) Dims() int {
-	return s.dims
 }
 
 func (s *SemanticStore) evictExpiredLocked(now time.Time) {

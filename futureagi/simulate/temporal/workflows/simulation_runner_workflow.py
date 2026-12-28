@@ -24,6 +24,7 @@ from simulate.temporal.constants import (
 from simulate.temporal.retry_policies import (
     DB_RETRY_POLICY,
     FINALIZE_DB_RETRY_POLICY,
+    HOSTED_RUNNER_RETRY_POLICY,
     NO_RETRY_POLICY,
 )
 from simulate.temporal.types.hosted_runner import (
@@ -40,6 +41,7 @@ from simulate.temporal.types.hosted_runner import (
 )
 
 DURABLE_FINALIZE_PATCH = "simulation-runner-durable-finalize"
+RESUMABLE_RUNNER_PATCH = "simulation-runner-resumable-activity-v1"
 FINALIZE_SCHEDULE_TO_CLOSE_TIMEOUT = timedelta(hours=1)
 
 
@@ -128,6 +130,10 @@ class SimulationRunnerWorkflow:
                 sdk_timeout = timedelta(seconds=HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS)
 
             use_slot_admission = workflow.patched("hosted-runner-slot-admission-v1")
+            use_resumable_runner = workflow.patched(RESUMABLE_RUNNER_PATCH)
+            runner_retry_policy = (
+                HOSTED_RUNNER_RETRY_POLICY if use_resumable_runner else NO_RETRY_POLICY
+            )
             if use_slot_admission:
                 while True:
                     wait_seconds = 2
@@ -168,7 +174,7 @@ class SimulationRunnerWorkflow:
                             ),
                             start_to_close_timeout=sdk_timeout,
                             heartbeat_timeout=timedelta(seconds=60),
-                            retry_policy=NO_RETRY_POLICY,
+                            retry_policy=runner_retry_policy,
                             task_queue=QUEUE_RUNNER,
                             result_type=RunHostedJobOutput,
                         )
@@ -211,7 +217,7 @@ class SimulationRunnerWorkflow:
                     ),
                     start_to_close_timeout=sdk_timeout,
                     heartbeat_timeout=timedelta(seconds=60),
-                    retry_policy=NO_RETRY_POLICY,
+                    retry_policy=runner_retry_policy,
                     task_queue=QUEUE_RUNNER,
                     result_type=RunHostedJobOutput,
                 )

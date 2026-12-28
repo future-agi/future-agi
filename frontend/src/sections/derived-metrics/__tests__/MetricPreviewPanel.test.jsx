@@ -464,4 +464,57 @@ describe("honest previews", () => {
     expect(screen.getByText("…")).toHaveAttribute("aria-hidden", "true");
     expect(screen.queryByText(/to compare with/)).toBeNull();
   });
+  it("shows a calm non-retryable notice for user-level metrics instead of a failed preview", () => {
+    render(
+      <MetricPreviewPanel
+        form={{
+          kind: "share",
+          level: "user",
+          user_rule: "any",
+          project_id: "project-a",
+          inputs: [
+            {
+              alias: "value_1",
+              source: "span",
+              field: "attribute_bool",
+              attribute_key: "resolved",
+              value_type: "boolean",
+              reducer: "latest",
+            },
+          ],
+          field_spec: {
+            conditions: [{ alias: "value_1", operator: "eq", value: true }],
+          },
+        }}
+        preview={{ state: "idle", retry: vi.fn() }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Live preview isn’t available for user-level metrics yet. Save the metric to calculate values.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Users")).toBeTruthy();
+    expect(screen.queryByText(/finished conversations/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText(/Preview unavailable/i)).toBeNull();
+  });
+  it("omits the Retry button when a preview error is marked non-retryable", () => {
+    render(
+      <MetricPreviewPanel
+        form={{ kind: "share", level: "user", project_id: "project-a", inputs: [] }}
+        preview={{
+          state: "unavailable",
+          error: { code: "user_preview_unavailable", retryable: false },
+          retry: vi.fn(),
+        }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(
+      screen.getByText(
+        "Live preview isn’t available for user-level metrics yet. Save the metric to calculate values.",
+      ),
+    ).toBeTruthy();
+  });
 });

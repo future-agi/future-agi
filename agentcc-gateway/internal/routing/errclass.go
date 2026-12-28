@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,13 +75,16 @@ func ClassifyError(err error, status int) (models.ErrorClass, models.ErrorOrigin
 // built. Adapters keep the upstream's status for a parsed error body (5xx
 // mapped to 502), and put it in the code ("provider_<status>", 0 when the
 // request never got an answer) when the body did not parse.
-func classifyAPIError(e *models.APIError, status int) (models.ErrorClass, models.ErrorOrigin) {
+func classifyAPIError(e *models.APIError, status int) (class models.ErrorClass, origin models.ErrorOrigin) {
+	if e.NotSent {
+		defer func() { origin = models.OriginGateway }()
+	}
 	if e.Type == models.ErrTypeGatewayTimeout {
 		return models.ErrClassTimeout, models.OriginGateway
 	}
 	if status == 0 {
 		status = e.Status
-		if n, ok := upstreamStatusCode(e); ok {
+		if n, ok := StatusInCode(e); ok {
 			if n == 0 {
 				return models.ErrClassNetwork, models.OriginUpstream
 			}
@@ -104,10 +108,10 @@ func classifyAPIError(e *models.APIError, status int) (models.ErrorClass, models
 	return classifyStatus(status), models.OriginUpstream
 }
 
-// upstreamStatusCode is the upstream's own status that an adapter kept in
+// StatusInCode is the upstream's own status that an adapter kept in
 // e's code ("provider_<status>") because the error body did not parse, 0 when
 // the request never got an answer. ok is false when the code carries none.
-func upstreamStatusCode(e *models.APIError) (status int, ok bool) {
+func StatusInCode(e *models.APIError) (status int, ok bool) {
 	upstream, found := strings.CutPrefix(e.Code, "provider_")
 	if !found {
 		return 0, false
@@ -127,6 +131,7 @@ var providerStatusCodes = map[string]int{
 	"provider_api_error":          http.StatusInternalServerError,
 	"provider_overloaded_error":   529,
 	"provider_rate_limit_error":   http.StatusTooManyRequests,
+	"provider_timeout_error":      http.StatusGatewayTimeout,
 	"provider_UNAVAILABLE":        http.StatusServiceUnavailable,
 	"provider_INTERNAL":           http.StatusInternalServerError,
 	"provider_UNKNOWN":            http.StatusInternalServerError,
@@ -136,16 +141,17 @@ var providerStatusCodes = map[string]int{
 	"provider_UNIMPLEMENTED":      http.StatusNotImplemented,
 }
 
-// upstreamStatusOf is the HTTP status the provider itself answered e with,
+// UpstreamStatus is the HTTP status the provider itself answered e with,
 // 0 when it is unknown: the status the adapter kept on the error, else the
-// one in its code ("provider_<status>", or a named code above). Status lists
-// match it beside e.Status (contract K5), so a list naming the provider's
-// 503 matches the 502 the gateway answers for it.
-func upstreamStatusOf(e *models.APIError) int {
+// one in its code ("provider_<status>", or a named code above). Retry and
+// circuit breaker lists match it beside e.Status (contract K5), so a list
+// naming the provider's 503 matches the 502 the gateway answers for it.
+// Failover lists do not match both: see MatchesFailoverStatus.
+func UpstreamStatus(e *models.APIError) int {
 	if e.UpstreamStatus > 0 {
 		return e.UpstreamStatus
 	}
-	if n, ok := upstreamStatusCode(e); ok {
+	if n, ok := StatusInCode(e); ok {
 		return n
 	}
 	return providerStatusCodes[e.Code]
@@ -156,7 +162,7 @@ func matchesStatus(codes map[int]bool, e *models.APIError) bool {
 	if codes[e.Status] {
 		return true
 	}
-	if up := upstreamStatusOf(e); up > 0 && up != e.Status {
+	if up := UpstreamStatus(e); up > 0 && up != e.Status {
 		return codes[up]
 	}
 	return false
@@ -175,10 +181,39 @@ func MatchesStatusCode(codes []int, err error) bool {
 	if slices.Contains(codes, apiErr.Status) {
 		return true
 	}
-	if up := upstreamStatusOf(apiErr); up > 0 && up != apiErr.Status {
+	if up := UpstreamStatus(apiErr); up > 0 && up != apiErr.Status {
 		return slices.Contains(codes, up)
 	}
 	return false
+}
+
+// MatchesFailoverStatus reports whether codes, a failover status list, moves a
+// request that failed with err to another provider or model. Unlike
+// MatchesStatusCode, a provider's 4xx is judged by that status alone: an
+// adapter that cannot parse its body answers 502, and the body's format must
+// not decide. A 401, 402, 403 or 404 of the gateway's own, and a provider's
+// content-moderation 403, never move a request.
+func MatchesFailoverStatus(codes []int, err error) bool {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	up := apiErr.ProviderStatus
+	if up == 0 {
+		up = UpstreamStatus(apiErr)
+	}
+	// An outage of the gateway's own account keeps the 503 it was given.
+	gatewayAnswer := apiErr.ProviderStatus == 0 && models.IsGatewayCode(apiErr.Code)
+	if up >= http.StatusBadRequest && up < http.StatusInternalServerError && !gatewayAnswer {
+		return slices.Contains(codes, up) && !(up == http.StatusForbidden && IsContentModerationBlock(apiErr))
+	}
+	if up == 0 {
+		switch apiErr.Status {
+		case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusNotFound:
+			return false
+		}
+	}
+	return slices.Contains(codes, apiErr.Status) || slices.Contains(codes, up)
 }
 
 // IsProviderTimeout reports whether err indicates the provider did not
@@ -204,7 +239,7 @@ func isProviderTimeout(err error) bool {
 		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 			return true
 		}
-		switch upstreamStatusOf(apiErr) {
+		switch UpstreamStatus(apiErr) {
 		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 			return true
 		}
@@ -472,7 +507,47 @@ func isInvalidModelError(e *models.APIError) bool {
 	return false
 }
 
-func isContentModerationBlock(e *models.APIError) bool {
+// modelGonePhrase is a sentence about the model itself that says it is not there. One
+// about a file or a parameter only names the model further on. OpenRouter's sentence ends
+// with the model; one about a feature or a policy goes on.
+var modelGonePhrase = regexp.MustCompile(`^(the |this )?(requested )?model:?( \S+)? (does not exist|(has been|was|is) (deprecated|shut down|retired|decommissioned)|is no longer available)|^no endpoints found for \S+$`)
+
+// IsModelGone reports whether e is a provider's answer that it does not have the
+// model, or no longer. It is narrower than isInvalidModelError, which also takes a
+// request that does not fit the model. The provider's code decides; its words count
+// only when it sent no code of its own. A key, a rate or an access that is missing, or an
+// organization that has to verify itself, says that the model is there.
+func IsModelGone(e *models.APIError) bool {
+	if e == nil || e.ProviderStatus < http.StatusBadRequest || e.ProviderStatus >= http.StatusInternalServerError ||
+		isContentFilter(e) || isContextLength(e) {
+		return false
+	}
+	switch e.ProviderStatus {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(e.Message))
+	if e.ProviderStatus == http.StatusGone && (strings.Contains(msg, "model") || strings.Contains(msg, "deployment")) {
+		return true // Azure's status for each model it has retired, whatever its code is
+	}
+	if strings.Contains(msg, "verif") {
+		return false
+	}
+	switch code := strings.ToLower(strings.TrimSpace(e.Code)); {
+	case code == "model_not_found" || code == "model_decommissioned" || code == "model_deprecated" || code == "deprecated_model":
+		return true
+	case code != "" && code != strconv.Itoa(e.ProviderStatus) && !strings.HasPrefix(code, "provider_"):
+		return false
+	}
+	if e.Param != nil && *e.Param != "" && !strings.EqualFold(*e.Param, "model") {
+		return false
+	}
+	return modelGonePhrase.MatchString(msg)
+}
+
+// IsContentModerationBlock reports whether e says that content moderation
+// flagged the input: by its code or message, or by the provider's own mark.
+func IsContentModerationBlock(e *models.APIError) bool {
 	if e == nil {
 		return false
 	}
@@ -480,7 +555,7 @@ func isContentModerationBlock(e *models.APIError) bool {
 	case "content_blocked", "moderation_blocked", "content_filter":
 		return true
 	}
-	return isContentFilter(e)
+	return e.ContentModerated || isContentFilter(e)
 }
 
 func isBadRequestAuthError(e *models.APIError) bool {
@@ -503,11 +578,14 @@ func isBadRequestAuthError(e *models.APIError) bool {
 // ShouldAutoFallback reports whether err should advance an auto-routed request
 // to its next eligible candidate. Because auto chose the provider and model,
 // provider-side failures (401/402/403 auth, billing, or model-access blocks,
-// 404 missing model/endpoint, 400 invalid-model or API-key auth rejections,
-// 429, 5xx, timeouts, network errors, and open circuits) fall back, while
+// 404 missing model/endpoint, any answer that the model is gone (IsModelGone), 400
+// invalid-model or API-key auth rejections, 429, 5xx, timeouts, network errors, and open circuits) fall back, while
 // client cancellations, content-filter refusals, gateway refusals, and genuine
 // client payload errors do not.
 func ShouldAutoFallback(err error) bool {
+	if LacksTool(err) {
+		return true
+	}
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
@@ -522,6 +600,9 @@ func ShouldAutoFallback(err error) bool {
 	if hasAPI && (apiErr.IsLocalAdmission() || apiErr.IsJSONBodyRefusal() || apiErr.Refusal != nil) {
 		return false
 	}
+	if hasAPI && IsModelGone(apiErr) {
+		return true
+	}
 
 	class, origin := ClassifyError(err, 0)
 	switch class {
@@ -529,17 +610,15 @@ func ShouldAutoFallback(err error) bool {
 		return false
 	case models.ErrClassRateLimited, models.ErrClassUpstream5xx, models.ErrClassTimeout, models.ErrClassNetwork, models.ErrClassCircuitOpen:
 		return true
-	case models.ErrClassAuth, models.ErrClassInsufficientCredits:
-		return origin == models.OriginUpstream
-	case models.ErrClassPolicy:
-		return origin == models.OriginUpstream && !isContentModerationBlock(apiErr)
+	case models.ErrClassAuth, models.ErrClassInsufficientCredits, models.ErrClassPolicy:
+		return origin == models.OriginUpstream && !IsContentModerationBlock(apiErr)
 	}
 	if !hasAPI {
 		return false
 	}
 	status := apiErr.ProviderStatus
 	if status == 0 {
-		status = upstreamStatusOf(apiErr)
+		status = UpstreamStatus(apiErr)
 	}
 	if status == 0 {
 		status = apiErr.Status
@@ -564,6 +643,12 @@ func AttemptReason(prev error) string {
 		return models.ReasonNone
 	}
 	class, _ := ClassifyError(prev, 0)
+	return ReasonOfClass(class)
+}
+
+// ReasonOfClass is the reason for an attempt made after a failure of class, "" when no
+// reason names it.
+func ReasonOfClass(class models.ErrorClass) string {
 	switch class {
 	case models.ErrClassRateLimited:
 		return models.ReasonStatus429
@@ -621,7 +706,7 @@ func AttemptStatus(err error) int {
 	}
 	var apiErr *models.APIError
 	if errors.As(err, &apiErr) {
-		if n, ok := upstreamStatusCode(apiErr); ok && n > 0 {
+		if n, ok := StatusInCode(apiErr); ok && n > 0 {
 			return n
 		}
 		return apiErr.Status

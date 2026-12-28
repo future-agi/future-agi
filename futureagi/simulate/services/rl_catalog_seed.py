@@ -635,14 +635,19 @@ def _needs_corpus_registration(
     """Return True when an already-staged corpus bundle still needs DB registration.
 
     Handles DB resets against a persisted bucket (P2-3) and newly mirrored non-remote
-    corpus sources without triggering unnecessary re-downloads for non-corpus bundles
-    or corpora whose non-remote sources are still absent.
+    corpus sources without triggering unnecessary re-downloads for non-corpus bundles,
+    corpora whose non-remote sources are still absent, or an archive whose releases
+    were refused.
     """
     suite_digest = str(entry.get("suite_digest") or "").strip()
     if not suite_digest or _resolve_system_suite(suite_digest) is not None:
         return False
     if marker.get("suite_source") != "corpus":
         return False
+    if marker.get("release_error"):
+        # The archive itself is not whole. It says the same each time, so only another
+        # one in the manifest is worth a download.
+        return marker.get("archive_sha256") != entry.get("archive_sha256")
     prev_missing = marker.get("missing_sources")
     if isinstance(prev_missing, list) and prev_missing:
         still_missing = [
@@ -790,15 +795,32 @@ def _stage_bundle(
                     )
                     file_count += 1
 
-        suite_source, missing_sources, corpus_registered = (
-            _register_corpus_suite_if_ready(
-                name, entry, root, client=client, bucket=target_bucket
+        release_error: str | None = None
+        try:
+            suite_source, missing_sources, corpus_registered = (
+                _register_corpus_suite_if_ready(
+                    name, entry, root, client=client, bucket=target_bucket
+                )
             )
-        )
+        except HostedHarnessError as exc:
+            if exc.code != "release_invalid":
+                raise
+            # The bytes are those the manifest names, and the releases in them are not
+            # whole. Nothing is registered. The marker keeps that, or each start would
+            # download and store the whole archive again.
+            suite_source, missing_sources, corpus_registered = "corpus", [], False
+            release_error = f"{exc.code}: {exc.message}"
+            logger.warning(
+                "rl_catalog_corpus_release_invalid",
+                name=name,
+                suite_digest=suite_digest,
+                error=release_error,
+            )
 
         marker_needs_write = (
             not register_only
             or existing_marker is None
+            or release_error is not None
             or bool(existing_marker.get("corpus_registered")) != corpus_registered
             or list(existing_marker.get("missing_sources") or []) != missing_sources
         )
@@ -813,6 +835,7 @@ def _stage_bundle(
                     "suite_source": suite_source,
                     "corpus_registered": corpus_registered,
                     "missing_sources": missing_sources,
+                    **({"release_error": release_error} if release_error else {}),
                 },
                 sort_keys=True,
             ).encode("utf-8")

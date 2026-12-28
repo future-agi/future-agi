@@ -26,7 +26,10 @@ func selectedThresholdReady(g Guardrail, check *tenant.GuardrailCheck) Guardrail
 	return g
 }
 
-type invalidSelectedThreshold struct{ Guardrail }
+type invalidSelectedThreshold struct {
+	redactStandIn
+	Guardrail
+}
 
 func (invalidSelectedThreshold) Check(context.Context, *CheckInput) *CheckResult {
 	return &CheckResult{Err: errors.New("configured guardrail threshold is unavailable")}

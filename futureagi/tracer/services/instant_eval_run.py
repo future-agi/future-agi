@@ -194,6 +194,10 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
     ]
     questions = [_question(c) for c in ordered]
     unit = _unit_of(task, run, params)
+    status = _status(task, run)
+    live = status in ACTIVE or (
+        status in (EvalTaskStatus.PAUSED, "cancelled") and _has_in_flight(task)
+    )
     view = summary_service.RunView(
         task_id=str(task.id),
         row_type=rows_service.ROW_TYPE.get(unit, "traces"),
@@ -209,7 +213,7 @@ def _view(task, run, params) -> tuple[summary_service.RunView, list[dict]]:
         rows_expected=run.rows_requested if run and unit != "users" else None,
         rows_version=run.answers_version if run else 0,
         run_created=run_stamp(run) if run else "",
-        live=_status(task, run) in ACTIVE,
+        live=live,
         project_id=str(task.project_id),
     )
     return view, questions
@@ -286,6 +290,18 @@ _ROW_COLUMN = {
     "spans": "observation_span_id",
     "sessions": "trace_session_id",
 }
+
+
+def _has_in_flight(task) -> bool:
+    """Whether any eval entry for ``task`` is still in flight."""
+    from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+
+    return EvalLogger.objects.filter(
+        eval_task_id=str(task.id),
+        status=EvalEntryStatus.RUNNING,
+        deleted=False,
+        updated_at__gte=timezone.now() - timedelta(seconds=IN_FLIGHT_S),
+    ).exists()
 
 
 def _in_flight(task, row_type: str | None = None) -> int:
@@ -567,7 +583,9 @@ def _sync_before_count(task, run) -> None:
     status = _status(task, run)
     # Comparing a finished run's answers with the eval logger counts every
     # entry, so it is done once per answers version, not once per time zone.
-    check = status in TERMINAL and not cache.get(_checked_key(run))
+    check = (
+        status in TERMINAL or (status == "cancelled" and not _has_in_flight(task))
+    ) and not cache.get(_checked_key(run))
     ensure_synced(run, check=check)
     if check:
         cache.set(_checked_key(run), 1, ANSWERS_CHECKED_TTL)
@@ -582,12 +600,13 @@ def summary_finished(status: str) -> bool:
 def _keep_summary(task, run, view, payload) -> float:
     """Keep a counted summary; returns when it was counted."""
     at = time.time()
+    finished = summary_finished(payload["status"]) and not getattr(view, "live", False)
     cache.set(
         _summary_key(task, run, payload["status"], view),
         {"payload": payload, "at": at},
         # A finished run never changes until something bumps its answers
-        # version; a live or stalled one is counted again shortly.
-        FINISHED_SUMMARY_TTL if summary_finished(payload["status"]) else 60,
+        # version; a live, stalled or draining run is counted again shortly.
+        FINISHED_SUMMARY_TTL if finished else 60,
     )
     return at
 

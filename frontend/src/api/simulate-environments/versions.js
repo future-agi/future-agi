@@ -137,6 +137,16 @@ const discardDraftPath = (envId, piece) =>
     piece,
   });
 
+const handEditsPath = (envId) =>
+  apiPath("/simulate/api/harness-environments/{id}/drafts/hand-edits/", {
+    id: envId,
+  });
+const undoHandEditPath = (envId, editId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/drafts/hand-edits/{edit_id}/undo/",
+    { id: envId, edit_id: editId },
+  );
+
 const actorsPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/actors/", { id: envId });
 const actorPath = (envId, actorId) =>
@@ -459,6 +469,36 @@ export const setActorLimits = async (envId, { limits, revision }) =>
   (
     await axios.put(actorLimitsPath(envId), {
       limits,
+      expected_revision: revision,
+    })
+  ).data;
+
+/**
+ * One hand edit of the environment draft's contract; resolves to the drafts. Sends only the keys its kind and op take:
+ * a key names the target of an edit or removal (never the objective), a text is new words (never a tool's), and a tool
+ * edit sends `tool_fields`.
+ */
+export const handEdit = async (
+  envId,
+  { revision, kind, op, key, text, toolFields },
+) => {
+  const isTool = kind === "tool";
+  return (
+    await axios.post(handEditsPath(envId), {
+      expected_revision: revision,
+      kind,
+      op,
+      ...(kind !== "objective" && op !== "add" ? { key } : {}),
+      ...(!isTool && op !== "remove" ? { text } : {}),
+      ...(isTool && op === "edit" ? { tool_fields: toolFields } : {}),
+    })
+  ).data;
+};
+
+// Undo one hand edit; resolves to the drafts.
+export const undoHandEdit = async (envId, { editId, revision }) =>
+  (
+    await axios.post(undoHandEditPath(envId, editId), {
       expected_revision: revision,
     })
   ).data;
@@ -1311,6 +1351,15 @@ export const draftFromApi = (item = {}) => ({
   parentLabel: item.parent_label || null,
   defaultLabel: item.default_label || null,
   changes: item.changes || {},
+  // Oldest first. The design environment's stub drafts send none.
+  handEdits: (item.hand_edits || []).map((edit) => ({
+    id: edit.id,
+    kind: edit.kind,
+    op: edit.op,
+    summary: edit.summary,
+    at: edit.at,
+    by: edit.by?.name ?? null,
+  })),
 });
 
 export const toDrafts = (data = {}) => {
@@ -1625,6 +1674,42 @@ function useCastChange(envId, send) {
     },
   });
 }
+
+// A stale hand edit or undo: the drafts are read again so the list and revision are current.
+const HAND_EDIT_REFRESH_CODES = new Set([
+  ...DRAFTS_REFRESH_CODES,
+  "hand_edit_superseded",
+  "hand_edit_not_found",
+]);
+
+// The answer is the drafts; the contract and tools the tabs show come from the environment detail.
+function useDraftHandEdit(envId, send) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: (edit) => send(envId, edit),
+    onSuccess: (data) => {
+      if (data) queryClient.setQueryData(draftsKey(envId), data);
+      refreshDrafts(queryClient, envId);
+      queryClient.invalidateQueries({
+        queryKey: ["harness-environment", envId],
+      });
+    },
+    onError: (error) => {
+      if (HAND_EDIT_REFRESH_CODES.has(error?.error)) {
+        queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+      }
+      if (error?.error === "hand_edit_target_not_found") {
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+      }
+    },
+  });
+}
+
+export const useHandEdit = (envId) => useDraftHandEdit(envId, handEdit);
+export const useUndoHandEdit = (envId) => useDraftHandEdit(envId, undoHandEdit);
 
 export const useSetActorLimits = (envId) =>
   useCastChange(envId, setActorLimits);

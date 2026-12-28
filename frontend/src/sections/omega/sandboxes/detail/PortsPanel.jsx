@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
@@ -8,33 +9,36 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { useSandboxesApi } from "../api/SandboxesApiContext";
-import { useSandboxServices } from "../api/queries";
+import { servicesNotOffered, useSandboxServices } from "../api/queries";
 import SandboxIcon from "../components/SandboxIcon";
 import Section from "../components/Section";
+import { mayResume } from "../lib/format";
+import { sandboxErrorText } from "../lib/offerCopy";
+import {
+  gatewayRefusalCopy,
+  isRouteRefusedByGateway,
+} from "../lib/routeCapabilities";
 
 const mono = {
   fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
   fontSize: 11,
 };
 
+const NOT_OFFERED =
+  "Services and preview links are not available for sandboxes on this deployment. You can still run commands in the sandbox.";
+
 /**
- * Preview ports & long-running sandbox services panel.
- *
- * Queries `GET /workspace/sandboxes/:id/services` when active and lets the
- * sandbox owner mint isolated per-service preview URLs when the deployment has
- * a separate preview domain configured.
+ * The services of a running sandbox and their preview links. The server is
+ * asked at once, so a deployment without services says so before anyone starts
+ * a server for a preview. Any other failure is shown as a failure, never as an
+ * empty list; what was read before stays below it.
  */
-export default function PortsPanel({ sandbox, caps }) {
+export default function PortsPanel({ sandbox }) {
   const api = useSandboxesApi();
   const { enqueueSnackbar } = useSnackbar();
   const active =
     sandbox.state === "active" && !sandbox.pausedAt && !sandbox.readOnly;
-  const autoQuery =
-    active &&
-    (caps?.services?.supported === true ||
-      Array.isArray(sandbox.services));
-  const [checked, setChecked] = useState(false);
-  const services = useSandboxServices(sandbox.id, autoQuery || (active && checked));
+  const services = useSandboxServices(sandbox.id, active);
   const [previews, setPreviews] = useState({});
   const [minting, setMinting] = useState(null);
 
@@ -59,9 +63,9 @@ export default function PortsPanel({ sandbox, caps }) {
   };
 
   const list = services.data ?? [];
-  const unavailable =
-    services.error?.code === "services_unavailable" ||
-    services.error?.status === 503;
+  const refused = isRouteRefusedByGateway(services.error);
+  const notOffered = servicesNotOffered(services.error);
+  const failed = Boolean(services.error) && !notOffered;
 
   return (
     <Section
@@ -69,15 +73,13 @@ export default function PortsPanel({ sandbox, caps }) {
       caption="Isolated preview URLs for HTTP servers running inside this sandbox."
       testId="overview-ports"
       action={
-        active ? (
+        active && !notOffered && !services.error ? (
           <Button
             size="small"
             variant="outlined"
             color="inherit"
-            onClick={() => {
-              if (!checked && !autoQuery) setChecked(true);
-              else void services.refetch();
-            }}
+            disabled={services.isFetching || services.isPaused}
+            onClick={() => void services.refetch()}
             startIcon={<SandboxIcon name="refresh" size={14} />}
             data-testid="ports-check-btn"
           >
@@ -86,29 +88,61 @@ export default function PortsPanel({ sandbox, caps }) {
         ) : null
       }
     >
+      {active && failed && (
+        <Alert
+          severity="error"
+          data-testid="ports-error"
+          sx={list.length > 0 ? { mb: 1 } : undefined}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              disabled={services.isFetching}
+              onClick={() => void services.refetch()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          Couldn&apos;t read this sandbox&apos;s services.{" "}
+          {sandboxErrorText(services.error)}
+          {list.length > 0 && " Below is what was read before."}
+        </Alert>
+      )}
       {!active ? (
         <Typography typography="s2" color="text.secondary">
-          Resume this sandbox to inspect running services and preview ports.
+          {mayResume(sandbox)
+            ? "Resume this sandbox to inspect running services and preview ports."
+            : "Services and preview ports are shown for your own sandboxes while they run."}
         </Typography>
-      ) : !autoQuery && !checked ? (
-        <Typography typography="s2" color="text.secondary" data-testid="ports-idle">
-          Start an HTTP service inside Terminal tab or click Check ports to
-          inspect published container ports and mint isolated preview URLs.
+      ) : notOffered ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="ports-unavailable"
+        >
+          {refused
+            ? gatewayRefusalCopy("Previewing a sandbox's services")
+            : NOT_OFFERED}
         </Typography>
-      ) : unavailable ? (
-        <Typography typography="s2" color="text.secondary" data-testid="ports-unavailable">
-          Preview URLs require a separate wildcard preview domain on this
-          deployment. Commands, interactive terminal, and files remain fully
-          active.
-        </Typography>
-      ) : services.isLoading ? (
-        <Typography typography="s2" color="text.secondary">
-          Checking active sandbox services...
+      ) : failed && list.length === 0 ? null : !services.data ? (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="ports-reading"
+        >
+          {services.isPaused
+            ? "Your browser has no connection. The services show when it is back."
+            : "Checking active sandbox services..."}
         </Typography>
       ) : list.length === 0 ? (
-        <Typography typography="s2" color="text.secondary" data-testid="ports-empty">
-          No services running on published container ports. Start a server from
-          Terminal tab or via the Sandboxes services API.
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          data-testid="ports-empty"
+        >
+          No services in this sandbox. A service is started with the sandboxes
+          API; a server started on the Run tab is not listed here.
         </Typography>
       ) : (
         <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -130,7 +164,14 @@ export default function PortsPanel({ sandbox, caps }) {
                   gap: 1,
                 }}
               >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1,
+                    flexWrap: "wrap",
+                  }}
+                >
                   <Typography typography="s1" fontWeight="fontWeightMedium">
                     {svc.id}
                   </Typography>
@@ -157,7 +198,12 @@ export default function PortsPanel({ sandbox, caps }) {
                       target="_blank"
                       rel="noopener noreferrer"
                       typography="s2"
-                      sx={{ display: "inline-flex", alignItems: "center", gap: 0.5, ...mono }}
+                      sx={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 0.5,
+                        ...mono,
+                      }}
                     >
                       Open preview
                       <SandboxIcon name="externalLink" size={13} />
@@ -186,5 +232,4 @@ export default function PortsPanel({ sandbox, caps }) {
 
 PortsPanel.propTypes = {
   sandbox: PropTypes.object.isRequired,
-  caps: PropTypes.object,
 };

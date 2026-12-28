@@ -231,9 +231,10 @@ function Get-ClickHouseRunningPassword {
 # every value it has: Postgres stores its password in its volume, and a new
 # SECRET_KEY would sign everyone out. The exceptions are the two gateway
 # credentials the gateway refuses (Set-PublishedGatewayTokens), which nothing
-# but .env keeps, and the API secret pepper. Four keys hold no state
+# but .env keeps, and the API secret pepper. Five keys hold no state
 # and are filled on any install: without INTEGRATION_ENCRYPTION_KEY every
-# process starts with a random key of its own, the standalone install's Redis
+# process, and without GATEWAY_POOL_MASTER_KEY the LLM gateway, starts with a
+# random key of its own, the standalone install's Redis
 # keeps nothing across restarts (the distributed stack's Redis takes none),
 # and the gateway and the app read AGENTCC_WEBHOOK_SECRET, code-executor
 # and the app read CODE_EXECUTOR_API_TOKEN, and the collector reads
@@ -297,6 +298,10 @@ function Write-Secrets {
   if (Test-SecretUnset 'INTEGRATION_ENCRYPTION_KEY') {
     Set-EnvValue 'INTEGRATION_ENCRYPTION_KEY' (New-FernetKey)
     Ok "Generated INTEGRATION_ENCRYPTION_KEY"
+  }
+  if (Test-SecretUnset 'GATEWAY_POOL_MASTER_KEY') {
+    Set-EnvValue 'GATEWAY_POOL_MASTER_KEY' (New-FernetKey)
+    Ok "Generated GATEWAY_POOL_MASTER_KEY"
   }
   if (Test-SecretUnset 'AGENTCC_WEBHOOK_SECRET') {
     Set-EnvValue 'AGENTCC_WEBHOOK_SECRET' (New-HexSecret 32)

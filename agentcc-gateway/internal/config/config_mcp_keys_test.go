@@ -157,7 +157,7 @@ auth:
 	if files.Command != "npx" || files.ToolsCacheTTL != 5*time.Minute || search.Auth.Token != "plain-token" || search.URL != "https://mcp.example.com" {
 		t.Errorf("existing server keys changed: files %+v, search %+v", files, search)
 	}
-	if c.MCP.MaxResultBytes != 8<<20 || !c.MCP.Protocol.LegacySessions || c.MCP.Stdio.Grace != 5*time.Second || c.MCP.FairUse.OrgRPM != 600 {
+	if c.MCP.MaxResultBytes != 8<<20 || !c.MCP.Protocol.LegacySessions || c.MCP.Stdio.Grace != 5*time.Second || c.MCP.FairUse != (MCPFairUseConfig{}) {
 		t.Errorf("a partial mcp block lost new defaults: %+v", c.MCP)
 	}
 	if k := c.Auth.Keys[0]; !reflect.DeepEqual(k.MCPAllowedTools, []string{"files_*"}) || !reflect.DeepEqual(k.MCPDeniedTools, []string{"files_delete"}) {
@@ -348,14 +348,14 @@ mcp:
 
 func TestFairUseDefaults(t *testing.T) {
 	f := DefaultConfig().MCP.FairUse
-	if f != (MCPFairUseConfig{OrgRPM: 600, KeyRPM: 300, MaxConcurrent: 32}) {
-		t.Errorf("fair_use defaults = %+v", f)
+	if f != (MCPFairUseConfig{}) {
+		t.Errorf("fair_use limits %+v apply to a gateway that set none", f)
 	}
 	c, err := loadYAML(t, "mcp:\n  fair_use:\n    org_rpm: 120\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.MCP.FairUse != (MCPFairUseConfig{OrgRPM: 120, KeyRPM: 300, MaxConcurrent: 32}) {
+	if c.MCP.FairUse != (MCPFairUseConfig{OrgRPM: 120}) {
 		t.Errorf("a partial fair_use block = %+v", c.MCP.FairUse)
 	}
 	if _, err := loadYAML(t, "mcp:\n  fair_use:\n    key_rpm: -1\n"); err == nil {
@@ -525,12 +525,12 @@ otel:
 	if c.Budgets.DefaultHoldUSD != DefaultBudgetHoldUSD || !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "shadow" || c.Runs.Envelopes.MaxTreeDepth != 8 || !c.Telemetry.OverheadHeader {
 		t.Errorf("an old file lost the P defaults: hold %+v hollow %+v", c.Budgets.Hold, c.Responses.Hollow)
 	}
-	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  admin_listen_addr: 127.0.0.1:9091\n  trusted_hosts: [gw.example]\n")
+	c, err = loadYAML(t, "budgets:\n  hold:\n    unpriced: refuse\nresponses:\n  hollow:\n    mode: retry\nsecurity:\n  internal_listen_addr: 127.0.0.1:9091\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Budgets.Hold.Unpriced != "refuse" || !c.Budgets.Hold.Enabled || c.Responses.Hollow.Mode != "retry" || c.Responses.Hollow.BYOK != "flag" ||
-		c.Security.AdminListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
+		c.Security.InternalListenAddr != "127.0.0.1:9091" || !c.Security.RequestShield {
 		t.Errorf("P keys from YAML: hold %+v hollow %+v security %+v", c.Budgets.Hold, c.Responses.Hollow, c.Security)
 	}
 

@@ -1,7 +1,9 @@
 package responses
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -135,6 +137,148 @@ func TestRedisStore_SameIDAcrossOrgsIndependent(t *testing.T) {
 	}
 }
 
+func TestRedisStore_ContinuationAndDeleteAreShared(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	a := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	b := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+
+	// A stream's id authorizes a continuation before its answer can be read.
+	a.PutBound("resp", "org-a", "binding-a", nil)
+	if !b.CanContinue("resp", "org-a", "binding-a") || b.Get("resp", "org-a") != nil {
+		t.Fatal("another replica must continue a streamed response, and must not read its unchecked answer")
+	}
+	expiresNs := func() string {
+		return client.Redis().HGet(t.Context(), a.redis.respKey("org-a", "resp"), "expires_ns").Val()
+	}
+	if got := expiresNs(); got != "1" {
+		t.Errorf("expires_ns %q: an earlier gateway would serve the empty body", got)
+	}
+	if !b.Delete("resp", "org-a") || a.CanContinue("resp", "org-a", "binding-a") {
+		t.Error("a streamed response cannot be deleted before it ends")
+	}
+	if got := expiresNs(); got != "1" {
+		t.Errorf("expires_ns %q: an earlier gateway would serve the mark of a deleted response", got)
+	}
+	client.Redis().Del(t.Context(), a.redis.respKey("org-a", "resp"))
+	a.PutBound("resp", "org-a", "binding-a", []byte(`{"id":"resp"}`))
+	if a.PutBound("resp", "org-a", "binding-late", nil) || b.Get("resp", "org-a") == nil {
+		t.Error("a late write of a stream's id replaced the answer")
+	}
+	for _, tc := range []struct{ id, org, binding string }{
+		{"resp", "org-b", "binding-a"}, {"resp", "", "binding-a"}, {"resp", "org-a", "binding-b"}, {"resp", "org-a", ""}, {"missing", "org-a", "binding-a"},
+	} {
+		if b.CanContinue(tc.id, tc.org, tc.binding) {
+			t.Errorf("CanContinue(%q, %q, %q) = true", tc.id, tc.org, tc.binding)
+		}
+	}
+	if len(a.responses) != 0 {
+		t.Error("a store with Redis keeps responses in process memory")
+	}
+
+	if !b.Delete("resp", "org-a") || b.Delete("resp", "org-a") {
+		t.Fatal("a response is deleted once")
+	}
+	if a.PutBound("resp", "org-a", "binding-a", []byte(`{"id":"resp"}`)) {
+		t.Error("a late write restored a deleted response")
+	}
+	for name, s := range map[string]*Store{"a": a, "b": b} {
+		if s.CanContinue("resp", "org-a", "binding-a") || s.Get("resp", "org-a") != nil {
+			t.Errorf("replica %s uses a deleted response", name)
+		}
+	}
+}
+
+func TestRedisStore_UpdateWritesOnlyOverTheSnapshotRead(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	refresh := func(context.Context) ([]byte, error) { return nil, nil }
+	if _, err := s.PutWithRefreshErr("resp", "org", "binding", "openai", []byte("queued"), refresh); err != nil {
+		t.Fatal(err)
+	}
+	queued := s.Get("resp", "org")
+	if !queued.Pending || queued.ProviderID != "openai" || queued.ContinuationBinding != "binding" {
+		t.Fatalf("stored = %+v, want a pending response of openai", queued)
+	}
+	done := s.Update(queued, []byte("completed"), false)
+	if done == nil || done.Pending || string(done.Body) != "completed" || !done.ExpiresAt.Equal(queued.ExpiresAt) {
+		t.Fatalf("updated = %+v, want the final answer with the first expiry", done)
+	}
+	if got := s.Update(queued, []byte("in_progress"), true); got == nil || got.Pending || string(got.Body) != "completed" {
+		t.Fatalf("a stale poll gives %+v, want the final answer", got)
+	}
+	s.Delete("resp", "org")
+	if got := s.Update(done, []byte("late"), false); got != nil || s.Get("resp", "org") != nil {
+		t.Fatalf("an update restored a deleted response: %+v", got)
+	}
+}
+
+// A record written by an earlier version has none of the newer fields.
+func TestRedisStore_ReadsAnEarlierRecord(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	if err := client.Redis().HSet(t.Context(), s.redis.respKey("org", "resp"),
+		"org_id", "org", "body", `{"status":"completed"}`, "created_ns", time.Now().UnixNano(), "expires_ns", time.Now().Add(time.Hour).UnixNano()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetErr("resp", "org")
+	if err != nil || got == nil || got.Pending || string(got.Body) != `{"status":"completed"}` {
+		t.Fatalf("GetErr = (%+v, %v), want the earlier record", got, err)
+	}
+	if s.CanContinue("resp", "org", "binding") {
+		t.Error("a record without a binding authorizes a continuation")
+	}
+	if !s.Delete("resp", "org") || s.Get("resp", "org") != nil {
+		t.Error("an earlier record cannot be deleted")
+	}
+}
+
+// A stream's id is written in the background, so it can arrive after the final
+// answer or after a delete.
+func TestRedisStore_StreamIDNeverReplacesARecord(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	s := NewRedisStore(client, prefix+"responses:v1:", time.Hour)
+	answer := []byte(`{"id":"resp"}`)
+	streamID := func(id string) bool { return s.PutBound(id, "org", "binding-stream", nil) }
+	record := func(id string) map[string]string {
+		return client.Redis().HGetAll(t.Context(), s.redis.respKey("org", id)).Val()
+	}
+
+	if !streamID("first") || !s.PutBound("first", "org", "binding", answer) {
+		t.Fatal("the answer must replace the stream's id")
+	}
+	if got := s.Get("first", "org"); got == nil || string(got.Body) != string(answer) || !s.CanContinue("first", "org", "binding") {
+		t.Errorf("after the id and the answer: %+v", got)
+	}
+
+	s.PutBound("late", "org", "binding", answer)
+	before := record("late")
+	if streamID("late") || !maps.Equal(record("late"), before) {
+		t.Errorf("a late id changed the answer: %v, was %v", record("late"), before)
+	}
+
+	s.Delete("late", "org")
+	before = record("late")
+	if streamID("late") || !maps.Equal(record("late"), before) || s.CanContinue("late", "org", "binding-stream") {
+		t.Errorf("a late id changed the mark of a deleted response: %v, was %v", record("late"), before)
+	}
+}
+
 func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	if DefaultMaxPayloadBytes <= 0 || DefaultMaxPayloadBytes >= 50<<20 {
 		t.Fatalf("DefaultMaxPayloadBytes = %d, want positive and well below 50 MiB", DefaultMaxPayloadBytes)
@@ -153,7 +297,7 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	if err := store.PutErr("resp-big", "org-1", oversized); !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("PutErr oversized = %v, want ErrPayloadTooLarge", err)
 	}
-	if ok, err := store.PutWithRefreshErr("resp-big-2", "org-1", "bind", oversized, nil); ok || !errors.Is(err, ErrPayloadTooLarge) {
+	if ok, err := store.PutWithRefreshErr("resp-big-2", "org-1", "bind", "openai", oversized, nil); ok || !errors.Is(err, ErrPayloadTooLarge) {
 		t.Fatalf("PutWithRefreshErr oversized = (%v, %v), want (false, ErrPayloadTooLarge)", ok, err)
 	}
 	if redisCalls != 0 {
@@ -165,5 +309,18 @@ func TestRedisStore_RejectsOversizedPayloadBeforeRedisWrite(t *testing.T) {
 	}
 	if redisCalls != 1 {
 		t.Fatalf("in-limit payload made %d Redis calls, want 1", redisCalls)
+	}
+}
+
+func TestRedisStore_RemoveOrgLeavesNoCopyInMemory(t *testing.T) {
+	s := NewRedisStore(nil, "test:responses:remove:", time.Minute)
+	s.redis.exec = func(func(rdb redis.UniversalClient) error) error { return nil }
+	s.PutBound("resp_1", "acme", "account", nil)
+	s.PutBound("resp_2", "acme", "account", []byte(`{"id":"resp_2"}`))
+	if removed, _, err := s.RemoveOrg("acme"); removed != 0 || err != nil {
+		t.Fatalf("removed %d, %v; want 0, for the responses stay in Redis", removed, err)
+	}
+	if len(s.responses) != 0 {
+		t.Fatal("a copy of the organization is left in memory")
 	}
 }

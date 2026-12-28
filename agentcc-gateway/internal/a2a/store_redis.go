@@ -9,6 +9,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
@@ -287,8 +288,11 @@ func (r *redisTaskStore) renewLease(lease taskLease, leaseTTL time.Duration) (bo
 	return ok, nil
 }
 
-func (r *redisTaskStore) storeUnlessCanceled(task *Task, lease taskLease) error {
-	payload, err := json.Marshal(task)
+func (r *redisTaskStore) storeUnlessCanceled(ctx context.Context, task *Task, lease taskLease, stopRenewal func()) error {
+	var payload []byte
+	var err error
+	answer.InTurn(ctx, 0, func() { payload, err = json.Marshal(task) })
+	stopRenewal()
 	if err != nil {
 		return &StoreError{Op: "store_unless_canceled"}
 	}
@@ -321,14 +325,16 @@ func (r *redisTaskStore) storeUnlessCanceled(task *Task, lease taskLease) error 
 	return nil
 }
 
-func (r *redisTaskStore) get(id string) (*Task, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+// get reads a stored task, and decodes it in the turn of the request of ctx.
+func (r *redisTaskStore) get(ctx context.Context, id string) (*Task, bool, error) {
+	opCtx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
-	var task *Task
+	var state, payload string
+	var owner Caller
 	var found bool
 	if err := r.do("get", func(rdb redis.UniversalClient) error {
-		res, err := a2aGetOrFailAbandonedScript.Run(ctx, rdb,
+		res, err := a2aGetOrFailAbandonedScript.Run(opCtx, rdb,
 			[]string{r.taskKey(id), r.leaseKey(id)},
 		).Slice()
 		if err != nil {
@@ -341,39 +347,38 @@ func (r *redisTaskStore) get(id string) (*Task, bool, error) {
 		if code == 0 {
 			return nil
 		}
-		state, _ := res[1].(string)
-		payload, _ := res[2].(string)
-		ownerOrg, _ := res[3].(string)
-		ownerKey, _ := res[4].(string)
-		decoded, err := decodeTask(payload, state)
-		if err != nil {
-			return err
-		}
-		decoded.owner.OrgID = ownerOrg
-		decoded.owner.KeyID = ownerKey
-		task = decoded
+		state, _ = res[1].(string)
+		payload, _ = res[2].(string)
+		owner.OrgID, _ = res[3].(string)
+		owner.KeyID, _ = res[4].(string)
 		found = true
 		return nil
-	}); err != nil {
+	}); err != nil || !found {
 		return nil, false, err
 	}
-	return task, found, nil
+	task, err := decodeTask(ctx, payload, state)
+	if err != nil {
+		return nil, false, &StoreError{Op: "get"}
+	}
+	task.owner = owner
+	return task, true, nil
 }
 
 func (r *redisTaskStore) cancelTask(id string) (*Task, bool, error) {
-	return r.cancelTaskWithOwner(id, nil, nil)
+	return r.cancelTaskWithOwner(context.Background(), id, nil, nil)
 }
 
 func (r *redisTaskStore) cancelTaskForOrg(id, orgID string) (*Task, bool, error) {
-	return r.cancelTaskWithOwner(id, &orgID, nil)
+	return r.cancelTaskWithOwner(context.Background(), id, &orgID, nil)
 }
 
-func (r *redisTaskStore) cancelTaskForCaller(id string, caller Caller) (*Task, bool, error) {
-	return r.cancelTaskWithOwner(id, &caller.OrgID, &caller.KeyID)
+func (r *redisTaskStore) cancelTaskForCaller(ctx context.Context, id string, caller Caller) (*Task, bool, error) {
+	return r.cancelTaskWithOwner(ctx, id, &caller.OrgID, &caller.KeyID)
 }
 
-func (r *redisTaskStore) cancelTaskWithOwner(id string, orgID, keyID *string) (*Task, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+// cancelTaskWithOwner decodes the task in the turn of the request of ctx.
+func (r *redisTaskStore) cancelTaskWithOwner(ctx context.Context, id string, orgID, keyID *string) (*Task, bool, error) {
+	opCtx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 	defer cancel()
 
 	var code int64
@@ -386,7 +391,7 @@ func (r *redisTaskStore) cancelTaskWithOwner(id string, orgID, keyID *string) (*
 				args = append(args, *keyID)
 			}
 		}
-		res, err := a2aCancelScript.Run(ctx, rdb,
+		res, err := a2aCancelScript.Run(opCtx, rdb,
 			[]string{r.taskKey(id), r.leaseKey(id)},
 			args...,
 		).Slice()
@@ -412,20 +417,20 @@ func (r *redisTaskStore) cancelTaskWithOwner(id string, orgID, keyID *string) (*
 	if code == 2 {
 		stateOverride = TaskStatusCanceled
 		_ = r.do("cancel_publish", func(rdb redis.UniversalClient) error {
-			return rdb.Publish(ctx, r.cancelChannel(), id).Err()
+			return rdb.Publish(opCtx, r.cancelChannel(), id).Err()
 		})
 	}
 
-	task, err := decodeTask(payload, stateOverride)
+	task, err := decodeTask(ctx, payload, stateOverride)
 	if err != nil {
 		return nil, false, &StoreError{Op: "cancel_decode"}
 	}
 	return task, true, nil
 }
 
-func decodeTask(payload, state string) (*Task, error) {
+func decodeTask(ctx context.Context, payload, state string) (*Task, error) {
 	var task Task
-	if err := json.Unmarshal([]byte(payload), &task); err != nil {
+	if err := answer.Unmarshal(ctx, []byte(payload), &task); err != nil {
 		return nil, err
 	}
 	if state == TaskStatusCanceled {

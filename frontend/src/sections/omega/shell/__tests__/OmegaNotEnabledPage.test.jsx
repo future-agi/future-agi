@@ -7,10 +7,19 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { QueryClient } from "@tanstack/react-query";
 
 import { ShellTestProviders } from "./test-providers";
-import OmegaNotEnabledPage from "../OmegaNotEnabledPage";
+import { rolloutQueryClient } from "./rollout-fixtures";
+import { resetGatewayProbe, settleGatewayProbe } from "../gatewayProbe";
+import OmegaNotEnabledPage, {
+  OMEGA_NO_ANSWER_AFTER_MS,
+  OMEGA_NO_ANSWER_LINE,
+  OMEGA_NO_ANSWER_TITLE,
+} from "../OmegaNotEnabledPage";
 
 // The admin steps show to workspace owners and admins only (roles test).
 vi.mock("src/auth/hooks", () => ({
@@ -173,5 +182,128 @@ describe("console off page", () => {
     expect(admission).toHaveTextContent(
       'Then admit your organization to each product. In the API container, staff holding omega_rollout.operate_rollout runs python manage.py omega_rollout allow sandboxes --org <organization id> --cohort staff --actor <their email> --reason "...". Until then, Sandboxes says the organization isn\'t admitted.',
     );
+  });
+});
+
+describe("the same page while the gateway does not answer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetGatewayProbe();
+    vi.unstubAllGlobals();
+  });
+
+  it("says so with Try again, and nothing about turning it on", async () => {
+    vi.useFakeTimers();
+    let settle;
+    const fetchMock = vi
+      .fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            settle = () => reject(new TypeError("Failed to fetch"));
+          }),
+      )
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+    await settleGatewayProbe();
+    const { container } = render(
+      <ShellTestProviders>
+        <MemoryRouter>
+          <OmegaNotEnabledPage />
+        </MemoryRouter>
+      </ShellTestProviders>,
+    );
+    expect(screen.queryByText(OMEGA_NO_ANSWER_TITLE)).not.toBeInTheDocument();
+    // The question asked again after one second is lost as well.
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    settle();
+    await act(() =>
+      vi.advanceTimersByTimeAsync(OMEGA_NO_ANSWER_AFTER_MS - 2500),
+    );
+    expect(screen.queryByText(OMEGA_NO_ANSWER_TITLE)).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.getByText(OMEGA_NO_ANSWER_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(OMEGA_NO_ANSWER_LINE)).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/turned on|administrator/i);
+
+    settle();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const asked = fetchMock.mock.calls.length;
+    const button = screen.getByRole("button", { name: "Try again" });
+    fireEvent.click(button);
+    expect(fetchMock).toHaveBeenCalledTimes(asked + 1);
+    expect(button).toBeDisabled();
+    settle();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(button).toBeEnabled();
+  });
+});
+
+// On hosted nobody who reads the page can turn anything on: no word for an
+// operator may show there, for an admin neither.
+describe("the same page on hosted", () => {
+  const OPERATOR_WORDS =
+    /administrator|deployment|VITE_|Helm|omega_rollout|restart|setup guide|For admins/i;
+
+  function Url() {
+    return <p data-testid="url">{useLocation().pathname}</p>;
+  }
+
+  function renderHosted(product, queryClient) {
+    return render(
+      <ShellTestProviders
+        queryClient={
+          queryClient ??
+          rolloutQueryClient({ admitted: [], displayMode: "cloud" })
+        }
+      >
+        <MemoryRouter initialEntries={["/dashboard/somewhere"]}>
+          <OmegaNotEnabledPage product={product} />
+          <Url />
+        </MemoryRouter>
+      </ShellTestProviders>,
+    );
+  }
+
+  it.each([
+    ["console", "Omega Console", "Omega Console isn't enabled"],
+    ["sandboxes", "Sandboxes", "Sandboxes aren't enabled"],
+  ])("offers to request access to %s", (product, title, status) => {
+    const { container } = renderHosted(product);
+    expect(
+      screen.getByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: `${status} for this workspace yet`,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Request access/ }),
+    ).toHaveAttribute(
+      "href",
+      expect.stringMatching(/^https:\/\/futureagi\.com\/talk-to-human\//),
+    );
+    expect(container.textContent).not.toMatch(OPERATOR_WORDS);
+  });
+
+  it.each(["deployments", "hub", "studio_tab", undefined])(
+    "sends %s to the standard 404",
+    (product) => {
+      const { container } = renderHosted(product);
+      expect(screen.getByTestId("url")).toHaveTextContent("/404");
+      expect(container.textContent).not.toMatch(OPERATOR_WORDS);
+    },
+  );
+
+  it("shows no operator's step while the server has not said what it is", () => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, queryFn: () => new Promise(() => {}) },
+      },
+    });
+    const { container } = renderHosted("console", client);
+    expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(OPERATOR_WORDS);
   });
 });

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
@@ -133,6 +134,7 @@ func (s *Server) serveListeners() error {
 		s.stopCertReload = cancel
 		go s.certs.Run(ctx)
 	}
+	s.startCleaningResponses()
 	s.lifecycle.Unlock()
 
 	results := make(chan error, len(lns))
@@ -201,16 +203,34 @@ func (s *Server) shutdownListeners(ctx context.Context) error {
 	if s.cancelRequests != nil {
 		s.cancelRequests(errServerShutdown)
 	}
+	// net/http does not wait for a WebSocket session. Its handler ends now, and
+	// records what the session used.
+	done := s.waitInFlight(s.cancelGraceTimeout())
 	if len(timedOut) > 0 {
-		s.waitInFlight(s.cancelGraceTimeout())
+		closeCtx, cancel := context.WithTimeout(context.Background(), shutdownCloseGrace)
+		defer cancel()
+		for _, srv := range timedOut {
+			// net/http sends a short answer only after its handler returns, so
+			// a close right away would drop it.
+			_ = srv.Shutdown(closeCtx)
+		}
 		for _, srv := range timedOut {
 			_ = srv.Close()
+		}
+		// A handler blocked on a client that stopped reading gets its write
+		// error only from the close. It still has its request to log and settle.
+		if !done {
+			s.waitInFlight(shutdownCloseGrace)
 		}
 	}
 	return errors.Join(errs...)
 }
 
 const defaultShutdownCancelGrace = 5 * time.Second
+
+// shutdownCloseGrace bounds the last step: sending the answers of the handlers
+// that ended, or ending the handlers whose connections were closed.
+const shutdownCloseGrace = time.Second
 
 func (s *Server) cancelGraceTimeout() time.Duration {
 	if s.shutdownCancelGrace > 0 {
@@ -221,6 +241,12 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
 		s.inFlightMu.Lock()
 		s.inFlight++
 		s.inFlightMu.Unlock()
@@ -247,7 +273,7 @@ func (s *Server) trackInFlight(next http.Handler) http.Handler {
 					cancel(nil)
 				}()
 			}
-			r = r.WithContext(ctx)
+			r = r.WithContext(models.WithServerStop(ctx, s.reqBaseCtx))
 		}
 		next.ServeHTTP(w, r)
 	})

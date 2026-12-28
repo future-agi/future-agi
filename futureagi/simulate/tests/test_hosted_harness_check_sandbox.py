@@ -456,7 +456,7 @@ def test_the_sandbox_is_kept(
     [
         (
             "fix-123-variations",
-            "user_message",
+            "fix_variations",
             {"from_platform": True, "land_on_turn_complete": True},
         ),
         ("evidence-123", "user_message", {"from_platform": True}),

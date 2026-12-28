@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,7 +144,11 @@ func TestOrgOwnOpenAIProviderAssistantsAndVectorStoresErrorIsWithheld(t *testing
 					resp, body := gatewayCall(t, route.method, gateway+route.path, withheldOrgCaller, route.body)
 
 					assertWithheldLoggedStatus(t, logged(withheldLogMessage), tc.withheld, withheldStatus)
-					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, "invalid_api_key", tc.withheld)
+					wantCode := "invalid_api_key"
+					if tc.withheld {
+						wantCode = fmt.Sprintf("provider_%d", withheldStatus)
+					}
+					assertOpenAIFailure(t, resp.StatusCode, body, withheldStatus, wantCode, tc.withheld)
 				})
 			}
 			t.Run("non-JSON body quotes org own key", func(t *testing.T) {

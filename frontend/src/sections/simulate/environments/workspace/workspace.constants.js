@@ -942,6 +942,10 @@ export const COMPARE_COPY = {
   environmentTitle: "Environment broke · not scored",
   environmentFix:
     "The call broke on the environment's side, so it says nothing about the agent. Fix the environment, then run it again.",
+  artifactTag: "Evidence",
+  artifactTitle: "Evidence missing · not scored",
+  artifactFix:
+    "Required trial evidence wasn't captured, so it says nothing about the agent. Run it again, or check tool capture if this keeps happening.",
   copyCallId: "Copy call ID",
   full: "Full width",
   exitFull: "Exit full width",
@@ -1119,6 +1123,15 @@ export const REVIEW_COPY = {
   discard: "Discard",
   saveLine: ({ kind, rechecked }) =>
     `${SAVE_KIND[kind]} → new version · ${scenarioWord(rechecked)} rechecked`,
+  runsKept: (label) => `Runs on ${label} stay on ${label}.`,
+  // The hand edits waiting in the environment draft, each undone on its own.
+  handEdits: {
+    title: "Edits by hand",
+    madeBy: (name, when) => [name, when].filter(Boolean).join(" · "),
+    undo: "Undo",
+    undoNamed: (summary) => `Undo ${summary}`,
+    undoFailed: "Couldn't undo this edit. Try again in a moment.",
+  },
   save: "Save version",
   validate: "Validate",
   validateCount: (n) => `Validate ${n} change${n === 1 ? "" : "s"}`,

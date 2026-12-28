@@ -16,8 +16,7 @@ vi.mock("../WidgetRenderer", () => ({
 
 // No analysis requests or polling.
 vi.mock("../useDynamicAnalysis", () => ({
-  default: () => {},
-  runAnalysis: vi.fn(),
+  default: () => vi.fn(),
 }));
 
 const CHIP = "content-unavailable-chip";

@@ -54,7 +54,7 @@ export default function McpAnalyticsKpiStrip({ summary }) {
             testId: "mcp-kpi-guardrails",
             label: "Guardrail blocks",
             value: guardrailBlocks.toLocaleString(),
-            hint: "Blocked by policy or approval gate",
+            hint: "Calls that a guardrail blocked",
           },
           {
             key: "actors",

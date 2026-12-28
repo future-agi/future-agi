@@ -96,23 +96,23 @@ class RcaTrailStepContractTests(SimpleTestCase):
         # falcon_bridge on_event "synthesis" → projection of asdict(ClusterSynthesis):
         # {"type","synthesis","fix","confidence","suggested_questions"}.
         # confidence is the Confidence enum value — single letter "H"|"M"|"L",
-        # NOT a word. suggested_questions is emitted by the bridge but is NOT a
-        # declared serializer field, so it is dropped on output today; the
-        # round-trip below only asserts the declared keys survive. If the
-        # serializer ever grows a suggested_questions field, this frame already
-        # carries it and the contract tightens for free.
-        self._assert_contract(
-            {
-                "type": "synthesis",
-                "synthesis": "The agent answers before calling the lookup tool, so "
-                "stale context drives the wrong response.",
-                "fix": "Require the lookup tool to run before the final answer.",
-                "confidence": "H",
-                "suggested_questions": [
-                    "Which versions skip the lookup most?",
-                    "Does the skip correlate with input length?",
-                ],
-            }
+        # NOT a word. suggested_questions is declared on RcaTrailStepSerializer
+        # so the run's grounded follow-up chips survive /rca-trace/ replay.
+        frame = {
+            "type": "synthesis",
+            "synthesis": "The agent answers before calling the lookup tool, so "
+            "stale context drives the wrong response.",
+            "fix": "Require the lookup tool to run before the final answer.",
+            "confidence": "H",
+            "suggested_questions": [
+                "Which versions skip the lookup most?",
+                "Does the skip correlate with input length?",
+            ],
+        }
+        self._assert_contract(frame)
+        self.assertEqual(
+            RcaTrailStepSerializer(frame).data["suggested_questions"],
+            frame["suggested_questions"],
         )
 
     def test_args_result_tolerate_pre_stringified_json(self):

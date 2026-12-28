@@ -117,7 +117,7 @@ class TestMCPAnalyticsWebhookAndPayloads:
             day_offset = idx % 3
             started = now - timedelta(days=day_offset, hours=idx % 2)
             if idx == 18:
-                outcome, denied_by, err_code = "denied", "policy", "policy_denied"
+                outcome, denied_by, err_code = "denied", "policy", "tool_call_blocked"
             elif idx == 19:
                 outcome, denied_by, err_code = "error", "", "upstream_timeout"
             else:
@@ -286,6 +286,7 @@ class TestMCPAnalyticsWebhookAndPayloads:
                     virtual_server_id="vs-a",
                     outcome="denied" if idx == 4 else "success",
                     denied_by="policy" if idx == 4 else "",
+                    error_code="tool_call_blocked" if idx == 4 else "",
                     latency_ms=lat,
                 )
             )
@@ -803,16 +804,16 @@ class TestMCPAnalyticsSecurityAndIsolation:
                     "denied_by": "rate_limit",
                     "error_code": "tool_rate_limited",
                 },
-                "error",
+                "denied",
             ),
-            ({"outcome": "denied", "denied_by": "budget"}, "error"),
+            ({"outcome": "denied", "denied_by": "budget"}, "denied"),
             (
                 {
                     "outcome": "denied",
                     "denied_by": "registry",
                     "error_code": "tool_quarantined",
                 },
-                "error",
+                "denied",
             ),
             (
                 {
@@ -837,8 +838,45 @@ class TestMCPAnalyticsSecurityAndIsolation:
                     "denied_by": "policy",
                     "error_code": "tool_denied",
                 },
+                "denied",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "tool_result_blocked",
+                    "is_error": True,
+                },
                 "blocked",
             ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_required",
+                    "is_error": True,
+                },
+                "held_for_approval",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_required",
+                    "principal_kind": "admin",
+                },
+                "denied",
+            ),
+            (
+                {
+                    "outcome": "denied",
+                    "denied_by": "policy",
+                    "error_code": "approval_mismatch",
+                    "error_class": "approval_required",
+                },
+                "denied",
+            ),
+            ({"outcome": "timeout"}, "error"),
         ],
         ids=[
             "success",
@@ -851,14 +889,19 @@ class TestMCPAnalyticsSecurityAndIsolation:
             "guardrail-blocks-the-call",
             "guardrail-blocks-the-result",
             "named-check",
-            "tool-denied",
+            "access-policy",
+            "guardrail-blocks-an-error-result",
+            "waits-for-an-approval",
+            "admin-try-needs-an-approval",
+            "approval-does-not-fit",
+            "timeout",
         ],
     )
-    def test_a_call_is_a_block_only_when_a_check_or_the_policy_blocked_it(
+    def test_a_call_is_a_block_only_when_a_guardrail_blocked_it(
         self, auth_client, organization, row, expected
     ):
-        """The gateway sends all four guardrail lists with every call, empty
-        also when a guardrail blocked it; other rows can name a check."""
+        """The gateway sends all four guardrail lists with every call. An older
+        one leaves them empty also when a guardrail blocked it."""
         guardrail = {
             "checked": row.get("checked", []),
             "blocked": row.get("blocked", []),
@@ -870,12 +913,17 @@ class TestMCPAnalyticsSecurityAndIsolation:
             event_id="gr_lists",
             tool_call_id="gr_lists",
             started_at=timezone.now() - timedelta(minutes=5),
+            user_id="caller",
+            api_key_id="caller-key",
             server_id="docs",
             tool="read_page",
             outcome=row["outcome"],
             denied_by=row.get("denied_by", ""),
             error_code=row.get("error_code", ""),
+            error_class=row.get("error_class", ""),
+            principal_kind=row.get("principal_kind", ""),
             guardrail=guardrail,
+            is_error=row.get("is_error", False),
             latency_ms=20,
         )
 
@@ -886,14 +934,25 @@ class TestMCPAnalyticsSecurityAndIsolation:
         assert [c["status"] for c in data["recent_calls"]] == [expected]
         counts = {
             "ok": {"success_calls": 1, "errors": 0, "guardrail_blocks": 0},
+            "denied": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
+            "held_for_approval": {
+                "success_calls": 0,
+                "errors": 0,
+                "guardrail_blocks": 0,
+            },
             "error": {"success_calls": 0, "errors": 1, "guardrail_blocks": 0},
             "blocked": {"success_calls": 0, "errors": 0, "guardrail_blocks": 1},
         }[expected]
         assert data["summary"]["success_rate"] == 100.0 * counts["success_calls"]
         assert data["summary"]["guardrail_blocks"] == counts["guardrail_blocks"]
         assert data["summary"]["errors"] == counts["errors"]
-        for name, count in counts.items():
+        assert data["summary"]["total_calls"] == 1
+        for name, count in {"total_calls": 1, **counts}.items():
             assert sum(b[name] for b in data["buckets"]) == count
+        for table in ("apps", "by_user", "by_api_key"):
+            [line] = data[table]
+            assert line["errors"] == counts["errors"], table
+            assert line["guardrail_blocks"] == counts["guardrail_blocks"], table
 
     def test_credential_scope_fallback_classifies_end_user_and_user_as_personal(
         self, auth_client, organization, user

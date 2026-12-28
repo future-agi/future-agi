@@ -1,475 +1,301 @@
-import React, { useState } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
-import { Link as RouterLink } from "react-router-dom";
-import {
-  Box,
-  Button,
-  Chip,
-  IconButton,
-  Skeleton,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
-import ErrorState from "src/components/error-state";
-import SideDrawer from "src/components/side-drawer";
-import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { useTranscript } from "../api/topicSessionsApi";
-import { shortDay } from "../exploreModel";
-import { panel, titleStyle } from "../TopicAttention";
-import { brokeReason, shortId } from "./topicPageModel";
+import { enqueueSnackbar } from "notistack";
+import { nameOf } from "src/sections/projects/TracesDrawer/reading/readingWords";
+import { preloadReading } from "src/sections/projects/TracesDrawer/ReadingPlace";
+import TracesDrawer from "src/sections/projects/TracesDrawer/TracesDrawer";
+import { copyToClipboard } from "src/utils/utils";
+import { ListContext, TopicList } from "../../conversation/ReaderList";
+import { unitOf } from "../../conversation/readAhead";
+import useConversationWalk, {
+  ALL,
+  useOpened,
+} from "../../conversation/useConversationWalk";
+import { liveTopicHref } from "../live/liveModel";
+import useFocusBack, { focusAgain } from "../useFocusBack";
+import { conversationLink, focusConversation } from "./conversationMark";
 
-// One conversation, read in full, in a right drawer titled "<Session>
-// <id>": its outcome and topic, its attributes, a strip with one mark per
-// turn (red where it broke), then the chat with a red "Broke here" tag.
-// Under the chat, "Ended badly · N this week": how many more of the topic
-// ended badly per day, with the way to the fix plan and to all of them.
-// The footer moves it out of the topic and opens the topic's sessions in
-// Sessions (Trace for a project read by traces or calls).
+// One conversation of a topic in the session screen. This file brings what the
+// screen does not know: the list the person came from (Prev, Next, J, K and
+// "2 of 441"), and what can be done with the conversation here: open the
+// topic's fix plan, move it out of the topic, open the topic's sessions in
+// Sessions (Trace for a project read by traces or calls), copy a link to it.
+// The traces of a session the screen itself adds to a dataset; a run or a
+// call is one trace, which is added from here.
 
-// One conversation's outcome: its label and badge colour, renamed by the
-// server's outcome_labels in the project's words.
-const OUTCOMES = {
-  resolved: ["Resolved", "success"],
-  partial: ["Partly resolved", "warning"],
-  escalated: ["Escalated", "warning"],
-  unresolved: ["Unresolved", "error"],
-  unclear: ["Unclear", "default"],
-};
-const ROLES = { user: "User", agent: "Agent", tool: "Tool" };
-// A conversation whose text is stored but can't be read in full
-// (`content_unavailable`): it says so, never shows a part of it, and keeps
-// its reading's summary.
-const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
-const DAYS_SHOWN = 14;
-const WEEK = 7;
-
-const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-
-// One mark per message: red where it broke, darker for the user, faint for
-// a tool, the accent for the agent.
-const markColor = (status, role) =>
-  status === "broke"
-    ? "error.main"
-    : status === "error"
-      ? "warning.main"
-      : role === "user"
-        ? "text.disabled"
-        : role === "tool"
-          ? "action.selected"
-          : "primary.light";
-
-function Timeline({ timeline }) {
-  const broke = timeline.findIndex((item) => item.status === "broke");
-  const tip = `${timeline.length} ${timeline.length === 1 ? "turn" : "turns"}${broke >= 0 ? ` · broke at turn ${broke + 1}` : ""}`;
-  return (
-    <Tooltip title={tip} arrow describeChild>
-      <Stack
-        direction="row"
-        gap={0.5}
-        data-testid="transcript-timeline"
-        aria-label={tip}
-        role="img"
-      >
-        {timeline.map((item, i) => (
-          <Box
-            key={i}
-            data-status={item.status}
-            sx={{
-              flex: "1 1 0",
-              height: 6,
-              borderRadius: "2px",
-              bgcolor: markColor(item.status, item.role),
-            }}
-          />
-        ))}
-      </Stack>
-    </Tooltip>
-  );
-}
-Timeline.propTypes = { timeline: PropTypes.array.isRequired };
+const AddDataset = lazy(
+  () => import("src/components/traceDetailDrawer/addToDataset/add-dataset"),
+);
 
 /**
- * "Ended badly · N this week": the topic's sessions that ended badly, per
- * day for the last 14 days (this week darker, a release dashed), with Fix
- * plan → (the suggested fix in its tooltip) and Open all →.
+ * The conversation on the screen and the part of the list it is gone through
+ * in, `{id, only}`, one step ahead of the address: `[shown, show]`. The whole
+ * page behind it is drawn again when the address changes, so the next
+ * conversation is on the screen first, and the address follows once whoever
+ * goes through them rests on one.
  */
-export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
-  const shown = (days ?? []).slice(-DAYS_SHOWN);
-  if (!shown.length) return null;
-  const counts = shown.map((day) => Number(day.count) || 0);
-  const week = counts.slice(-WEEK).reduce((sum, n) => sum + n, 0);
-  const max = Math.max(1, ...counts);
-  const from = shown.length - WEEK;
-  const at = release ? shown.findIndex((day) => day.date === release.date) : -1;
-  const tip = `Similar ${units} in this topic that ended badly, per day for the last ${shown.length} days. Darker bars = this week${at >= 0 ? `; dashed line = ${release.label}` : ""}.`;
-  return (
-    <Stack
-      gap={1}
-      sx={{ ...panel, p: 1.5 }}
-      component="section"
-      aria-label="Ended badly"
-    >
-      <Stack direction="row" alignItems="center" gap={1}>
-        <Tooltip title={tip} arrow describeChild>
-          <Typography component="h3" sx={titleStyle}>
-            Ended badly
-          </Typography>
-        </Tooltip>
-        <Box sx={{ flex: 1 }} />
-        <Typography variant="s1" color="text.secondary">
-          <Box component="span" sx={{ fontWeight: 600, color: "text.primary" }}>
-            {formatCount(week)}
-          </Box>{" "}
-          this week
-        </Typography>
-      </Stack>
-      <Box
-        aria-hidden="true"
-        sx={{
-          position: "relative",
-          height: 44,
-          display: "flex",
-          alignItems: "flex-end",
-          gap: "2px",
-        }}
-      >
-        {shown.map((day, i) => (
-          <Box
-            key={day.date}
-            title={`${shortDay(day.date)} · ${formatCount(day.count)}`}
-            sx={{
-              flex: "1 1 0",
-              height: `${Math.max(2, ((Number(day.count) || 0) / max) * 100)}%`,
-              borderRadius: "2px 2px 0 0",
-              bgcolor: i >= from ? "error.main" : "status.neutral.border",
-              opacity: i >= from ? 0.85 : 0.6,
-            }}
-          />
-        ))}
-        {at >= 0 && (
-          <Box
-            data-testid="ended-badly-release"
-            sx={{
-              position: "absolute",
-              insetBlock: 0,
-              left: `${((at + 0.5) / shown.length) * 100}%`,
-              borderLeft: "1px dashed",
-              borderColor: "text.secondary",
-            }}
-          />
-        )}
-      </Box>
-      <Stack direction="row" justifyContent="flex-end" gap={1}>
-        {fix && onFixPlan && (
-          <Tooltip
-            arrow
-            describeChild
-            title={`Suggested fix: ${fix} Opens the 4-step plan on the topic page.`}
-          >
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              startIcon={<Iconify icon="solar:routing-2-linear" width={13} />}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-              onClick={onFixPlan}
-            >
-              Fix plan
-            </Button>
-          </Tooltip>
-        )}
-        {openAll && (
-          <Tooltip title={openAll.tip} arrow describeChild>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              component={RouterLink}
-              to={openAll.to}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-            >
-              Open all
-            </Button>
-          </Tooltip>
-        )}
-      </Stack>
-    </Stack>
-  );
+const REST_MS = 400;
+const isSame = (a, b) => a.id === b.id && a.only === b.only;
+function useAhead({ id, only }, openedTimes, open) {
+  const [shown, show] = useState({ id, only });
+  const told = useRef(shown);
+  const times = useRef(openedTimes);
+  const tell = useRef(open);
+  tell.current = open;
+  // Back, Forward, a link or the page behind changed it, not this. The page
+  // counts also where it opens the one again that the address still names.
+  useEffect(() => {
+    const there = { id, only };
+    if (times.current === openedTimes && isSame(there, told.current)) return;
+    times.current = openedTimes;
+    told.current = there;
+    show((was) => (isSame(was, there) ? was : there));
+  }, [id, only, openedTimes]);
+  useEffect(() => {
+    if (isSame(shown, told.current)) return undefined;
+    const timer = setTimeout(() => {
+      told.current = shown;
+      tell.current(shown.id, shown.only);
+    }, REST_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return [shown, show];
 }
-EndedBadly.propTypes = {
-  // [{date, count}], oldest first.
-  days: PropTypes.array,
-  // {date, label}: a release on one of the days.
-  release: PropTypes.object,
-  fix: PropTypes.string,
-  onFixPlan: PropTypes.func,
-  // {to, tip}: every one of them in Sessions.
-  openAll: PropTypes.object,
-  units: PropTypes.string,
-};
 
 /**
- * The transcript drawer. `listName` is the list the topic's sessions open
- * in ("Sessions" or "Trace") and `openAll` that list's address for the
- * topic; `endedBadly` the props of the card under the chat, or null.
+ * `open(id, only)` changes the conversation and the part of the topic's list
+ * Next goes through (`only` of useConversationWalk), both of which stand in
+ * the address. `known` is its row where it was opened from, `turn` or `trace`
+ * the turn a link names. `listName` is the list
+ * the topic's sessions open in ("Sessions" or "Trace") and `openAll` that
+ * list's address for the topic. `fixPlan` ({fix, endedBadly, onOpen}) is the
+ * topic's suggested fix, with how many of its conversations ended badly in
+ * words. `moved` holds the conversations moved out of the topic here.
  */
 export default function TopicTranscript({
   projectId,
   lens,
-  id,
+  id: addressed,
+  open,
   close,
   topicId,
   topicName,
+  range,
+  known: from = null,
+  turn: named = null,
+  trace = null,
+  only: part = ALL,
+  openedTimes = 0,
   unitOne = "session",
   labels,
   canEdit = false,
   onRemove,
+  moved = {},
+  onUndo,
   listName = "Sessions",
   openAll,
-  endedBadly,
+  fixPlan,
 }) {
-  const query = useTranscript(projectId, id, lens);
-  const [removing, setRemoving] = useState(false);
-  // A conversation with no stored transcript is a 404: there is nothing to
-  // retry, so it reads as the empty state, with the server's message.
-  const gone =
-    query.isError &&
-    Number(query.error?.statusCode ?? query.error?.response?.status) === 404;
-  const loaded = Boolean(query.data) && !query.isError && !query.isLoading;
-  const data = loaded ? query.data : null;
-  const inTopic = data?.topic?.id === topicId;
-  const removable = loaded && canEdit && Boolean(onRemove) && inTopic;
-  const observe = data?.links?.session_url || data?.links?.trace_url || null;
-  const turns = data?.turns ?? [];
-  const broke = turns.findIndex((turn) => turn.broke);
-  const outcome = OUTCOMES[data?.outcome];
-  const chips = (data?.chips ?? []).filter((chip) => chip?.value);
-  const title = `${cap(unitOne)} ${shortId(id)}`;
-  const shortName = lens === "short" ? topicName : null;
-  const remove = async () => {
-    if (removing) return;
-    setRemoving(true);
-    const done = await onRemove({ unit_id: id });
-    setRemoving(false);
-    if (done) close();
+  const [{ id, only }, show] = useAhead(
+    { id: addressed, only: part },
+    openedTimes,
+    open,
+  );
+  // What a link says is of the opened one, not of the next one.
+  const linked = id === addressed;
+  // The same object while the page is drawn again, for the screen looks for
+  // the turn only once.
+  const at = useMemo(
+    () =>
+      linked && (trace || named)
+        ? { traceId: trace ?? undefined, turn: named ?? undefined }
+        : undefined,
+    [linked, trace, named],
+  );
+  const one = unitOf(unitOne);
+  const [opened, onOpened] = useOpened(topicId);
+  const walk = useConversationWalk({
+    projectId,
+    topicId,
+    range,
+    id,
+    lens,
+    only,
+    one,
+    labels,
+  });
+  useEffect(preloadReading, []);
+  // The run or the call somebody adds to a dataset.
+  const [adding, setAdding] = useState(null);
+
+  const row =
+    (walk.index >= 0 && walk.rowAt(walk.index)) || (linked ? from : null);
+  const reading = row?.diagnosis;
+  const isMoved = Boolean(moved[id]);
+  const name = nameOf(reading, { ask: row?.ask, id, one });
+  const actions = [
+    one !== "session" && {
+      id: "dataset",
+      text: "Add to dataset",
+      tip: `Adds the trace of this ${one} to a dataset`,
+      onClick: () => setAdding({ traces: [id], name }),
+    },
+    !isMoved &&
+      reading?.failure_present &&
+      fixPlan?.fix && {
+        id: "plan",
+        text: "Fix plan",
+        tip: `${fixPlan.endedBadly ? `${fixPlan.endedBadly} ` : ""}Suggested fix: ${fixPlan.fix} Opens the 4-step plan on the topic page.`,
+        onClick: fixPlan.onOpen,
+      },
+  ].filter(Boolean);
+  // Closed, also by Back, one is where one opened it: at a card, a row or a
+  // quoted sentence. Whoever went on to another conversation is at that one's.
+  const last = useRef(id);
+  last.current = id;
+  const first = useRef(null);
+  if (first.current?.times !== openedTimes) {
+    first.current = { times: openedTimes, id: addressed };
+  }
+  useFocusBack(openedTimes, (from) => {
+    if (last.current === first.current.id && focusAgain(from)) return;
+    focusConversation(last.current, from);
+  });
+  // The topic's address, for it brings the list along.
+  const copyLink = (traceId, turn) => {
+    const { start: since, end } = range;
+    copyToClipboard(
+      conversationLink(window.location.href, {
+        id,
+        only,
+        trace: traceId,
+        turn,
+        start: since,
+        end,
+      }),
+    );
+    enqueueSnackbar(traceId ? "Link to this turn copied" : "Link copied", {
+      variant: "success",
+    });
   };
+  const list = {
+    walk,
+    only,
+    onOnly: (next) => show((was) => ({ ...was, only: next })),
+    name: topicName,
+    labels,
+    one,
+    opened,
+  };
+  const topic = useMemo(
+    () => ({
+      id: topicId,
+      name: topicName ?? "",
+      href: liveTopicHref(projectId, lens, topicId),
+      lens,
+    }),
+    [projectId, lens, topicId, topicName],
+  );
+  const onUndoMove = typeof moved[id] === "string" ? () => onUndo?.(id) : null;
   return (
-    <SideDrawer
-      open
-      onClose={close}
-      size="md"
-      PaperProps={{ "aria-label": title, sx: { p: 2.5 } }}
-    >
-      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 2 }}>
-        <Stack gap={0.75} sx={{ minWidth: 0, flex: 1 }}>
-          <Typography
-            component="h2"
-            variant="m2"
-            title={String(id)}
-            sx={{ overflowWrap: "anywhere" }}
-          >
-            {title}
-          </Typography>
-          {loaded && (
-            <Stack direction="row" alignItems="center" gap={1}>
-              {outcome && (
-                <Chip
-                  size="small"
-                  label={labels?.[data.outcome] || outcome[0]}
-                  color={outcome[1]}
-                />
-              )}
-              <Typography variant="s1" color="text.secondary" noWrap>
-                {data.topic?.name || topicName || "Unsorted"}
-              </Typography>
-            </Stack>
-          )}
-        </Stack>
-        {observe && (
-          <Tooltip title={`Open this ${unitOne} in Observe`} arrow>
-            <IconButton
-              size="small"
-              component={RouterLink}
-              to={observe}
-              aria-label={`Open this ${unitOne} in Observe`}
-            >
-              <Iconify icon="solar:square-top-down-linear" width={14} />
-            </IconButton>
-          </Tooltip>
-        )}
-        <Button color="inherit" size="small" onClick={close}>
-          Close
-        </Button>
-      </Stack>
-      {gone ? (
-        <Stack gap={0.5}>
-          <Typography variant="s1" fontWeight={600}>
-            No retained transcript
-          </Typography>
-          {query.error?.message && (
-            <Typography variant="s1" color="text.secondary">
-              {query.error.message}
-            </Typography>
-          )}
-        </Stack>
-      ) : query.isError ? (
-        <ErrorState title="Conversation unavailable" onRetry={query.refetch} />
-      ) : query.isLoading ? (
-        <Skeleton height={160} />
-      ) : (
-        <Stack gap={2}>
-          {chips.length > 0 && (
-            <Box>
-              <Tooltip
-                arrow
-                describeChild
-                title={chips
-                  .map((chip) => `${chip.label || chip.key}: ${chip.value}`)
-                  .join(" · ")}
-              >
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`${chips[0].value}${chips.length > 1 ? ` +${chips.length - 1}` : ""}`}
-                  sx={{ maxWidth: 240 }}
-                />
-              </Tooltip>
-            </Box>
-          )}
-          {Array.isArray(data?.timeline) && data.timeline.length > 0 && (
-            <Timeline timeline={data.timeline} />
-          )}
-          {turns.length ? (
-            <Stack gap={1.5}>
-              {turns.map((turn) => (
-                <Box
-                  key={turn.index}
-                  sx={{
-                    p: 1.5,
-                    borderRadius: 1,
-                    bgcolor: turn.broke ? "status.danger.bg" : "action.hover",
-                    ...(turn.broke && {
-                      borderLeft: "2px solid",
-                      borderColor: "error.main",
-                    }),
-                  }}
-                >
-                  <Stack direction="row" alignItems="center" gap={1}>
-                    <Typography variant="s1" fontWeight={600}>
-                      {turn.tool?.name || ROLES[turn.role] || turn.role}
-                    </Typography>
-                    {turn.broke && (
-                      <Tooltip
-                        arrow
-                        describeChild
-                        title={cap(brokeReason(turn, turns, shortName))}
-                      >
-                        <Chip
-                          size="small"
-                          color="error"
-                          variant="outlined"
-                          icon={
-                            <Iconify
-                              icon="solar:danger-circle-linear"
-                              width={13}
-                            />
-                          }
-                          label="Broke here"
-                        />
-                      </Tooltip>
-                    )}
-                  </Stack>
-                  <Typography
-                    component="div"
-                    variant="m3"
-                    sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                  >
-                    {turn.text}
-                  </Typography>
-                </Box>
-              ))}
-            </Stack>
-          ) : data?.content_unavailable ? (
-            <Stack gap={0.5}>
-              <Typography variant="s1" fontWeight={600}>
-                {UNAVAILABLE_TEXT}
-              </Typography>
-              {data.summary && (
-                <Typography variant="s1" color="text.secondary">
-                  {data.summary}
-                </Typography>
-              )}
-            </Stack>
-          ) : (
-            <Typography variant="s1">
-              {data?.summary || "No retained transcript"}
-            </Typography>
-          )}
-          {inTopic && broke >= 0 && endedBadly && (
-            <EndedBadly {...endedBadly} />
-          )}
-        </Stack>
+    <ListContext.Provider value={list}>
+      <TracesDrawer
+        open
+        // The page's address names it, with a step in the history (`open` in
+        // LiveTopicDetail).
+        addressed
+        onClose={close}
+        projectId={projectId}
+        unit={one}
+        rowData={{ session_id: String(id) }}
+        at={at}
+        topic={topic}
+        known={row}
+        labels={labels}
+        // Every conversation of a topic was read.
+        awaitsReading
+        walk={{
+          ...walk,
+          List: TopicList,
+          onOpen: (next) => show((was) => ({ ...was, id: next })),
+        }}
+        actions={actions}
+        more={
+          openAll
+            ? [
+                {
+                  id: "all",
+                  text: `Open the topic in ${listName}`,
+                  to: openAll.to,
+                },
+              ]
+            : []
+        }
+        removal={
+          canEdit && onRemove
+            ? {
+                topicId,
+                run: (unitId) => onRemove({ unit_id: unitId }),
+                movedFrom: isMoved ? topicName : null,
+                onUndo: onUndoMove,
+              }
+            : null
+        }
+        copyLink={copyLink}
+        onSeen={onOpened}
+      />
+      {adding && (
+        <Suspense fallback={null}>
+          <AddDataset
+            actionToDataset
+            handleClose={() => setAdding(null)}
+            // What broke stays in sight beside it.
+            overlay
+            about={`Adds the ${one} “${adding.name}”.`}
+            selectedTraces={adding.traces}
+            onSuccess={() => setAdding(null)}
+          />
+        </Suspense>
       )}
-      {(removable || openAll) && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="flex-end"
-          gap={1}
-          sx={{ mt: "auto", pt: 2 }}
-        >
-          {removable && (
-            <Tooltip
-              arrow
-              describeChild
-              title={`Moves this ${unitOne} out of ${topicName}. You can undo it from the message that follows.`}
-            >
-              <Button
-                color="inherit"
-                size="small"
-                disabled={removing}
-                onClick={remove}
-              >
-                Remove from topic
-              </Button>
-            </Tooltip>
-          )}
-          {openAll && (
-            <Tooltip title={openAll.tip} arrow describeChild>
-              <Button
-                component={RouterLink}
-                to={openAll.to}
-                variant="outlined"
-                color="inherit"
-                size="small"
-              >
-                Open in {listName}
-              </Button>
-            </Tooltip>
-          )}
-        </Stack>
-      )}
-    </SideDrawer>
+    </ListContext.Provider>
   );
 }
 TopicTranscript.propTypes = {
   projectId: PropTypes.string.isRequired,
   lens: PropTypes.string.isRequired,
   id: PropTypes.string.isRequired,
+  open: PropTypes.func.isRequired,
   close: PropTypes.func.isRequired,
-  // The topic whose page this is: Remove from topic shows only for a
-  // conversation in it.
-  topicId: PropTypes.string,
+  topicId: PropTypes.string.isRequired,
   topicName: PropTypes.string,
+  // The page's window and filters: {start, end, cohort, filters}.
+  range: PropTypes.object.isRequired,
+  known: PropTypes.object,
+  // The turn a link names, by its trace, or in a link sent before by the
+  // number the reading gives it.
+  turn: PropTypes.number,
+  trace: PropTypes.string,
+  // The part of the topic's list Next goes through, as the address names it.
+  only: PropTypes.string,
+  // Another number whenever the page opens one here.
+  openedTimes: PropTypes.number,
   unitOne: PropTypes.string,
   labels: PropTypes.object,
   canEdit: PropTypes.bool,
   // Moves the conversation out; resolves truthy once moved.
   onRemove: PropTypes.func,
+  // By unit id: the edit that moved it, which Undo takes back.
+  moved: PropTypes.object,
+  onUndo: PropTypes.func,
   listName: PropTypes.string,
   // {to, tip}: the topic's sessions in Sessions (or Trace).
   openAll: PropTypes.object,
-  endedBadly: PropTypes.object,
+  fixPlan: PropTypes.object,
 };

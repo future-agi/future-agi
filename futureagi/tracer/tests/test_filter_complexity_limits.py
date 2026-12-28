@@ -46,6 +46,12 @@ def test_filter_budget_is_derived_without_expanding_other_resource_limits():
         "totalStringMaxUtf8Bytes": 10 * 16384 + 65536,
         "serializedMaxUtf8Bytes": 6 * (10 * 16384 + 65536) + 65536,
         "configMaxUtf8Bytes": 131072,
+        "attributeKeys": {
+            "maxKeys": 100,
+            "maxKeyChars": 512,
+            "totalMaxUtf8Bytes": 2048,
+            "overBudgetCode": "attribute_keys_over_budget",
+        },
     }
 
 

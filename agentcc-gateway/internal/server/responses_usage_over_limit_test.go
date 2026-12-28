@@ -111,21 +111,20 @@ func TestResponsesStream_AFinalUsageLineOverTheLimitIsChargedTheHold(t *testing.
 	}
 }
 
-// Controls: the hold is charged for neither. A stream cut off before its
-// last event (no over-limit line), and a BYOK key's stream whose last event
-// is over the limit (not prepaid credit), have no usage the gateway can
-// read. Since public 8eff1485 ("price a stream cut before its usage
-// arrives") each is priced on the estimate of the output it relayed ("hi",
-// 1 token) and its prompt as the hold estimates it, marked usage_estimated,
-// never on the hold: before, each stayed unpriced (a known limit). The
-// managed key is debited the estimate's cost, the BYOK key nothing.
+// Controls: a managed-key stream cut off before a terminal event now fails
+// cleanly as an incomplete stream and settles prepaid credit at the hold
+// (usage_unreadable=dispatched_without_usage), while a BYOK key's stream whose
+// last event is over the limit (not prepaid credit) is priced on the estimate
+// of the output it relayed ("hi", 1 token) and its prompt as the hold estimates
+// it, marked usage_estimated, with zero credit debit.
 func TestResponsesStream_TheHoldIsChargedOnlyForAnUnreadableLastEventOnPrepaidCredit(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, input string
 		prepaid          bool
+		chargedAtHold    bool
 	}{
-		{"managed key, cut off", respManagedKey, respCutOffMarker, true},
-		{"BYOK key, last event over the limit", respByokKey, respHugeMarker, false},
+		{"managed key, cut off", respManagedKey, respCutOffMarker, true, true},
+		{"BYOK key, last event over the limit", respByokKey, respHugeMarker, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g := newResponsesBillingGateway(t)
@@ -135,6 +134,12 @@ func TestResponsesStream_TheHoldIsChargedOnlyForAnUnreadableLastEventOnPrepaidCr
 				t.Fatal(reason)
 			}
 			wantIn := billing.EstimateInputTokens(chat)
+			wantOut := 1
+			wantUnreadable := ""
+			if tc.chargedAtHold {
+				wantOut = heldOutput(t)
+				wantUnreadable = "dispatched_without_usage"
+			}
 			before := g.balance(t)
 			code, _ := g.sendBody(t, tc.key, body)
 			if code != http.StatusOK {
@@ -142,25 +147,25 @@ func TestResponsesStream_TheHoldIsChargedOnlyForAnUnreadableLastEventOnPrepaidCr
 			}
 			run := g.probe.last(t, 1)
 			debit := before - g.balance(t)
-			if run.usageUnreadable != "" {
-				t.Errorf("usage_unreadable %q; want none, the hold is not charged", run.usageUnreadable)
+			if run.usageUnreadable != wantUnreadable {
+				t.Errorf("usage_unreadable %q; want %q", run.usageUnreadable, wantUnreadable)
 			}
-			if run.usage == nil || run.usage.PromptTokens != wantIn || run.usage.CompletionTokens != 1 || run.usage.TotalTokens != wantIn+1 {
-				t.Fatalf("usage %+v; want the estimate: %d in (the hold's prompt), 1 out (\"hi\")", run.usage, wantIn)
+			if run.usage == nil || run.usage.PromptTokens != wantIn || run.usage.CompletionTokens != wantOut || run.usage.TotalTokens != wantIn+wantOut {
+				t.Fatalf("usage %+v; want %d in, %d out", run.usage, wantIn, wantOut)
 			}
 			if run.usageEstimated != "true" {
 				t.Errorf("usage_estimated %q, want true", run.usageEstimated)
 			}
 			cost, err := strconv.ParseFloat(run.cost, 64)
 			if err != nil || cost <= 0 {
-				t.Fatalf("cost %q, want the estimate priced", run.cost)
+				t.Fatalf("cost %q, want priced", run.cost)
 			}
 			wantDebit := int64(0)
 			if tc.prepaid {
 				wantDebit = auth.USDToMicros(cost)
 			}
 			if debit != wantDebit {
-				t.Errorf("debit %d micros, want %d (the estimate's cost on prepaid credit, else none)", debit, wantDebit)
+				t.Errorf("debit %d micros, want %d", debit, wantDebit)
 			}
 		})
 	}

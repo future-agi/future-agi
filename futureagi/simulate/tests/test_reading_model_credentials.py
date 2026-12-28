@@ -806,6 +806,8 @@ class TestModelEndpoint:
 
         assert response.status_code == 200
         assert response["Content-Type"].startswith("text/event-stream")
+        assert response["Cache-Control"] == "no-cache"
+        assert response["X-Accel-Buffering"] == "no"
         assert await _body(response) == b"".join(parts)
         assert await sync_to_async(_spent)(token) == 4_200
         assert await sync_to_async(_in_flight)(token) == 0

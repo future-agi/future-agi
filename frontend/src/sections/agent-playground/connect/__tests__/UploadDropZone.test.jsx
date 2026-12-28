@@ -440,4 +440,75 @@ describe("UploadDropZone", () => {
     ).toBeInTheDocument();
     expect(onScanned).not.toHaveBeenCalled();
   });
+
+  it("hands off backend uploaded.name alongside the original ZIP filename", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-zip-3",
+      name: "support-desk",
+      file_count: 3,
+      total_bytes: 512,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-zip-3" }),
+    );
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+    const zipInput = container.querySelector(
+      'input[type="file"][accept*=".zip"]',
+    );
+
+    fireEvent.change(zipInput, {
+      target: {
+        files: [
+          new File(["PK"], "support-desk.zip", { type: "application/zip" }),
+        ],
+      },
+    });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        kind: "zip",
+        name: "support-desk.zip",
+        uploadedName: "support-desk",
+        files: 3,
+        bytes: 512,
+        sourceId: "src-zip-3",
+      },
+      scanId: "scan-zip-3",
+      kind: "zip",
+    });
+  });
+
+  it("hands off a plain folder literally named release.zip without stripping", async () => {
+    mockUpload.mockResolvedValue({
+      source_id: "src-rel",
+      name: "release.zip",
+      file_count: 1,
+      total_bytes: 1,
+    });
+    mockStartScan.mockImplementation((_source, { onSuccess }) =>
+      onSuccess({ id: "scan-rel" }),
+    );
+    const onScanned = vi.fn();
+    const { container } = render(<UploadDropZone onScanned={onScanned} />);
+
+    fireEvent.change(folderInput(container), {
+      target: { files: [withPath("release.zip/main.py")] },
+    });
+
+    await waitFor(() => expect(onScanned).toHaveBeenCalled());
+    expect(onScanned).toHaveBeenCalledWith({
+      folder: {
+        kind: "folder",
+        name: "release.zip",
+        uploadedName: "release.zip",
+        files: 1,
+        bytes: 1,
+        sourceId: "src-rel",
+      },
+      scanId: "scan-rel",
+      kind: "folder",
+    });
+  });
 });

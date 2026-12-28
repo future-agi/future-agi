@@ -11,18 +11,15 @@ import CapabilityGraph from "../overview/CapabilityGraph";
 import ConnectOnlyWorld from "./ConnectOnlyWorld";
 import ToolsCard from "./ToolsCard";
 import ToolDrawer from "./ToolDrawer";
+import ToolEditDialog from "./ToolEditDialog";
 import { isCodeSource } from "../overview/agentLine";
 import WorldCard from "./WorldCard";
 import BrowserSitesCard from "./BrowserSitesCard";
 import WorldFactsCard from "./WorldFactsCard";
 import SourcesSection from "../sources/SourcesSection";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
-import { WORKSPACE_COPY } from "../workspace.constants";
-import { toolRemovalInstruction } from "../contract/contractInstructions";
-import {
-  CONTRACT_EDIT_COPY,
-  CONTRACT_LISTS_COPY,
-} from "../contract/contract.constants";
+import useContractEdits from "../contract/useContractEdits";
+import { Refusal } from "../contract/ContractEditDialog";
 import {
   MONO,
   WORLD_COPY,
@@ -53,22 +50,32 @@ export default function WorldPanel({
   const queryClient = useContext(QueryClientContext);
   const [openTool, setOpenTool] = useState(null);
   const [removing, setRemoving] = useState(null);
-  const canRemove = typeof chat?.send === "function";
-  const blockedReason = !canEdit
-    ? WORKSPACE_COPY.viewer.edit
-    : !chat?.live
-      ? CONTRACT_LISTS_COPY.notLive
-      : chat?.busy
-        ? CONTRACT_LISTS_COPY.busy
-        : null;
-  const confirmRemove = () => {
-    const name = removing;
-    setRemoving(null);
-    if (!name || blockedReason) return;
-    chat.send(toolRemovalInstruction(name));
-    setOpenTool(null);
-    enqueueSnackbar(CONTRACT_EDIT_COPY.sent, { variant: "info" });
+  const [editingTool, setEditingTool] = useState(null);
+  const edits = useContractEdits({ env, chat, locked });
+  const { editable, blockedReason } = edits;
+  const startRemove = (tool) => {
+    edits.reset();
+    setRemoving(tool.tool);
   };
+  const startEdit = (tool) => {
+    edits.reset();
+    setEditingTool(tool);
+  };
+  const confirmRemove = () =>
+    edits.submit(
+      { kind: "tool", op: "remove", key: removing },
+      {
+        onSuccess: () => {
+          setRemoving(null);
+          setOpenTool(null);
+        },
+      },
+    );
+  const confirmEdit = (toolFields) =>
+    edits.submit(
+      { kind: "tool", op: "edit", key: editingTool.tool, toolFields },
+      { onSuccess: () => setEditingTool(null) },
+    );
   const toolStatus = Array.isArray(env?.toolStatus) ? env.toolStatus : [];
   const tables = worldTablesOf(env);
   const tools = withToolEvidence(toolStatus, env);
@@ -80,8 +87,8 @@ export default function WorldPanel({
   const showGraph = Boolean(envState?.agent) || toolCount > 0;
   const drawerTool = tools.find((t) => t.tool === openTool) || null;
   const removal =
-    canRemove && !isCodeSource(env?.source)
-      ? { onRemove: (tool) => setRemoving(tool.tool), blockedReason }
+    editable && !isCodeSource(env?.source)
+      ? { onRemove: startRemove, onEdit: startEdit, blockedReason }
       : null;
   const sources =
     backed && env?.versioning?.enabled ? (
@@ -134,7 +141,7 @@ export default function WorldPanel({
               : null
           }
           onRequestSimulatedSite={
-            canRemove && !blockedReason
+            typeof chat?.send === "function" && !blockedReason
               ? () => chat.send("Add a new simulated website to this environment.")
               : null
           }
@@ -271,7 +278,8 @@ export default function WorldPanel({
       <ToolDrawer
         tool={drawerTool}
         onClose={() => setOpenTool(null)}
-        onRemove={canRemove ? (tool) => setRemoving(tool.tool) : undefined}
+        onRemove={editable ? startRemove : undefined}
+        onEdit={editable ? startEdit : undefined}
         blockedReason={blockedReason}
         codePending={isWritingWorld(env)}
       />
@@ -280,13 +288,33 @@ export default function WorldPanel({
         open={Boolean(removing)}
         onClose={() => setRemoving(null)}
         title={removing ? TOOL_DRAWER_COPY.removeTitle(removing) : ""}
-        content={TOOL_DRAWER_COPY.removeContent}
+        content={
+          <Stack spacing={1}>
+            <span>{TOOL_DRAWER_COPY.removeContent}</span>
+            <Refusal text={edits.error} />
+          </Stack>
+        }
         action={
-          <Button variant="contained" color="error" onClick={confirmRemove}>
+          <Button
+            variant="contained"
+            color="error"
+            disabled={edits.pending}
+            onClick={confirmRemove}
+          >
             {TOOL_DRAWER_COPY.removeConfirm}
           </Button>
         }
       />
+
+      {editingTool && (
+        <ToolEditDialog
+          tool={editingTool}
+          onClose={() => setEditingTool(null)}
+          onConfirm={confirmEdit}
+          pending={edits.pending}
+          error={edits.error}
+        />
+      )}
     </Box>
   );
 }

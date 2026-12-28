@@ -490,7 +490,7 @@ def test_overview_and_usage_timeseries_report_unpriced_counts(user, workspace):
 def test_exports_carry_cost_source_and_omit_zero_cost_for_unpriced_rows(
     user, workspace
 ):
-    """CSV and NDJSON exports include cost_source and leave unpriced cost blank/null."""
+    """CSV and JSON exports include cost_source and leave unpriced cost blank/null."""
     now = timezone.now()
     _create_log(
         user,
@@ -556,12 +556,10 @@ def test_exports_carry_cost_source_and_omit_zero_cost_for_unpriced_rows(
 
     json_resp = client.get("/agentcc/request-logs/export/?export_format=json")
     assert json_resp.status_code == status.HTTP_200_OK
-    json_lines = [
-        json.loads(line)
-        for line in b"".join(json_resp.streaming_content).decode("utf-8").splitlines()
-        if line.strip()
-    ]
-    json_rows = {row["request_id"]: row for row in json_lines}
+    json_rows = {
+        row["request_id"]: row
+        for row in json.loads(b"".join(json_resp.streaming_content))
+    }
 
     assert json_rows["exp-unpriced"]["cost"] is None
     assert json_rows["exp-unpriced"]["cost_source"] == "unpriced"
@@ -676,11 +674,7 @@ def test_cost_filters_and_sorting_handle_unpriced_explicitly(user, workspace):
         "/agentcc/request-logs/export/?export_format=json&is_unpriced=true"
     )
     assert exp_resp.status_code == status.HTTP_200_OK
-    exported = [
-        json.loads(line)
-        for line in b"".join(exp_resp.streaming_content).decode("utf-8").splitlines()
-        if line.strip()
-    ]
+    exported = json.loads(b"".join(exp_resp.streaming_content))
     assert [row["request_id"] for row in exported] == ["req-unpriced"]
     assert exported[0]["cost"] is None
     assert exported[0]["cost_source"] == "unpriced"

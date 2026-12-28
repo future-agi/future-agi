@@ -131,12 +131,13 @@ export default function QueryResults({
     setPage(0);
   }, [result]);
   useEffect(() => {
+    if (!rows.length) return;
     onChartChange?.(
       mode === "bar" && xName && yName
         ? { type: "bar", x: xName, y: yName }
         : { type: "table" },
     );
-  }, [mode, xName, yName, onChartChange]);
+  }, [mode, xName, yName, rows.length, onChartChange]);
   if (!result?.columns && (presentation || !showEditorGuidance))
     return (
       <Box sx={{ px: 1, py: 2 }}>
