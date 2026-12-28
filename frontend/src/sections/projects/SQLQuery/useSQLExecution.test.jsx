@@ -550,6 +550,56 @@ describe("SQL dashboard submission turns", () => {
     },
   );
 
+  it.each(["a 429 with no code", "a slot-busy 429 past its budget"])(
+    "grants the next waiter when the holder's POST fails with %s",
+    async (failure) => {
+      const pastBudget = failure.startsWith("a slot-busy");
+      if (pastBudget) vi.useFakeTimers();
+      const holderError = pastBudget
+        ? slotBusy()
+        : Object.assign(new Error("Daily query limit reached"), {
+            statusCode: 429,
+          });
+      sqlApi.runSaved.mockImplementation(async ({ saved_query_id: id }) => {
+        if (id === "holder") throw holderError;
+        return { id, state: "succeeded" };
+      });
+      const holder = renderHook(() =>
+        useSQLExecution("project", {
+          retryAdmission: true,
+          admissionTimeoutMs: 10,
+        }),
+      );
+      const sibling = renderAdmissionHook();
+      let holderRun;
+      let siblingRun;
+      act(() => {
+        holderRun = holder.result.current.run(
+          { saved_query_id: "holder" },
+          true,
+        );
+        siblingRun = sibling.result.current.run(
+          { saved_query_id: "sibling" },
+          true,
+        );
+      });
+      expect(postsFor("sibling")).toBe(0);
+      await act(async () => {
+        if (pastBudget) await vi.advanceTimersByTimeAsync(10);
+        await holderRun;
+      });
+      // The holder stays mounted, so only its own failure path frees the turn.
+      expect(holder.result.current.error).toBe(holderError.message);
+      expect(postsFor("holder")).toBe(1);
+      expect(postsFor("sibling")).toBe(1);
+      await act(async () => siblingRun);
+      expect(sibling.result.current.job).toMatchObject({
+        id: "sibling",
+        state: "succeeded",
+      });
+    },
+  );
+
   it("releases the turn when cancelling the previous job fails", async () => {
     sqlApi.runSaved.mockImplementation(async ({ saved_query_id: id }) => ({
       id,
