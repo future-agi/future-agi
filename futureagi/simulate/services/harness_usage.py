@@ -3593,14 +3593,11 @@ def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
             )
 
 
-def _enforce_run_credit_cap_after_sandbox_tick(
-    job_id: Any, now: datetime, *, stop_if_unknown: bool = True
-) -> bool:
+def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bool:
     """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached.
 
     A run whose spend cannot be priced is stopped too, as ``usage_check_failed``,
-    which Resume accepts. ``stop_if_unknown`` is False for a run whose sandbox is
-    being deleted: nothing is left to stop, and its result must stay as it is.
+    which Resume accepts. One that has ended by itself keeps its result.
     """
     if not is_cloud_billing_active():
         return False
@@ -3626,7 +3623,11 @@ def _enforce_run_credit_cap_after_sandbox_tick(
                 projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
         except Exception:
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
-            if not stop_if_unknown:
+            if HostedHarnessAttempt.no_workspace_objects.filter(
+                job=job,
+                attempt_number=job.current_attempt_number,
+                terminal_event_received=True,
+            ).exists():
                 return False
             refusal = {
                 "allowed": False,
@@ -3696,11 +3697,9 @@ def record_sandbox_runtime(
     ram_gib: Decimal | float | int | None = None,
     ttl_seconds: int | None = None,
     ended_at: datetime | None = None,
-    deleting: bool = False,
 ) -> None:
     """Observe active sandbox runtime and queue commit-safe, idempotent V2 sandbox
-    compute metering intervals (``sandbox_vcpu_seconds`` and ``sandbox_ram_gib_seconds``).
-    ``deleting`` says that the sandbox is deleted next."""
+    compute metering intervals (``sandbox_vcpu_seconds`` and ``sandbox_ram_gib_seconds``)."""
     now = timezone.now()
     attempt_id = attempt.id
     job_id = attempt.job_id
@@ -3805,9 +3804,7 @@ def record_sandbox_runtime(
             )
 
     if should_check_cap:
-        _enforce_run_credit_cap_after_sandbox_tick(
-            job_id, now, stop_if_unknown=not deleting
-        )
+        _enforce_run_credit_cap_after_sandbox_tick(job_id, now)
 
 
 _EPOCH_RATE_REDIS: dict[str, Any] = {}

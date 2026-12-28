@@ -318,9 +318,7 @@ def finished_design(organization, monkeypatch):
     job.save(update_fields=["payload"])
     attempt = _attempted(job)
     monkeypatch.setattr(hosted_harness_gateway, "_read_harness_spend", lambda *a: None)
-    monkeypatch.setattr(
-        hosted_harness_gateway, "_read_harness_usage", lambda *a, **kw: None
-    )
+    monkeypatch.setattr(hosted_harness_gateway, "_read_harness_usage", lambda *a: None)
 
     def settle(body, *, exit_code=0):
         commands, downloaded = [], []
