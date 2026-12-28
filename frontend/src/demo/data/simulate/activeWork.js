@@ -1,6 +1,7 @@
 /* Proposed: GET /simulate/api/active-work/. Counts the same runs, epochs and
    builds the other pages show, so the side menu always agrees with them. */
 import { on } from "../../router";
+import { advanceBuilds } from "../world/builds";
 import { ENVIRONMENTS, store } from "../world/environments";
 import { EPOCHS, advanceEpoch } from "../world/epochs";
 
@@ -15,6 +16,7 @@ const item = (env, kind, spec) => ({
 
 const activeWork = () => {
   EPOCHS.forEach(advanceEpoch);
+  advanceBuilds();
   const items = [
     ...ENVIRONMENTS.flatMap((env) =>
       env.runs

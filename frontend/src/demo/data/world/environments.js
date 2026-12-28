@@ -1,7 +1,7 @@
 /* The sample world: five environments, their versions, scenarios and runs.
    Every simulate screen reads from here, so numbers agree across pages. */
 import { AGENT_IDS } from "./people";
-import { DAY, HOUR, MINUTE, ago, chance, digest, uid } from "../../ids";
+import { DAY, HOUR, MINUTE, ago, chance, digest, nowIso, uid } from "../../ids";
 import { CLINIC_SCENARIOS, PICKING_SCENARIOS } from "./otherScenarios";
 import { STORE_SCENARIOS } from "./storeScenarios";
 import { PERSONAS } from "./people";
@@ -716,6 +716,68 @@ export const picking = environment("picking", {
     }),
   ],
 });
+
+// What a build started in the demo ends up with: a small returns desk.
+const RETURNS_SCENARIOS = STORE_SCENARIOS.slice(0, 6);
+const RETURNS_TOOLS = new Set(RETURNS_SCENARIOS.flatMap((one) => one.tools));
+const RETURNS_TABLES = new Set(["orders", "order_items", "refunds"]);
+
+/** An environment whose build has only just started. */
+export const newBuild = (key, { agentVersion, ...spec }) =>
+  environment(key, {
+    domain: "Retail support",
+    type: "chat",
+    description: "Answers questions about returns and refunds.",
+    status: "building",
+    timed: true,
+    scenarios: [],
+    evals: [],
+    tools: [],
+    rules: [],
+    tables: [],
+    agentVersions: [
+      {
+        ...version(key, "agent", 1, {
+          days: 0,
+          by: "Demo user",
+          summary: "First version",
+          level: 0.7,
+          ...agentVersion,
+        }),
+        at: spec.createdAt,
+      },
+    ],
+    environmentVersions: [],
+    suiteVersions: [],
+    ...spec,
+  });
+
+/** The build ended well: contents, first versions, ready to run. */
+export const readyBuild = (env) => {
+  const at = nowIso();
+  const first = (piece, spec) => [
+    { ...version(env.key, piece, 1, { days: 0, by: "Builder", ...spec }), at },
+  ];
+  Object.assign(env, {
+    status: "completed",
+    stage: "completed",
+    updatedAt: at,
+    scenarios: scenariosOf(env.key, "returns", RETURNS_SCENARIOS),
+    evals: evalsOf(env.key, "chat"),
+    tools: store.tools.filter((one) => RETURNS_TOOLS.has(one.name)),
+    rules: store.rules.slice(0, 3),
+    tables: store.tables.filter(([name]) => RETURNS_TABLES.has(name)),
+    prompt: "You answer questions about returns and refunds.",
+    environmentVersions: first("environment", {
+      summary: env.image ? "Built from the container image" : "First build",
+    }),
+    suiteVersions: first("suite", {
+      summary: `${RETURNS_SCENARIOS.length} scenarios from the first build`,
+      size: RETURNS_SCENARIOS.length,
+      edited: [],
+    }),
+  });
+};
 
 export const ENVIRONMENTS = [store, parcel, hotel, clinic, picking];
 export const envById = (id) => ENVIRONMENTS.find((env) => env.id === id);

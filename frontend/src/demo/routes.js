@@ -5,8 +5,11 @@ import { observeRoutes } from "./data/observe";
 import { activeWorkRoutes } from "./data/simulate/activeWork";
 import { agentRoutes } from "./data/simulate/agents";
 import { compareRoutes } from "./data/simulate/compare";
+import { connectRoutes } from "./data/simulate/connect";
 import { environmentRoutes } from "./data/simulate/environments";
 import { epochRoutes } from "./data/simulate/epochs";
+import { imageWorldRoutes } from "./data/simulate/imageWorlds";
+import { releaseRoutes } from "./data/simulate/releases";
 import { runLiveRoutes } from "./data/simulate/runLive";
 import { runRoutes } from "./data/simulate/runs";
 import { scenarioRoutes } from "./data/simulate/scenarios";
@@ -19,6 +22,9 @@ export const ROUTES = [
   ...libraryRoutes,
   ...observeRoutes,
   ...activeWorkRoutes,
+  ...connectRoutes,
+  ...imageWorldRoutes,
+  ...releaseRoutes,
   ...runLiveRoutes,
   ...runRoutes,
   ...compareRoutes,

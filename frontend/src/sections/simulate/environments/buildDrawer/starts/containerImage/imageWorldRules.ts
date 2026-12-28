@@ -52,6 +52,9 @@ export interface ImageWorld
     to_column: string;
   }[];
   reviews: Partial<Record<ReviewSection, boolean>>;
+  /** Each build check's result: `passed`, `failed` or `not_run`. */
+  checks?: Record<string, string>;
+  check_details?: Record<string, string>;
   artifact_sources?: { tables?: string; tools?: string };
   stages?: unknown;
   not_read?: (string | { id?: string; title?: string; label?: string })[];

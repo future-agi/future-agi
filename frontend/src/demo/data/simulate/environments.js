@@ -1,10 +1,22 @@
 /* The environments list, one environment and its build job. */
-import { DAY, HOUR, MINUTE, ago, digest, newId, nowIso, uid } from "../../ids";
+import {
+  DAY,
+  HOUR,
+  MINUTE,
+  SECOND,
+  ago,
+  digest,
+  newId,
+  nowIso,
+  uid,
+} from "../../ids";
 import { on, reply } from "../../router";
 import { ENVIRONMENTS, newestFirst, versionOf } from "../world/environments";
 import { membersOf } from "../world/members";
 import { countOutcomes, callsOf, personaDetails } from "../world/results";
 import { defaultsOf, has, paged, runResults, withEnv } from "./shared";
+import { advanceBuilds, startBuild } from "../world/builds";
+import { connectAgent, connectedAgent } from "../world/connectedAgents";
 import { answerParkedQuestion, hotelConversation } from "./parkedQuestion";
 import { runStats } from "./runRow";
 
@@ -111,6 +123,7 @@ const STATUSES = [
 ];
 
 const list = ({ query }) => {
+  advanceBuilds();
   const wanted = String(query.status || "")
     .split(",")
     .filter(Boolean);
@@ -476,8 +489,8 @@ const STEPS = [
 ];
 
 const eventsOf = (env) => {
-  const reached =
-    env.stage === "completed" ? STEPS.length : env.key === "parcel" ? 4 : 2;
+  // A parked question comes after the second step.
+  const reached = 1 + STEPS.findIndex(([stage]) => stage === env.stage) || 2;
   const started = Date.parse(env.createdAt);
   return STEPS.slice(0, reached).map(([stage], i) => ({
     event_id: uid(`${env.key}:event:${stage}`),
@@ -485,11 +498,13 @@ const eventsOf = (env) => {
     stage,
     type: "stage_changed",
     payload: { stage },
-    emitted_at: new Date(started + i * 6 * MINUTE).toISOString(),
+    emitted_at: new Date(
+      started + i * (env.timed ? 5 * SECOND : 6 * MINUTE),
+    ).toISOString(),
   }));
 };
 
-const jobOf = (env) => {
+export const jobOf = (env) => {
   const run = newestFirst(env.runs)[0];
   return {
     job: {
@@ -511,7 +526,7 @@ const jobOf = (env) => {
       failed_scenarios: 0,
       active_scenarios: 0,
       queued_scenarios: 0,
-      total_scenarios: env.key === "parcel" ? 20 : env.scenarios.length,
+      total_scenarios: isBuilt(env) ? env.scenarios.length : 20,
       deadline_at: ago(-DAY),
       cancel_requested_at: null,
       failure: null,
@@ -543,6 +558,8 @@ const jobOf = (env) => {
   };
 };
 
+const READY_TEXT = (env) =>
+  `${env.name} is ready. It has ${env.scenarios.length} scenarios and ${env.tools.length} tools. What should I change?`;
 const chats = new Map();
 export const messagesOf = (env) => {
   if (!chats.has(env.id)) {
@@ -552,8 +569,10 @@ export const messagesOf = (env) => {
         1,
         "assistant",
         isBuilt(env)
-          ? `${env.name} is ready. It has ${env.scenarios.length} scenarios and ${env.tools.length} tools. What should I change?`
-          : "I'm writing the scenarios now. You can leave this page; I'll carry on.",
+          ? READY_TEXT(env)
+          : env.timed
+            ? "I've started the build. You can leave this page; I'll carry on."
+            : "I'm writing the scenarios now. You can leave this page; I'll carry on.",
         env.createdAt,
       ),
     ]);
@@ -575,8 +594,18 @@ export function message(env, sequence, role, content, at = nowIso()) {
   };
 }
 
+// Written once the chat is first opened, so a finished build says so later.
+const announceReady = (env, messages) => {
+  if (!env.timed || !isBuilt(env) || env.announced) return;
+  env.announced = true;
+  messages.push(
+    message(env, messages.length + 1, "assistant", READY_TEXT(env)),
+  );
+};
+
 function quietConversation(env) {
   const messages = messagesOf(env);
+  announceReady(env, messages);
   return {
     conversation_id: uid(`${env.key}:conversation`),
     job_id: env.id,
@@ -697,6 +726,31 @@ const buildLogs = (env) => {
   };
 };
 
+/* "Build environment" on a connected agent, or on one connected with it. */
+const create = ({ body }) => {
+  const { source = {}, metadata = {} } = body;
+  const agent =
+    connectedAgent(body.agent_definition_id) ??
+    connectAgent({
+      name: metadata.name || "New agent",
+      provider: source.repository ? "github" : source.kind,
+      repository: source.repository ?? null,
+      sourceKind: source.kind,
+    });
+  return reply(
+    202,
+    jobOf(
+      startBuild({
+        name: body.metadata?.name || `${agent.name} tests`,
+        repository: agent.repository,
+        sourceKind: agent.sourceKind,
+        agent,
+        agentVersion: agent.version,
+      }),
+    ),
+  );
+};
+
 const rename = withEnv((env, { body }) => {
   if (body.name) env.name = body.name;
   return detail(env);
@@ -726,6 +780,7 @@ export const environmentRoutes = [
   ),
   on("get /simulate/api/harness-environments/{id}/logs/", withEnv(buildLogs)),
   on("get /simulate/api/harness-jobs/", () => ENVIRONMENTS.map(jobOf)),
+  on("post /simulate/api/harness-jobs/", create),
   on("get /simulate/api/harness-jobs/{id}/", withEnv(jobOf)),
   on("post /simulate/api/harness-jobs/{id}/conversation/messages/", say),
   on(

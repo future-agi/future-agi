@@ -211,6 +211,19 @@
   "get /simulate/api/harness-releases/": {
     "results": []
   },
+  "get /simulate/api/harness-releases/catalogue/": {
+    "results": [],
+    "count": 0,
+    "facets": {
+      "agent_type": [],
+      "task_type": [],
+      "category": [],
+      "support": [],
+      "split": [],
+      "source": [],
+      "release": []
+    }
+  },
   "get /simulate/api/rl-ui/workspace/runs/": {
     "count": 0,
     "page": 1,

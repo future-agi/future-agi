@@ -31,7 +31,8 @@ export const digest = (name) =>
 export const chance = (name) => (hash(name, 2166136261) % 10007) / 10007;
 
 export const NOW = Date.now();
-export const MINUTE = 60_000;
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
 export const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
 

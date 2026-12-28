@@ -1,6 +1,7 @@
 /* Small readers the simulate answers share. */
 import { reply } from "../../router";
 import { envById, versionOf } from "../world/environments";
+import { advanceBuilds } from "../world/builds";
 import {
   callsOf,
   resultCounts,
@@ -44,6 +45,7 @@ export const parse = (text, fallback) => {
 export const withEnv =
   (handler, name = "id") =>
   (request) => {
+    advanceBuilds();
     const env = envById(request.params[name]);
     return env
       ? handler(env, request)
