@@ -567,6 +567,9 @@ def test_adversarial_zero_canary_leaks_across_all_tools_and_fixtures(
     )
 
     for ref in all_refs:
+        from django.core.cache import cache as _cache
+
+        _cache.clear()
         # 2. get_environment
         responses.append(
             (f"get_environment:{ref}", _call_tool_raw(anon_client, "get_environment", {"ref": ref}))

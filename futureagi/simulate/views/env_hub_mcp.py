@@ -200,7 +200,7 @@ class HubMcpView(EnvHubPublicAPIView):
 
     parser_classes: list[Any] = []
     throttle_classes = [HubMcpAnonThrottle]
-    http_method_names = ["post", "get", "delete", "options"]
+    http_method_names = ["post", "options"]
 
     def throttled(self, request: Request, wait: float | None) -> NoReturn:
         raise _HubMcpThrottled(wait=wait)
@@ -243,6 +243,14 @@ class HubMcpView(EnvHubPublicAPIView):
             status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
             extra_headers={"Allow": "POST"},
         )
+
+    def finalize_response(
+        self, request: Request, response: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        finalized = super().finalize_response(request, response, *args, **kwargs)
+        if getattr(finalized, "status_code", None) == status.HTTP_405_METHOD_NOT_ALLOWED:
+            finalized["Allow"] = "POST"
+        return finalized
 
     def get(self, request: Request) -> HttpResponse:
         return _json_http_response(

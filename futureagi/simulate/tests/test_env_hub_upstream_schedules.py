@@ -104,7 +104,7 @@ def test_schedules_module_does_not_import_simulate() -> None:
             assert not node.module.startswith("simulate")
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_temporal_activities_execute_end_to_end() -> None:
     # No sources configured -> clean skipped response.
@@ -156,8 +156,11 @@ def test_temporal_activities_execute_end_to_end() -> None:
     assert evict_res["hard_deleted"] == 0
 
 
+@pytest.mark.django_db
 @override_settings(ENV_HUB_UPSTREAM_IMPORT=False)
-def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off() -> None:
+def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off(
+    django_assert_num_queries,
+) -> None:
     class _ExplodingSource:
         def discover(self):
             raise AssertionError("Must not call discover when flag is off")
@@ -165,9 +168,12 @@ def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off() -> None:
         def head(self, ref):
             raise AssertionError("Must not call head when flag is off")
 
-    with patch(
-        "simulate.tasks.env_hub_upstream.close_old_connections",
-        side_effect=AssertionError("Must not touch DB when flag is off"),
+    with (
+        django_assert_num_queries(0),
+        patch(
+            "simulate.tasks.env_hub_upstream.close_old_connections",
+            side_effect=AssertionError("Must not touch DB when flag is off"),
+        ),
     ):
         assert discover_upstream_pins(sources=[_ExplodingSource()]) == {
             "status": "skipped",
@@ -191,7 +197,7 @@ def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off() -> None:
         }
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @override_settings(ENV_HUB_UPSTREAM_IMPORT=True)
 def test_materialize_upstream_pin_activity_resets_state_on_failure() -> None:
     pin = EnvHubUpstreamPin.objects.create(

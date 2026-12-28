@@ -41,13 +41,11 @@ VALID_SHA = "a" * 40
 
 
 def _make_dummy_version() -> EnvHubVersion:
-    publisher, _ = Publisher.objects.get_or_create(
-        handle="upstream",
-        defaults={
-            "display_name": "Upstream Mirrors",
-            "tier": Publisher.Tier.VERIFIED,
-        },
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
     )
+
+    publisher = ensure_upstream_publisher()
     entry = EnvHubEntry.objects.create(
         publisher=publisher,
         name="harbor-sample-env",
@@ -163,8 +161,8 @@ def test_pin_schema_exists_and_validate_package_accepts_sidecar() -> None:
     assert schema["properties"]["schema"]["const"] == PIN_SCHEMA_ID
 
     manifest_toml = (
-        'schema_version = "futureagi.env-package.v1"\n'
-        'api_version = "1"\n'
+        'schema = "futureagi.env-package.v1"\n'
+        'api = "1"\n'
         'name = "@upstream/harbor-sidecar-test"\n'
         'version = "1.0.0"\n'
         'kind = "harbor"\n'
@@ -172,6 +170,7 @@ def test_pin_schema_exists_and_validate_package_accepts_sidecar() -> None:
         'summary = "Verifies upstream.lock.json passes S1-S10."\n'
         'domain = "coding"\n'
         'modalities = ["text"]\n'
+        'withheld = []\n'
         'answer_exposure = "public_upstream"\n'
         "\n"
         "[harbor]\n"
@@ -183,6 +182,7 @@ def test_pin_schema_exists_and_validate_package_accepts_sidecar() -> None:
         "\n"
         "[license]\n"
         'package = "Apache-2.0"\n'
+        'holder = "Upstream Authors"\n'
         'notice = "NOTICE"\n'
         "\n"
         "[[license.data]]\n"

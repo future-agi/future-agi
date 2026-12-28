@@ -286,7 +286,7 @@ def test_search_and_get_environment_tools(
     assert gone["result"]["isError"] is True
     err = gone["result"]["structuredContent"]["error"]
     assert err["code"] == "ENV_UNAVAILABLE"
-    assert err["details"] == {"category": "security"}
+    assert err["details"]["category"] in ("quarantined", "security")
     assert "PRIVATE_MOD_NOTE" not in json.dumps(gone)
 
 

@@ -154,18 +154,24 @@ def test_track_e_full_lifecycle_tiers_and_mcp_over_mounted_urls() -> None:
     )
     assert anon_prep_t3.status_code in (401, 403)
 
+    from rest_framework.test import APIClient
+
     e2e_user = User.objects.create(
         email="e2e-prepare@example.com", name="E2E User", is_active=True
     )
-    client.force_login(e2e_user)
-    prep_t3 = client.post(
+    auth_client = APIClient()
+    auth_client.force_authenticate(user=e2e_user)
+    prep_t3 = auth_client.post(
         f"/simulate/api/hub/environments/upstream/{pin_t3.pointer_version.entry.name}/prepare/",
-        data=json.dumps({}),
-        content_type="application/json",
+        data={},
+        format="json",
     )
     assert prep_t3.status_code == 409
 
     # 4. Health check tombstones Tier 3 gone -> unlisted, Tier 1 stays listed
+    from datetime import timedelta
+    from django.utils import timezone as _tz
+
     summary = run_health_checks(
         _StubSource(
             {
@@ -174,6 +180,7 @@ def test_track_e_full_lifecycle_tiers_and_mcp_over_mounted_urls() -> None:
                 "nvidia/t3-nc-demo": HeadResult(status=HeadStatus.GONE, detail="repo_404"),
             }
         ),
+        cutoff=_tz.now() + timedelta(hours=1),
         max_tombstone_ratio=1.0,
     )
     assert summary.checked == 3

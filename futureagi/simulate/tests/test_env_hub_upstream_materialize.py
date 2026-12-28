@@ -88,8 +88,8 @@ def _build_valid_harbor_archive(
     include_lock: bool = True,
 ) -> bytes:
     manifest_toml = (
-        'schema_version = "futureagi.env-package.v1"\n'
-        'api_version = "1"\n'
+        'schema = "futureagi.env-package.v1"\n'
+        'api = "1"\n'
         f'name = "@{handle}/{env_name}"\n'
         f'version = "{version}"\n'
         'kind = "harbor"\n'
@@ -97,6 +97,7 @@ def _build_valid_harbor_archive(
         'summary = "Isolated upstream import test package."\n'
         'domain = "coding"\n'
         'modalities = ["text"]\n'
+        'withheld = []\n'
         'answer_exposure = "public_upstream"\n'
         "\n"
         "[harbor]\n"
@@ -108,6 +109,7 @@ def _build_valid_harbor_archive(
         "\n"
         "[license]\n"
         'package = "Apache-2.0"\n'
+        'holder = "Upstream Authors"\n'
         'notice = "NOTICE"\n'
         "\n"
         "[[license.data]]\n"
@@ -535,6 +537,8 @@ def test_execute_materialization_promotes_certified_and_resets_state_on_error() 
         visibility=EnvHubVisibility.PUBLIC,
         title="Certified",
     )
+    from django.utils import timezone as _tz
+
     certified_ver = EnvHubVersion.objects.create(
         entry=entry,
         version="1.0.0",
@@ -548,6 +552,9 @@ def test_execute_materialization_promotes_certified_and_resets_state_on_error() 
         modalities=["text"],
         answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
         certification_status=EnvHubCertification.CERTIFIED,
+        certified_at=_tz.now(),
+        environment_digest="sha256:" + ("e" * 64),
+        suite_digest="sha256:" + ("s" * 64),
     )
     ok_mat = SandboxMaterializer(submit_fn=lambda **_kw: (certified_ver, None))
     with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):

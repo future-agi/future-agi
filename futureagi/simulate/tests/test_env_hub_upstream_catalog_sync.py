@@ -186,6 +186,7 @@ def test_upsert_pointer_version_open_and_upstream_link() -> None:
     assert version.commercial_safe is True
     assert version.entry.publisher.handle == UPSTREAM_PUBLISHER_HANDLE
     assert version.entry.visibility == EnvHubVisibility.PUBLIC
+    version.entry.refresh_from_db()
     assert version.entry.latest_version_id == version.id
     assert pin.pointer_version_id == version.id
     assert pin.state == UpstreamPinState.POINTER
@@ -243,9 +244,11 @@ def test_upsert_pointer_version_tier3_byo_zero_bytes_guaranteed() -> None:
         state=UpstreamPinState.DISCOVERED,
     )
 
+    from simulate.services.env_hub import publishing as env_hub_publishing
+
     with patch(
         "simulate.services.env_hub.importers.catalog_sync.publish_version",
-        wraps=upsert_pointer_version.__globals__["publish_version"],
+        wraps=env_hub_publishing.publish_version,
     ) as spy_publish:
         version = upsert_pointer_version(pin, probe)
 
