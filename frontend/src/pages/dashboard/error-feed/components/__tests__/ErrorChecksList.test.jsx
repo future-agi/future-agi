@@ -70,7 +70,7 @@ describe("ErrorChecksList", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(LONG_NAME);
   });
 
-  it("shows a status on every row and the failed and passed counts", async () => {
+  it("lists every check, failed first, with a status on each row", () => {
     render(
       <ErrorChecksList
         checks={[
@@ -82,64 +82,41 @@ describe("ErrorChecksList", () => {
 
     expect(screen.getByText("1 failed")).toBeInTheDocument();
     expect(screen.getByText(/· 1 passed/)).toBeInTheDocument();
-    // Passed checks stay hidden until asked for.
-    let rows = screen.getAllByTestId("error-check-row");
-    expect(rows).toHaveLength(1);
+    const rows = screen.getAllByTestId("error-check-row");
+    expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText("word_count")).toBeInTheDocument();
     expect(
       within(rows[0]).getByRole("img", { name: "Failed" }),
     ).toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show 1 passed" }),
-    );
-    rows = screen.getAllByTestId("error-check-row");
-    expect(rows).toHaveLength(2);
     expect(within(rows[1]).getByText("tone")).toBeInTheDocument();
     expect(
       within(rows[1]).getByRole("img", { name: "Passed" }),
     ).toBeInTheDocument();
     expect(within(rows[1]).getByText("0.91")).toBeInTheDocument();
+    // No toggles: the box shows every check and scrolls instead.
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows five failed checks and expands to all of them", async () => {
-    render(
-      <ErrorChecksList
-        checks={checks(
-          12,
-          Object.fromEntries(
-            Array.from({ length: 8 }, (_, i) => [i, { result: "failed" }]),
-          ),
-        )}
-      />,
-    );
+  it("keeps a long list in a box that scrolls on its own", () => {
+    render(<ErrorChecksList checks={checks(23)} />);
 
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(5);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show all 8 failed" }),
-    );
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(8);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show 4 passed" }),
-    );
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(12);
-    await userEvent.click(screen.getByRole("button", { name: "Show fewer" }));
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(9);
+    expect(screen.getAllByTestId("error-check-row")).toHaveLength(23);
+    const box = screen.getByTestId("error-checks-scroll");
+    const style = getComputedStyle(box);
+    expect(style.overflowY).toBe("auto");
+    expect(style.overflowX).toBe("hidden");
+    expect(parseFloat(style.maxHeight)).toBeGreaterThan(0);
   });
 
-  it("says all passed and lists nothing until asked when no check failed", () => {
+  it("says all passed when no check failed", () => {
     render(<ErrorChecksList checks={checks(3)} />);
     expect(screen.getByText("All 3 passed")).toBeInTheDocument();
-    expect(screen.queryAllByTestId("error-check-row")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: /failed/ })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Show 3 passed" }),
-    ).toBeInTheDocument();
+    expect(screen.getAllByTestId("error-check-row")).toHaveLength(3);
   });
 });
 
 describe("ErrorMetadataPanel checks", () => {
-  it("never scrolls sideways and lists failed checks first", async () => {
+  it("never scrolls sideways and lists failed checks first", () => {
     const { container } = render(
       <ErrorMetadataPanel
         error={{
@@ -157,14 +134,12 @@ describe("ErrorMetadataPanel checks", () => {
     expect(getComputedStyle(panel).overflowY).toBe("auto");
     expect(screen.getByText("First seen")).toBeInTheDocument();
 
-    // Failed checks lead, so the long failing name is in the short list.
-    expect(screen.getByText(LONG_NAME)).toBeInTheDocument();
-    // 3 of the 12 fail: only those show until the passed ones are asked for.
+    // All 12 checks are listed; the 3 failed ones, long name included, lead.
     expect(screen.getByText("3 failed")).toBeInTheDocument();
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(3);
-    await userEvent.click(
-      screen.getByRole("button", { name: "Show 9 passed" }),
-    );
-    expect(screen.getAllByTestId("error-check-row")).toHaveLength(12);
+    const rows = screen.getAllByTestId("error-check-row");
+    expect(rows).toHaveLength(12);
+    expect(within(rows[0]).getByText(LONG_NAME)).toBeInTheDocument();
+    expect(rows[2].getAttribute("data-status")).toBe("Failed");
+    expect(rows[3].getAttribute("data-status")).toBe("Passed");
   });
 });

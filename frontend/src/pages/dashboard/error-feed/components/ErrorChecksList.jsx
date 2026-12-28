@@ -1,16 +1,10 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  Stack,
-  Tooltip,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
 import { runStatusOf, statusColors } from "src/utils/runStatus";
 
-const VISIBLE_FAILED = 5;
+const ROW_HEIGHT = 24;
+const VISIBLE_ROWS = 8;
 const VERDICT_VALUES = new Set(["passed", "failed"]);
 
 const isFailed = (check) => /^fail/i.test(String(check.result ?? ""));
@@ -37,7 +31,7 @@ function CheckRow({ check }) {
       gap={1}
       data-testid="error-check-row"
       data-status={meta.label}
-      sx={{ minWidth: 0, minHeight: 24 }}
+      sx={{ minWidth: 0, minHeight: ROW_HEIGHT }}
     >
       <Box
         component="span"
@@ -87,30 +81,11 @@ function CheckRow({ check }) {
 }
 CheckRow.propTypes = { check: PropTypes.object.isRequired };
 
-function ToggleButton({ children, ...props }) {
-  return (
-    <Button
-      size="small"
-      variant="text"
-      color="inherit"
-      sx={{ minWidth: 0, px: 0.5, ml: -0.5, color: "text.secondary" }}
-      {...props}
-    >
-      {children}
-    </Button>
-  );
-}
-ToggleButton.propTypes = { children: PropTypes.node };
-
 export default function ErrorChecksList({ checks }) {
   const theme = useTheme();
-  const [allFailed, setAllFailed] = useState(false);
-  const [showPassed, setShowPassed] = useState(false);
 
   const failed = checks.filter(isFailed);
   const passed = checks.filter((c) => !isFailed(c));
-  const shownFailed = allFailed ? failed : failed.slice(0, VISIBLE_FAILED);
-  const moreFailed = failed.length > VISIBLE_FAILED;
 
   return (
     <Stack gap={0.5} sx={{ minWidth: 0 }}>
@@ -155,34 +130,26 @@ export default function ErrorChecksList({ checks }) {
         )}
       </Box>
 
-      <Stack gap={0} sx={{ minWidth: 0 }}>
-        {shownFailed.map((check) => (
+      {/* Every check, failed first, in a box that scrolls on its own so the
+          panel stays short however many checks there are. */}
+      <Box
+        data-testid="error-checks-scroll"
+        sx={{
+          minWidth: 0,
+          maxHeight: ROW_HEIGHT * VISIBLE_ROWS + 8,
+          overflowY: "auto",
+          overflowX: "hidden",
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "6px",
+          px: 1,
+          py: 0.5,
+        }}
+      >
+        {[...failed, ...passed].map((check) => (
           <CheckRow key={check.label} check={check} />
         ))}
-        {showPassed &&
-          passed.map((check) => <CheckRow key={check.label} check={check} />)}
-      </Stack>
-
-      {(moreFailed || passed.length > 0) && (
-        <Stack direction="row" gap={1.5} alignItems="center">
-          {moreFailed && (
-            <ToggleButton
-              aria-expanded={allFailed}
-              onClick={() => setAllFailed((v) => !v)}
-            >
-              {allFailed ? "Show fewer" : `Show all ${failed.length} failed`}
-            </ToggleButton>
-          )}
-          {passed.length > 0 && (
-            <ToggleButton
-              aria-expanded={showPassed}
-              onClick={() => setShowPassed((v) => !v)}
-            >
-              {showPassed ? "Hide passed" : `Show ${passed.length} passed`}
-            </ToggleButton>
-          )}
-        </Stack>
-      )}
+      </Box>
     </Stack>
   );
 }
