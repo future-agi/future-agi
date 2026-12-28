@@ -783,6 +783,8 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     "the %s (%s) export sends the address's topic only where its list takes one",
     async (text, selectedTab, pathname, expectedEndpoint, sendsTopic) => {
       h.pathname = pathname;
+      // The header offers this export on LLM Tracing only for a voice project.
+      h.projectDetail = { source: "simulator" };
       window.history.replaceState(
         {},
         "",
