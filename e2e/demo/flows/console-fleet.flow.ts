@@ -1,5 +1,5 @@
 import { demoFlow } from '../recorder/define';
-import { consolePage, madeInConsole } from '../recorder/target';
+import { ANSWER, consolePage, FINISHED, madeInConsole } from '../recorder/target';
 
 const input = (id: string) => consolePage.css(`#${id}-input`, { source: 'id={`${testId}-input`}' });
 const send = (id: string) => consolePage.testId(`${id}-send`, { source: 'testId={`${testId}-send`}' });
@@ -77,8 +77,8 @@ demoFlow({
       expected: 'the answer with the decision on the refund',
       async run(d) {
         await d.open(chat, consolePage.testId('fx-thread'));
-        await d.wait('the agent to finish', consolePage.testId('fx-chat-answer-actions'));
-        await d.see(consolePage.testId('fx-chat-message', { nth: 1 }), '$25');
+        await d.wait('the agent to finish', FINISHED);
+        await d.see(ANSWER, '$25');
       },
     },
   ],

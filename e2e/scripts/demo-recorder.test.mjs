@@ -9,11 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { FAKE_SECRET_LINE } from '../demo/content.mjs';
 import { auditFolder, auditTake, auditText, rulesFromEnv } from '../demo/recorder/audit.ts';
 import { flowProblems, modeFromEnv, onlySteps, withKnownIssues } from '../demo/recorder/flow.ts';
-import { buildManifest, headSha, otherShas } from '../demo/recorder/manifest.ts';
+import * as manifests from '../demo/recorder/manifest.ts';
 import { SourceCheck } from '../demo/recorder/sources.ts';
-import { app, consolePage, made } from '../demo/recorder/target.ts';
+import { app, consolePage, made, repo as inRepo } from '../demo/recorder/target.ts';
 import { Terminal } from '../demo/recorder/terminal.ts';
 
+const { buildManifest, headSha, otherShas } = manifests;
 const e2e = fileURLToPath(new URL('../', import.meta.url));
 const rules = (env = {}) => rulesFromEnv(env, { user: 'runner', host: 'localhost' });
 const kinds = (text, env) => auditText(text, rules(env)).map((hit) => hit.kind);
@@ -126,14 +127,41 @@ test('the manifest names the head, the steps and the sha256 of every file, but n
   assert.equal(buildManifest(dir, 'take-1', { sha, from: 'checkout' }, {}).clean, false);
 });
 
-test('a stack on another machine has to be named by its commit', () => {
+test('the commit of a stack is always said, also for one on this machine', () => {
   const git = () => ({ sha: 'c'.repeat(40), dirty: false });
-  assert.deepEqual(headSha({ DEMO_APP_URL: 'http://localhost:3000' }, git), { sha: 'c'.repeat(40), from: 'checkout' });
-  assert.throws(() => headSha({ DEMO_APP_URL: 'https://app.acme.example' }, git), /DEMO_HEAD_SHA is not set/);
-  assert.throws(() => headSha({ DEMO_APP_URL: 'http://localhost.acme.example' }, git), /DEMO_HEAD_SHA is not set/);
+  assert.deepEqual(headSha({ DEMO_HEAD_SHA: 'checkout', DEMO_APP_URL: 'http://localhost:3000' }, git), { sha: 'c'.repeat(40), from: 'checkout' });
+  assert.deepEqual(headSha({ DEMO_HEAD_SHA: 'd'.repeat(40) }, git), { sha: 'd'.repeat(40), from: 'DEMO_HEAD_SHA' });
+  for (const address of ['https://app.acme.example', 'http://localhost:3000']) assert.throws(() => headSha({ DEMO_APP_URL: address }, git), /DEMO_HEAD_SHA is not set/);
   assert.throws(() => headSha({ DEMO_HEAD_SHA: 'abc1234' }, git), /40-character/);
-  assert.throws(() => headSha({}, () => ({ sha: 'c'.repeat(40), dirty: true })), /uncommitted/);
+  assert.throws(() => headSha({ DEMO_HEAD_SHA: 'checkout' }, () => ({ sha: 'c'.repeat(40), dirty: true })), /uncommitted/);
   assert.throws(() => otherShas('console=abc'), /40-character/);
+});
+
+test('a flow that installs its own stack is named by the clone it made, never by the checkout of the recorder', () => {
+  const git = () => { throw new Error('the checkout was read'); };
+  const doc = { flow: { id: 'self-host', title: 'x', ownStack: true }, builtHead: 'e'.repeat(40) };
+  assert.deepEqual(manifests.takeHead(doc, { DEMO_APP_URL: 'http://localhost:3000' }, git), { sha: 'e'.repeat(40), from: 'the clone that the take installed' });
+  assert.throws(() => manifests.takeHead(doc, { DEMO_HEAD_SHA: 'f'.repeat(40) }, git), /not the commit that this take cloned/);
+  assert.throws(() => manifests.takeHead({ ...doc, builtHead: 'fatal: not a git repository' }, {}, git), /could not be read/);
+  for (const env of [{}, { DEMO_HEAD_SHA: 'checkout' }]) assert.throws(() => manifests.takeHead({ ...doc, builtHead: undefined }, env, git), /did not install itself/);
+  assert.equal(manifests.takeHead({ ...doc, builtHead: undefined }, { DEMO_HEAD_SHA: 'f'.repeat(40) }, git).sha, 'f'.repeat(40));
+});
+
+test('what comes up before a result is pressed when it comes, once each time, and the wait ends', async () => {
+  const { untilShown } = await import('../demo/recorder/until.ts');
+  const play = async (asks, result, pace = {}) => {
+    const start = Date.now();
+    const now = () => Date.now() - start;
+    let presses = 0;
+    await untilShown(async () => now() > result, { ready: async () => asks.some(([from, to]) => now() > from && now() < to), press: async () => { presses += 1; } },
+      { timeout: 400, every: 5, ...pace });
+    return { presses, took: now() };
+  };
+  assert.equal((await play([[80, 140]], 200)).presses, 1, 'it came late and stayed a moment');
+  assert.equal((await play([[30, 60], [120, 150]], 220)).presses, 2, 'it came twice');
+  assert.equal((await play([], 60)).presses, 0, 'it never came');
+  assert.ok((await play([[0, 9999]], 9999, { again: 100 })).presses >= 3, 'a control that stays is tried again');
+  assert.ok((await play([], 9999)).took < 1500, 'nothing came');
 });
 
 test('real models are the default and a flow keeps to one line per caption', () => {
@@ -160,7 +188,7 @@ test('the source check wants the whole words of a control, outside comments and 
     'frontend/src/Keys.jsx': '// "Rotate key" is planned\n<Button>\n  Create key\n</Button>\n<p>Create key pairs</p>\n<Tab data-testid={`tab-${key}`} />\n',
     'frontend/src/routes/sections/dashboard.jsx': '{ path: "gateway",\n children: [{ path: "keys" }] }',
     'frontend/src/routes/paths.js': 'const ROOTS = { DASHBOARD: "/dashboard" };',
-    'console/Inbox.tsx': '<button data-testid="fx-approve">', 'console/routes.ts': 'template: "/inbox"', 'console/Old.test.tsx': '"fx-gone"',
+    'console/Inbox.tsx': '<main className="fx-list">\n<button data-testid="fx-approve">', 'api/page.py': 'return (\n  "Account saved",', 'console/routes.ts': 'template: "/inbox"', 'console/Old.test.tsx': '"fx-gone"',
   });
   const check = new SourceCheck({ repo, console: join(repo, 'console') });
   assert.deepEqual(check.target(app.button('Keys.jsx', 'Create key')), { state: 'found', at: 'frontend/src/Keys.jsx:3' });
@@ -170,9 +198,12 @@ test('the source check wants the whole words of a control, outside comments and 
   assert.equal(check.target(made('support-app')).state, 'made');
   assert.equal(check.target(consolePage.testId('fx-approve')).state, 'found');
   assert.equal(check.target(consolePage.testId('fx-gone')).state, 'missing');
+  assert.equal(check.target(consolePage.testId('fx-list')).state, 'missing', 'a class name is no test id');
+  assert.equal(check.target(inRepo.heading('api/page.py', 'Account saved')).state, 'found');
   assert.equal(new SourceCheck({ repo }).target(consolePage.testId('fx-approve')).state, 'unchecked');
   assert.equal(check.route('/dashboard/gateway/keys?create=1').state, 'found');
   assert.equal(check.route('/dashboard/gateway/key').state, 'missing');
+  assert.equal(check.route('/dashboard/gateway/keys/<KEPT>').state, 'found');
 });
 
 test('a command of a take sees only the names it asks for, and must print what it promises', async (t) => {
@@ -220,8 +251,17 @@ test('one flow runs dry by its name, and nothing is recorded without an address'
   assert.equal(dry.status, 0, dry.stdout + dry.stderr);
   assert.match(dry.stdout, /dry run, nothing is recorded/);
   assert.match(dry.stdout, /Expected: AI Gateway credits/);
+  // On a cloud deployment the sign-up page asks for no password; it is set through the link in the e-mail.
+  const steps = dry.stdout.split(/^  \d /m);
+  assert.doesNotMatch(steps.find((step) => step.startsWith('Sign up')), /password" ?(?:in|into)|<DEMO_SIGNUP_PASSWORD>/);
+  assert.match(steps.find((step) => step.startsWith('Set the password')), /open \/auth\/jwt\/verify\/<DEMO_SIGNUP_LINK>/);
+  assert.match(dry.stdout, /DEMO_HEAD_SHA \(/);
+  assert.doesNotMatch(runSh(['self-host']).stdout, /DEMO_HEAD_SHA \(/);
   assert.equal(runSh(['no-such-flow']).status, 2);
   const take = runSh(['gateway', 'take-1']);
   assert.notEqual(take.status, 0);
   assert.match(take.stderr, /DEMO_APP_URL/);
+  const unnamed = runSh(['gateway', 'take-1'], { DEMO_APP_URL: 'http://localhost:3000', DEMO_HEAD_SHA: '', DEMO_OUT_ROOT: '/nonexistent' });
+  assert.notEqual(unnamed.status, 0);
+  assert.match(unnamed.stderr, /DEMO_HEAD_SHA is not set/);
 });

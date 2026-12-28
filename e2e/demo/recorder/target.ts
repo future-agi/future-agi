@@ -37,6 +37,8 @@ function surface(name: Surface) {
 }
 
 export const app = surface('app');
+/** Words written elsewhere in this repository, such as a page that the API answers. */
+export const repo = surface('repo');
 
 // The framed pages name no file here: their source is another checkout, given by DEMO_CONSOLE_SRC or DEMO_STUDIO_SRC.
 function framed(name: 'console' | 'studio') {
@@ -49,6 +51,11 @@ function framed(name: 'console' | 'studio') {
 }
 export const consolePage = framed('console');
 export const studioPage = framed('studio');
+
+/** The line under a chat whose newest run has ended. The buttons of an answer say nothing about that: earlier answers
+ *  have theirs while an agent works, and the newest one has none of its own. */
+export const FINISHED = consolePage.testId('fx-run-line');
+export const ANSWER = consolePage.testId('assistant-answer', { nth: -1 });
 
 /** Text that the flow itself typed or created, or that depends on the account: nothing in the code to check. */
 export const made = (name: string, options: Options & { by?: Target['by']; role?: Role } = {}): Target =>

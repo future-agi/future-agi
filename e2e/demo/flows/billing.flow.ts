@@ -18,8 +18,8 @@ demoFlow({
       caption: 'Billing shows the credits that are left and what was spent.',
       expected: 'available, credited and spent amounts',
       async run(d) {
-        await d.open('/dashboard/settings/billing', app.testId(CREDITS, 'credits-summary'));
-        await d.see(app.testId(CREDITS, 'credits-summary'), '$');
+        await d.open('/dashboard/settings/billing', app.region(CREDITS, 'AI Gateway credits'));
+        await d.see(app.region(CREDITS, 'AI Gateway credits'), /Available\s*\$.*Credited\s*\$.*Spent\s*\$/);
       },
     },
     {

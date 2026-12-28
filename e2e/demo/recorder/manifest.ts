@@ -26,22 +26,33 @@ export function hashFiles(dir: string): TakeFile[] {
 }
 
 /**
- * The head the recorded stack was built from. A stack on another machine has to be named (DEMO_HEAD_SHA): the
- * checkout that runs the recorder says nothing about it.
+ * The head the recorded stack was built from. It is always said (DEMO_HEAD_SHA): neither the checkout that runs the
+ * recorder nor an address like localhost says what the app was built from. `checkout` says that it is this checkout.
  */
 export function headSha(env: Env, git: () => { sha: string; dirty: boolean }): { sha: string; from: string } {
   const named = env.DEMO_HEAD_SHA?.trim();
-  if (named) {
-    if (!SHA.test(named)) throw new Error('DEMO_HEAD_SHA must be the full 40-character commit');
+  if (!named) throw new Error('DEMO_HEAD_SHA is not set: name the commit that the recorded stack was built from, or say "checkout" if it was built from this one');
+  if (named !== 'checkout') {
+    if (!SHA.test(named)) throw new Error('DEMO_HEAD_SHA must be the full 40-character commit, or "checkout"');
     return { sha: named, from: 'DEMO_HEAD_SHA' };
-  }
-  const app = env.DEMO_APP_URL;
-  if (app && !/^https?:\/\/(?:localhost|127\.0\.0\.1)(?:[:/]|$)/.test(app)) {
-    throw new Error('DEMO_HEAD_SHA is not set: name the commit that the recorded stack was built from');
   }
   const { sha, dirty } = git();
   if (dirty) throw new Error('the checkout has uncommitted changes, so no commit describes this take: commit them or set DEMO_HEAD_SHA');
   return { sha, from: 'checkout' };
+}
+
+/** The head of one take. A flow that installs its own stack shows the clone it made, whatever the recorder runs from. */
+export function takeHead(doc: Pick<TakeDoc, 'flow' | 'builtHead'>, env: Env, git: () => { sha: string; dirty: boolean }): { sha: string; from: string } {
+  if (!doc.flow?.ownStack) return headSha(env, git);
+  const named = env.DEMO_HEAD_SHA?.trim();
+  const built = doc.builtHead;
+  if (built === undefined) {
+    if (!named || named === 'checkout') throw new Error('this take shows a stack that it did not install itself: name its commit in DEMO_HEAD_SHA');
+    return headSha(env, git);
+  }
+  if (!SHA.test(built)) throw new Error('the commit of the clone could not be read, so nothing says what this take shows');
+  if (named && named !== built) throw new Error('DEMO_HEAD_SHA is not the commit that this take cloned and installed');
+  return { sha: built, from: 'the clone that the take installed' };
 }
 
 /** `name=sha,name=sha`: other parts of the same stack that are built from their own commit. */
@@ -53,8 +64,8 @@ export function otherShas(value: string | undefined): Record<string, string> {
   }));
 }
 
-interface TakeDoc { t0?: number; viewport?: { width: number; height: number }; mode?: string; ended?: boolean; rehearsal?: boolean; steps?: StepResult[];
-  flow?: { id: string; title: string; models?: boolean; shows?: { kind: string; why: string }[] } }
+interface TakeDoc { t0?: number; viewport?: { width: number; height: number }; mode?: string; ended?: boolean; rehearsal?: boolean; builtHead?: string; steps?: StepResult[];
+  flow?: { id: string; title: string; models?: boolean; ownStack?: boolean; shows?: { kind: string; why: string }[] } }
 
 export function buildManifest(dir: string, take: string, head: { sha: string; from: string }, env: Env = process.env) {
   const doc = JSON.parse(readFileSync(join(dir, 'events.json'), 'utf8')) as TakeDoc;
@@ -90,11 +101,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!dir) { console.error('usage: node demo/recorder/manifest.ts <take-dir> [take]  |  --head'); process.exit(2); }
   const root = fileURLToPath(new URL('../../../', import.meta.url));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  const head = headSha(process.env, () => ({ sha: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=no') !== '' }));
+  const checkout = () => ({ sha: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=no') !== '' });
   if (dir === '--head') {
     otherShas(process.env.DEMO_OTHER_SHAS);
-    console.log(head.sha);
+    console.log(headSha(process.env, checkout).sha);
   } else {
+    const head = takeHead(JSON.parse(readFileSync(join(dir, 'events.json'), 'utf8')) as TakeDoc, process.env, checkout);
     const manifest = buildManifest(dir, take ?? relative(join(dir, '..'), dir), head);
     writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     console.log(`MANIFEST ${join(dir, 'manifest.json')} (${manifest.files.length} files, head ${head.sha.slice(0, 12)}, ${manifest.clean ? 'clean' : 'not clean'})`);

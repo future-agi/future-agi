@@ -1,8 +1,11 @@
 import { demoFlow } from '../recorder/define';
-import { ROLE_QUESTION, setUpWorkspace } from '../recorder/sign-in';
+import { ROLE_QUESTION, setUpWorkspace, SIGN_IN } from '../recorder/sign-in';
 import { app, made } from '../recorder/target';
 
 const REGISTER = 'sections/auth/jwt/jwt-register-view.jsx';
+const SENT = 'sections/auth/jwt/PasswordSentView.jsx/PasswordSentLogin.jsx';
+const PASSWORD = 'sections/auth/jwt/jwt-password-reset-view.jsx';
+const CREDITS = 'sections/settings/BillingV2/gateway-credits/GatewayCreditsSection.jsx';
 const KEYS = 'sections/gateway/keys/KeyManagementSection.jsx';
 const CREATE = 'sections/gateway/keys/CreateKeyDialog.jsx';
 const REVEAL = 'sections/gateway/keys/OneTimeKeyReveal.jsx';
@@ -10,6 +13,8 @@ const LOGS = 'sections/gateway/logs/RequestExplorerSection.jsx';
 const DETAIL = 'sections/gateway/logs/RequestDetailDrawer.jsx';
 const PROVIDER = 'sections/gateway/providers/AddProviderDialog.jsx';
 
+// Signup credits and the Billing page exist on a cloud deployment only, and there the password is set through a link
+// that comes by e-mail.
 demoFlow({
   id: 'gateway',
   title: 'AI Gateway',
@@ -19,18 +24,33 @@ demoFlow({
   steps: [
     {
       name: 'Sign up',
-      caption: 'A new customer creates an account with an e-mail address and a password.',
-      expected: 'the account exists and the app asks what the person works on',
+      caption: 'A new customer creates an account with a name and a work e-mail address.',
+      expected: 'the app has sent a link to set the password',
       async run(d) {
         await d.open('/auth/jwt/register', app.label(REGISTER, 'Full name'));
         await d.fill(app.label(REGISTER, 'Full name'), d.env('DEMO_SIGNUP_NAME', 'name of the new synthetic person'));
         await d.fill(app.label(REGISTER, 'Email address'), d.env('DEMO_SIGNUP_EMAIL', 'an address on the synthetic domain, not used before'));
-        await d.offCamera(async () => {
-          const password = d.env('DEMO_SIGNUP_PASSWORD', 'its password');
-          await d.fill(app.label(REGISTER, 'Set password'), password);
-          await d.fill(app.label(REGISTER, 'Confirm password'), password);
-        });
         await d.click(app.button(REGISTER, 'Create account'));
+        await d.see(app.heading(SENT, 'Set your password'));
+      },
+    },
+    {
+      name: 'Set the password',
+      caption: 'The link in the e-mail opens the page for the password; then the person signs in.',
+      expected: 'the app asks what the person works on',
+      async run(d) {
+        await d.fetch('DEMO_SIGNUP_LINK', d.env('DEMO_SIGNUP_LINK_COMMAND', 'a command that waits for the e-mail to DEMO_SIGNUP_EMAIL and prints it, or its link'),
+          { env: ['DEMO_SIGNUP_EMAIL'], match: '(?<=/auth/jwt/verify/)[^\\s"\'<>]+' });
+        await d.open(`/auth/jwt/verify/${d.env('DEMO_SIGNUP_LINK', 'kept from the e-mail')}`, app.label(PASSWORD, 'Password'));
+        const password = d.env('DEMO_SIGNUP_PASSWORD', 'its password');
+        await d.offCamera(async () => {
+          await d.fill(app.label(PASSWORD, 'Password'), password);
+          await d.fill(app.label(PASSWORD, 'Confirm password'), password);
+        });
+        await d.click(app.button(PASSWORD, 'Update password'));
+        await d.fill(SIGN_IN.email, d.env('DEMO_SIGNUP_EMAIL', 'an address on the synthetic domain, not used before'));
+        await d.offCamera(() => d.fill(SIGN_IN.password, password));
+        await d.click(SIGN_IN.submit);
         await d.see(ROLE_QUESTION);
       },
     },
@@ -47,8 +67,8 @@ demoFlow({
       caption: 'Billing shows the credits that come with a new account.',
       expected: 'AI Gateway credits with an available balance above zero',
       async run(d) {
-        await d.open('/dashboard/settings/billing', app.testId('sections/settings/BillingV2/gateway-credits/GatewayCreditsSection.jsx', 'credits-summary'));
-        await d.see(app.testId('sections/settings/BillingV2/gateway-credits/GatewayCreditsSection.jsx', 'credits-summary'), /[1-9]/);
+        await d.open('/dashboard/settings/billing', app.region(CREDITS, 'AI Gateway credits'));
+        await d.see(app.region(CREDITS, 'AI Gateway credits'), /Available\s*\$(?:[1-9]|0\.0*[1-9])/);
       },
     },
     {

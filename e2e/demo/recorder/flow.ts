@@ -20,8 +20,6 @@ export interface Driver {
   /** The address of the page on screen, to come back to it in a later step. */
   here(): string;
   click(target: Target): Promise<void>;
-  /** Clicks only if the control is there: a menu that is already open, a notice that may be closed. */
-  clickIfShown(target: Target): Promise<void>;
   fill(target: Target, value: string): Promise<void>;
   press(key: string): Promise<void>;
   /** Writes into whatever has the focus, for an editor that is no plain field. */
@@ -30,13 +28,16 @@ export interface Driver {
   choose(target: Target, option: Target): Promise<void>;
   /** The expected result: visible, and holding `text` when given. The take fails when it is not. */
   see(target: Target, text?: string | RegExp): Promise<void>;
-  /** A longer wait for a result. The edit shortens it and the caption says so. */
-  wait(label: string, target: Target, options?: { minutes?: number; text?: string | RegExp; enabled?: boolean }): Promise<void>;
+  /** A longer wait for a result. The edit shortens it and the caption says so. `press`: a control that may come up
+   *  before the result, such as an approval; it is pressed whenever it does. */
+  wait(label: string, target: Target, options?: { minutes?: number; text?: string | RegExp; enabled?: boolean; press?: Target }): Promise<void>;
   /** Form filling that the edit cuts to the filled result. */
   offCamera(work: () => Promise<void>): Promise<void>;
   /** Presses a copy button and keeps what it copied under a name, for `env` and for a command. It never gets on
    *  screen or into a file, and the take is not clean if the page shows it. */
   keep(name: string, copy: Target): Promise<void>;
+  /** Runs a command off camera and keeps the part of its output that matches, like `keep`: a link from a mailbox. */
+  fetch(name: string, command: string, options: { env?: string[]; match: string; minutes?: number }): Promise<void>;
   /** Runs a command during the take and shows its real output in a terminal frame. The frame stays until the flow
    *  opens a page. */
   terminal(title: string, command: string, options?: TerminalOptions): Promise<void>;
@@ -54,6 +55,8 @@ export interface TerminalOptions {
   minutes?: number;
   /** Keep a part of the output, such as a link with its key, under a name; the frame shows `shown` in its place. */
   keepAs?: { name: string; match: string; shown: string };
+  /** The folder of the repository that this command clones, in a flow with `ownStack`. */
+  clone?: string;
   /** Where the repository names the command: a path from its root, and the words to look for. */
   source?: { file: string; words: string };
 }
@@ -82,6 +85,8 @@ export interface Flow {
   models?: boolean;
   /** Kinds of text the audit would stop at that this flow shows on purpose, each with its reason. */
   shows?: { kind: HitKind; why: string }[];
+  /** The flow installs the stack it shows. The manifest then names the clone, never the checkout of the recorder. */
+  ownStack?: true;
   steps: Step[];
   /** Set by DEMO_STEPS, never in a flow. */
   rehearsal?: boolean;

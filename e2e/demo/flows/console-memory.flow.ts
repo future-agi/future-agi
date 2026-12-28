@@ -1,5 +1,5 @@
 import { demoFlow } from '../recorder/define';
-import { consolePage, madeInConsole } from '../recorder/target';
+import { ANSWER, consolePage, FINISHED, madeInConsole } from '../recorder/target';
 
 const FACT = 'Acme Support refunds the item price only, never the shipping.';
 const box = consolePage.css('#fx-new-chat-input', { source: 'id={`${testId}-input`}' });
@@ -31,8 +31,8 @@ demoFlow({
         await d.open('/dashboard/console/chat', box);
         await d.fill(box, 'A customer paid $20 for a mug and $5 for shipping. The mug is cracked. How much do we refund?');
         await d.click(consolePage.testId('fx-new-chat-send', { source: 'testId={`${testId}-send`}' }));
-        await d.wait('the answer', consolePage.testId('fx-chat-answer-actions'));
-        await d.see(consolePage.testId('fx-chat-message', { nth: 1 }), '$20');
+        await d.wait('the answer', FINISHED);
+        await d.see(ANSWER, '$20');
       },
     },
     {
@@ -56,8 +56,8 @@ demoFlow({
         await d.open('/dashboard/console/chat', box);
         await d.fill(box, 'Write the refund answer for a cracked mug worth $20.');
         await d.click(consolePage.testId('fx-new-chat-send', { source: 'testId={`${testId}-send`}' }));
-        await d.wait('the answer', consolePage.testId('fx-chat-answer-actions'));
-        await d.see(consolePage.testId('fx-chat-message', { nth: 1 }), /receipt/i);
+        await d.wait('the answer', FINISHED);
+        await d.see(ANSWER, /receipt/i);
       },
     },
   ],

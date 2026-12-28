@@ -1,5 +1,5 @@
 import { demoFlow } from '../recorder/define';
-import { app, consolePage, made, outside } from '../recorder/target';
+import { ANSWER, app, consolePage, FINISHED, made, outside, repo } from '../recorder/target';
 
 const CONNECTORS = 'sections/gateway/connectors/IntegrationsSection.jsx';
 const FILTER = 'sections/gateway/connectors/components/IntegrationsFilterBar.jsx';
@@ -47,9 +47,10 @@ demoFlow({
       expected: 'the connection of this person is listed under Your accounts',
       async run(d) {
         await d.click(app.testId(FORM, 'connect-primary-submit'));
-        await d.offCamera(async () => {
-          await d.clickIfShown(outside('role', d.env('DEMO_OAUTH_APPROVE', 'the words on the approve button of the app'), { role: 'button' }));
-        });
+        // The app leaves for the vendor when its own calls are done, and the vendor sends the browser back to a page
+        // that says how it ended. Going on before that page would break the sign-in off.
+        await d.offCamera(() => d.wait('the sign-in at the app', repo.heading('futureagi/agentcc/views/mcp_connect.py', 'Account saved'),
+          { press: outside('role', d.env('DEMO_OAUTH_APPROVE', 'the words on the approve button of the app'), { role: 'button' }) }));
         await d.open('/dashboard/gateway/connectors', app.testId(MINE, 'my-connections'));
         await d.see(app.testId(MINE, 'my-connections'), d.env('DEMO_CONNECTOR_NAME', 'the app to connect, as the catalog names it'));
       },
@@ -62,9 +63,8 @@ demoFlow({
         await d.open('/dashboard/console/chat', consolePage.css('#fx-new-chat-input', { source: 'id={`${testId}-input`}' }));
         await d.fill(consolePage.css('#fx-new-chat-input', { source: 'id={`${testId}-input`}' }), d.env('DEMO_CONNECTOR_QUESTION', 'a question that needs one tool of the app'));
         await d.click(consolePage.testId('fx-new-chat-send', { source: 'testId={`${testId}-send`}' }));
-        await d.clickIfShown(consolePage.testId('fx-decide-approve'));
-        await d.wait('the agent to work with the app', consolePage.testId('fx-chat-answer-actions'));
-        await d.see(consolePage.testId('fx-chat-message', { nth: 1 }), d.env('DEMO_CONNECTOR_ANSWER', 'words of the synthetic record that the answer must hold'));
+        await d.wait('the agent to work with the app', FINISHED, { press: consolePage.testId('fx-decide-approve') });
+        await d.see(ANSWER, d.env('DEMO_CONNECTOR_ANSWER', 'words of the synthetic record that the answer must hold'));
       },
     },
   ],

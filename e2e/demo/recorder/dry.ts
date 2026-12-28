@@ -10,7 +10,8 @@ export interface DryLine { step: string; action: string; finding?: Finding }
 export interface DryReport { flow: string; viewport: ViewportName; env: string[]; lines: DryLine[]; problems: string[] }
 
 export async function dryRun(flow: Flow, viewport: ViewportName, check: SourceCheck | null): Promise<DryReport> {
-  const report: DryReport = { flow: flow.id, viewport, env: [], lines: [], problems: flowProblems(flow) };
+  const report: DryReport = { flow: flow.id, viewport, env: ['DEMO_APP_URL (the address of the app)'], lines: [], problems: flowProblems(flow) };
+  if (!flow.ownStack) report.env.push('DEMO_HEAD_SHA (the commit the stack was built from, or "checkout")');
   let step = 'sign in';
   let results = 0;
   const kept = new Set<string>();
@@ -35,15 +36,23 @@ export async function dryRun(flow: Flow, viewport: ViewportName, check: SourceCh
     here: () => last,
     async open(route, ready) { inTerminal = false; last = route; say(`open ${route}`, check?.route(route)); point('  until', ready); },
     async click(target) { point('click', target); },
-    async clickIfShown(target) { point('click, if shown,', target); },
     async fill(target, value) { point(`type "${value}" into`, target); },
     async press(key) { say(`press ${key}`); },
     async type(value) { say(`type "${value}"`); },
     async choose(target, option) { point('open', target); point('  choose', option); },
     async see(target, text) { results += 1; point(text === undefined ? 'see' : `see ${text instanceof RegExp ? text : `"${text}"`} in`, target); },
-    async wait(label, target) { results += 1; point(`wait for ${label}:`, target); },
+    async wait(label, target, options = {}) {
+      results += 1;
+      if (options.press) point('press, whenever it comes up,', options.press);
+      point(`wait for ${label}:`, target);
+    },
     async offCamera(work) { say('off camera:'); await work(); },
     async keep(name, copy) { kept.add(name); point(`keep as ${name}, from`, copy); },
+    async fetch(name, command, options) {
+      kept.add(name);
+      for (const one of options.env ?? []) env(one, `for the command that finds ${name}`);
+      say(`off camera, keep as ${name} from: ${command}`);
+    },
     async terminal(title, command, options = {}) {
       if (options.expect || options.until) results += 1;
       if (options.keepAs) kept.add(options.keepAs.name);

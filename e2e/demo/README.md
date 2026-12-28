@@ -18,7 +18,11 @@ demo/run.sh gateway take-01    # record it on the desktop (1440x900) and, where 
 
 The dry run compares every control a flow uses with `frontend/src`. Pages framed inside the app are built from
 their own source; give its folder as `DEMO_CONSOLE_SRC` to check those as well, otherwise they are listed as not
-checkable. Pages of other companies (payment, sign-in) can only be proven by a take.
+checkable. Pages of other companies (payment, sign-in) can only be proven by a take. "Found" means that the words
+are written in that file, not that the page shows them: rehearse a flow with `DEMO_FAST=1` before its take.
+
+The gateway flow needs a cloud deployment: signup credits and the Billing page exist only there. A new account gets
+its password through a link in an e-mail, so give a command that waits for that e-mail as `DEMO_SIGNUP_LINK_COMMAND`.
 
 A take needs Chromium, ffmpeg, ffprobe and tesseract, and gets its addresses and accounts from the environment
 only. The dry run lists what a flow needs.
@@ -27,7 +31,8 @@ only. The dry run lists what a flow needs.
 | --- | --- |
 | `DEMO_APP_URL` | The app to record. Required. |
 | `DEMO_EMAIL`, `DEMO_PASSWORD` | The synthetic account that signs in before the first frame. |
-| `DEMO_HEAD_SHA` | The commit the recorded stack was built from. Required unless the app runs on this machine from this checkout. |
+| `DEMO_HEAD_SHA` | The commit the recorded stack was built from, or `checkout` if that is this checkout. Required; only the self-host flow reads it from the clone that it installs. That install pulls the published images its commit names. |
+| `DEMO_BROWSER_STATE` | A Playwright storage state with the synthetic person signed in at the app to connect. The recorder presses the approve button there, it does not sign in. |
 | `DEMO_OTHER_SHAS` | `name=sha,...` for parts of the stack built from their own commit. |
 | `DEMO_MODE` | `real` (default) calls real models. `fixture` opens with a "Simulated" card and says so in every caption. |
 | `DEMO_KNOWN_ISSUES` | `{"<step name>":"<what is wrong>"}`. Captioned in the step and listed in the manifest, never hidden. |
@@ -72,7 +77,7 @@ sudo node e2e/demo/public-origin.mjs leaf.pem leaf.key        # TLS cert for bot
 demo/run.sh all <take> <email-domain> [fast=0|1] [chapters]   # fresh synthetic org + recording
 demo/verify-install.sh <take>                                  # optional: ZIP install of the skill, compare locks
 python3 demo/postprocess.py raw.webm events.json out/          # edit, chapters, frames (ffmpeg)
-node demo/recorder/manifest.ts ~/demo-out/<take>                # head sha and sha256 of every file of the take
+DEMO_HEAD_SHA=checkout node demo/recorder/manifest.ts ~/demo-out/<take>   # head sha and sha256 of every file of the take
 ```
 
 - `setup.mjs` creates the synthetic "Acme Support" workspace through public APIs only: signup (the

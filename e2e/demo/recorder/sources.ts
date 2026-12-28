@@ -37,11 +37,12 @@ export class SourceCheck {
   }
 
   // The whole string or the whole text of an element, never a longer sentence that contains it. A comment that
-  // mentions a button is no button.
+  // mentions a button is no button, and a class name is no test id.
   private line(path: string, target: Target): number {
     const escaped = target.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const whole = new RegExp(target.starts ? `(?:["'\`>]|^\\s*)${escaped}` : `["'\`>]${escaped}["'\`<]|^\\s*${escaped}\\s*$`);
     return this.read(path).findIndex((line) => (target.source !== undefined ? line.includes(target.source) : whole.test(line))
+      && (target.by !== 'testId' || target.source !== undefined || /test-?id/i.test(line))
       && (!CODE.test(path) || !/^\s*(?:\/\/|\*|\/\*|\{\/\*)/.test(line))) + 1;
   }
 
@@ -80,7 +81,7 @@ export class SourceCheck {
     let at = '';
     // What follows the Console's own address is a page of the framed Console, whose table is in its source.
     const [, own, framed] = path.match(/^(\/dashboard\/console)(\/.+)$/) ?? [null, path, ''];
-    for (const part of own!.split('/').filter((word) => word && !word.startsWith(':'))) {
+    for (const part of own!.split('/').filter((word) => word && !/^[:<]/.test(word))) {
       const registered = new RegExp(`\\bpath: ["'\`][^"'\`]*(?<![\\w-])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
       const constant = new RegExp(`(?:["'\`/}])/${part}(?![\\w-])`);
       const hit = tables.map((table) => ({ table, line: this.read(table).findIndex((line) => registered.test(line) || (table.endsWith('paths.js') && constant.test(line))) + 1 }))

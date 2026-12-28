@@ -25,7 +25,8 @@ dry() { env -u DEMO_OUT npx playwright test -c demo/flows.config.ts "$@"; }
 # A take is finished only when its video is cut, its text audited and its manifest written.
 flow() {
   : "${DEMO_APP_URL:?the address of the app to record}"
-  node demo/recorder/manifest.ts --head > /dev/null
+  # A flow that installs its own stack finds its head while it runs; every other take has to name it before.
+  grep -q '^  ownStack: true,' "demo/flows/$step.flow.ts" || node demo/recorder/manifest.ts --head > /dev/null
   mkdir -p "$out"; email_domain
   local code=0 dir raw
   for dir in "$out/$step"-desktop "$out/$step"-phone; do rm -rf "$dir"; done

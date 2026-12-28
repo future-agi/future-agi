@@ -22,8 +22,7 @@ demoFlow({
         const world = d.env('DEMO_ENVIRONMENT', 'a ready environment of the catalog');
         // A workspace without environments shows the ways to build one on the page itself.
         await d.open('/dashboard/simulate/environments', app.tab(HOME, 'Personas'));
-        await d.clickIfShown(app.button(HOME, 'Build environment'));
-        await d.see(app.text(CATALOG, 'Start from a ready environment'));
+        await d.wait('the ways to build one', app.text(CATALOG, 'Start from a ready environment'), { press: app.button(HOME, 'Build environment') });
         await d.click(app.button('sections/simulate/environments/buildDrawer/starts/ReadyEnvironmentCard.jsx', `Open ${world}`, { source: 'aria-label={`Open ${world.name}`}' }));
         await d.click(app.tab(PANEL, 'World'));
         await d.see(app.tab(PANEL, 'World'));

@@ -13,6 +13,7 @@ import { SIGN_IN } from './sign-in';
 import type { Target } from './target';
 import { describe, FRAME_TITLES } from './target';
 import { Terminal } from './terminal';
+import { untilShown } from './until';
 
 export interface RecordOptions { flow: Flow; viewport: ViewportName; mode: Mode; out: string; fast: boolean }
 interface Event { t: number; kind: string; [key: string]: unknown }
@@ -44,6 +45,7 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
   writeFileSync(screenFile, '');
   const context = await browser.newContext({
     baseURL, viewport: size, ignoreHTTPSErrors: process.env.DEMO_LOCAL_CA === '1',
+    storageState: process.env.DEMO_BROWSER_STATE || undefined,
     ...(viewport === 'phone' ? { isMobile: true, hasTouch: true } : {}),
     recordVideo: { dir: `${out}/video`, size },
   });
@@ -73,6 +75,7 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
   const kept: Record<string, string> = {};
   const env = (name: string, what: string) => requiredEnv(name, what, { ...process.env, ...kept });
   const terminal = new Terminal(process.env, kept);
+  let builtHead: string | undefined;
 
   // ---- The text on screen, every half second, from every frame of the page.
   let onAir = false;
@@ -144,6 +147,7 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
     await pause(180);
   };
   const at = (target: Target) => locate(page, target);
+  const shown = (found: Locator) => found.isVisible().catch(() => false); // a page that is just changing shows nothing
   const click = async (target: Target) => { const found = at(target); await moveTo(found); await found.click(); await pause(500); };
 
   const driver: Driver = {
@@ -157,7 +161,6 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
       await pause(400);
     }),
     click,
-    async clickIfShown(target) { if (await at(target).isVisible()) await click(target); },
     async fill(target, value) { const found = at(target); await moveTo(found); await found.click(); await found.fill(value); await pause(350); },
     async press(key) { await page.keyboard.press(key); await pause(300); },
     async type(value) { await page.keyboard.insertText(value); await pause(350); },
@@ -171,7 +174,15 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
     },
     wait: (label, target, options = {}) => cut('cut', 2500, async () => {
       const timeout = (options.minutes ?? 5) * 60_000;
-      await expect(at(target), `${label}: ${describe(target)}`).toBeVisible({ timeout });
+      const between = options.press && at(options.press);
+      if (between) {
+        await untilShown(() => shown(at(target)), {
+          ready: async () => await shown(between) && await between.isEnabled({ timeout: 1000 }).catch(() => false),
+          // It may be gone again before the pointer is there; the wait goes on and ends with the result or without it.
+          press: () => between.click({ timeout: 5000 }).catch(() => undefined),
+        }, { timeout });
+      }
+      await expect(at(target), `${label}: ${describe(target)}`).toBeVisible({ timeout: between ? 1000 : timeout });
       if (options.text !== undefined) await expect(at(target)).toContainText(options.text, { timeout });
       if (options.enabled) await expect(at(target)).toBeEnabled({ timeout });
     }, label),
@@ -181,6 +192,15 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
       const value = (await page.evaluate(() => navigator.clipboard.readText())).trim();
       if (!value) throw new Error(`nothing was copied for ${name}`);
       kept[name] = value;
+    },
+    async fetch(name, command, { env: names, match, minutes = 5 }) {
+      await cut('hide', 0, async () => {
+        // No error repeats the output: it may hold the very thing that was looked for.
+        const run = await terminal.run(command, { env: names, seconds: minutes * 60 }).catch(() => null);
+        const value = run?.code === 0 ? run.output.match(new RegExp(match))?.[0] : undefined;
+        if (!value) throw new Error(`the command for ${name} ${run ? `ended with code ${run.code} and nothing to keep` : `did not end in ${minutes} minutes or could not start`}`);
+        kept[name] = value;
+      });
     },
     async terminal(title, command, options = {}) {
       let run = { output: '', code: null as number | null };
@@ -193,10 +213,14 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
         kept[options.keepAs.name] = value;
         run.output = run.output.replaceAll(value, options.keepAs.shown);
       }
-      const shown = options.expect ?? options.until ?? '';
+      const words = options.expect ?? options.until ?? '';
       expect(run.code === null ? 0 : run.code, `${title}: ${run.output.slice(-600)}`).toBe(0);
-      if (shown) expect(run.output, `${title} should print the expected result`).toContain(shown);
-      cards.terminal = terminalHtml(title, command, run.output.split('\n').slice(-TERMINAL_LINES), shown);
+      if (options.clone) {
+        builtHead = (await terminal.run(`git -C ${options.clone} rev-parse HEAD`, { seconds: 30 })).output;
+        expect(builtHead, 'the commit of the clone').toMatch(/^[0-9a-f]{40}$/);
+      }
+      if (words) expect(run.output, `${title} should print the expected result`).toContain(words);
+      cards.terminal = terminalHtml(title, command, run.output.split('\n').slice(-TERMINAL_LINES), words);
       await settle();
       await page.goto(`${CARD}terminal`);
       mark('card', { label: title });
@@ -257,7 +281,7 @@ export async function record(browser: Browser, { flow, viewport, mode, out, fast
     terminal.close();
     if (!ended) await page.screenshot({ path: `${out}/failure.png` }).catch(() => undefined);
     writeFileSync(`${out}/events.json`, JSON.stringify({ t0, viewport: size, mode, ended, rehearsal: flow.rehearsal === true,
-      flow: { id: flow.id, title: flow.title, subtitle: flow.subtitle, models: flow.models !== false, shows: flow.shows ?? [] }, steps: results, events }, null, 2));
+      flow: { id: flow.id, title: flow.title, subtitle: flow.subtitle, models: flow.models !== false, shows: flow.shows ?? [], ownStack: flow.ownStack === true }, builtHead, steps: results, events }, null, 2));
     await context.close();
     const video = page.video();
     if (video) await video.saveAs(`${out}/raw.webm`).then(() => video.delete()).catch(() => undefined);

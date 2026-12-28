@@ -8,6 +8,7 @@ demoFlow({
   viewports: ['desktop'],
   account: 'none',
   models: false,
+  ownStack: true,
   shows: [{ kind: 'loopback', why: 'a self-hosted install answers on the address of the viewer\'s own machine' }],
   steps: [
     {
@@ -16,7 +17,7 @@ demoFlow({
       expected: 'the clone is done',
       async run(d) {
         await d.terminal('your machine', 'git clone --depth 1 https://github.com/future-agi/future-agi.git && ls future-agi/bin/install',
-          { expect: 'future-agi/bin/install', source: { file: 'README.md', words: 'git clone https://github.com/future-agi/future-agi.git' } });
+          { expect: 'future-agi/bin/install', clone: 'future-agi', source: { file: 'README.md', words: 'git clone https://github.com/future-agi/future-agi.git' } });
       },
     },
     {

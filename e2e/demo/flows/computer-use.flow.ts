@@ -1,5 +1,5 @@
 import { demoFlow } from '../recorder/define';
-import { consolePage } from '../recorder/target';
+import { ANSWER, consolePage, FINISHED } from '../recorder/target';
 
 demoFlow({
   id: 'computer-use',
@@ -45,8 +45,8 @@ demoFlow({
       expected: 'the finished answer of the agent',
       async run(d) {
         await d.click(consolePage.testId('fx-lc-handback-btn'));
-        await d.wait('the agent to finish', consolePage.testId('fx-chat-answer-actions'), { minutes: 15 });
-        await d.see(consolePage.testId('fx-chat-message', { nth: 1 }), d.env('DEMO_COMPUTER_ANSWER', 'words the finished answer must hold'));
+        await d.wait('the agent to finish', FINISHED, { minutes: 15 });
+        await d.see(ANSWER, d.env('DEMO_COMPUTER_ANSWER', 'words the finished answer must hold'));
       },
     },
   ],
