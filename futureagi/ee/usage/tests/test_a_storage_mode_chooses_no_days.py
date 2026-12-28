@@ -13,6 +13,8 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from agentcc.models import AgentccRequestLog
+from agentcc.services.retention import purge_expired_request_logs
 from ee.usage.models.custom_billing import (
     ContractStatusChoices,
     OrganizationBillingContract,
@@ -42,6 +44,25 @@ def _on(plan: str):
 
 def _days(org) -> int | None:  # noqa: F811
     return rp.get_effective_retention_days(str(org.pk), "gateway_logs", strict=True)
+
+
+def _page(org) -> int:  # noqa: F811
+    summary = rp.get_org_retention_summary(org, self_hosted=True)
+    return summary["retention_days"]["gateway_logs"]
+
+
+def _contract(org, days: int) -> OrganizationBillingContract:  # noqa: F811
+    return OrganizationBillingContract.objects.create(
+        organization=org,
+        plan_key="enterprise",
+        status=ContractStatusChoices.ACTIVE,
+        extra_limits={"retention_days": {"gateway_logs": days}},
+    )
+
+
+def _agree(contract: OrganizationBillingContract, days: int) -> None:
+    contract.extra_limits = {"retention_days": {"gateway_logs": days}}
+    contract.save()
 
 
 def _choose_a_mode(org) -> None:  # noqa: F811
@@ -110,3 +131,55 @@ def test_a_confirmed_shortening_to_the_included_days_deletes(org):  # noqa: F811
         )
         assert _days(org) == 30
         assert _ages_left_after_the_night(org) == [2, 20]
+
+
+@pytest.mark.parametrize("came_with_a_mode", [True, False])
+def test_longer_days_go_on_to_keep_logs_when_a_contract_agrees_fewer(
+    org,  # noqa: F811
+    came_with_a_mode,
+):
+    contract = _contract(org, 365 if came_with_a_mode else 180)
+    if came_with_a_mode:
+        _choose_a_mode(org)
+        _agree(contract, 180)
+    else:
+        rp.apply_retention_change(org, {"data_type": "gateway_logs", "days": 365})
+        # Saved before the moment of a save was stored.
+        OrganizationRetentionPolicy.objects.filter(organization=org).update(
+            days_saved_at=None
+        )
+    for age in (100, 250, 400):
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=org,
+            request_id=f"req-{age}",
+            started_at=timezone.now() - timedelta(days=age),
+        )
+
+    assert (_page(org), _days(org)) == (365, 365)
+    purge_expired_request_logs()
+
+    left = AgentccRequestLog._base_manager.filter(organization=org)
+    assert set(left.values_list("request_id", flat=True)) == {"req-100", "req-250"}
+
+
+def test_the_page_shows_the_days_that_hold_and_asks_before_fewer(org):  # noqa: F811
+    contract = _contract(org, 180)
+    _choose_a_mode(org)
+    _agree(contract, 730)
+    assert (_page(org), _days(org)) == (730, 730)
+
+    fewer = {"data_type": "gateway_logs", "days": 365}
+    (change,) = rp.preview_retention_change(org, fewer, self_hosted=True)["changes"]
+    assert (change["current_days"], change["requires_confirmation"]) == (730, True)
+    with pytest.raises(rp.RetentionPolicyError) as refused:
+        rp.apply_retention_change(org, fewer, self_hosted=True)
+    assert refused.value.code == "shortening_confirmation_required"
+
+    rp.apply_retention_change(
+        org, {**fewer, "confirm_shortening": True}, self_hosted=True
+    )
+    assert (_page(org), _days(org)) == (730, 730)
+    OrganizationRetentionPolicy.objects.filter(organization=org).update(
+        pending_effective_at=timezone.now() - timedelta(minutes=1)
+    )
+    assert (_page(org), _days(org)) == (365, 365)
