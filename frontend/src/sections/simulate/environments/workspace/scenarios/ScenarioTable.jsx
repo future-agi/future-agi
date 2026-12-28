@@ -871,7 +871,26 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <ClampCell text={passesWhenText} lines={limits.lines} />
+                        {isTestSplit && !passesWhenText ? (
+                          <Tooltip arrow title={HELD_OUT_SPLIT_NOTICE}>
+                            <Typography
+                              noWrap
+                              data-testid="scenario-passes-when-heldout"
+                              sx={{
+                                typography: "s3",
+                                color: "text.tertiary",
+                                fontStyle: "italic",
+                              }}
+                            >
+                              Hidden (held out)
+                            </Typography>
+                          </Tooltip>
+                        ) : (
+                          <ClampCell
+                            text={passesWhenText}
+                            lines={limits.lines}
+                          />
+                        )}
                       </TableCell>
 
                       <TableCell />

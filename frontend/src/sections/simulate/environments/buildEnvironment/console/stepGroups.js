@@ -169,7 +169,18 @@ function extractStageContext(steps) {
   return null;
 }
 
-export function summarizeStepGroup(steps) {
+const WORK_STEP_KINDS = new Set(["tool", "file", "json"]);
+
+function isCompletedWorkStep(step) {
+  if (!step || !WORK_STEP_KINDS.has(step.kind)) return false;
+  return (
+    step.state !== "failed" &&
+    step.state !== "running" &&
+    step.state !== "interrupted"
+  );
+}
+
+export function summarizeStepGroup(steps, { turnFailed = false } = {}) {
   const list = Array.isArray(steps) ? steps : [];
   const count = list.length;
   const stepWord = count === 1 ? "step" : "steps";
@@ -198,6 +209,7 @@ export function summarizeStepGroup(steps) {
       currentStep,
       failedStep,
       failedCount: failedSteps.length,
+      retriedCount: 0,
       interruptedCount: interruptedSteps.length,
       stage,
       summary: hasFailed
@@ -208,6 +220,37 @@ export function summarizeStepGroup(steps) {
   }
 
   if (failedSteps.length > 0) {
+    let lastFailedIndex = -1;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i]?.state === "failed") {
+        lastFailedIndex = i;
+        break;
+      }
+    }
+    const recovered =
+      !turnFailed &&
+      interruptedSteps.length === 0 &&
+      lastFailedIndex >= 0 &&
+      list.slice(lastFailedIndex + 1).some(isCompletedWorkStep);
+
+    if (recovered) {
+      const retriedCount = failedSteps.length;
+      return {
+        count,
+        status: "completed",
+        currentStep: null,
+        failedStep: null,
+        failedCount: 0,
+        retriedCount,
+        interruptedCount: 0,
+        stage,
+        summary: stage
+          ? `Ran ${count} ${stepWord} · ${retriedCount} retried · ${stage}`
+          : `Ran ${count} ${stepWord} · ${retriedCount} retried`,
+        failedDetail: "",
+      };
+    }
+
     const failedLabel = stepDisplayName(failedStep);
     return {
       count,
@@ -215,6 +258,7 @@ export function summarizeStepGroup(steps) {
       currentStep: null,
       failedStep,
       failedCount: failedSteps.length,
+      retriedCount: 0,
       interruptedCount: interruptedSteps.length,
       stage,
       summary: `Ran ${count} ${stepWord} · ${failedSteps.length} failed · ${failedLabel}`,
@@ -229,6 +273,7 @@ export function summarizeStepGroup(steps) {
       currentStep: null,
       failedStep: null,
       failedCount: 0,
+      retriedCount: 0,
       interruptedCount: interruptedSteps.length,
       stage,
       summary: `Ran ${count} ${stepWord} · ${interruptedSteps.length} didn't finish`,
@@ -242,6 +287,7 @@ export function summarizeStepGroup(steps) {
     currentStep: null,
     failedStep: null,
     failedCount: 0,
+    retriedCount: 0,
     interruptedCount: 0,
     stage,
     summary: stage

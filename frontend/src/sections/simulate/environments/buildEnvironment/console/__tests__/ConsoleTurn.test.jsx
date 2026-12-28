@@ -124,6 +124,29 @@ describe("ConsoleTurn new step kinds", () => {
     expect(screen.getByText("bold")).toBeInTheDocument();
   });
 
+  it("renders markdown and inline LaTeX in builder notes by default unless markdown is explicitly false", () => {
+    const { container } = render(
+      <Turn
+        turn={builder([
+          {
+            id: "n1",
+            kind: "note",
+            text: "Sealed **Hinglish ASR** ($\\text{WER} \\le 0.10$).",
+          },
+          {
+            id: "n2",
+            kind: "note",
+            markdown: false,
+            text: "**literal**",
+          },
+        ])}
+      />,
+    );
+    expect(container.querySelector("strong")).toHaveTextContent("Hinglish ASR");
+    expect(container.textContent).toContain("(WER ≤ 0.10)");
+    expect(screen.getByText("**literal**")).toBeInTheDocument();
+  });
+
   it("wires an unresolved ask and shows a resolved summary from props", () => {
     const onSubmit = vi.fn();
     const question = {

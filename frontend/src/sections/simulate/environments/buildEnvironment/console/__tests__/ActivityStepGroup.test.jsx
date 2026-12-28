@@ -151,6 +151,97 @@ describe("ActivityStepGroup in ConsoleTurn and BuilderConsole", () => {
     expect(screen.getByText("run_checks")).toBeInTheDocument();
   });
 
+  it("shows a calm completed summary when intermediate failures self-corrected and later steps succeeded", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "check design",
+            state: "failed",
+            result: "Would not seal. design_suite_incomplete: missing edge case",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "write_scenario",
+            state: "completed",
+            result: "Added edge case scenario",
+          },
+          {
+            id: "s3",
+            kind: "tool",
+            label: "check design",
+            state: "failed",
+            result: "Would not seal. missing check assertion",
+          },
+          {
+            id: "s4",
+            kind: "tool",
+            label: "check design",
+            state: "completed",
+            result: "Sealed cleanly",
+          },
+          { id: "m1", kind: "note", text: "Environment built and sealed." },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "completed");
+    expect(group).not.toHaveAttribute("data-has-failures");
+    expect(group).toHaveAttribute("data-retried-count", "2");
+    expect(screen.getByTestId("step-group-status-icon")).toHaveAttribute(
+      "data-status",
+      "completed",
+    );
+    const toggle = screen.getByTestId("step-group-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("Ran 4 steps · 2 retried");
+    expect(screen.queryByTestId("step-group-failed-detail")).toBeNull();
+
+    // Expanding still preserves every intermediate failed row and its error detail.
+    fireEvent.click(toggle);
+    expect(
+      screen.getByText(
+        "Would not seal. design_suite_incomplete: missing edge case",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Sealed cleanly")).toBeInTheDocument();
+  });
+
+  it("keeps danger styling when the turn ended in an error even if a step completed after a failure", () => {
+    render(
+      <Turn
+        turn={builderTurn([
+          {
+            id: "s1",
+            kind: "tool",
+            label: "check design",
+            state: "failed",
+            result: "Would not seal",
+          },
+          {
+            id: "s2",
+            kind: "tool",
+            label: "write_file",
+            state: "completed",
+            result: "Updated draft",
+          },
+          { id: "e1", kind: "error", text: "The turn failed." },
+        ])}
+      />,
+    );
+
+    const group = screen.getByTestId("activity-step-group");
+    expect(group).toHaveAttribute("data-state", "failed");
+    expect(group).toHaveAttribute("data-has-failures", "true");
+    expect(screen.getByTestId("step-group-toggle")).toHaveTextContent(
+      "Ran 2 steps · 1 failed · check design",
+    );
+  });
+
   it("keeps earlier failures visible with danger styling while a later step is running", () => {
     render(
       <Turn
@@ -428,5 +519,104 @@ describe("stepGroups pure helpers", () => {
     expect(interrupted.status).toBe("interrupted");
     expect(interrupted.interruptedCount).toBe(1);
     expect(interrupted.summary).toBe("Ran 2 steps · 1 didn't finish");
+  });
+
+  it("treats intermediate failures followed by completed work steps as recovered, while keeping unrecovered failures failed", () => {
+    const recovered = summarizeStepGroup([
+      {
+        id: "g1",
+        kind: "activity",
+        text: "Moved to Finalizing",
+        state: "completed",
+      },
+      {
+        id: "s1",
+        kind: "tool",
+        label: "check design",
+        state: "failed",
+        result: "design_suite_incomplete",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "check design",
+        state: "completed",
+        result: "ok",
+      },
+    ]);
+    expect(recovered.status).toBe("completed");
+    expect(recovered.failedCount).toBe(0);
+    expect(recovered.retriedCount).toBe(1);
+    expect(recovered.failedDetail).toBe("");
+    expect(recovered.summary).toBe("Ran 3 steps · 1 retried · finalizing");
+
+    // Failed step followed only by an activity line (no completed work step) stays failed.
+    const activityOnlyAfterFailure = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "run_checks",
+        state: "failed",
+        result: "exit 1",
+      },
+      {
+        id: "a1",
+        kind: "activity",
+        text: "Moved to Failed",
+        state: "completed",
+      },
+    ]);
+    expect(activityOnlyAfterFailure.status).toBe("failed");
+    expect(activityOnlyAfterFailure.failedCount).toBe(1);
+
+    // Failed step followed by an interrupted step stays failed.
+    const interruptedAfterFailure = summarizeStepGroup([
+      {
+        id: "s1",
+        kind: "tool",
+        label: "check design",
+        state: "failed",
+        result: "gap",
+      },
+      {
+        id: "s2",
+        kind: "tool",
+        label: "write_fix",
+        state: "completed",
+        result: "ok",
+      },
+      {
+        id: "s3",
+        kind: "tool",
+        label: "check design",
+        state: "interrupted",
+        result: "Didn't finish",
+      },
+    ]);
+    expect(interruptedAfterFailure.status).toBe("failed");
+    expect(interruptedAfterFailure.failedCount).toBe(1);
+
+    // Explicit turnFailed keeps the group failed.
+    const failedTurn = summarizeStepGroup(
+      [
+        {
+          id: "s1",
+          kind: "tool",
+          label: "check design",
+          state: "failed",
+          result: "gap",
+        },
+        {
+          id: "s2",
+          kind: "tool",
+          label: "write_fix",
+          state: "completed",
+          result: "ok",
+        },
+      ],
+      { turnFailed: true },
+    );
+    expect(failedTurn.status).toBe("failed");
+    expect(failedTurn.failedCount).toBe(1);
   });
 });

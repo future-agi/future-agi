@@ -72,6 +72,15 @@ const STEP_SHAPE = PropTypes.shape({
   onRetry: PropTypes.func,
 });
 
+function groupEndedInError(groupedItems, index) {
+  for (let j = index + 1; j < groupedItems.length; j += 1) {
+    const next = groupedItems[j];
+    if (next.type === "step" && next.step?.kind === "think") continue;
+    return next.type === "step" && next.step?.kind === "error";
+  }
+  return false;
+}
+
 /* ── one turn ────────────────────────────────────────────────────────────── */
 
 export function Turn({ turn }) {
@@ -138,6 +147,7 @@ export function Turn({ turn }) {
             key={item.id}
             groupId={item.id}
             steps={item.steps}
+            turnFailed={groupEndedInError(groupedItems, i)}
           />
         ) : (
           <div
@@ -201,9 +211,12 @@ Turn.propTypes = {
 
 /* ── activity step group ─────────────────────────────────────────────────── */
 
-function ActivityStepGroup({ groupId, steps }) {
+function ActivityStepGroup({ groupId, steps, turnFailed = false }) {
   const [open, setOpen] = useState(false);
-  const meta = useMemo(() => summarizeStepGroup(steps), [steps]);
+  const meta = useMemo(
+    () => summarizeStepGroup(steps, { turnFailed }),
+    [steps, turnFailed],
+  );
   const isRunning = meta.status === "running";
   const isFailed = meta.status === "failed";
   const isInterrupted = meta.status === "interrupted";
@@ -216,6 +229,7 @@ function ActivityStepGroup({ groupId, steps }) {
       data-message-id={groupId}
       data-state={meta.status}
       data-has-failures={hasFailures ? "true" : undefined}
+      data-retried-count={meta.retriedCount > 0 ? meta.retriedCount : undefined}
     >
       <Box
         sx={{
@@ -345,6 +359,7 @@ function ActivityStepGroup({ groupId, steps }) {
 ActivityStepGroup.propTypes = {
   groupId: PropTypes.string.isRequired,
   steps: PropTypes.arrayOf(STEP_SHAPE).isRequired,
+  turnFailed: PropTypes.bool,
 };
 
 /* ── one step ────────────────────────────────────────────────────────────── */
@@ -385,7 +400,7 @@ export function Step({ step }) {
   if (!step) return null;
 
   if (step.kind === "think" || step.kind === "note") {
-    if (step.markdown) {
+    if (step.markdown !== false) {
       return <ChatMarkdown text={step.text} dim={step.kind === "think"} />;
     }
     return (

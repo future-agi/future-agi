@@ -10,6 +10,7 @@ import {
   safeUrlTransform,
 } from "src/utils/safe-markdown";
 import { isBasicHtmlTag } from "./basicHtml";
+import { formatChatMarkdown } from "./formatChatMarkdown";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
@@ -29,8 +30,9 @@ const htmlAsText =
  *  `basicHtml` also renders bare formatting tags like <b>; any other HTML stays text. */
 export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
   // Every keystroke in the composer redraws the chat; parse only when text changes.
-  const body = useMemo(
-    () => (
+  const body = useMemo(() => {
+    const normalized = formatChatMarkdown(text || "");
+    return (
       <ReactMarkdown
         remarkPlugins={[remarkGfm, [htmlAsText, { basicHtml }]]}
         // The sanitizer runs last, so nothing rehypeRaw parses gets past it.
@@ -44,11 +46,10 @@ export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
         components={safeMarkdownComponents}
         urlTransform={safeUrlTransform}
       >
-        {text || ""}
+        {normalized}
       </ReactMarkdown>
-    ),
-    [text, basicHtml],
-  );
+    );
+  }, [text, basicHtml]);
 
   return (
     <Box
@@ -67,6 +68,12 @@ export default function ChatMarkdown({ text, dim, small, sx, basicHtml }) {
         },
         "& ul, & ol": { m: 0, mb: 1, pl: 3 },
         "& code": { typography: small ? "s3" : "s1", fontFamily: MONO },
+        "& :not(pre) > code": {
+          px: 0.5,
+          py: 0.125,
+          borderRadius: "4px",
+          bgcolor: "action.hover",
+        },
         "& a": { color: "text.primary", textDecoration: "underline" },
         // Code keeps its lines and tables keep whole words, so both scroll
         // sideways inside their own box rather than widening the chat.

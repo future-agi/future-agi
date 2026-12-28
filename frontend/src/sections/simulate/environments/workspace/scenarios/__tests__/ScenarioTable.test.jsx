@@ -425,4 +425,31 @@ describe("ScenarioTable — materialized media previews and held-out split badge
     expect(screen.queryByTestId("scenario-media-audio-pill")).toBeNull();
     expect(screen.queryByTestId("scenario-heldout-chip")).toBeNull();
   });
+
+  it("shows a non-leaking held-out indicator in Passes when when a test-split row has redacted tests", () => {
+    renderTable({
+      rows: [
+        {
+          ...rows[0],
+          id: "heldout-redacted",
+          name: "Held-out ASR test row",
+          split: "test",
+          outcome: "",
+          expected: "",
+        },
+        {
+          ...rows[1],
+          id: "train-empty",
+          name: "Train row without outcome",
+          split: "train",
+          outcome: "",
+          expected: "",
+        },
+      ],
+    });
+
+    const indicators = screen.getAllByTestId("scenario-passes-when-heldout");
+    expect(indicators).toHaveLength(1);
+    expect(indicators[0]).toHaveTextContent("Hidden (held out)");
+  });
 });

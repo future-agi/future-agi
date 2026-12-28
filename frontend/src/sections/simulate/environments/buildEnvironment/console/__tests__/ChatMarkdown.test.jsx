@@ -64,4 +64,58 @@ describe("ChatMarkdown", () => {
     expect(rel).toContain("noreferrer");
     expect(rel).toContain("nofollow");
   });
+
+  it("renders bold, inline code, flattened inline headings/bullets, and cleans inline LaTeX tokens", () => {
+    const text =
+      "The test environment and base evaluation suite for **Hinglish Indian Banking and GST Telephony ASR & Entity Extraction** have been built, verified, and sealed. ### What has been built: - **Environment & Acoustic Channel:** Configured for Hinglish (`hi-IN` / `en-IN` code-switching) 8 kHz telephony with ITU-T G.711 $\\mu$-law/A-law codec processing. - **Grading Thresholds:** Entity accuracy ($\\text{WER} \\le 0.10$, $\\text{CER} \\ge 0.00$).";
+    const { container } = render(<ChatMarkdown text={text} />);
+
+    expect(
+      screen.getByRole("heading", { name: "What has been built:" }),
+    ).toBeInTheDocument();
+    const strongTexts = Array.from(container.querySelectorAll("strong")).map(
+      (el) => el.textContent,
+    );
+    expect(strongTexts).toContain(
+      "Hinglish Indian Banking and GST Telephony ASR & Entity Extraction",
+    );
+    expect(strongTexts).toContain("Environment & Acoustic Channel:");
+    expect(strongTexts).toContain("Grading Thresholds:");
+
+    const codeTexts = Array.from(container.querySelectorAll("code")).map(
+      (el) => el.textContent,
+    );
+    expect(codeTexts).toEqual(["hi-IN", "en-IN"]);
+
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("ITU-T G.711 μ-law/A-law");
+    expect(items[1]).toHaveTextContent("(WER ≤ 0.10, CER ≥ 0.00)");
+    expect(container.textContent).not.toMatch(/\*\*|###|\\mu|\\text|\\le|\\ge/);
+  });
+
+  it("preserves dollar currency and LaTeX literals inside code spans and code fences", () => {
+    const text =
+      "Refund up to $200 (between $10 and $20, or $5-$10). Code keeps `$\\mu$` intact.\n\n```tex\n$\\text{WER} \\le 0.10$\n```";
+    const { container } = render(<ChatMarkdown text={text} />);
+
+    expect(container.textContent).toContain("Refund up to $200");
+    expect(container.textContent).toContain("between $10 and $20");
+    expect(container.textContent).toContain("$5-$10");
+    const codes = Array.from(container.querySelectorAll("code")).map(
+      (el) => el.textContent,
+    );
+    expect(codes[0]).toBe("$\\mu$");
+    expect(codes[1]).toContain("$\\text{WER} \\le 0.10$");
+  });
+
+  it("never executes scripts or javascript links mixed with markdown and LaTeX", () => {
+    const text = `Done ($\\text{WER} \\le 0.10$). <script>alert(1)</script> [run](${SCRIPT_URL})`;
+    const { container } = render(<ChatMarkdown text={text} />);
+
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toContain("Done (WER ≤ 0.10).");
+    expect(screen.getByText("run")).toBeInTheDocument();
+  });
 });
