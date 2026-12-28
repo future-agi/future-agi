@@ -56,6 +56,8 @@ ARRIVED = DAY + timedelta(hours=2)
 BETTER = range(0, 3)
 WORSE = range(3, 15)
 MODELS = 20
+# The fact attributes a session keeps its linked version and template under.
+LINKED, TEMPLATE = topic_compare.PROMPT_VERSION_ID, topic_compare.PROMPT_TEMPLATE
 
 
 def _fact(project, topic, at, outcome, attrs, broke_turn=None):
@@ -694,7 +696,7 @@ def _billing(story, organization, workspace, user, *, linked):
         for version, outcome in (("v2.3", "resolved"), ("v2.4", "unresolved")):
             attrs = {"prompt_version": version, "model": f"m{k}"}
             if linked:
-                attrs["prompt_version_id"] = ids[version]
+                attrs[LINKED] = ids[version]
             units.add(_fact(story["project"], story["topic"], at, outcome, attrs))
     return units
 
@@ -705,7 +707,7 @@ def _link_support(story):
     for fact in TopicSessionFact.no_workspace_objects.filter(project=story["project"]):
         version = fact.attrs.get("prompt_version")
         if version in ids:
-            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.attrs = {**fact.attrs, LINKED: ids[version]}
             fact.save(update_fields=["attrs"])
 
 
@@ -777,7 +779,7 @@ def test_sessions_never_linked_pair_by_their_templates_name(
         project=pairs_story["project"]
     ):
         if fact.attrs.get("prompt_version"):
-            fact.attrs = {**fact.attrs, "prompt_template": "Support"}
+            fact.attrs = {**fact.attrs, TEMPLATE: "Support"}
             fact.save(update_fields=["attrs"])
     billing = _billing(pairs_story, organization, workspace, user, linked=False)
     present = set(pairs_story["units"].values())

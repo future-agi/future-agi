@@ -14,6 +14,7 @@ from tracer.services.why import deployment_sample
 START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
 END = START + timedelta(hours=1)
 SHA = "a7b8c9d" * 5 + "fedcb"
+ID_KEY, TEMPLATE_KEY = dims.PROMPT_VERSION_ID, dims.PROMPT_TEMPLATE
 
 
 def test_code_is_a_sha_on_an_explicit_key_only():
@@ -54,7 +55,7 @@ def test_a_linked_prompt_version_keeps_its_id_next_to_its_name():
         found = dims.span_dimensions(
             {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": prompt_id}
         )
-        assert found == {"prompt_version": "v2", "prompt_version_id": str(linked)}
+        assert found == {"prompt_version": "v2", ID_KEY: str(linked)}
     # No link: no id, and the NIL id is never taken for one.
     for prompt_id in ("", None, "00000000-0000-0000-0000-000000000000"):
         found = dims.span_dimensions(
@@ -65,7 +66,7 @@ def test_a_linked_prompt_version_keeps_its_id_next_to_its_name():
     # of one name are ambiguous and keep neither.
     nil = dims.span_dimensions({"prompt_id": "00000000-0000-0000-0000-000000000000"})
     llm = dims.span_dimensions({"prompt_id": str(linked)})
-    assert dims.combine([nil, llm], [])["prompt_version_id"] == str(linked)
+    assert dims.combine([nil, llm], [])[ID_KEY] == str(linked)
     other = dims.span_dimensions(
         {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": str(uuid4())}
     )
@@ -73,7 +74,7 @@ def test_a_linked_prompt_version_keeps_its_id_next_to_its_name():
         {"strings": {"llm.prompt_template.version": "v2"}, "prompt_id": str(linked)}
     )
     assert dims.combine([first, other], []) == {"prompt_version": "v2"}
-    assert "prompt_version_id" in unit_data.SYSTEM_DIMS
+    assert ID_KEY in unit_data.SYSTEM_DIMS
 
 
 def test_a_span_never_linked_keeps_the_template_it_names():
@@ -81,7 +82,7 @@ def test_a_span_never_linked_keeps_the_template_it_names():
     found = dims.span_dimensions(
         {"strings": {**name, "gen_ai.prompt.template.name": "Billing desk"}}
     )
-    assert found == {"prompt_version": "v2", "prompt_template": "Billing desk"}
+    assert found == {"prompt_version": "v2", TEMPLATE_KEY: "Billing desk"}
     # A linked span keeps its id instead; a template name with no version, an
     # empty one or one too long is not kept.
     linked = str(uuid4())
@@ -90,13 +91,13 @@ def test_a_span_never_linked_keeps_the_template_it_names():
             "strings": {**name, "gen_ai.prompt.template.name": "Billing"},
             "prompt_id": linked,
         }
-    ) == {"prompt_version": "v2", "prompt_version_id": linked}
+    ) == {"prompt_version": "v2", ID_KEY: linked}
     for strings in (
         {"gen_ai.prompt.template.name": "Billing"},
         {**name, "gen_ai.prompt.template.name": " "},
         {**name, "gen_ai.prompt.template.name": "x" * 129},
     ):
-        assert "prompt_template" not in dims.span_dimensions({"strings": strings})
+        assert TEMPLATE_KEY not in dims.span_dimensions({"strings": strings})
     # Two templates in one session name neither.
     support, billing = (
         dims.span_dimensions(
@@ -105,7 +106,7 @@ def test_a_span_never_linked_keeps_the_template_it_names():
         for template in ("Support", "Billing")
     )
     assert dims.combine([support, billing], []) == {"prompt_version": "v2"}
-    assert "prompt_template" in unit_data.SYSTEM_DIMS
+    assert TEMPLATE_KEY in unit_data.SYSTEM_DIMS
     # The child spans' read keeps the attribute.
     _, params = dims.deployment_query("p", START, END, 9)
     assert "gen_ai.prompt.template.name" in params["keys"]
@@ -117,18 +118,23 @@ def test_a_linked_id_is_never_listed_or_grouped_by():
 
     attrs = {
         "prompt_version": "v2",
-        "prompt_version_id": str(uuid4()),
-        "prompt_template": "Billing",
+        ID_KEY: str(uuid4()),
+        TEMPLATE_KEY: "Billing",
     }
     assert [c["key"] for c in transcript.chips_for(attrs)] == ["prompt_version"]
     parts = list(map_lobes._attr_values({"attrs": attrs}, set()))
     assert parts == [("prompt_version", "v2")]
     listed = {entry["key"] for entry in hurt.catalog_from_sample([attrs])}
-    assert "prompt_version" in listed and "prompt_version_id" not in listed
-    assert "prompt_template" not in listed
-    for key in ("prompt_version_id", "prompt_template"):
+    assert "prompt_version" in listed and ID_KEY not in listed
+    assert TEMPLATE_KEY not in listed
+    for key in (ID_KEY, TEMPLATE_KEY):
         assert split.eligible({"key": key})[0] is False
         assert key in split.NOT_GROUPS
+    # A customer's own attributes of the plain names are listed as before.
+    own = {**attrs, "prompt_template": "Raw", "prompt_version_id": "v2"}
+    listed = {entry["key"] for entry in hurt.catalog_from_sample([own])}
+    assert {"prompt_template", "prompt_version_id"} <= listed
+    assert not {"prompt_template", "prompt_version_id"} & split.NOT_GROUPS
 
 
 @pytest.mark.parametrize(

@@ -14,8 +14,10 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.services.clickhouse.v2.span_reader import SpanUsage
-from tracer.services.topics import unit_data
+from tracer.services.topics import change_dimensions, unit_data
 
+ID_KEY = change_dimensions.PROMPT_VERSION_ID
+TEMPLATE_KEY = change_dimensions.PROMPT_TEMPLATE
 T0 = datetime(2026, 12, 1, 10, tzinfo=UTC)
 WINDOW = (T0 - timedelta(days=1), T0 + timedelta(days=1))
 
@@ -110,6 +112,7 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
                     "input.value": "the user's words",
                     "llm.output_messages.0": "the agent's words",
                     "prompt_template": "Raw",
+                    ID_KEY: "forged",
                 },
                 attrs_number={"retries": 2.0, "score": 0.5},
                 attrs_bool={"vip": 1},
@@ -124,9 +127,9 @@ def test_attrs_keep_scalars_and_system_dims_from_the_last_root(reader):
     assert attrs["retries"] == 2 and attrs["score"] == 0.5 and attrs["vip"] is True
     assert attrs["model"] == "gpt-x" and attrs["provider"] == "openai"
     assert attrs["prompt_version"] == "v2.4"
-    assert attrs["prompt_version_id"] == linked
-    # A raw attribute never stands in for the template the spans named.
-    assert "prompt_template" not in attrs
+    assert attrs[ID_KEY] == linked
+    # A customer's own attribute of a plain name is kept as before.
+    assert attrs["prompt_template"] == "Raw"
     assert attrs["service_version"] == "1.8.0"
     assert attrs["environment"] == "production"
     assert attrs["user_id"] == "user-u9"
@@ -153,7 +156,32 @@ def test_attrs_are_capped_at_64_keys_with_system_dims_first(reader):
     assert "k000" in attrs and "k099" not in attrs
     # The version the root linked is kept next to its name, cap or not.
     assert attrs["prompt_version"] == "v2"
-    assert attrs["prompt_version_id"] == linked
+    assert attrs[ID_KEY] == linked
+
+
+def test_a_root_never_linked_keeps_no_internal_prompt_key_of_its_own(reader):
+    reader(
+        [
+            span(
+                "t1",
+                "s1",
+                attrs_string={
+                    "prompt.version": "v2.4",
+                    "prompt_version_id": "v2.4",
+                    "prompt_template": "Raw",
+                    ID_KEY: "v2.4",
+                    TEMPLATE_KEY: "Support",
+                },
+            )
+        ]
+    )
+    attrs = unit_data.attrs_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
+    assert attrs["prompt_version"] == "v2.4"
+    # Only a span's link or its template name fills the internal keys; the
+    # customer's attributes of the plain names are kept as they were.
+    assert ID_KEY not in attrs and TEMPLATE_KEY not in attrs
+    assert attrs["prompt_version_id"] == "v2.4"
+    assert attrs["prompt_template"] == "Raw"
 
 
 def test_annotations_join_the_attrs(reader, monkeypatch):

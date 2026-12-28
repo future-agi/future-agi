@@ -5,7 +5,7 @@ A topic measure is read over the topic's sessions (``TopicSessionFact``) in
 PostgreSQL, never over the whole project's traces, so its same-days check is
 read there too. Each session keeps what it ran in ``attrs``: the prompt
 version (``prompt_version``, the version's name as the spans carry it, such
-as "v2.4", and ``prompt_version_id``, the version the spans linked) and the
+as "v2.4", and ``PROMPT_VERSION_ID``, the version the spans linked) and the
 model (``model``). A prompt change's with group is the
 topic's sessions on that version, its without group those on another version
 of the same template; a model change's with group is the sessions on that
@@ -84,8 +84,8 @@ TEMPLATE_SEP = "\x1f"
 
 def level_of(kind: str, attrs: str = "attrs"):
     """A session's value of the change's lane as an SQL expression. A prompt
-    is read by the version id the session linked (``prompt_version_id``),
-    else by its template's name and its label (``prompt_template``, from a
+    is read by the version id the session linked (``PROMPT_VERSION_ID``),
+    else by its template's name and its label (``PROMPT_TEMPLATE``, from a
     span never linked), else by its label alone, since labels repeat across
     templates."""
     if kind == PROMPT:

@@ -34,6 +34,8 @@ ONSET = DAY + timedelta(days=7)
 LANDED = ONSET - timedelta(hours=2)
 END = DAY + timedelta(days=DAYS)
 PER_DAY = 40
+# The fact attributes a session keeps its linked version and template under.
+LINKED, TEMPLATE = topic_compare.PROMPT_VERSION_ID, topic_compare.PROMPT_TEMPLATE
 
 
 def _fact(project, topic, at, outcome, attrs, cost=0.01):
@@ -260,15 +262,13 @@ def test_a_version_name_another_template_shares_is_matched_by_its_id_only(
     for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
         version = fact.attrs.get("prompt_version")
         if version in ids:
-            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.attrs = {**fact.attrs, LINKED: ids[version]}
             fact.save(update_fields=["attrs"])
     # Billing's v2 sessions linked their version too, on the same days: every
     # one failed and cost more.
     billing_v2 = {
         "prompt_version": "v2",
-        "prompt_version_id": str(
-            PromptVersion.objects.get(original_template=billing).id
-        ),
+        LINKED: str(PromptVersion.objects.get(original_template=billing).id),
         "model": "gpt-5.1-mini",
     }
     refunds, charges = (
@@ -282,8 +282,8 @@ def test_a_version_name_another_template_shares_is_matched_by_its_id_only(
     # Charges: its 14 linked Support v2 sessions failed; 20 more resolved, 30
     # on v1 resolved, and 30 of Billing's v2 failed.
     at = ONSET + timedelta(hours=1)
-    support_v1 = {"prompt_version": "v1", "prompt_version_id": ids["v1"]}
-    support_v2 = {"prompt_version": "v2", "prompt_version_id": ids["v2"]}
+    support_v1 = {"prompt_version": "v1", LINKED: ids["v1"]}
+    support_v2 = {"prompt_version": "v2", LINKED: ids["v2"]}
     for attrs, outcome, n in (
         (support_v2, "resolved", 20),
         (support_v1, "resolved", 30),
@@ -361,7 +361,7 @@ def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
     for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
         version = fact.attrs.get("prompt_version")
         if version in ids:
-            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.attrs = {**fact.attrs, LINKED: ids[version]}
             fact.save(update_fields=["attrs"])
     billing = PromptTemplate.objects.create(
         name="Billing", organization=organization, workspace=workspace, created_by=user
@@ -374,9 +374,9 @@ def test_a_version_name_another_template_shares_never_raises_the_stretch_share(
     # sessions keeping the version they linked, only its name, or its name
     # and their template's (spans never linked).
     attrs = {
-        "link": {"prompt_version": "v2", "prompt_version_id": str(billing_v2.id)},
+        "link": {"prompt_version": "v2", LINKED: str(billing_v2.id)},
         "name": {"prompt_version": "v2"},
-        "template": {"prompt_version": "v2", "prompt_template": "Billing"},
+        "template": {"prompt_version": "v2", TEMPLATE: "Billing"},
     }[kept]
     for day in range(7, DAYS):
         for i in range(30):
@@ -407,7 +407,7 @@ def test_sessions_never_linked_are_told_apart_by_their_templates_name(
     # name and their template's.
     for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
         if fact.attrs.get("prompt_version"):
-            fact.attrs = {**fact.attrs, "prompt_template": "Support"}
+            fact.attrs = {**fact.attrs, TEMPLATE: "Support"}
             fact.save(update_fields=["attrs"])
     # Billing has versions of both names, and its v2 runs in the topic on the
     # same days, every session failing.
@@ -420,7 +420,7 @@ def test_sessions_never_linked_are_told_apart_by_their_templates_name(
     for day in range(7, DAYS):
         for i in range(30):
             at = DAY + timedelta(days=day, minutes=10 + i)
-            attrs = {"prompt_version": "v2", "prompt_template": "Billing"}
+            attrs = {"prompt_version": "v2", TEMPLATE: "Billing"}
             _fact(project, refunds, at, "unresolved", attrs)
     event = _prompt_event(new)
     found = topic_compare.compare_change(
@@ -436,6 +436,51 @@ def test_sessions_never_linked_are_told_apart_by_their_templates_name(
     assert read["after"] == pytest.approx(210 / 491)
 
 
+def test_a_template_name_two_visible_templates_share_never_tells_them_apart(
+    story, organization, workspace, user
+):
+    project, metric, old, new = (
+        story["project"],
+        story["metric"],
+        story["old"],
+        story["new"],
+    )
+    # Support's spans were never linked: its sessions keep the version's
+    # name and their template's.
+    for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
+        if fact.attrs.get("prompt_version"):
+            fact.attrs = {**fact.attrs, TEMPLATE: "Support"}
+            fact.save(update_fields=["attrs"])
+    # Another visible template is also called "Support" and has a v2; its v2
+    # sessions, never linked, run in the topic on the same days and all fail.
+    twin = PromptTemplate.objects.create(
+        name="Support", organization=organization, workspace=workspace, created_by=user
+    )
+    PromptVersion.objects.create(original_template=twin, template_version="v2")
+    refunds = Topic.no_workspace_objects.get(project=project, name="Refunds")
+    for day in range(7, DAYS):
+        for i in range(30):
+            at = DAY + timedelta(days=day, minutes=10 + i)
+            attrs = {"prompt_version": "v2", TEMPLATE: "Support"}
+            _fact(project, refunds, at, "unresolved", attrs)
+    sep = topic_compare.TEMPLATE_SEP
+    # Neither the name nor the template's name and the name tells whose v2 a
+    # session ran; v1 is still Support's alone.
+    assert topic_compare.prompt_values(project, str(new.id), [str(old.id)]) == (
+        {str(new.id)},
+        {str(old.id), "v1", f"Support{sep}v1"},
+    )
+    event = _prompt_event(new)
+    found = topic_compare.compare_change(
+        project, metric, DAY, END, event, [str(old.id)]
+    )
+    # Every v2 session, either template's, is on neither side: the without
+    # side holds only Support's v1 sessions, on every day.
+    assert found["with"]["n"] == 0
+    assert found["days"] == 0
+    assert found["without"]["n"] == 7 * 40 + 7 * 10
+
+
 def test_a_model_change_is_balanced_on_the_prompt_name_in_every_read(
     story, monkeypatch
 ):
@@ -449,7 +494,7 @@ def test_a_model_change_is_balanced_on_the_prompt_name_in_every_read(
     for fact in TopicSessionFact.no_workspace_objects.filter(project=project):
         version = fact.attrs.get("prompt_version")
         if version in ids:
-            fact.attrs = {**fact.attrs, "prompt_version_id": ids[version]}
+            fact.attrs = {**fact.attrs, LINKED: ids[version]}
             fact.save(update_fields=["attrs"])
     column = topic_compare.why_compare.dimension_column(topic_compare.PROMPT)
     seen: list[set] = []
