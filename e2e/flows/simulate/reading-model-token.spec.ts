@@ -310,11 +310,11 @@ function messagesBody(model: string, prompt: string) {
 }
 
 test(
-  'SIM-E2E-126: a reading launch passes its temporary gateway key only in the secrets file and revokes both credentials on exit',
+  'SIM-E2E-130: a reading launch passes its temporary gateway key only in the secrets file and revokes both credentials on exit',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-126',
+      id: 'SIM-E2E-130',
       area: 'simulate',
       userGoal:
         "A reading's launch makes a temporary gateway key and passes it in the secrets file; with no key it runs on the backend route without placing the shared platform key in the inspected upload files or command exports, and when the reading ends both the temporary key and the run token stop working",
@@ -523,11 +523,11 @@ test(
 );
 
 test(
-  'SIM-E2E-127: a reading calls the gateway directly and moves to the backend route if its key is refused',
+  'SIM-E2E-131: a reading calls the gateway directly and moves to the backend route if its key is refused',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-127',
+      id: 'SIM-E2E-131',
       area: 'simulate',
       userGoal:
         'A reading calls the gateway directly and moves to the backend route if its key is refused, while keeping model restrictions, spend caps, and one-shot route logging intact against the real gateway and backend',
