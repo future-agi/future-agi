@@ -6676,10 +6676,14 @@ const TraceFilterPanel = ({
         .filter((p) => aiSchemaAccepts(p.registryId, source, p.category))
         .map((p) => {
           let type = "string";
+          const panelType = normalizeFieldType(p.type, p.attributeTypes);
           if (["number", "integer", "float"].includes(p.type)) {
             type = "number";
           } else if (["date", "datetime", "timestamp"].includes(p.type)) {
             type = "datetime";
+          } else if (["boolean", "array", "map"].includes(panelType)) {
+            // The server keeps same-field `is` rows apart on these types.
+            type = panelType;
           }
           return {
             field: p.id,
