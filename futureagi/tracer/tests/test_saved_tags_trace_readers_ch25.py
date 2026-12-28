@@ -19,7 +19,7 @@ from uuid import uuid4
 import pytest
 
 from tracer.models.project import Project
-from tracer.services import trace_tags
+from tracer.services import current_tags, trace_tags
 from tracer.services.clickhouse.v2 import (
     collector_tombstones,
     saved_tags_writer,
@@ -40,6 +40,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
     write_saved_tags,
 )
+from tracer.services.clickhouse.v2.span_reader import CHSpanReader
 from tracer.services.public_query import service as public_service
 from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.tests._ch_seed import _TRACES_COLUMNS, seed_ch_spans
@@ -590,3 +591,105 @@ def test_list_row_tags_are_a_list(raw, expected):
 
     # The list grid's Tags cell only shows a list; ClickHouse returns JSON text.
     assert _trace_list_row_tags({"trace_tags": raw}) == expected
+
+
+# --------------------------------------------------------------------------- #
+# Current tag names (the names a tag edit may keep over the caps)
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def current_ch(saved_ch, monkeypatch):
+    """Point the current-tags reads at the private database."""
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = saved_ch.http
+    # Only the tags column is read, so no trajectory hydration is involved.
+    reader._traj_state = lambda: SimpleNamespace(projects_pointers=False)
+    monkeypatch.setattr(current_tags, "get_reader", lambda: nullcontext(reader))
+    for module in (current_tags, trace_tags):
+        monkeypatch.setattr(
+            module,
+            "V2AnalyticsQueryService",
+            lambda: _NativeAnalytics(saved_ch.native),
+        )
+    return saved_ch
+
+
+def _seed_root(ch, project_id, trace_id, tags):
+    """One more parentless span of the trace, ingested with ``tags``."""
+    span_id = uuid4().hex[:16]
+    seed_ch_spans(
+        [
+            {
+                "project_id": project_id,
+                "trace_id": trace_id,
+                "id": span_id,
+                "parent_span_id": "",
+                "name": "tagged root",
+                "status": "OK",
+                "observation_type": "unknown",
+                "service_name": "svc",
+                "start_time": START,
+                "end_time": START + timedelta(milliseconds=50),
+                "created_at": START,
+                "updated_at": START,
+                "tags": tags,
+            }
+        ],
+        client=ch.http,
+        version_from_created_at=True,
+    )
+    return span_id
+
+
+def _current(project_id, entity_id, *, entity_type=ENTITY_TRACE, postgres=None):
+    return current_tags.current_tag_names(
+        entity_type=entity_type,
+        project_id=project_id,
+        entity_id=entity_id,
+        postgres_tags=postgres,
+    )
+
+
+def test_current_names_are_the_ingested_union_until_a_saved_row(current_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(current_ch, project_id, ingested=["traces-row"])
+    _seed_root(current_ch, project_id, trace_id, [{"name": " root ", "color": "#abc"}])
+    postgres = ["postgres", 7]
+
+    assert _current(project_id, trace_id, postgres=postgres) == {
+        "traces-row",
+        "root",
+        "postgres",
+    }
+    _save(project_id, trace_id, ["saved", {"name": "styled", "color": "#abc"}])
+    assert _current(project_id, trace_id, postgres=postgres) == {"saved", "styled"}
+    cleared = _seed_trace(current_ch, project_id, ingested=["traces-row"])
+    _save(project_id, cleared, [])
+    assert _current(project_id, cleared, postgres=postgres) == set()
+    # Another project's copy of the trace adds nothing.
+    assert _current(str(uuid4()), trace_id) == set()
+
+
+def test_a_root_span_with_a_saved_row_still_gives_its_ingested_names(current_ch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(current_ch, project_id)
+    root_id = _seed_root(current_ch, project_id, trace_id, ["ingested-root"])
+    _save(project_id, root_id, ["saved-span"], entity_type=ENTITY_SPAN)
+
+    assert _current(project_id, trace_id) == {"ingested-root"}
+    assert _current(project_id, root_id, entity_type=ENTITY_SPAN) == {"saved-span"}
+
+
+def test_a_failed_source_adds_nothing_and_does_not_raise(current_ch, monkeypatch):
+    project_id = str(uuid4())
+    trace_id = _seed_trace(current_ch, project_id, ingested=["traces-row"])
+    _seed_root(current_ch, project_id, trace_id, ["root"])
+
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("clickhouse unavailable")
+
+    monkeypatch.setattr(current_tags, "read_collector_trace_tags", unreadable)
+
+    assert _current(project_id, trace_id, postgres=["postgres"]) == {
+        "root",
+        "postgres",
+    }

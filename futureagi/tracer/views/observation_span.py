@@ -1,5 +1,6 @@
 import concurrent.futures
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -227,6 +228,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merge_content_rows,
     merged_row_span_attributes,
 )
+from tracer.services.current_tags import current_tag_names
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -3086,10 +3088,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             raw_tags = request.data.get("tags")
             if raw_tags is None:
                 return self._gm.bad_request("tags field is required")
-            try:
-                tags = normalize_tag_items(raw_tags)
-            except InvalidTagsError as exc:
-                return self._gm.bad_request(str(exc))
             span = (
                 ObservationSpan.objects.using("default")
                 .select_related("project")
@@ -3107,6 +3105,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             if project is None:
                 return self._gm.bad_request("Observation span not found")
+            try:
+                tags = normalize_tag_items(
+                    raw_tags,
+                    existing_names=functools.partial(
+                        current_tag_names,
+                        entity_type=ENTITY_SPAN,
+                        project_id=project.id,
+                        entity_id=str(span_id),
+                        postgres_tags=span.tags if span is not None else None,
+                    ),
+                )
+            except InvalidTagsError as exc:
+                return self._gm.bad_request(str(exc))
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
             tags = clamp_redacted_tag_items(row["tags"])

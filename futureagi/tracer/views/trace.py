@@ -1,6 +1,7 @@
 import ast
 import concurrent.futures
 import contextlib
+import functools
 import json
 import math
 import re
@@ -199,7 +200,6 @@ from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
 from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_TRACE,
-    MAX_TAGS,
     InvalidTagsError,
     SavedTagsError,
     clamp_redacted_tag_items,
@@ -221,6 +221,7 @@ from tracer.services.clickhouse.v2.trace_detail_reads import (
     read_trace_detail,
 )
 from tracer.services.clickhouse.v2.trace_writer import mirror_traces_on_commit
+from tracer.services.current_tags import current_tag_names
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.eval_tiles import (
     build_eval_rollup,
@@ -843,7 +844,6 @@ class TagItemsField(serializers.ListField):
     class Meta:
         swagger_schema_fields = {
             "type": "array",
-            "maxItems": MAX_TAGS,
             "items": {
                 "type": "object",
                 "x-string-or-object": True,
@@ -974,17 +974,10 @@ def _bookmarked_trace_keys(pairs):
 
 
 class TraceTagsUpdateSerializer(serializers.Serializer):
-    # Each tag is a string or a {name, color} object, checked by
-    # normalize_tag_items, the rule the span tags endpoint applies too.
+    # Each tag is a string or a {name, color} object. With saved tags on, the
+    # view checks them with normalize_tag_items after the trace lookup, the
+    # rule the span tags endpoint applies too.
     tags = TagItemsField(allow_empty=True)
-
-    def validate_tags(self, value: list[Any]) -> list[str | dict[str, str]]:
-        if not saved_tags_enabled():
-            return value
-        try:
-            return normalize_tag_items(value)
-        except InvalidTagsError as exc:
-            raise serializers.ValidationError(str(exc)) from exc
 
 
 def _sanitize_nonfinite_floats(value):
@@ -3408,6 +3401,19 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             if project is None:
                 return self._gm.bad_request("Trace not found")
             entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
+            try:
+                tags = normalize_tag_items(
+                    tags,
+                    existing_names=functools.partial(
+                        current_tag_names,
+                        entity_type=ENTITY_TRACE,
+                        project_id=project.id,
+                        entity_id=entity_id,
+                        postgres_tags=trace.tags if trace is not None else None,
+                    ),
+                )
+            except InvalidTagsError as exc:
+                return self._gm.bad_request({"tags": [str(exc)]})
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_trace_rows([row])
             tags = clamp_redacted_tag_items(row["tags"])
