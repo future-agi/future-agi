@@ -209,12 +209,13 @@ const rowDivider = {
   color: "text.secondary",
 };
 
-// Hovering one row (or bar) of a list fades the others, so the one under the
-// pointer stands out; focus does the same for the keyboard.
+// Hovering one row (or bar) of a list fades the others a little, so the one
+// under the pointer stands out and the others can still be read; focus does
+// the same for the keyboard.
 const fadeOthers = {
   "& > *": { transition: "opacity 120ms" },
   "&:hover > *:not(:hover), &:focus-within > *:not(:focus-within)": {
-    opacity: 0.45,
+    opacity: 0.75,
   },
 };
 // A topic where handing over is expected: faded, as the design fades it in
@@ -227,7 +228,8 @@ const handoffFaded = {
 
 /**
  * A row's tooltip: what it holds, line by line, and last where a click goes
- * ("Click to open Refund status").
+ * ("Click to open Refund status"). It opens under the row's end, clear of the
+ * names and the heading, and lets the pointer through to the row beneath.
  */
 function RowTip({ lines, go, children }) {
   const shown = (lines ?? []).filter(Boolean);
@@ -235,7 +237,8 @@ function RowTip({ lines, go, children }) {
     <Tooltip
       arrow
       describeChild
-      placement="top"
+      disableInteractive
+      placement="bottom-end"
       title={
         <Box sx={{ typography: "s1" }}>
           {shown.map((line, i) => (
@@ -1923,7 +1926,7 @@ const FIX_WHY = {
   new: "First seen in this period",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
   got_worse: "Its measure got worse than in the period before",
-  always_low: "Below the project average every week: not a new drop",
+  always_low: "Worse than the project average in this period",
   high_volume: "Served about as well as average; it is here because it is big",
 };
 
@@ -1951,7 +1954,7 @@ function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
       <RowTip
         lines={[
           item.name,
-          `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
+          `${formatCount(item.lost)} of ${formatCount(item.sessions)} unresolved${item.no_tool_escalated ? `, ${formatCount(item.no_tool_escalated)} of them escalated with no tool` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
         go={unresolved ? fixListGo(item, units) : openGo(item.name)}
@@ -2133,8 +2136,9 @@ function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
                       minWidth: 2,
                       width: `${(80 * otherLost) / peak}%`,
                       borderRadius: "2px",
+                      bgcolor: "action.selected",
                       border: "1px dashed",
-                      borderColor: "border.strong",
+                      borderColor: "text.disabled",
                     }}
                   />
                   <Box component="span" sx={{ whiteSpace: "nowrap" }}>

@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -419,7 +420,8 @@ const ObserveToolbar = ({
 
   // Find the portal target in the tab bar
   const [portalTarget, setPortalTarget] = useState(null);
-  useEffect(() => {
+  // Before the first paint: the bar would stand in the page and then jump.
+  useLayoutEffect(() => {
     // Wait for the tab bar to render the slot
     const el = document.getElementById("observe-toolbar-slot");
     if (el) setPortalTarget(el);
