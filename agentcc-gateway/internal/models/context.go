@@ -618,6 +618,19 @@ func (rc *RequestContext) MarkAnswerUnavailable(reason string) {
 	rc.Metadata["answer_unavailable"] = reason
 }
 
+// KeyHasNoPolicy reports whether it is certain that no guardrail policy names the
+// request's key, so that nothing reads an inspection receipt and none has to be made.
+// It answers from the snapshot that the request holds and keeps for its whole life
+// (GuardrailSnapshot), and takes none itself. Without a complete one of the
+// organization that the key was authenticated for, it is not certain.
+func (rc *RequestContext) KeyHasNoPolicy() bool {
+	held, ok := rc.GuardrailSnapshot.(interface {
+		HasNoKeyPolicy(orgID, keyID string) bool
+	})
+	orgID, keyID := rc.Inspection.Principal()
+	return ok && held.HasNoKeyPolicy(orgID, keyID)
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it

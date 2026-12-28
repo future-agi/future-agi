@@ -1756,10 +1756,10 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
                       color="inherit"
                       className="row-action"
                       onClick={() => explain(item, group)}
-                      aria-label={`Explain in Reports: why is ${item.name} worse on ${group}`}
+                      aria-label={`Explain in Insights: why is ${item.name} worse on ${group}`}
                       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                     >
-                      Explain in Reports
+                      Explain in Insights
                     </Button>
                   )}
                 </Box>

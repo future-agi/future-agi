@@ -228,7 +228,7 @@ describe("the Reports tab's change badge", () => {
     expect(badge()).toBeNull();
     expect(screen.queryByText("Changes")).toBeNull();
     expect(
-      within(tabRow()).getByRole("button", { name: "Reports" }),
+      within(tabRow()).getByRole("button", { name: "Insights" }),
     ).toBeInTheDocument();
   });
 
@@ -308,7 +308,7 @@ describe("the hub's project picker", () => {
   // The design stays on the tab: Ask and Reports ask for a project there.
   it.each([
     ["Ask", "ask"],
-    ["Reports", "reports"],
+    ["Insights", "reports"],
   ])("keeps %s for All projects, on its pick page", (_label, tab) => {
     renderFrame({ url: `/dashboard/insights/p1/${tab}`, activeTab: tab });
     openPicker();
@@ -369,7 +369,7 @@ describe("the How they fit together popover", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics");
   });
 
-  it("lists three hand-offs, the last from Ask and Reports to Topics", () => {
+  it("lists three hand-offs, the last from Ask and Insights to Topics", () => {
     renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
     const dialog = openFit();
     const handOffs = within(
@@ -380,10 +380,10 @@ describe("the How they fit together popover", () => {
       "Topics to Ask: check one thing in every session of this topic",
     );
     expect(handOffs[1]).toHaveTextContent(
-      "Topics to Reports: explain this topic",
+      "Topics to Insights: explain this topic",
     );
     expect(handOffs[2]).toHaveTextContent(
-      "Ask / Reports to Topics: track as a topic",
+      "Ask / Insights to Topics: track as a topic",
     );
     // One short line under each column, as the design words it.
     expect(
@@ -427,17 +427,21 @@ describe("the How they fit together popover", () => {
     const dialog = openFit();
     fireEvent.mouseOver(
       within(dialog).getByRole("link", {
-        name: "Reports, Why is it happening?",
+        name: "Insights, Why is it happening?",
       }),
     );
-    expect(await screen.findByText("Open the Reports tab")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Open the Insights tab"),
+    ).toBeInTheDocument();
   });
 
   it("says what the ⓘ opens on hover", async () => {
     renderFrame();
     fireEvent.mouseOver(screen.getByRole("button", { name: NAME }));
     expect(
-      await screen.findByText("How Topics, Ask and Reports fit together"),
+      await screen.findByText(
+        "How the Topics, Ask and Insights tabs fit together",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -469,7 +473,7 @@ describe("the How they fit together popover", () => {
 
   it.each([
     ["Ask", "/dashboard/insights/p1/ask", "ask", "p1"],
-    ["Reports", "/dashboard/insights/p1/reports", "reports", "p1"],
+    ["Insights", "/dashboard/insights/p1/reports", "reports", "p1"],
     ["the pick page", "/dashboard/insights/topics", "topics", null],
   ])("keeps the narrow popover on %s", (_label, url, tab, id) => {
     state.topicsConfig = { data: LIVE_CONFIG, isLoading: false };
@@ -499,7 +503,7 @@ describe("the How they fit together popover", () => {
     const dialog = openFit();
     expect(
       within(dialog).getByText(
-        "Credits per 1,000 sessions: Topics ~2.2 · Ask ~59 · Reports ~1,000",
+        "Credits per 1,000 sessions: Topics ~2.2 · Ask ~59 · Insights ~1,000",
       ),
     ).toBeInTheDocument();
   });
@@ -517,7 +521,7 @@ describe("the How they fit together popover", () => {
     });
     expect(
       within(openFit()).getByText(
-        "Credits per 1,000 calls: Ask ~59 · Reports ~1,000",
+        "Credits per 1,000 calls: Ask ~59 · Insights ~1,000",
       ),
     ).toBeInTheDocument();
   });
@@ -594,7 +598,7 @@ describe("the Topics tab's own view", () => {
     renderFrame({ url: `/dashboard/insights/p1/topics?${VIEW}` });
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
-    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Insights" }));
     expect(location()).toBe("/dashboard/insights/p1/reports");
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
     expect(location()).toBe(`/dashboard/insights/p1/topics?${VIEW}`);

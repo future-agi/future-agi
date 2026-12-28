@@ -32,7 +32,8 @@ export const FLAGS = [
 ];
 // eslint-disable-next-line react-refresh/only-export-components
 export const ORIGINS = {
-  from_reports: "From Reports",
+  // Not "From Insights": every topic is in Insights, the hub's own name.
+  from_reports: "From a report",
   from_review: "From review",
   from_ask: "From Ask",
 };

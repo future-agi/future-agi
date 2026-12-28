@@ -530,7 +530,7 @@ describe("live topic page header", () => {
     mount();
     expect(screen.getByText("New")).toBeVisible();
     expect(screen.getByText("Alert on")).toBeVisible();
-    expect(screen.queryByText("From Reports")).toBeNull();
+    expect(screen.queryByText("From a report")).toBeNull();
   });
 
   it("keeps at most two chips", () => {
@@ -543,7 +543,7 @@ describe("live topic page header", () => {
     mount();
     // The design's chip: "Sorting 30 days".
     expect(screen.getByText("Sorting 30 days")).toBeVisible();
-    expect(screen.getByText("From Reports")).toBeVisible();
+    expect(screen.getByText("From a report")).toBeVisible();
     expect(screen.queryByText("Alert on")).toBeNull();
   });
 
