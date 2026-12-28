@@ -125,6 +125,9 @@ const MCPServerPage = lazyWithRetry(
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
+const SlackForDeploymentsPage = lazyWithRetry(
+  () => import("src/sections/settings/integrations/SlackForDeploymentsPage"),
+);
 const WebhookEndpointPage = lazyWithRetry(
   () =>
     import("src/sections/settings/integrations/webhooks/WebhookEndpointPage"),
@@ -1085,6 +1088,22 @@ export const dashboardRoutes = (
           ]}
         >
           <IntegrationDetailPage />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "integrations/deployment-slack",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <SlackForDeploymentsPage />
         </RoleProtection>
       ),
     },

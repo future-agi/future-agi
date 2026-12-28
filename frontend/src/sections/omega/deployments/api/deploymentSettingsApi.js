@@ -1,6 +1,7 @@
 import {
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
+  requireList,
 } from "src/sections/omega/shared";
 
 import { newIdempotencyKey } from "./idempotency";
@@ -49,6 +50,14 @@ function keyed(idempotencyKey, prefix = "settings") {
       : newIdempotencyKey(prefix);
   return { "Idempotency-Key": key };
 }
+
+/** Only what a page shows of the Slack connection. */
+const noticeSlackOf = (body) => ({
+  connected: body?.connected === true,
+  teamName: body?.teamName,
+  needsToken: body?.needsToken === true,
+  lastRefusal: body?.lastRefusal,
+});
 
 function unwrapDeployment(body) {
   return body?.deployment || body;
@@ -139,6 +148,8 @@ export const deploymentSettingsRoutes = {
   preview: (id, prNumber) =>
     `${ROOT}/${segment(id)}/previews/${positiveInt(Number(prNumber), "pull request number")}`,
   metricsPush: (id) => `${ROOT}/${segment(id)}/metrics/push`,
+  noticeSlack: () => "/workspace/notifications/slack",
+  noticeSlackChannels: () => "/workspace/notifications/slack/channels",
   events: (id) => `${ROOT}/${segment(id)}/events`,
   usage: (id) => `${ROOT}/${segment(id)}/usage`,
   metrics: (id) => `${ROOT}/${segment(id)}/metrics`,
@@ -973,6 +984,31 @@ export function createDeploymentSettingsApi({
       omegaJson(deploymentSettingsRoutes.notification(id, ruleId), {
         method: "DELETE",
       }),
+
+    // --- The Slack workspace that messages about deployments go to ---
+    getNoticeSlack: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlack()).then(noticeSlackOf),
+
+    /** The token goes out once, in the body; no answer has it. */
+    connectNoticeSlack: ({ botToken } = {}) => {
+      if (typeof botToken !== "string" || !botToken) {
+        throw new TypeError("Bot token is required.");
+      }
+      return omegaJson(deploymentSettingsRoutes.noticeSlack(), {
+        method: "PUT",
+        json: { botToken },
+      }).then(noticeSlackOf);
+    },
+
+    disconnectNoticeSlack: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlack(), {
+        method: "DELETE",
+      }).then(noticeSlackOf),
+
+    listNoticeSlackChannels: () =>
+      omegaJson(deploymentSettingsRoutes.noticeSlackChannels()).then((body) =>
+        requireList(body, "channels"),
+      ),
 
     // --- GitHub source & previews ---
     getGithubSource: (id) =>

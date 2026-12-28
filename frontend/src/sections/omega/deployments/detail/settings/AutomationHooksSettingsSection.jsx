@@ -10,6 +10,9 @@ import MenuItem from "@mui/material/MenuItem";
 import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
+import { Link as RouterLink, useLocation } from "react-router-dom";
+
+import { paths } from "src/routes/paths";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
 import { NOTIFICATION_EVENTS } from "../../api/deploymentSettingsApi";
@@ -19,8 +22,10 @@ import { absoluteTime, isBusy, liveRevisionOf } from "../../lib/format";
 import {
   MAX_MEMBERS,
   NOTIFICATION_KINDS,
+  canSlackCome,
   eventWords,
   isCutOff,
+  isSlackMissing,
   kindState,
   notificationChoices,
   notificationName,
@@ -1011,6 +1016,55 @@ NotificationTarget.propTypes = {
   disabled: PropTypes.bool,
 };
 
+/** The way to the page that connects Slack, or whom to ask, and another look. */
+function SlackHelp({ targetKinds, canManage, looking, onLook }) {
+  const { pathname, search } = useLocation();
+  const isMissing = isSlackMissing(targetKinds);
+  if (!canManage)
+    return isMissing ? (
+      <Typography
+        typography="s2"
+        color="text.secondary"
+        data-testid="notification-slack-ask"
+      >
+        No Slack workspace is connected for these messages. Ask an owner or
+        admin of the organization to connect one.
+      </Typography>
+    ) : null;
+  if (!canSlackCome(targetKinds)) return null;
+  const page = `${paths.dashboard.settings.deploymentSlack}?return_to=${encodeURIComponent(`${pathname}${search}`)}`;
+  return (
+    <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+      <Button
+        component={RouterLink}
+        to={page}
+        size="small"
+        variant="outlined"
+        color="inherit"
+        data-testid="notification-slack-connect"
+      >
+        {isMissing ? "Connect Slack" : "See the Slack connection"}
+      </Button>
+      <Button
+        size="small"
+        color="inherit"
+        disabled={looking}
+        onClick={onLook}
+        data-testid="notification-slack-look"
+      >
+        {looking ? "Looking…" : "Look for Slack channels again"}
+      </Button>
+    </Box>
+  );
+}
+
+SlackHelp.propTypes = {
+  targetKinds: PropTypes.array,
+  canManage: PropTypes.bool.isRequired,
+  looking: PropTypes.bool,
+  onLook: PropTypes.func.isRequired,
+};
+
 /** Whether a rule of the list is what was asked for. */
 const isRuleLike = (input) => (rule) =>
   sameSet(rule.events, input.events) &&
@@ -1028,6 +1082,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
   const [chosenKind, setChosenKind] = useState(null);
   const [targetIds, setTargetIds] = useState([]);
   const [events, setEvents] = useState(["failed", "rolled_back"]);
+  const [looking, setLooking] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -1039,7 +1094,7 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
   );
 
   /** Gives the rules, or null when they could not be read. */
-  const loadRules = async () => {
+  const loadRules = async ({ quiet = false } = {}) => {
     try {
       const res = await api.listNotifications(deployment.id);
       const rows = Array.isArray(res?.rules) ? res.rules : [];
@@ -1050,7 +1105,8 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
       return rows;
     } catch (err) {
       if (!rules && isFeatureUnavailable(err)) setUnavailable(true);
-      else setError(errorText(err, "Failed to load notification rules."));
+      else if (!quiet)
+        setError(errorText(err, "Failed to load notification rules."));
       setRules((before) => before ?? null);
       return null;
     }
@@ -1075,6 +1131,25 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, deployment.id]);
+
+  // Slack is connected on another page, perhaps in another tab: whoever comes
+  // back to this one finds the channels without loading it again.
+  const slackCanCome = canManage && canSlackCome(targetKinds);
+  const look = async ({ quiet = false } = {}) => {
+    setLooking(true);
+    if (!quiet) setError("");
+    await loadRules({ quiet });
+    setLooking(false);
+  };
+  const latestLook = useRef(look);
+  latestLook.current = look;
+  const isBusyHere = looking || pending;
+  useEffect(() => {
+    if (!slackCanCome || isBusyHere) return undefined;
+    const onFocus = () => latestLook.current({ quiet: true });
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [slackCanCome, isBusyHere]);
 
   const toggleEvent = (ev) => {
     setEvents((prev) =>
@@ -1237,6 +1312,14 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
               {nothingToChooseWords(targetKinds, rules)}
             </Typography>
           ) : null}
+          {loaded ? (
+            <SlackHelp
+              targetKinds={targetKinds}
+              canManage={canManage}
+              looking={looking}
+              onLook={() => look()}
+            />
+          ) : null}
           {canManage && loaded && !nobody ? (
             <Box
               sx={{
@@ -1276,7 +1359,11 @@ function DeploymentNotificationsCard({ deployment, canManage }) {
                   why={whyNothing(targetKinds, kind)}
                   cutOff={isCutOff(targetKinds, kind, subscriptions)}
                   ids={targetIds}
-                  onChange={setTargetIds}
+                  onChange={(ids) => {
+                    // Another kind that comes later does not take its place.
+                    setChosenKind(kind);
+                    setTargetIds(ids);
+                  }}
                   disabled={pending}
                 />
               </Box>
