@@ -329,3 +329,54 @@ def test_trace_eval_scores_keep_latest_completed_choice_lists_on_ch25(
     assert len(scores) == 1
     assert scores[0]["str_lists"] == ['["positive","neutral"]']
     assert scores[0]["error_count"] == 1
+
+
+def test_trace_eval_scores_count_a_rescored_span_once_on_ch25(ch_client, eval_table):
+    """A span re-scored into a new eval row counts once, by its newest
+    completed result, as in the call detail drawer."""
+    trace_id = uuid.uuid4()
+    config_id = uuid.uuid4()
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def row(span_id, str_list, created_at):
+        return (
+            uuid.uuid4(),
+            trace_id,
+            span_id,
+            config_id,
+            "span",
+            None,
+            None,
+            str_list,
+            None,
+            None,
+            0,
+            None,
+            "{}",
+            "completed",
+            None,
+            created_at,
+            created_at,
+            0,
+            1,
+        )
+
+    ch_client.execute(
+        f"INSERT INTO {eval_table} VALUES",
+        [
+            # Superseded by the re-score of the same span below.
+            row("span-a", '["negative"]', now - timedelta(minutes=5)),
+            row("span-a", '["positive"]', now - timedelta(minutes=1)),
+            row("span-b", '["neutral"]', now - timedelta(minutes=3)),
+        ],
+    )
+
+    with override_settings(CH25_EVAL_LOGGER_TABLE=eval_table):
+        service = _service()
+        try:
+            scores = service.get_trace_eval_scores_ch([str(trace_id)], [str(config_id)])
+        finally:
+            service.ch_client.close()
+
+    assert len(scores) == 1
+    assert sorted(scores[0]["str_lists"]) == ['["neutral"]', '["positive"]']

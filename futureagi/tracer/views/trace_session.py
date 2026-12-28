@@ -149,7 +149,6 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 from tracer.services.clickhouse.query_builders.trace_list import (
     choice_labels,
     per_choice_from_str_lists,
-    reads_choice_lists,
 )
 from tracer.services.clickhouse.query_builders.trace_usage import (
     capture_coverage_from_counts,
@@ -2104,12 +2103,11 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             config_ids = [str(c.id) for c in eval_configs]
             # Pass/Fail, reason and numeric evaluators also write
             # output_str_list: only choice templates read it as choices.
-            choice_config_ids = {
-                str(c.id)
-                for c in eval_configs
-                if reads_choice_lists(
+            output_types = {
+                str(c.id): (
                     derive_output_type(c.eval_template) if c.eval_template else None
                 )
+                for c in eval_configs
             }
             eval_rows = analytics.get_trace_eval_scores_ch(
                 trace_ids,
@@ -2120,10 +2118,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 key = (row["trace_id"], row["config_id"])
                 # Choices first, as the trace list does: a CHOICES row can
                 # carry a coerced 0 bool/float that is not its result.
-                per_choice = (
-                    per_choice_from_str_lists(row.get("str_lists") or [])
-                    if row["config_id"] in choice_config_ids
-                    else {}
+                per_choice = per_choice_from_str_lists(
+                    row.get("str_lists") or [], output_types.get(row["config_id"])
                 )
                 if per_choice:
                     eval_map[key] = {

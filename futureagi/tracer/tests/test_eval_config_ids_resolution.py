@@ -648,6 +648,95 @@ def test_pass_fail_list_output_is_not_read_as_choices(monkeypatch):
     assert drawer["output"] == "Pass"
 
 
+@pytest.mark.unit
+def test_call_drawer_counts_a_rescored_span_once_by_its_newest_result(monkeypatch):
+    """A span re-scored into a new eval row counts once, by its newest result,
+    in the call detail drawer. Session detail's query keeps the same newest row
+    per span (proven against ClickHouse in test_eval_status_reads_ch25), so it
+    hands only that row's list to the shared helper."""
+    drawer = _call_drawer_eval_output(
+        monkeypatch,
+        "cfg-choices",
+        "choices",
+        [
+            {
+                "span_id": "span-a",
+                "created_at": "2026-10-01T12:00:00",
+                "output_str_list": '["negative"]',
+            },
+            {
+                "span_id": "span-a",
+                "created_at": "2026-10-01T13:00:00",
+                "output_str_list": '["positive"]',
+            },
+        ],
+    )
+    session = _session_detail_eval_metrics(
+        "cfg-choices",
+        {"str_lists": ['["positive"]'], "float_count": 0, "bool_count": 0},
+    )
+
+    assert drawer["output"] == ["positive"]
+    assert session["cfg-choices"]["score"] == drawer["output"]
+
+
+@pytest.mark.unit
+def test_per_choice_drops_empty_labels_and_non_choice_types():
+    from tracer.services.clickhouse.query_builders.trace_list import (
+        per_choice_from_str_lists,
+    )
+
+    assert per_choice_from_str_lists(['[""]', "[null]", "[]"], "choices") == {}
+    assert per_choice_from_str_lists(['["a", ""]', ["b", None]], "choices") == {
+        "a": 50.0,
+        "b": 50.0,
+    }
+    assert per_choice_from_str_lists(['["looks grounded"]'], "Pass/Fail") == {}
+    assert per_choice_from_str_lists(['["looks grounded"]'], "pass_fail") == {}
+    # Unknown type keeps reading lists as choices.
+    assert per_choice_from_str_lists(['["x"]'], None) == {"x": 100.0}
+
+
+@pytest.mark.unit
+def test_trace_and_span_list_do_not_read_pass_fail_lists_as_choices():
+    """The list pivots classify a Pass/Fail eval that wrote output_str_list as
+    session detail does: by its pass rate, not as choices."""
+    from tracer.services.clickhouse.query_builders.span_list import (
+        SpanListQueryBuilder,
+    )
+    from tracer.services.clickhouse.query_builders.trace_list import (
+        TraceListQueryBuilder,
+    )
+
+    row = {
+        "trace_id": "t",
+        "observation_span_id": "s",
+        "eval_config_id": "c",
+        "avg_score": None,
+        "pass_rate": 100.0,
+        "success_count": 1,
+        "error_count": 0,
+        "eval_count": 1,
+        "str_lists": ['["looks grounded"]'],
+    }
+
+    trace_cells = TraceListQueryBuilder.pivot_eval_results(
+        [row], [], output_types={"c": "Pass/Fail"}
+    )
+    span_cells = SpanListQueryBuilder.pivot_eval_results(
+        [row], output_types={"c": "Pass/Fail"}
+    )
+    assert trace_cells["t"]["c"]["pass_rate"] == 100.0
+    assert "per_choice" not in trace_cells["t"]["c"]
+    assert span_cells["s"]["c"] == 100.0
+
+    # Without a known type the lists still read as choices.
+    untyped_trace = TraceListQueryBuilder.pivot_eval_results([row], [])
+    untyped_span = SpanListQueryBuilder.pivot_eval_results([row])
+    assert untyped_trace["t"]["c"] == {"per_choice": {"looks grounded": 100.0}}
+    assert untyped_span["s"]["c"] == {"looks grounded": 100.0}
+
+
 @pytest.mark.django_db
 def test_session_detail_eval_candidates_leave_out_a_rescore_copy(
     organization, workspace

@@ -2769,7 +2769,9 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             # CHOICES eval: per-choice percentage across all non-errored eval
             # rows for this (span, config) pair; empty lists fall through to
             # ``avg_score``/``pass_rate``.
-            per_choice = per_choice_from_str_lists(str_lists)
+            per_choice = per_choice_from_str_lists(
+                str_lists, output_types.get(config_id)
+            )
             if per_choice:
                 result.setdefault(span_key, {})[config_id] = per_choice
                 continue

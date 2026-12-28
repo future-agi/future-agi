@@ -182,27 +182,34 @@ def has_runtime_cohort_filter(filters: list[dict]) -> bool:
     return any(item.get("column_id") == "skill.trace_cohort" for item in filters)
 
 
-def per_choice_from_str_lists(str_lists: list[Any]) -> dict[str, float]:
+def per_choice_from_str_lists(
+    str_lists: list[Any], output_type: str | None
+) -> dict[str, float]:
     """``{choice: % of rows that chose it}`` from completed ``output_str_list``s.
 
     ClickHouse stores ``output_str_list`` as ``String DEFAULT '[]'``, so
     non-CHOICES evals (Pass/Fail, score) come back as the string ``'[]'``.
-    Only entries with actual choice values count; an empty result means the
-    eval is not a CHOICES eval and the caller falls through to its score.
+    Only entries with actual choice values count (``None``/``""`` labels are
+    dropped); an empty result means the eval is not a CHOICES eval, or its
+    ``output_type`` does not read lists as choices (``reads_choice_lists``),
+    and the caller falls through to its score.
     """
+    if not reads_choice_lists(output_type):
+        return {}
     parsed = []
     for sl in str_lists:
         if not sl:
             continue
-        if isinstance(sl, list):
-            parsed.append([str(x) for x in sl])
-        elif isinstance(sl, str) and sl.startswith("["):
+        if isinstance(sl, str) and sl.startswith("["):
             try:
-                p = json.loads(sl)
-                if isinstance(p, list) and p:
-                    parsed.append([str(x) for x in p])
+                sl = json.loads(sl)
             except json.JSONDecodeError:
                 continue
+        if not isinstance(sl, (list, tuple)):
+            continue
+        labels = [str(x) for x in sl if x not in (None, "")]
+        if labels:
+            parsed.append(labels)
     if not parsed:
         return {}
     total = len(parsed)
@@ -6624,7 +6631,9 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # CHOICES eval: per-choice percentage across all non-errored eval
             # rows for this (trace, config) pair. Caller spreads into
             # ``{config_id}**{choice}`` columns.
-            per_choice = per_choice_from_str_lists(str_lists)
+            per_choice = per_choice_from_str_lists(
+                str_lists, output_types.get(config_id)
+            )
             if per_choice:
                 result.setdefault(trace_id, {})[config_id] = {
                     "per_choice": per_choice,
