@@ -1453,6 +1453,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 
 	opened, err := h.openRoutedChatStream(streamCtx, rc, provider, orgCfg)
 	if err != nil {
+		setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 		h.recordAccountPoolOutcome(ctx, rc, err)
 		writeAnthropicErrorFromError(w, providerFailure(rc, h.attemptLimitError(w, rc, err)))
 		return

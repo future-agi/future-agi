@@ -2072,6 +2072,65 @@ func TestAnthropicMessages_FallbackRetainsTranslationDropsMetadataOnNonGemini3(t
 	}
 }
 
+// The notes are those of the model that answered, not of the one asked first.
+func TestAnthropicMessages_FallbackNamesOnlyWhatTheLastModelLost(t *testing.T) {
+	const low, high = `"output_config":{"effort":"low"}`, `"output_config":{"effort":"high"}`
+	for _, tc := range []struct {
+		name, extra string
+		allFail     bool
+		wantLevel   string
+		wantDrops   string
+	}{
+		{name: "effort sent", extra: low, wantLevel: "low"},
+		{name: "effort sent, thinking lost", extra: low + `,"thinking":{"type":"enabled","budget_tokens":2048}`, wantLevel: "low", wantDrops: "thinking_unsupported"},
+		{name: "effort lost", extra: high, wantDrops: "effort_unsupported"},
+		{name: "effort sent, all fail", extra: low, allFail: true, wantLevel: "low"},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%v", tc.name, stream), func(t *testing.T) {
+				gemUp := newGemini3TestUpstream(t, func(string, int) bool { return tc.allFail })
+				oaiUp := newOpenAITestUpstream(t, func(string, int) bool { return true })
+				off := false
+				cfg := config.DefaultConfig()
+				cfg.Providers["vertex"] = config.ProviderConfig{BaseURL: gemUp.srv.URL, APIKey: "test-key", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}, AutoDiscover: &off}
+				cfg.Providers["openai"] = config.ProviderConfig{BaseURL: oaiUp.srv.URL + "/v1", APIKey: "test-key", APIFormat: "openai", Models: []string{"gpt-4o"}, AutoDiscover: &off}
+				cfg.Routing.DefaultStrategy = "round-robin"
+				cfg.Routing.Failover = config.FailoverConfig{Enabled: true, MaxAttempts: 2, OnStatusCodes: []int{503}}
+				cfg.Routing.ModelFallbacks = map[string][]string{"gpt-4o": {"gemini-3.8-flash"}}
+				registry, err := providers.NewRegistry(cfg)
+				if err != nil {
+					t.Fatalf("creating registry: %v", err)
+				}
+				recDrops := &metadataDropsRecorder{}
+				srv := New(cfg, "", registry, pipeline.NewEngine(recDrops), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
+				releaseTestServer(t, srv)
+				srv.ready.Store(true)
+
+				rec := g3PostMessages(srv, fmt.Sprintf(`{"model":"gpt-4o","max_tokens":64,"stream":%v,%s,"messages":[{"role":"user","content":"hi"}]}`, stream, tc.extra), nil)
+				if (rec.Code == http.StatusOK) == tc.allFail {
+					t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+				}
+				if len(oaiUp.snapshot()) == 0 {
+					t.Fatal("the first model was not asked")
+				}
+				sent := gemUp.snapshot()
+				if len(sent) == 0 {
+					t.Fatal("the fallback model was not asked")
+				}
+				if level, _, _, _, _ := geminiThinkingDetails(sent[len(sent)-1].Body); level != tc.wantLevel {
+					t.Fatalf("fallback model got level %q, want %q", level, tc.wantLevel)
+				}
+				if got := strings.Join(rec.Header().Values("x-agentcc-translation-drops"), ","); got != tc.wantDrops {
+					t.Errorf("x-agentcc-translation-drops=%q, want %q", got, tc.wantDrops)
+				}
+				if got := recDrops.last(); got != tc.wantDrops {
+					t.Errorf("rc.Metadata[translation_drops]=%q, want %q", got, tc.wantDrops)
+				}
+			})
+		}
+	}
+}
+
 type capturedContextState struct {
 	intent          models.MessagesThinkingIntent
 	reasoningEffort string
