@@ -121,6 +121,7 @@ type Server struct {
 	managed                ManagedSettings
 	mcp                    *mcp.Server // nil when MCP is disabled (routes_mcp.go)
 	closeMCP               func()
+	mcpClientSignIn        bool // MCP clients can sign in with OAuth (routes_mcp_oauth.go)
 	a2aServer              *a2a.Server
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
@@ -2033,6 +2034,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
 			"catalog_enabled":         cfg.MCP.CatalogEnabled,
+			"client_oauth_enabled":    s.mcpClientSignIn, // served, not only switched on
 			"managed_servers_count":   len(cfg.MCP.ManagedServers),
 		},
 		"tools": map[string]interface{}{

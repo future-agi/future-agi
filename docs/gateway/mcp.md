@@ -261,9 +261,12 @@ Disabled feature APIs return `404` with `not_found`, before authentication where
 the route alone identifies the feature. Discovery and catalogue responses omit it.
 The Console reads runtime capabilities from `mcp-status.features` and fails closed:
 a capability the status does not report counts as off, and the Console never offers
-a disabled feature.
+a disabled feature. `client_oauth` there is on only when the platform's switch is on
+and the gateway serves the sign-in: `client_oauth_enabled` and `oauth.enabled`.
 
 Client OAuth still needs `mcp.oauth.enabled`, its issuer and public URL configured.
+The OAuth resource metadata then answers without a key, so that a client can read
+where to sign in.
 When client OAuth is OFF the gateway advertises no OAuth resource metadata and
 accepts no OAuth bearer grant at `/mcp`; MCP clients use personal gateway API keys.
 Static-credential apps, MCP servers, virtual servers, tool calls and the credential
