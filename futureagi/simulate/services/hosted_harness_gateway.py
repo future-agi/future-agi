@@ -16291,10 +16291,10 @@ def _surface_launch_labels(
     return {"environment_needs": ",".join(needs)} if needs else {}
 
 
-def _non_negative_int(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+def _non_negative_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    return value
+    return value if value >= 0 else None
 
 
 def _has_runner_error(doc: Mapping[str, Any]) -> bool:
