@@ -222,6 +222,47 @@ def test_booleans_give_yes_and_no():
     assert unit_to["a"] == "true" and unit_to["d"] == "false"
 
 
+def test_a_real_not_set_value_keeps_its_label_and_the_unset_bucket_is_qualified():
+    values = {f"r{i}": "Not set" for i in range(3)}
+    values.update({"n1": None, "n2": "", "a": "A"})
+    buckets, unit_to = grid_service.buckets_for(values)
+    labels = [b["label"] for b in buckets]
+    assert len(labels) == len(set(labels))
+    real = next(b for b in buckets if b["v"] == "Not set")
+    assert real["label"] == "Not set" and real["sessions"] == 3
+    unset = buckets[-1]
+    assert unset["v"] == "__unset__" and unset["is_unset"] is True
+    assert unset["label"] == "Not set (no value)" and unset["sessions"] == 2
+    assert unit_to["r0"] == "Not set" and unit_to["n1"] == "__unset__"
+
+
+def test_a_real_other_value_keeps_its_label_and_the_overflow_is_qualified():
+    values = {f"o{k}": "Other" for k in range(20)}
+    for i in range(10):
+        for k in range(12 - i):
+            values[f"u{i}-{k}"] = f"v{i}"
+    buckets, unit_to = grid_service.buckets_for(values)
+    labels = [b["label"] for b in buckets]
+    assert len(labels) == len(set(labels))
+    assert labels[0] == "Other" and buckets[0]["v"] == "Other"
+    assert buckets[0]["sessions"] == 20 and buckets[0]["is_other"] is False
+    overflow = buckets[-1]
+    assert overflow["v"] == "__other__" and overflow["is_other"] is True
+    assert overflow["label"] == "Other (rest)"
+    assert overflow["sessions"] == 5 + 4 + 3
+    assert unit_to["o0"] == "Other" and unit_to["u9-0"] == "__other__"
+
+
+def test_a_qualified_label_that_is_also_a_real_value_is_qualified_again():
+    values = {"a": "Not set", "b": "Not set (no value)", "c": None}
+    buckets, _ = grid_service.buckets_for(values)
+    labels = [b["label"] for b in buckets]
+    assert len(labels) == len(set(labels))
+    assert {"Not set", "Not set (no value)"} <= set(labels)
+    assert buckets[-1]["v"] == "__unset__"
+    assert buckets[-1]["label"] not in {"Not set", "Not set (no value)"}
+
+
 def test_value_keys_follow_the_axis_type():
     assert grid_service.value_key({"key": "plan", "type": "attribute"}) == "plan"
     assert grid_service.value_key({"key": "abc", "type": "eval"}) == "eval:abc"
@@ -496,6 +537,33 @@ def test_margins_hold_each_value_and_the_whole_topic(monkeypatch):
         "higher_is_better": True,
     }
     assert set(result["answer"]) == {"text", "kind", "x", "y"}
+
+
+def test_a_real_not_set_value_and_missing_values_stay_apart_in_the_grid(monkeypatch):
+    install(
+        monkeypatch,
+        units("ns", 70, 50, repo="Not set", agent="P")
+        + units("ms", 55, 30, agent="P")
+        + units("a", 60, 57, repo="A", agent="Q"),
+    )
+    result = run_grid()
+
+    values = result["x"]["values"]
+    assert values == ["Not set", "A", "Not set (no value)"]
+    assert len(values) == len(set(values))
+    pairs = [(c["x"], c["y"]) for c in result["cells"]]
+    assert len(pairs) == len(set(pairs)) == len(values) * len(result["y"]["values"])
+    margin_x = [m["v"] for m in result["margins"]["x"]]
+    assert len(margin_x) == len(set(margin_x))
+    assert [(m["v"], m["sessions"]) for m in result["margins"]["x"]] == [
+        ("Not set", 70),
+        ("A", 60),
+        ("Not set (no value)", 55),
+    ]
+    assert cell(result, "Not set", "P")["sessions"] == 70
+    assert cell(result, "Not set", "P")["value"] == round(50 / 70, 4)
+    assert cell(result, "Not set (no value)", "P")["sessions"] == 55
+    assert cell(result, "Not set (no value)", "P")["value"] == round(30 / 55, 4)
 
 
 def test_non_rate_measures_use_the_relative_cut(monkeypatch):
