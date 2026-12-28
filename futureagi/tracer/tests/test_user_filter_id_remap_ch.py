@@ -24,6 +24,7 @@ ALICE_DUPLICATE_OLD = "10000000-0000-4000-8000-000000000002"
 ALICE_NEW = "20000000-0000-5000-8000-000000000001"
 BOB = "30000000-0000-4000-8000-000000000003"
 CAROL = "40000000-0000-4000-8000-000000000004"
+ALICE_HASH = "hash-alice"
 
 SPANS = [
     ("trace-alice-before", ALICE_OLD),
@@ -47,6 +48,7 @@ def ch_client():
                 id UUID,
                 user_id String,
                 user_id_type Nullable(String),
+                user_id_hash Nullable(String),
                 _peerdb_is_deleted UInt8,
                 deleted UInt8,
                 _peerdb_version Int64
@@ -74,12 +76,12 @@ def ch_client():
         )
         client.execute(
             "INSERT INTO tracer_enduser "
-            "(id, user_id, user_id_type, _peerdb_is_deleted, deleted, _peerdb_version) "
-            "VALUES",
+            "(id, user_id, user_id_type, user_id_hash, _peerdb_is_deleted, deleted, "
+            "_peerdb_version) VALUES",
             [
-                (ALICE_OLD, "alice", None, 0, 0, 1),
-                (BOB, "bob", None, 0, 0, 1),
-                (CAROL, "carol", None, 0, 0, 1),
+                (ALICE_OLD, "alice", None, ALICE_HASH, 0, 0, 1),
+                (BOB, "bob", None, None, 0, 0, 1),
+                (CAROL, "carol", None, None, 0, 0, 1),
             ],
             types_check=True,
         )
@@ -103,11 +105,13 @@ def ch_client():
         yield client
 
 
-def _matching_traces(ch_client, filter_op: str, filter_value) -> set[str]:
+def _matching_traces(
+    ch_client, filter_op: str, filter_value, column_id: str = "user"
+) -> set[str]:
     where, params = ClickHouseFilterBuilder(table="spans").translate(
         [
             {
-                "column_id": "user",
+                "column_id": column_id,
                 "filter_config": {
                     "col_type": ClickHouseFilterBuilder.SYSTEM_METRIC,
                     "filter_type": "text",
@@ -141,3 +145,10 @@ def test_user_filter_keeps_users_with_or_without_a_remap_row(ch_client):
         "trace-bob",
         "trace-carol",
     }
+
+
+def test_user_id_hash_filter_finds_traces_under_every_remapped_id(ch_client):
+    assert (
+        _matching_traces(ch_client, "equals", ALICE_HASH, column_id="user_id_hash")
+        == ALICE_TRACES
+    )

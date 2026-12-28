@@ -18,6 +18,9 @@ from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
 )
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
 
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 EVAL_CONFIG_ID = "22222222-2222-4222-8222-222222222222"
@@ -361,6 +364,57 @@ def test_end_user_filter_expands_curated_and_remapped_ids_without_spans_subquery
     assert "graph_relation_end_user_id" in predicate
     assert "FROM spans" not in predicate
     assert plan.params["graph_filter_1_relation_project_id"] == PROJECT_ID
+
+
+@pytest.mark.unit
+def test_user_id_hash_filter_reads_end_users_without_spans_subquery():
+    hash_filter = {
+        "column_id": "user_id_hash",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "hash-abc",
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), hash_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    predicate = plan.predicates[0]
+    assert predicate.count("FROM end_users AS eu FINAL") == 1
+    assert "user_id_hash =" in predicate
+    assert "FROM spans" not in predicate
+    assert "hash-abc" in plan.params.values()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "column_id", sorted(ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS)
+)
+def test_every_end_user_string_column_compiles_on_the_exact_graph(column_id):
+    end_user_filter = {
+        "column_id": column_id,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": "value-1",
+        },
+    }
+
+    plan = compile_exact_graph_row_predicates(
+        [_time_filter(), end_user_filter],
+        project_id=PROJECT_ID,
+        observe_type="trace",
+    )
+
+    assert len(plan.predicates) == 1
+    assert "FROM end_users AS eu FINAL" in plan.predicates[0]
 
 
 @pytest.mark.unit

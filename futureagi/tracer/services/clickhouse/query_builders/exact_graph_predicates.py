@@ -556,11 +556,7 @@ def _compile_end_user_filter(
         ClickHouseFilterBuilderV2,
     )
 
-    dimension_column = {
-        "user": "user_id",
-        "user_id": "user_id",
-        "user_id_type": "user_id_type",
-    }[column_id]
+    dimension_column = ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS[column_id]
     filter_type = config.get("filter_type") or config.get("filterType") or "text"
     filter_op = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
     filter_value = config.get("filter_value", config.get("filterValue"))
@@ -770,7 +766,10 @@ def compile_exact_graph_row_predicates(
                     else tuple(annotation_label_ids)
                 ),
             )
-        elif not is_raw_attribute and column_id in {"user", "user_id", "user_id_type"}:
+        elif (
+            not is_raw_attribute
+            and column_id in ClickHouseFilterBuilderV2._ENDUSER_STRING_COLUMNS
+        ):
             relation_predicate, required, relation_params = _compile_end_user_filter(
                 column_id=column_id,
                 config=config,

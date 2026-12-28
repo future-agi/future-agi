@@ -1641,6 +1641,7 @@ class ClickHouseFilterBuilder:
         "user_id": "user_id",
         "user": "user_id",
         "user_id_type": "user_id_type",
+        "user_id_hash": "user_id_hash",
     }
 
     # Filter operation -> SQL operator
@@ -3673,12 +3674,6 @@ class ClickHouseFilterBuilder:
             return self.SYSTEM_METRIC
 
         return col_type
-
-    _ENDUSER_STRING_COLUMNS = {
-        "user_id": "user_id",
-        "user": "user_id",
-        "user_id_type": "user_id_type",
-    }
 
     # End-user dimension source for the user/user_id filter subquery. v1 reads
     # the legacy peerdb CDC `tracer_enduser` (id + _peerdb_is_deleted/deleted);

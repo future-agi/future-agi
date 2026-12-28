@@ -157,7 +157,13 @@ class UserIdFilterTests(unittest.TestCase):
             self.assertIn("FROM tracer_enduser", sql)
 
     def test_explicit_user_named_span_attributes_keep_raw_map_semantics(self):
-        for column_id in ("end_user_id", "user", "user_id", "user_id_type"):
+        for column_id in (
+            "end_user_id",
+            "user",
+            "user_id",
+            "user_id_type",
+            "user_id_hash",
+        ):
             with self.subTest(column_id=column_id):
                 b = self._build()
                 sql = b._build_condition(
@@ -294,6 +300,22 @@ class EndUserAndIdColumnFilterTests(unittest.TestCase):
         self.assertIn("FROM tracer_enduser", sql)
         self.assertIn("user_id_type IN", sql)
         self.assertEqual(b._params.get("col_1"), ("email", "phone"))
+
+    def test_user_id_hash_filter_resolves_via_end_users_table(self):
+        b = self._build()
+        sql = b._build_condition(
+            col_id="user_id_hash",
+            col_type=ClickHouseFilterBuilder.SYSTEM_METRIC,
+            filter_type="text",
+            filter_op="equals",
+            filter_value="hash-abc",
+        )
+        self.assertIsNotNone(sql)
+        self.assertIn("trace_id IN (", sql)
+        self.assertIn("FROM tracer_enduser", sql)
+        self.assertIn("user_id_hash =", sql)
+        self.assertNotIn("span_attr_str", sql)
+        self.assertEqual(b._params.get("col_1"), "hash-abc")
 
     def test_trace_id_in_multi_value(self):
         b = self._build()
