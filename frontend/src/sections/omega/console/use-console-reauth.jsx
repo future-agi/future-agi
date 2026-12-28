@@ -84,8 +84,15 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
   // The exchange still refused after a passed step-up. The step-up status does
   // not know that and would offer the prompt again.
   const promptIsUseless = useRef(false);
+  // The person opened the prompt before the status was here; it does not come
+  // a second time by itself.
+  const askedFor = useRef(false);
   const latest = useRef({});
-  latest.current = { open, mintAssertion, onConfirmed };
+  latest.current = {
+    promptsItself: open,
+    mintAssertion,
+    onConfirmed,
+  };
 
   const close = useCallback(() => {
     running.current?.abort();
@@ -96,12 +103,16 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
   useEffect(() => {
     if (!needed) return undefined;
     let over = false;
-    readWay().then((next) => {
-      if (over) return;
+    const learn = (next) => {
+      if (over || promptIsUseless.current) return;
       setKnown(next);
-      if (next.way === REAUTH_WAY.PROMPT && latest.current.open) {
-        setPrompt({ phase: "choose" });
-      }
+      // A prompt opened before this was known cannot help this session.
+      if (next.way !== REAUTH_WAY.PROMPT) close();
+    };
+    readWay().then((next) => {
+      learn(next);
+      if (over || askedFor.current || next.way !== REAUTH_WAY.PROMPT) return;
+      if (latest.current.promptsItself) setPrompt({ phase: "choose" });
     });
     // Back on this tab: another one may have confirmed this session, or added
     // a passkey, meanwhile.
@@ -113,8 +124,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
       } catch (error) {
         if (error?.state !== MINT_STATE.REAUTH) return;
         if (promptIsUseless.current) return;
-        const next = await readWay();
-        if (!over) setKnown(next);
+        learn(await readWay());
       }
     };
     document.addEventListener("visibilitychange", look);
@@ -123,6 +133,7 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
       document.removeEventListener("visibilitychange", look);
       close();
       promptIsUseless.current = false;
+      askedFor.current = false;
       setKnown(null);
     };
   }, [needed, close]);
@@ -173,7 +184,10 @@ export function useConsoleReauth({ needed, open, mintAssertion, onConfirmed }) {
   const { way, password, passkey } = known ?? ANY_METHOD();
   const copy = REAUTH_COPY[way];
   const act = {
-    [REAUTH_WAY.PROMPT]: () => setPrompt({ phase: "choose" }),
+    [REAUTH_WAY.PROMPT]: () => {
+      askedFor.current = true;
+      setPrompt({ phase: "choose" });
+    },
     [REAUTH_WAY.ADD_METHOD]: () =>
       window.open(
         paths.dashboard.settings.root,

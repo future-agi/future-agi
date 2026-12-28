@@ -167,6 +167,27 @@ const openConsole = async () => {
   expect(pageState()).toBe("connected");
   return posted;
 };
+// An answer the server holds back until it is released.
+const heldBack = () => {
+  let release;
+  const promise = new Promise((resolve) => {
+    release = (value) =>
+      act(async () => {
+        resolve(value);
+        await flush();
+        await flush();
+      });
+  });
+  return { promise, release };
+};
+const askForStepUp = () =>
+  post({
+    type: "embed.reauth",
+    protocol: "omega-embed/1",
+    doc: DOC,
+    request: "00112233445566778899aabbccddeeff",
+    reason: "commands.run",
+  });
 const typePassword = async (value) => {
   fireEvent.change(await screen.findByLabelText("Password"), {
     target: { value },
@@ -197,7 +218,12 @@ beforeEach(() => {
   axiosInstance.defaults.adapter = async (config) => {
     const path = new URL(config.url, "http://api.invalid").pathname;
     calls.push({ path, body: config.data ? JSON.parse(config.data) : null });
-    const response = { headers: {}, statusText: "", config, ...answer(path) };
+    const response = {
+      headers: {},
+      statusText: "",
+      config,
+      ...(await answer(path)),
+    };
     if (response.status < 400) return response;
     throw new AxiosError("refused", "ERR", config, {}, response);
   };
@@ -334,19 +360,57 @@ describe("the sign-in gets too old while the Console is open", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await post({
-      type: "embed.reauth",
-      protocol: "omega-embed/1",
-      doc: DOC,
-      request: "00112233445566778899aabbccddeeff",
-      reason: "commands.run",
-    });
+    await askForStepUp();
     await typePassword("right");
     await waitFor(() =>
       expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull(),
     );
     await hello();
     await waitFor(() => expect(keysIn(posted)).toHaveLength(2));
+  });
+
+  it("lets a confirmation go on when the list of methods arrives late", async () => {
+    server.fresh = true;
+    const status = heldBack();
+    server.status = status.promise;
+    await openConsole();
+    server.fresh = false;
+    const checked = heldBack();
+    const accept = server.stepUp;
+    server.stepUp = () => checked.promise;
+    await hello();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm it's you" }),
+    );
+    await typePassword("right");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+
+    await status.release(methods({ password: true }));
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    await checked.release(accept());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(callsTo(PASSWORD)).toHaveLength(1);
+    expect(screen.queryByTestId("omega-console-reauth-notice")).toBeNull();
+  });
+
+  it("stays closed when the person closed it before the list of methods arrived", async () => {
+    server.fresh = true;
+    const status = heldBack();
+    server.status = status.promise;
+    await openConsole();
+    server.fresh = false;
+    await hello();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm it's you" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await status.release(methods({ password: true }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen.getByTestId("omega-console-reauth-notice"),
+    ).toBeInTheDocument();
   });
 
   it("goes on by itself when another tab confirmed the session", async () => {
@@ -406,6 +470,53 @@ describe("a session that the prompt cannot help", () => {
     expect(logout).toHaveBeenCalledTimes(1);
     expect(location.pathname).toBe("/auth/jwt/login");
     expect(new URLSearchParams(location.search).get("returnTo")).toBe(ROUTE);
+  });
+
+  it.each([
+    ["single sign-on", refusal(403, "saml_scoped_session"), ORGANIZATION],
+    [
+      "support",
+      refusal(403, "support_session"),
+      "A support session can't open Omega Console",
+    ],
+    ["no method", methods({}), "Add a passkey to open Omega Console"],
+  ])(
+    "closes a prompt opened before the server named the session (%s)",
+    async (_name, late, title) => {
+      const status = heldBack();
+      server.status = status.promise;
+      renderPage();
+      listen();
+      await hello();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Confirm it's you" }),
+      );
+      expect(await screen.findByLabelText("Password")).toBeInTheDocument();
+
+      await status.release(late);
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    },
+  );
+
+  it("keeps saying so when the list of methods arrives after the useless step-up", async () => {
+    const status = heldBack();
+    server.status = status.promise;
+    server.stepUp = () => ({ status: 200, data: {} });
+    renderPage();
+    listen();
+    await hello();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Confirm it's you" }),
+    );
+    await typePassword("right");
+    expect(await screen.findByText(ORGANIZATION)).toBeInTheDocument();
+
+    await status.release(methods({ password: true }));
+    expect(screen.getByText(ORGANIZATION)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Confirm it's you" }),
+    ).toBeNull();
   });
 
   it("says the same when the step-up passed and the exchange still refuses", async () => {
