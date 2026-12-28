@@ -253,12 +253,13 @@ def shape_silent(
     note = None
     state = "ok"
     if lead:
+        errors = lead["errors"]
         answer_ = answer(
             [
                 strong(lead["name"]),
                 " · ",
                 strong(f"{pct(lead['signal_rate'])} {signal_noun(labels[chosen])}"),
-                " · 0 errors",
+                f" · {errors} error{'' if errors == 1 else 's'}",
             ],
             value=lead["signal_rate"],
             tone="bad",

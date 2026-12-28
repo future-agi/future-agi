@@ -959,6 +959,24 @@ def test_without_the_rows_read_the_page_runs_the_shared_rule(
     ), asked
 
 
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_without_the_rows_read_a_rate_exactly_ten_points_over_counts(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """6 of 40 re-asked (15%) against 10 of the 200 units in scope (5%):
+    exactly +10 points, which the shared rule counts on the page too."""
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        monkeypatch.setattr(topic_detail, "_analytics_row", lambda ctx: None)
+    promo = make_topic(observe_project, "Promo code")
+    add_facts(observe_project, promo, 6, signals={"reasked": 1})
+    add_facts(observe_project, promo, 34, signals={"reasked": 0})
+    add_facts(observe_project, None, 4, signals={"reasked": 1}, lens="want")
+    add_facts(observe_project, None, 156, signals={"reasked": 0}, lens="want")
+
+    assert read(observe_project, promo)["topic"]["silent_failure"] is True
+
+
 # ─── Incidence ───────────────────────────────────────────────────────────────
 PROMPT = {
     "key": "prompt_version",

@@ -565,10 +565,11 @@ MIN_N = 30
 
 def silent_on(n: int, errored: int, rate: float, base: float) -> bool:
     """Whether one signal at ``rate`` makes ``n`` units with ``errored``
-    of them erroring a silent failure against the baseline ``base``."""
+    of them erroring a silent failure against the baseline ``base``. A rate
+    exactly on an edge (2x, or +10 points) counts, float noise aside."""
     if n < MIN_N or errored / n > SILENT_MAX_ERRORS:
         return False
-    return rate >= SILENT_LIFT * base and rate >= base + SILENT_POINTS
+    return rate >= SILENT_LIFT * base - 1e-9 and rate >= base + SILENT_POINTS - 1e-9
 
 
 def handoff_expected(expected_handoff: bool, signal: str) -> bool:

@@ -592,6 +592,9 @@ def test_the_silent_rule_at_its_edges():
     # And 10 points above it: 14% on 4%.
     assert measures.silent_on(100, 0, 0.15, 0.04)
     assert not measures.silent_on(100, 0, 0.13, 0.04)
+    # Exactly on an edge counts, float noise aside (0.05 + 0.10 > 0.15).
+    assert measures.silent_on(100, 0, 0.15, 0.05)
+    assert measures.silent_on(100, 0, 0.22, 0.11)
     # The list's rows read the same rule off their counts.
     assert analytics.silent_signal(_group(100, 2, reasked=35), BASE_11) == "reasked"
     assert analytics.silent_signal(_group(100, 3, reasked=35), BASE_11) is None

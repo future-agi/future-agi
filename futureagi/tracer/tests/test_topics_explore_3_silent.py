@@ -77,6 +77,9 @@ def test_the_silent_rule():
     low = {**BASE, "reasked": 0.04}
     assert is_silent(_row(100, reasked=15), "reasked", low)
     assert not is_silent(_row(100, reasked=13), "reasked", low)
+    # Exactly on an edge counts: 15% on 5% (+10 points), 22% on 11% (2x).
+    assert is_silent(_row(100, reasked=15), "reasked", {**BASE, "reasked": 0.05})
+    assert is_silent(_row(100, reasked=22), "reasked", BASE)
 
 
 def test_the_view_title_is_the_registrys():
@@ -104,7 +107,9 @@ def test_explore_and_the_list_agree_on_silent():
     assert by_id["a"]["error_rate"] == pytest.approx(0.01)
     assert by_id["b"]["silent"] is False
     assert by_id["b"]["no_errors"] is True
-    assert out["answer"]["text"].startswith("A · 40% re-asked")
+    # The answer gives the lead's own error count, the one its row carries.
+    assert by_id["a"]["errors"] == 1
+    assert out["answer"]["text"] == "A · 40% re-asked · 1 error"
 
     def listed(row):
         group = {"n": row["n"], "errored": row["err"], "s_reasked": row["reasked"]}
