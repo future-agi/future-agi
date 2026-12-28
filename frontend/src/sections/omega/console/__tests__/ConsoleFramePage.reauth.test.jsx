@@ -58,6 +58,7 @@ const PASSWORD = "/accounts/step-up/password/";
 const PASSKEY_OPTIONS = "/accounts/step-up/passkey/options/";
 const PASSKEY = "/accounts/step-up/passkey/";
 const STATUS = "/accounts/step-up/status/";
+const REFRESH = "/accounts/token/refresh/";
 const ROUTE = "/dashboard/console/memory?tab=facts";
 
 const refusal = (status, code, message = "Refused") => ({
@@ -93,6 +94,7 @@ const answer = (path) => {
       : server.refusal;
   }
   if (path === STATUS) return server.status;
+  if (path === REFRESH) return { status: 200, data: { access: "renewed" } };
   if (path === PASSKEY_OPTIONS)
     return { status: 200, data: { challenge: "abc", session_id: "s1" } };
   if (path === PASSWORD || path === PASSKEY) return server.stepUp();
@@ -486,8 +488,14 @@ describe("the sign-in gets too old while the Console is open", () => {
   });
 });
 
-describe("a session that really ended", () => {
+// Most sessions that ended never get here: the host's axios instance opens the
+// sign-in page itself. This is the one it renewed and the exchange still refuses.
+describe("a renewed session that the exchange still refuses", () => {
+  afterEach(() => localStorage.clear());
+
   it("offers a sign-in that comes back to the Console, and no prompt", async () => {
+    localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("fai_refresh_cookie", "1");
     server.refusal = refusal(401, "authentication_failed");
     renderPage();
     listen();
@@ -496,6 +504,8 @@ describe("a session that really ended", () => {
     expect(
       await screen.findByText("Your Future AGI session has ended"),
     ).toBeInTheDocument();
+    expect(callsTo(REFRESH)).toHaveLength(1);
+    expect(callsTo(EXCHANGE)).toHaveLength(2);
     expect(callsTo(STATUS)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
