@@ -199,7 +199,7 @@ describe("Check it", () => {
     state.query = loaded({ ...data, result });
     renderPage();
     fireEvent.click(
-      screen.getByRole("button", { name: "Model & provider, Not checked" }),
+      screen.getByRole("button", { name: "Model & provider, Possible" }),
     );
     const popover = screen.getByTestId("why-chip-popover");
     const button = within(popover).getByRole("button", { name: "Check it" });
