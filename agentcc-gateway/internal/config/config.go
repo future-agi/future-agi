@@ -1159,7 +1159,7 @@ type ServerConfig struct {
 	// maxOrgInFlightBodyBytesSet: the file or the environment gave it.
 	maxOrgInFlightBodyBytesSet bool
 	// MaxWaitingBodies is how many large request bodies of model calls wait for
-	// their turn to be decoded, for up to 10 s, and at most half of
+	// their turn to be decoded, for up to 30 s, and at most half of
 	// MaxInFlightCeiling. As many as the CPUs less one, at least one, are decoded at
 	// once, so that the checks of the other calls stay fast. The next one gets 503
 	// with Retry-After: 1, or takes the place of an organization that has more

@@ -1317,9 +1317,10 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 
 - This is for bodies over 16 KiB of chat completions, completions, responses, messages, embeddings, batches, token counts, rerank, search, assistants, threads, vector stores and Google's `generateContent`, `countTokens` and `embedContent`. A smaller body never waits here.
 - The next turn goes to the organization whose bodies cost least so far. A body costs its size, or its time when it was slow. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
-- A body waits up to 10 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
+- A body waits up to 30 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
 - At most 512 bodies wait, and at most half of the most requests that the gateway takes at once: `server.max_in_flight` when you set it, else half as many again as its default. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
-- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than a quarter of a second lets the next one in.
+- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than five seconds lets the next one in.
+- A much smaller body does not wait for the end of a large one. When a body has had its turn for a quarter of a second, one of at most a tenth of its size gets a turn beside it. At most two bodies have such a turn at once.
 - An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them.
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 
@@ -1330,7 +1331,7 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 To decode, check and encode a large answer is work for the CPU too. The gateway works on as many large answers at once as it has CPUs. The others wait for their turn, in one line with the large request bodies.
 
 - The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
-- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
+- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for five seconds, and then to the smallest.
 - The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
 - In a streamed answer, only an event of more than 64 KiB takes a turn, to be decoded.
 - Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.

@@ -240,7 +240,7 @@ func TestSmallOnesLeaveTheMostToTheLargeOnes(t *testing.T) {
 	}
 }
 
-// A large body that has waited for half of its time goes before older and cheaper
+// A large body that has waited for five seconds goes before older and cheaper
 // answers of its tenant, and is not refused.
 func TestALateBodyGoesBeforeOlderAnswers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
