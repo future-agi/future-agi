@@ -592,6 +592,10 @@ class TracePropertiesResponseSerializer(serializers.Serializer):
 class TraceEvalNamesQuerySerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     eval_id = serializers.UUIDField(required=False)
+    eval_ref = serializers.UUIDField(
+        required=False,
+        help_text="A CustomEvalConfig id or an EvalTemplate id.",
+    )
     name = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=False
     )

@@ -206303,6 +206303,10 @@ export const TracerTraceCompareTracesBody = zod.object({
 export const TracerTraceGetEvalNamesQueryParams = zod.object({
   project_id: zod.guid(),
   eval_id: zod.guid().optional(),
+  eval_ref: zod
+    .guid()
+    .optional()
+    .describe("A CustomEvalConfig id or an EvalTemplate id."),
   name: zod.string().optional(),
 });
 
@@ -209588,6 +209592,10 @@ export const TracerUserAlertsListMonitorsQueryParams = zod.object({
   project_id: zod.array(zod.guid()).optional(),
   status: zod.array(zod.enum(["triggered", "healthy"])).optional(),
   metric_type: zod.array(zod.string().min(1)).optional(),
+  eval_template_id: zod
+    .guid()
+    .optional()
+    .describe("Only evaluation monitors on a config of this eval template."),
   sort_by: zod.string().min(1).optional(),
   sort_direction: zod.enum(["asc", "desc"]).optional(),
 });

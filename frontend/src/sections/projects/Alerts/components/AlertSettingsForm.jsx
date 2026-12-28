@@ -46,31 +46,9 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useAlertStore } from "../store/useAlertStore";
 import { useAlertSheetView } from "../store/useAlertSheetView";
 import { useOrganization } from "src/contexts/OrganizationContext";
+import { isUUID } from "src/utils/utils";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-
-export function matchPrefillEvaluation(evaluations, prefillMetric) {
-  if (!Array.isArray(evaluations) || !prefillMetric) return null;
-  const target = String(prefillMetric).trim();
-  if (!target) return null;
-  const byId = evaluations.find(
-    (evaluation) => evaluation?.id && String(evaluation.id) === target,
-  );
-  if (byId) return byId;
-  const lower = target.toLowerCase();
-  return (
-    evaluations.find((evaluation) => {
-      const candidates = [
-        evaluation?.name,
-        evaluation?.eval_template_name,
-        evaluation?.template_name,
-      ];
-      return candidates.some(
-        (val) => typeof val === "string" && val.trim().toLowerCase() === lower,
-      );
-    }) || null
-  );
-}
 
 export function buildAlertPreviewPayload({
   name,
@@ -259,18 +237,36 @@ export default function AlertSettingsForm({
     enabled: Boolean(observeId && metricType === "evaluation_metrics"),
   });
 
+  const { data: prefillEvaluations } = useQuery({
+    queryKey: ["observe-evaluations", observeId, "ref", prefillMetric],
+    queryFn: () =>
+      axios.get(endpoints.project.getTraceEvals(), {
+        params: {
+          project_id: observeId,
+          eval_ref: prefillMetric,
+        },
+      }),
+    select: (res) => res?.data?.result,
+    enabled: Boolean(
+      observeId &&
+        metricType === "evaluation_metrics" &&
+        !openSheetView &&
+        isUUID(prefillMetric),
+    ),
+  });
+
   useEffect(() => {
     if (
       openSheetView ||
       metricType !== "evaluation_metrics" ||
       !prefillMetric ||
       metric ||
-      !Array.isArray(expandedEvaluations) ||
-      expandedEvaluations.length === 0
+      !Array.isArray(prefillEvaluations) ||
+      prefillEvaluations.length !== 1
     ) {
       return;
     }
-    const matched = matchPrefillEvaluation(expandedEvaluations, prefillMetric);
+    const [matched] = prefillEvaluations;
     if (matched?.id) {
       setValue("metric", matched.id, { shouldValidate: true });
       setPrefillMetric?.("");
@@ -281,7 +277,7 @@ export default function AlertSettingsForm({
     prefillMetric,
     setPrefillMetric,
     metric,
-    expandedEvaluations,
+    prefillEvaluations,
     setValue,
   ]);
 

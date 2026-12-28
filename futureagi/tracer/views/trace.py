@@ -3589,6 +3589,10 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if eval_id := query.get("eval_id"):
                 project_configs = project_configs.filter(pk=eval_id)
+            if eval_ref := query.get("eval_ref"):
+                project_configs = project_configs.filter(
+                    Q(pk=eval_ref) | Q(eval_template_id=eval_ref)
+                )
             project_config_ids = [
                 str(cid) for cid in project_configs.values_list("id", flat=True)
             ]
