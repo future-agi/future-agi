@@ -47,16 +47,16 @@ func TestManagedAccountingFailureBeforeOutput(t *testing.T) {
 				status, body, _ := sendManaged(t, g, surface, decoratedModel, true, false, nil)
 				spent, held := settledAccount(t, g)
 				// A start whose connection drops once the upstream has it got
-				// no answer at all: it is charged at its own hold.
+				// no answer at all: it is charged without one.
 				// A start the upstream ended with an error or a clean
 				// close carries the upstream's status and stays void.
 				if kind == "drop" {
 					recs := g.outbox("org-m")
 					if status != 502 || held != 0 || spent <= 0 || len(recs) != 1 {
-						t.Fatalf("status=%d spent=%d held=%d records=%v body=%s; want a 502 charged at its hold", status, spent, held, recs, body)
+						t.Fatalf("status=%d spent=%d held=%d records=%v body=%s; want a 502 that is charged", status, spent, held, recs, body)
 					}
-					if rec := recs[0]; rec["kind"] != "spend" || rec["billed_micros"] != rec["hold_micros"] || rec["billed_micros"] != fmt.Sprint(spent) || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
-						t.Errorf("failure record=%v; want one spend at the start's own hold, catalog_max", rec)
+					if rec := recs[0]; rec["kind"] != "spend" || rec["billed_micros"] != fmt.Sprint(unansweredCharge(surface)) || rec["billed_micros"] != fmt.Sprint(spent) || rec["cost_source"] != "catalog_max" || rec["usage_estimated"] != "1" {
+						t.Errorf("failure record=%v; want one spend of %d, catalog_max", rec, unansweredCharge(surface))
 					}
 					return
 				}

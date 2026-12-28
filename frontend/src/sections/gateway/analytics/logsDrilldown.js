@@ -1,5 +1,9 @@
 import { paths } from "src/routes/paths";
-import { BILLING_MODE_LABELS, providerLabel } from "../utils/providerLabel";
+import {
+  BILLING_MODE_LABELS,
+  MANAGED_PROVIDER_LABEL,
+  isManagedMode,
+} from "../utils/providerLabel";
 import { ERROR_CATEGORIES } from "../logs/enforcement";
 
 export const REFUSED_TOOL_CALLS_LABEL = "Refused tool calls";
@@ -55,8 +59,11 @@ export function buildLogsDrilldown({
       return ["error_category", "denied"];
     }
     if (key === "billing_mode") value = billingValue(value);
-    if (key === "provider")
-      value = providerLabel(value, billingValue(dimensions.billing_mode));
+    if (
+      key === "provider" &&
+      isManagedMode(billingValue(dimensions.billing_mode))
+    )
+      value = MANAGED_PROVIDER_LABEL;
     return [key, value];
   });
   const scoped =

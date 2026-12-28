@@ -224,12 +224,16 @@ const (
 // gets the 403 guardrail_error, which names the check. With no result it
 // does nothing and allocates nothing.
 func setGuardrailOutcomeHeaders(h http.Header, rc *models.RequestContext) {
-	if len(rc.GuardrailResults) == 0 {
+	shown := func(r models.GuardrailResult) bool { return !r.LogOnly }
+	if !slices.ContainsFunc(rc.GuardrailResults, shown) {
 		return
 	}
 	action := "log"
 	names := make([]string, 0, len(rc.GuardrailResults))
 	for _, r := range rc.GuardrailResults {
+		if !shown(r) {
+			continue
+		}
 		switch r.Action {
 		case "block":
 			return

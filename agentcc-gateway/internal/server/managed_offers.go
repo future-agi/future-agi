@@ -45,7 +45,7 @@ func managedOffer(l catalog.Listing, org *tenant.OrgConfig, now time.Time, optIn
 func offerEndpoints(l catalog.Listing, v *eligibility.Verdict) []catalog.Endpoint {
 	set := v.EndpointSet(eligibility.MaxEndpointSet)
 	if len(l.Model.Endpoints) == 0 {
-		return []catalog.Endpoint{{Source: l.Source, Prices: l.Model.Prices}}
+		return []catalog.Endpoint{{Source: l.Source, Prices: l.Model.Prices, PriceTiers: l.Model.PriceTiers}}
 	}
 	out := make([]catalog.Endpoint, 0, len(set))
 	for _, e := range set {
@@ -63,7 +63,7 @@ func accessOffer(cm *catalog.CanonicalModel, org *tenant.OrgConfig, now time.Tim
 	id := ""
 	for _, l := range cm.Listings {
 		v, ok := managedOffer(l, org, now, true, handlers...)
-		if !ok {
+		if !ok || len(handlers) > 0 && handlers[0] != nil && handlers[0].isModelShutDown(org, l.ProviderID, l.Model.ID) {
 			continue
 		}
 		allowed = append(allowed, l)

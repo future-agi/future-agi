@@ -22,6 +22,7 @@ const (
 type Descriptor struct {
 	id         ToolID
 	policyName string
+	group      string
 	kind       Kind
 }
 type Snapshot struct {
@@ -29,6 +30,7 @@ type Snapshot struct {
 	generation   uint64
 	tools        []Descriptor
 	declarations []*nativeNode
+	named        []Named
 	root         *nativeNode
 }
 type NativeToolRequest interface {
@@ -44,6 +46,7 @@ type NativeRequest struct {
 	generation uint64
 	schema     ComputerUseSchema
 	required   models.ComputerUseRequirement
+	stored     func(id string) []byte
 }
 
 var errNative = errors.New("native tool request cannot be validated")
@@ -58,6 +61,12 @@ func Responses(body []byte) *NativeRequest {
 	r.rebuild(body)
 	return r
 }
+
+// ContinuesStored gives r the way to a response that the gateway keeps for its
+// caller, nil for one it does not have. A request that continues it brings the results
+// of its calls.
+func (r *NativeRequest) ContinuesStored(stored func(id string) []byte) { r.stored = stored }
+
 func Gemini(body []byte, model string, stream bool) *NativeRequest {
 	r := &NativeRequest{protocol: models.NativeGenAI, model: model, stream: stream}
 	r.rebuild(body)
@@ -78,7 +87,11 @@ func (r *NativeRequest) rebuild(body []byte) {
 func (d Descriptor) ID() ToolID         { return d.id }
 func (d Descriptor) PolicyName() string { return d.policyName }
 func (d Descriptor) Kind() Kind         { return d.kind }
-func (s Snapshot) Len() int             { return len(s.tools) }
+
+// Group is the type of a tool that has a name of its own beside it, "" for none: a
+// policy that names the type covers every such tool, as on chat.
+func (d Descriptor) Group() string { return d.group }
+func (s Snapshot) Len() int        { return len(s.tools) }
 func (s Snapshot) Tool(i int) (Descriptor, bool) {
 	if i < 0 || i >= len(s.tools) {
 		return Descriptor{}, false
@@ -131,6 +144,31 @@ func (r *NativeRequest) ApplyChecks() error {
 	}
 	return nil
 }
+
+// UnwrittenDescriptions is the view's (requestview.View.UnwrittenDescriptions).
+func (r *NativeRequest) UnwrittenDescriptions() []int {
+	if r == nil || r.view == nil {
+		return nil
+	}
+	return r.view.UnwrittenDescriptions()
+}
+
+// SentFields is the view's (requestview.View.SentFields).
+func (r *NativeRequest) SentFields() (sent models.SentFields) {
+	if r != nil && r.view != nil {
+		sent = r.view.SentFields()
+	}
+	return sent
+}
+
+// WrittenDescriptions is the view's (requestview.View.WrittenDescriptions).
+func (r *NativeRequest) WrittenDescriptions() (before, after []models.ToolFunction) {
+	if r == nil || r.view == nil {
+		return nil, nil
+	}
+	return r.view.WrittenDescriptions()
+}
+
 func (r *NativeRequest) ToolSnapshot(ctx context.Context) (Snapshot, error) {
 	if r == nil || r.view == nil || ctx.Err() != nil {
 		return Snapshot{}, errNative
@@ -151,12 +189,12 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	}
 	wanted := make(map[ToolID]bool, len(keep))
 	for _, id := range keep {
-		if id == 0 || int(id) > len(s.tools) || wanted[id] {
+		if id == 0 || int(id) > len(s.tools)+len(s.named) || wanted[id] {
 			return errNative
 		}
 		wanted[id] = true
 	}
-	if len(wanted) == len(s.tools) {
+	if len(wanted) == len(s.tools)+len(s.named) {
 		return nil
 	}
 	// Without the accepted schema's reference semantics a required declaration
@@ -164,21 +202,27 @@ func (r *NativeRequest) ApplyToolFilter(ctx context.Context, s Snapshot, keep []
 	if r.required.Required {
 		return errNative
 	}
-	removed := map[*nativeNode]bool{}
-	functions := map[string]bool{}
+	removed, replaced := map[*nativeNode]bool{}, map[*nativeNode]string{}
+	if !s.withoutNames(wanted, removed, replaced) {
+		return errNative
+	}
+	stays := retained{functions: map[string]bool{}, builtins: map[string]bool{}, removed: map[string]bool{}}
 	for i, d := range s.tools {
 		if !wanted[d.id] {
-			removed[s.declarations[i]] = true
+			removed[s.declarations[i]], stays.removed[d.policyName] = true, true
 		} else if d.kind == Function {
 			// Builtin policy aliases are not Function reference identities.
-			functions[d.policyName] = true
+			stays.functions[d.policyName] = true
+		} else if d.kind == Builtin {
+			stays.builtins[d.policyName] = true
 		}
 	}
-	if nativeReferences(r.protocol, s.root, functions) {
+	// A name that a server's entry loses is no declaration that something refers to.
+	if len(stays.removed) > 0 && nativeReferences(r.protocol, s.root, stays, r.stored) {
 		return errNative
 	}
 	body := r.view.Body()
-	candidate, ok := filterNative(body, s.root, removed)
+	candidate, ok := filterNative(body, s.root, removed, replaced)
 	if !ok || ctx.Err() != nil {
 		return errNative
 	}

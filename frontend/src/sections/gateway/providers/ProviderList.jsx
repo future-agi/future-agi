@@ -1,4 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -34,6 +40,8 @@ import {
 } from "./hooks/useGatewayConfig";
 import {
   formatProviderTestError,
+  formatTestTime,
+  isProviderTestLimit,
   summarizeProviderRowTestResult,
   useTestProviderCredential,
 } from "./hooks/useTestProviderCredential";
@@ -54,8 +62,13 @@ import {
 import { GATEWAY_MONO } from "../utils/fonts";
 import { apiFormatLabel } from "./utils";
 
+const CENTRED_CELL = { alignContent: "center" };
+const CENTRED_COLUMNS = { cellStyle: CENTRED_CELL };
+const CELL_BORDERS = 2;
+
 // A grid cell's monospace text at the FA s2 token (cellStyle is plain CSS).
 const MONO_CELL = {
+  ...CENTRED_CELL,
   fontFamily: GATEWAY_MONO,
   fontSize: typography.s2.fontSize,
 };
@@ -158,7 +171,8 @@ function StatusCell({ data, context }) {
         flexDirection: "column",
         alignItems: "flex-start",
         justifyContent: "center",
-        height: "100%",
+        minHeight: ROW_HEIGHT.twoLine - CELL_BORDERS,
+        py: 0.75,
         gap: 0.35,
       }}
     >
@@ -167,6 +181,7 @@ function StatusCell({ data, context }) {
           component="span"
           data-testid={`test-result-${data.name}`}
           title={testResult.detail}
+          sx={{ display: "flex", maxWidth: "100%" }}
         >
           <GatewayStatusChip
             tone={testResult.ok ? "healthy" : "error"}
@@ -180,9 +195,7 @@ function StatusCell({ data, context }) {
         <Typography
           typography="s3"
           color="text.secondary"
-          noWrap
-          title={data.statusReason}
-          sx={{ maxWidth: "100%" }}
+          sx={{ maxWidth: "100%", lineHeight: 1.3, whiteSpace: "normal" }}
         >
           {data.statusReason}
         </Typography>
@@ -246,6 +259,7 @@ function ActionsCell({ data, context }) {
 
   return (
     <Box
+      data-row-controls=""
       sx={{ display: "flex", alignItems: "center", height: "100%", gap: 0.5 }}
     >
       {canWrite ? (
@@ -370,15 +384,17 @@ export default function ProviderList({
       } catch (err) {
         const ms = Math.max(1, Math.round(performance.now() - started));
         const detail = formatProviderTestError(err);
-        setTestResults((prev) => ({
-          ...prev,
-          [row.name]: {
-            ok: false,
-            ms,
-            label: `Check failed · ${ms}ms`,
-            detail,
-          },
-        }));
+        // Over the limit nothing was tested, so the row keeps what it says.
+        if (!isProviderTestLimit(err))
+          setTestResults((prev) => ({
+            ...prev,
+            [row.name]: {
+              ok: false,
+              ms,
+              label: `Check failed · ${formatTestTime(ms)}`,
+              detail,
+            },
+          }));
         enqueueSnackbar(`${row.displayName}: ${detail}`, {
           variant: "warning",
         });
@@ -404,6 +420,7 @@ export default function ProviderList({
         headerName: "Status (24 h)",
         field: "status",
         cellRenderer: StatusCell,
+        autoHeight: true,
         minWidth: 110,
         flex: 1.1,
       },
@@ -434,6 +451,8 @@ export default function ProviderList({
       {
         colId: "requests",
         headerName: "Requests (24 h)",
+        headerTooltip:
+          "Your organization's own requests to this provider, also those that failed here and that a fallback answered.",
         field: "requests",
         valueFormatter: ({ value }) => formatCount(value),
         ...NUMERIC,
@@ -503,6 +522,16 @@ export default function ProviderList({
     ],
   );
 
+  // The table keeps its drawn cells when only its context changes, so a running
+  // test and its result are drawn here.
+  const gridApi = useRef(null);
+  useEffect(() => {
+    gridApi.current?.refreshCells?.({
+      columns: ["status", "actions"],
+      force: true,
+    });
+  }, [gridContext]);
+
   const confirmRemove = () => {
     const target = removeTarget;
     const close = () => {
@@ -568,6 +597,7 @@ export default function ProviderList({
               rowData={shown}
               loading={loading}
               columnDefs={columnDefs}
+              defaultColDef={CENTRED_COLUMNS}
               context={gridContext}
               stateKey="gateway-providers-v2"
               getRowId={(p) => p.data.id}
@@ -575,7 +605,13 @@ export default function ProviderList({
                 if (fromControl(event)) return;
                 setOpenId(event.data.id);
               }}
+              // More of the page follows below, so the list grows with its rows.
+              height="auto"
+              domLayout="autoHeight"
               rowHeight={ROW_HEIGHT.twoLine}
+              onGridReady={(event) => {
+                gridApi.current = event.api;
+              }}
               onGridSizeChanged={measureOverflow}
               onFirstDataRendered={measureOverflow}
               scrollCue

@@ -1,0 +1,17 @@
+case_key: build_from_scratch
+name: Build-from-scratch environment design (electronics returns desk)
+tiers:
+- full
+runner: design
+flow:
+  name: cert-returns-desk
+  modality: chat
+  requirements: 'Build a chat support simulation environment for an online electronics returns desk. Tables:
+    customers, orders, returns. Tools: lookup_order, create_return, issue_refund. Policy: 30-day return
+    window (45 days for VIP); orders over 500 USD require inspection.'
+authorization: futureagi
+expect:
+  outcome: completed
+known_issue:
+  url: https://github.com/future-agi/future-agi/issues/14912
+  reason: build_from_scratch_design_proposal_continue

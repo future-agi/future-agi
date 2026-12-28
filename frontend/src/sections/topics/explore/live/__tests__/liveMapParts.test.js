@@ -33,6 +33,7 @@ import {
   cardSpot,
   clickGate,
   dotLayers,
+  flightTarget,
   floorFade,
   groupCount,
   labelCandidates,
@@ -282,12 +283,33 @@ describe("colour by", () => {
     });
     const other = marks.find((m) => m.id === "other");
     expect(other.tip).toBe("Fits no group yet · 100 runs");
+    const recent = marks.find((m) => m.id === "recent");
+    expect(recent.tip).toContain("next to its group within about 15 minutes");
+    // Compare's rings say what all sessions did beside the groups' changes.
+    const before = (extra) =>
+      legendMarks({
+        groups,
+        lens: "want",
+        scale,
+        theme,
+        compare: true,
+        ...extra,
+      }).find((m) => m.id === "before").label;
+    expect(before({ allChange: "all runs +65%" })).toBe(
+      "Before · all runs +65%",
+    );
+    expect(before()).toBe("Before");
     const did = groups.map((g) => ({
       ...g,
       topic: { ...g.topic, region: "failed_quietly" },
     }));
     const regions = legendMarks({ groups: did, lens: "did", scale, theme });
-    expect(regions[0]).toMatchObject({ label: "Failed quietly" });
+    // Of whole groups: the map's answer counts sessions under those words.
+    expect(regions[0]).toMatchObject({
+      label: "Groups where many failed quietly",
+    });
+    expect(regions[0].tip).toContain("many sessions failed");
+    expect(regions[0].tip).toContain("not all of them");
   });
 });
 
@@ -1034,6 +1056,32 @@ describe("camera", () => {
     expect(now.y).toBeCloseTo(200);
     expect(centred.zoom).toBeGreaterThan(1);
   });
+
+  it("flies to where three in four of the dots are, not to the halo", () => {
+    // Twelve dots 100 px apart, whose halo is drawn at most 74 px wide.
+    const points = Array.from({ length: 12 }, (_, i) => ({
+      x: 100 * i,
+      y: 50,
+      lobeId: i >= 8 ? "fail" : null,
+    }));
+    const group = { x: 550, y: 50, radius: 74, points, rings: [] };
+    expect(flightTarget(group)).toEqual({
+      x: 600,
+      y: 50,
+      radius: 408,
+      share: 0.42,
+    });
+    // The room round them grows with the map: the same flight at any zoom.
+    expect(flightTarget(group, null, 3).radius).toBe(424);
+    // A failing part of its own is seen alone; one spread through its group
+    // with the whole group.
+    const ring = { lobe: { id: "fail" }, x: 1000, y: 50, r: 154 };
+    const alone = flightTarget({ ...group, rings: [ring] }, "fail");
+    expect(alone).toEqual({ x: 1000, y: 50, radius: 108, share: 0.3 });
+    const loose = { ...ring, r: 8, scattered: true };
+    const both = flightTarget({ ...group, rings: [loose] }, "fail");
+    expect(both).toEqual({ x: 1000, y: 50, radius: 708, share: 0.42 });
+  });
 });
 
 it("draws the Map tile from the map's own groups", () => {
@@ -1056,14 +1104,21 @@ it("offers What the AI did on the map, with what each grouping holds", () => {
     lenses: [{ id: "want" }, { id: "did", map_only: true }],
   };
   const groupings = mapGroupings(
-    [{ id: "want", label: "What users want" }],
+    [
+      { id: "want", label: "What users want" },
+      { id: "feel", label: "How users feel" },
+    ],
     config,
   );
-  expect(groupings.map((g) => g.id)).toEqual(["want", "did"]);
+  expect(groupings.map((g) => g.id)).toEqual(["want", "feel", "did"]);
   expect(groupings[0].detail).toBe(
     "Groups every run by what the user came to do",
   );
-  expect(groupings[1]).toMatchObject({
+  // The map draws only those whose user showed a feeling.
+  expect(groupings[1].detail).toBe(
+    "Groups runs by the feeling the user showed; runs with none are left out",
+  );
+  expect(groupings[2]).toMatchObject({
     label: "What the AI did",
     count: "Map only",
     detail: "The agent’s own steps, grouped by behaviour",

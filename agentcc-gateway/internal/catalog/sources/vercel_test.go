@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -116,6 +117,10 @@ func TestParseVercelTiersBecomePromptThresholds(t *testing.T) {
 	if tier.Prices.Prompt != 6e-6 || tier.Prices.Completion != 22.5e-6 ||
 		tier.Prices.CacheRead != 0.6e-6 || tier.Prices.CacheWrite != 7.5e-6 {
 		t.Errorf("tier.Prices = %+v, want prompt=6e-6 completion=22.5e-6 cache_read=0.6e-6 cache_write=7.5e-6", tier.Prices)
+	}
+	card := m.Prices.Card(m.PriceTiers)
+	if at, above := card.At(200000, time.Now()), card.At(200001, time.Now()); at.Prompt != 3e-6 || above.Prompt != 6e-6 {
+		t.Errorf("prompt price at 200000 tokens = %v and at 200001 = %v, want 3e-6 and 6e-6", at.Prompt, above.Prompt)
 	}
 	if len(m.Endpoints) != 1 || len(m.Endpoints[0].PriceTiers) != 1 || m.Endpoints[0].PriceTiers[0].MinPromptTokens != 200001 {
 		t.Errorf("endpoint tiers = %+v", m.Endpoints)

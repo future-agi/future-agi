@@ -2,10 +2,7 @@ package credits
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,48 +15,21 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-var (
-	cachedHoldExportOnce sync.Once
-	cachedHoldExportRows []holdRow
-	cachedHoldExportErr  error
-)
+// cachedHoldExport is the export of TestWorstCaseCatalogueExport in this binary.
+var cachedHoldExport []byte
 
 func holdExportRows(t *testing.T) []holdRow {
 	t.Helper()
-	cachedHoldExportOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "hold-export-*")
-		if err != nil {
-			cachedHoldExportErr = err
-			return
-		}
-		defer os.RemoveAll(dir)
-		path := filepath.Join(dir, "catalogue.json")
-		prev, had := os.LookupEnv("HOLD_EXPORT")
-		_ = os.Setenv("HOLD_EXPORT", path)
+	if cachedHoldExport == nil {
 		TestWorstCaseCatalogueExport(t)
-		if had {
-			_ = os.Setenv("HOLD_EXPORT", prev)
-		} else {
-			_ = os.Unsetenv("HOLD_EXPORT")
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			cachedHoldExportErr = err
-			return
-		}
-		var doc struct {
-			Rows []holdRow `json:"rows"`
-		}
-		if err := json.Unmarshal(data, &doc); err != nil {
-			cachedHoldExportErr = err
-			return
-		}
-		cachedHoldExportRows = doc.Rows
-	})
-	if cachedHoldExportErr != nil {
-		t.Fatal(cachedHoldExportErr)
 	}
-	return cachedHoldExportRows
+	var doc struct {
+		Rows []holdRow `json:"rows"`
+	}
+	if err := json.Unmarshal(cachedHoldExport, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Rows
 }
 
 // Check the ACTUAL emitted shape, not just the inclusive estimator's wider

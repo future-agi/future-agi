@@ -36,7 +36,7 @@ from tracer.utils.nonfinite_floats import (
     sanitize_nonfinite_floats,
 )
 from tracer.utils.normalization import uses_content_presence
-from tracer.utils.otel import SpanAttributes, _as_count
+from tracer.utils.otel import SpanAttributes, _as_count, total_or_sum
 from tracer.utils.semantic_conventions import AttributeRegistry
 
 # gen_ai.operation.name → span kind
@@ -370,13 +370,9 @@ class OtelGenAIAdapter(BaseTraceAdapter):
             comp = _as_count("completion_tokens", completion_tokens)
             if comp is not None:
                 attributes[SpanAttributes.LLM_TOKEN_COUNT_COMPLETION] = comp
-            total = _as_count("total_tokens", total_tokens)
+            total = total_or_sum(_as_count("total_tokens", total_tokens), prompt, comp)
             if total is not None:
                 attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = total
-            elif prompt is not None and comp is not None:
-                computed_total = _as_count("total_tokens", prompt + comp)
-                if computed_total is not None:
-                    attributes[SpanAttributes.LLM_TOKEN_COUNT_TOTAL] = computed_total
             if (saw_prompt and prompt is None) or (saw_comp and comp is None):
                 attributes[DROPPED_TOKEN_COUNT_KEY] = True
 

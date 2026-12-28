@@ -212,8 +212,10 @@ EXPOSE 3000 8000 4317 4318 8080 9005
 # and would exit on every start.
 # hadolint ignore=DL3002
 USER root
-# supervisord stops every program (the API drains its Temporal worker for up
-# to 50 s, stopwaitsecs) on SIGTERM; give `docker stop` -t 60 or more.
+# supervisord stops every program on SIGTERM, one after the other (stopwaitsecs:
+# the API drains its Temporal worker for up to 50 s, then the gateway ends its open
+# requests, for up to STANDALONE_GATEWAY_STOP_SECONDS); give `docker stop` -t 60 or
+# more, and 260 with that variable at 75, as docker-compose.yml does.
 STOPSIGNAL SIGTERM
 # The API plus the collector, gateway, UI and object storage it runs next to,
 # with proxies off (HTTP_PROXY from .env must not see loopback probes). The
