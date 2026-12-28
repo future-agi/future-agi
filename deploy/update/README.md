@@ -79,7 +79,11 @@ See `gateway_tokens.py`.
      first with `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (only
      `./bin/install` loads it on its own), or set
      `CODE_EXECUTOR_APPARMOR_PROFILE` to `fa-code-executor-relaxed` (once
-     loaded) or `unconfined` in the env file.
+     loaded) or `unconfined` in the env file,
+   - `code-executor` runs under `fa-code-executor` and this Linux host has it
+     loaded in another mode than `enforce`: reload it with the same command, or
+     set `CODE_EXECUTOR_APPARMOR_PROFILE` to `fa-code-executor-relaxed` (once
+     loaded) in the env file. A mode that cannot be read does not block.
 3. **Back up.** It runs your backup hook and stops if the hook fails.
 4. **Update.** It writes the new version tags, checks the resolved Compose
    configuration, pulls the images (and any third-party image the release

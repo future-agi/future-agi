@@ -9746,9 +9746,10 @@ class ExecutorAppArmorProfileTests(PlanTestCase):
 
     Docker refuses to start a container under a profile the host has not
     loaded, so an update would restart into a release whose code-executor
-    cannot start and code evals would stop working. The plan refuses before
-    anything changes and names the command that loads the profile. The host's
-    profile list is a temporary directory shaped like the kernel's.
+    cannot start and code evals would stop working. The default profile also
+    has to be in enforce mode. The plan refuses before anything changes and
+    names the command that loads the profile. The host's profile list is a
+    temporary directory shaped like the kernel's.
     """
 
     DEFAULT_REASON = (
@@ -9758,6 +9759,12 @@ class ExecutorAppArmorProfileTests(PlanTestCase):
         "CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed (after loading "
         "deploy/apparmor/fa-code-executor-relaxed on the host) or CODE_EXECUTOR_APPARMOR_PROFILE=unconfined "
         "(INSTALLATION.md › Code evals and the sandbox), then check again"
+    )
+    MODE_REASON = (
+        "code-executor runs under the AppArmor profile fa-code-executor, which this host has loaded in {mode} mode, "
+        "not enforce. Reload it with `sudo bash bin/lib/sandbox-profile.sh --no-recreate`, or opt out in .env with "
+        "CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed once deploy/apparmor/fa-code-executor-relaxed is "
+        "loaded on the host (INSTALLATION.md › Code evals and the sandbox), then check again"
     )
 
     def setUp(self) -> None:
@@ -9777,6 +9784,10 @@ class ExecutorAppArmorProfileTests(PlanTestCase):
             entry = self.policy / f"{name}.{index}"
             entry.mkdir()
             (entry / "name").write_text(name + "\n", encoding="utf-8")
+
+    def set_mode(self, name: str, mode: str) -> None:
+        [entry] = self.policy.glob(f"{name}.*")
+        (entry / "mode").write_text(mode + "\n", encoding="utf-8")
 
     def confined(self, installation, *options: str):
         installation._config["services"]["code-executor"]["security_opt"] = [
@@ -9884,6 +9895,87 @@ class ExecutorAppArmorProfileTests(PlanTestCase):
             "on the Docker host first, or set CODE_EXECUTOR_APPARMOR_PROFILE in .env to a profile the host has "
             "loaded or to unconfined (INSTALLATION.md › Code evals and the sandbox), then check again",
         )
+
+    def test_a_default_profile_in_another_mode_blocks_with_the_command_that_reloads_it(
+        self,
+    ):
+        self.load("docker-default", "fa-code-executor")
+        for mode in ("complain", "unconfined"):
+            with self.subTest(mode=mode):
+                self.set_mode("fa-code-executor", mode)
+                plan = self.plan(
+                    self.confined(
+                        self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+                    )
+                )
+                self.assertBlocked(plan)
+                self.assertEqual(plan["reasons"], [self.MODE_REASON.format(mode=mode)])
+
+    def test_an_enforcing_default_profile_updates(self):
+        self.load("docker-default", "fa-code-executor")
+        self.set_mode("fa-code-executor", "enforce")
+        plan = self.plan(
+            self.confined(self.distributed(PREVIOUS), "apparmor:fa-code-executor")
+        )
+        self.assertEqual((plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, []))
+
+    def test_a_mode_that_cannot_be_read_does_not_block(self):
+        self.load("docker-default", "fa-code-executor")
+        [entry] = self.policy.glob("fa-code-executor.*")
+        mode = entry / "mode"
+        # No mode file, an empty one, and one whose read fails.
+        for label, make in (
+            ("missing", lambda: None),
+            ("empty", lambda: mode.write_text("", encoding="utf-8")),
+            ("unreadable", lambda: (mode.unlink(), mode.mkdir())),
+        ):
+            with self.subTest(mode=label):
+                make()
+                plan = self.plan(
+                    self.confined(
+                        self.distributed(PREVIOUS), "apparmor:fa-code-executor"
+                    )
+                )
+                self.assertEqual(
+                    (plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, [])
+                )
+
+    def test_the_relaxed_profile_is_not_checked_for_its_mode(self):
+        self.load("fa-code-executor", "fa-code-executor-relaxed")
+        self.set_mode("fa-code-executor", "unconfined")
+        self.set_mode("fa-code-executor-relaxed", "unconfined")
+        plan = self.plan(
+            self.confined(
+                self.distributed(PREVIOUS), "apparmor:fa-code-executor-relaxed"
+            )
+        )
+        self.assertEqual((plan["decision"], plan["reasons"]), (UPDATE_AVAILABLE, []))
+
+    def test_an_install_already_on_the_release_is_not_blocked_by_the_mode(self):
+        self.load("fa-code-executor")
+        self.set_mode("fa-code-executor", "unconfined")
+        plan = self.plan(
+            self.confined(self.distributed(TARGET), "apparmor:fa-code-executor")
+        )
+        self.assertEqual((plan["decision"], plan["reasons"]), (UP_TO_DATE, []))
+
+    def test_the_mode_reason_names_the_production_env_file_and_checkout(self):
+        self.load("fa-code-executor")
+        self.set_mode("fa-code-executor", "complain")
+        installation = self.confined(
+            self.distributed(PREVIOUS, mode="production", production=True),
+            "apparmor=fa-code-executor",
+        )
+        installation.caller_cwd = self.root.parent  # type: ignore[attr-defined]
+        reason = self.assertReasonContaining(
+            self.plan(installation), "loaded in complain mode"
+        )
+        self.assertIn(
+            f"`cd {shlex.quote(str(self.root))} && "
+            "sudo bash bin/lib/sandbox-profile.sh --no-recreate`",
+            reason,
+        )
+        self.assertIn("opt out in deploy/.env.production with", reason)
 
 
 class EmptyVersionKeyTests(PlanTestCase):

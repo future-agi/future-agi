@@ -4,7 +4,8 @@
 Building a plan never changes anything: it reads the env file, the resolved
 Compose model (and the service model: every profile's services and the
 version key each image follows), container and image metadata, the update
-history, the checkout's files and the AppArmor profiles the host has loaded.
+history, the checkout's files and the AppArmor profiles the host has loaded,
+with the mode of the code-executor's.
 """
 
 from __future__ import annotations
@@ -897,6 +898,21 @@ def loaded_apparmor_profiles() -> Optional[Set[str]]:
     return names
 
 
+def _executor_apparmor_profile(active_services: Mapping[str, Any]) -> str:
+    """The AppArmor profile Compose starts code-executor under, or "" when it names none."""
+
+    service = active_services.get(EXECUTOR_SERVICE)
+    if not isinstance(service, Mapping):
+        return ""
+    options = service.get("security_opt")
+    profile = ""
+    for option in options if isinstance(options, list) else []:
+        match = _APPARMOR_OPTION_RE.match(str(option).strip())
+        if match:
+            profile = match.group(1).strip()
+    return profile
+
+
 def unloaded_executor_profile(active_services: Mapping[str, Any]) -> Optional[str]:
     """The AppArmor profile code-executor starts under, when this host has visibly not loaded it.
 
@@ -906,21 +922,45 @@ def unloaded_executor_profile(active_services: Mapping[str, Any]) -> Optional[st
     host cannot tell.
     """
 
-    service = active_services.get(EXECUTOR_SERVICE)
-    if not isinstance(service, Mapping):
-        return None
-    options = service.get("security_opt")
-    profile = ""
-    for option in options if isinstance(options, list) else []:
-        match = _APPARMOR_OPTION_RE.match(str(option).strip())
-        if match:
-            profile = match.group(1).strip()
+    profile = _executor_apparmor_profile(active_services)
     if not profile or profile == "unconfined":
         return None
     loaded = loaded_apparmor_profiles()
     if loaded is None or profile in loaded:
         return None
     return profile
+
+
+def unenforced_executor_mode(active_services: Mapping[str, Any]) -> Optional[str]:
+    """The mode fa-code-executor is loaded in, when code-executor runs under it and that is not `enforce`.
+
+    A host can have a profile of that name loaded in another mode, and the code
+    sandbox needs `enforce`. None for any other profile, off Linux and when the
+    mode cannot be read (sandbox_unenforced_profile in bin/lib/sandbox-host.sh
+    reads the same files).
+    """
+
+    if _executor_apparmor_profile(active_services) != EXECUTOR_PROFILE:
+        return None
+    if not APPARMOR_HOST:
+        return None
+    try:
+        entries = sorted(APPARMOR_POLICY.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        try:
+            name = (entry / "name").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if name != EXECUTOR_PROFILE:
+            continue
+        try:
+            mode = (entry / "mode").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            return None
+        return mode if mode and mode != "enforce" else None
+    return None
 
 
 def build_plan(
@@ -1922,6 +1962,19 @@ def build_plan(
             f"{EXECUTOR_SERVICE} runs under the AppArmor profile {unloaded_profile}, which this host has not "
             "loaded, so Docker would not start it after the restart and code evals would stop working. "
             f"{remedy} (INSTALLATION.md › Code evals and the sandbox), then check again"
+        )
+    # A loaded fa-code-executor also has to be in enforce mode, as ./bin/install requires.
+    unenforced_mode = (
+        unenforced_executor_mode(active_services) if something_to_do else None
+    )
+    if unenforced_mode:
+        reasons.append(
+            f"{EXECUTOR_SERVICE} runs under the AppArmor profile {EXECUTOR_PROFILE}, which this host has loaded in "
+            f"{unenforced_mode} mode, not enforce. Reload it with "
+            f"`{cd_prefix(installation)}sudo bash bin/lib/sandbox-profile.sh --no-recreate`, or opt out in "
+            f"{env_name} with CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed once "
+            "deploy/apparmor/fa-code-executor-relaxed is loaded on the host "
+            "(INSTALLATION.md › Code evals and the sandbox), then check again"
         )
 
     next_command: Optional[str] = None
