@@ -306,3 +306,42 @@ func TestStreamTimeLeft(t *testing.T) {
 		left(t, ctx, 30*time.Second) // of the whole call
 	})
 }
+
+func TestStreamLimitGoesOnWhenItMay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		more, pause time.Duration
+		parent      time.Duration
+		ends        time.Duration
+		asked       int
+	}{
+		{name: "it may", more: 4 * limit, ends: 5 * limit, asked: 1},
+		{name: "it may not", ends: limit, asked: 1},
+		{name: "after a wait of the gateway's own", more: limit, pause: 30 * time.Second, ends: 2*limit + 30*time.Second, asked: 1},
+		{name: "never past its parent", more: 4 * limit, parent: 2 * limit, ends: 2 * limit, asked: 1},
+		{name: "not asked when its parent ends first", more: 4 * limit, parent: limit, ends: limit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				parent := t.Context()
+				if tc.parent > 0 {
+					ctx, cancel := context.WithTimeout(parent, tc.parent)
+					defer cancel()
+					parent = ctx
+				}
+				asked, began := 0, time.Now()
+				ctx, cancel := WithStreamLimitGoOn(parent, limit, func() time.Duration { asked++; return tc.more })
+				defer cancel()
+				if tc.pause > 0 {
+					goOn := StreamPaused(ctx)
+					time.Sleep(tc.pause)
+					goOn()
+				}
+				<-ctx.Done()
+				if took := time.Since(began); took != tc.ends || asked != tc.asked || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					t.Errorf("ended with %v after %v, asked %d times, want %v and %d", ctx.Err(), took, asked, tc.ends, tc.asked)
+				}
+			})
+		})
+	}
+}

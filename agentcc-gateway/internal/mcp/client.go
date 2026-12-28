@@ -168,6 +168,8 @@ type CallSettings struct {
 	// Timeout bounds one call (the server's timeout_ms); 0 takes the
 	// caller's CallOptions.Timeout (tool_call_timeout).
 	Timeout time.Duration
+	// TimeoutDefault: nobody set Timeout, so a call may go on after it (CallOptions.GoOn).
+	TimeoutDefault bool
 	// ForwardHeaders are the inbound headers copied upstream
 	// (forward_headers); config.ForwardHeaderRefused names never are.
 	ForwardHeaders []string
@@ -1481,15 +1483,28 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		return nil, err
 	}
 	settings := c.CallSettings()
+	caller, stop, start, full := ctx, func() {}, time.Now(), ""
 	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+		var goOn func() time.Duration
+		if opts.GoOn != nil && (settings.Timeout <= 0 || settings.TimeoutDefault) {
+			leave := func() {}
+			defer func() { leave() }()
+			goOn = func() (more time.Duration) {
+				var left func()
+				if more, left, full = opts.GoOn(); left != nil {
+					leave = left
+				}
+				return more
+			}
+		}
 		if opts.Longest > 0 {
 			whole, cancel := context.WithTimeout(ctx, max(opts.Longest, timeout))
 			defer cancel()
 			ctx = whole
 		}
-		limited, cancel := models.WithStreamLimit(ctx, timeout) // rests while the answer waits for memory
+		limited, cancel := models.WithStreamLimitGoOn(ctx, timeout, goOn) // rests while the answer waits for memory
 		defer cancel()
-		ctx = limited
+		ctx, stop = limited, cancel
 	}
 	meta := make(map[string]json.RawMessage, len(opts.Meta)+1)
 	for k, v := range opts.Meta {
@@ -1514,6 +1529,8 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	so := sendOptions{auth: opts.Auth, header: wire.Forwarded(opts.ForwardHeaders, settings.ForwardHeaders), maxBytes: settings.MaxResultBytes}
 	resp, err := c.exchange(ctx, t, method, body, so, mirrorInput{schema: schema, inbound: opts.ForwardHeaders})
+	timeIsUp := ctx.Err() == context.DeadlineExceeded && caller.Err() == nil
+	stop() // goOn has set full, or does not run any more
 	if err != nil {
 		// A throttle met while recovering (re-initialize, era probe) wraps
 		// the refusal that started the recovery; the throttle is the answer.
@@ -1524,6 +1541,9 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		var se *HTTPStatusError
 		if errors.As(err, &se) && se.RPC != nil {
 			return nil, &UpstreamError{Code: se.RPC.Code, Message: se.RPC.Message, Data: se.RPC.Data}
+		}
+		if timeIsUp && errors.Is(err, context.DeadlineExceeded) && !answer.HasWaited(err) {
+			return nil, &callTimeout{after: time.Since(start), full: full, err: err}
 		}
 		return nil, err
 	}

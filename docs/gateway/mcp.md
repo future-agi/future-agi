@@ -199,6 +199,20 @@ mcp:
     that time can hold its place for about half a minute longer.
   - `POST /-/reload` applies changed limits, except on a hosted gateway, which
     needs a restart.
+- **How long a tool call may take.** `timeout_ms` of a server bounds each of its calls.
+  Without it, `mcp.tool_call_timeout` counts for a server of the configuration file, and
+  30 seconds for a server of an organization.
+  - When neither is set, a call may go on after 30 seconds, up to 290, so that a tool can
+    make a report. Each such call holds a place of `server.max_in_flight`, so only a
+    quarter of these places are for them, and a 32nd for one organization: 16 of the
+    default 512, 32 of 1,024. With `server.max_in_flight_per_org` set, it is at most a
+    quarter of that. Each replica counts for itself.
+  - A call that finds no place ends at 30 seconds. The answer says how long the gateway
+    waited, that the tool's work may still be going on, and how many calls may take longer.
+  - With `mcp.tool_call_timeout` set, no call goes on. Reading a resource, getting a
+    prompt and a tool test in the platform never do.
+  - A shorter `server.write_timeout` or `server.max_request_timeout` ends the call 10 seconds
+    before that time.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or
   cloud-metadata address is refused (`egress_refused`) unless
   `mcp.egress.private_allow` lists it. A cloud-metadata address is refused
