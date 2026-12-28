@@ -13,10 +13,15 @@ import pytest
 from django.core.cache import cache
 from rest_framework import status
 
-from tracer.models.topics import TopicConfig, TopicConfigStatus
+from tracer.models.topics import (
+    TopicConfig,
+    TopicConfigStatus,
+    TopicReviewItem,
+    TopicReviewState,
+)
 from tracer.serializers.topics_map_explain import TopicMapExplainResponseSerializer
 from tracer.services.topics import map_explain as service
-from tracer.tests._topics import elsewhere, live, switch_on, viewer
+from tracer.tests._topics import elsewhere, live, switch_on, topic, viewer
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
 )
@@ -346,6 +351,30 @@ def test_a_cached_answer_costs_no_look_up(
     ask(
         auth_client, observe_project, layout_version="v9-2", target={"cluster_id": "c2"}
     )
+    assert len(calls) == 2
+
+
+def test_a_topic_edit_is_a_fresh_look_up(auth_client, observe_project, calls):
+    live(observe_project)
+    ask(auth_client, observe_project)
+    ask(auth_client, observe_project)
+    assert len(calls) == 1
+    topic(observe_project, "Refund status")
+    ask(auth_client, observe_project)
+    assert len(calls) == 2
+
+
+def test_a_decided_suggestion_is_a_fresh_look_up(auth_client, observe_project, calls):
+    live(observe_project)
+    item = TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Price match"
+    )
+    ask(auth_client, observe_project)
+    ask(auth_client, observe_project)
+    assert len(calls) == 1
+    item.state = TopicReviewState.IGNORED
+    item.save(update_fields=["state"])
+    ask(auth_client, observe_project)
     assert len(calls) == 2
 
 
