@@ -148,6 +148,12 @@ describe("HeldOutPanel & CompareCard", () => {
             credits_partial: false,
             held_out: null,
             reward_versions: [],
+            compare_with: {
+              run_ref: "run-prev",
+              name: "Prev",
+              basis: "previous",
+              lock_id: null,
+            },
             started_at: "2026-12-16T00:00:00Z",
             ended_at: "2026-12-16T00:10:00Z",
           },
