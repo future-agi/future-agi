@@ -2,7 +2,9 @@
 # registry login) on the base that its Dockerfile pins, and runs the tests that need it:
 # starts under the files of this release and of those up to v1.68, what a run may do and
 # see, and what it can no longer reach. The runner restricts user namespaces, so the
-# profile that lifts this for a named container is loaded first.
+# profile that lifts this for a named container is loaded first. Then it loads the
+# enforcing profile, as an install does, and qualifies the runner, a new Ubuntu host,
+# with the container that docker-compose.yml describes (deploy/seccomp/README.md).
 name: Code executor image CI
 
 on:
@@ -14,6 +16,7 @@ on:
       - "deploy/apparmor/**"
       - "deploy/seccomp/**"
       - "deploy/tests/test_code_executor_image_live.py"
+      - "docker-compose.yml"
       - ".github/workflows/code-executor-image-ci.yml"
   push:
     branches: [dev, main, "release/*"]
@@ -22,6 +25,7 @@ on:
       - "deploy/apparmor/**"
       - "deploy/seccomp/**"
       - "deploy/tests/test_code_executor_image_live.py"
+      - "docker-compose.yml"
       - ".github/workflows/code-executor-image-ci.yml"
   workflow_dispatch:
 
@@ -53,3 +57,29 @@ jobs:
           CODE_EXECUTOR_TEST_IMAGE: futureagi/code-executor:ci
           CODE_EXECUTOR_TEST_APPARMOR: fa-code-executor-relaxed
         run: python -m unittest -v deploy.tests.test_code_executor_image_live
+      - name: Load the enforcing profile
+        run: sudo apparmor_parser -r deploy/apparmor/fa-code-executor
+      - name: Qualify this host with the Compose service
+        env:
+          CODE_EXECUTOR_VERSION: ci
+          COMPOSE_PROJECT_NAME: qualify
+        run: |
+          set -euo pipefail
+          CODE_EXECUTOR_API_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$CODE_EXECUTOR_API_TOKEN"
+          export CODE_EXECUTOR_API_TOKEN
+          docker compose up -d --no-deps --pull never code-executor
+          container="$(docker compose ps -q code-executor)"
+          address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$container")"
+          curl -fsS -o /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://$address:8060/health" \
+            || { docker compose logs code-executor; exit 1; }
+          # Root reads the kernel log, for the AppArmor refusals of each phase.
+          sudo --preserve-env=CODE_EXECUTOR_API_TOKEN deploy/seccomp/qualify-host.sh \
+            --container "$container" --api-url "http://$address:8060" --output qualify-report.json
+      - name: Keep the qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-executor-host-qualification
+          path: qualify-report.json
+          if-no-files-found: ignore
