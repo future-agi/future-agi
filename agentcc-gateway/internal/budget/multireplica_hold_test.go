@@ -70,7 +70,7 @@ func (s *sharedHoldLedger) ReleaseHold(org, level, key, period, _, holdID string
 	return true
 }
 
-func TestWave2_P1_10_InvalidEstimatesFailClosedOnHardBudget(t *testing.T) {
+func TestInvalidEstimatesFailClosedOnHardBudget(t *testing.T) {
 	tr := NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "daily",
@@ -79,12 +79,14 @@ func TestWave2_P1_10_InvalidEstimatesFailClosedOnHardBudget(t *testing.T) {
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -0.5} {
 		res, hold := tr.ReserveBudget("", "alice", "", "gpt-4o", nil, bad)
 		if res.Allowed || hold != nil {
-			t.Fatalf("P1-10 NaN/Inf/negative bypass: estimate=%v allowed=%v hold=%v (must fail closed)", bad, res.Allowed, hold)
+			t.Fatalf("NaN/Inf/negative bypass: estimate=%v allowed=%v hold=%v (must fail closed)", bad, res.Allowed, hold)
 		}
 	}
 }
 
-func TestWave2_P1_10_MultiReplicaHardBudgetBurstNeverOvershoots(t *testing.T) {
+// A burst over three replicas: every admitted call keeps its hold until the whole
+// burst has its answer, so holds alone must keep it within the limit.
+func TestMultiReplicaHardBudgetBurstNeverOvershoots(t *testing.T) {
 	shared := newSharedHoldLedger()
 	makeReplica := func() *Tracker {
 		tr := NewTracker(config.BudgetsConfig{
@@ -100,7 +102,8 @@ func TestWave2_P1_10_MultiReplicaHardBudgetBurstNeverOvershoots(t *testing.T) {
 	const totalRequests = 60
 	start := make(chan struct{})
 	var admitted atomic.Int64
-	var wg sync.WaitGroup
+	var wg, answered sync.WaitGroup
+	answered.Add(totalRequests)
 
 	for i := 0; i < totalRequests; i++ {
 		wg.Add(1)
@@ -109,11 +112,12 @@ func TestWave2_P1_10_MultiReplicaHardBudgetBurstNeverOvershoots(t *testing.T) {
 			defer wg.Done()
 			<-start
 			res, hold := replica.ReserveBudget("", "alice", "", "gpt-4o", nil, 0.25)
+			answered.Done()
 			if !res.Allowed {
 				return
 			}
 			admitted.Add(1)
-			time.Sleep(15 * time.Millisecond)
+			answered.Wait()
 			replica.RecordSpend("", "alice", "", "gpt-4o", nil, 0.25)
 			hold.Release()
 		}()
@@ -123,6 +127,6 @@ func TestWave2_P1_10_MultiReplicaHardBudgetBurstNeverOvershoots(t *testing.T) {
 	wg.Wait()
 
 	if admitted.Load() != 4 {
-		t.Fatalf("P1-10 multi-replica budget overdraft: expected exactly 4 admitted across 3 replicas ($1.00 / $0.25), got %d", admitted.Load())
+		t.Fatalf("multi-replica budget overdraft: expected exactly 4 admitted across 3 replicas ($1.00 / $0.25), got %d", admitted.Load())
 	}
 }
