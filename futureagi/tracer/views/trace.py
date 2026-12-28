@@ -4769,6 +4769,20 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     )
                     .values_list("id", flat=True)
                 )
+                # No visible observe/experiment project is an exact empty
+                # scope. An empty list would fall back to the single-project
+                # predicate and bind ``project_id=None`` in ClickHouse.
+                if not org_project_ids:
+                    return attach_topic_meta(
+                        self._gm.success_response(
+                            {
+                                "metadata": {"total_rows": 0},
+                                "table": [],
+                                "config": get_default_trace_config(),
+                            }
+                        ),
+                        topic_meta,
+                    )
             else:
                 project = (
                     _project_queryset_for_request(request).filter(id=project_id).first()
