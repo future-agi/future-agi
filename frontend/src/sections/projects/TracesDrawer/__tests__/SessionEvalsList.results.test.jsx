@@ -46,7 +46,7 @@ vi.mock("src/components/content-skeleton", async (importOriginal) => ({
 
 const SESSION = "session-a";
 const CREATED = "2026-11-11T12:29:00.000Z";
-const EMPTY = "No session-level evaluations yet.";
+const EMPTY = "No evals of this session yet";
 const PASS_OUTPUT = '{"score": 1, "choice": "Pass"}';
 const FAIL_OUTPUT = '{"score": 0, "choice": "Fail"}';
 // The first load plus twelve checks: about a minute at the default interval.

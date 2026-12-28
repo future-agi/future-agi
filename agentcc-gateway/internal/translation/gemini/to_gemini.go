@@ -35,8 +35,8 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 
 		// tool_calls → functionCall parts (after any text).
 		finish := mapFinishReasonToGemini(choice.FinishReason)
-		for _, tc := range msg.ToolCalls {
-			parts, finish = addCall(parts, finish, tc.ID, tc.Function.Name, tc.Function.Arguments)
+		for i, tc := range msg.ToolCalls {
+			parts, finish = addCall(parts, finish, i == len(msg.ToolCalls)-1, tc.ID, tc.Function.Name, tc.Function.Arguments)
 		}
 		if len(parts) == 0 && len(msg.ToolCalls) > 0 {
 			parts = nothingLeft(finish)
@@ -63,9 +63,14 @@ func (t *Translator) ResponseFromCanonical(resp *models.ChatCompletionResponse) 
 // several calls in any order. A call without arguments has empty ones. One whose arguments
 // are no JSON is left out: Google's own SDK runs every call that it gets, whatever the
 // finishReason says, and empty arguments would be ones that the model did not write. The
-// finishReason says then that the answer was cut, or that the call cannot be read.
-func addCall(parts []geminiPart, finish, id, name, arguments string) ([]geminiPart, string) {
+// finishReason says then that the answer was cut, or that the call cannot be read. The last
+// call of an answer that ended at its limit is left out too when nothing of its arguments
+// came: they can be what is missing.
+func addCall(parts []geminiPart, finish string, last bool, id, name, arguments string) ([]geminiPart, string) {
 	args := json.RawMessage(strings.TrimSpace(arguments))
+	if len(args) == 0 && last && finish == finishMaxTokens {
+		return parts, finish
+	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
 	}

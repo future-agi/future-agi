@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb/orgdb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
@@ -295,13 +297,18 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	h.tellsFirstForm(ctx, rc)
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
-	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
+	drops, intent := anthropictrans.SettleMessagesThinking(body, upstreamModel, canonicalReq, drops)
+	if anthropictrans.IsGemini3TextModel(upstreamModel) && !sameUnprefixedModel(upstreamModel, rc.Model) {
+		intent.DirectOffModel = upstreamModel
+	}
+	if orgGemini3ReasoningOff(orgCfg, rc.Provider, upstreamModel, true, rc.RoutedModel, rc.Model) {
+		setReasoningEffort(canonicalReq, "")
+	}
+	rc.MessagesThinkingIntent = intent
 	drops = append(drops, anthropictrans.LeaveOutServerTools(body, canonicalReq)...)
 	drops = append(drops, messagesLeftOut(body)...)
 	rc.TranslationDrops = drops
-	if len(drops) > 0 {
-		joined := strings.Join(drops, ",")
-		rc.Metadata["translation_drops"] = joined
+	if joined := rc.SetRouteDrops(nil); joined != "" {
 		w.Header().Set("x-agentcc-translation-drops", joined)
 	}
 
@@ -316,7 +323,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	// The route is chosen: fix the identity the request's fallback plan is
 	// judged for and dispatched on (fallback_plan.go).
 	h.fixFallbackRoute(rc)
-	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
+	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel, provider); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
 	}
@@ -397,7 +404,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// but render every refusal in this endpoint's Anthropic envelope, just as
 	// the unknown-model path above does.
 	h.fixFallbackRoute(rc)
-	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel); v != nil {
+	if v := h.checkEligibility(rc, orgCfg, rc.Provider, upstreamModel, provider); v != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, v.apiError()))
 		return
 	}
@@ -869,7 +876,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		answer.holdAll()
 	}
 	var errs *passedOnErrors       // the client's writer, once the stream has started
@@ -1128,6 +1135,132 @@ func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.St
 
 // ─── Translation-path helpers ─────────────────────────────────────────────────
 
+func (h *Handlers) orgConfigFor(rc *models.RequestContext) *tenant.OrgConfig {
+	if h == nil || h.tenantStore == nil || rc == nil {
+		return nil
+	}
+	orgID := rc.Metadata[tenant.MetadataKeyOrgID]
+	if orgID == "" {
+		return nil
+	}
+	return h.tenantStore.Get(orgID)
+}
+
+func sameUnprefixedModel(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if i := strings.LastIndexByte(a, '/'); i >= 0 {
+		a = a[i+1:]
+	}
+	if i := strings.LastIndexByte(b, '/'); i >= 0 {
+		b = b[i+1:]
+	}
+	return strings.EqualFold(a, b)
+}
+
+func orgReasoningDisabled(ov *tenant.ModelOverrideOrgConfig) bool {
+	return ov != nil && ov.Capabilities != nil && ov.Capabilities.Reasoning != nil && !*ov.Capabilities.Reasoning
+}
+
+func orgGemini3ReasoningOff(orgCfg *tenant.OrgConfig, providerID, model string, allowUnmatched bool, altModels ...string) bool {
+	if orgCfg == nil || !anthropictrans.IsGemini3TextModel(model) {
+		return false
+	}
+	if orgReasoningDisabled(orgdb.Override(orgCfg, providerID, model)) {
+		return true
+	}
+	for _, alt := range altModels {
+		if alt == "" || alt == model {
+			continue
+		}
+		if !allowUnmatched && !sameUnprefixedModel(model, alt) {
+			continue
+		}
+		if orgReasoningDisabled(orgdb.Override(orgCfg, providerID, alt)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handlers) settleMessagesThinking(rc *models.RequestContext, providerID string, req *models.ChatCompletionRequest) bool {
+	if rc == nil || req == nil || !rc.MessagesThinkingIntent.Active {
+		return false
+	}
+	if providerID == "" {
+		providerID = rc.Provider
+	}
+	intent := rc.MessagesThinkingIntent
+	var level string
+	var wantThinkingDrop bool
+	if anthropictrans.IsGemini3TextModel(req.Model) {
+		allowClientModel := intent.DirectOffModel != "" && sameUnprefixedModel(req.Model, intent.DirectOffModel)
+		if intent.AskedLow && !orgGemini3ReasoningOff(h.orgConfigFor(rc), providerID, req.Model, allowClientModel, rc.RoutedModel, rc.Model) {
+			level = "low"
+		}
+		wantThinkingDrop = intent.SentThinking
+	} else {
+		level = intent.NonGemini3Level
+		wantThinkingDrop = intent.FirstHadThinkingDrop
+	}
+	changed := setReasoningEffort(req, level)
+	setThinkingUnsupportedDrop(rc, wantThinkingDrop)
+	return changed
+}
+
+func setReasoningEffort(req *models.ChatCompletionRequest, level string) bool {
+	if level == "" {
+		if req.Extra == nil {
+			return false
+		}
+		if _, exists := req.Extra["reasoning_effort"]; !exists {
+			return false
+		}
+		delete(req.Extra, "reasoning_effort")
+		if len(req.Extra) == 0 {
+			req.Extra = nil
+		}
+		return true
+	}
+	levelJSON, err := json.Marshal(level)
+	if err != nil {
+		return false
+	}
+	if req.Extra != nil {
+		if prev, exists := req.Extra["reasoning_effort"]; exists && bytes.Equal(prev, levelJSON) {
+			return false
+		}
+	}
+	if req.Extra == nil {
+		req.Extra = make(map[string]json.RawMessage, 1)
+	}
+	req.Extra["reasoning_effort"] = levelJSON
+	return true
+}
+
+func setThinkingUnsupportedDrop(rc *models.RequestContext, want bool) {
+	has := slices.Contains(rc.TranslationDrops, "thinking_unsupported")
+	if want == has {
+		return
+	}
+	if want {
+		rc.TranslationDrops = append(rc.TranslationDrops, "thinking_unsupported")
+	} else {
+		out := make([]string, 0, len(rc.TranslationDrops))
+		for _, d := range rc.TranslationDrops {
+			if d != "thinking_unsupported" {
+				out = append(out, d)
+			}
+		}
+		if len(out) == 0 {
+			out = nil
+		}
+		rc.TranslationDrops = out
+	}
+	rc.SetRouteDrops(nil)
+}
+
 // handleAnthropicNonStreamViaCanonical routes a non-streaming Anthropic
 // request through the canonical provider interface.
 func (h *Handlers) handleAnthropicNonStreamViaCanonical(
@@ -1366,7 +1499,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		held = newHeldStream(w)
+		held = newHeldStream(rc, w, &h.held)
 		capture.holdAll()
 	}
 	chunkCh, usageCh := teeStreamUsage(streamCtx, startedChunks, capture)

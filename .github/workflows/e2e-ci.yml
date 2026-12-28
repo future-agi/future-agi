@@ -2018,6 +2018,12 @@ jobs:
         if: failure()
         run: |
           df -h / /mnt
+          # How busy the machine was. The suite has ended by now: the 5 and 15 minute load
+          # averages and the pressure totals still reach back into it.
+          nproc || true
+          uptime || true
+          free -m || true
+          cat /proc/pressure/cpu /proc/pressure/memory || true
           cat /tmp/e2e-pull.log || true
           bin/e2e ps
           bin/e2e logs --tail 200

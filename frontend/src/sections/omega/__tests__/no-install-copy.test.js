@@ -82,7 +82,10 @@ const NPM_PACKAGES = {
 // The code panels' Python tab (P11) shows `pip install futureagi` only once
 // the release reports the package published (OMEGA_PART.SDK_PYTHON; the SDK
 // sweep no-sdk-copy.test.js holds the file to that gate).
+// "Deploy from your terminal" begins with the Omega CLI itself, by the same
+// two ways as Studio, once the release reports it (OMEGA_PART.DEPLOY_CLI).
 const OUTSIDE_HUB = {
+  "code/DeployFromTerminal.jsx": 6,
   "code/sdkSnippets.js": 1,
   "sandboxes/SandboxesListPage.jsx": 4,
   "sandboxes/components/SandboxSdkModal.jsx": 10,

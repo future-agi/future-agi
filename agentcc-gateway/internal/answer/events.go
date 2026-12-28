@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 
@@ -24,37 +25,73 @@ type Events struct {
 	ends   func(p []byte) (ended, open int)
 	pause  func() (goOn func())
 	holder *holder
+	weight Weight
+	late   bool // the client gets nothing before the work on the last event has ended
 	open   int  // what has arrived of the next event
 	small  bool // a small event has ended, and no large one has begun since
 	holds  bool // a large event has taken memory since the last give-back of Next
 	begun  time.Time
 	waited time.Duration
 
-	mu     sync.Mutex // for Close, which can come at any time
-	closed bool
-	text   *room.Text // of the event that arrives; share is nil then
-	share  *room.Share
-	reads  bool // see holder.begin
+	mu      sync.Mutex // for Close, which can come at any time
+	closed  bool
+	text    *room.Text // of the event that arrives; share is nil then
+	start   start      // of the event that arrives, only for a text that brings one answer
+	share   *room.Share
+	inSmall bool // share is in the room for small answers
+	reads   bool // see holder.begin
 }
 
 // NewEvents is for a stream of the media type kind that the request of ctx reads, nil
 // when it has no events or there is no limit. pause is called when the stream waits for
 // memory, and what it returns when it goes on.
 func NewEvents(ctx context.Context, kind string, pause func() (goOn func())) *Events {
+	switch kind {
+	case "text/event-stream":
+		return newEvents(ctx, new(lines).ends, pause)
+	case "application/vnd.amazon.eventstream":
+		return newEvents(ctx, new(frames).ends, pause)
+	}
+	return nil
+}
+
+func newEvents(ctx context.Context, ends func(p []byte) (ended, open int), pause func() (goOn func())) *Events {
 	h := holderOf(ctx)
 	if h.memory == nil {
 		return nil
 	}
-	e := &Events{pause: pause, holder: h, begun: time.Now()}
-	switch kind {
-	case "text/event-stream":
-		e.ends = new(lines).ends
-	case "application/vnd.amazon.eventstream":
-		e.ends = new(frames).ends
-	default:
-		return nil
+	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: eventWeight, Sent: eventWeight}, begun: time.Now()}
+}
+
+// NewAnswerEvents is NewEvents for the text of resp when it brings one answer: the last of
+// its events, or the text itself when it has none. The client gets the answer when it is
+// ready (Sent), so it needs what other answers to its request need.
+func NewAnswerEvents(ctx context.Context, resp *http.Response, events bool, pause func() (goOn func())) *Events {
+	open := 0
+	ends := func(p []byte) (int, int) {
+		open += len(p)
+		return 0, open
+	}
+	length := lengthOf(resp)
+	if events {
+		ends, length = new(lines).ends, -1
+	}
+	e := newEvents(ctx, ends, pause)
+	if e != nil {
+		e.weight, e.late = e.holder.weight, true
+		if length <= smallAnswer {
+			e.start = e.holder.newStart(mostSmall(resp, length))
+		}
 	}
 	return e
+}
+
+// Whole says that the text has ended, and with it the event that was still open.
+func (e *Events) Whole(ctx context.Context) error {
+	if e == nil || e.open <= SmallText {
+		return nil
+	}
+	return e.take(ctx, int64(e.open), true)
 }
 
 // Next says that the reader comes for more. It has passed on the events that have ended,
@@ -106,12 +143,26 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 		h.begin()
 		e.reads = true
 	}
-	work := min(eventWeight*size, h.memory.most)
+	work := min(e.weight.Work*size, h.memory.most)
 	if e.share != nil {
-		if e.share.Held() >= work || e.share.Grow(work) {
+		fits := !e.inSmall || size <= e.start.most && work <= smallAnswerWork
+		if e.share.Held() >= work || fits && e.share.Grow(work) {
 			return nil
 		}
 		e.giveBack()
+	}
+	here := false // the event has its place as a small one
+	if size <= e.start.most {
+		here = e.start.held() >= size || e.start.grow(2*size) // the buffers of the readers double too
+		if here && !whole {
+			return nil
+		}
+		if here {
+			if e.share = e.start.work(work); e.share != nil {
+				e.inSmall = true
+				return nil
+			}
+		}
 	}
 	if e.text == nil {
 		e.text = h.memory.texts.Text(h.caller, usualText)
@@ -122,8 +173,10 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 	}
 	defer e.pause()()
 	start, waited, err := time.Now(), false, error(nil)
-	if held < size {
-		waited, err = e.text.Take(ctx, 2*size-held) // the buffers of the readers double too
+	if held < size && !here {
+		e.start.leave()
+		waited, err = e.text.Take(ctx, 2*size-held)
+		e.start.close()
 	}
 	if err == nil && whole {
 		e.text.Arrived(size)
@@ -131,9 +184,12 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 		if !e.share.Grow(work) {
 			waited, err = true, e.share.Wait(ctx, work)
 		}
-		e.share.Keep(work) // the client can be slow from now on
+		if !e.late {
+			e.share.Keep(work) // the client can be slow from now on
+		}
 		e.text.Close()
 		e.text = nil
+		e.start.close()
 	}
 	if waited {
 		e.waited += h.wait(start)
@@ -158,7 +214,8 @@ func (e *Events) giveBack() {
 	if e.share != nil {
 		e.share.Close()
 	}
-	e.text, e.share = nil, nil
+	e.start.close()
+	e.text, e.share, e.inSmall = nil, nil, false
 }
 
 // Close ends the stream. The client can still read the last events, so what they hold
@@ -179,7 +236,7 @@ func (e *Events) Close() {
 	e.giveBack()
 	var held int64
 	if share != nil {
-		held = share.Held()
+		held = share.Held() / e.weight.Work * e.weight.Sent
 	}
 	e.holder.end(share, held)
 }

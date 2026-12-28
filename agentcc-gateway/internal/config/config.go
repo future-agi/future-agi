@@ -2161,7 +2161,7 @@ func DefaultMaxInFlight() int {
 // of a flood of refused connections, and five times its body for a chat request
 // in progress. Five times the limit and the quarter that organizations may use
 // past it leave a tenth of the rest free. caches is the memory the response
-// caches may fill. The answers of models get their part first, see allAnswerBytes. It stops at
+// caches may fill. The answers get their part first, see allAnswerBytes. It stops at
 // maxDefaultInFlightBodyBytes. 0, no gate, without such a limit.
 func DefaultMaxInFlightBodyBytes(caches int64) int64 {
 	free, ok := freeMemory(caches)
@@ -2177,13 +2177,23 @@ func freeMemory(caches int64) (free int64, ok bool) {
 	return limit - idleMemory - caches, limit != math.MaxInt64
 }
 
-// answerBytes is a fifth of free, and enough for one whole answer of the largest size
-// beside others.
+// answerBytes is a fifth of free for the large answers, and enough for one whole answer of
+// the largest size beside others.
 func answerBytes(free int64) int64 { return max(free/5, 120<<20) }
 
-// allAnswerBytes is answerBytes, and a quarter of it more for the small answers, which are
-// not counted.
-func allAnswerBytes(free int64) int64 { return answerBytes(free) / 4 * 5 }
+// smallAnswerBytes is a tenth of free, beside answerBytes: small is for answers that are
+// not large, and begun for what has arrived of the large ones before they get their place.
+func smallAnswerBytes(free int64) (small, begun int64) {
+	free = max(free, 0)
+	return free / 35, free / 14
+}
+
+// allAnswerBytes is answerBytes, and a quarter of it more for the smallest answers, which
+// are not counted, and smallAnswerBytes.
+func allAnswerBytes(free int64) int64 {
+	small, begun := smallAnswerBytes(free)
+	return answerBytes(free)/4*5 + small + begun
+}
 
 // AnswerBytes is the memory that the answers of models may take together while the
 // gateway reads them, works on them and sends them, 0 for no limit. bodies is the memory
@@ -2195,6 +2205,26 @@ func (c *Config) AnswerBytes() (own, bodies int64) {
 		return 0, 0
 	}
 	return answerBytes(free), DefaultMaxInFlightBodyBytes(caches) * 5
+}
+
+// SmallAnswerBytes is the memory that AnswerBytes leaves out, see smallAnswerBytes.
+func (c *Config) SmallAnswerBytes() (small, begun int64) {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0, 0
+	}
+	return smallAnswerBytes(free)
+}
+
+// HeldStreamBytes is what the streams that are held for a check may take together before
+// the gateway packs more of them, 0 for no limit. With a quarter of what is free, as
+// measured, streams of the usual length are not packed, and many long ones fit at once.
+func (c *Config) HeldStreamBytes() int64 {
+	free, ok := freeMemory(c.Cache.memoryBytes())
+	if !ok {
+		return 0
+	}
+	return max(free/4, 16<<20)
 }
 
 // What DefaultMaxInFlightBodyBytes plans for a gateway without requests, and for each

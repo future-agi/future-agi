@@ -298,8 +298,11 @@ func (p *Plugin) hold(ctx context.Context, rc *models.RequestContext, st *runSta
 	}
 	if p.scopes == nil {
 		if st.limitMicros < 0 {
-			st.skipStore = true // no limit can exist without a store
-			return nil
+			// Only an earlier call can have given the run a limit.
+			if run, err := p.mem.Peek(ctx, st.org, st.scope); st.strict != nil || err == nil && !run.HasLimit() {
+				st.skipStore = true
+				return nil
+			}
 		}
 		if st.strict != nil {
 			return p.unavailable(rc, st, errNoStore)

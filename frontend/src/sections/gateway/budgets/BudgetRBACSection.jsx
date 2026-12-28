@@ -146,8 +146,11 @@ const OVER_LIMIT_LINE = 20;
 // What a waiting tag budget does (waitingTagText): up to five lines.
 const WAITING_LINES = 76;
 const BASE_ROW = ROW_HEIGHT.twoLine;
+// The "Save it again" advice of a level that was never enforced wraps once more.
+const SAVE_AGAIN_LINES = 32;
 const rowHeightOf = (row) =>
-  (row?.overriddenBy ? BASE_ROW + 20 : BASE_ROW) +
+  (row?.overriddenBy || row?.keyNotFound ? BASE_ROW + 20 : BASE_ROW) +
+  (row?.saveAgain ? SAVE_AGAIN_LINES : 0) +
   (isOverLimit(row) ? OVER_LIMIT_LINE : 0) +
   (row?.waitsForSave ? WAITING_LINES : 0) +
   (pastLimitText(row) && !row.waitsForSave ? 48 : 0) +
@@ -180,9 +183,14 @@ function throttleText(row) {
 }
 
 // Of the Organization and Hard Limit budgets, the gateway enforces the one
-// saved last (budgetLevels.orgEntryInForce); the other says so.
+// saved last (budgetLevels.orgEntryInForce); the other says so. A key budget
+// whose key was deleted or renamed holds nothing either.
 function notInForceText(row) {
+  if (row.keyNotFound) return "Not in force: no key has this name or ID.";
   if (!row.overriddenBy) return null;
+  if (row.saveAgain) {
+    return `Not in force: the ${row.overriddenBy} budget is enforced instead. Save it again to enforce this one.`;
+  }
   return row.laterSave
     ? `Not in force: the later ${row.overriddenBy} save is enforced instead.`
     : `Not in force: the ${row.overriddenBy} budget is enforced instead.`;
@@ -668,6 +676,7 @@ export default function BudgetRBACSection() {
 
   const storedBudgets = config?.budgets;
   const waitingTags = config?.waiting_tag_budgets;
+  const keyMatches = config?.budget_key_matches;
   const rows = useMemo(
     () => budgetRows(storedBudgets).filter((r) => !removedLevels.has(r.level)),
     [storedBudgets, removedLevels],
@@ -709,8 +718,13 @@ export default function BudgetRBACSection() {
           tags: read?.tag_spend?.[row.name],
         };
         const spent = spentBy[row.group];
+        const keyMatch = row.group === "keys" ? keyMatches?.[row.name] : null;
         return {
           ...row,
+          label:
+            keyMatch?.matched && keyMatch.key_name
+              ? `Key ${keyMatch.key_name}`
+              : row.label,
           spend: typeof spent === "number" ? spent : null,
           // A member's answer without the organization's spend: never a zero.
           spendHidden:
@@ -723,6 +737,7 @@ export default function BudgetRBACSection() {
           waitsForSave:
             row.group === "tags" &&
             tagBudgetWaits(row.name, row.entry, waitingTags),
+          keyNotFound: keyMatch?.matched === false,
           spendLoading: row.group === "org" && spend.isLoading && !spent,
           spendFailed: row.group === "org" && spend.isError,
           canEdit,
@@ -740,6 +755,7 @@ export default function BudgetRBACSection() {
       canEdit,
       wrappedRows,
       waitingTags,
+      keyMatches,
     ],
   );
   const spendHidden = gridRows.some((row) => row.spendHidden);
@@ -974,8 +990,12 @@ export default function BudgetRBACSection() {
             rowHeight={BASE_ROW}
             getRowHeight={(params) => rowHeightOf(params.data)}
             // A row keeps its node when its data changes (stable ids), so the
-            // heights are asked for again when the spend arrives.
-            onRowDataUpdated={(event) => event.api.resetRowHeights()}
+            // heights are asked for again when the spend arrives, and the
+            // Budget column is redrawn when its in-force notice changes.
+            onRowDataUpdated={(event) => {
+              event.api.resetRowHeights();
+              event.api?.refreshCells?.({ force: true, columns: ["label"] });
+            }}
             scrollCue
             context={{
               canEdit,

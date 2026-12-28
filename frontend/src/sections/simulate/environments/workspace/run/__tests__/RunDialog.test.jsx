@@ -32,6 +32,11 @@ const refetchPlan = vi.fn();
 const refetchMembers = vi.fn();
 const membersCalls = [];
 const refetchVersions = vi.fn();
+vi.mock("src/api/persona/persona", async (orig) => ({
+  ...(await orig()),
+  useGetPersonasPaginated: () => ({ data: undefined }),
+}));
+
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
     "src/api/simulate-environments/versions",
@@ -795,6 +800,26 @@ describe("RunDialog", () => {
     );
     expect(environment()).toHaveTextContent("v1");
     expect(screen.queryByTestId("rerun-fallback")).toBeNull();
+  });
+
+  it("starts a re-run of a run that has versions once versioning is off, naming none", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({
+      env: { ...ENV, versioning: { enabled: false } },
+      initialPicks: { agent: "a3", environment: "e1", suite: "s2" },
+    });
+
+    expect(runButton()).toBeEnabled();
+    expect(runButton()).toHaveTextContent("Run");
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k2"],
+      {},
+      null,
+      null,
+      undefined,
+    );
   });
 
   it("falls back to the defaults for a re-run version no longer active", () => {

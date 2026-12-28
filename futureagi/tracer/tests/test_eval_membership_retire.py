@@ -19,6 +19,7 @@ import pytest
 from django.apps import apps as django_apps
 from django.utils import timezone
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, EvalTargetType, ObservationSpan
 from tracer.models.trace import Trace
 from tracer.models.trace_error_analysis import (
@@ -27,7 +28,12 @@ from tracer.models.trace_error_analysis import (
     FeedIssueStatus,
     TraceErrorGroup,
 )
-from tracer.queries.eval_clustering import assign_to_cluster, create_cluster
+from tracer.models.trace_session import TraceSession
+from tracer.queries.eval_clustering import (
+    assign_to_cluster,
+    closed_without,
+    create_cluster,
+)
 from tracer.services.eval_tasks.entries import (
     soft_delete_eval_results,
     soft_delete_live,
@@ -398,6 +404,53 @@ def test_the_same_failure_recurring_revives_the_issue(
     assert (revived.error_count, revived.unique_traces) == (1, 1)
 
 
+@pytest.mark.parametrize("same_eval", [True, False])
+def test_an_issue_that_comes_back_begins_with_what_brought_it_back(
+    issue_with_three,
+    eval_task,
+    project,
+    project_version,
+    custom_eval_config,
+    no_clickhouse,
+    same_eval,
+):
+    """Everything it was made of was deleted, so it is first seen anew; another
+    eval that finds the same failure gives it its own title."""
+    issue, evals = issue_with_three
+    long_ago = timezone.now() - timedelta(days=9)
+    TraceErrorGroup.objects.filter(pk=issue.pk).update(
+        title="Refunds: handled right · No", first_seen=long_ago, last_seen=long_ago
+    )
+    soft_delete_live(eval_task)
+    cfg = custom_eval_config
+    if not same_eval:
+        cfg = CustomEvalConfig.objects.get(pk=custom_eval_config.pk)
+        cfg.pk, cfg.name = None, "Refunds: said pending"
+        cfg.save()
+    again = _failing_eval(cfg, _span(project, project_version), "et-again")
+    result = ClusterableEvalResult(
+        eval_logger_id=str(again.id),
+        project_id=str(project.id),
+        eval_name=cfg.name,
+        eval_config_id=str(cfg.id),
+        explanation='Jev chose "No" (probability 0.74)',
+        target_type=EvalTargetType.TRACE,
+        trace_id=str(again.trace_id),
+        session_id=None,
+        score=0.2,
+    )
+
+    assign_to_cluster(issue.cluster_id, str(project.id), result, [0.1, 0.2])
+
+    revived = TraceErrorGroup.objects.get(pk=issue.pk)
+    assert revived.first_seen == revived.last_seen > long_ago
+    assert (revived.title, revived.eval_config_id) == (
+        ("Refunds: handled right · No", custom_eval_config.id)
+        if same_eval
+        else ("Refunds: said pending · No", cfg.id)
+    )
+
+
 def test_deleting_twice_changes_nothing_the_second_time(issue_with_three):
     issue, evals = issue_with_three
     soft_delete_eval_results(EvalLogger.objects.filter(id=evals[0].id))
@@ -432,9 +485,139 @@ def test_session_memberships_are_left_alone(project, custom_eval_config, trace_s
 
     soft_delete_eval_results(EvalLogger.objects.filter(id=ev.id))
 
+    # The membership stays, or the session could never join again.
     assert ErrorClusterTraces.objects.filter(pk=member.pk).exists()
+
+
+def _failing_session(cfg, session, issue, task_id):
+    ev = EvalLogger.objects.create(
+        trace_session=session,
+        custom_eval_config=cfg,
+        target_type=EvalTargetType.SESSION,
+        output_float=0.2,
+        eval_explanation="the caller was never helped",
+        eval_task_id=task_id,
+    )
+    ErrorClusterTraces.objects.create(
+        cluster=issue, trace_session=session, eval_logger=ev
+    )
+    return ev
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_a_session_issue_closes_with_its_last_live_result(
+    project, custom_eval_config, owned
+):
+    issue = _issue(
+        project, custom_eval_config, cluster_id="E-SESSION-2", target="session"
+    )
+    if owned:
+        issue.status = FeedIssueStatus.ACKNOWLEDGED
+        issue.save(update_fields=["status"])
+    for task_id in ("et-one", "et-two"):
+        session = TraceSession.objects.create(project=project, name=task_id)
+        _failing_session(custom_eval_config, session, issue, task_id)
+    first, second = (
+        EvalLogger.objects.filter(eval_task_id=task_id)
+        for task_id in ("et-one", "et-two")
+    )
+
+    # Another eval's result still fails there: nothing closes without the first.
+    assert closed_without(first) == ([], 0)
+    soft_delete_eval_results(first)
     issue.refresh_from_db()
-    assert (issue.deleted, issue.error_count) == (False, 1)
+    assert issue.deleted is False
+
+    assert closed_without(second) == (([], 0) if owned else (["E-SESSION-2"], 1))
+    soft_delete_eval_results(second)
+    issue.refresh_from_db()
+    assert issue.deleted is not owned
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_session_issue_that_comes_back_holds_what_brought_it_back_alone(
+    project, custom_eval_config, no_clickhouse, known
+):
+    """Neither counts nor lists the sessions of the deleted answers, also where
+    one of them is what fails again (``known``)."""
+    from tracer.queries import feed
+
+    issue = _issue(
+        project, custom_eval_config, cluster_id="E-SESSION-3", target="session"
+    )
+    old = [TraceSession.objects.create(project=project, name=f"s-{n}") for n in "123"]
+    for session in old:
+        _failing_session(custom_eval_config, session, issue, "et-undone")
+    soft_delete_eval_results(EvalLogger.objects.filter(eval_task_id="et-undone"))
+    failing = old[1:] if known else [TraceSession.objects.create(project=project)]
+
+    for n, session in enumerate(failing, 1):
+        again = EvalLogger.objects.create(
+            trace_session=session,
+            custom_eval_config=custom_eval_config,
+            target_type=EvalTargetType.SESSION,
+            output_float=0.2,
+            eval_explanation="the caller was never helped",
+            eval_task_id="et-again",
+        )
+        result = ClusterableEvalResult(
+            eval_logger_id=str(again.id),
+            project_id=str(project.id),
+            eval_name=custom_eval_config.name,
+            eval_config_id=str(custom_eval_config.id),
+            explanation=again.eval_explanation,
+            target_type=EvalTargetType.SESSION,
+            trace_id=None,
+            session_id=str(session.id),
+            score=0.2,
+        )
+        assign_to_cluster(issue.cluster_id, str(project.id), result, [0.1, 0.2])
+
+        revived = TraceErrorGroup.objects.get(pk=issue.pk)
+        counts = (revived.error_count, revived.total_events, revived.unique_traces)
+        assert counts == (n, n, n)
+    listed = feed._current_memberships().filter(cluster=issue)
+    assert set(listed.values_list("trace_session_id", flat=True)) == {
+        session.id for session in failing
+    }
+
+
+def test_every_issue_that_closes_is_counted_and_the_first_are_named(
+    project, custom_eval_config, monkeypatch, user
+):
+    monkeypatch.setattr("tracer.queries.eval_clustering._CLOSED_NAMED", 2)
+    owners = (
+        {"assignee": user},
+        {"external_issue_url": "https://example.com/issue/1"},
+        {"external_issue_id": "ISSUE-1"},
+        {"status": FeedIssueStatus.ACKNOWLEDGED},
+        # Nobody's: an address and an id that were cleared again.
+        {"external_issue_url": "", "external_issue_id": ""},
+        {},
+        {"status": FeedIssueStatus.ESCALATING},
+    )
+    for n, owner in enumerate(owners):
+        issue = _issue(
+            project,
+            custom_eval_config,
+            cluster_id=f"E-MANY-{n}",
+            target=EvalTargetType.SESSION,
+        )
+        TraceErrorGroup.objects.filter(pk=issue.pk).update(**owner)
+        session = TraceSession.objects.create(project=project, name=f"s-{n}")
+        _failing_session(custom_eval_config, session, issue, "et-many")
+    results = EvalLogger.objects.filter(eval_task_id="et-many")
+
+    names, count = closed_without(results)
+
+    # Those a person owns take no place among the names, and stay.
+    soft_delete_eval_results(results)
+    closed = TraceErrorGroup._base_manager.filter(
+        cluster_id__startswith="E-MANY-", deleted=True
+    ).values_list("cluster_id", flat=True)
+    assert set(closed) == {"E-MANY-4", "E-MANY-5", "E-MANY-6"}
+    assert count == 3
+    assert len(names) == 2 and set(names) < set(closed)
 
 
 def test_assign_derives_occurrences_from_live_rows(

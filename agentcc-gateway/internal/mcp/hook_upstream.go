@@ -14,6 +14,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/meter"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -66,7 +67,7 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 	start := time.Now()
 	cc.Timings.UpstreamStarted = start
 	raw, err := client.CallToolRaw(ctx, regTool.OrigName, args, opts)
-	duration := time.Since(start)
+	duration := time.Since(start) - answer.Waited(ctx, start)
 	cc.Timings.UpstreamEnded = start.Add(duration)
 	cc.Dispatched = dispatched.Load()
 
@@ -79,7 +80,9 @@ func callUpstream(s *Server, cc *CallContext) *Denial {
 			}
 		})
 	}
-	regTool.Stats.RecordCall(duration, err != nil || result.IsError)
+	if !answer.HasWaited(err) { // that says nothing about the tool
+		regTool.Stats.RecordCall(duration, err != nil || result.IsError)
+	}
 	if err != nil {
 		slog.Error("mcp tool call failed",
 			"tool", cc.Tool.ExposedName,
@@ -165,6 +168,18 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 	return nil
 }
 
+// timeToRefuse is what the caller of a call that reached MaxRequestTimeout needs to get
+// the error, before the server stops writing.
+const timeToRefuse = 10 * time.Second
+
+// longestLeft is how long cc may still wait for its answer, 0 without a limit.
+func (s *Server) longestLeft(cc *CallContext) time.Duration {
+	if s.longestCall <= 0 {
+		return 0
+	}
+	return max(s.longestCall-timeToRefuse-time.Since(cc.Timings.Started), 1)
+}
+
 // upstreamCallOptions are one call's CallOptions: tool_call_timeout (the
 // client prefers the server's own timeout_ms), the caller's progressToken,
 // the _meta DecorateUpstream adds, and the client's headers the server
@@ -172,7 +187,7 @@ func getPrompt(s *Server, cc *CallContext) *Denial {
 // of the client's request (its _meta, its other headers) goes upstream; a
 // per-call credential is the credential resolver's.
 func (s *Server) upstreamCallOptions(cc *CallContext, client dispatchClient, method string) CallOptions {
-	opts := CallOptions{Timeout: s.toolTimeout}
+	opts := CallOptions{Timeout: s.toolTimeout, Longest: s.longestLeft(cc)}
 	if msg := cc.Message(); msg != nil {
 		if tok, ok := wire.MetaOf(msg.Params)[wire.MetaProgressToken]; ok && len(tok) > 0 {
 			opts.ProgressToken = string(tok)
@@ -222,7 +237,7 @@ func upstreamUnavailable(serverID string) *Denial {
 }
 
 // upstreamError is an upstream_error with today's JSON-RPC code and message
-// (metadata.attribution: upstream, network or timeout).
+// (metadata.attribution: upstream, network, timeout or gateway).
 func upstreamError(message, attribution string) *Denial {
 	d := rpcDenial(ErrCodeInternal, "upstream_error", message)
 	d.Type = models.ErrTypeUpstream
@@ -233,7 +248,7 @@ func upstreamError(message, attribution string) *Denial {
 // upstreamFailure is the in-band upstream_error for a call that failed:
 // an upstream JSON-RPC error keeps its code in metadata.upstream_code and in
 // _meta["io.futureagi/upstream_error"]; anything else is attributed to the
-// network or a timeout. Messages are scrubbed of credentials.
+// network, a timeout or the gateway. Messages are scrubbed of credentials.
 func upstreamFailure(cc *CallContext, what string, err error) *Denial {
 	var denial *Denial
 	if errors.As(err, &denial) {
@@ -246,6 +261,9 @@ func upstreamFailure(cc *CallContext, what string, err error) *Denial {
 	attribution := upstreamAttribution(err)
 	meta := map[string]any{"attribution": attribution}
 	message := what + ": " + scrubbed(err)
+	if attribution == meter.AttributionGateway {
+		message = what + ": the gateway could not take the answer in time; the MCP server may have done what the call asked for"
+	}
 	var ue *UpstreamError
 	if errors.As(err, &ue) {
 		meta["upstream_code"] = ue.Code
@@ -278,6 +296,8 @@ func upstreamAttribution(err error) string {
 	var se *HTTPStatusError
 	var limited *ratelimit.Error
 	switch {
+	case answer.HasWaited(err):
+		return meter.AttributionGateway
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.As(err, &limited), errors.As(err, &ue), errors.As(err, &se), errors.Is(err, ErrResultTooLarge),

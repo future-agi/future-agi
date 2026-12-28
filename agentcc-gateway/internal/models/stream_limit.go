@@ -33,6 +33,7 @@ func WithStreamLimit(parent context.Context, timeout time.Duration) (context.Con
 	l.timer = time.AfterFunc(timeout, l.expire)
 	l.mu.Unlock()
 	stop := context.AfterFunc(parent, func() { l.end(parent.Err()) })
+	_ = l.Err() // a parent that has ended already ends l now, before the call begins
 	return l, func() {
 		stop()
 		l.end(context.Canceled)

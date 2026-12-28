@@ -87,7 +87,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	checkerBlocks := streamChecker.Blocks()
 	var held *heldStream
 	if chatStreamHolds(rc, streamChecker, checkerBlocks) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			sseWriter = streaming.NewSSEWriter(held)
 		}
 	}

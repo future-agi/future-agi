@@ -73,14 +73,20 @@ export interface VerifyChangeDrawerProps {
   backTo?: string;
 }
 
-export default function VerifyChangeDrawer({
-  open,
+interface VerifyChangeContentProps
+  extends Omit<VerifyChangeDrawerProps, "open"> {
+  submit: ReturnType<typeof useStartVerifyChange>;
+}
+
+// Mounted per opening, so every opening starts from the given run.
+function VerifyChangeContent({
   onClose,
   envId,
   initialEnvId,
   initialRunId,
   backTo,
-}: VerifyChangeDrawerProps) {
+  submit,
+}: VerifyChangeContentProps) {
   const titleId = useId();
   const navigate = useNavigate();
   const codingAgentOn = useCodingAgentAttemptsEnabled();
@@ -99,25 +105,15 @@ export default function VerifyChangeDrawer({
       (data?.results ?? []).filter(
         (one) => one.status === "completed" || one.status === "ready",
       ),
-    enabled: open && needsEnvPicker,
+    enabled: needsEnvPicker,
     meta: { errorHandled: true },
   });
 
   const readyEnvs = useMemo(() => envsQuery.data ?? [], [envsQuery.data]);
   const activeEnvId = envId || pickedEnvId || readyEnvs[0]?.id || "";
 
-  // Reset selections when opening or switching environment.
-  useEffect(() => {
-    if (!open) return;
-    if (needsEnvPicker && initialEnvId) {
-      setPickedEnvId(initialEnvId);
-    }
-    setSelectedRunId(initialRunId ?? null);
-    setSelectedVersionId("");
-  }, [open, needsEnvPicker, initialEnvId, initialRunId]);
-
   const optionsQuery = useVerifyOptions(activeEnvId, selectedRunId, {
-    enabled: open && Boolean(activeEnvId),
+    enabled: Boolean(activeEnvId),
   });
   const options = optionsQuery.data;
 
@@ -135,6 +131,8 @@ export default function VerifyChangeDrawer({
   );
 
   // Pick a default version different from the baseline run's version when available.
+  // Held in state: a version added by a background reload must not change what
+  // Verify is about to run.
   useEffect(() => {
     if (!options?.agent_versions?.length) return;
     const stillValid = options.agent_versions.some(
@@ -148,7 +146,6 @@ export default function VerifyChangeDrawer({
     setSelectedVersionId(candidate?.id ?? "");
   }, [options?.agent_versions, activeBaseline, selectedVersionId]);
 
-  const submit = useStartVerifyChange(activeEnvId);
   const copyBrief = useCopyForCodingAgent(effectiveRunId);
 
   const sameAsBaseline =
@@ -160,6 +157,11 @@ export default function VerifyChangeDrawer({
     ? fixErrorOf(submit.error).message || "Could not start verification."
     : null;
 
+  // Resetting a start still on its way would drop its answer.
+  const clearSubmitError = () => {
+    if (!submit.isPending) submit.reset();
+  };
+
   const canVerify =
     Boolean(activeEnvId) &&
     Boolean(effectiveRunId) &&
@@ -169,28 +171,29 @@ export default function VerifyChangeDrawer({
     !optionsQuery.isLoading &&
     !submit.isPending;
 
-  const handleVerify = async () => {
+  const handleVerify = () => {
     if (!canVerify || !effectiveRunId) return;
-    try {
-      const created = await submit.mutateAsync({
+    submit.mutate(
+      {
         source_run_id: effectiveRunId,
         agent_version_id: selectedVersionId,
         // On by default; the epoch's own header turns it off.
         notify_me: true,
-      });
-      onClose();
-      if (created?.id) {
-        navigate(
-          paths.dashboard.simulate.environments.improvement(
-            created.environment_id || activeEnvId,
-            created.id,
-          ),
-          backTo ? { state: { backTo } } : undefined,
-        );
-      }
-    } catch {
-      // Rendered inline via submitError.
-    }
+      },
+      {
+        onSuccess: (created) => {
+          onClose();
+          if (!created?.id) return;
+          navigate(
+            paths.dashboard.simulate.environments.improvement(
+              created.environment_id || activeEnvId,
+              created.id,
+            ),
+            backTo ? { state: { backTo } } : undefined,
+          );
+        },
+      },
+    );
   };
 
   const versions = options?.agent_versions ?? [];
@@ -199,224 +202,190 @@ export default function VerifyChangeDrawer({
   const attempts = options?.attempts;
 
   return (
-    <SideDrawer
-      open={open}
-      onClose={submit.isPending ? undefined : onClose}
-      width={{ xs: "100%", sm: 480 }}
+    <Stack
+      role="dialog"
+      aria-labelledby={titleId}
+      data-testid="verify-change-drawer"
+      sx={{ height: "100%", minHeight: 0 }}
     >
-      <Stack
-        role="dialog"
-        aria-labelledby={titleId}
-        data-testid="verify-change-drawer"
-        sx={{ height: "100%", minHeight: 0 }}
+      <Box
+        sx={{
+          px: 2.5,
+          py: 2,
+          pr: 6,
+          borderBottom: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
       >
-        <Box
-          sx={{
-            px: 2.5,
-            py: 2,
-            pr: 6,
-            borderBottom: "1px solid",
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
+        <Typography id={titleId} sx={{ typography: "m1", fontWeight: 600 }}>
+          Verify a change
+        </Typography>
+        <Typography
+          sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
         >
-          <Typography id={titleId} sx={{ typography: "m1", fontWeight: 600 }}>
-            Verify a change
-          </Typography>
-          <Typography
-            sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-          >
-            Run the environment on a new version and see each scenario against a
-            baseline.
-          </Typography>
-        </Box>
+          Run the environment on a new version and see each scenario against a
+          baseline.
+        </Typography>
+      </Box>
 
-        <Stack
-          spacing={2}
-          sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflowY: "auto" }}
-        >
-          {needsEnvPicker && (
-            <Box>
-              <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
-                Environment
-              </Typography>
-              {envsQuery.isLoading ? (
-                <ContentSkeleton variant="rows" rows={1} />
-              ) : envsQuery.isError ? (
-                <ErrorState
-                  title="Could not load environments"
-                  onRetry={() => envsQuery.refetch()}
-                />
-              ) : readyEnvs.length === 0 ? (
-                <Alert severity="info" data-testid="verify-no-environments">
-                  No ready environment is available yet. Build and run an
-                  environment first.
-                </Alert>
-              ) : (
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  value={activeEnvId}
-                  onChange={(e) => {
-                    setPickedEnvId(e.target.value);
-                    setSelectedRunId(null);
-                    setSelectedVersionId("");
-                    submit.reset();
-                  }}
-                  SelectProps={{
-                    SelectDisplayProps: { "aria-label": "Environment" },
-                  }}
-                >
-                  {readyEnvs.map((one) => (
-                    <MenuItem
-                      key={one.id}
-                      value={one.id}
-                      sx={{ typography: "s1" }}
-                    >
-                      {one.name}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              )}
-            </Box>
-          )}
-
-          {activeEnvId && optionsQuery.isLoading && (
-            <ContentSkeleton variant="rows" rows={3} />
-          )}
-
-          {activeEnvId && optionsQuery.isError && (
-            <ErrorState
-              title="Could not load verification options"
-              detail={
-                fixErrorOf(optionsQuery.error).message || "Reload or try again."
-              }
-              onRetry={() => optionsQuery.refetch()}
-            />
-          )}
-
-          {activeEnvId && options && (
-            <>
-              <Box>
-                <Typography
-                  sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}
-                >
-                  Version to check
-                </Typography>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  value={selectedVersionId}
-                  disabled={versions.length === 0}
-                  onChange={(e) => {
-                    setSelectedVersionId(e.target.value);
-                    submit.reset();
-                  }}
-                  SelectProps={{
-                    displayEmpty: true,
-                    SelectDisplayProps: { "aria-label": "Version to check" },
-                  }}
-                >
-                  {versions.length === 0 ? (
-                    <MenuItem value="" disabled sx={{ typography: "s1" }}>
-                      No versions available
-                    </MenuItem>
-                  ) : (
-                    versions.map((v) => (
-                      <MenuItem
-                        key={v.id}
-                        value={v.id}
-                        sx={{ typography: "s1" }}
-                      >
-                        {versionOptionLabel(v)}
-                      </MenuItem>
-                    ))
-                  )}
-                </TextField>
-              </Box>
-
-              <Box>
-                <Typography
-                  sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}
-                >
-                  Compared with
-                </Typography>
-                <TextField
-                  select
-                  fullWidth
-                  size="small"
-                  value={effectiveRunId ?? ""}
-                  disabled={baselines.length === 0}
-                  onChange={(e) => {
-                    setSelectedRunId(e.target.value || null);
-                    submit.reset();
-                  }}
-                  SelectProps={{
-                    displayEmpty: true,
-                    SelectDisplayProps: { "aria-label": "Compared with" },
-                  }}
-                >
-                  {baselines.length === 0 ? (
-                    <MenuItem value="" disabled sx={{ typography: "s1" }}>
-                      No finished runs yet
-                    </MenuItem>
-                  ) : (
-                    baselines.map((run) => (
-                      <MenuItem
-                        key={run.id}
-                        value={run.id}
-                        sx={{ typography: "s1" }}
-                      >
-                        {baselineOptionLabel(run)}
-                      </MenuItem>
-                    ))
-                  )}
-                </TextField>
-              </Box>
-
-              <Box
-                data-testid="verify-summary-sheet"
-                sx={{
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1,
-                  overflow: "hidden",
+      <Stack
+        spacing={2}
+        sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflowY: "auto" }}
+      >
+        {needsEnvPicker && (
+          <Box>
+            <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
+              Environment
+            </Typography>
+            {envsQuery.isLoading ? (
+              <ContentSkeleton variant="rows" rows={1} />
+            ) : envsQuery.isError ? (
+              <ErrorState
+                title="Could not load environments"
+                onRetry={() => envsQuery.refetch()}
+              />
+            ) : readyEnvs.length === 0 ? (
+              <Alert severity="info" data-testid="verify-no-environments">
+                No ready environment is available yet. Build and run an
+                environment first.
+              </Alert>
+            ) : (
+              <TextField
+                select
+                fullWidth
+                size="small"
+                value={activeEnvId}
+                onChange={(e) => {
+                  setPickedEnvId(e.target.value);
+                  setSelectedRunId(null);
+                  setSelectedVersionId("");
+                  clearSubmitError();
+                }}
+                SelectProps={{
+                  SelectDisplayProps: { "aria-label": "Environment" },
                 }}
               >
-                {counts && (
-                  <Stack
-                    direction="row"
-                    spacing={2}
-                    alignItems="baseline"
-                    sx={{
-                      px: 1.5,
-                      py: 1.25,
-                      borderBottom: "1px solid",
-                      borderColor: "divider",
-                    }}
+                {readyEnvs.map((one) => (
+                  <MenuItem
+                    key={one.id}
+                    value={one.id}
+                    sx={{ typography: "s1" }}
                   >
-                    <Typography
-                      sx={{
-                        typography: "s1",
-                        color: "text.secondary",
-                        width: 88,
-                        flexShrink: 0,
-                      }}
-                    >
-                      What runs
-                    </Typography>
-                    <Typography sx={{ typography: "s1" }}>
-                      {countsSummary(counts)}
-                    </Typography>
-                  </Stack>
+                    {one.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+          </Box>
+        )}
+
+        {activeEnvId && optionsQuery.isLoading && (
+          <ContentSkeleton variant="rows" rows={3} />
+        )}
+
+        {activeEnvId && optionsQuery.isError && (
+          <ErrorState
+            title="Could not load verification options"
+            detail={
+              fixErrorOf(optionsQuery.error).message || "Reload or try again."
+            }
+            onRetry={() => optionsQuery.refetch()}
+          />
+        )}
+
+        {activeEnvId && options && (
+          <>
+            <Box>
+              <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
+                Version to check
+              </Typography>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                value={selectedVersionId}
+                disabled={versions.length === 0}
+                onChange={(e) => {
+                  setSelectedVersionId(e.target.value);
+                  clearSubmitError();
+                }}
+                SelectProps={{
+                  displayEmpty: true,
+                  SelectDisplayProps: { "aria-label": "Version to check" },
+                }}
+              >
+                {versions.length === 0 ? (
+                  <MenuItem value="" disabled sx={{ typography: "s1" }}>
+                    No versions available
+                  </MenuItem>
+                ) : (
+                  versions.map((v) => (
+                    <MenuItem key={v.id} value={v.id} sx={{ typography: "s1" }}>
+                      {versionOptionLabel(v)}
+                    </MenuItem>
+                  ))
                 )}
+              </TextField>
+            </Box>
+
+            <Box>
+              <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.75 }}>
+                Compared with
+              </Typography>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                value={effectiveRunId ?? ""}
+                disabled={baselines.length === 0}
+                onChange={(e) => {
+                  setSelectedRunId(e.target.value || null);
+                  clearSubmitError();
+                }}
+                SelectProps={{
+                  displayEmpty: true,
+                  SelectDisplayProps: { "aria-label": "Compared with" },
+                }}
+              >
+                {baselines.length === 0 ? (
+                  <MenuItem value="" disabled sx={{ typography: "s1" }}>
+                    No finished runs yet
+                  </MenuItem>
+                ) : (
+                  baselines.map((run) => (
+                    <MenuItem
+                      key={run.id}
+                      value={run.id}
+                      sx={{ typography: "s1" }}
+                    >
+                      {baselineOptionLabel(run)}
+                    </MenuItem>
+                  ))
+                )}
+              </TextField>
+            </Box>
+
+            <Box
+              data-testid="verify-summary-sheet"
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+                overflow: "hidden",
+              }}
+            >
+              {counts && (
                 <Stack
                   direction="row"
                   spacing={2}
                   alignItems="baseline"
-                  sx={{ px: 1.5, py: 1.25 }}
+                  sx={{
+                    px: 1.5,
+                    py: 1.25,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
                   <Typography
                     sx={{
@@ -426,92 +395,142 @@ export default function VerifyChangeDrawer({
                       flexShrink: 0,
                     }}
                   >
-                    Cost
+                    What runs
                   </Typography>
-                  <Box minWidth={0}>
-                    <Typography sx={{ typography: "s1" }}>
-                      Charged like a run
-                    </Typography>
-                    {attempts && attempts.used > 0 && (
-                      <Typography
-                        sx={{
-                          typography: "s3",
-                          color: "text.tertiary",
-                          mt: 0.25,
-                          ...num,
-                        }}
-                      >
-                        {`${attempts.used} of ${attempts.max} candidates used on this baseline`}
-                      </Typography>
-                    )}
-                  </Box>
+                  <Typography sx={{ typography: "s1" }}>
+                    {countsSummary(counts)}
+                  </Typography>
                 </Stack>
-              </Box>
-
-              {sameAsBaseline && !options.blocked && (
-                <Alert severity="info" data-testid="verify-same-version">
-                  Pick a version different from the baseline run&apos;s version.
-                </Alert>
               )}
-
-              {options.blocked && (
-                <Alert severity="warning" data-testid="verify-blocked">
-                  {options.blocked.message}
-                </Alert>
-              )}
-
-              {submitError && (
-                <Alert severity="error" data-testid="verify-error">
-                  {submitError}
-                </Alert>
-              )}
-            </>
-          )}
-        </Stack>
-
-        <Stack
-          spacing={1.25}
-          sx={{
-            px: 2.5,
-            py: 2,
-            borderTop: "1px solid",
-            borderColor: "divider",
-            flexShrink: 0,
-          }}
-        >
-          <LoadingButton
-            fullWidth
-            size="medium"
-            variant="contained"
-            color="primary"
-            disabled={!canVerify}
-            loading={submit.isPending}
-            onClick={handleVerify}
-            data-testid="verify-submit"
-          >
-            Verify
-          </LoadingButton>
-          {codingAgentOn && effectiveRunId && (
-            <Typography
-              align="center"
-              sx={{ typography: "s3", color: "text.secondary" }}
-            >
-              Or let your coding agent send versions:{" "}
-              <Link
-                component="button"
-                type="button"
-                underline="hover"
-                disabled={copyBrief.busy}
-                onClick={copyBrief.copy}
-                sx={{ typography: "s3", fontWeight: 600 }}
-                data-testid="verify-copy-brief"
+              <Stack
+                direction="row"
+                spacing={2}
+                alignItems="baseline"
+                sx={{ px: 1.5, py: 1.25 }}
               >
-                {copyBrief.copied ? "Copied" : "Copy brief"}
-              </Link>
-            </Typography>
-          )}
-        </Stack>
+                <Typography
+                  sx={{
+                    typography: "s1",
+                    color: "text.secondary",
+                    width: 88,
+                    flexShrink: 0,
+                  }}
+                >
+                  Cost
+                </Typography>
+                <Box minWidth={0}>
+                  <Typography sx={{ typography: "s1" }}>
+                    Charged like a run
+                  </Typography>
+                  {attempts && attempts.used > 0 && (
+                    <Typography
+                      sx={{
+                        typography: "s3",
+                        color: "text.tertiary",
+                        mt: 0.25,
+                        ...num,
+                      }}
+                    >
+                      {`${attempts.used} of ${attempts.max} candidates used on this baseline`}
+                    </Typography>
+                  )}
+                </Box>
+              </Stack>
+            </Box>
+
+            {sameAsBaseline && !options.blocked && (
+              <Alert severity="info" data-testid="verify-same-version">
+                Pick a version different from the baseline run&apos;s version.
+              </Alert>
+            )}
+
+            {options.blocked && (
+              <Alert severity="warning" data-testid="verify-blocked">
+                {options.blocked.message}
+              </Alert>
+            )}
+
+            {submitError && (
+              <Alert severity="error" data-testid="verify-error">
+                {submitError}
+              </Alert>
+            )}
+          </>
+        )}
       </Stack>
+
+      <Stack
+        spacing={1.25}
+        sx={{
+          px: 2.5,
+          py: 2,
+          borderTop: "1px solid",
+          borderColor: "divider",
+          flexShrink: 0,
+        }}
+      >
+        <LoadingButton
+          fullWidth
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={!canVerify}
+          loading={submit.isPending}
+          onClick={handleVerify}
+          data-testid="verify-submit"
+        >
+          Verify
+        </LoadingButton>
+        {codingAgentOn && effectiveRunId && (
+          <Typography
+            align="center"
+            sx={{ typography: "s3", color: "text.secondary" }}
+          >
+            Or let your coding agent send versions:{" "}
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              disabled={copyBrief.busy}
+              onClick={copyBrief.copy}
+              sx={{ typography: "s3", fontWeight: 600 }}
+              data-testid="verify-copy-brief"
+            >
+              {copyBrief.copied ? "Copied" : "Copy brief"}
+            </Link>
+          </Typography>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
+
+export default function VerifyChangeDrawer({
+  open,
+  onClose,
+  envId,
+  initialEnvId,
+  initialRunId,
+  backTo,
+}: VerifyChangeDrawerProps) {
+  // Held here because the drawer can't be closed while a start is on its way.
+  const submit = useStartVerifyChange(envId || initialEnvId);
+  return (
+    <SideDrawer
+      open={open}
+      onClose={submit.isPending ? undefined : onClose}
+      onExited={() => submit.reset()}
+      width={{ xs: "100%", sm: 480 }}
+    >
+      <VerifyChangeContent
+        key={`${envId || initialEnvId || ""}:${initialRunId ?? ""}`}
+        onClose={onClose}
+        envId={envId}
+        initialEnvId={initialEnvId}
+        initialRunId={initialRunId}
+        backTo={backTo}
+        submit={submit}
+      />
     </SideDrawer>
   );
 }

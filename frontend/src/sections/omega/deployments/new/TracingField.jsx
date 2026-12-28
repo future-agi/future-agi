@@ -13,12 +13,14 @@ import { TRACES_NOT_SENT } from "../lib/observeState";
  * Whether the calls of this version are traced, and with what in them. Where the
  * server sends no traces (`sent` false) it cannot be turned on, only off; and on
  * again where the deployment has it on (`savedOn`), so that a slip can be undone.
+ * `rule`: what the server lets pass of the texts, whatever is chosen (`traceRuleOf`).
  */
 export default function TracingField({
   value,
   projectName,
   sent,
   savedOn = false,
+  rule = null,
   onChange,
 }) {
   const reasonId = useId();
@@ -80,7 +82,8 @@ export default function TracingField({
           control={
             <Checkbox
               size="small"
-              checked={captureContent}
+              checked={captureContent && !rule?.noContent}
+              disabled={Boolean(rule?.noContent)}
               onChange={(e) =>
                 onChange({ ...value, captureContent: e.target.checked })
               }
@@ -95,6 +98,16 @@ export default function TracingField({
           sx={{ ml: 5 }}
         />
       )}
+      {enabled && rule && !notSent && (
+        <Typography
+          typography="s2"
+          color="text.secondary"
+          sx={{ ml: 5 }}
+          data-testid="tracing-rule"
+        >
+          {rule.text}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -106,5 +119,9 @@ TracingField.propTypes = {
   sent: PropTypes.bool,
   /** The deployment this is a new version of has tracing on. */
   savedOn: PropTypes.bool,
+  rule: PropTypes.shape({
+    noContent: PropTypes.bool.isRequired,
+    text: PropTypes.string.isRequired,
+  }),
   onChange: PropTypes.func.isRequired,
 };

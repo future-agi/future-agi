@@ -76,6 +76,15 @@ func TestAPassedOnAnswerGivesItsMemoryBackBeforeTheClientReads(t *testing.T) {
 		"assistants": {3, func(t *testing.T) (*Server, *http.Request) {
 			return assistants(t, "/v1/threads/thread_rns/runs/run_rns/steps")
 		}},
+		"a tool": {3, func(t *testing.T) (*Server, *http.Request) {
+			srv := toolGateway(nil)(t, &toolUpstream{text: strings.Repeat("a", size)})
+			return srv, mcpRequest(callTool)(t, srv, t.Context())
+		}},
+		"a tool on a stream to the client": {3, func(t *testing.T) (*Server, *http.Request) {
+			srv := toolGateway(nil)(t, &toolUpstream{text: strings.Repeat("a", size)})
+			srv.MCP().SetProtocol(streamAtOnce)
+			return srv, mcpRequest(callTool)(t, srv, t.Context())
+		}},
 		"vector stores": {3, func(t *testing.T) (*Server, *http.Request) { return assistants(t, "/v1/vector_stores") }},
 	} {
 		t.Run(name, func(t *testing.T) {

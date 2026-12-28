@@ -163,6 +163,14 @@ type RequestContext struct {
 	// RequestedModel retains the original routing key across access-group alias resolution.
 	RequestedModel string `json:"-"`
 
+	// RulesRead is the model under which the checks of the organization and the rules of
+	// the gateway's configuration read the request, "" when there were none.
+	RulesRead string `json:"-"`
+
+	// SecondModelRefusal is the refusal of one of them for a model that the request would
+	// have gone to after another one failed.
+	SecondModelRefusal *APIError `json:"-"`
+
 	// ChatRoute is the serving attempt's translation route. Cache hits use it
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
@@ -216,6 +224,11 @@ type RequestContext struct {
 	// ToolsAt is a request with its tools as the adapter of providerID sends them, where
 	// that is longer than what the client wrote. nil for a request without an adapter.
 	ToolsAt func(providerID, model string, req *ChatCompletionRequest) *ChatCompletionRequest `json:"-"`
+
+	// MessagesThinkingIntent holds caller thinking/effort intent from a
+	// translated /v1/messages request so each upstream attempt can re-settle
+	// reasoning_effort and the thinking_unsupported drop for its target model.
+	MessagesThinkingIntent MessagesThinkingIntent
 
 	// GuardrailRequest and GuardrailResponse carry the text of a request and
 	// its response, chat-shaped, on the routes that forward the client's own
@@ -436,6 +449,17 @@ type ResponseHeader struct {
 	Value string
 }
 
+// MessagesThinkingIntent captures caller thinking/effort intent from a
+// translated /v1/messages request for per-attempt re-settlement.
+type MessagesThinkingIntent struct {
+	Active               bool
+	AskedLow             bool
+	SentThinking         bool
+	NonGemini3Level      string
+	FirstHadThinkingDrop bool
+	DirectOffModel       string
+}
+
 type RequestFlags struct {
 	// AdmissionDryRun is server-owned and never serialized as request data.
 	AdmissionDryRun *AdmissionDryRun `json:"-"`
@@ -484,6 +508,12 @@ type RequestFlags struct {
 	// Its request-log row records the refusal and carries no request or
 	// response body.
 	RouteRefused bool
+	// KeyAuthenticated is set by the auth plugin once the request's key is
+	// known to be a live key (found, not revoked, not expired, active) and
+	// its identity is written to Metadata, before the key's own policy
+	// checks (allowed_models, allowed_ips, allowed_providers). A refusal
+	// with it set is a policy refusal of a known key, not a failed login.
+	KeyAuthenticated bool
 	// AnswerReaders is which output checks will read the request's answer,
 	// set by the guardrail plugin before the provider call. When it is not
 	// zero, a handler that would otherwise give the post-plugins only the
@@ -610,6 +640,19 @@ func (rc *RequestContext) MarkAnswerUnavailable(reason string) {
 	rc.Metadata["answer_unavailable"] = reason
 }
 
+// KeyHasNoPolicy reports whether it is certain that no guardrail policy names the
+// request's key, so that nothing reads an inspection receipt and none has to be made.
+// It answers from the snapshot that the request holds and keeps for its whole life
+// (GuardrailSnapshot), and takes none itself. Without a complete one of the
+// organization that the key was authenticated for, it is not certain.
+func (rc *RequestContext) KeyHasNoPolicy() bool {
+	held, ok := rc.GuardrailSnapshot.(interface {
+		HasNoKeyPolicy(orgID, keyID string) bool
+	})
+	orgID, keyID := rc.Inspection.Principal()
+	return ok && held.HasNoKeyPolicy(orgID, keyID)
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it
@@ -674,6 +717,8 @@ func (rc *RequestContext) Release() {
 	rc.Ended = EndedModel{}
 	rc.Auto = AutoTries{}
 	rc.RequestedModel = ""
+	rc.RulesRead = ""
+	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
 	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
@@ -691,6 +736,7 @@ func (rc *RequestContext) Release() {
 	rc.TranslationDrops = nil
 	rc.Sent, rc.FailedForms, rc.FormTimedOut = nil, nil, false
 	rc.FormAt, rc.HeldWithout, rc.ToolsAt = nil, nil, nil
+	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
 	rc.SelectedGuardrailRequest = nil
@@ -918,6 +964,7 @@ func (rc *RequestContext) CloneRequest() *RequestContext {
 		cp.InternalService = &identity
 	}
 	cp.EndpointType = rc.EndpointType
+	cp.MessagesThinkingIntent = rc.MessagesThinkingIntent
 	if rc.OrgModelMap != nil {
 		cp.OrgModelMap = make(map[string]string, len(rc.OrgModelMap))
 		for k, v := range rc.OrgModelMap {

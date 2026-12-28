@@ -154,13 +154,11 @@ export function MapLabel({
           variant="s3"
           title={
             label.badge.up
-              ? "Grew by half or more against last week"
+              ? `Grew by 30% or more against last week, compared with the other ${unit}`
               : "Smaller because suggested groups were split out of it"
           }
-          sx={{
-            color: label.badge.up ? "status.danger.fg" : "text.secondary",
-            fontWeight: 500,
-          }}
+          // More people asking is no fault: grey, as in the group's panel.
+          sx={{ color: "text.secondary", fontWeight: 500 }}
         >
           {label.badge.text}
         </Typography>

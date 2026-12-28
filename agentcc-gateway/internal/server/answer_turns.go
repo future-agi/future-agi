@@ -26,6 +26,9 @@ func answersTakeTurns(line *middleware.BodyLine) func(http.Handler) http.Handler
 func newAnswerMemory(cfg *config.Config, bodies *middleware.BodyBudget) *answer.Memory {
 	own, ofBodies := cfg.AnswerBytes()
 	memory := answer.NewMemory(own)
+	if memory != nil {
+		memory.KeepSmall(cfg.SmallAnswerBytes())
+	}
 	if memory != nil && bodies.Loan(ofBodies, 1) != nil {
 		// A text that arrives leaves soon. A slow client can stay for minutes.
 		memory.Borrow(bodies.Loan(ofBodies, 6), bodies.Loan(ofBodies, 4))

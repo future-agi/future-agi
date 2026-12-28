@@ -96,7 +96,7 @@ func (s *Server) serveListeners() error {
 			return fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
 		}
 		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
+			return s.httpsServer.ServeTLS(endStoppedHTTP2Clients(s.httpsServer, ln, http2ClientPause), "", "")
 		}, s.httpsServer.Close})
 	}
 	if s.internalServer != nil {
@@ -241,6 +241,12 @@ func (s *Server) cancelGraceTimeout() time.Duration {
 
 func (s *Server) trackInFlight(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An item of a batch that is stored has a stop of its own: the batch
+		// processor cuts it, and Shutdown waits for that one.
+		if stop := models.ServerStop(r.Context()); stop != nil && stop != s.reqBaseCtx {
+			next.ServeHTTP(w, r)
+			return
+		}
 		s.inFlightMu.Lock()
 		s.inFlight++
 		s.inFlightMu.Unlock()

@@ -26,6 +26,7 @@ from django.db.models import Q
 from redis.exceptions import NoScriptError, RedisError
 
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
+from ee.usage.services import emitter as _emitter
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.emitter import get_redis
 
@@ -122,13 +123,23 @@ def is_v2_first_plan_hint(plan: str | None) -> bool:
     return normalized in V2_SUBSCRIPTION_PLANS
 
 
+def _cache_redis():
+    """Short-timeout Redis for DB-backed caches on the request path.
+
+    Honors tests that patch ``metering.get_redis`` directly.
+    """
+    if get_redis is not _emitter.get_redis:
+        return get_redis()
+    return _emitter.get_request_redis()
+
+
 def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
     if use_cache:
         try:
-            r = get_redis()
+            r = _cache_redis()
             cached = r.get(cache_key)
             if cached:
                 return cached if isinstance(cached, str) else cached.decode()
@@ -162,7 +173,7 @@ def _get_cached_billing_status(org_id: str) -> str:
     """Get org's billing status from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"billing_status:{org_id}"
     try:
-        r = get_redis()
+        r = _cache_redis()
         cached = r.get(cache_key)
         if cached:
             return cached if isinstance(cached, str) else cached.decode()
@@ -370,6 +381,25 @@ def _check_cloud_v2_usage_admission(
     )
 
 
+def _kept_monthly_amounts(org_id: str) -> dict[str, Any]:
+    """The monthly amounts, in display units by dimension, of an organization that is
+    still on the free plan from before Pricing V2.
+
+    Empty for every other organization, and on builds without ``ee.cloud``.
+    """
+    try:
+        from ee.cloud.billing.existing_companies import kept_monthly_amounts
+    except ModuleNotFoundError as exc:
+        # Not installed, or an ee.cloud from before this question.
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return {}
+    amounts: dict[str, Any] = kept_monthly_amounts(org_id)
+    return amounts
+
+
 def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
     """Resolve explicit free allowance (distinguishing 0 from unconfigured None)."""
     if isinstance(config, BillingConfig):
@@ -563,22 +593,34 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":
-        v2_result = _check_cloud_v2_usage_admission(
-            org_id, dimension, resolved_amount, period
-        )
-        if v2_result is not None:
-            return v2_result
-        if v2_only_call_type:
-            return CheckResult(allowed=True, dimension=dimension)
+        # An organization from before Pricing V2 has its amount every month and
+        # needs no credit for it.
+        kept_amount = _kept_monthly_amounts(org_id).get(dimension)
+        if kept_amount is None:
+            v2_result = _check_cloud_v2_usage_admission(
+                org_id, dimension, resolved_amount, period
+            )
+            if v2_result is not None:
+                return v2_result
+            if v2_only_call_type:
+                return CheckResult(allowed=True, dimension=dimension)
 
         dim_config = config.get_dimension(dimension)
-        configured_allowance = _configured_free_allowance(config, dimension, plan)
+        configured_allowance = (
+            _configured_free_allowance(config, dimension, plan)
+            if kept_amount is None
+            else kept_amount
+        )
 
         if configured_allowance is not None and float(configured_allowance) >= 0:
             free_allowance_native = float(
                 configured_allowance * dim_config.native_to_display_divisor
             )
-            usage_key = resolve_usage_key(org_id, dimension, period=period)
+            usage_key = (
+                resolve_usage_key(org_id, dimension, period=period)
+                if kept_amount is None
+                else monthly_usage_key(org_id, dimension, period)
+            )
             result = _eval_check_quota(
                 usage_key, free_allowance_native, resolved_amount
             )
@@ -587,7 +629,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
             if current == -1:
                 # Over limit (includes explicit 0 allowance on hard-cap plans)
                 actual_current = float(get_redis().get(usage_key) or 0)
-                is_v2_plan = is_v2_first_plan_hint(plan)
+                is_v2_plan = kept_amount is not None or is_v2_first_plan_hint(plan)
                 return CheckResult(
                     allowed=False,
                     error_code="FREE_TIER_LIMIT",
@@ -648,14 +690,24 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
             logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
     included = _included_on_cloud_plans()
-    if included and plan_config.usage_caps == "hard":
-        # Nothing is included while an invoice is unpaid, as in check_usage.
-        if _is_blocked_by_an_invoice(org_id):
+    is_hard_cap = plan_config.usage_caps == "hard"
+    kept_amounts = _kept_monthly_amounts(org_id) if is_hard_cap else {}
+    if is_hard_cap and included:
+        if not kept_amounts and _pays_by_contract(org_id):
+            # check_usage admits it by its contract, so the gateway and the collector
+            # must not refuse it by the free amounts of its stored plan.
+            is_hard_cap = False
+        elif _is_blocked_by_an_invoice(org_id):
+            # Nothing is included while an invoice is unpaid, as in check_usage.
             included = frozenset()
+        # Counted for these organizations under names that have an amount.
+        included -= kept_amounts.keys()
 
     for dim_key, dim_config in config.get_all_dimensions().items():
-        if plan_config.usage_caps == "hard" and dim_key not in included:
-            configured_allowance = _configured_free_allowance(config, dim_key, plan)
+        if is_hard_cap and dim_key not in included:
+            configured_allowance = kept_amounts.get(dim_key)
+            if configured_allowance is None:
+                configured_allowance = _configured_free_allowance(config, dim_key, plan)
             if configured_allowance is None or float(configured_allowance) < 0:
                 limit_native = -1.0
             else:

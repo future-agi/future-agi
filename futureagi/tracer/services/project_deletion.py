@@ -310,8 +310,12 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         TopicAssignment,
         TopicCentroid,
         TopicConfig,
+        TopicHourCount,
+        TopicHourCountState,
+        TopicHourMark,
         TopicMapLayout,
         TopicMapPoint,
+        TopicReadingVerdict,
         TopicReviewItem,
         TopicSessionFact,
     )
@@ -328,12 +332,18 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
     )
     # Derived data has no value once its project is retired. Remove the
     # vectors, text extracts and map points, including previously hidden rows.
+    # The hour counts go with them: their state row first, which a recount of
+    # the project holds, and the hours these deletes mark last.
     for model in (
+        TopicHourCountState,
         TopicMapPoint,
         TopicMapLayout,
         TopicAssignment,
         TopicCentroid,
+        TopicReadingVerdict,
         TopicSessionFact,
+        TopicHourCount,
+        TopicHourMark,
     ):
         model._base_manager.filter(project__in=projects).delete()
 

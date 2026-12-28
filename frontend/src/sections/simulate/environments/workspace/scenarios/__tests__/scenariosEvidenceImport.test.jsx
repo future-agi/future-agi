@@ -649,6 +649,7 @@ describe("Group by Suite and Tag", () => {
       expect(listScenarios).toHaveBeenLastCalledWith(
         expect.anything(),
         expect.objectContaining({ group_by: "tag" }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
   });

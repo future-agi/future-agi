@@ -286,6 +286,18 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client, extra ...batc
 // instance when the org has one, else the config.yaml provider with that ID.
 // The cost plugin reads it (cost.Plugin.SetPriceTables).
 func (s *Server) PriceTableName(orgID, providerID string) string {
+	return providers.PriceTableName(s.providerOf(orgID, providerID))
+}
+
+// ProviderVendor is the vendor whose own address the provider of PriceTableName
+// calls (providers.Vendor), for the cost plugin (cost.Plugin.SetVendors).
+func (s *Server) ProviderVendor(orgID, providerID string) string {
+	return providers.Vendor(s.providerOf(orgID, providerID))
+}
+
+// providerOf is the org's own instance of providerID when it has one, else the
+// config.yaml provider with that ID, or nil.
+func (s *Server) providerOf(orgID, providerID string) providers.Provider {
 	var p providers.Provider
 	if orgID != "" && s.OrgProviderCache != nil {
 		p = s.OrgProviderCache.Get(orgID, providerID)
@@ -293,7 +305,7 @@ func (s *Server) PriceTableName(orgID, providerID string) string {
 	if p == nil && s.registry != nil {
 		p, _ = s.registry.GetProvider(providerID)
 	}
-	return providers.PriceTableName(p)
+	return p
 }
 
 // ReportedCostVendor is the vendor whose own statement of what rc cost the
@@ -547,6 +559,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// the chunks go past, and only if something is going to record it.
 	handlers.SetCaptureStreamContent(cfg.Logging.RequestLogging.IncludeBodies || (cfg.OTel.Enabled && cfg.OTel.IncludeBodies))
 	handlers.reserveDefaultOutputTokens = cfg.Managed.ReserveDefaultOutputTokens
+	handlers.held.packOver = cfg.HeldStreamBytes()
 	handlers.SetRequireInternalListenerForProviderKey(cfg.Security.InternalListenAddr != "")
 	s.initAccountPools(redisClient)
 	if s.accountPoolMgr != nil {
@@ -1534,7 +1547,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	// Stop starting batch items now. Let in-flight items write to Redis while
 	// the listeners and other workers stop, but not past the shutdown deadline.
 	if s.batchProcessor != nil {
-		s.batchProcessor.Stop()
+		s.batchProcessor.StopWithin(ctx)
 	}
 	if s.scheduler != nil {
 		s.scheduler.BeginStop()
@@ -1588,6 +1601,8 @@ func (s *Server) shutdown(ctx context.Context) error {
 	}
 
 	err := s.shutdownListeners(ctx)
+	// The items of batches that still run may use what is closed below.
+	err = errors.Join(err, drainBatches())
 	// Close the MCP server's upstream clients, so each stdio child runs its
 	// shutdown ladder instead of being orphaned in its own process group
 	// Clients close in parallel within ctx.
@@ -1605,7 +1620,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
+	shutdownErr := errors.Join(err, drainAsync(), drainA2A(), drainScheduled(), s.stopCleaningResponses(ctx))
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}
@@ -2816,14 +2831,33 @@ func logMCPConnectError(serverID string, err error, secrets ...string) {
 	)
 }
 
-// gateRefusalObserver is the pipeline plugin that traces key-gate refusals
-// (the otel plugin), or nil when the engine has none.
+// gateRefusalObserver is the pipeline plugins that see key-gate refusals:
+// the otel plugin, which traces each, and the prometheus plugin, which
+// counts each. It is nil when the engine has neither.
 func gateRefusalObserver(engine *pipeline.Engine) middleware.GateRefusalObserver {
 	if engine == nil {
 		return nil
 	}
-	if observer, ok := engine.Plugin("otel").(middleware.GateRefusalObserver); ok {
-		return observer
+	var observers gateRefusalObservers
+	for _, name := range []string{"otel", "prometheus"} {
+		if observer, ok := engine.Plugin(name).(middleware.GateRefusalObserver); ok {
+			observers = append(observers, observer)
+		}
 	}
-	return nil
+	switch len(observers) {
+	case 0:
+		return nil
+	case 1:
+		return observers[0]
+	}
+	return observers
+}
+
+// gateRefusalObservers tells each of its observers about a refusal.
+type gateRefusalObservers []middleware.GateRefusalObserver
+
+func (o gateRefusalObservers) ObserveGateRefusal(r *http.Request, traceID string, err *models.APIError) {
+	for _, observer := range o {
+		observer.ObserveGateRefusal(r, traceID, err)
+	}
 }

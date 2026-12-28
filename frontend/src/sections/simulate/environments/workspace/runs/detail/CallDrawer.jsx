@@ -14,11 +14,40 @@ import useCallTraceOpen from "./useCallTraceOpen";
 import useTrialRoutesView, { resetTrialRoutesView } from "./participants/store";
 
 /**
+ * @typedef {object} CallDrawerTrial
+ * @property {string} id The call execution's id.
+ * @property {number | null} trialIndex
+ * @property {string} [status]
+ * @property {string} [failureCode]
+ */
+
+/**
+ * @typedef {object} CallDrawerProps
+ * @property {ReturnType<typeof import("src/api/simulate-environments/runCalls").mapCallRow> | null} [task] The open call; the drawer is closed without one.
+ * @property {string | null} [executionId]
+ * @property {string | null} [agentType] The run's, for a call that doesn't say whether it is voice or text.
+ * @property {() => void} [onClose]
+ * @property {() => void} [onPrev]
+ * @property {() => void} [onNext]
+ * @property {boolean} [hasPrev]
+ * @property {boolean} [hasNext]
+ * @property {CallDrawerTrial[] | null} [trials] Trials of this call's scenario, for the picker in the header.
+ * @property {(callExecutionId: string) => void} [onPickTrial]
+ * @property {(callExecutionId: string, stepKey?: string | null) => void} [onOpenTrial] Opens another trial of the scenario, from the trials table.
+ * @property {string | null} [openingId] A trial being opened by id: the drawer shows it as loading until it arrives.
+ * @property {boolean} [runLive]
+ * @property {string | null} [runCompletedAt]
+ * @property {boolean} [reviewable] A finished run: the evals tab lets you set your own verdict per grader.
+ */
+
+/**
  * The per-call drawer. Opens on a trace row-click and routes to the matching
  * detail view over REAL call data:
  *   - voice → the product's `VoiceDetailDrawerV2` (real audio + transcript),
  *   - chat / other → the ported lean designer drawer (`ChatCallDrawer`).
  * The outer drawer is the only shell; each branch owns its own header/chrome.
+ *
+ * @param {CallDrawerProps} props
  */
 export default function CallDrawer({
   task,
@@ -137,7 +166,6 @@ export default function CallDrawer({
   );
 }
 CallDrawer.propTypes = {
-  // A trial being opened by id: the drawer shows it as loading until it arrives.
   openingId: PropTypes.string,
   task: PropTypes.shape({
     id: PropTypes.string,
@@ -146,7 +174,6 @@ CallDrawer.propTypes = {
     sourceScenarioKey: PropTypes.string,
   }),
   executionId: PropTypes.string,
-  // A finished run: the evals tab lets you set your own verdict per grader.
   reviewable: PropTypes.bool,
   agentType: PropTypes.string,
   onClose: PropTypes.func,
@@ -154,10 +181,8 @@ CallDrawer.propTypes = {
   onNext: PropTypes.func,
   hasPrev: PropTypes.bool,
   hasNext: PropTypes.bool,
-  // Trials of this call's scenario, for the picker in the drawer header.
   trials: PropTypes.arrayOf(PropTypes.object),
   onPickTrial: PropTypes.func,
-  // (callExecutionId, stepKey | null) → another trial of the scenario, from the trials table.
   onOpenTrial: PropTypes.func,
   runLive: PropTypes.bool,
   runCompletedAt: PropTypes.string,

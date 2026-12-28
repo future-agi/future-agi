@@ -19,6 +19,7 @@ import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
+import { saveReturnToTopic } from "../returnToTopic";
 import { BUILD_STOPPED_COPY } from "../workspace.constants";
 
 vi.mock("notistack", async (importOriginal) => {
@@ -201,6 +202,7 @@ function renderWorkspace(entry, cachedJob) {
                 element={<WorkspaceExecutionDetail />}
               />
               <Route path="compare" element={<WorkspaceRunCompare />} />
+              <Route path="improvements/:fixId" element={<div>an epoch</div>} />
             </Route>
             <Route
               path="/dashboard/simulate/environments"
@@ -274,6 +276,28 @@ describe("EnvironmentWorkspace route shell", () => {
             : EXECUTIONS,
       });
     });
+  });
+
+  it("leads back to the topic from the Epoch that tried a fix for it", async () => {
+    const topic = "/dashboard/insights/p1/topics/want/t1";
+    saveReturnToTopic({
+      href: topic,
+      name: "Refund status",
+      environmentId: "job-done",
+      waits: false,
+      filtered: false,
+      units: "sessions",
+    });
+    getHarnessJob.mockResolvedValue(COMPLETED_JOB);
+    renderWorkspace(
+      "/dashboard/simulate/environments/job-done/improvements/f1",
+    );
+    expect(await screen.findByText("an epoch")).toBeVisible();
+    expect(screen.getByTestId("return-to-topic-banner")).toHaveTextContent(
+      "Opened from “Refund status” in Insights",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to topic" }));
+    expect(screen.getByTestId("location")).toHaveTextContent(topic);
   });
 
   it("resumes the existing Runs table on a direct link without opening approval", async () => {
@@ -1516,7 +1540,9 @@ describe("EnvironmentWorkspace route shell", () => {
       screen.getAllByText(/Reading your sources\. You can approve/i).length,
     ).toBeGreaterThan(0);
     expect(
-      screen.queryByText("The builder takes changes once you approve the design."),
+      screen.queryByText(
+        "The builder takes changes once you approve the design.",
+      ),
     ).toBeNull();
     expect(screen.queryByTestId("build-strip")).toBeNull();
     expect(
@@ -1549,11 +1575,11 @@ describe("EnvironmentWorkspace route shell", () => {
         .length,
     ).toBeGreaterThan(0);
     expect(
-      screen.queryByText("The builder takes changes once you approve the design."),
+      screen.queryByText(
+        "The builder takes changes once you approve the design.",
+      ),
     ).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Try again" }),
-    ).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Approve and build" }),
     ).toBeDisabled();

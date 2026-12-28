@@ -73,12 +73,16 @@ func Post(ctx context.Context, ex Exchange) (Reply, error) {
 			rep.Message = body
 		}
 		return rep, nil
-	case IsEventStream(resp.Header):
-		rep.Message, err = answerOnStream(ctx, resp.Body, ex)
-		return rep, err
 	}
-	rep.Message, err = readContent(ctx, resp.Body, ex.MaxBytes)
-	return rep, err
+	stream := IsEventStream(resp.Header)
+	body := arrivingBody(ctx, resp, stream)
+	defer body.events.Close()
+	if stream {
+		rep.Message, err = answerOnStream(ctx, body, ex)
+	} else {
+		rep.Message, err = readContent(ctx, body, ex.MaxBytes)
+	}
+	return rep, body.cause(err)
 }
 
 // IsEventStream reports whether h's Content-Type is text/event-stream.

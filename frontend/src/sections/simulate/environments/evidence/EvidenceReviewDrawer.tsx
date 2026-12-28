@@ -40,6 +40,7 @@ import EpochStatus from "./EpochStatus";
 import RunEpochConfirm from "./RunEpochConfirm";
 import { EVIDENCE_COPY, errorText } from "./evidence.constants";
 import { REVIEW_COPY } from "./reviewCopy";
+import WaitingToDraft from "./WaitingToDraft";
 
 interface EvidenceReviewDrawerProps {
   envId: string;
@@ -356,6 +357,12 @@ export default function EvidenceReviewDrawer({
           <>
             <Provenance review={data} />
             <EpochStatus envId={envId} review={data} />
+            <WaitingToDraft
+              envId={envId}
+              importId={importId as string}
+              review={data}
+              refused={viewer}
+            />
             {data.reproducing ? (
               <Alert
                 severity="info"
@@ -378,12 +385,17 @@ export default function EvidenceReviewDrawer({
                 {REVIEW_COPY.blockedCallout(data.progress.blocked)}
               </Alert>
             ) : null}
-            <Stack direction="row" sx={{ flex: 1, minHeight: 0, mt: 1.5 }}>
+            {/* On a phone the drafts stand above the open one, not beside it. */}
+            <Stack
+              direction={{ xs: "column", md: "row" }}
+              sx={{ flex: 1, minHeight: 0, mt: 1.5 }}
+            >
               <Box
                 sx={{
-                  width: 360,
+                  width: { xs: "100%", md: 360 },
+                  maxHeight: { xs: "40%", md: "none" },
                   flexShrink: 0,
-                  borderRight: 1,
+                  borderRight: { xs: 0, md: 1 },
                   borderTop: 1,
                   borderColor: "divider",
                   overflow: "auto",

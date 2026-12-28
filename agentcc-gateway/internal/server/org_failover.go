@@ -113,6 +113,16 @@ func (h *Handlers) customerFailover(ctx context.Context, rc *models.RequestConte
 	if key == "" || orgID == "" || !h.orgProvidersOnly(ctx, rc) {
 		return nil, ""
 	}
+	// Routing passes over the provider that model_map names for key when the
+	// org's rules or the key's provider list leave it out. The provider it chose
+	// instead then runs the request, under its own id for the model.
+	if mapped, _, ok := orgMappedRoute(orgCfg, key); ok && mapped != rc.Provider {
+		if own := orgCfg.Providers[rc.Provider]; orgProviderUsable(own) {
+			if listed, ok := orgProviderListing(own, rc.Provider, key); ok {
+				key = rc.Provider + "/" + listed
+			}
+		}
+	}
 	of := h.orgFailoverFor(orgID, orgCfg)
 	if of.router.TargetCount(key) == 0 {
 		return nil, ""
@@ -278,9 +288,9 @@ func (of *orgFailover) target(h *Handlers, targetID, model string) (providers.Pr
 // record records an attempt on targetID that started at started and ended
 // with err, for the org's least-latency and adaptive strategies: a served
 // attempt's latency and success, or a failure. An attempt its caller ended
-// (ctx) records nothing.
+// (ctx) or that was refused before dispatch records nothing.
 func (of *orgFailover) record(ctx context.Context, targetID string, started time.Time, err error) {
-	if models.CallEndedByCaller(ctx, err) || models.NotTheProviders(err) {
+	if models.CallEndedByCaller(ctx, err) || models.NotTheProviders(err) || routing.DispatchRejection(err) != nil {
 		return
 	}
 	if err != nil {
@@ -326,8 +336,12 @@ func (h *Handlers) chatFailover(ctx context.Context, rc *models.RequestContext, 
 	if h.useProviderFailover(ctx, effective, rc) {
 		return effective, nil, rc.Model
 	}
+	// The organization has a key of its own for one of the gateway's targets: the run goes
+	// over those targets with it. A provider that only the organization has is none of
+	// them, and is called itself.
 	if rc.Metadata["org_provider_model_match"] != "" && rc.Metadata["billing_mode"] != billingManaged &&
-		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
+		effective != nil && effective.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) &&
+		containsFold(h.registry.Router().PickableTargets(rc.Model, false, func(string) bool { return true }), rc.Provider) {
 		return effective, nil, rc.Model
 	}
 	return nil, nil, ""

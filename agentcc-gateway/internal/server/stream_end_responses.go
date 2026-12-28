@@ -406,7 +406,7 @@ func holdTail(held *heldStream, n int) {
 	}
 	if held.buf.Len()+n > maxHeldStreamBytes {
 		held.over = true
-		held.buf = bytes.Buffer{}
+		held.buf.drop()
 	}
 }
 
