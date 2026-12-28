@@ -134,7 +134,7 @@ describe("Tracing nobody touched", () => {
     expect(await traced()).toBeChecked();
     await typeName("brand-new");
     expect(await traced()).not.toBeChecked();
-    expect(screen.queryByTestId("tracing-left-out")).toBeNull();
+    expect(screen.queryByTestId("changes-left-out")).toBeNull();
     await next();
     const body = await deploy(engine);
     expect(body).toMatchObject({ name: "brand-new", observe: OFF, env: {} });
@@ -157,6 +157,25 @@ describe("Tracing nobody touched", () => {
     expect(await traced()).not.toBeChecked();
     await next();
     expect(review()).toHaveTextContent("Observe tracingOff · stays as it is");
+    expect(await deploy(engine)).not.toHaveProperty("observe");
+  });
+});
+
+describe("Texts that the server keeps out of the traces", () => {
+  it("are not promised for a new version, and what was saved is not changed", async () => {
+    const contentRule = { content: false, masked: true };
+    const engine = engineWith(named("greeter", { ...ON, contentRule }));
+    await openSettings(engine, link);
+    expect(await traced()).toBeChecked();
+    expect(content()).not.toBeChecked();
+    expect(content()).toBeDisabled();
+    expect(screen.getByTestId("tracing-rule")).toHaveTextContent(
+      "What was asked and answered is kept out of this workspace's traces",
+    );
+    await next();
+    expect(review()).toHaveTextContent(
+      "On → deploy/greeter · without inputs and outputs, which this server keeps out · stays as it is",
+    );
     expect(await deploy(engine)).not.toHaveProperty("observe");
   });
 });
@@ -237,14 +256,14 @@ describe("Tracing the person changed", () => {
 
     await userEvent.type(nameField(), "-two");
     expect(await traced()).not.toBeChecked();
-    expect(screen.getByTestId("tracing-left-out")).toHaveTextContent(
+    expect(screen.getByTestId("changes-left-out")).toHaveTextContent(
       "does not apply to greeter-two",
     );
 
     await typeName("greeter");
     await screen.findByTestId("redeploy-notice");
     expect(await traced()).toBeChecked();
-    expect(screen.queryByTestId("tracing-left-out")).toBeNull();
+    expect(screen.queryByTestId("changes-left-out")).toBeNull();
   });
 });
 

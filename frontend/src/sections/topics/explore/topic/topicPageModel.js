@@ -135,27 +135,6 @@ export function lineWord(measureId, label, labels) {
   return word || "Measure";
 }
 
-const ERROR_WORDS = /error|pending|declined|timeout|undefined|failed/i;
-
-/**
- * Why a conversation broke at a turn, as the design words it: on a
- * falls-short topic, the topic itself; an agent reply after a tool said
- * otherwise; else that the reply did not do what was asked.
- */
-export function brokeReason(turn, turns = [], shortName = null) {
-  if (shortName && turn?.role === "agent")
-    return shortName.charAt(0).toLowerCase() + shortName.slice(1);
-  const tool = turns.find(
-    (item) =>
-      item?.role === "tool" &&
-      (item.tool?.status === "error" || ERROR_WORDS.test(item.text || "")),
-  );
-  if (turn?.role === "agent" && tool)
-    return "the agent said it was done, but the tool reply says otherwise";
-  if (turn?.role === "agent") return "this reply did not do what was asked";
-  return "the request was not met here";
-}
-
 // An alert's condition in words, by its kind. Above the line is the way
 // back on a rate where higher is better, and bad news on one where higher
 // is worse (Ended badly "rises above 35%"); below it the other way round.

@@ -453,12 +453,17 @@ def test_stream_revocation_brackets_read_and_cancellation(recording, monkeypatch
     from tracer.views import attachment_media
 
     r = recording
+    now = [100.0]
     monkeypatch.setattr(attachment_media, "CHUNK_BYTES", 64)
+    monkeypatch.setattr(
+        attachment_media, "time", SimpleNamespace(monotonic=lambda: now[0])
+    )
     reply = response(r)
     chunks = iter(reply.streaming_content)
     assert len(next(chunks)) == 64
     started = time.monotonic()
     r.authority.live = False
+    now[0] += attachment_media.MAX_RECHECK_SECONDS
     assert list(chunks) == []
     assert (
         time.monotonic() - started < 5

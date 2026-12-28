@@ -18,7 +18,13 @@ from tracer.models.why import (
     WhyExplanation,
 )
 from tracer.services.why import change_journey as journey
-from tracer.services.why import deployment_sample, explanations, series, topic_series
+from tracer.services.why import (
+    change_points,
+    deployment_sample,
+    explanations,
+    series,
+    topic_series,
+)
 from tracer.tests._topics import live, topic
 from tracer.tests.test_why_topic_series import URL
 from tracer.tests.test_why_topic_series import enabled as enabled
@@ -39,7 +45,7 @@ def _issue(project, metric=None, *, delta=40, filters=None):
         metric or ERROR,
         "Booking",
         START,
-        RECOVERY,
+        RECOVERY + HOUR,
         "hour",
         filters=filters,
     )
@@ -198,11 +204,12 @@ def test_missing_evidence_never_substitutes_a_different_population(
     case = _issue(observe_project)
     points = [_point(START, 10), _point(ONSET, 50)]
     if mode == "prescan":
+        # One hour beside the change holds more than a read takes.
         points[0]["n"] = journey.ROW_LIMIT
 
     def read(*args):
         if mode == "prescan":
-            pytest.fail("Large window must be refused before retrieval")
+            pytest.fail("Too many records must be refused before retrieval")
         if mode == "offline":
             raise TimeoutError("private")
         if mode == "actual":
@@ -459,6 +466,120 @@ def test_one_hour_incident_and_recovery_have_separate_recorded_symptoms(
     assert start["symptoms"] == [{"key": "span_error", "before": 0, "after": 7}]
     assert end["symptoms"] == [{"key": "span_error", "before": 7, "after": 0}]
     assert not start["changes"] and not end["changes"]
+
+
+@pytest.mark.django_db
+def test_the_period_after_a_change_is_the_level_its_title_names(
+    observe_project, monkeypatch
+):
+    """The title gives the level the number moved to. What came after that
+    level, a later one or the way back, is not averaged into it; the return
+    is still set against everything since the change."""
+    monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
+    levels = [10] * 4 + [70] * 4 + [40] * 4 + [10] * 4
+    points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
+    onset, later, back = (points[i]["t"] for i in (4, 8, 12))
+    case = _issue(observe_project, delta=60)
+    case.result["change"] = explanations.plain(
+        {
+            "onset": {"t": onset, "delta": 60},
+            "segments": [
+                {"start": START, "end": onset - HOUR, "mean": 10},
+                {"start": onset, "end": later - HOUR, "mean": 70},
+                {"start": later, "end": points[-1]["t"], "mean": 25},
+            ],
+        }
+    )
+    [only] = journey.build(case, points)["transitions"]
+    assert (only["before"]["value"], only["after"]["value"]) == (10, 70)
+    assert (only["after"]["start"], only["after"]["end"]) == (onset, later)
+
+    first, second = journey.build(case, points, back)["transitions"]
+    assert first["after"]["value"] == 70 and first["after"]["buckets"] == 4
+    assert (second["before"]["start"], second["before"]["end"]) == (onset, back)
+    assert second["before"]["value"] == 55 and second["after"]["value"] == 10
+
+
+@pytest.mark.django_db
+def test_a_rates_return_is_not_averaged_with_hours_of_a_row_or_two(
+    observe_project, monkeypatch
+):
+    """An error rate of 70% came back to 10%, but for one hour whose only row
+    failed: the level after the return is 10%, with every row counted. With
+    no hour of enough rows it is the mean over the rows."""
+    monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
+    levels = [10] * 4 + [70] * 4 + [10] * 4
+    points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
+    points.append(_point(START + 12 * HOUR, 100, n=1))
+    case = _issue(observe_project, delta=60)
+    case.result["series"] = {"unit": "%"}
+    case.result["change"] = {"onset": {"t": points[4]["t"].isoformat(), "delta": 60}}
+    _, back = journey.build(case, points, points[8]["t"])["transitions"]
+    assert (back["after"]["value"], back["after"]["n"]) == (10, 41)
+
+    few = [*points[:8], _point(points[8]["t"], 0, n=3), _point(points[9]["t"], 40, n=1)]
+    _, back = journey.build(case, few, points[8]["t"])["transitions"]
+    assert back["after"]["value"] == 10
+
+
+@pytest.mark.django_db
+def test_the_period_before_a_change_is_the_level_it_moved_from(
+    observe_project, monkeypatch
+):
+    """The largest shift is asked about, so the page's first level starts at
+    the shift before it: an older level is not averaged into the baseline."""
+    monkeypatch.setattr(deployment_sample, "sample", lambda *args: [])
+    levels = [40] * 6 + [10, 11] * 3 + [70, 71] * 3
+    points = [_point(START + i * HOUR, value) for i, value in enumerate(levels)]
+    case = _issue(observe_project, delta=60)
+    change = change_points.detect(points, largest=True)
+    assert len(change["earlier"]) == 1 and change["onset"]["t"] == points[12]["t"]
+    case.result["change"] = explanations.plain(change)
+
+    [step] = journey.build(case, points)["transitions"]
+    assert (step["before"]["value"], step["after"]["value"]) == (10.5, 70.5)
+    assert (step["before"]["start"], step["before"]["n"]) == (points[6]["t"], 60)
+
+
+@pytest.mark.django_db
+def test_versions_are_read_nearest_the_change_when_there_are_too_many_records(
+    observe_project, monkeypatch
+):
+    """More records than one read takes: the versions come from the hours
+    nearest the change, whole hours only, and the step says how many records
+    they were read from. The levels still count every hour."""
+    monkeypatch.setattr(journey, "ROW_LIMIT", 60)
+    case = _issue(observe_project)
+    # 80 records before the change, 20 after it.
+    before = [_point(ONSET - (8 - i) * HOUR, 10) for i in range(8)]
+    points = [*before, _point(ONSET, 50), _point(ONSET + HOUR, 50)]
+    case.result["change"]["segments"][0]["start"] = before[0]["t"].isoformat()
+    asked = []
+
+    def read(project, start, end, scope, limit):
+        asked.append((start, end))
+        return [
+            row
+            for point in points
+            if start <= point["t"] < end
+            for row in _block(point["t"], "v1" if point["t"] < ONSET else "v2", 10, 1)
+        ]
+
+    monkeypatch.setattr(deployment_sample, "sample", read)
+    [step] = journey.build(case, points)["transitions"]
+    # All 20 after it, and the 40 before it that still fit.
+    assert asked == [(ONSET - 4 * HOUR, ONSET + 2 * HOUR)]
+    assert step["quality"] == "observed"
+    assert step["read"] == {"before": 40, "after": 20}
+    assert (step["before"]["n"], step["after"]["n"]) == (80, 20)
+    [model] = step["changes"]
+    assert (model["before"]["label"], model["after"]["label"]) == ("v1", "v2")
+
+    # With room for every record nothing is left out, and nothing says so.
+    monkeypatch.setattr(journey, "ROW_LIMIT", 100)
+    [step] = journey.build(case, points)["transitions"]
+    assert asked[1:] == [(before[0]["t"], ONSET + 2 * HOUR)]
+    assert "read" not in step
 
 
 def test_symptoms_are_safe_ranked_rates_not_inferences_from_raw_failure_mode():

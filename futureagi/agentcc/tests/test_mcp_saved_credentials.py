@@ -380,7 +380,8 @@ class TestSavesKeepTheSavedCredentials:
         assert response.status_code == 200, response.content
         saved = _active(user).mcp["servers"]["bearer-tools"]
         assert saved["url"] == MOVED_URL
-        assert saved["auth"] == {"type": "bearer", "token": NEW_TOKEN}
+        assert "auth" not in saved
+        assert saved["credential"]["state"] == "active"
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_mcp_server_edit_with_a_new_server_id_needs_the_value(

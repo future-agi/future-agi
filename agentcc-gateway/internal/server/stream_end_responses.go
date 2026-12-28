@@ -214,7 +214,7 @@ func responsesAPIEvent(ev streaming.Event) bool {
 var responsesOutputEventKeys = map[string]bool{
 	"response": true, "item": true, "part": true, "delta": true, "text": true,
 	"refusal": true, "arguments": true, "input": true, "code": true,
-	"annotation": true, "logprobs": true, "obfuscation": true,
+	"command": true, "diff": true, "output": true, "annotation": true, "logprobs": true, "obfuscation": true,
 	"partial_image_b64": true, "transcript": true,
 }
 
@@ -250,6 +250,9 @@ var responsesOutputEventTypes = func() map[string]bool {
 		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
 		"response.code_interpreter_call.code.delta", "response.code_interpreter_call.code.done",
 		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.shell_call_command.added", "response.shell_call_command.delta", "response.shell_call_command.done",
+		"response.shell_call_output_content.delta", "response.shell_call_output_content.done",
+		"response.apply_patch_call_operation_diff.delta", "response.apply_patch_call_operation_diff.done",
 		"response.audio.delta", "response.audio.done",
 		"response.audio.transcript.delta", "response.audio.transcript.done",
 	} {
@@ -391,18 +394,19 @@ func responsesWithStreamMetadata(ev streaming.Event, meta *models.AgentccStreamM
 	return out
 }
 
-// holdResponsesTail counts n bytes the relay holds outside a held stream (the
-// terminal event x-agentcc-include-metadata waits on, and what followed it)
+// holdTail counts n bytes the relay holds outside a held stream (the terminal
+// event x-agentcc-include-metadata waits on, or a provider's error event that
+// waits for the settlement, and what followed it)
 // against the held stream's bound before its checks run, as they would have
 // counted had they been written into it: a held stream that would go over is
 // over (heldStream.beforeChecks), never cut short after the checks passed.
-func holdResponsesTail(held *heldStream, n int) {
+func holdTail(held *heldStream, n int) {
 	if held == nil || !held.holding || held.over || n == 0 {
 		return
 	}
 	if held.buf.Len()+n > maxHeldStreamBytes {
 		held.over = true
-		held.buf = bytes.Buffer{}
+		held.buf.drop()
 	}
 }
 
@@ -412,7 +416,7 @@ func holdResponsesTail(held *heldStream, n int) {
 // as endCutAnthropicStream ends a Messages stream.
 func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held *heldStream, rc *models.RequestContext, apiErr *models.APIError) {
 	if settleHeldStream(held, rc, func(err *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(err))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(err)))
 	}) {
 		return
 	}
@@ -420,7 +424,7 @@ func endFailedResponsesStream(w http.ResponseWriter, flusher http.Flusher, held 
 		// Released: the event follows the answer on the client's writer.
 		w, flusher = held.w, held.flusher
 	}
-	if _, err := w.Write(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(withErrorClass(apiErr)))); err != nil {
+	if _, err := w.Write(responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(withErrorClass(apiErr))))); err != nil {
 		slog.Warn("error writing the responses stream's error event", "request_id", rc.RequestID, "error", err)
 		return
 	}

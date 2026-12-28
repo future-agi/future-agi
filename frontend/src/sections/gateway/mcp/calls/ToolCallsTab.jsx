@@ -10,6 +10,7 @@ import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { ROW_HEIGHT } from "src/theme/sizes";
 import { paths } from "src/routes/paths";
 import { isGatewayPageHidden } from "../../shell/page-status";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -22,6 +23,7 @@ import {
 } from "../../components/frame";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import EventTime from "../../components/EventTime";
 import CopyReference from "../../logs/CopyReference";
 import { formatEventTime } from "../../utils/eventTime";
@@ -46,6 +48,7 @@ import {
   EMPTY_FILTERS,
   LATENCIES,
   OUTCOMES,
+  OWN_CALLS_ONLY,
   RANGES,
   billingLabel,
   callOutcomeOf,
@@ -59,8 +62,6 @@ import {
   virtualServerNames,
 } from "./toolCalls";
 import { PageLink } from "../../components/frame";
-
-const ROW_HEIGHT = 40;
 
 // The Key cell: the key's label (keyLabel), with the key id behind Copy key
 // reference; copying does not open the call.
@@ -189,7 +190,7 @@ export default function ToolCallsTab({ gatewayId }) {
     return <EnabledToolCallsTab gatewayId={gatewayId} download={download} />;
   if (off)
     return (
-      <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are recorded or listed here." />
+      <NotAvailableState reason="The tool-call log is switched off for this deployment, so no calls are listed here." />
     );
   if (failed)
     return (
@@ -213,6 +214,7 @@ export default function ToolCallsTab({ gatewayId }) {
 }
 
 function EnabledToolCallsTab({ gatewayId, download }) {
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const features = useMCPReleaseFeatures(gatewayId);
   // Recorded virtual servers stay readable while the status loads or fails,
   // and after the switch is turned off.
@@ -530,7 +532,11 @@ function EnabledToolCallsTab({ gatewayId, download }) {
       <GatewayEmptyState
         variant="no-results"
         title="No tool calls match"
-        description="No recorded call matches these filters."
+        description={
+          readsAllCalls
+            ? "No recorded call matches these filters."
+            : `None of your own calls match these filters. ${OWN_CALLS_ONLY}`
+        }
         actionLabel="Clear filters"
         onAction={() => setFilters(EMPTY_FILTERS)}
       />
@@ -538,12 +544,16 @@ function EnabledToolCallsTab({ gatewayId, download }) {
       <GatewayEmptyState
         icon="mcp"
         title="No tool calls yet"
-        description="Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+        description={
+          readsAllCalls
+            ? "Every call an agent or MCP client makes through the gateway's MCP endpoint is recorded here, allowed or denied."
+            : `No tool call is recorded for you. A call with a gateway key counts for the person who created the key. ${OWN_CALLS_ONLY}`
+        }
       />
     );
   } else {
     const height = Math.min(
-      Math.max(ROW_HEIGHT * (rows.length || 6) + 42, 240),
+      Math.max(ROW_HEIGHT.twoLine * (rows.length || 6) + 42, 240),
       640,
     );
     body = (
@@ -565,6 +575,8 @@ function EnabledToolCallsTab({ gatewayId, download }) {
             getRowId={(params) => String(params.data.id)}
             onRowClicked={(event) => setOpenId(event.data.id)}
             rowStyle={{ cursor: "pointer" }}
+            // The outcome of a denied or held call has a second line.
+            rowHeight={ROW_HEIGHT.twoLine}
             height={height}
           />
         )}

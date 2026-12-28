@@ -118,6 +118,23 @@ describe("How Topics counts", () => {
     ).toBeInTheDocument();
   });
 
+  it("says which new topics wait for a review", () => {
+    live({ reading_mode: "model" });
+    const { unmount } = renderHow();
+    expect(
+      within(section()).getByText(
+        /It adds topics while many sessions are in none; a single group that grows waits for your review\./,
+      ),
+    ).toBeInTheDocument();
+    unmount();
+    // Without a model it only proposes them.
+    live({ reading_mode: "basic" });
+    renderHow();
+    expect(
+      within(section()).getByText(/New topics wait for your review, and/),
+    ).toBeInTheDocument();
+  });
+
   it("leaves map-only and turned-off lenses out of the groupings", () => {
     live();
     renderHow();

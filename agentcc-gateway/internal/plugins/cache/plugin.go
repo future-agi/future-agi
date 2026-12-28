@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,6 +20,7 @@ import (
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/servertools"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // Plugin is a pipeline plugin that caches non-streaming chat completion responses.
@@ -212,7 +214,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			storedOK = false
 		}
 	}
-	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["async_request"] != "true" && p.edgeHandler.IsEligible(rc) {
+	if storedOK && p.edgeHandler != nil && p.edgeHandler.IsEnabled() && rc.Metadata["edge_cache_async"] != "true" && p.edgeHandler.IsEligible(rc) {
 		if ifNoneMatch, ok := rc.Metadata["if_none_match"]; ok {
 			if p.edgeHandler.CheckConditional(rc, ifNoneMatch, stored) {
 				resp := stripServedOrigin(restoreCarriage(rc, cacheResponse(rc, stored)))
@@ -328,18 +330,26 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	if rc.Response.SchemaMissed {
+		return pipeline.ResultContinue()
+	}
+
 	// Never store Gemini Grounded Results: the Gemini API terms forbid
 	// caching them, and a hit would skip the eval_export marking.
 	if u := rc.Response.Usage; u != nil && servertools.GeminiGrounded(u.ServerToolUse) {
 		return pipeline.ResultContinue()
 	}
 
-	// A cost cap, a run budget or the org's limit for the model can set or lower
-	// the call's output limit after the key was made. The key is that of the
-	// request as sent, so a call without that limit would get an answer that it
-	// cut. On Messages a cost cap lowers the limit before the key is made, but a
-	// caller's own key does not hold it: only the header tells.
-	limited := costCapLowered(rc) || outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata]
+	// A cost cap, a run budget, the org's limit for the model, or a fallback
+	// adapter's default limit (e.g. Anthropic/Bedrock max_tokens=4096 when the
+	// caller set none) can impose an output limit after the key was made. The
+	// key is that of the request as sent, so a call without that limit would
+	// get an answer that it cut. On Messages a cost cap lowers the limit before
+	// the key is made, but a caller's own key does not hold it: only the header
+	// tells.
+	limited := costCapLowered(rc) ||
+		outputLimits(rc.Request) != rc.Metadata[outputLimitsMetadata] ||
+		(rc.Flags.FallbackUsed && rc.Metadata[outputLimitsMetadata] == "")
 	if limited && !endedOnItsOwn(rc.Response) {
 		return pipeline.ResultContinue()
 	}
@@ -352,7 +362,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute), servedModelFor(rc, rc.Response), rc.Provider)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get()), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic,
@@ -391,8 +401,7 @@ func outputLimits(req *models.ChatCompletionRequest) string {
 	return string(limits)
 }
 
-// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so:
-// the Gemini adapter reports "tool_calls" for a cut answer with a tool call.
+// endedOnItsOwn reports whether no output limit cut resp. Only "stop" says so.
 func endedOnItsOwn(resp *models.ChatCompletionResponse) bool {
 	return len(resp.Choices) > 0 && !slices.ContainsFunc(resp.Choices, func(c models.Choice) bool {
 		return c.FinishReason != "stop"
@@ -739,6 +748,21 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	// v5 keys cover the whole request; v4 and older ones only a list of fields.
 	fmt.Fprintf(h, "v5|%s|%d|%s|", scope, len(namespace), namespace)
 	h.Write(fields)
+	// The schema of a translated request can have been left out for the answer that
+	// is stored: a chat client with the same schema must not get that one.
+	if req.TranslatedFrom != "" && !models.SameFormat(req.ResponseFormat, req.FormatBefore) {
+		before, err := json.Marshal(req.FormatBefore)
+		if err != nil {
+			return ""
+		}
+		fmt.Fprintf(h, "|translated=%s|", before)
+	}
+	// Messages calls to Gemini 3 text models omit thought summaries upstream, so
+	// a chat caller requesting reasoning_effort must not get their cached answer.
+	if req.TranslatedFrom == "anthropic" && anthropictrans.IsGemini3TextModel(req.Model) &&
+		len(bytes.TrimSpace(req.Extra["reasoning_effort"])) > 0 {
+		fmt.Fprint(h, "|gemini3_no_thoughts|")
+	}
 
 	extra := maps.Clone(req.Extra)
 	for _, name := range labelFields {

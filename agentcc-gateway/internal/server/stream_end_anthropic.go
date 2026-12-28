@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -502,7 +501,7 @@ func endAnthropicRelay(ctx context.Context, w http.ResponseWriter, flusher http.
 			return
 		}
 		flusher.Flush()
-		endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+		endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 		return
 	}
 
@@ -517,6 +516,6 @@ func endAnthropicRelay(ctx context.Context, w http.ResponseWriter, flusher http.
 	// A client gone, tokens still spent: detach from its context.
 	finalize(writeErr != nil || ctx.Err() != nil)
 	if writeErr == nil {
-		endStream(w, flusher, held, rc, anthropicfmt.StreamErrorEvent)
+		endStream(w, flusher, held, rc, messagesErrorEvent(rc))
 	}
 }

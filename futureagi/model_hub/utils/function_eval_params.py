@@ -184,6 +184,19 @@ def _unwrap_schema_scalar(value):
     return value
 
 
+def inputs_kept_over_params(eval_template, mapped_kwargs: dict) -> set[str]:
+    """Mapped inputs a static param of the same name must not replace.
+
+    In a customer's own code a parameter with a default (``reference=""``) can
+    be mapped to a column. Saving also fills that default into ``params``, so
+    the params must not win over the column. A built-in evaluator's params are
+    never row inputs and keep winning.
+    """
+    if getattr(eval_template, "owner", None) == "system":
+        return set()
+    return set(mapped_kwargs)
+
+
 def merge_code_eval_kwargs(
     mapped_kwargs: dict,
     eval_template,
@@ -192,6 +205,8 @@ def merge_code_eval_kwargs(
     if getattr(eval_template, "eval_type", "") != "code":
         return mapped_kwargs
 
+    # Read before the template's own settings are added below.
+    kept = inputs_kept_over_params(eval_template, mapped_kwargs)
     template_config = getattr(eval_template, "config", None) or {}
     template_inner = (
         template_config.get("config") if isinstance(template_config, dict) else None
@@ -216,6 +231,8 @@ def merge_code_eval_kwargs(
     params = (binding_config or {}).get("params") or {}
     if isinstance(params, dict) and params:
         for key, val in params.items():
+            if key in kept:
+                continue
             unwrapped = _unwrap_schema_scalar(val)
             if unwrapped is not None:
                 mapped_kwargs[key] = unwrapped

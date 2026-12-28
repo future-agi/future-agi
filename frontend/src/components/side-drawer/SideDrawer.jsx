@@ -23,6 +23,53 @@ export const SIDE_DRAWER_WIDTHS = {
   lg: 960,
 };
 
+// How often, and how many times, a closed drawer looks whether the focus is
+// back. It is counted in looks, for a page that is busy looks later.
+const LOOK_MS = 50;
+const LOOKS = 20;
+
+/**
+ * Gives what `find()` answers the focus until it holds. What a drawer covered
+ * shows again only after that one is closed, and what is hidden takes no focus;
+ * it may also be drawn anew meanwhile. Whoever takes the focus elsewhere,
+ * presses a key or the mouse in the meantime is left alone. Answers the
+ * function that ends it.
+ */
+function giveFocusBack(find) {
+  const leaving = document.activeElement?.closest?.(".MuiDrawer-root");
+  let looks = 0;
+  let timer = null;
+  const end = () => {
+    clearTimeout(timer);
+    window.removeEventListener("keydown", end, true);
+    window.removeEventListener("pointerdown", end, true);
+  };
+  const look = () => {
+    const now = document.activeElement;
+    const target = find();
+    const isFree =
+      !now ||
+      now === document.body ||
+      (leaving?.contains(now) && !leaving.contains(target));
+    if (now !== target) {
+      if (!isFree) {
+        end();
+        return;
+      }
+      target?.focus?.({ preventScroll: true });
+    }
+    looks += 1;
+    if (looks < LOOKS) timer = setTimeout(look, looks > 1 ? LOOK_MS : 0);
+    else end();
+  };
+  window.addEventListener("keydown", end, true);
+  window.addEventListener("pointerdown", end, true);
+  timer = setTimeout(look);
+  return end;
+}
+
+/** `focusBack`: where the focus goes on closing when what had it at opening is
+ * gone, or when nothing had it; a function that answers an element. */
 export default function SideDrawer({
   open,
   onClose,
@@ -31,14 +78,18 @@ export default function SideDrawer({
   overlay = false,
   sx,
   PaperProps,
+  focusBack,
   children,
   ...other
 }) {
   const covered = useDrawerCovered(open, { overlay });
   const openerRef = useRef(null);
   const wasOpenRef = useRef(false);
+  const focusBackRef = useRef(focusBack);
+  focusBackRef.current = focusBack;
 
   useEffect(() => {
+    let stop;
     if (open && !wasOpenRef.current) {
       const active =
         typeof document !== "undefined" ? document.activeElement : null;
@@ -47,16 +98,16 @@ export default function SideDrawer({
     } else if (!open && wasOpenRef.current) {
       const opener = openerRef.current;
       openerRef.current = null;
-      if (
-        opener &&
-        typeof opener.focus === "function" &&
-        typeof document !== "undefined" &&
-        document.contains(opener)
-      ) {
-        opener.focus();
+      const find = () =>
+        opener?.isConnected ? opener : focusBackRef.current?.();
+      const target = typeof document === "undefined" ? null : find();
+      if (typeof target?.focus === "function") {
+        target.focus();
+        if (document.activeElement !== target) stop = giveFocusBack(find);
       }
     }
     wasOpenRef.current = Boolean(open);
+    return stop;
   }, [open]);
 
   const width = SIDE_DRAWER_WIDTHS[size] ?? SIDE_DRAWER_WIDTHS.sm;
@@ -117,5 +168,6 @@ SideDrawer.propTypes = {
   overlay: PropTypes.bool,
   sx: PropTypes.oneOfType([PropTypes.object, PropTypes.array, PropTypes.func]),
   PaperProps: PropTypes.object,
+  focusBack: PropTypes.func,
   children: PropTypes.node,
 };

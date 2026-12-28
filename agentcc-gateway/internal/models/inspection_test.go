@@ -219,3 +219,55 @@ func TestWriteErrorExplicitlyNotifiesReleaseGuard(t *testing.T) {
 		t.Fatalf("terminal notification failed: calls=%d status=%d body=%s", w.calls, w.Code, w.Body.String())
 	}
 }
+
+func TestInspectionAmendKeepsTheDecisionForTheGatewaysOwnChange(t *testing.T) {
+	const changed = "the request changed after the key's guardrail policy had checked it"
+	limit := func(n int) *int { return &n }
+	decided := func() (*RequestContext, *ChatCompletionRequest) {
+		req := &ChatCompletionRequest{Model: "m", Messages: []Message{{Role: "user", Content: json.RawMessage(`"hi"`)}}}
+		rc := &RequestContext{Request: req, Inspection: supportedInspection()}
+		rc.Inspection.Require(InspectionInput)
+		rc.Inspection.Complete(InspectionInput, req)
+		rc.Inspection.Decide(InspectionInput, req)
+		return rc, req
+	}
+
+	rc, req := decided()
+	rc.SetOutputLimits(limit(200), nil)
+	rc.Inspection.Amend(InspectionInput, func() { req.User = "account" })
+	if err := rc.Inspection.ReleaseError(); err != nil || *req.MaxTokens != 200 || !rc.Inspection.IsDecided(InspectionInput, req) {
+		t.Errorf("the gateway's own changes cost the decision: %v", err)
+	}
+	req.Messages[0].Content = json.RawMessage(`"something else"`)
+	if err := rc.Inspection.ReleaseError(); err == nil || !strings.Contains(err.Message, changed) {
+		t.Errorf("another change after them is let through: %v", err)
+	}
+
+	rc, req = decided()
+	req.Messages[0].Content = json.RawMessage(`"something else"`)
+	rc.SetOutputLimits(nil, limit(200))
+	if err := rc.Inspection.ReleaseError(); err == nil || !strings.Contains(err.Message, changed) || *req.MaxCompletionTokens != 200 {
+		t.Errorf("another change before the gateway's own is let through: %v", err)
+	}
+
+	rc, req = decided()
+	rc.Inspection.Require(InspectionOutput)
+	rc.Inspection.Amend(InspectionOutput, func() { req.User = "account" })
+	if err := rc.Inspection.ReleaseError(); err == nil || err.Code != "input_guardrail_unsupported" {
+		t.Errorf("a change of the request counts as one of the answer: %v", err)
+	}
+
+	// Without a check there is nothing to keep, and no limit is lost.
+	rc = &RequestContext{Request: &ChatCompletionRequest{}}
+	rc.SetOutputLimits(limit(7), nil)
+	if rc.Request.MaxTokens == nil || *rc.Request.MaxTokens != 7 {
+		t.Error("the limit is not set without an inspection")
+	}
+	(&RequestContext{}).SetOutputLimits(limit(7), nil)
+	s := supportedInspection()
+	s.Require(InspectionInput)
+	s.Amend(InspectionInput, func() {})
+	if err := s.ReleaseError(); err == nil || !strings.Contains(err.Message, "did not check the whole request") {
+		t.Errorf("a request without a check is let through: %v", err)
+	}
+}

@@ -18,6 +18,7 @@ from tfc.permissions.utils import (
     VIEWER_READ_ONLY_CODE,
     get_effective_workspace_level,
     get_org_membership,
+    is_operator,
     is_read_only_user,
     viewer_denied_message,
 )
@@ -37,10 +38,12 @@ class IsNotViewer(BasePermission):
     code = VIEWER_READ_ONLY_CODE
 
     def has_permission(self, request, view):
-        if not is_read_only_user(request.user, getattr(request, "workspace", None)):
+        workspace = getattr(request, "workspace", None)
+        if not is_read_only_user(request.user, workspace):
             return True
         self.message = viewer_denied_message(
-            getattr(view, "viewer_denied_action", None)
+            getattr(view, "viewer_denied_action", None),
+            operator=is_operator(request.user, workspace),
         )
         return False
 

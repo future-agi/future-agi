@@ -116,11 +116,16 @@ test('ERR-E2E-001: connect Slack and notify only for matching Error Feed issues'
     await expect.poll(async () => {
       const rows = await probe.pg<{ processed: number }>(
         `SELECT count(*)::int AS processed FROM tracer_error_feed_issue_event
-         WHERE cluster_id IN ($1, $2) AND processed_at IS NOT NULL`,
-        [nonmatching.issue_id, matching.issue_id],
+         WHERE cluster_id = $1 AND processed_at IS NOT NULL`,
+        [matching.issue_id],
       );
       return rows[0].processed;
-    }, POLL.ASYNC_JOB).toBe(2);
+    }, POLL.ASYNC_JOB).toBe(1);
+    const nonmatchingEvents = await probe.pg<{ id: string }>(
+      'SELECT id FROM tracer_error_feed_issue_event WHERE cluster_id = $1',
+      [nonmatching.issue_id],
+    );
+    expect(nonmatchingEvents).toEqual([]);
     await expect.poll(async () => {
       const rows = await probe.pg<{ status: string }>(
         `SELECT d.status FROM tracer_error_feed_alert_delivery d

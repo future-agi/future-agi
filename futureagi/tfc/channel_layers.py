@@ -44,10 +44,13 @@ import threading
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
+import redis
 from channels.layers import InMemoryChannelLayer
+from channels_redis.core import RedisChannelLayer
 from django.core.exceptions import ImproperlyConfigured
 
 from tfc.utils.env import env_int
+from tfc.utils.request_redis import time_limits
 
 # A send from a foreign thread waits at most this long for the home loop.
 _CROSS_LOOP_TIMEOUT_S = 10.0
@@ -104,6 +107,32 @@ class ThreadSafeInMemoryChannelLayer(InMemoryChannelLayer):
 
     async def flush(self):
         return await self._on_home(super().flush)
+
+
+class TimeLimitedRedisChannelLayer(RedisChannelLayer):
+    """A request that closes sockets or sends a live update does not wait without
+    end for a Redis that is silent. Waiting for a message is not limited."""
+
+    async def _in_time(self, call):
+        limits = time_limits()
+        try:
+            return await asyncio.wait_for(
+                call, limits["socket_connect_timeout"] + limits["socket_timeout"]
+            )
+        except TimeoutError as error:
+            raise redis.TimeoutError("The channel layer gave no answer") from error
+
+    async def send(self, channel, message):
+        return await self._in_time(super().send(channel, message))
+
+    async def group_add(self, group, channel):
+        return await self._in_time(super().group_add(group, channel))
+
+    async def group_discard(self, group, channel):
+        return await self._in_time(super().group_discard(group, channel))
+
+    async def group_send(self, group, message):
+        return await self._in_time(super().group_send(group, message))
 
 
 # -- settings -----------------------------------------------------------------
@@ -186,7 +215,7 @@ def channel_layer_settings(
         }
     elif backend == "redis":
         layer = {
-            "BACKEND": "channels_redis.core.RedisChannelLayer",
+            "BACKEND": "tfc.channel_layers.TimeLimitedRedisChannelLayer",
             "CONFIG": {
                 "hosts": [env.get("CHANNEL_REDIS_URL") or redis_url],
                 "prefix": "fi-ws",

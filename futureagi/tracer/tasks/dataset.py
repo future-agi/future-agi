@@ -253,8 +253,77 @@ def _mapping_field_name(mapping):
     return mapping.get("column_name")
 
 
+# What the row's whole trace used, not its span alone: a model call reports its
+# model and its price on its own span as often as on the root the row is of.
+TRACE_COST_FIELD = "trace_cost"
+TRACE_MODEL_FIELD = "trace_model"
+_TRACE_FIELDS = frozenset({TRACE_COST_FIELD, TRACE_MODEL_FIELD})
+
+
+def _whole_trace_values(reader, observation_spans, mapped, project_id):
+    """``{trace id: {field: value}}`` of the mapped ``_TRACE_FIELDS``. An
+    unknown price is left out, never written as zero."""
+    trace_ids = [str(span["trace_id"]) for span in observation_spans]
+    values: dict[str, dict[str, Any]] = {trace_id: {} for trace_id in trace_ids}
+    if not project_id or not trace_ids:
+        return values
+    if TRACE_COST_FIELD in mapped:
+        used = reader.usage_by_trace_ids(trace_ids, project_id=str(project_id))
+        for trace_id, usage in used.items():
+            values.setdefault(trace_id, {})[TRACE_COST_FIELD] = usage.cost
+    if TRACE_MODEL_FIELD in mapped:
+        models = reader.models_by_trace_ids(trace_ids, project_id=str(project_id))
+        for trace_id, model in models.items():
+            values.setdefault(trace_id, {})[TRACE_MODEL_FIELD] = model
+    return values
+
+
+def _topic_values(reader, observation_spans, dataset_id, project_id):
+    """``{span id: {topic field: text}}`` for a dataset built from a topic: how
+    Topics read the session (or, in a project that counts traces, the trace)
+    each row is of. A row of a session it has not read has none."""
+    from model_hub.models.develop_dataset import Dataset
+    from tracer.services.topics import loop, store
+
+    dataset = Dataset.no_workspace_objects.only("metadata").get(id=dataset_id)
+    reference = (dataset.metadata or {}).get(loop.TOPIC_KEY)
+    if not isinstance(reference, dict) or not project_id:
+        return {}
+    config = store.config_for(project_id)
+    by_session = (getattr(config, "unit", None) or "sessions") == "sessions"
+    unit_of = {
+        str(span["id"]): span.get("trace_session_id" if by_session else "trace_id")
+        for span in observation_spans
+    }
+    if by_session:
+        # A session is read under the id its older ids lead to.
+        _, survivors = reader.resolve_ids(
+            "trace_session_id_remap", {str(uid) for uid in unit_of.values() if uid}
+        )
+        unit_of = {
+            span_id: survivors.get(store.canonical_unit_id(uid), uid)
+            for span_id, uid in unit_of.items()
+            if uid
+        }
+    readings = loop.readings_for_units(
+        project_id, str(reference.get("lens") or ""), unit_of.values()
+    )
+    return {
+        span_id: readings.get(store.canonical_unit_id(uid), {})
+        for span_id, uid in unit_of.items()
+    }
+
+
 def _mapped_span_fields(column_span_mapping_data):
-    virtual_fields = {"child_spans", "eval_metrics", "annotation_metrics"}
+    from tracer.services.topics.loop import TOPIC_FIELDS
+
+    virtual_fields = {
+        "child_spans",
+        "eval_metrics",
+        "annotation_metrics",
+        *_TRACE_FIELDS,
+        *TOPIC_FIELDS,
+    }
     fields = set()
     for mapping in column_span_mapping_data:
         field_name = _mapping_field_name(mapping)
@@ -478,6 +547,18 @@ def _is_json_container(text: str) -> bool:
     return isinstance(parsed, (dict, list))
 
 
+def _json_text(value) -> str:
+    """``value`` as JSON a person can read: text in any language stays as it
+    was written, not as ``\\uXXXX`` codes. Half of a surrogate pair is no
+    character and can't be stored, so text that holds one keeps its codes."""
+    text = json.dumps(value, default=str, ensure_ascii=False)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(value, default=str)
+    return text
+
+
 def _serialize_cell_value(value, *, data_type=None, field_name=None):
     """Serialize a value for storage in a Cell's TextField."""
     from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
@@ -487,16 +568,16 @@ def _serialize_cell_value(value, *, data_type=None, field_name=None):
     if data_type == "json":
         if value == "":
             return None
-        if isinstance(value, (dict, list, bool, int, float)):
-            return json.dumps(value, default=str)
-        if isinstance(value, str):
-            if field_name not in ("input", "output") and _is_json_container(value):
-                return value
-            return json.dumps(value)
-        return json.dumps(value, default=str)
+        if (
+            isinstance(value, str)
+            and field_name not in ("input", "output")
+            and _is_json_container(value)
+        ):
+            return value
+        return _json_text(value)
     value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
-        return json.dumps(value, default=str)
+        return _json_text(value)
     return str(value)
 
 
@@ -825,6 +906,7 @@ def _write_span_rows_and_cells(
     """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.topics.loop import TOPIC_FIELDS
 
     needs_eval_metrics = any(
         _mapping_field_name(m) == "eval_metrics" for m in column_span_mapping_data
@@ -849,7 +931,18 @@ def _write_span_rows_and_cells(
                     org_id=org_id,
                 )
             )
-    observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
+        observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
+        mapped = {_mapping_field_name(m) for m in column_span_mapping_data}
+        whole_traces: dict[str, dict[str, Any]] = {}
+        if mapped & _TRACE_FIELDS:
+            whole_traces = _whole_trace_values(
+                reader, observation_spans, mapped, project_id
+            )
+        topic_values: dict[str, dict[str, str]] = {}
+        if mapped & TOPIC_FIELDS:
+            topic_values = _topic_values(
+                reader, observation_spans, dataset_id, project_id
+            )
     # A span whose full input/output is unavailable would be written as
     # its preview: that row is refused (never a silent preview), and the
     # chunk's other rows are still created. The condition is permanent,
@@ -985,6 +1078,7 @@ def _write_span_rows_and_cells(
                 field_name = _mapping_field_name(column_mapping)
 
                 observation_span_id = str(observation_span["id"])
+                source_trace_id = observation_span.get("trace_id")
                 metric_pair = row_pairs.get(observation_span_id)
                 value: Any
                 if not field_name:
@@ -995,6 +1089,11 @@ def _write_span_rows_and_cells(
                     value = dict(eval_metrics_cache.get(metric_pair, {}))
                 elif field_name == "annotation_metrics":
                     value = dict(annotation_metrics_cache.get(metric_pair, {}))
+                elif field_name in _TRACE_FIELDS:
+                    used = whole_traces.get(str(source_trace_id), {})
+                    value = used.get(field_name)
+                elif field_name in TOPIC_FIELDS:
+                    value = topic_values.get(observation_span_id, {}).get(field_name)
                 else:
                     value = _export_span_field_value(observation_span, field_name)
 
@@ -1036,12 +1135,15 @@ def write_spans_to_dataset(
     *,
     source_context=None,
     import_chunk=None,
+    rejected: set[str] | None = None,
 ):
     """Synchronously write ClickHouse spans into dataset rows and cells.
 
-    Every span gets a row (callers pair ``row_ids`` with ``span_ids``), so a
-    span whose full content is unavailable raises
-    ``TrajectoryContentUnavailable`` before anything is written.
+    Without ``rejected``, every span gets a row (callers pair ``row_ids`` with
+    ``span_ids``), so a span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable`` before anything is written. With
+    ``rejected`` given, unavailable spans are recorded in ``rejected`` and
+    skipped while the remaining spans are written.
     """
     identity = _parse_import_chunk(import_chunk)
     if identity is not None:
@@ -1062,6 +1164,7 @@ def write_spans_to_dataset(
         project_id=project_id,
         org_id=org_id,
         source_context=source_context,
+        rejected=rejected,
         import_chunk_identity=identity,
     )
     if created_rows is None:

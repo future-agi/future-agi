@@ -176,7 +176,7 @@ func TestDXR4NativeStreamHandshakeEvidence(t *testing.T) {
 				w := dxRequest(srv, http.MethodPost, path, body, map[string]string{"Authorization": "Bearer sk-agentcc-dx-native"})
 				code, meta := dxR4Evidence(t, w, format == "gemini")
 				wantStatus, wantCode := status, fmt.Sprintf("provider_%d", status)
-				if status >= 500 {
+				if status >= 500 && format == "gemini" {
 					wantStatus = 502
 				}
 				wantProviderMessage := any("synthetic upstream refusal")

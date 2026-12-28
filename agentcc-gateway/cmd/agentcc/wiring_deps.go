@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	otelplugin "github.com/futureagi/agentcc-gateway/internal/plugins/otel"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/plugins/spendguard"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -41,6 +42,7 @@ type wiringDeps struct {
 	catalogStore   *catalog.Store
 	catalogSources []catalog.Source
 	creditStore    *redisstate.CreditStore // nil without Redis
+	quota          *quotaplugin.Plugin     // nil without Redis
 
 	// plugins is the pipeline being assembled; inits append to it.
 	plugins []pipeline.Plugin
