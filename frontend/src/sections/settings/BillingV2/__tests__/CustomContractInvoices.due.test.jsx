@@ -32,12 +32,26 @@ it.each([
   ["pending_transfer", "2026-04-01", "Apr 1, 2026", "Pending Transfer"],
   ["paid", "2026-03-01", "Mar 1, 2026", "Paid"],
   ["void", "2026-03-01", "Mar 1, 2026", "Void"],
+  ["draft", "2026-03-01", "Mar 1, 2026", "Draft"],
 ])("a %s invoice due on %s", (status, due, dueText, label) => {
   const row = rowOf({ status, due_date: due });
 
   expect(row.getByText(dueText)).toBeInTheDocument();
   expect(row.getByText(label)).toBeInTheDocument();
 });
+
+it.each(["aws_marketplace", "gcp_marketplace"])(
+  "an invoice that is not paid to us (%s) is not called overdue",
+  (rail) => {
+    const row = rowOf({
+      status: "sent",
+      due_date: "2026-03-01",
+      payment_rail: rail,
+    });
+
+    expect(row.getByText("Sent")).toBeVisible();
+  },
+);
 
 it("an invoice without a due date is not called overdue", () => {
   expect(

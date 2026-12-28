@@ -206,17 +206,14 @@ function formatCategoryChip(code, index, labels) {
   return { code, shortLabel, fullLabel };
 }
 
-const UNPAID_INVOICE_STATUSES = [
-  "draft",
-  "sent",
-  "open",
-  "pending",
-  "pending_transfer",
-];
+const AWAITING_PAYMENT = ["sent", "open", "pending", "pending_transfer"];
+// A marketplace collects its invoices itself.
+const MARKETPLACE_RAILS = ["aws_marketplace", "gcp_marketplace"];
 
-// An unpaid invoice is overdue from the day after its due date, in UTC.
-const invoiceStatus = ({ status, due_date: dueDate }) =>
-  UNPAID_INVOICE_STATUSES.includes(status) &&
+// An invoice that was sent is overdue from the day after its due date, in UTC.
+const invoiceStatus = ({ status, due_date: dueDate, payment_rail: rail }) =>
+  AWAITING_PAYMENT.includes(status) &&
+  !MARKETPLACE_RAILS.includes(rail) &&
   dueDate &&
   dueDate.slice(0, 10) < new Date().toISOString().slice(0, 10)
     ? "overdue"
