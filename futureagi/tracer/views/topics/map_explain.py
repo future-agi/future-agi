@@ -12,8 +12,8 @@ no credits; each answer is kept for 10 minutes.
 A read that carries its target in a POST body, so Viewers may call it. It
 needs the topics entitlement, answers 404 while Topics or the map is off for
 the caller's organization (or for a project the caller can't read), 409
-while Topics is not live for the project, and 429 past 120 fresh look-ups an
-hour per organization.
+while Topics is neither live nor paused for credits for the project, and 429
+past 120 fresh look-ups an hour per organization.
 """
 
 import hashlib
@@ -127,7 +127,7 @@ class TopicMapExplainView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         config = TopicConfig.objects.filter(project=project).first()
-        refused = topics_off(self._gm, config)
+        refused = topics_off(self._gm, config, read_only=True)
         if refused is not None:
             return refused
 

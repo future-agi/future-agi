@@ -251,6 +251,15 @@ def test_needs_live_topics(auth_client, observe_project, config_status, calls):
     assert calls == []
 
 
+def test_explains_while_paused_for_credits(auth_client, observe_project, calls):
+    TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=TopicConfigStatus.PAUSED_CREDITS
+    )
+    response = ask(auth_client, observe_project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize(
     "body",
     [
@@ -354,3 +363,14 @@ def test_a_viewer_may_explain(organization, workspace, observe_project, calls):
     assert TopicMapExplainView.workspace_write_exempt is True
     response = ask(viewer(organization, workspace), observe_project)
     assert response.status_code == status.HTTP_200_OK, response.content
+
+
+def test_a_viewer_may_explain_while_paused_for_credits(
+    organization, workspace, observe_project, calls
+):
+    TopicConfig.objects.create(
+        project=observe_project, enabled=True, status=TopicConfigStatus.PAUSED_CREDITS
+    )
+    response = ask(viewer(organization, workspace), observe_project)
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(calls) == 1
