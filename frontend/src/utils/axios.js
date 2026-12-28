@@ -133,11 +133,19 @@ const avoidRedirect = [
   "/auth/jwt/invitation/accept-existing/",
   "/auth/jwt/invitation/set-password/",
   "/auth/jwt/verify/",
+  "/auth/jwt/unlock-account",
   "/mcp/authorize",
   "/auth/jwt/two-factor",
   "/auth/jwt/org-removed",
   "/shared/",
 ];
+
+// Opens the login page once a session has ended. The emailed sign-in unlock
+// page is for a signed-out visitor and holds a one-time link, so it stays open.
+const openLogin = () => {
+  if (window.location.pathname.startsWith("/auth/jwt/unlock-account")) return;
+  window.location.href = "/auth/jwt/login";
+};
 
 // The backend's code for an organization or workspace, named by a request,
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
@@ -465,7 +473,7 @@ axiosInstance.interceptors.response.use(
         setSession(null);
         resetPostHogUser();
         clearTokens();
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(error);
       }
 
@@ -554,7 +562,7 @@ axiosInstance.interceptors.response.use(
           );
         }
 
-        window.location.href = "/auth/jwt/login";
+        openLogin();
         return Promise.reject(err);
       } finally {
         setIsRefreshing(false); // 🧼 Always reset
