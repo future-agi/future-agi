@@ -1821,8 +1821,11 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         from accounts.models.organization_invite import OrganizationInvite
 
-        org = user.organization
-        if not org:
+        # A link from another organization than the account's home accepts the
+        # invitation it names; every other link accepts the home's own.
+        named_offer = invite_token_generator.offer_from_elsewhere(user, token)
+        org = named_offer.organization if named_offer else user.organization
+        if org is None or not user.organization:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
@@ -1848,7 +1851,6 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
         org_name = org.display_name if org.display_name else org.name
 
         # ------------------------------------------------------------------
@@ -1893,13 +1895,14 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            invite = (
-                OrganizationInvite.pending_for(user)
-                .select_for_update()
-                .filter(organization_id=user.organization_id)
-                .first()
-            )
-            if invite is None or org is None or user.organization_id != org.pk:
+            offers = OrganizationInvite.pending_for(user).select_for_update()
+            if named_offer is not None:
+                invite = offers.filter(pk=named_offer.pk).first()
+            elif user.organization_id == org.pk:
+                invite = offers.filter(organization_id=org.pk).first()
+            else:
+                invite = None
+            if invite is None:
                 return _gm.bad_request("This invitation has been cancelled or expired.")
             if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
@@ -1935,11 +1938,20 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                new_home = user.organization_id != org.pk
+                if new_home:
+                    # The organization joined first becomes the account's home.
+                    user.organization = org
+                    user.organization_role = Level.to_org_string(invite.level)
                 # Whoever opened the link chose this password. What the account
                 # makes from here on is offered for review once the address's
                 # owner completes a password reset.
                 user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
+                if new_home:
+                    # That save drops the inviter of the former home.
+                    user.invited_by_id = invite.invited_by_id
+                    user.save(update_fields=["invited_by"])
                 activated_password = True
 
                 retired_refresh_ids = list(
