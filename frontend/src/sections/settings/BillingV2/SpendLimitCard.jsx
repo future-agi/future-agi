@@ -43,6 +43,21 @@ function parseSuggestedHardCap() {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+const GROUPED_AMOUNT = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
+const PLAIN_AMOUNT = /^\d{1,10}(\.\d{0,2})?$/;
+
+export const AMOUNT_IN_WORDS =
+  "Enter a positive amount in US dollars, such as 250 or 99.50.";
+
+// The amount in dollars that was typed, or null. Number() alone would also read
+// 1e3 as 1,000 and 0x64 as 100.
+export function typedDollars(text) {
+  const typed = text.trim();
+  const plain = GROUPED_AMOUNT.test(typed) ? typed.replaceAll(",", "") : typed;
+  const amount = PLAIN_AMOUNT.test(plain) ? Number(plain) : 0;
+  return amount > 0 ? amount : null;
+}
+
 // 100% is the limit itself, so only the percents below it are warnings.
 const warningPercents = (thresholds) =>
   Array.isArray(thresholds) ? thresholds.filter((pct) => pct < 100) : [];
@@ -67,6 +82,8 @@ const limitPausesUsage = (res) => {
     : undefined;
 };
 
+const LIMIT_COUNTS =
+  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits.";
 // Usage is counted after the work, so the limit is not an exact ceiling.
 const LIMIT_PAUSES =
   "After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";
@@ -240,9 +257,9 @@ export default function SpendLimitCard() {
       setRemoveOpen(true);
       return;
     }
-    const parsed = Number(trimmedInput);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      setErrorMessage("Enter a valid positive spend limit in USD.");
+    const parsed = typedDollars(trimmedInput);
+    if (parsed == null) {
+      setErrorMessage(AMOUNT_IN_WORDS);
       return;
     }
     saveMutation.mutate({ hard_cap_usd: String(parsed) });
@@ -269,6 +286,9 @@ export default function SpendLimitCard() {
               pausesUsage,
               billingPackage?.total_spend_budgets_enforced,
             )}
+          </Typography>
+          <Typography variant="caption" component="p" color="text.secondary">
+            {LIMIT_COUNTS}
           </Typography>
           {!canEdit && (
             <Typography id={reasonId} variant="caption" color="text.secondary">
