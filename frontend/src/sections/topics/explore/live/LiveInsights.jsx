@@ -31,11 +31,7 @@ import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
-import { actionErrorMessage } from "src/sections/projects/requestErrors";
-import {
-  WEEKLY_REVIEW,
-  addTopicsWidget,
-} from "src/sections/insights-hub/dashboardWidgetApi";
+import useAddTopicsWidget from "src/sections/insights-hub/useAddTopicsWidget";
 import {
   formatCount,
   formatPercent,
@@ -67,6 +63,7 @@ import { topicsKeys } from "../api/topicsKeys";
 import { evalsSince } from "../topic/topicPageModel";
 import { simulateTip } from "../topic/loop/loopModel";
 import { useSimulateReady } from "../topic/loop/useLoopSteps";
+import { ITEM_SX } from "../track/TrackAsTopicMenuItems";
 import { useLiveRead } from "./liveApi";
 import {
   chartMarks,
@@ -3615,48 +3612,13 @@ const VIEWS = {
 // the map card's and a topic's Explore fold's buttons do. Picking a tile
 // already opens a view full width, so the ⋯ has no Open full width.
 function ExploreMore({ view, scope, measureId, title }) {
-  const navigate = useNavigate();
   const [anchor, setAnchor] = useState(null);
-  const [pending, setPending] = useState(false);
-  const add = async () => {
-    setAnchor(null);
-    if (pending) return;
-    setPending(true);
-    try {
-      const added = await addTopicsWidget({
-        view: `explore:${view}`,
-        projectId: scope.project_id,
-        params: { lens: scope.lens, measure: measureId },
-      });
-      const where = `Dashboards › ${added?.dashboard_name || WEEKLY_REVIEW}`;
-      enqueueSnackbar(
-        title ? `Added to ${where}: “${title}”` : `Added to ${where}`,
-        {
-          variant: "success",
-          action: added?.url
-            ? () => (
-                <Button
-                  color="inherit"
-                  size="small"
-                  onClick={() => navigate(added.url)}
-                >
-                  Open Dashboards
-                </Button>
-              )
-            : undefined,
-        },
-      );
-    } catch (error) {
-      enqueueSnackbar(
-        actionErrorMessage(error, {
-          fallback: "Couldn't add this view to a dashboard.",
-        }),
-        { variant: "error" },
-      );
-    } finally {
-      setPending(false);
-    }
-  };
+  const { add, pending, canAdd, reason } = useAddTopicsWidget({
+    view: `explore:${view}`,
+    projectId: scope.project_id,
+    params: { lens: scope.lens, measure: measureId },
+    title,
+  });
   return (
     <>
       <Tooltip title="More actions" arrow>
@@ -3677,12 +3639,21 @@ function ExploreMore({ view, scope, measureId, title }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        <MenuItem onClick={add} disabled={pending}>
-          <ListItemIcon>
-            <Iconify icon="solar:add-square-linear" width={14} />
-          </ListItemIcon>
-          <ListItemText>Add to dashboard</ListItemText>
-        </MenuItem>
+        <Tooltip title={reason} describeChild>
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              add();
+            }}
+            disabled={pending || !canAdd}
+            sx={ITEM_SX}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:add-square-linear" width={14} />
+            </ListItemIcon>
+            <ListItemText>Add to dashboard</ListItemText>
+          </MenuItem>
+        </Tooltip>
       </Menu>
     </>
   );
