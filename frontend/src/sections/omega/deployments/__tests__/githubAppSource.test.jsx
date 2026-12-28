@@ -233,6 +233,34 @@ describe("A repository of the GitHub App", () => {
     expect(card.queryByRole("combobox", { name: "GitHub account" })).toBeNull();
   });
 
+  it.each([
+    [
+      "the server cannot read them",
+      () => refusal(502, "github_unavailable"),
+      "GitHub did not answer. Try again in a few minutes.",
+    ],
+    [
+      "another part of the server is away",
+      () => refusal(503, "workspace_unavailable"),
+      "workspace_unavailable",
+    ],
+  ])("reads the accounts again when %s", async (_, answer, words) => {
+    let now = answer;
+    const { card } = await open(undefined, {
+      "GET /workspace/github/installations": () => now(),
+    });
+    await byApp(card);
+    expect(await card.findByTestId("github-app-error")).toHaveTextContent(
+      words,
+    );
+    expect(card.queryByTestId("github-app-none")).toBeNull();
+    now = () => [200, ACCOUNTS];
+    await userEvent.click(card.getByRole("button", { name: "Refresh" }));
+    await chooseAccount(card, "acme");
+    await chooseRepo(card, "acme/desk");
+    expect(card.queryByTestId("github-app-error")).toBeNull();
+  });
+
   it("can be asked for again when GitHub did not answer", async () => {
     let answer = refusal(502, "github_unavailable");
     const { card } = await open(undefined, {

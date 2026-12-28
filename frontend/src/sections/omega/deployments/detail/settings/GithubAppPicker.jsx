@@ -18,6 +18,16 @@ import { FeedbackBanners, isFeatureUnavailable } from "./SettingsPrimitives";
 const NO_REPOS = { rows: [], next: null };
 
 /**
+ * Whether the server has no list of accounts at all. One that has it, but
+ * cannot read it now, says so with a code of its own (github_unavailable).
+ */
+const hasNoAccountList = (err) =>
+  isFeatureUnavailable(err) &&
+  (err.status === 404 ||
+    err.status === 501 ||
+    err.code === "deployments_unavailable");
+
+/**
  * An account that has the GitHub App, and one of its repositories. Nothing is
  * asked before this is shown: each list is a call to GitHub, and the server
  * allows only a few of them.
@@ -46,7 +56,7 @@ export default function GithubAppPicker({ picked, onPick, disabled }) {
       setAccounts(answer.installations);
     } catch (err) {
       if (mine !== asked.current) return;
-      if (isFeatureUnavailable(err)) {
+      if (hasNoAccountList(err)) {
         setHasApp(false);
         setAccounts([]);
         return;
