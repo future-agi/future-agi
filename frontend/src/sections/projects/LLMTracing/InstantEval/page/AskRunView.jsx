@@ -186,7 +186,7 @@ const cancelWords = (answers) =>
 const USERS_VOTE_WORDS =
   "Each user counts once, with the most common answer across their answered sessions. Ties use the latest session among the tied answers and count as low-confidence. Unanswered sessions do not vote. Users wait while sessions are pending; a cancelled run uses only the sessions already answered. Confidence is the mean for sessions with the winning answer, scaled by its share of the sessions when tied.";
 
-// Explain in Reports hands over at most this many of an answer's rows.
+// Explain in Insights hands over at most this many of an answer's rows.
 const EXPLAIN_SAMPLE = 300;
 
 // A run the server can delete: one no longer being answered. Pause and Stop
@@ -202,7 +202,7 @@ const DELETABLE_STATES = new Set([
 ]);
 
 /**
- * The answer Explain in Reports asks about: the one in focus, else the one
+ * The answer Explain in Insights asks about: the one in focus, else the one
  * the question's origin or the question itself names as the answer you want
  * less of (the one the charts mark), else "No" for a Yes/No question, else
  * the most common category. `{answer, count}`, or null before anything is
@@ -1158,7 +1158,7 @@ export default function AskRunView({
   const focusAnswer =
     question && focus.configId === question.configId ? focus.answer : null;
   // Only the problem answer becomes a topic: the one in focus, else the one
-  // the run's origin or the question itself names (as Explain in Reports
+  // the run's origin or the question itself names (as Explain in Insights
   // reads it), else the one the question's words point to ("Yes" to "Did
   // the agent say … while the tool said pending?").
   const trackAnswer =
@@ -1557,8 +1557,8 @@ export default function AskRunView({
             }
           };
 
-  // Explain in Reports (Insights hub): a new report on why the rows got the
-  // problem answer, over up to EXPLAIN_SAMPLE of them.
+  // Explain in Insights (the hub's third tab): a new report on why the rows
+  // got the problem answer, over up to EXPLAIN_SAMPLE of them.
   const explained = inHub
     ? problemAnswer(
         question,
@@ -1609,7 +1609,7 @@ export default function AskRunView({
   // The hub ⋯'s Explain item; spans have no report.
   const explain = explained
     ? {
-        label: `Explain ${quoted(answerText(explained.answer))} in Reports`,
+        label: `Explain ${quoted(answerText(explained.answer))} in Insights`,
         onClick: explainAnswer,
         disabled: unit === "spans" || !explained.count || handing,
         title:

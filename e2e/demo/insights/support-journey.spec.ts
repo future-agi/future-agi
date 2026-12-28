@@ -27,7 +27,7 @@ interface SupportSeed {
 // All navigation and reads after the fixture step use the signed-in UI.
 // An isolated E2E account lets us exercise licensed screens without starting
 // a model run, modifying a production workspace or intercepting any API.
-test('Inspect the refund regression across the Topics, Ask and Reports tabs in Insights', async ({
+test('Inspect the refund regression across the Topics, Ask and Insights tabs of the Insights hub', async ({
   page, actor, probe,
 }, testInfo) => {
   page.setDefaultTimeout(45_000);
@@ -245,7 +245,7 @@ test('Inspect the refund regression across the Topics, Ask and Reports tabs in I
     await expect(page).toHaveURL(url =>
       url.pathname === `${project}/reports` && url.searchParams.get('run') === seed.runId &&
       url.searchParams.get('report') === seed.configId);
-    await expect(hubTab(page, 'Reports')).toHaveAttribute('aria-pressed', 'true');
+    await expect(hubTab(page, 'Insights')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('link', { name: `Open report ${seed.report}` }))
       .toHaveAttribute('aria-current', 'page');
     await expect(page.getByText(/^Refund resolution fell from/).first()).toBeVisible();

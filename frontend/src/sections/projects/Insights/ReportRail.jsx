@@ -769,8 +769,7 @@ export default function ReportRail({
             fontWeight={600}
             sx={{ flex: 1 }}
           >
-            {/* The hub's tab is Reports; on Observe the page is Insights. */}
-            {inHub ? "Reports" : "Insights"}
+            Insights
           </Typography>
           <Button
             size="small"

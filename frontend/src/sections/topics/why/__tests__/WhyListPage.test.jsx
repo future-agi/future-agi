@@ -393,7 +393,7 @@ describe("The list of change explanations", () => {
     },
   );
 
-  it("returns to the hub's Reports tab, which it sits under, from the hub", async () => {
+  it("returns to the hub's Insights tab, which it sits under, from the hub", async () => {
     const hub = { inHub: true, projectId: "p1", hasReports: true };
     render(
       <QueryClientProvider client={newClient()}>
@@ -415,7 +415,8 @@ describe("The list of change explanations", () => {
         </ThemeProvider>
       </QueryClientProvider>,
     );
-    const back = await screen.findByRole("link", { name: "Back to Reports" });
+    const back = await screen.findByRole("link", { name: "Back to Insights" });
+    expect(back).toHaveTextContent(/^Insights$/);
     expect(back).toHaveAttribute(
       "href",
       paths.dashboard.insightsHub.tab("p1", "reports"),

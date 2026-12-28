@@ -35,6 +35,7 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
+  HUB_TAB_LABELS,
   HUB_TABS,
   SIMULATOR_SOURCE,
 } from "src/sections/insights-hub/insightsHubLinks";
@@ -227,12 +228,12 @@ function Frame({ observeId, line, action, titleTip = "", children }) {
   const source = state?.sourceProjectId === observeId ? state?.from : null;
   const origin =
     source === "observe" ? "Observe" : source === "error-feed" ? "issue" : null;
-  // Otherwise the list sits under the hub's Reports tab, so its way back is
-  // Reports; a project with no Reports tab goes back to Topics.
+  // Otherwise the list sits under the hub's Insights tab, so its way back is
+  // that tab; a project without it goes back to Topics.
   const home =
     inHub && hasReports
       ? {
-          label: "Reports",
+          label: HUB_TAB_LABELS[HUB_TABS.REPORTS],
           to: paths.dashboard.insightsHub.tab(observeId, HUB_TABS.REPORTS),
         }
       : {
