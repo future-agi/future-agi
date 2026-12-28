@@ -13,8 +13,9 @@ import (
 const nativeSignedToolCallID = "call_0123456789abcdef-sig-Zm9vYmFy"
 
 // J31-01: a conversation returned by OpenRouter must be accepted for the next
-// turn on both BYOK and opted-in managed routes. Native Gemini still requires
-// the signature representation its own adapter can restore.
+// turn on both BYOK and opted-in managed routes. Without native thought
+// signature fallback enabled (e.g. Auto routing or non-fallback adapters),
+// Rule 10 still requires the signature representation the adapter restores.
 func TestW2B3OpenRouterToolHistory(t *testing.T) {
 	const call = `{"id":"call_weather","type":"function","function":{"name":"weather","arguments":"{}"}}`
 	const signedCall = `{"id":"call_weather","type":"function","function":{"name":"weather","arguments":"{}"},"extra_content":{"google":{"thought_signature":"synthetic-signature"}}}`
@@ -93,4 +94,139 @@ func TestW2B3OpenRouterSignatureDoesNotCoverOtherMessages(t *testing.T) {
 	if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
 		t.Fatalf("unsigned earlier assistant was accepted: %+v", got)
 	}
+}
+
+func TestNativeGeminiThoughtSignatureFallback(t *testing.T) {
+	unsignedReq := &models.ChatCompletionRequest{
+		Model: "google/gemini-3.8-flash",
+		Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(`"Check weather"`)},
+			{Role: "assistant", ToolCalls: []models.ToolCall{
+				{ID: "call_plain_1", Type: "function", Function: models.FunctionCall{Name: "get_weather", Arguments: `{"city":"Paris"}`}},
+			}},
+			{Role: "tool", ToolCallID: "call_plain_1", Content: json.RawMessage(`"Sunny"`)},
+		},
+	}
+
+	t.Run("explicit native gemini with fallback allows unsigned history", func(t *testing.T) {
+		in := byokIn(nil)
+		in.Model = unsignedReq.Model
+		in.Request = unsignedReq
+		in.Auto = false
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); !got.OK {
+			t.Fatalf("explicit native gemini refused: %+v", got)
+		}
+	})
+
+	t.Run("explicit native gemini without fallback capability still refused", func(t *testing.T) {
+		in := byokIn(nil)
+		in.Model = unsignedReq.Model
+		in.Request = unsignedReq
+		in.Auto = false
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = false
+		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
+			t.Fatalf("explicit route without fallback should be refused, got %+v", got)
+		}
+	})
+
+	t.Run("auto routing still refuses unsigned history even with fallback", func(t *testing.T) {
+		in := byokIn(nil)
+		in.Model = unsignedReq.Model
+		in.Request = unsignedReq
+		in.Auto = true
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
+			t.Fatalf("auto candidate with unsigned history should be refused, got %+v", got)
+		}
+	})
+
+	t.Run("aggregator still refuses unsigned history even if fallback flag set", func(t *testing.T) {
+		in := byokIn(nil)
+		in.Model = unsignedReq.Model
+		in.Request = unsignedReq
+		in.Auto = false
+		in.Aggregator = true
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
+			t.Fatalf("aggregator with unsigned history should be refused, got %+v", got)
+		}
+	})
+
+	t.Run("native parallel tool calls signed on call 0 only allowed under auto", func(t *testing.T) {
+		req := &models.ChatCompletionRequest{
+			Model: "google/gemini-3.8-flash",
+			Messages: []models.Message{
+				{Role: "user", Content: json.RawMessage(`"Check weather and time"`)},
+				{Role: "assistant", ToolCalls: []models.ToolCall{
+					{ID: nativeSignedToolCallID, Type: "function", Function: models.FunctionCall{Name: "weather", Arguments: `{}`}},
+					{ID: "call_sibling_plain", Type: "function", Function: models.FunctionCall{Name: "time", Arguments: `{}`}},
+				}},
+				{Role: "tool", ToolCallID: nativeSignedToolCallID, Content: json.RawMessage(`"Sunny"`)},
+				{Role: "tool", ToolCallID: "call_sibling_plain", Content: json.RawMessage(`"12:00"`)},
+			},
+		}
+		in := byokIn(nil)
+		in.Model = req.Model
+		in.Request = req
+		in.Auto = true
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); !got.OK {
+			t.Fatalf("parallel native turn signed on call 0 refused under auto: %+v", got)
+		}
+	})
+
+	t.Run("native parallel tool calls with no signed sibling refused under auto", func(t *testing.T) {
+		req := &models.ChatCompletionRequest{
+			Model: "google/gemini-3.8-flash",
+			Messages: []models.Message{
+				{Role: "user", Content: json.RawMessage(`"Check weather and time"`)},
+				{Role: "assistant", ToolCalls: []models.ToolCall{
+					{ID: "call_sibling_plain_0", Type: "function", Function: models.FunctionCall{Name: "weather", Arguments: `{}`}},
+					{ID: "call_sibling_plain_1", Type: "function", Function: models.FunctionCall{Name: "time", Arguments: `{}`}},
+				}},
+				{Role: "tool", ToolCallID: "call_sibling_plain_0", Content: json.RawMessage(`"Sunny"`)},
+				{Role: "tool", ToolCallID: "call_sibling_plain_1", Content: json.RawMessage(`"12:00"`)},
+			},
+		}
+		in := byokIn(nil)
+		in.Model = req.Model
+		in.Request = req
+		in.Auto = true
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
+			t.Fatalf("parallel native turn with no signed sibling accepted under auto: %+v", got)
+		}
+	})
+
+	t.Run("separate unsigned assistant turn refused under auto", func(t *testing.T) {
+		req := &models.ChatCompletionRequest{
+			Model: "google/gemini-3.8-flash",
+			Messages: []models.Message{
+				{Role: "user", Content: json.RawMessage(`"hi"`)},
+				{Role: "assistant", ToolCalls: []models.ToolCall{
+					{ID: "call_old_unsigned", Type: "function", Function: models.FunctionCall{Name: "a", Arguments: `{}`}},
+				}},
+				{Role: "tool", ToolCallID: "call_old_unsigned", Content: json.RawMessage(`"ok"`)},
+				{Role: "assistant", ToolCalls: []models.ToolCall{
+					{ID: nativeSignedToolCallID, Type: "function", Function: models.FunctionCall{Name: "b", Arguments: `{}`}},
+				}},
+				{Role: "tool", ToolCallID: nativeSignedToolCallID, Content: json.RawMessage(`"ok"`)},
+			},
+		}
+		in := byokIn(nil)
+		in.Model = req.Model
+		in.Request = req
+		in.Auto = true
+		in.Aggregator = false
+		in.SupportsThoughtSignatureFallback = true
+		if got := Check(&in); got.OK || got.Code != CodeToolHistoryIncompatible {
+			t.Fatalf("separate unsigned assistant turn accepted under auto: %+v", got)
+		}
+	})
 }
