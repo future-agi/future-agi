@@ -412,6 +412,13 @@ def _session_export(project, ids):
             raise ValidationError("Session turns are unavailable. Nothing was read.")
         _check_payload(spans.values())
         aggregates = reader.aggregate_by_session_ids(ids, project_id=project_id)
+        askers, aliases = reader.resolve_ids("trace_session_id_remap", ids)
+    # Every id a session's spans are stored under: a merged session has several.
+    stored: dict[str, list[str]] = {}
+    for survivor, asked in askers.items():
+        raw_ids = sorted(raw for raw, kept in aliases.items() if kept == survivor)
+        for sid in asked:
+            stored[sid] = raw_ids
     users = resolve_user_ids(
         {
             str(r.end_user_id)
@@ -443,6 +450,8 @@ def _session_export(project, ids):
                 "session_id": str(
                     (sent.get(sid) or {}).get("external_session_id") or sid
                 ),
+                # The session's own id first: the one recorded and deduped on.
+                "source_session_ids": list(dict.fromkeys([sid, *stored.get(sid, [])])),
                 "user_id": users.get(user) if user else None,
                 "metrics": aggregates.get(sid, {}),
                 "turns": turns,
@@ -475,7 +484,8 @@ SOURCE_ID_FIELDS = ("session_id", "trace_id")
 
 
 def source_items(raw_rows, mapped_rows, kind):
-    """Preview items; a session or trace row also carries its session_id / trace_id."""
+    """Preview items; a session or trace row also carries its session_id / trace_id,
+    and a session row the ids its spans are stored under."""
     items = []
     for index, (raw, cells) in enumerate(zip(raw_rows, mapped_rows, strict=True)):
         item = {"temp_id": str(index), "status": "new", "cells": cells}
@@ -484,6 +494,10 @@ def source_items(raw_rows, mapped_rows, kind):
                 value = _plain_id(raw.get(field))
                 if value:
                     item[field] = value
+            if kind == "sessions" and raw.get("source_session_ids"):
+                item["source_session_ids"] = [
+                    str(value) for value in raw["source_session_ids"]
+                ]
         items.append(item)
     return items
 
@@ -493,19 +507,32 @@ def source_metadata(item):
     metadata: dict[str, Any] = {
         f"source_{field}": item[field] for field in SOURCE_ID_FIELDS if item.get(field)
     }
+    if item.get("source_session_ids"):
+        # The session's own id, as a new dataset from Observe records it; the
+        # id the trace sent stays in the session_id cell.
+        metadata["source_session_id"] = item["source_session_ids"][0]
     if metadata:
         # No user metadata: keeps provenance out of the row's user fields.
         metadata["metadata"] = {}
     return metadata
 
 
+def _dedupe_ids(item, field):
+    """Every id a row may hold the item's session / trace under. A session is
+    held under its own id, or under the id the trace sent by an older import."""
+    ids = [item.get(field)]
+    if field == "session_id":
+        ids += item.get("source_session_ids") or []
+    return [value for value in ids if value]
+
+
 def skip_duplicates(dataset, items, dedupe):
     """(kept, skipped): drop items whose session / trace the dataset already holds,
-    or that repeat one earlier in the batch."""
+    whichever import added it, or that repeat one earlier in the batch."""
     field = DEDUPE_FIELDS.get(dedupe)
     if field is None:
         return list(items), []
-    wanted = {item[field] for item in items if item.get(field)}
+    wanted = {value for item in items for value in _dedupe_ids(item, field)}
     existing: set[str] = set()
     if wanted and dataset is not None:
         existing = {
@@ -518,12 +545,11 @@ def skip_duplicates(dataset, items, dedupe):
         }
     kept, skipped, seen = [], [], set()
     for item in items:
-        value = item.get(field)
-        if value and (value in existing or value in seen):
-            skipped.append({"temp_id": item["temp_id"], field: value})
+        ids = _dedupe_ids(item, field)
+        if any(value in existing or value in seen for value in ids):
+            skipped.append({"temp_id": item["temp_id"], field: item[field]})
             continue
-        if value:
-            seen.add(value)
+        seen.update(ids)
         kept.append(item)
     return kept, skipped
 

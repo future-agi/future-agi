@@ -383,6 +383,10 @@ class DatasetImportPreviewItemSerializer(serializers.Serializer):
     traces = DatasetImportTraceLinkSerializer(many=True, required=False)
     session_id = serializers.CharField(required=False)
     trace_id = serializers.CharField(required=False)
+    # A session's own ids, which deduplication also matches on.
+    source_session_ids = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class DatasetImportSkippedItemSerializer(serializers.Serializer):
