@@ -30,6 +30,16 @@ vi.mock(
   "src/components/custom-model-dropdown/CustomModelDropdownControl",
   () => ({ default: () => null }),
 );
+const { drawn } = vi.hoisted(() => ({ drawn: { form: 0 } }));
+vi.mock("../AgentConfiguration/EditAgentDetails", async (importOriginal) => {
+  const { default: EditAgentDetails } = await importOriginal();
+  return {
+    default: (props) => {
+      drawn.form += 1;
+      return <EditAgentDetails {...props} />;
+    },
+  };
+});
 
 const { default: axios } = await import("src/utils/axios");
 const { default: useSimulationAccess } = await import(
@@ -101,6 +111,17 @@ describe("editing an agent version", () => {
 
     expect(description()).toHaveValue("My unsaved prompt");
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("shows Save on the first edit without drawing the form again", async () => {
+    mountForm();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    drawn.form = 0;
+
+    type(description(), "My unsaved prompt");
+
+    await screen.findByRole("button", { name: "Save" });
+    expect(drawn.form).toBe(0);
   });
 
   it("keeps a switch from Web to Phone when the version is read again", async () => {

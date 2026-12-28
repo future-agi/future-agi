@@ -107,6 +107,7 @@ export default function ScenarioTable({
   const toggleMustPass = useRowHandler(onToggleMustPass);
   const validateRow = useRowHandler(onValidateRow);
   const archiveRow = useRowHandler(onArchiveRow);
+  const hideGroup = useRowHandler(onHideGroup);
 
   const showLegacyBatchRow = Boolean(batch) && !hideBatchRow;
   const shownSections = showLegacyBatchRow && !batchOpen ? [] : sections;
@@ -169,13 +170,12 @@ export default function ScenarioTable({
             <Fragment key={section.id}>
               {Boolean(section.label) && (
                 <ScenarioGroupBand
+                  groupId={section.id}
                   label={section.label}
                   count={section.totalInGroup ?? section.rows.length}
                   colSpan={columns.length}
                   top={groupTopOffset}
-                  onHide={
-                    onHideGroup ? () => onHideGroup(section.id) : undefined
-                  }
+                  onHide={hideGroup}
                 />
               )}
               {section.rows.map((row) => (

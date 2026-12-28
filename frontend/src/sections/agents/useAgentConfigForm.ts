@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { EnqueueSnackbar } from "notistack";
@@ -37,12 +37,28 @@ export const useAgentConfigForm = (
     getValues,
     trigger,
     clearErrors,
+    subscribe,
   }: AgentForm = useForm<AgentFormValues, unknown, AgentFormOutput>({
     mode: "onSubmit",
     resolver: zodResolver(schema, undefined, { mode: "async" }),
     defaultValues: getAgentFormValues(agentDetails),
   });
-  const { isDirty } = formState;
+
+  // Followed through a subscription: reading formState.isDirty here would
+  // render the whole form when the first character is typed.
+  const edited = useRef(false);
+  const [timesCleared, countCleared] = useReducer((n: number) => n + 1, 0);
+  useEffect(
+    () =>
+      subscribe({
+        formState: { isDirty: true },
+        callback: ({ isDirty = false }) => {
+          if (edited.current && !isDirty) countCleared();
+          edited.current = isDirty;
+        },
+      }),
+    [subscribe],
+  );
 
   // The details are read again on focus. A change to the version being edited
   // waits until its edits are saved or cancelled, so it never replaces them;
@@ -51,10 +67,10 @@ export const useAgentConfigForm = (
   useEffect(() => {
     if (!agentDetails?.configuration_snapshot) return;
     if (loaded.current === agentDetails) return;
-    if (isDirty && loaded.current?.id === agentDetails.id) return;
+    if (edited.current && loaded.current?.id === agentDetails.id) return;
     loaded.current = agentDetails;
     reset(getAgentFormValues(agentDetails));
-  }, [agentDetails, isDirty, reset]);
+  }, [agentDetails, timesCleared, reset]);
 
   return {
     control,
@@ -67,6 +83,7 @@ export const useAgentConfigForm = (
     getValues,
     trigger,
     clearErrors,
+    hasEdits: () => edited.current,
   };
 };
 
