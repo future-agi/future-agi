@@ -111,6 +111,7 @@ export const SNIPPETS = {
       '  -H "Content-Type: application/json" \\',
       "  -d '{",
       `    "env_name": "${modelEnvName}",`,
+      '    "training_run": "<run name>",',
       '    "checkpoint_id": "<ckpt-12>",',
       '    "mode": "policy_only",',
       '    "trials": 3,',
@@ -683,8 +684,17 @@ export const RL_COMPARE_COPY = {
   removeRun: (name) => `Remove ${name}`,
   scores: { training: "Training score", heldOut: "Held-out score" },
   // The headline compares one score, baseline to latest, and says on which.
-  notEnough: RL_RUNS_COPY.heldOut.notEnough,
-  changeTooSmall: "too small to tell",
+  uncalled: {
+    too_few_scored: RL_RUNS_COPY.heldOut.notEnough,
+    change_too_small: "too small to tell",
+    reward_versions_differ: "not comparable",
+  },
+  rewardVersions: (versions) =>
+    `reward ${versions
+      .map((version) => version.replace("futureagi.reward.", ""))
+      .join(", ")}`,
+  rewardVersionsDiffer:
+    "Some of these scores come from different reward versions, so they aren't directly comparable.",
   notScored: RL_RUNS_COPY.heldOut.notScored,
   // compare/'s call, as one line above the scores: held-out's when that is the basis,
   // else training's.
@@ -692,14 +702,16 @@ export const RL_COMPARE_COPY = {
     heldOut: {
       improved: "Better on held-out scenarios",
       worse: "Worse on held-out scenarios",
-      "not enough to tell": "Not enough held-out scores to tell",
+      too_few_scored: "Not enough held-out scores to tell",
+      change_too_small: "Held-out score change is too small to tell",
+      reward_versions_differ: "Held-out scores can't be compared",
     },
     training: {
       improved: "Better on training scenarios",
       worse: "Worse on training scenarios",
-      "not enough to tell": "Not enough training scores to tell",
-      changeTooSmall:
-        "Training score change is under 10 points, too small to tell",
+      too_few_scored: "Not enough training scores to tell",
+      change_too_small: "Training score change is too small to tell",
+      reward_versions_differ: "Training scores can't be compared",
     },
   },
   search: "Search",

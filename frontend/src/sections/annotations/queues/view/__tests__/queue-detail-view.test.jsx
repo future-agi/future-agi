@@ -1,6 +1,12 @@
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, userEvent, within } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  within,
+} from "src/utils/test-utils";
 import QueueDetailView from "../queue-detail-view";
 
 const mocks = vi.hoisted(() => ({
@@ -115,6 +121,11 @@ vi.mock("src/api/annotation-queues/annotation-queues", () => ({
     data: { total: 1, skipped: 0 },
   }),
   useRemoveQueueItem: () => ({ mutate: vi.fn() }),
+  useQueueRemovalCounts: () => ({
+    data: { removed: 1, answers_removed: 3, answers_kept: 0 },
+    isError: false,
+    isFetching: false,
+  }),
   useBulkRemoveQueueItems: () => ({
     mutate: mocks.bulkRemove,
     isPending: false,
@@ -568,15 +579,28 @@ describe("QueueDetailView bulk assignment", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("still removes selected items when clicked without changing filter or sort", async () => {
+  it("asks before it removes the selected items, and says how many answers go", async () => {
     const user = userEvent.setup();
     render(<QueueDetailView />);
 
     await user.click(screen.getByLabelText("Item 1"));
-    await user.click(
-      screen.getByRole("button", { name: /remove selected \(1\)/i }),
-    );
+    const removeSelected = screen.getByRole("button", {
+      name: /remove selected \(1\)/i,
+    });
+    await user.click(removeSelected);
 
+    const dialog = screen.getByRole("dialog", { name: "Remove Item" });
+    expect(dialog).toHaveTextContent(
+      "3 answers given in this queue are deleted with the item.",
+    );
+    expect(mocks.bulkRemove).not.toHaveBeenCalled();
+    const remove = within(dialog).getByRole("button", { name: "Remove" });
+    fireEvent.click(remove);
+    // The second click of a double click, while the dialog fades out.
+    expect(remove).toBeInTheDocument();
+    fireEvent.click(remove);
+
+    expect(mocks.bulkRemove).toHaveBeenCalledTimes(1);
     expect(mocks.bulkRemove).toHaveBeenCalledWith(
       { queueId: "queue-1", itemIds: ["item-1"] },
       expect.any(Object),

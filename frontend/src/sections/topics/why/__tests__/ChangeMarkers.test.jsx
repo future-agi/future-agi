@@ -962,6 +962,28 @@ describe("All changes from the project's two weeks", () => {
     ]);
   });
 
+  it("counts the two weeks alone, and lists an older cause apart from them", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <ChangeMarkers
+          result={explanation().result}
+          from={FROM}
+          to={TO}
+          recent={{ ...RECENT, events: RECENT.events.slice(0, 1) }}
+        />
+      </ThemeProvider>,
+    );
+    // What changed says 1 change for the same days.
+    fireEvent.click(screen.getByRole("button", { name: "All changes (1)" }));
+    const named = (name) =>
+      within(screen.getByRole("list", { name })).getAllByTestId(
+        "why-all-changes-row",
+      );
+    expect(named("All changes")).toHaveLength(1);
+    const [cause] = named("Found by this explanation on other days");
+    expect(cause).toHaveTextContent("Prompt v2.4");
+  });
+
   it("counts and lists the two weeks, its days in the title, and opens a row", () => {
     const onOpenRow = vi.fn();
     const row = document.createElement("div");

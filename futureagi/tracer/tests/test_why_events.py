@@ -643,7 +643,7 @@ def test_a_model_that_stops_being_used_is_an_event():
 
     # At the last hour it answered in, with nothing to compare it by.
     last = first + timedelta(hours=100)
-    assert found == [("Switch away from openai/gpt-4", last, "", False)]
+    assert found == [("Last use of openai/gpt-4", last, "", False)]
     # Read before the day is over, whether it stopped is not known yet.
     early = [row for row in rows if row["hour"] < last.replace(tzinfo=None) + DAY]
     assert _model_events(early, start, last + DAY) == []
@@ -658,7 +658,7 @@ def test_a_model_used_again_after_it_stopped_is_an_event():
 
     assert found == [
         ("Return to openai/gpt-4", first + timedelta(hours=168), "openai/gpt-4", True),
-        ("Switch away from openai/gpt-4", first + timedelta(hours=191), "", False),
+        ("Last use of openai/gpt-4", first + timedelta(hours=191), "", False),
     ]
 
 
@@ -713,7 +713,7 @@ def test_a_model_that_stops_on_a_friday_is_named_by_how_it_was_used():
         start = first + 7 * DAY
         return _model_events(rows, start, end.replace(tzinfo=UTC))
 
-    gone = [("Switch away from openai/work", friday.replace(tzinfo=UTC), "", False)]
+    gone = [("Last use of openai/work", friday.replace(tzinfo=UTC), "", False)]
     # One used every day is missed the day after.
     every_day = ("work", 5, 0, 24 * 13 + 18)
     assert events_on(friday + timedelta(hours=25), every_day) == gone
@@ -759,14 +759,14 @@ def test_a_model_has_stopped_once_its_absence_is_no_accident(calls, stopped):
     found = _model_events(rows, first + 2 * DAY, first + 5 * DAY)
 
     last = first + timedelta(hours=71)
-    gone = [("Switch away from openai/gpt-4", last, "", False)]
+    gone = [("Last use of openai/gpt-4", last, "", False)]
     assert found == (gone if stopped else [])
 
 
 def test_a_release_is_not_folded_into_a_model_that_stopped():
     at = H0.replace(tzinfo=UTC)
     stop = lanes.event(
-        "model", "stopped:openai/gpt-4", at, "Switch away from openai/gpt-4", ""
+        "model", "stopped:openai/gpt-4", at, "Last use of openai/gpt-4", ""
     )
     stop["diff"] = {"change": model.STOPPED, "model": "openai/gpt-4"}
     release = lanes.event("agent", "r", at, "v1.9", events.agent.FROM_MARKERS, "r")
@@ -840,9 +840,67 @@ def test_a_small_model_that_ends_as_a_large_one_starts_is_no_switch():
     found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
 
     assert [label for label, *_ in found] == [
-        "Switch away from openai/tiny",
+        "Last use of openai/tiny",
         "gpt-4o → gpt-5.1",
     ]
+
+
+def test_a_stopped_model_names_the_running_one_that_took_on_its_calls():
+    def named(*runs):
+        first, rows = _switch_rows(("gpt-4o", "openai", 20, 0, 150), *runs)
+        found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+        return [(label, ref, diff) for label, _, ref, diff in found]
+
+    stopped = {"change": model.STOPPED, "model": "openai/gpt-4o"}
+    # A model already in use answers the stopped one's calls as well.
+    both = [("tiny", "openai", 30, 0, 150), ("tiny", "openai", 50, 150, 240)]
+    assert named(*both) == [("gpt-4o → tiny", "", stopped)]
+    # Its calls did not go anywhere the rows show, though the share of the
+    # model that is left rises to all of them.
+    alone = [("tiny", "openai", 30, 0, 240)]
+    assert named(*alone) == [("Last use of openai/gpt-4o", "", stopped)]
+    # A rise that a much larger model shows on any day says nothing.
+    large = [("big", "openai", 900, 0, 150), ("big", "openai", 960, 150, 240)]
+    first, rows = _switch_rows(("gpt-4o", "openai", 60, 0, 150), *large)
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+    assert [label for label, *_ in found] == ["Last use of openai/gpt-4o"]
+
+
+@pytest.mark.parametrize("before, after", [("openai", ""), ("", "openai")])
+def test_a_model_whose_spans_lose_or_gain_the_provider_has_not_changed(before, after):
+    first, rows = _switch_rows(
+        ("gpt-5.1-mini", before, 20, 0, 150), ("gpt-5.1-mini", after, 18, 150, 240)
+    )
+
+    assert _changes(rows, first + 3 * DAY, first + 10 * DAY) == []
+
+
+def test_a_model_two_providers_serve_keeps_its_bare_name():
+    first, rows = _switch_rows(
+        ("gpt-4o", "openai", 20, 0, 240),
+        ("gpt-4o", "azure", 20, 0, 240),
+        ("gpt-4o", "", 20, 150, 240),
+    )
+
+    found = _changes(rows, first + 3 * DAY, first + 10 * DAY)
+
+    assert [(label, ref) for label, _, ref, _ in found] == [("gpt-4o", "gpt-4o")]
+
+
+def test_a_speech_model_that_loses_its_provider_is_no_new_one():
+    first = SATURDAY
+    speech = [
+        {**srow(first + timedelta(hours=hour), 10, stt="nova-3"), "stt_provider": who}
+        for hour in range(240)
+        for who in ("deepgram" if hour < 150 else "",)
+    ]
+    start = first.replace(tzinfo=UTC) + 3 * DAY
+
+    origin, found = model.collect(
+        Project(), start, start + 7 * DAY, speech_reads([], speech)
+    )
+
+    assert (origin, found) == (model.FROM_STT, [])
 
 
 def test_going_back_to_the_model_before_names_both():
@@ -934,7 +992,7 @@ def test_two_months_are_read_in_parts_and_miss_no_change():
 
     whole = events.collect(Project(), start, end, **asked)
     assert [(e["label"], e["at"]) for e in whole["events"]] == [
-        ("Switch away from openai/gpt-4", start + 30 * DAY - timedelta(hours=5)),
+        ("Last use of openai/gpt-4", start + 30 * DAY - timedelta(hours=5)),
         ("openai/gpt-5", start + 50 * DAY),
     ]
     reads.clear()

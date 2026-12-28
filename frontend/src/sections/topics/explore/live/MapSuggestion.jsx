@@ -17,7 +17,7 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useReviewDecision, useTopicReview } from "../api/reviewApi";
 import { errorMessage } from "../api/configApi";
-import { formatDay } from "./mapLayers";
+import { formatDay, groupName } from "./mapLayers";
 import { keepTyping } from "./mapPanelModel";
 
 // A suggested group on the map (a possible new topic that fits no topic
@@ -338,8 +338,14 @@ export default function SuggestionPanel({
       <Stack direction="row" alignItems="flex-start" gap={1}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="m1" component="h3" sx={WRAP}>
-            {topic.name}
+            {groupName(topic)}
           </Typography>
+          {/* Not named by the model yet: the words it is known by. */}
+          {topic.words && (
+            <Typography variant="s1" color="text.secondary" sx={WRAP}>
+              Common words: {topic.words}
+            </Typography>
+          )}
           <Typography variant="s3" color="text.secondary">
             <Box component="span" sx={CHIP}>
               Suggested

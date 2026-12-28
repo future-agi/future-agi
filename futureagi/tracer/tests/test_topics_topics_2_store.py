@@ -750,8 +750,16 @@ def test_coverage_sets_the_read_against_those_that_began_in_the_week(
     fact(observe_project, "long", started=NOW - timedelta(days=9))
     assert coverage_of(observe_project) == (3, 4)
 
+    # The page's week: it ends on the next whole hour, so one that began in
+    # its first hour a week ago is in no count of either.
+    fact(
+        observe_project,
+        "a week ago",
+        started=began.now - timedelta(days=7) + timedelta(minutes=10),
+    )
+    assert coverage_of(observe_project) == (3, 4)
     hour = began.now.replace(minute=0)
-    week = (hour - timedelta(days=7), hour)
+    week = (hour - timedelta(days=7) + timedelta(hours=1), hour)
     assert began.asked == [("sessions", [window_filter(*week)], week[0])]
     # The next hour has a count of its own.
     began.now += timedelta(hours=1)

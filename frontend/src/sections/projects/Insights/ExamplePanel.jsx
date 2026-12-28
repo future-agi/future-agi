@@ -354,12 +354,17 @@ CitedImage.propTypes = {
  * One analysed unit: what the model concluded, its facets and numbers, and
  * the unit's own content with the evidence for those conclusions marked.
  */
-export default function ExamplePanel({ open, unitId, onClose }) {
+export default function ExamplePanel({ open, unitId: openedId, onClose }) {
   const navigate = useNavigate();
   const report = useReport();
   const { inHub } = useInsightsHub();
-  const query = useRunUnit(report.runId, open ? unitId : null, {
+  // The example stays in the panel while it slides shut, with no id by then.
+  const last = useRef(openedId);
+  if (openedId) last.current = openedId;
+  const unitId = last.current;
+  const query = useRunUnit(report.runId, unitId, {
     content: true,
+    enabled: open,
   });
   const data = query.data;
   const unit = report.unit;

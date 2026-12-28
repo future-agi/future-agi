@@ -52,6 +52,9 @@ from tracer.services.clickhouse.query_service import (
     AnalyticsQueryService,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -1663,7 +1666,8 @@ class BulkAnnotationView(APIView):
         to_update = list(annotations_to_update)
         all_pending = to_create + to_update
         if all_pending:
-            with transaction.atomic():
+            # The revision writer before the answers, as every save takes them.
+            with cooperative_pg_response_writer(), transaction.atomic():
                 if connection.vendor == "postgresql":
                     lock_keys = sorted(
                         {
