@@ -71,7 +71,7 @@ def _level_in_force(
     sent: dict[str, Any] | None,
 ) -> str | None:
     """The level to mark after a save, or None for the order that always was."""
-    if set_level is not None:
+    if set_level in _ORG_BUDGET_KEYS:
         # Alone it needs no mark.
         markable = set_level in ORG_BUDGET_LEVELS and _has_limit(budgets.get(set_level))
         return set_level if markable and _others(budgets, set_level) else None

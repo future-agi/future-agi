@@ -375141,6 +375141,13 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "suggested_questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             },
             "x-nullable": true

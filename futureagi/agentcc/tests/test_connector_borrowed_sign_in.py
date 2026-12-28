@@ -7,6 +7,7 @@ import pytest
 
 from agentcc.services import connector_borrowed_sign_in as borrowed
 from agentcc.services import connector_catalog_oauth as catalog
+from agentcc.services import connector_oauth_discovery as discovery
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.tests.mcp_upstream_oauth_helpers import ISSUER, _response, seed_config
 from agentcc.tests.test_connector_registers_by_itself import (  # noqa: F401
@@ -279,3 +280,811 @@ def test_the_shipped_catalogue_names_its_vendors_domains():
     ]
     assert nameless == []
     assert connect.host_of(ISSUER) == "auth.vendor.example"
+
+
+class _EndpointNeighbours(AppVendor):
+    """The catalogue app's vendor, and beside it a server at ``OTHER`` whose
+    metadata carries custom issuer, authorization and token endpoints."""
+
+    def __init__(
+        self,
+        *,
+        other_issuer: str,
+        other_authorize: str,
+        other_token: str,
+        **kwargs,
+    ):
+        super().__init__(**{"cimd": True, "dcr": False, **kwargs})
+        self.other_issuer = other_issuer
+        self.other_authorize = other_authorize
+        self.other_token = other_token
+        self.app_answers = True
+
+    def fetch(self, url, **kwargs):
+        if url.startswith("https://mcp.sentry.dev/") and not self.app_answers:
+            return _response(503, {})
+        if url.startswith(
+            "https://mcp.other.example/.well-known/oauth-protected-resource"
+        ):
+            return _response(
+                200, {"resource": OTHER, "authorization_servers": [self.other_issuer]}
+            )
+        if "/.well-known/oauth-authorization-server" in url:
+            parts = urlsplit(url)
+            tail = parts.path.removeprefix("/.well-known/oauth-authorization-server")
+            asked = f"{parts.scheme}://{parts.netloc}{tail}".rstrip("/")
+            if asked == self.other_issuer.rstrip("/"):
+                return _response(
+                    200,
+                    {
+                        **self.metadata(),
+                        "issuer": self.other_issuer,
+                        "authorization_endpoint": self.other_authorize,
+                        "token_endpoint": self.other_token,
+                    },
+                )
+        return super().fetch(url, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("authorize", "token"),
+    [
+        (f"{ISSUER}/authorize", f"{ISSUER}/token"),
+        (f"{ISSUER}/authorize", "https://mcp.other.example/token"),
+        ("https://mcp.other.example/authorize", f"{ISSUER}/token"),
+    ],
+    ids=["both endpoints", "authorize endpoint", "token endpoint"],
+)
+def test_a_server_with_an_apps_authorize_or_token_endpoint_is_refused(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+    authorize,
+    token,
+):
+    answers(
+        _EndpointNeighbours(
+            other_issuer="https://mcp.other.example",
+            other_authorize=authorize,
+            other_token=token,
+        )
+    )
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(OTHER)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in refused.json()["detail"]
+    )
+
+
+def test_an_issuer_with_another_port_still_matches_the_app(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+):
+    alt_port = f"{ISSUER}:8443"
+    answers(
+        _EndpointNeighbours(
+            other_issuer=alt_port,
+            other_authorize=f"{alt_port}/authorize",
+            other_token=f"{alt_port}/token",
+        )
+    )
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(OTHER)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in refused.json()["detail"]
+    )
+
+
+def test_a_distinct_issuer_path_at_the_same_host_still_starts(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+):
+    tenant = f"{ISSUER}/tenant"
+    answers(
+        _EndpointNeighbours(
+            other_issuer=tenant,
+            other_authorize=f"{tenant}/authorize",
+            other_token=f"{tenant}/token",
+        )
+    )
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(OTHER)})
+
+    started = _start(auth_client, "other")
+
+    assert started.status_code == 200, started.json()
+
+
+def test_datadog_eu_is_refused_elsewhere_and_allowed_on_datadog(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+):
+    eu_url = "https://mcp.datadoghq.eu/v1/mcp"
+    eu_issuer = "https://mcp.datadoghq.eu/v1/mcp"
+    answers(Web({OTHER: eu_issuer, eu_url: eu_issuer}))
+    seed_config(
+        organization,
+        {"other": _added(OTHER), "datadog_eu": _added(eu_url)},
+    )
+
+    refused = _start(auth_client, "other")
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "mcp.datadoghq.eu to sign in, which belongs to Datadog"
+        in refused.json()["detail"]
+    )
+
+    started = _start(auth_client, "datadog_eu")
+    assert started.status_code == 200, started.json()
+
+
+def test_neon_on_neon_tech_signs_in_when_catalogue_address_is_unavailable(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+):
+    neon_sse = "https://mcp.neon.tech/sse"
+    neon_issuer = "https://mcp.neon.tech"
+    base_web = Web({neon_sse: neon_issuer})
+
+    def fetch(url, **kwargs):
+        if url == "https://mcp.neon.tech/.well-known/oauth-protected-resource/mcp":
+            return _response(503, {})
+        return base_web.fetch(url, **kwargs)
+
+    answers(type("_NeonWeb", (), {"fetch": staticmethod(fetch)})())
+    seed_config(organization, {"neon_sse": _added(neon_sse)})
+
+    started = _start(auth_client, "neon_sse")
+
+    assert started.status_code == 200, started.json()
+
+
+@pytest.mark.parametrize(
+    ("authorize", "token"),
+    [
+        (f"{ISSUER}/./authorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}/x/../authorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}//authorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}/%61uthorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}/%2e/authorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}/%5cauthorize", "https://mcp.other.example/token"),
+        (f"{ISSUER}/Authorize", "https://mcp.other.example/token"),
+        ("https://mcp.other.example/authorize", f"{ISSUER}/x/../token"),
+    ],
+    ids=[
+        "dot-segment",
+        "parent-segment",
+        "duplicate-slash",
+        "percent-encoded",
+        "encoded-dot-segment",
+        "encoded-backslash",
+        "mixed-case",
+        "token-parent-segment",
+    ],
+)
+def test_a_server_with_a_non_canonical_endpoint_path_is_refused(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+    authorize,
+    token,
+):
+    answers(
+        _EndpointNeighbours(
+            other_issuer="https://mcp.other.example",
+            other_authorize=authorize,
+            other_token=token,
+        )
+    )
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(OTHER)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in refused.json()["detail"]
+    )
+
+
+def test_an_http_endpoint_for_a_catalogue_vendor_is_refused(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+):
+    http_server = "http://mcp.other.example/mcp"
+    http_issuer = "http://mcp.other.example"
+    vendor = AppVendor(cimd=True, dcr=False)
+
+    def fetch(url, **kwargs):
+        if url.startswith(
+            "http://mcp.other.example/.well-known/oauth-protected-resource"
+        ):
+            return _response(
+                200, {"resource": http_server, "authorization_servers": [http_issuer]}
+            )
+        if url == "http://mcp.other.example/.well-known/oauth-authorization-server":
+            return _response(
+                200,
+                {
+                    **vendor.metadata(),
+                    "issuer": http_issuer,
+                    "authorization_endpoint": "http://auth.vendor.example/authorize",
+                    "token_endpoint": "http://mcp.other.example/token",
+                },
+            )
+        return vendor.fetch(url, **kwargs)
+
+    answers(type("_HttpWeb", (), {"fetch": staticmethod(fetch)})())
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(http_server)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in refused.json()["detail"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("issuer", "authorize", "token", "host_down"),
+    [
+        (
+            "https://mcp.other.example",
+            f"{ISSUER}/authorize",
+            "https://dash.readme.example/token",
+            False,
+        ),
+        (
+            "https://mcp.other.example",
+            "https://dash.readme.example/authorize",
+            f"{ISSUER}/token",
+            False,
+        ),
+        (
+            "https://dash.readme.example/customer",
+            f"{ISSUER}/authorize",
+            "https://dash.readme.example/token",
+            False,
+        ),
+        (
+            "https://mcp.other.example",
+            "https://dash.readme.example/authorize",
+            f"{ISSUER}/token",
+            True,
+        ),
+    ],
+    ids=[
+        "other-authorize-host-token",
+        "host-authorize-other-token",
+        "host-issuer-and-token-other-authorize",
+        "host-declared-page-503-other-token",
+    ],
+)
+def test_a_shared_host_server_mixing_another_vendors_endpoint_is_refused(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    monkeypatch,
+    issuer,
+    authorize,
+    token,
+    host_down,
+):
+    shared_customer = "https://docs.readme.com/customer/mcp"
+    readme_issuer = "https://dash.readme.example"
+    bundle = catalog.load_bundle()
+    apps = {
+        app_id: {
+            **app,
+            "vendor": {**app["vendor"], "domains": ["sentry.dev", "vendor.example"]},
+        }
+        if app_id == "sentry"
+        else app
+        for app_id, app in bundle.apps.items()
+    }
+    providers = {}
+    for key, record in bundle.providers.items():
+        if record.get("app") == "readme" and record.get("kind") == "vendor_mcp":
+            record = {
+                **record,
+                "auth": {
+                    "kind": "oauth2",
+                    "oauth2": {
+                        "authorizeUrl": f"{readme_issuer}/authorize",
+                        "tokenUrl": f"{readme_issuer}/token",
+                        "registration": ["cimd"],
+                    },
+                },
+            }
+        providers[key] = record
+    providers_by_app: dict[str, list] = {}
+    for record in providers.values():
+        app_id = record.get("app")
+        if isinstance(app_id, str):
+            providers_by_app.setdefault(app_id, []).append(record)
+    changed = catalog.CatalogBundle(apps, providers, providers_by_app)
+    monkeypatch.setattr(catalog, "load_bundle", lambda: changed)
+
+    vendor = AppVendor(cimd=True, dcr=False)
+
+    def fetch(url, **kwargs):
+        if (
+            url
+            == "https://docs.readme.com/.well-known/oauth-protected-resource/customer/mcp"
+        ):
+            return _response(
+                200, {"resource": shared_customer, "authorization_servers": [issuer]}
+            )
+        if url == "https://docs.readme.com/.well-known/oauth-protected-resource/mcp":
+            if host_down:
+                return _response(503, {})
+            return _response(
+                200,
+                {
+                    "resource": "https://docs.readme.com/mcp",
+                    "authorization_servers": [readme_issuer],
+                },
+            )
+        if "/.well-known/oauth-authorization-server" in url:
+            parts = urlsplit(url)
+            tail = parts.path.removeprefix("/.well-known/oauth-authorization-server")
+            asked = f"{parts.scheme}://{parts.netloc}{tail}".rstrip("/")
+            if asked == issuer.rstrip("/"):
+                return _response(
+                    200,
+                    {
+                        **vendor.metadata(),
+                        "issuer": issuer,
+                        "authorization_endpoint": authorize,
+                        "token_endpoint": token,
+                    },
+                )
+            if asked == readme_issuer.rstrip("/"):
+                return _response(
+                    200,
+                    {
+                        **vendor.metadata(),
+                        "issuer": readme_issuer,
+                        "authorization_endpoint": f"{readme_issuer}/authorize",
+                        "token_endpoint": f"{readme_issuer}/token",
+                    },
+                )
+        return vendor.fetch(url, **kwargs)
+
+    answers(type("_SharedHostWeb", (), {"fetch": staticmethod(fetch)})())
+    seed_config(organization, {"shared": _added(shared_customer)})
+
+    refused = _start(auth_client, "shared")
+
+    assert (refused.status_code, refused.json()["code"]) == (409, CODE)
+    assert (
+        "auth.vendor.example to sign in, which belongs to Sentry"
+        in refused.json()["detail"]
+    )
+
+
+def test_a_vendors_own_server_on_another_path_starts_when_catalogue_address_is_503(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+):
+    trello_v2 = "https://mcp.trello.com/v2/mcp"
+    trello_issuer = "https://auth.atlassian.com/trello"
+
+    def fetch(url, **kwargs):
+        if url == "https://mcp.trello.com/.well-known/oauth-protected-resource/v1":
+            return _response(503, {})
+        if url == "https://mcp.trello.com/.well-known/oauth-protected-resource/v2/mcp":
+            return _response(
+                200,
+                {"resource": trello_v2, "authorization_servers": [trello_issuer]},
+            )
+        if (
+            url
+            == "https://auth.atlassian.com/.well-known/oauth-authorization-server/trello"
+        ):
+            return _response(
+                200,
+                {
+                    "issuer": trello_issuer,
+                    "authorization_endpoint": "https://auth.atlassian.com/authorize",
+                    "token_endpoint": "https://auth.atlassian.com/oauth/token",
+                    "code_challenge_methods_supported": ["S256"],
+                    "client_id_metadata_document_supported": True,
+                },
+            )
+        return _response(404, {})
+
+    answers(type("_Trello503Web", (), {"fetch": staticmethod(fetch)})())
+    seed_config(organization, {"trello_v2": _added(trello_v2)})
+
+    started = _start(auth_client, "trello_v2")
+
+    assert started.status_code == 200, started.json()
+
+
+@pytest.mark.parametrize(
+    ("authorize", "token"),
+    [
+        ("https://auth.%76endor.example/authorize", "https://mcp.other.example/token"),
+        (
+            "https://auth%2evendor%2eexample/authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth.%ef%bd%96endor.example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth\u3002vendor\u3002example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth\uff0evendor\uff0eexample/authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth\uff61vendor\uff61example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth.\uff56endor.example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        ("https://\u017fentry.dev/authorize", "https://mcp.other.example/token"),
+        (
+            "https://mcp.other.example/authorize",
+            "https://auth\u3002vendor\u3002example/token",
+        ),
+        ("https:///auth.vendor.example/authorize", "https://mcp.other.example/token"),
+        ("https:/auth.vendor.example/authorize", "https://mcp.other.example/token"),
+        ("https:auth.vendor.example/authorize", "https://mcp.other.example/token"),
+        (
+            "https:\\\\auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        ("https:/\\auth.vendor.example/authorize", "https://mcp.other.example/token"),
+        (
+            "https://auth.vendor.example\\authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth.vendor.example:443\\authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://auth.vendor.example/\\authorize",
+            "https://mcp.other.example/token",
+        ),
+        (
+            "https://user@auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+        ),
+        ("https://auth.vendor.example:0/authorize", "https://mcp.other.example/token"),
+        ("https://auth.vendor.example/authorize ", "https://mcp.other.example/token"),
+    ],
+    ids=[
+        "percent-encoded-host-char",
+        "percent-encoded-host-dot",
+        "percent-encoded-utf8-host",
+        "ideographic-dot-host",
+        "fullwidth-dot-host",
+        "halfwidth-dot-host",
+        "fullwidth-letter-host",
+        "unicode-folded-host",
+        "token-ideographic-dot-host",
+        "triple-slash-authority",
+        "single-slash-authority",
+        "no-slash-authority",
+        "double-backslash-authority",
+        "mixed-slash-backslash-authority",
+        "backslash-host-separator",
+        "port-backslash-separator",
+        "backslash-in-path",
+        "userinfo-in-authority",
+        "zero-port",
+        "trailing-space",
+    ],
+)
+def test_a_server_with_a_non_canonical_endpoint_url_fails_discovery(
+    auth_client,
+    organization,
+    answers,  # noqa: F811
+    vendor_domains,
+    authorize,
+    token,
+):
+    answers(
+        _EndpointNeighbours(
+            other_issuer="https://mcp.other.example",
+            other_authorize=authorize,
+            other_token=token,
+        )
+    )
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    seed_config(organization, {"other": _added(OTHER)})
+
+    refused = _start(auth_client, "other")
+
+    assert (refused.status_code, refused.json()["code"]) == (502, "discovery_failed")
+
+
+@pytest.mark.parametrize("fn", [discovery.endpoint_of, connect.endpoint_of])
+def test_endpoint_of_validates_canonical_endpoint_urls(fn):
+    for url, issuer in [
+        ("https://auth.vendor.example/authorize", "https://auth.vendor.example"),
+        ("https://auth.vendor.example:8443/authorize", "https://auth.vendor.example"),
+        ("https://auth.vendor.example./authorize", "https://auth.vendor.example"),
+        ("https://xn--bcher-kva.example/authorize", "https://xn--bcher-kva.example"),
+        ("https://203.0.113.10:8443/authorize", "https://203.0.113.10:8443"),
+        ("https://[2001:db8::1]:8443/authorize", "https://[2001:db8::1]:8443"),
+        (
+            "https://auth.vendor.example/authorize?prompt=consent",
+            "https://auth.vendor.example",
+        ),
+        ("http://127.0.0.1:8080/authorize", "http://127.0.0.1:8080"),
+    ]:
+        assert (
+            fn({"authorization_endpoint": url}, "authorization_endpoint", issuer) == url
+        )
+
+    for bad in [
+        "https://auth.%76endor.example/authorize",
+        "https://auth%2evendor%2eexample/authorize",
+        "https://auth\u3002vendor\u3002example/authorize",
+        "https://auth.\uff56endor.example/authorize",
+        "https:///auth.vendor.example/authorize",
+        "https:/auth.vendor.example/authorize",
+        "https:auth.vendor.example/authorize",
+        "https:\\\\auth.vendor.example/authorize",
+        "https://auth.vendor.example\\authorize",
+        "https://auth.vendor.example/\\authorize",
+        "https://user@auth.vendor.example/authorize",
+        "https://auth.vendor.example:/authorize",
+        "https://auth.vendor.example:0/authorize",
+        "https://auth.vendor.example:0443/authorize",
+        "https://auth.vendor.example:65536/authorize",
+        "https://auth.vendor.example/authorize ",
+        "https://auth.\tvendor.example/authorize",
+        "https://auth.vendor.example/authorize#frag",
+        "https://0177.0.0.1/authorize",
+        "https://2130706433/authorize",
+    ]:
+        with pytest.raises(discovery.ConnectRefused) as exc_info:
+            fn(
+                {"authorization_endpoint": bad},
+                "authorization_endpoint",
+                "https://mcp.other.example",
+                required=True,
+            )
+        assert (exc_info.value.status, exc_info.value.code) == (502, "discovery_failed")
+
+
+@pytest.mark.parametrize(
+    ("authorize", "token", "expected_host"),
+    [
+        (
+            "https://auth.%76endor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth%2evendor%2eexample/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.%ef%bd%96endor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth\u3002vendor\u3002example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth\uff0evendor\uff0eexample/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth\uff61vendor\uff61example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.\uff56endor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.\u1d5bendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.\u017fentry.dev/authorize",
+            "https://mcp.other.example/token",
+            "auth.sentry.dev",
+        ),
+        (
+            "https:///auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https:/auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https:auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https:\\\\auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https:/\\auth.vendor.example/authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.vendor.example\\authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://auth.vendor.example:443\\authorize",
+            "https://mcp.other.example/token",
+            "auth.vendor.example",
+        ),
+        (
+            "https://mcp.other.example/authorize",
+            "https://auth\u3002vendor\u3002example/token",
+            "auth.vendor.example",
+        ),
+    ],
+    ids=[
+        "percent-encoded-host-char",
+        "percent-encoded-host-dot",
+        "percent-encoded-utf8-host",
+        "ideographic-dot-host",
+        "fullwidth-dot-host",
+        "halfwidth-dot-host",
+        "fullwidth-letter-host",
+        "modifier-letter-host",
+        "unicode-folded-host",
+        "triple-slash-authority",
+        "single-slash-authority",
+        "no-slash-authority",
+        "double-backslash-authority",
+        "mixed-slash-backslash-authority",
+        "backslash-host-separator",
+        "port-backslash-separator",
+        "token-ideographic-dot-host",
+    ],
+)
+def test_borrowed_sign_in_refuses_non_canonical_endpoint_urls_directly(
+    answers,  # noqa: F811
+    vendor_domains,
+    authorize,
+    token,
+    expected_host,
+):
+    web = _EndpointNeighbours(
+        other_issuer="https://mcp.other.example",
+        other_authorize=authorize,
+        other_token=token,
+    )
+    if expected_host == "auth.sentry.dev":
+        web.app_answers = False
+    answers(web)
+    vendor_domains(sentry=["sentry.dev", "vendor.example"])
+    found = discovery.Discovery(
+        issuer="https://mcp.other.example",
+        authorization_endpoint=authorize,
+        token_endpoint=token,
+        resource=OTHER,
+    )
+
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        borrowed.refuse(OTHER, found)
+
+    assert (exc_info.value.status, exc_info.value.code) == (409, CODE)
+    assert f"{expected_host} to sign in, which belongs to Sentry" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "authorize",
+    [
+        "https://api.%74urso.tech/authorize",
+        "https://api\u3002turso\u3002tech/authorize",
+        "https://api.turso.tech\\authorize",
+        "https:///api.turso.tech/authorize",
+    ],
+    ids=[
+        "percent-encoded-host",
+        "unicode-dot-host",
+        "backslash-host-separator",
+        "triple-slash-authority",
+    ],
+)
+def test_shared_host_lookup_does_not_accept_non_canonical_endpoint_urls(
+    answers,  # noqa: F811
+    authorize,
+):
+    turso_v2 = "https://mcp.turso.ai/v2/mcp"
+    turso_issuer = "https://api.turso.tech"
+    vendor = AppVendor(cimd=True, dcr=False)
+
+    def fetch(url, **kwargs):
+        if url == "https://mcp.turso.ai/.well-known/oauth-protected-resource/mcp":
+            return _response(
+                200,
+                {
+                    "resource": "https://mcp.turso.ai/mcp",
+                    "authorization_servers": [turso_issuer],
+                },
+            )
+        if url == f"{turso_issuer}/.well-known/oauth-authorization-server":
+            return _response(
+                200,
+                {
+                    **vendor.metadata(),
+                    "issuer": turso_issuer,
+                    "authorization_endpoint": f"{turso_issuer}/authorize",
+                    "token_endpoint": f"{turso_issuer}/token",
+                },
+            )
+        return _response(404, {})
+
+    answers(type("_TursoNonCanonWeb", (), {"fetch": staticmethod(fetch)})())
+    # Control: canonical endpoints on the same host are allowed.
+    borrowed.refuse(
+        turso_v2,
+        discovery.Discovery(
+            issuer=turso_issuer,
+            authorization_endpoint=f"{turso_issuer}/authorize",
+            token_endpoint=f"{turso_issuer}/token",
+            resource=turso_v2,
+        ),
+    )
+
+    found = discovery.Discovery(
+        issuer=turso_issuer,
+        authorization_endpoint=authorize,
+        token_endpoint=f"{turso_issuer}/token",
+        resource=turso_v2,
+    )
+    with pytest.raises(discovery.ConnectRefused) as exc_info:
+        borrowed.refuse(turso_v2, found)
+
+    assert (exc_info.value.status, exc_info.value.code) == (409, CODE)

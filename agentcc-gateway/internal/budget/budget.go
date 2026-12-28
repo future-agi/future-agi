@@ -719,12 +719,19 @@ func (t *Tracker) eachRecorded(team string, users []string, keyName string, tags
 // deployment name, say) still fills as it did before. With no override
 // (routed "" or requested) it is requested.
 func BookingModel(perModel map[string]float64, requested, routed string) string {
-	reqC := CanonicalModel(requested)
-	routC := CanonicalModel(routed)
+	return BookingModelWithProviders(perModel, requested, routed, nil)
+}
+
+// BookingModelWithProviders is BookingModel using CanonicalModelWithProviders
+// so an organization's custom connection prefixes are stripped consistently
+// from both per-model limits and model names.
+func BookingModelWithProviders(perModel map[string]float64, requested, routed string, isProvider func(string) bool) string {
+	reqC := CanonicalModelWithProviders(requested, isProvider)
+	routC := CanonicalModelWithProviders(routed, isProvider)
 	if routC == "" || routC == reqC {
 		return reqC
 	}
-	pm := CanonicalPerModel(perModel)
+	pm := CanonicalPerModelWithProviders(perModel, isProvider)
 	if pm[reqC] > 0 && pm[routC] <= 0 {
 		return reqC
 	}
@@ -883,6 +890,19 @@ var knownModelProviders = map[string]struct{}{
 // "gpt-4o", "openrouter/meta-llama/llama-3" -> "meta-llama/llama-3") so
 // provider-prefixed and canonical model names share one per-model limit.
 func CanonicalModel(model string) string {
+	return CanonicalModelWithProviders(model, nil)
+}
+
+// CanonicalModelWithProviders strips leading provider prefixes matching either
+// isProvider (when non-nil, for an organization's own configured connections)
+// or knownModelProviders, preserving Bedrock ARNs verbatim.
+//
+// Model-family namespaces (such as "meta-llama" or "qwen") are stripped only
+// when matched by isProvider, keeping distinct makers' models separate unless
+// the organization configured a connection by that name. Checking both sets in
+// one loop keeps normalization idempotent even when a custom connection shares
+// a maker name.
+func CanonicalModelWithProviders(model string, isProvider func(string) bool) string {
 	// Preserve Bedrock ARNs ("bedrock/arn:..." / "arn:...") verbatim so
 	// multiple slashes in ARNs are never stripped across repeated calls.
 	if strings.Contains(model, "arn:") {
@@ -893,10 +913,16 @@ func CanonicalModel(model string) string {
 		if idx <= 0 {
 			return model
 		}
-		if _, ok := knownModelProviders[strings.ToLower(model[:idx])]; !ok {
-			return model
+		prefix := model[:idx]
+		if isProvider != nil && isProvider(prefix) {
+			model = model[idx+1:]
+			continue
 		}
-		model = model[idx+1:]
+		if _, ok := knownModelProviders[strings.ToLower(prefix)]; ok {
+			model = model[idx+1:]
+			continue
+		}
+		return model
 	}
 }
 
@@ -935,6 +961,18 @@ func distinctModels(names ...string) []string {
 // id, keeping the lower positive limit when multiple keys collapse to one id.
 func CanonicalPerModel(in map[string]float64) map[string]float64 {
 	return perModelBy(CanonicalModel, in)
+}
+
+// CanonicalPerModelWithProviders returns a copy of per-model limits keyed by
+// CanonicalModelWithProviders, keeping the lower positive limit when multiple
+// keys collapse to one id.
+func CanonicalPerModelWithProviders(in map[string]float64, isProvider func(string) bool) map[string]float64 {
+	if isProvider == nil {
+		return CanonicalPerModel(in)
+	}
+	return perModelBy(func(m string) string {
+		return CanonicalModelWithProviders(m, isProvider)
+	}, in)
 }
 
 func perModelBy(name func(string) string, in map[string]float64) map[string]float64 {

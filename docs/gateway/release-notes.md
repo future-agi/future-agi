@@ -47,6 +47,21 @@ Proof: `TestReachedSpendLimitStopsToolsOnOwnMCPServers`,
 `TestASlowPauseIsHeardForEveryOrganization`, `TestAPauseEndsWithItsOwnMonth`,
 `TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections`.
 
+### A stream under a key policy takes less processor time
+
+- When a guardrail policy for chosen keys checks the request and can block it, the gateway
+  compares the request with what was checked until the first part of the answer goes out.
+  A later change of the request does not reach that answer.
+- The checks on the answer do not change.
+
+**Who notices:** people who run a gateway whose keys have such a policy. **What to do:**
+nothing.
+
+Proof: `TestInspectionWriter_ComparesTheRequestUntilTheAnswerIsOnItsWay`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEarlyAnswer`,
+`TestInspectionWriter_ComparesTheRequestAfterAnEmptyWrite`,
+`TestInspectionWriter_ComparesTheRequestAFixedNumberOfTimes`.
+
 ### A model that only a refused provider serves gets the rule's answer
 
 - When an organization's rules refuse the one provider that lists a model, and another
@@ -70,9 +85,16 @@ Proof: `TestAMappedModelKeepsItsProviderWithARoutingSetting`,
 - What still runs shortly before that time is over is cut. Such an item is an `error` that
   begins with `interrupted`, and it costs nothing on credits.
 - The items that had not started are `cancelled` in the stored batch. Until now some could
-  stay `pending` for good. The batch is `failed` with the code `owner_lost`, as before, or
-  `completed` when each of its items had started and ended. They are stored at once, so
-  that a gateway that is killed while the others end has said which ones it never sent.
+  stay `pending` for good. The cancelled items are stored at once, while the others still
+  run. The batch is `failed` with the code `owner_lost`, as before, or `completed` when each
+  of its items had started and ended.
+- When a gateway is killed before it has stopped, the items that were running stay `pending`
+  in a batch that is `failed`. They were sent, and nobody knows how they ended: they may have
+  been answered, and charged by the provider.
+- `docker-compose.yml` and `docker-compose.distributed.yml` give the gateway 75 seconds to
+  stop now. It had 10, and then it was killed. A stop without open requests takes as long as
+  before. A Standalone install that keeps its older Compose file keeps the 10 seconds, also
+  with the new image.
 - With Redis, a batch that was submitted under an idempotency key ends some minutes after
   the stop. Its items that had not started are errors that begin with `not run`, as before:
   no other gateway runs them.
@@ -89,10 +111,21 @@ Proof: `TestItemsThatRunWhenTheGatewayStopsAreAnswered`,
 
 **Who notices:** clients whose batch runs while a gateway restarts or is updated. Whoever
 runs the gateway: with a batch running, a stop takes as long as the running items, at most
-`server.shutdown_timeout`. **What to do:** give the container or pod the time to stop that
-the entry on stopped requests names below. Docker and Docker Compose kill a container
-after 10 seconds unless you set more (`docker stop -t`, `stop_grace_period`). Submit the items that are `cancelled`,
-`interrupted` or `not run` again, under a new idempotency key.
+`server.shutdown_timeout`. **What to do:**
+
+- With our Compose files, take the new ones with the update: they hold the longer time. An
+  install with automatic updates keeps the files that it was set up with, and refuses to
+  update when they change (`configuration_changed`, `deployment_files_mismatch`): leave them
+  as they are there.
+- When you run the image of the gateway yourself, give its container or pod the time to stop
+  that the entry on stopped requests names below. Docker kills a container after 10 seconds
+  unless you set more (`docker stop -t 75`, or `stop_grace_period` in Compose).
+- When you raise `server.shutdown_timeout`, add as much to that time. In
+  `docker-compose.yml` add it to `STANDALONE_GATEWAY_STOP_SECONDS` and to the
+  `stop_grace_period` of `app`.
+- Submit the items that are `cancelled`, `interrupted` or `not run` again, under a new
+  idempotency key. Do so with those that are `pending` in a `failed` batch only when it is no
+  problem that they run twice.
 
 ### An organization's budget keeps to what Set budget was given
 
@@ -133,7 +166,14 @@ Proof: `test_connector_borrowed_sign_in.py`.
 
 **Who notices:** organizations with such a server, for example a proxy of their own in
 front of a vendor's tools. Accounts that are connected go on working. **What to do:** an
-Owner or Admin creates an OAuth app at the vendor and adds it for the server.
+Owner or Admin creates an OAuth app at the vendor and stores it for the server through
+`POST /agentcc/connectors/oauth-clients/` with `server_id`, `client_id`, and
+`client_secret` (no console form offers this for servers added by address). Vendors whose
+authorization server does not accept a client secret cannot be used with an
+organization's own OAuth app, so a proxy of one's own in front of them cannot sign in
+this way; among the catalogue's apps these include Cal.com (`cal`), Deel (`deel`), Have I
+Been Pwned (`have-i-been-pwned`), HiBob (`hibob`), Turso (`turso`), Typesense Cloud
+(`typesense`), Unbounce (`unbounce`), and Wise (`wise`).
 
 ### A company's settings arrive when one of its apps has left the list
 
@@ -402,9 +442,10 @@ to date: the tool runners of older ones run each `tool_use` block, whatever the 
   Google's client that call in two cases, and Google's own SDK ran it. It does not get it now:
   - from Claude, and from every model on Amazon Bedrock, when the answer is not streamed. They
     send the parameters that came whole, and nothing in the call shows that one is missing. So
-    the last call of an answer that ended at its limit is left out, also when it was whole;
+    a call that stands last in an answer that ended at its limit is left out, also when it was
+    whole. When a text or another call follows it, it is whole and stays;
   - from any provider, when nothing of the parameters had come.
-  `finishReason` is `MAX_TOKENS`, as before.
+    `finishReason` is `MAX_TOKENS`, as before.
 - A stream for a request with `candidateCount` above 1 has the first candidate alone, as the
   answer that is not streamed. The texts and the calls of all of them were mixed into one.
 - Two calls that a server streams under the same number are two calls. They were mixed too.
@@ -571,6 +612,19 @@ Proof: `TestManyRequestsAtOnceWaitForTheQuotaCheck`,
 Proof: `TestPlainTextStepChangesNoResult`, `TestPlainTextStepAtTheEndOfARead`,
 `TestAPartOfAnAcceptedTextKeepsItsResult`,
 `TestAPartOfAnAcceptedTextKeepsEveryLimit`, `TestAPartHasTheLimitsOfTheWholeText`.
+
+### A connection to a server nearby has a receive buffer of a fixed size
+
+- A connection over HTTP/1.1 to a model or to an MCP tool nearby now has a receive buffer
+  of a fixed size. Nearby means a round trip of less than 5 ms. Connections over HTTP/2 and
+  connections to servers further away stay as they were.
+- An answer of usual size is not slower. A very large answer from a server nearby can take
+  a fraction of a second longer.
+
+This is for a gateway on Linux. **What to do:** nothing.
+
+Proof: `TestTheBufferOfANearConnectionDoesNotGrow`, `TestOnlyANearConnectionIsBounded`,
+`TestAConnectionIsBoundedAtItsFirstUse`.
 
 ### The check for personal data takes less processor time on long texts
 
@@ -926,6 +980,27 @@ Proof: `TestAKeyIsHeldToTheLimitItWasMadeWith`, `TestTheLimitsOfAKeyComeWithIt`,
 
 **Who notices:** companies that make keys through the API with a limit. **What to do:**
 check the numbers that your program sends: they count now for each new key.
+
+### A picture has a recorded cost
+
+- The current picture models of OpenAI and Azure are priced by the tokens that they report
+  with each picture. The gateway did not read them: it took the cost from a table that knows
+  some sizes and qualities only. So a picture without a size and a quality, and each picture
+  of the newest models, was in **Logs** and in the spend without a cost, and budgets did not
+  count it.
+- Such a call is recorded at its tokens now. When the provider reports none, the table
+  counts, as before. A price per picture that is set in the gateway's configuration counts
+  before both.
+- Nobody is charged more. Pictures are not made on Future AGI credits, and a key with a
+  prepaid balance is debited by the table, as before. What changes is the recorded cost, and
+  what budgets count. No call of the past gets a cost afterwards.
+
+Proof: `TestAPictureIsRecordedAtItsTokens`, `TestAPictureWithoutTokensIsRecordedByTheTable`,
+`TestAPictureThatIsPaidToUsIsChargedByTheTable`, `TestAPictureHasACostWithoutASize`.
+
+**Who notices:** organizations that make pictures with OpenAI or Azure.
+**What to do:** look at the budgets of keys that make pictures: they are used up faster than
+before, and one that blocks refuses calls when it is spent.
 
 ### Options of picture and sound calls reach the provider
 
@@ -1484,13 +1559,23 @@ in place of 404 for these tools. **What to do:** nothing.
 - When a saved key is replaced on the Providers page, Save waits up to 10 seconds
   for the provider's answer about the new one.
 - A provider that is only named `openrouter`, with an address of its own, is no
-  longer asked about a new key at OpenRouter's path.
+  longer asked about a new key at OpenRouter's path, in the connection test
+  neither. A company's own server can answer that path with 401 for a right key.
+- A wrong Perplexity key is reported as refused. Its connection test says
+  "Connected" for a right key. Before, it said "Provider model endpoint was not
+  found" for every key.
+- Settings, AI providers now checks a Hugging Face or Perplexity key too. A wrong
+  one is refused. Before, it was saved unchecked.
+- Where a network drops the traffic to `huggingface.co` or `api.perplexity.ai`,
+  the check of a typed key ends after 3 seconds in all.
 
 Proof: `test_a_typed_key_hugging_face_rejects_lists_no_models`,
 `test_the_connection_test_asks_hugging_face_about_the_key`,
 `test_a_400_of_xai_is_a_refusal_only_when_it_names_the_key`,
 `test_an_own_address_named_openrouter_is_not_asked_about_the_key`,
-`AddProviderDialog.refusedKey.test.jsx`.
+`test_the_connection_test_asks_perplexity_about_the_key`,
+`test_the_key_is_checked_where_the_provider_checks_keys`,
+`AddProviderDialog.refusedKey.test.jsx`, GW-E2E-082.
 
 **Who notices:** admins who add or replace a provider key. **What to do:** where
 the backend may only reach listed hosts, allow `huggingface.co` beside
