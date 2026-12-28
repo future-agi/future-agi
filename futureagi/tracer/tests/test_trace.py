@@ -1429,12 +1429,20 @@ def test_build_annotation_map_pg_org_two_projects_is_tenant_exact(monkeypatch):
         },
     )
 
+    # The scores name nobody and stand in the column for those.
+    nobody = {"user_id": "None", "user_name": "Unknown"}
     assert result == {
         ("project-a", "trace-shared"): {
-            "label-a": {"score": "direct-a", "annotators": {}}
+            "label-a": {
+                "score": "direct-a",
+                "annotators": {"None": {**nobody, "value": "direct-a"}},
+            }
         },
         ("project-b", "trace-shared"): {
-            "label-b": {"score": "span-b", "annotators": {}}
+            "label-b": {
+                "score": "span-b",
+                "annotators": {"None": {**nobody, "value": "span-b"}},
+            }
         },
     }
     assert captured["filters"]["tracer_project_id__in"] == (

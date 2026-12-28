@@ -77,6 +77,14 @@ const ZONES = [
       ],
       dateRange: ["2026-11-07T18:30:00.000Z", "2026-11-09T18:30:00.000Z"],
     },
+    presetToday: {
+      options: {
+        dateRange: ["2026-11-11 00:00:00", "2026-11-11 23:59:59"],
+        readAt: Date.UTC(2026, 10, 10, 19, 55, 20),
+        lastTriggered: "2026-11-10T19:58:00Z",
+      },
+      axisEnd: "2026-11-10T19:58:00Z",
+    },
   },
   {
     zone: "America/New_York",
@@ -103,6 +111,14 @@ const ZONES = [
         { timestamp: "2026-11-10T04:00:00", value: 1 },
       ],
       dateRange: ["2026-11-08T05:00:00.000Z", "2026-11-10T05:00:00.000Z"],
+    },
+    presetToday: {
+      options: {
+        dateRange: ["2026-11-11 00:00:00", "2026-11-11 23:59:59"],
+        readAt: Date.UTC(2026, 10, 12, 2, 0, 20),
+        lastTriggered: "2026-11-12T01:58:00Z",
+      },
+      axisEnd: "2026-11-12T02:01:00Z",
     },
   },
 ];
@@ -253,8 +269,8 @@ describe("getAlertChartXAxisRange", () => {
       { dateRange: pastRange, lastTriggered: LAST_FIRED, readAt: NOW },
     );
 
-    // The server reads the range's offset-less text as UTC.
-    expect(range).toEqual({ max: Date.parse("2026-11-10T00:00:00Z") });
+    // A preset range's offset-less text is read as browser-local time.
+    expect(range).toEqual({ max: new Date("2026-11-10T00:00:00").getTime() });
     expect(range.max).toBeLessThan(Date.parse(LAST_FIRED));
   });
 
@@ -341,7 +357,7 @@ describe("AlertsSheetView chart time axis", () => {
 // in UTC.
 describe.each(ZONES)(
   "alert chart time axis with the browser in $zone",
-  ({ zone, offsetMinutes, customToday, customPast }) => {
+  ({ zone, offsetMinutes, customToday, customPast, presetToday }) => {
     let previousZone;
 
     beforeAll(() => {
@@ -429,7 +445,7 @@ describe.each(ZONES)(
         expect(max).toBeLessThan(Date.parse(LAST_FIRED));
       });
 
-      it("ends a past preset range where the server's window ends for points that carry an offset", () => {
+      it("ends a past preset range at its local end, the end the request sends", () => {
         const pastRange = ["2026-11-08 00:00:00", "2026-11-10 00:00:00"];
         const points = [{ timestamp: "2026-11-09T00:00:00+00:00", value: 1 }];
         const { max } = getAlertChartXAxisRange(
@@ -437,7 +453,18 @@ describe.each(ZONES)(
           { dateRange: pastRange, lastTriggered: LAST_FIRED, readAt: READ_AT },
         );
 
-        expect(max).toBe(Date.parse("2026-11-10T00:00:00Z"));
+        expect(max).toBe(new Date("2026-11-10T00:00:00").getTime());
+        expect(max).toBeGreaterThan(Date.parse("2026-11-09T00:00:00Z"));
+      });
+
+      it("reads a preset Today range as browser-local time for axis bounds and firing checks", () => {
+        const { options, axisEnd } = presetToday;
+        const { max } = getAlertChartXAxisRange(
+          { result: customToday.buckets },
+          options,
+        );
+
+        expect(max).toBe(Date.parse(axisEnd));
       });
     });
 

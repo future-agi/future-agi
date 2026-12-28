@@ -28,11 +28,13 @@ import KeyValueList from "../components/KeyValueList";
 import SectionTitle from "../components/SectionTitle";
 import ServerMark from "../components/ServerMark";
 import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
+import { apiErrorMessage } from "../api";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isGatewayControlHidden } from "../../shell/page-status";
+import { removeServerMessage } from "./removeServer";
 import ServedToolsPanel from "./ServedToolsPanel";
 import RuntimeNotice from "../runtimeNotice";
 import { PageLink } from "../../components/frame";
@@ -207,6 +209,7 @@ export default function ServerDrawer({
   toolsLoading = false,
   toolsError = false,
   onRetryTools,
+  usedBy = [],
 }) {
   const { canEdit: readsAllCalls } = useGatewayAdmin();
   const navigate = useNavigate();
@@ -253,8 +256,11 @@ export default function ServerDrawer({
           setConfirmRemove(false);
           onClose();
         },
-        onError: () => {
-          enqueueSnackbar("Failed to remove server", { variant: "error" });
+        onError: (error) => {
+          // The reason can be another server, which the message names.
+          enqueueSnackbar(apiErrorMessage(error, "Failed to remove server"), {
+            variant: "error",
+          });
           setConfirmRemove(false);
         },
       },
@@ -502,7 +508,7 @@ export default function ServerDrawer({
         onConfirm={remove}
         title="Remove server?"
         showClose
-        message={`This removes "${serverId}" from the saved configuration and revokes its stored credentials.`}
+        message={removeServerMessage(serverId, usedBy)}
         confirmLabel="Remove server"
         confirmColor="error"
         isLoading={removeMutation.isPending}
@@ -512,6 +518,7 @@ export default function ServerDrawer({
 }
 
 ServerDrawer.propTypes = {
+  usedBy: PropTypes.arrayOf(PropTypes.string),
   runtimeOff: PropTypes.bool,
   // The organization's tool inventory (useMCPTools), with its load state.
   tools: PropTypes.array,

@@ -17,9 +17,9 @@
  * and no budget claims either way. A budget that is turned off says so and
  * makes no claim about what reaching it does. Where the package acts on
  * total-spend budgets, a total-spend pause budget that fired in this billing
- * period says that usage is paused and what lifts it. In the budget dialog a
- * total-spend budget always says what it counts, and that line describes the
- * Threshold input.
+ * period says, while total spend holds usage paused, that usage is paused and
+ * what lifts it. In the budget dialog a total-spend budget always says what it
+ * counts, and that line describes the Threshold input.
  */
 
 import EmptyState from "src/components/empty-state";
@@ -186,6 +186,11 @@ const BUDGET_OFF = "This budget is off. Reaching it does nothing.";
 // plan change: the same usage may be counted under other names.
 const budgetNotCompared = (label) =>
   `Your plan counts no usage under the name "${label}", so what you have used is not compared with this limit. Delete this budget and add one from the current list.`;
+// What a budget says when the plan counts a part of its usage under other names.
+const budgetMisses = (labels) => {
+  const names = new Intl.ListFormat("en").format(labels);
+  return `This budget misses the usage that your plan counts as ${names}. Add ${labels.length === 1 ? "a budget" : "budgets"} on ${names} too.`;
+};
 // Such a budget that was reached earlier this month goes on pausing.
 const NOT_COMPARED_BUT_PAUSING =
   "Reached this month: it pauses this usage until the month ends. Delete it to lift the pause, then add a budget from the current list.";
@@ -201,9 +206,10 @@ const pauseNotReliable = (scope) =>
     ? `${PAUSE_NOT_OFFERED} While this budget is reached, ${PAUSE_REFUSES[scope]} are not stored. Change it to Notify or Warn to keep them.`
     : `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
 // What a total-spend pause budget that fired in this billing period says
-// under its threshold line where the package acts on total-spend budgets:
-// every usage check for the organization is refused. Raising the budget above
-// the spend or removing it lifts the pause (so does the next billing period).
+// under its threshold line while total spend holds usage paused: every usage
+// check for the organization is refused. Raising the budget above the spend or
+// removing it lifts the pause; so do the next billing period and a spend that
+// falls below the budget again.
 // Its second half is the refusal's own words (BUDGET_PAUSED).
 const TOTAL_SPEND_PAUSED =
   "Usage is paused for your organization because total spend reached this budget. Raise or remove the budget to continue.";
@@ -215,6 +221,8 @@ const PAUSE_IS_NOT_EXACT =
 // snapshot is restored as a new sandbox). Simulations do not ask.
 const SANDBOX_PAUSE =
   "A pause refuses new sandboxes in Omega Console, and new commands, snapshots, copies, size changes and wake-ups in the ones you have. It can take several minutes to start. Simulations can still use sandbox time, so usage can end above the threshold.";
+// The backend's id of the notification that total spend holds usage paused.
+const TOTAL_SPEND_PAUSE = "pause-total_spend";
 // What a total-spend budget counts, said under Threshold in the budget dialog
 // whatever the probe answers, and read out as the Threshold input's
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
@@ -297,6 +305,8 @@ export default function BudgetManager() {
   });
   const budgets = reply && (reply.budgets || []);
   const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+  // With the words of saved budgets on usage that is not offered any more.
+  const knownScopes = [...scopes, ...(reply?.saved_scopes || [])];
   const newBudget = useMemo(
     () => ({ ...draft, scope: draft.scope || scopes[0].value }),
     [draft, scopes],
@@ -329,6 +339,16 @@ export default function BudgetManager() {
   const noticesNotSent =
     packageAnswered && billingPackage.budget_notices_delivered === false;
   const thisPeriod = currentPeriod();
+
+  // The Billing page's own notifications: they name the total-spend pause for
+  // as long as it holds. Nothing is said of a pause until they have answered.
+  const { data: totalSpendPaused = false } = useQuery({
+    queryKey: ["v2-notifications"],
+    queryFn: () => axios.get(endpoints.settings.v2.notifications),
+    select: (res) =>
+      res?.data?.result?.banners?.some(({ id }) => id === TOTAL_SPEND_PAUSE) ===
+      true,
+  });
 
   // A saved budget can end a pause, which the page's notices name.
   const readAgain = () => {
@@ -448,7 +468,7 @@ export default function BudgetManager() {
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
-  const scope = scopeOption(scopes, newBudget.scope);
+  const scope = scopeOption(knownScopes, newBudget.scope);
   // A saved budget keeps its scope, also one that is not offered any more.
   const scopeChoices = scopes.some((s) => s.value === scope.value)
     ? scopes
@@ -580,7 +600,7 @@ export default function BudgetManager() {
           {budgets.map((budget) => {
             const actionConfig =
               ACTION_LABELS[budget.action] || ACTION_LABELS.notify;
-            const budgetScope = scopeOption(scopes, budget.scope);
+            const budgetScope = scopeOption(knownScopes, budget.scope);
             // A budget that is turned off does nothing when reached, so it
             // says so and none of the sentences below (they describe what
             // reaching it does). Its Triggered chip stays: that happened.
@@ -592,6 +612,9 @@ export default function BudgetManager() {
               notCompared &&
               budget.action === "pause" &&
               reachedIn(budget, thisPeriod);
+            // Or it is compared with only a part of its usage.
+            const missed =
+              isOff || notCompared ? undefined : budget.rest_counted_as;
             const pauseNotOffered =
               !isOff &&
               !notCompared &&
@@ -602,17 +625,21 @@ export default function BudgetManager() {
                 ? totalSpendNotEnforcedText(budget.action)
                 : null;
             // A total-spend pause budget that fired in this billing period
-            // holds usage paused for the whole organization, so it says so
-            // where the package acts on total-spend budgets. A mark from an
-            // earlier period says nothing: the first total-spend evaluation
-            // of a new period lifts that pause. A warn or notify budget does
-            // not pause, and a dimension's pause has the page's banner.
+            // says that usage is paused for the whole organization while the
+            // pause holds, where the package acts on total-spend budgets. Its
+            // period is recorded only once its e-mails are out, the time at
+            // once, so either counts. A mark from an earlier period says
+            // nothing: the first total-spend evaluation of a new period lifts
+            // that pause. A warn or notify budget does not pause, and a
+            // dimension's pause has the page's banner.
             const pausedNow =
               !isOff &&
               budget.scope === "total_spend" &&
               budget.action === "pause" &&
               totalSpendEnforced &&
-              budget.last_triggered_period === thisPeriod;
+              totalSpendPaused &&
+              (budget.last_triggered_period === thisPeriod ||
+                budget.last_triggered_at?.slice(0, 7) === thisPeriod);
             // A budget that lists no recipients of its own says its e-mails
             // are not sent: notify, warn and pause budgets all e-mail when
             // reached. A notify budget only e-mails, so it says so instead of
@@ -677,6 +704,11 @@ export default function BudgetManager() {
                               ? NOT_COMPARED_BUT_PAUSING
                               : budgetNotCompared(budgetScope.label)}
                           </BudgetWarning>
+                        </Box>
+                      )}
+                      {missed?.length > 0 && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{budgetMisses(missed)}</BudgetWarning>
                         </Box>
                       )}
                       {pauseNotOffered && (
@@ -804,7 +836,7 @@ export default function BudgetManager() {
                 value={newBudget.scope}
                 label="Scope"
                 onChange={(e) => {
-                  const next = scopeOption(scopes, e.target.value);
+                  const next = scopeOption(knownScopes, e.target.value);
                   setNewBudget({
                     ...newBudget,
                     scope: next.value,

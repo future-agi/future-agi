@@ -36,7 +36,7 @@ describe("ActionForm role information", () => {
     );
   });
 
-  it("describes Owner/Admin full access, Operator run-only access, and workspace-scoped roles", () => {
+  it("describes Owner/Admin full access, what an Operator can do today, and workspace-scoped roles", () => {
     const agents = Object.fromEntries(
       ROLE_DESCRIPTIONS.map(({ role, agents: text }) => [role, text]),
     );
@@ -44,17 +44,17 @@ describe("ActionForm role information", () => {
       expect(agents[role]).toMatch(/Workspace Admin in every workspace/);
       expect(agents[role]).toMatch(/run, create, change and delete/);
     }
-    expect(agents.Operator).toMatch(/view and run agents/i);
-    expect(agents.Operator).toMatch(/cannot create, change or delete/i);
+    // The gateway admits no operator to the Console, so nothing here may promise
+    // that the role runs agents (services/omega-gateway/src/assertion.mjs).
+    expect(agents.Operator).toMatch(/can view agents/i);
+    expect(agents.Operator).toMatch(/cannot run, create, change or delete/i);
+    expect(agents.Operator).toMatch(/Omega Console isn't open to Operators/);
     for (const role of ["Member", "Viewer"]) {
       expect(agents[role]).toMatch(/role in each workspace/);
       expect(agents[role]).not.toMatch(/\brun\b/);
     }
     expect(WORKSPACE_ROLES_NOTE).toMatch(
-      /Workspace Operator can view and run agents without creating, changing or deleting them/,
-    );
-    expect(WORKSPACE_ROLES_NOTE).toMatch(
-      /Workspace Viewer can view agents but cannot run/,
+      /Workspace Operator and Workspace Viewer can view agents but cannot run, create, change or delete them/,
     );
   });
 
@@ -68,10 +68,12 @@ describe("ActionForm role information", () => {
       expect(text).not.toMatch(/no run-only role/i);
       expect(text).not.toMatch(/pause/i);
       expect(text).not.toMatch(/no custom roles/i);
+      expect(text).not.toMatch(/run-only/i);
+      expect(text).not.toMatch(/Operator[^.;]*can (?:view and )?run agents/i);
     }
   });
 
-  it("shows each role's agent access and documents Operator as the run-only role", () => {
+  it("shows each role's agent access, and which role can run agents", () => {
     render(<ActionForm open title="Invite new users" showRoleInfo />);
     for (const { agents } of ROLE_DESCRIPTIONS) {
       expect(screen.getAllByText(agents, { exact: false }).length).toBe(
@@ -79,7 +81,9 @@ describe("ActionForm role information", () => {
       );
     }
     expect(screen.getByText(FIXED_ROLES_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText(/run-only agent access/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/run agents, choose Member and Workspace Member/),
+    ).toBeInTheDocument();
   });
 
   it("hides the role information when showRoleInfo is off", () => {

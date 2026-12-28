@@ -57,7 +57,11 @@ from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import _connect
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project, ProjectSourceChoices
-from tracer.services.observability_switch import set_agent_observability
+from tracer.services.observability_switch import (
+    observability_is_on,
+    set_agent_observability,
+)
+from tracer.services.project_deletion import soft_delete_projects
 from tracer.services.simulation_project import ensure_simulation_project
 
 pytestmark = pytest.mark.django_db
@@ -1139,6 +1143,37 @@ def test_agent_list_has_constant_queries_for_observe_project(
     }
     for i in range(6):
         assert f"List Proj {i}" in linked_names
+
+
+def test_relink_after_project_delete_keeps_provider_disabled(organization, workspace):
+    p1 = _observe_project(organization, workspace, "Voice P1", source="simulator")
+    p2 = _observe_project(organization, workspace, "Voice P2", source="simulator")
+    agent = _agent(organization, workspace, "Hosted Voice", production_project=p1)
+    provider = ObservabilityProvider.no_workspace_objects.create(
+        project=p1,
+        provider=ProviderChoices.VAPI,
+        enabled=True,
+        organization=organization,
+        workspace=workspace,
+    )
+    agent.observability_provider = provider
+    agent.save(update_fields=["observability_provider", "updated_at"])
+
+    with (
+        patch("tracer.services.project_deletion.publish_project_invalidation"),
+        patch("tracer.utils.media_offload.delete_media_object"),
+    ):
+        soft_delete_projects(Project.no_workspace_objects.filter(pk=p1.pk), "observe")
+
+    link_production_project(
+        agent_definition=agent, project_id=p2.id, workspace=workspace
+    )
+
+    provider.refresh_from_db()
+    agent.refresh_from_db()
+    assert provider.project_id == p2.id
+    assert provider.enabled is False
+    assert observability_is_on(agent) is False
 
 
 # ---------------------------------------------------------------------------

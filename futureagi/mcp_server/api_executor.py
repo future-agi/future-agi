@@ -652,7 +652,9 @@ class DjangoAPIExecutor:
                         and self._is_queue_member_for_item(context, arguments)
                     )
                 ):
-                    raise workspace_write_denied(request)
+                    raise workspace_write_denied(
+                        request, context.user, request.workspace
+                    )
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail

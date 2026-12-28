@@ -3,7 +3,8 @@
 Only usage that is counted once, however often it is reported, belongs here: see
 ``emit``. It carries the time of its use, so it is counted in the right month when
 it arrives late. What is still here when the process ends is
-lost, and is reported.
+lost, and is reported, and so is what is being sent for the first time just then:
+Redis can take seconds to refuse, or not answer at all.
 """
 
 from __future__ import annotations
@@ -11,8 +12,10 @@ from __future__ import annotations
 import atexit
 import os
 import threading
+import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Self
 
@@ -69,8 +72,23 @@ class UnsentUsage:
         """Start empty."""
         self._lock = threading.Lock()
         self._waiting: deque[Unsent] = deque()
+        self._first_tries: set[Unsent] = set()
+        self._first_tries_done = threading.Condition(self._lock)
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
+
+    @contextmanager
+    def first_try(self, usage: Unsent) -> Iterator[None]:
+        """The caller sends ``usage`` itself in here, and keeps it when that fails.
+        Until one of the two is done, the end of the process knows of it."""
+        with self._lock:
+            self._first_tries.add(usage)
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._first_tries.discard(usage)
+                self._first_tries_done.notify_all()
 
     def keep(self, usage: Unsent) -> bool:
         """Keep it until Redis takes it. False when the queue is full, or closed
@@ -132,12 +150,18 @@ class UnsentUsage:
     def close(self) -> None:
         """The process ends: one more try, then report what is lost."""
         self._closing.set()
+        end = time.monotonic() + EXIT_WAIT_SECONDS
         thread = self._thread
         if thread is not None:
             thread.join(EXIT_WAIT_SECONDS)
         with self._lock:
-            lost = list(self._waiting)
+            self._first_tries_done.wait_for(
+                lambda: not self._first_tries, max(0, end - time.monotonic())
+            )
+            # One whose first try has just failed can be in both.
+            lost = list(dict.fromkeys([*self._waiting, *self._first_tries]))
             self._waiting.clear()
+            self._first_tries.clear()
         if not lost:
             return
         totals: dict[tuple[str, str], float] = defaultdict(float)

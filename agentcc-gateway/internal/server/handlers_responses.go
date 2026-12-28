@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
@@ -30,6 +32,8 @@ import (
 func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
+	w = saysCharge(w, rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
@@ -170,12 +174,34 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Resolve provider.
+	// Resolve provider. When previous_response_id is present, pin to the
+	// provider that created that response instead of letting load balancing
+	// pick another target.
 	var provider providers.Provider
 	var orgModelResolved bool
 	sentModel := req.Model
 
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+	previousID, prevErr := extractPreviousResponseID(body)
+	if prevErr != nil {
+		models.WriteError(w, prevErr)
+		return
+	}
+	var deferredPinErr *models.APIError
+	if previousID != "" {
+		pinned, pinErr := h.resolveContinuationTarget(ctx, rc, orgID, orgCfg, ownerOrgID, previousID)
+		if pinErr != nil {
+			// Defer continuation refusal until after pre-plugins (auth,
+			// guardrails, quota) run so policy refusals such as 403
+			// input_guardrail_unsupported take precedence over 404/503
+			// continuation target errors.
+			deferredPinErr = pinErr
+		} else if pinned != nil {
+			provider = pinned
+			orgModelResolved = true
+		}
+	}
+
+	if !orgModelResolved && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
 		// A provider the org lists the model under (host != ""): this route does
 		// not apply the org's model_map (resolveOrgProvider's rule), as before
 		// the map was read.
@@ -190,22 +216,49 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !orgModelResolved {
+		rc.PassThrough = toolview.Responses(body)
 		var upstreamModel string
-		provider, upstreamModel, err = h.resolveProvider(ctx, rc, orgCfg, req.Model)
-		if err != nil {
-			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-				if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
-					provider = orgP
-					rc.Provider = providerID
-					rc.Metadata["org_provider"] = "true"
-					err = nil
+		var resting *models.APIError
+		var accountSelected bool
+		if orgID != "" {
+			var poolErr error
+			if provider, upstreamModel, accountSelected, poolErr = h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, req.Model); poolErr != nil {
+				errors.As(poolErr, &resting)
+				var mayFallBack *accountsRestingError
+				if !errors.As(poolErr, &mayFallBack) {
+					if deferredPinErr != nil {
+						poolErr = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, poolErr))
+					return
 				}
 			}
+		}
+		if !accountSelected {
+			provider, upstreamModel, err = h.resolveProvider(withAccountsResting(ctx, resting), rc, orgCfg, req.Model)
 			if err != nil {
-				models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
-				return
+				if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
+					if orgP, providerID, _ := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
+						provider = orgP
+						rc.Provider = providerID
+						rc.Metadata["org_provider"] = "true"
+						err = nil
+					}
+				}
+				if err != nil {
+					var apiErr *models.APIError
+					if resting != nil && errors.As(err, &apiErr) && apiErr.NotServed {
+						err = resting
+					}
+					if deferredPinErr != nil {
+						err = deferredPinErr
+					}
+					models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
+					return
+				}
 			}
-		} else if upstreamModel != req.Model {
+		}
+		if upstreamModel != "" && upstreamModel != req.Model {
 			sentModel = upstreamModel
 			if body, err = rewriteRequestModel(body, upstreamModel); err != nil {
 				models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
@@ -262,6 +315,7 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	// never gets but whose request it does. A check's rewrite of it (a
 	// remediation) is written into the body sent.
 	passThrough := toolview.Responses(body)
+	passThrough.ContinuesStored(func(id string) []byte { return h.keptResponse(ctx, rp, id, ownerOrgID) })
 	rc.PassThrough = passThrough
 	var sent struct {
 		Model string `json:"model"`
@@ -276,10 +330,11 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Refuse background:true upfront when the routed provider does not support
-	// asynchronous background Responses execution (OpenRouter, Groq), rather
+	// asynchronous background Responses execution (OpenRouter), rather
 	// than silently executing synchronously and dropping the flag. Failover
 	// picks its own targets and skips such a provider itself.
-	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, !orgModelResolved) == nil {
+	allowFailover := !orgModelResolved && rc.Metadata["account_pool_id"] == ""
+	if background && responsesBackgroundUnsupported(rc.Provider, provider) && h.responsesFailover(rc, orgCfg, allowFailover) == nil {
 		models.WriteError(w, models.ErrBadRequest(
 			"background_not_supported",
 			fmt.Sprintf("Provider %q does not support background=true on /v1/responses", rc.Provider),
@@ -288,37 +343,101 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	} else {
-		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, !orgModelResolved)
+		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	}
 }
 
 // responsesBackgroundUnsupported reports whether a provider is known to answer
-// a background request synchronously: OpenRouter and Groq echo background
-// false after they have run, and charged for, the whole request.
+// a background request synchronously and is not asked for one: OpenRouter echoes
+// background false after it has run, and charged for, the whole request.
 func responsesBackgroundUnsupported(providerID string, provider providers.Provider) bool {
 	if strings.EqualFold(providerID, "openrouter") {
 		return true
 	}
 	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
 		host := strings.ToLower(hoster.BaseURLHost())
-		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") || host == "api.groq.com" {
+		if host == "openrouter.ai" || strings.HasSuffix(host, ".openrouter.ai") {
 			return true
 		}
 	}
 	return false
 }
 
+// backgroundFallbackHeader says that a background request was answered at once: the
+// whole answer is in this response, and there is nothing to wait for.
+const backgroundFallbackHeader = "X-AgentCC-Background-Fallback"
+
+// runsBackgroundAtOnce reports whether p is Groq, which has no work in the background
+// and answers such a request like any other. A client that polls finds the answer
+// completed. A stream has to say so before its first event.
+func runsBackgroundAtOnce(p any) bool {
+	hoster, ok := p.(interface{ BaseURLHost() string })
+	return ok && strings.EqualFold(hoster.BaseURLHost(), "api.groq.com")
+}
+
+// ranAtOnce reports whether body, the answer to a background request, is the whole
+// answer: it says background false, or says nothing of it and is neither queued nor in
+// progress.
+func ranAtOnce(body []byte) bool {
+	var answer struct {
+		Background *bool  `json:"background"`
+		Status     string `json:"status"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+	if answer.Background != nil {
+		return !*answer.Background
+	}
+	return answer.Status != "" && answer.Status != "queued" && answer.Status != "in_progress"
+}
+
+// lacksResponses reports whether p has shown that it has no Responses API for model
+// (providers.PartialResponsesProvider).
+func lacksResponses(p providers.Provider, model string) bool {
+	partial, ok := p.(providers.PartialResponsesProvider)
+	return ok && partial.LacksResponses(model)
+}
+
+// cannotServeResponses reports whether err, rp's answer, says that it cannot serve the
+// request's model over the Responses API at all.
+func cannotServeResponses(rp providers.ResponsesProvider, err error) bool {
+	partial, ok := rp.(providers.PartialResponsesProvider)
+	return ok && err != nil && partial.CannotServeResponses(err)
+}
+
+// passOverUnserved is err, a target's answer, as a failover run takes it. A target that
+// cannot serve the Responses API at all (unserved) is passed over like one without it,
+// also when fo does not move on from its status. Its answer stays the error of a run
+// that finds no other target.
+func passOverUnserved(fo *routing.Failover, err error, unserved bool) error {
+	if err != nil && unserved && !fo.ShouldFailover(err) {
+		return routing.SkipHop(err, models.ReasonPolicy)
+	}
+	return err
+}
+
 // responsesSkippedError is the answer to a failover run that skipped targets
 // and got no provider's error: 400 when every target of the model is in
-// withoutBackground, the providers skipped for a background request, and 503
+// withoutBackground, the providers skipped for a background request, 501 when every
+// one is in withoutAPI, those that do not have the Responses API, and 503
 // when another one could not be tried. Any other err is returned.
-func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground map[string]bool) error {
+func (h *Handlers) responsesSkippedError(model string, err error, withoutBackground, withoutAPI map[string]bool) error {
 	if _, prev, skipped := routing.SkippedHop(err); !skipped || prev != nil {
 		return err
 	}
 	if len(withoutBackground) == 0 {
+		tried := true
+		_, _ = h.registry.Router().ExcludeTargets(model, func(id string) error {
+			tried = tried && withoutAPI[id]
+			return nil
+		})
+		if tried && len(withoutAPI) > 0 {
+			return &models.APIError{Status: http.StatusNotImplemented, Type: models.ErrTypeServer, Code: "not_supported",
+				Message: fmt.Sprintf("No provider of model %q supports the Responses API", model)}
+		}
 		return models.ErrServiceUnavailable(fmt.Sprintf("the providers of model %q that serve /v1/responses are unavailable", model))
 	}
 	others := false
@@ -417,12 +536,14 @@ func refuseUnpricedBackground(rc *models.RequestContext, background bool) error 
 	return nil
 }
 
-func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Wrap the provider call so it runs through the pipeline engine
 	// (auth, rate limiting, budget, cost, logging, guardrails).
 	var respBody []byte
 	var continuation responseContinuation
+	unserved := false // the latest target cannot serve the Responses API at all
 	dispatchSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+		unserved = false
 		dispatchCtx, nativeBody, attempt, refusal := h.beforeNativeDispatch(callCtx, callRC, req, targetRP, nil, "")
 		if refusal != nil {
 			return refusal
@@ -438,16 +559,21 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		if contRefusal != nil {
 			return refuseContinuation(contRefusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
 		if background {
 			retriever, ok := targetRP.(providers.ResponsesRetriever)
 			if !ok || h.responsesStore == nil {
 				return models.ErrBadRequest("background_not_supported", "Background responses require provider retrieval and response storage; use background:false")
 			}
-			continuation.retriever, continuation.providerID = retriever, targetProviderID
+			continuation.retriever = retriever
+		}
+		if p, ok := targetRP.(providers.Provider); ok {
+			noteAccountPoolAttempt(callRC, p)
 		}
 		body, statusCode, err := targetRP.CreateResponse(dispatchCtx, nativeBody)
-		stampProvider(err, targetProviderID)
+		unserved = cannotServeResponses(targetRP, err)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
 				var apiErr *models.APIError
@@ -466,7 +592,9 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			return err
 		}
 		if callRC.Inspection != nil && callRC.Inspection.Required(models.InspectionOutput) {
-			if rej := inspectedResponsesBodyRejection(body); rej != nil {
+			var rej *models.APIError
+			answerInTurn(callCtx, body, func() { rej = inspectedResponsesBodyRejection(body) })
+			if rej != nil {
 				return rej
 			}
 		}
@@ -477,24 +605,28 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
 
-		// The response's usage prices it (the cost plugin).
-		model, usage := responsesUsage(body)
-		if model != "" {
-			callRC.ResolvedModel = model
-		}
-		callRC.Response = &models.ChatCompletionResponse{Model: callRC.ResolvedModel, Usage: usage}
-		callRC.GuardrailResponse = assistantText(responsesOutputText(body))
-		setNativeOutputProjection(callRC, "responses", body)
+		answerInTurn(callCtx, body, func() {
+			// The response's usage prices it (the cost plugin).
+			model, usage := responsesUsage(body)
+			if model != "" {
+				callRC.ResolvedModel = model
+			}
+			callRC.Response = &models.ChatCompletionResponse{Model: callRC.ResolvedModel, Usage: usage}
+			callRC.GuardrailResponse = assistantText(responsesOutputText(body))
+			setNativeOutputProjection(callRC, "responses", body)
+		})
 		// An output check reads the answer the client gets, not only its
 		// usage; one it cannot read is refused when a check would block.
 		if callRC.Flags.AnswerReaders != 0 {
-			if answer, err := openai.ResponsesAnswer(body); err == nil {
-				giveChecksTheAnswer(callRC, answer)
+			var answer *models.ChatCompletionResponse
+			answerInTurn(callCtx, body, func() { answer, err = openai.ResponsesAnswer(body) })
+			if err == nil {
+				giveChecksTheAnswer(callCtx, callRC, answer)
 			} else {
 				markAnswerUnreadable(callRC)
 			}
 		} else {
-			completeOutputInspection(callRC)
+			inspectOutput(callCtx, callRC)
 		}
 		if refusal := validateNativeResponse(callCtx, req, callRC.Routing.ComputerUse, body); refusal != nil {
 			return refusal
@@ -505,20 +637,28 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
-			withoutBackground := map[string]bool{}
+			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
 					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if !ok {
+				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
+					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -530,10 +670,11 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 					return err
 				}
 				sent = true
-				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				err := dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground, withoutAPI)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -574,21 +715,18 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// completed and will be billed: deliver the completed response with a
 		// fallback header instead of withholding it behind a 400.
 		if background {
-			var bgCheck struct {
-				Background *bool `json:"background"`
-			}
-			if err := json.Unmarshal(respBody, &bgCheck); err == nil && bgCheck.Background != nil && !*bgCheck.Background {
-				backgroundFallback = true
-			}
-			continuation.payer = backgroundPayer(rc)
+			answerInTurn(ctx, respBody, func() { backgroundFallback = ranAtOnce(respBody) })
+			continuation.payer = backgroundPayer(rc, orgCfg)
 		}
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
-		respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
+		answerInTurn(ctx, respBody, func() {
+			respBody = h.echoKeptResponse(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), continuation)
+		})
 		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
-			respBody = setResponseStore(respBody, false)
+			answerInTurn(ctx, respBody, func() { respBody = setResponseStore(respBody, false) })
 		}
 		return nil
 	}
@@ -599,16 +737,18 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	processErr := h.engine.ProcessWithResponseCommit(ctx, rc, providerCall, commit)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	if err := pipelineErr(rc, processErr); err != nil {
+		h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
+	h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, nil)
 
 	// Short-circuit check (e.g., cache hit).
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rc.Response)
+		writeAnswer(ctx, w, rc.Response)
 		return
 	}
 
@@ -620,26 +760,28 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 	if !committed {
 		// The commit runs only for a response no plugin recorded an error
 		// on; one served without it is still redacted, and not stored.
-		respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
+		answerInTurn(ctx, respBody, func() {
+			respBody = setResponseStore(redactResponsesBodyWithSecrets(respBody, rc.ProviderSecrets()...), false)
+		})
 	}
 	if !stored {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
 	}
 	if backgroundFallback {
-		w.Header().Set("X-AgentCC-Background-Fallback", "synchronous")
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(respBody)
+	sendAnswer(ctx, w, respBody)
 }
 
-func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool) {
+func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, rp providers.ResponsesProvider, req models.NativeBody, ownerOrgID string, background bool, orgCfg *tenant.OrgConfig, allowFailover bool, pinErr ...*models.APIError) {
 	// Derive an explicit cancellable stream context so client write errors or
 	// mid-stream disconnects immediately cancel the upstream HTTP stream before
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
-	streamRootCtx, cancelUpstream := context.WithCancel(ctx)
+	streamRootCtx, cancelUpstream := context.WithCancel(models.WithDispatchTrace(ctx))
 	defer cancelUpstream()
 
 	var nativeAttempt capbudget.NativeAttempt
@@ -665,7 +807,10 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// The request's time to first token: from the upstream call to the first
 	// event of model output the relay reads.
 	ttft := newFirstTokenWatch(rc, responsesFirstToken)
+	unserved := false // the latest target cannot serve the Responses API at all
+	atOnce := false   // the target that streams has no work in the background
 	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
+		unserved = false
 		// The body after the checks on the request, with any rewrite of
 		// theirs.
 		gate, refusal := prepareNativeStream(callCtx, req, callRC.Routing.ComputerUse)
@@ -694,10 +839,15 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refuseContinuation(refusal)
 		}
+		continuation.providerID = targetProviderID
 		continuation.providerSecrets = callRC.ProviderSecrets()
+		if p, ok := targetRP.(providers.Provider); ok {
+			noteAccountPoolAttempt(callRC, p)
+		}
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
-		stampProvider(err, targetProviderID)
+		unserved = cannotServeResponses(targetRP, err)
+		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
@@ -710,26 +860,35 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
 		streamCallCtx = dispatchCtx
+		atOnce = background && runsBackgroundAtOnce(targetRP)
 		stream = gate.wrap(dispatchCtx, s)
 		opened = true
 		callRC.IsStream = true
 		return nil
 	}
 	providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
+		if len(pinErr) > 0 && pinErr[0] != nil {
+			return refuseContinuation(pinErr[0])
+		}
 		if err := refuseUnpricedBackground(callRC, background); err != nil {
 			return err
 		}
 		if fo := h.responsesFailover(callRC, orgCfg, allowFailover); fo != nil {
 			sent := false
-			withoutBackground := map[string]bool{}
+			withoutBackground, withoutAPI := map[string]bool{}, map[string]bool{}
+			asked, routed := checkedModel(callRC), callRC.RoutedModel
 			res, err := h.executeProviderFailover(callCtx, callRC, fo, orgCfg, func(foCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
 				targetRP, ok := p.(providers.ResponsesProvider)
 				if background && (!ok || responsesBackgroundUnsupported(providerID, p)) {
 					withoutBackground[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
 				}
-				if !ok {
+				if !ok || lacksResponses(p, cmp.Or(modelOverride, callRC.Model)) {
+					withoutAPI[providerID] = true
 					return routing.SkipHop(nil, models.ReasonPolicy)
+				}
+				if err := h.uncheckedModelRefusal(foCtx, callRC, p, asked, routed, modelOverride); err != nil {
+					return err
 				}
 				// Each target after the first is a failover; the first is held
 				// again only where it is not the one the request was admitted for.
@@ -741,10 +900,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 					return err
 				}
 				sent = true
-				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				err := openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
+				return passOverUnserved(fo, err, unserved)
 			})
 			if err != nil {
-				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground)
+				err = h.responsesSkippedError(callRC.Model, budgetHopError(callRC, err), withoutBackground, withoutAPI)
 				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
@@ -778,6 +938,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	prepareTextInspection(ctx, rc, "responses.create")
 	if err := pipelineErr(rc, h.engine.Process(ctx, rc, providerCall)); err != nil {
 		postComplete = true
+		h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, err)
 		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
@@ -787,7 +948,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rc.Response)
+		writeAnswer(ctx, w, rc.Response)
 		return
 	}
 
@@ -802,7 +963,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// checks have passed the whole answer (heldStream).
 	var held *heldStream
 	if holdsTheStream(rc) {
-		if held = newHeldStream(w); held != nil {
+		if held = newHeldStream(rc, w, &h.held); held != nil {
 			w = held
 		}
 	}
@@ -810,6 +971,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	if !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
+	}
+	if atOnce {
+		w.Header().Set(backgroundFallbackHeader, "synchronous")
 	}
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -820,7 +984,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 
 	// The text the stream sends, for an output check that reads the answer,
 	// and the usage its last event reports, which prices it.
-	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, responsesStreamDecoder())
+	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newResponsesEvents)
 	if held != nil {
 		answer.holdAll()
 	}
@@ -849,10 +1013,15 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(stream)
 	wantsMetadata := wantsStreamMetadata(rc)
-	var terminal *streaming.Event // the terminal event the metadata waits on
-	var afterTerminal []byte      // what the upstream sent after it
+	errs := newPassedOnErrors(w, flusher, rc)
+	defer errs.ended()
+	flushes := streaming.NewFlusher(errs)
+	w, flusher = errs, flushes
+	events := streaming.NewEventReader(flushes.Before(stream))
+	var terminal *streaming.Event   // the terminal event the metadata waits on
+	terminalFailed := false         // it is response.failed
+	var afterTerminal waitingEvents // what the upstream sent after it
 	sawTerminal := false
 	// streamErr is the error the stream ends with, when it stopped before its
 	// terminal event: the deadline, or an upstream that cut it.
@@ -881,22 +1050,43 @@ relay:
 			// provider credentials and every registered value included.
 			ev = redactResponsesStreamEvent(ev, isFailure, providerSecrets...)
 			ev = h.echoKeptResponseEvent(ev, continuation)
-			answer.Write(ev.Raw)
+			answer.read(ev)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)
 			output.Write(ev.Raw)
 			if isFailure {
 				// Recorded so the request is logged as failed.
-				rc.AddError(responsesUpstreamStreamError(ev.Data()))
+				failure := responsesUpstreamStreamError(ev.Data())
+				rc.AddError(failure)
+				if isTerminal {
+					// response.failed has the output so far, so only its error goes out.
+					held.failedWith(responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(failure)))
+				} else {
+					held.failedWith(ev.Raw)
+				}
 			}
+			failed := isFailure || responsesUntypedErrorFrame(ev)
+			var send []byte
 			switch {
 			case terminal != nil:
-				afterTerminal = append(afterTerminal, ev.Raw...)
+				if afterTerminal.add(ev.Raw, failed); afterTerminal.size > maxHeldStreamBytes {
+					// More than the gateway keeps of a stream: it goes out as it came,
+					// without the metadata.
+					errs.passOn()
+					send = append(terminal.Raw, afterTerminal.bytes(nil)...)
+					terminal, afterTerminal = nil, waitingEvents{}
+				}
 			case isTerminal && wantsMetadata && !sawTerminal:
 				heldEvent := ev
-				terminal = &heldEvent
+				terminal, terminalFailed = &heldEvent, isFailure
 			default:
-				if _, writeErr := w.Write(ev.Raw); writeErr != nil {
+				if failed {
+					errs.failed()
+				}
+				send = ev.Raw
+			}
+			if len(send) > 0 {
+				if _, writeErr := w.Write(send); writeErr != nil {
 					slog.Warn("error writing response stream",
 						"request_id", rc.RequestID,
 						"error", writeErr,
@@ -905,9 +1095,9 @@ relay:
 					cancelUpstream()
 					break relay
 				}
-				flusher.Flush()
+				flushes.Sent()
 			}
-			if isTerminal || isFailure || responsesUntypedErrorFrame(ev) ||
+			if isTerminal || failed ||
 				(!responsesAPIEvent(ev) && !keepsAlive(ev)) {
 				sawTerminal = true
 			}
@@ -929,14 +1119,16 @@ relay:
 			break relay
 		}
 	}
+	flushes.Rest()
 	if !ended {
 		cancelUpstream()
 	}
 	if streamErr != nil {
 		rc.AddError(streamErr)
 	}
+	holdTail(held, errs.ended())
 	if terminal != nil {
-		holdResponsesTail(held, len(terminal.Raw)+len(afterTerminal))
+		holdTail(held, len(terminal.Raw)+longestCharge+afterTerminal.size)
 	}
 
 	// Run post-plugins (cost, logging, etc.) after stream completes, on the
@@ -968,6 +1160,7 @@ relay:
 			// too: the provider bills the output it generated, though the
 			// stream was cut before its last event reported it.
 			estimateBudgetedResponsesStream(ctx, rc, &output)
+			rc.Response.Usage.ServiceTier = usage.namedTier()
 			slog.Warn("responses stream reported no usage the gateway could read; it is priced on an estimate",
 				"request_id", rc.RequestID, "model", rc.ResolvedModel, "stream_ended", ended,
 				"budgeted", budgeted, "line_over_limit", usage.skipped, "last_event_over_limit", usage.finalSkipped,
@@ -997,6 +1190,11 @@ relay:
 	postComplete = true
 	h.engine.RunPostPlugins(checksContext(ctx, held, false), rc)
 	h.afterNativeBilling(context.WithoutCancel(ctx), rc)
+	var outcomeErr error
+	if len(rc.Errors) > 0 {
+		outcomeErr = rc.Errors[len(rc.Errors)-1]
+	}
+	h.recordAccountPoolOutcome(context.WithoutCancel(ctx), rc, outcomeErr)
 	// Only publish a successful terminal response after output checks pass.
 	// rememberResponse also enforces the client's storage opt-out (not the
 	// upstream's store echo, as for non-streamed responses) and keeps the same
@@ -1005,10 +1203,16 @@ relay:
 	if usage.completed && !usage.finalSkipped && pipelineErr(rc, nil) == nil {
 		h.rememberResponse(usage.response, ownerOrgID, continuation, true, false)
 	}
+	errs.settled(rc)
+	held.chargeFailure(rc)
 	if terminal != nil {
 		// The terminal event the metadata waited on, now that the
 		// post-plugins have priced the stream, then what followed it.
-		if _, err := w.Write(append(responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc)), afterTerminal...)); err != nil {
+		last := responsesWithStreamMetadata(*terminal, responsesStreamMetadata(rc))
+		if terminalFailed {
+			last = settledError(rc, last)
+		}
+		if _, err := w.Write(append(last, afterTerminal.settled(rc)...)); err != nil {
 			slog.Warn("error writing response stream",
 				"request_id", rc.RequestID,
 				"error", err,
@@ -1018,7 +1222,7 @@ relay:
 		}
 	}
 	redactEvent := func(apiErr *models.APIError) []byte {
-		return responsesStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))
+		return responsesStreamErrorEvent(brokenStream(rc, rc.RedactAPIErrorForCaller(apiErr)))
 	}
 	switch {
 	case ended:
@@ -1119,7 +1323,7 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		}
-		if json.Unmarshal(body, &updated) != nil || updated.ID != responseID {
+		if answer.Unmarshal(r.Context(), body, &updated) != nil || updated.ID != responseID {
 			models.WriteError(w, models.ErrUpstreamProvider(http.StatusBadGateway, "Invalid background response from provider"))
 			return
 		}
@@ -1161,7 +1365,9 @@ func (h *Handlers) GetResponse(w http.ResponseWriter, r *http.Request) {
 	// redacted (or refreshed from the origin) never returns a credential.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(redactResponsesBody(stored.Body))
+	body := stored.Body
+	answerInTurn(r.Context(), body, func() { body = redactResponsesBody(body) })
+	w.Write(body)
 }
 
 // checkRefreshedAnswer runs the output checks on body, a background
@@ -1191,9 +1397,12 @@ func (h *Handlers) checkRefreshedAnswer(r *http.Request, orgID string, body []by
 	if apiErr := h.engine.RunRequestPlugins(r.Context(), rc, "auth"); apiErr != nil {
 		return apiErr
 	}
-	if answer, err := openai.ResponsesAnswer(body); err == nil {
+	var answer *models.ChatCompletionResponse
+	var err error
+	answerInTurn(r.Context(), body, func() { answer, err = openai.ResponsesAnswer(body) })
+	if err == nil {
 		rc.Response = answer
-		completeOutputInspection(rc)
+		inspectOutput(r.Context(), rc)
 	} else {
 		rc.Response = &models.ChatCompletionResponse{}
 		markAnswerUnreadable(rc)

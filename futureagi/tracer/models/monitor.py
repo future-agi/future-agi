@@ -361,6 +361,14 @@ class MonitorMetricTypeChoices(models.TextChoices):
     TOPIC_NEW = "topic_new", "New topic"
 
 
+# Saved by older clients but not computed yet: new alerts of these types
+# are refused and existing ones report a configuration error.
+UNSUPPORTED_ALERT_METRIC_TYPES = frozenset(
+    {MonitorMetricTypeChoices.ANNOTATION_SCORE.value}
+)
+UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE = "Feedback score alerts are not supported yet."
+
+
 # The ``UserAlertMonitor.filters`` key that narrows a feedback-score monitor to
 # one score source (``human``, ``end_user``, ``api``, ...). Absent means every
 # source.

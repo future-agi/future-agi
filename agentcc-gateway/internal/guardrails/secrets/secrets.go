@@ -1,11 +1,12 @@
 package secrets
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +17,14 @@ import (
 type secretDetector struct {
 	secretType string
 	pattern    *regexp.Regexp
+	needs      []string // see patternNeeds
+}
+
+// canMatch says whether text can hold a match, without running the pattern:
+// almost no text can, and a pattern costs far more than the search. A detector
+// with no known piece always runs its pattern.
+func (d *secretDetector) canMatch(text string) bool {
+	return len(d.needs) == 0 || slices.ContainsFunc(d.needs, func(need string) bool { return strings.Contains(text, need) })
 }
 
 // SecretsGuardrail detects credentials and secrets in messages.
@@ -119,9 +128,19 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 
 	rem := g.effectiveRemediation(input)
 	var detections []secretMatch
+	var places []placeMatch
+	unread := false
 	// Post-stage checks inspect both sides without changing an already sent request.
 	if rem != RemediationBlock && input.Request != nil && input.Response == nil {
 		detections = g.remediateRequestMessages(ctx, input.Request.Messages, rem)
+		if !input.MessagesOnly && ctx.Err() == nil {
+			if input.Settled != nil {
+				settled := g.result(detections)
+				settled.Unread = true
+				input.Settled(settled)
+			}
+			places, unread = g.rewriteDefinitions(ctx, input, rem)
+		}
 		if err := ctx.Err(); err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
@@ -131,8 +150,35 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 			}
 		}
 	} else {
-		text := extractAllText(ctx, input)
-		if err := ctx.Err(); err != nil {
+		seenMatch := make(map[string]struct{})
+		search := func(text string) error {
+			if ctx.Err() != nil || text == "" {
+				return ctx.Err()
+			}
+			rawDetections := g.detectSpans(ctx.Done(), text, rem)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			for _, d := range rawDetections {
+				key := d.SecretType + "\x00" + text[d.Start:d.End]
+				if _, dup := seenMatch[key]; dup {
+					continue
+				}
+				seenMatch[key] = struct{}{}
+				detections = append(detections, d)
+			}
+			return nil
+		}
+		err := search(extractAllText(ctx, input))
+		if size := entryBytes(input); err == nil && size > 0 {
+			reader, done := halfTime(ctx)
+			defer done()
+			// What is found already counts: a rest that could take too long is not begun then.
+			if len(detections) == 0 || reader.fits(size) {
+				err = search(entryText(input))
+			}
+		}
+		if err != nil {
 			return &guardrails.CheckResult{
 				Pass:    false,
 				Score:   1.0,
@@ -140,57 +186,14 @@ func (g *SecretsGuardrail) Check(ctx context.Context, input *guardrails.CheckInp
 				Err:     err,
 			}
 		}
-		if text == "" {
-			return &guardrails.CheckResult{Pass: true}
-		}
-		rawDetections := g.detectSpans(ctx, text, rem)
-		if err := ctx.Err(); err != nil {
-			return &guardrails.CheckResult{
-				Pass:    false,
-				Score:   1.0,
-				Message: fmt.Sprintf("secrets check interrupted: %v", err),
-				Err:     err,
-			}
-		}
-		seenMatch := make(map[string]struct{}, len(rawDetections))
-		for _, d := range rawDetections {
-			key := d.SecretType + "\x00" + text[d.Start:d.End]
-			if _, dup := seenMatch[key]; dup {
-				continue
-			}
-			seenMatch[key] = struct{}{}
-			detections = append(detections, d)
-		}
 	}
 
-	if len(detections) == 0 {
-		return &guardrails.CheckResult{Pass: true, Score: 0}
+	cr := g.result(detections)
+	if len(places) > 0 {
+		cr.Places = g.placesResult(places)
 	}
-
-	score := math.Min(1.0, float64(len(detections))/float64(g.maxSecrets))
-
-	types := uniqueTypes(detections)
-	msg := fmt.Sprintf("Secrets detected: %s (%d found)", strings.Join(types, ", "), len(detections))
-
-	detailList := make([]interface{}, len(detections))
-	for i, d := range detections {
-		detailList[i] = map[string]interface{}{
-			"type":     d.SecretType,
-			"redacted": d.Redacted,
-			"start":    d.Start,
-			"end":      d.End,
-		}
-	}
-
-	return &guardrails.CheckResult{
-		Pass:    false,
-		Score:   score,
-		Message: msg,
-		Details: map[string]interface{}{
-			"secrets_found": len(detections),
-			"detections":    detailList,
-		},
-	}
+	cr.Unread = unread
+	return cr
 }
 
 func redact(s string) string {
@@ -220,15 +223,16 @@ func uniqueTypes(detections []secretMatch) []string {
 }
 
 func buildDetectors(enabled map[string]bool) []secretDetector {
-	all := defaultPatterns()
 	var detectors []secretDetector
-	for secretType, pattern := range all {
+	needs := patternNeeds()
+	for secretType, pattern := range defaultPatterns() {
 		if enabled != nil && !enabled[secretType] {
 			continue
 		}
 		detectors = append(detectors, secretDetector{
 			secretType: secretType,
 			pattern:    regexp.MustCompile(pattern),
+			needs:      needs[secretType],
 		})
 	}
 	sort.Slice(detectors, func(i, j int) bool {
@@ -237,6 +241,8 @@ func buildDetectors(enabled map[string]bool) []secretDetector {
 	return detectors
 }
 
+// defaultPatterns is the pattern of each type of secret. A test of the backend,
+// which has a copy, reads this list as text: a name, and its pattern after it.
 func defaultPatterns() map[string]string {
 	return map[string]string{
 		"aws_access_key": `\bAKIA[0-9A-Z]{16}\b`,
@@ -252,6 +258,28 @@ func defaultPatterns() map[string]string {
 		"connection_string": `(?:mongodb|postgres|postgresql|mysql|redis|amqp)://[^\s]+:[^\s@]+@[^\s]+`,
 		"jwt":               `\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`,
 		"password_assign":   `(?i)(?:password|passwd|pwd|secret)\s*[=:]\s*[^\s,;]{8,}`,
+	}
+}
+
+// patternNeeds is, for each pattern, the text that every match of it holds: at
+// least one of these, letter for letter. A pattern without an entry is run on
+// every text. TestDefaultPatterns_NoMatchWithoutANeed proves the lists.
+func patternNeeds() map[string][]string {
+	// A pattern that ignores case also matches letters beside a-z, such as the
+	// long s and the Kelvin sign, so only its separators are certain.
+	separators := []string{"=", ":"}
+	return map[string][]string{
+		"aws_access_key":    {"AKIA"},
+		"aws_secret_key":    separators,
+		"github_token":      {"ghp_", "ghs_", "gho_", "gha_", "ghr_", "ght_", "ghu_", "github_pat_"},
+		"gitlab_token":      {"glpat-"},
+		"slack_token":       {"xoxb-", "xoxp-", "xoxs-", "xoxa-", "xoxr-"},
+		"stripe_key":        {"k_live_", "k_test_"},
+		"openai_key":        {"sk-"},
+		"private_key":       {"-----BEGIN"},
+		"connection_string": {"://"},
+		"jwt":               {"eyJ"},
+		"password_assign":   separators,
 	}
 }
 
@@ -280,21 +308,16 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		appendMessageText(parts, req.Messages[i])
 	}
 	for _, t := range req.Tools {
-		if t.Function.Name != "" {
-			*parts = append(*parts, t.Function.Name)
-		}
-		if t.Function.Description != "" {
-			*parts = append(*parts, t.Function.Description)
-		}
-		if len(t.Function.Parameters) > 0 {
-			appendTextOrJSONStrings(parts, string(t.Function.Parameters))
-		}
+		appendFunctionText(parts, t.Function)
 	}
 	if len(req.Stop) > 0 {
 		appendTextOrJSONStrings(parts, string(req.Stop))
 	}
-	if req.ResponseFormat != nil && len(req.ResponseFormat.JSONSchema) > 0 {
-		appendTextOrJSONStrings(parts, string(req.ResponseFormat.JSONSchema))
+	// FormatBefore can go out too, when the provider refuses the other one.
+	for _, format := range []*models.ResponseFormat{req.ResponseFormat, req.FormatBefore} {
+		if format != nil && len(format.JSONSchema) > 0 {
+			appendTextOrJSONStrings(parts, string(format.JSONSchema))
+		}
 	}
 	if len(req.Extra) > 0 {
 		keys := make([]string, 0, len(req.Extra))
@@ -305,6 +328,60 @@ func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCom
 		for _, k := range keys {
 			appendTextOrJSONStrings(parts, string(req.Extra[k]))
 		}
+	}
+}
+
+func requestsOf(input *guardrails.CheckInput) (requests []*models.ChatCompletionRequest) {
+	if input.Request != nil {
+		requests = append(requests, input.Request)
+	}
+	if input.InspectionRequest != nil && input.InspectionRequest != input.Request {
+		requests = append(requests, input.InspectionRequest)
+	}
+	return requests
+}
+
+// entryBytes is the size of the tools entries that entryText reads.
+func entryBytes(input *guardrails.CheckInput) (n int) {
+	for _, req := range requestsOf(input) {
+		for i := range req.Tools {
+			n += len(req.Tools[i].Raw)
+		}
+	}
+	return n
+}
+
+// entryText is what a provider can read in the tools entries beside the function: a custom
+// tool, and an entry whose members are written in other letters.
+func entryText(input *guardrails.CheckInput) string {
+	var parts []string
+	for _, req := range requestsOf(input) {
+		var reader models.ToolReader
+		for _, t := range req.Tools {
+			readings, _ := reader.Read(t)
+			for _, read := range readings { // a provider can read any of them
+				if custom, ok := read.Custom(); ok {
+					parts = append(parts, custom.Name, custom.Description)
+					appendTextOrJSONStrings(&parts, string(custom.Format))
+				}
+				if len(readings) > 1 {
+					appendFunctionText(&parts, read.Function)
+				}
+			}
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func appendFunctionText(parts *[]string, function models.ToolFunction) {
+	if function.Name != "" {
+		*parts = append(*parts, function.Name)
+	}
+	if function.Description != "" {
+		*parts = append(*parts, function.Description)
+	}
+	if len(function.Parameters) > 0 {
+		appendTextOrJSONStrings(parts, string(function.Parameters))
 	}
 }
 
@@ -324,46 +401,38 @@ func appendMessageText(parts *[]string, m models.Message) {
 }
 
 func appendContentText(parts *[]string, raw json.RawMessage) {
-	if len(raw) == 0 {
-		return
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		appendTextOrJSONStrings(parts, s)
-		return
-	}
-	read, ok := models.TextParts(raw)
-	if !ok {
-		return
-	}
-	var contentParts []struct {
+	models.EachText(raw, func(text string) { appendTextOrJSONStrings(parts, text) })
+	eachImageLink(raw, func(link string) { *parts = append(*parts, link) })
+}
+
+// eachImageLink gives f the link of each image in a message's content.
+func eachImageLink(raw json.RawMessage, f func(link string)) {
+	type imagePart struct {
+		Type     string          `json:"type"`
 		ImageURL json.RawMessage `json:"image_url"`
 	}
-	_ = json.Unmarshal(raw, &contentParts) // a part of another shape has no image
-	for i, p := range read {
-		switch {
-		case p.IsText():
-			if p.Text != "" {
-				appendTextOrJSONStrings(parts, p.Text)
-			}
-		case p.Type == "image_url":
-			rawURL := contentParts[i].ImageURL
-			if len(rawURL) == 0 {
-				continue
-			}
-			var urlStr string
-			if err := json.Unmarshal(rawURL, &urlStr); err == nil {
-				if urlStr != "" {
-					*parts = append(*parts, urlStr)
-				}
-				continue
-			}
-			var imgObj struct {
+	var images []imagePart
+	switch trimmed := bytes.TrimSpace(raw); {
+	case bytes.HasPrefix(trimmed, []byte("[")):
+		_ = json.Unmarshal(trimmed, &images) // a part of another shape has no image
+	case bytes.HasPrefix(trimmed, []byte("{")):
+		images = make([]imagePart, 1)
+		_ = json.Unmarshal(trimmed, &images[0])
+	}
+	for _, p := range images {
+		if p.Type != "image_url" || len(p.ImageURL) == 0 {
+			continue
+		}
+		var url string
+		if json.Unmarshal(p.ImageURL, &url) != nil {
+			var image struct {
 				URL string `json:"url"`
 			}
-			if err := json.Unmarshal(rawURL, &imgObj); err == nil && imgObj.URL != "" {
-				*parts = append(*parts, imgObj.URL)
-			}
+			_ = json.Unmarshal(p.ImageURL, &image)
+			url = image.URL
+		}
+		if url != "" {
+			f(url)
 		}
 	}
 }

@@ -5,10 +5,58 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentbounds"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// arriving is the body of an answer. It takes its part of the memory for answers while it
+// is read, and the time limit of the call rests while it waits for that.
+type arriving struct {
+	ctx    context.Context
+	body   io.Reader
+	events *answer.Events
+	err    error // that ended the body after such a wait
+}
+
+func arrivingBody(ctx context.Context, resp *http.Response, events bool) *arriving {
+	pause := func() func() { return models.StreamPaused(ctx) }
+	return &arriving{ctx: ctx, body: resp.Body, events: answer.NewAnswerEvents(ctx, resp, events, pause)}
+}
+
+func (a *arriving) Read(p []byte) (int, error) {
+	n, err := 0, a.events.Next(a.ctx)
+	if err == nil {
+		n, err = a.body.Read(p)
+		over, ends := a.ctx.Deadline() // of the whole call, with the waits
+		if !errors.Is(err, context.DeadlineExceeded) || ends && !time.Now().Before(over) {
+			err = a.events.Failed(err)
+		}
+		noRoom := a.events.Arrived(a.ctx, p[:n])
+		if noRoom == nil && err == io.EOF {
+			noRoom = a.events.Whole(a.ctx)
+		}
+		if noRoom != nil {
+			n, err = 0, noRoom // nothing works on what has no memory
+		}
+	}
+	if answer.HasWaited(err) {
+		a.err = err
+	}
+	return n, err
+}
+
+// cause is why the reader of a failed with err: the scanner hides what a body fails with.
+func (a *arriving) cause(err error) error {
+	if err != nil && a.err != nil {
+		return a.err
+	}
+	return err
+}
 
 // Keep the transport's existing errors.Is(ErrTooLarge) contract for byte
 // overflow, while structural refusals expose only fixed contentbounds codes.
@@ -20,13 +68,15 @@ func contentError(err error) error {
 	return err
 }
 
-func readContent(r io.Reader, max int64) ([]byte, error) {
+// readContent waits for its turn when it has the whole text.
+func readContent(ctx context.Context, r io.Reader, max int64) ([]byte, error) {
 	raw, err := contentpolicy.ReadObject(r, max)
 	if err != nil {
 		return nil, contentError(err)
 	}
-	if err := checkContent(raw, max); err != nil {
-		return nil, err
+	answer.InTurn(ctx, len(raw), func() { err = contentpolicy.ScannedEnvelope(raw, max) })
+	if err != nil {
+		return nil, contentError(err)
 	}
 	return raw, nil
 }

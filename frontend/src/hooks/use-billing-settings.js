@@ -18,10 +18,14 @@ export function useUpdateBillingSettings(options = {}) {
     ...options,
     onSuccess: (res, patch, ctx) => {
       queryClient.setQueryData(BILLING_SETTINGS_QUERY_KEY, (prev) => {
-        const next = res?.data?.result;
-        if (next) return { ...(prev || {}), data: { ...(prev?.data || {}), result: next } };
-        const prevResult = prev?.data?.result || {};
-        return { ...(prev || {}), data: { ...(prev?.data || {}), result: { ...prevResult, ...patch } } };
+        // The reply holds the new spend settings, or a message alone: the
+        // settings that were read before stay, with what was sent.
+        const result = {
+          ...prev?.data?.result,
+          ...patch,
+          ...res?.data?.result,
+        };
+        return { ...prev, data: { ...prev?.data, result } };
       });
       queryClient.invalidateQueries({ queryKey: BILLING_SETTINGS_QUERY_KEY });
       options.onSuccess?.(res, patch, ctx);

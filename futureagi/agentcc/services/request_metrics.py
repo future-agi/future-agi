@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from agentcc.models.counted_request import AgentccCountedRequest
 from agentcc.models.request_metric_bucket import AgentccRequestMetricBucket
-from agentcc.services.cost_pricing import COST_SOURCE_UNPRICED
+from agentcc.services.cost_pricing import COST_SOURCE_UNPRICED, waits_for_cost
 
 logger = structlog.get_logger(__name__)
 
@@ -148,7 +148,7 @@ def _bucket_key(entry, parse_datetime, key_id):
 
 
 def _is_unpriced_entry(entry: dict[str, Any], cost: Decimal) -> bool:
-    if cost != 0:
+    if cost != 0 or waits_for_cost(entry):
         return False
     raw_meta = entry.get("metadata")
     if not isinstance(raw_meta, dict):
@@ -167,11 +167,13 @@ def summarize(entries, *, parse_datetime, compute_cost, key_id_of):
             status_code = _int(entry.get("status_code"))
             cost_val = Decimal(str(compute_cost(entry) or 0))
             row = totals[key]
-            late = settles_request(entry)  # its request is counted, as unpriced
+            late = settles_request(entry)
+            # Its request is counted, as unpriced unless it waited for this cost.
+            was_unpriced = late and entry.get("settles_pending") is not True
             row["request_count"] += int(not late)
             row["unpriced_request_count"] += int(
                 _is_unpriced_entry(entry, cost_val)
-            ) - int(late)
+            ) - int(was_unpriced)
             row["error_count"] += int(
                 (bool(entry.get("is_error", False)) or status_code >= 400)
                 and status_code != 499

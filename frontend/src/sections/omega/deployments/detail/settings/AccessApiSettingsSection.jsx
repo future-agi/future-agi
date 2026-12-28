@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useReducer, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -9,11 +9,14 @@ import Typography from "@mui/material/Typography";
 import { useSnackbar } from "notistack";
 
 import { useDeploymentsApi } from "../../api/DeploymentsApiContext";
-import { newIdempotencyKey } from "../../api/idempotency";
+import { isUncertain, newIdempotencyKey } from "../../api/idempotency";
 import { useDeploymentMutation } from "../../api/queries";
+import { callExample, callWords } from "../../lib/callExample";
+import { servingRevision } from "../../lib/deploymentStatus";
 import { absoluteTime } from "../../lib/format";
 import { holdOf } from "../../lib/holdState";
 import { isHostOnly } from "../../lib/reach";
+import { isNotSent } from "../../lib/switchover";
 import { manageAction } from "../manage/manageActions";
 import {
   CopyableValue,
@@ -22,15 +25,17 @@ import {
   MONO_FONT,
   RoleReadOnlyNotice,
   SettingsCard,
+  Unread,
   errorText,
   isFeatureUnavailable,
 } from "./SettingsPrimitives";
+import { useMake } from "./useMake";
 
 function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const api = useDeploymentsApi();
-  const [keys, setKeys] = useState([]);
+  // Undefined while they are being read; null when they could not be read.
+  const [keys, setKeys] = useState(undefined);
   const [restartRequired, setRestartRequired] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [name, setName] = useState("");
   const [mintedSecret, setMintedSecret] = useState(null);
@@ -38,19 +43,31 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const [makeKey, noteKeys] = useMake(
+    deployment.id,
+    "ak-create",
+    "Failed to create access key.",
+  );
+  // The key of each rotation without a clear answer, by access key.
+  const rotations = useRef(new Map());
+
+  /** Gives the keys, or null when they could not be read. */
   const load = async () => {
-    if (typeof api?.listAccessKeys !== "function") return;
-    setLoading(true);
+    if (typeof api?.listAccessKeys !== "function") return null;
     try {
       const res = await api.listAccessKeys(deployment.id);
-      setKeys(Array.isArray(res?.keys) ? res.keys : []);
+      const rows = Array.isArray(res?.keys) ? res.keys : [];
+      setKeys(rows);
+      noteKeys(rows);
       setRestartRequired(res?.restartRequired === true);
       setUnavailable(false);
+      return rows;
     } catch (err) {
-      if (isFeatureUnavailable(err)) setUnavailable(true);
+      // What was read once is there: a later reading that fails takes nothing away.
+      if (!keys && isFeatureUnavailable(err)) setUnavailable(true);
       else setError(errorText(err, "Failed to load access keys."));
-    } finally {
-      setLoading(false);
+      setKeys((before) => before ?? null);
+      return null;
     }
   };
 
@@ -69,24 +86,62 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
     setError("");
     setNotice("");
     setMintedSecret(null);
-    try {
-      const res = await api.createAccessKey(
-        deployment.id,
-        { name: name.trim() },
-        { idempotencyKey: newIdempotencyKey("ak-create") },
-      );
+    const input = { name: name.trim() };
+    const { answer, error: failed } = await makeKey({
+      input,
+      send: (asked, idempotencyKey) =>
+        api.createAccessKey(deployment.id, asked, { idempotencyKey }),
+      rows: keys,
+      read: load,
+      like: (row) => row.name === input.name,
+    });
+    if (failed) {
+      setError(failed);
+    } else {
       setName("");
-      if (res?.secret) {
-        setMintedSecret({ label: res.key?.name || "New access key", value: res.secret });
+      if (answer?.secret) {
+        setMintedSecret({
+          label: answer.key?.name || "New access key",
+          value: answer.secret,
+        });
+        setNotice(
+          "Access key created. Copy the secret now; it is shown only once.",
+        );
       }
-      setNotice("Access key created. Copy the secret now; it is shown only once.");
-      await load();
+      if (answer) await load();
+      // A repeat is answered without the secret: it was in the lost answer only.
+      const isLost = "but its secret did not reach this page and is not shown again.";
+      if (!answer)
+        setError(
+          `There is now an access key "${input.name}", ${isLost} If nobody else made it, it is yours: rotate it to get a new secret.`,
+        );
+      else if (!answer.secret)
+        setError(
+          `The access key "${input.name}" was made, ${isLost} Rotate it to get a new one.`,
+        );
       onUpdated?.();
-    } catch (err) {
-      setError(errorText(err, "Failed to create access key."));
-    } finally {
-      setPending(false);
     }
+    setPending(false);
+  };
+
+  /**
+   * What became of a rotation whose secret did not arrive. Reads the keys again;
+   * once they show a new secret, the next rotation is a new wish.
+   */
+  const rotationWords = async (keyRow, reason) => {
+    const row = (await load())?.find(({ id }) => id === keyRow.id);
+    const again = "Trying again on this page does not make a second one.";
+    if (reason && !row)
+      return `${reason} The key may have a new secret all the same. ${again}`;
+    if (reason && row.rotatedAt === keyRow.rotatedAt)
+      return `${reason} The key has no new secret so far. ${again}`;
+    rotations.current.delete(keyRow.id);
+    const until = row?.previousSecretExpiresAt;
+    const old =
+      Date.parse(until) > Date.now()
+        ? ` Programs can go on with the one they had until ${absoluteTime(until)}; it stops at once when you rotate.`
+        : "";
+    return `"${keyRow.name}" has a new secret, but it did not reach this page and is not shown again. If nobody else made it, rotate the key again to get one.${old}`;
   };
 
   const handleRotate = async (keyRow) => {
@@ -95,18 +150,28 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
     setError("");
     setNotice("");
     setMintedSecret(null);
+    const earlier = rotations.current.get(keyRow.id);
+    const idempotencyKey = earlier ?? newIdempotencyKey("ak-rotate");
+    rotations.current.set(keyRow.id, idempotencyKey);
     try {
       const res = await api.rotateAccessKey(deployment.id, keyRow.id, {
-        idempotencyKey: newIdempotencyKey("ak-rotate"),
+        idempotencyKey,
       });
       if (res?.secret) {
+        rotations.current.delete(keyRow.id);
         setMintedSecret({ label: `${keyRow.name} (rotated)`, value: res.secret });
+        setNotice(`Rotated access key "${keyRow.name}".`);
+        await load();
+      } else {
+        // The answer to a repeat: the secret was in the lost one only.
+        setError(await rotationWords(keyRow, ""));
       }
-      setNotice(`Rotated access key "${keyRow.name}".`);
-      await load();
       onUpdated?.();
     } catch (err) {
-      setError(errorText(err, "Failed to rotate access key."));
+      const reason = errorText(err, "Failed to rotate access key.");
+      const isOpen = isUncertain(err) && !isNotSent(err);
+      if (!isOpen && !earlier) rotations.current.delete(keyRow.id);
+      setError(isOpen ? await rotationWords(keyRow, reason) : reason);
     } finally {
       setPending(false);
     }
@@ -154,19 +219,19 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
         <Typography typography="s2" color="text.secondary">
           Named access keys are not enabled on this server.
         </Typography>
-      ) : loading ? (
+      ) : keys === undefined ? (
         <Typography typography="s2" color="text.secondary">
           Loading access keys…
         </Typography>
       ) : (
         <>
-          {keys.length === 0 ? (
+          {keys?.length === 0 ? (
             <Typography typography="s2" color="text.secondary">
               No named access keys created yet.
             </Typography>
           ) : (
             <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-              {keys.map((k) => (
+              {(keys ?? []).map((k) => (
                 <Box
                   key={k.id}
                   data-testid={`access-key-row-${k.id}`}
@@ -197,10 +262,10 @@ function AccessKeysCard({ deployment, canManage, onUpdated }) {
                     </Box>
                     <Typography typography="s3" color="text.secondary" sx={{ mt: 0.25 }}>
                       {k.lastUsedAt
-                        ? `Last used ${k.lastUsedAt}`
+                        ? `Last used ${absoluteTime(k.lastUsedAt)}`
                         : "Never used"}
                       {k.previousSecretExpiresAt
-                        ? ` · Previous key valid until ${k.previousSecretExpiresAt}`
+                        ? ` · Previous key valid until ${absoluteTime(k.previousSecretExpiresAt)}`
                         : ""}
                     </Typography>
                   </Box>
@@ -344,12 +409,10 @@ EarlierTokenCard.propTypes = {
 };
 
 function ApiIntegrationsGuideCard({ deployment }) {
-  const base =
-    typeof deployment.url === "string" && /^https?:\/\//i.test(deployment.url)
-      ? deployment.url.replace(/\/+$/, "")
-      : "";
+  const example = callExample(deployment);
+  const isServing = servingRevision(deployment) !== null;
 
-  if (!base) {
+  if (!example) {
     return (
       <SettingsCard
         title="API, MCP & A2A endpoints"
@@ -363,21 +426,29 @@ function ApiIntegrationsGuideCard({ deployment }) {
     );
   }
 
-  const curlExample = `curl -X POST "${base}/invoke" -H "Authorization: Bearer <ACCESS_KEY>" -H "Content-Type: application/json" -d '{"input":"Hello"}'`;
-  const mcpUrl = `${base}/mcp`;
-  const a2aCardUrl = `${base}/.well-known/agent.json`;
-  const scrapeUrl = `${base}/metrics`;
-
   return (
     <SettingsCard
       title="API, MCP, A2A & Prometheus scrape"
-      description="Authenticate every request with a named access key or the deployment access token."
+      description={
+        isHostOnly(deployment)
+          ? "Authenticate every request with the deployment access token."
+          : "Authenticate every request with a named access key or the deployment access token."
+      }
       testId="settings-api-guides"
     >
-      <CopyableValue label="HTTP invoke example" value={curlExample} />
-      <CopyableValue label="MCP server endpoint" value={mcpUrl} />
-      <CopyableValue label="A2A agent card" value={a2aCardUrl} />
-      <CopyableValue label="Prometheus scrape endpoint" value={scrapeUrl} />
+      <Typography typography="s2" color="text.secondary">
+        {isServing
+          ? callWords(deployment)
+          : "It answers no calls now. An example call shows here while it runs."}
+      </Typography>
+      {isServing ? (
+        <CopyableValue label="Example call" value={example.curl} />
+      ) : null}
+      <CopyableValue label="MCP server endpoint" value={example.mcp} />
+      {example.cards.map(({ name, url }) => (
+        <CopyableValue key={name} label={`A2A agent card of ${name}`} value={url} />
+      ))}
+      <CopyableValue label="Prometheus scrape endpoint" value={example.metrics} />
     </SettingsCard>
   );
 }
@@ -389,6 +460,7 @@ ApiIntegrationsGuideCard.propTypes = {
 function MetricsPushCard({ deployment, canManage }) {
   const api = useDeploymentsApi();
   const [view, setView] = useState(null);
+  const [tries, readAgain] = useReducer((n) => n + 1, 0);
   const [url, setUrl] = useState("");
   const [headerName, setHeaderName] = useState("Authorization");
   const [token, setToken] = useState("");
@@ -400,11 +472,12 @@ function MetricsPushCard({ deployment, canManage }) {
   useEffect(() => {
     let cancelled = false;
     if (typeof api?.getMetricsPush !== "function") return undefined;
+    setError("");
     api
       .getMetricsPush(deployment.id)
       .then((res) => {
         if (cancelled) return;
-        setView(res);
+        setView(res ?? {});
         setUrl(res?.url || "");
         setHeaderName(res?.headerName || "Authorization");
       })
@@ -416,7 +489,7 @@ function MetricsPushCard({ deployment, canManage }) {
     return () => {
       cancelled = true;
     };
-  }, [api, deployment.id]);
+  }, [api, deployment.id, tries]);
 
   const handleSave = async () => {
     if (typeof api?.updateMetricsPush !== "function") return;
@@ -471,6 +544,8 @@ function MetricsPushCard({ deployment, canManage }) {
         <Typography typography="s2" color="text.secondary">
           Metrics push is not available for this workspace.
         </Typography>
+      ) : !view ? (
+        <Unread error={error} />
       ) : (
         <>
           {view?.enabled ? (
@@ -549,7 +624,12 @@ function MetricsPushCard({ deployment, canManage }) {
           ) : null}
         </>
       )}
-      <FeedbackBanners error={error} notice={notice} testIdPrefix="metrics-push" />
+      <FeedbackBanners
+        error={error}
+        notice={notice}
+        onRefresh={view ? undefined : readAgain}
+        testIdPrefix="metrics-push"
+      />
     </SettingsCard>
   );
 }

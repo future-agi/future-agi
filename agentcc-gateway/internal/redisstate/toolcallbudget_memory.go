@@ -54,7 +54,8 @@ type memoryRun struct {
 	calls   int64
 	perTool map[string]int64
 	// holds has every call of the run, by the hash of its hold id: true while
-	// it runs, false once finished. A finished one still refuses a replay.
+	// it runs, false once it was sent. A sent one still refuses a replay, and one
+	// that was not sent leaves nothing.
 	holds map[uint64]bool
 }
 
@@ -180,8 +181,10 @@ func (m *MemoryToolCallCounts) Finish(_ context.Context, hold string, limits []T
 		for _, limit := range limits[1:] {
 			run.perTool[limit.Key] = max(0, run.perTool[limit.Key]-1)
 		}
+		delete(run.holds, id)
+	} else {
+		run.holds[id] = false
 	}
-	run.holds[id] = false
 	run.ends = now.Add(time.Duration(ttlSeconds(ttl)) * time.Second)
 	m.orgs[run.org].MoveToFront(entry)
 	return nil

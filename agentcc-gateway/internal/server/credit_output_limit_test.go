@@ -626,31 +626,37 @@ func TestLimitFitsTheContextAndTheSmallestHost(t *testing.T) {
 // budgets and x-agentcc-max-cost-usd.
 func newCappedLimitGateway(t *testing.T, cfg *tenant.OrgConfig) *managedTestGateway {
 	t.Helper()
+	return newRunLimitGateway(t, cfg, nil)
+}
+
+// newRunLimitGateway is newCappedLimitGateway with runs in store, and plugins.
+func newRunLimitGateway(t *testing.T, cfg *tenant.OrgConfig, store *redisstate.AgentBudgetStore, plugins ...pipeline.Plugin) *managedTestGateway {
+	t.Helper()
 	var g *managedTestGateway
 	caps := agentbudget.New(agentbudget.Deps{
+		Store:    store,
 		Settings: agentbudget.Settings{HoldTTL: time.Minute, ReserveDefaultOutputTokens: 4096, MarkupPercent: 5},
 		Prices: func(providerID, model, endpointID string) (models.PriceCard, bool) {
 			return g.srv.handlers.Deps().Prices(providerID, model, endpointID)
 		},
 	})
-	g = newLimitGateway(t, cfg, caps)
+	g = newLimitGateway(t, cfg, append(plugins, caps)...)
 	g.srv.handlers.SetRunBudget(caps)
 	return g
 }
 
-// A cost cap or a run budget sets 4,096 on a call without a limit before the
-// credit hold is taken. The larger default does not replace it, on the first
-// call or on a fallback.
-func TestCostCapKeepsItsOwnLimitOnACreditCall(t *testing.T) {
+// Under a cost cap a call without a limit gets the most that the cap can pay
+// for, on the first call and on a fallback. This one pays for the longest answer.
+func TestCostCapPaysForTheLimitOfACreditCall(t *testing.T) {
 	bothShapes(t, func(t *testing.T, stream bool) {
 		g := newCappedLimitGateway(t, ownKeyConfig(map[string][]string{limitModel: {"openai/gpt-6-sol"}}))
 		g.grant(t, "org-m", plentyMicros)
 		g.managed.failFor.Store(limitModel, http.StatusServiceUnavailable)
-		w := g.chat(t, limitBody(limitModel, "", stream), map[string]string{"x-agentcc-max-cost-usd": "1"})
+		w := g.chat(t, limitBody(limitModel, "", stream), map[string]string{"x-agentcc-max-cost-usd": "3"})
 		if w.Code != http.StatusOK {
 			t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 		}
-		wantLimits(t, g.managed, 4_096, 4_096)
+		wantLimits(t, g.managed, 64_000, 64_000)
 	})
 }
 
