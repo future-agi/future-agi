@@ -15,8 +15,12 @@ from django.utils import timezone
 
 from integrations.transformers.langfuse_transformer import (
     CONNECTOR_ATTESTATION_KEYS,
+    COST_KIND_KEY,
+    COST_SOURCES,
     OBS_COLUMN_SOURCES,
     SPAN_ATTRIBUTE_FAMILIES,
+    estimated_observation_cost,
+    explicit_observation_cost,
 )
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.trace import Trace
@@ -257,6 +261,25 @@ def _merged_attributes(
     }
     merged.update({k: v for k, v in incoming.items() if carried(k)})
     return merged
+
+
+def _merged_cost(
+    span: ObservationSpan, raw_obs: dict, stored_kind: object
+) -> tuple[float | int | None, object]:
+    """The ``(cost, cost kind)`` of a stored *span* after *raw_obs*, which carries
+    a cost source: the payload's own cost, else a stored explicit cost, else the
+    price of the merged row's model and token counts."""
+    explicit = explicit_observation_cost(raw_obs, raw_obs.get("usageDetails") or {})
+    if explicit is not None:
+        return explicit, None
+    if span.cost and stored_kind != "estimated":
+        return span.cost, stored_kind
+    estimated = estimated_observation_cost(
+        span.model, span.prompt_tokens, span.completion_tokens
+    )
+    if estimated is None:
+        return 0, None
+    return estimated, "estimated"
 
 
 def redact_langfuse_traces(
@@ -978,6 +1001,8 @@ def upsert_langfuse_trace(
                 column: value
                 for column, value in obs_data.items()
                 if column not in _SPAN_MERGED_FIELDS
+                # Cost is derived below from the merged row.
+                and column != "cost"
                 and (
                     column not in OBS_COLUMN_SOURCES
                     or any(
@@ -996,6 +1021,11 @@ def upsert_langfuse_trace(
                 create_defaults={**row_keys, **obs_data},
             )
             if not span_created:
+                stored_kind = (
+                    span.eval_attributes.get(COST_KIND_KEY)
+                    if isinstance(span.eval_attributes, dict)
+                    else None
+                )
                 keys, prefixes = _carried_attribute_keys(
                     raw_obs, carried_trace_keys, none_keeps_stored
                 )
@@ -1006,6 +1036,13 @@ def upsert_langfuse_trace(
                     span.eval_attributes, obs_data["eval_attributes"], keys, prefixes
                 )
                 merged_fields = ["span_attributes", "eval_attributes"]
+                if any(_carried(raw_obs, k, none_keeps_stored) for k in COST_SOURCES):
+                    span.cost, cost_kind = _merged_cost(span, raw_obs, stored_kind)
+                    for attrs in (span.span_attributes, span.eval_attributes):
+                        attrs.pop(COST_KIND_KEY, None)
+                        if cost_kind is not None:
+                            attrs[COST_KIND_KEY] = cost_kind
+                    merged_fields.append("cost")
                 # A payload with both times sets the latency as on create;
                 # otherwise it is taken from the stored and the new time.
                 if _carried(raw_obs, "startTime", True) and _carried(

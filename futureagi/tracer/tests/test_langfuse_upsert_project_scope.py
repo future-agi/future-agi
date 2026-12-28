@@ -15,6 +15,7 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 from integrations.transformers.langfuse_transformer import (
+    COST_KIND_KEY,
     OBS_COLUMN_SOURCES,
     SPAN_ATTRIBUTE_FAMILIES,
     LangfuseTransformer,
@@ -949,6 +950,115 @@ def test_later_orphan_observation_keeps_stored_trace_name(observe_project):
     assert ObservationSpan.no_workspace_objects.get(id="lf-g2").name == "child"
 
 
+def test_later_promoted_orphan_keeps_stored_trace_name(observe_project):
+    _upsert(observe_project, _create_payload(), none_keeps_stored=True)
+    _upsert(
+        observe_project,
+        {
+            "id": "lf-t1",
+            "observations": [
+                {
+                    "id": "lf-o1",
+                    "type": "SPAN",
+                    "name": "absorbed-child",
+                    "parentObservationId": "lf-missing",
+                    "startTime": _START,
+                }
+            ],
+        },
+        none_keeps_stored=True,
+    )
+
+    assert _trace(observe_project).name == "chat"
+    assert ObservationSpan.no_workspace_objects.get(id="root-lf-t1").name == "chat"
+    orphan = ObservationSpan.no_workspace_objects.get(id="lf-o1")
+    assert orphan.parent_span_id == "root-lf-t1"
+
+
+def test_first_request_names_trace_from_promoted_root(observe_project):
+    _upsert(
+        observe_project,
+        {
+            "id": "lf-t1",
+            "observations": [
+                {
+                    "id": "lf-o1",
+                    "type": "SPAN",
+                    "name": "absorbed-root",
+                    "parentObservationId": "lf-missing",
+                    "startTime": _START,
+                },
+                {
+                    "id": "lf-o2",
+                    "type": "SPAN",
+                    "name": "earliest-child",
+                    "parentObservationId": "lf-o1",
+                    "startTime": "2026-12-23T09:59:00Z",
+                },
+            ],
+        },
+        none_keeps_stored=True,
+    )
+
+    assert _trace(observe_project).name == "absorbed-root"
+
+
+def _merged_update_span() -> dict:
+    """The span the create and the update of ``_ingest_update`` give in one
+    request."""
+    merged = {
+        **_create_payload()["observations"][0],
+        "output": "hello",
+        "endTime": _END,
+        "usageDetails": {"input": 5, "output": 3},
+    }
+    return _full_span({"observations": [merged]})
+
+
+def test_later_usage_update_prices_from_stored_model(observe_project):
+    _ingest_update(observe_project)
+
+    expected = _merged_update_span()
+    assert expected["cost"] > 0
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.cost == pytest.approx(expected["cost"])
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert attrs[COST_KIND_KEY] == "estimated"
+
+
+def test_later_usage_update_keeps_stored_explicit_cost(observe_project):
+    create = _create_payload()
+    create["observations"][0]["calculatedTotalCost"] = 0.5
+    _upsert(observe_project, create, none_keeps_stored=True)
+    usage = {"input": 5, "output": 3}
+    _upsert(
+        observe_project,
+        _update_payload(usage=usage, usageDetails=usage),
+        none_keeps_stored=True,
+    )
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.cost == 0.5
+    assert span.prompt_tokens == 5
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert COST_KIND_KEY not in attrs
+
+
+def test_later_explicit_cost_replaces_estimate(observe_project):
+    _ingest_update(observe_project)
+    _upsert(
+        observe_project,
+        _update_payload(calculatedTotalCost=0.75),
+        none_keeps_stored=True,
+    )
+
+    span = ObservationSpan.no_workspace_objects.get(id="lf-g1")
+    assert span.cost == 0.75
+    assert span.prompt_tokens == 5
+    for attrs in (span.span_attributes, span.eval_attributes):
+        assert COST_KIND_KEY not in attrs
+
+
 def test_connector_resync_without_metadata_rederives_attestation(observe_project):
     _upsert(observe_project, _create_payload())
     _upsert(
@@ -999,6 +1109,18 @@ _FULL_TRACE = {
         }
     ],
 }
+# The same trace with no explicit cost, so the cost is priced from its tokens.
+_ESTIMATED_TRACE = {
+    **_FULL_TRACE,
+    "observations": [
+        {
+            k: v
+            for k, v in _FULL_TRACE["observations"][0].items()
+            if k not in ("calculatedTotalCost", "costDetails")
+        }
+    ],
+}
+_FIXTURES = {"explicit-cost": _FULL_TRACE, "estimated-cost": _ESTIMATED_TRACE}
 # Keys the upsert pops before writing a span.
 _SPAN_ROW_KEYS = {"id", "trace_id", "project_id"}
 
@@ -1016,29 +1138,41 @@ def _attribute_families(key: str) -> list:
 
 
 def test_upsert_tables_cover_every_transformer_field():
-    span = _full_span(_FULL_TRACE)
+    spans = [_full_span(trace) for trace in _FIXTURES.values()]
+    assert spans[1]["span_attributes"][COST_KIND_KEY] == "estimated"
 
-    columns = set(span) - _SPAN_ROW_KEYS
-    assert columns - set(OBS_COLUMN_SOURCES) - _SPAN_MERGED_FIELDS == set()
-    for attrs in (span["span_attributes"], span["eval_attributes"]):
-        assert [key for key in attrs if not _attribute_families(key)] == []
-    # The fixture emits every family key, so no table entry goes unchecked.
-    attrs = span["span_attributes"]
+    for span in spans:
+        columns = set(span) - _SPAN_ROW_KEYS
+        assert columns - set(OBS_COLUMN_SOURCES) - _SPAN_MERGED_FIELDS == set()
+        for attrs in (span["span_attributes"], span["eval_attributes"]):
+            assert [key for key in attrs if not _attribute_families(key)] == []
+    # The fixtures emit every family key, so no table entry goes unchecked.
+    emitted = {key for span in spans for key in span["span_attributes"]}
     for _, _, keys, prefixes in SPAN_ATTRIBUTE_FAMILIES:
-        assert set(keys) - set(attrs) == set()
+        assert set(keys) - emitted == set()
         for prefix in prefixes:
-            assert any(key.startswith(prefix) for key in attrs), prefix
+            assert any(key.startswith(prefix) for key in emitted), prefix
 
 
 @pytest.mark.parametrize(
-    "scope,key",
+    "fixture,scope,key",
     # ``type`` also gates every LLM attribute, so it is left out here.
-    [("obs", k) for k in _FULL_TRACE["observations"][0] if k not in ("id", "type")]
-    + [("trace", k) for k in _FULL_TRACE if k not in ("id", "observations")],
+    [
+        (name, "obs", k)
+        for name, trace in _FIXTURES.items()
+        for k in trace["observations"][0]
+        if k not in ("id", "type")
+    ]
+    + [
+        (name, "trace", k)
+        for name, trace in _FIXTURES.items()
+        for k in trace
+        if k not in ("id", "observations")
+    ],
 )
-def test_upsert_tables_name_each_field_source(scope, key):
-    full = _full_span(_FULL_TRACE)
-    trace = copy.deepcopy(_FULL_TRACE)
+def test_upsert_tables_name_each_field_source(fixture, scope, key):
+    full = _full_span(_FIXTURES[fixture])
+    trace = copy.deepcopy(_FIXTURES[fixture])
     del (trace["observations"][0] if scope == "obs" else trace)[key]
     span = _full_span(trace)
 

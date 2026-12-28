@@ -527,6 +527,9 @@ def test_update_in_a_later_request_keeps_the_stored_fields(
     assert obs.start_time is not None
     assert obs.output is not None
     assert (obs.prompt_tokens, obs.completion_tokens) == (5, 3)
+    # The legacy ``usage`` is priced with the stored model, as in one request.
+    assert obs.cost > 0
+    assert obs.span_attributes["fi.cost.kind"] == "estimated"
     assert obs.latency_ms == 1000
     assert obs.span_attributes["llm.model_name"] == "gpt-4o"
     root = next(s for s in spans if s.id == "root-trace-1")

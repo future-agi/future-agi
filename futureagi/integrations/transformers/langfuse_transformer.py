@@ -38,6 +38,58 @@ def _finite_number(value: Any) -> float | None:
     return float(value)
 
 
+def explicit_observation_cost(
+    obs: dict[str, Any], usage: dict[str, Any]
+) -> float | int | None:
+    """The cost the event supplies itself, or ``None`` when it supplies none."""
+    cost = obs.get("calculatedTotalCost")
+    if cost is not None:
+        return cost or 0
+
+    cost_details = obs.get("costDetails")
+    if isinstance(cost_details, dict) and cost_details:
+        if cost_details.get("total") is not None:
+            return cost_details["total"] or 0
+        parts = [
+            num
+            for val in cost_details.values()
+            if (num := _finite_number(val)) is not None
+        ]
+        if parts:
+            return sum(parts)
+
+    for usage_source in (obs.get("usage"), usage):
+        if not isinstance(usage_source, dict):
+            continue
+        total_cost = _finite_number(usage_source.get("totalCost"))
+        if total_cost is not None:
+            return total_cost
+        input_cost = _finite_number(usage_source.get("inputCost"))
+        output_cost = _finite_number(usage_source.get("outputCost"))
+        if input_cost is not None or output_cost is not None:
+            return (input_cost or 0.0) + (output_cost or 0.0)
+
+    return None
+
+
+def estimated_observation_cost(
+    model_name: str | None, prompt_tokens: Any, completion_tokens: Any
+) -> float | None:
+    """The cost priced from token counts, or ``None`` when it cannot be priced."""
+    if not (model_name and (prompt_tokens or completion_tokens)):
+        return None
+    try:
+        return calculate_cost_from_tokens(
+            prompt_tokens,
+            completion_tokens,
+            model_name,
+            project_type="observe",
+            unavailable=None,
+        )
+    except (TypeError, ValueError, LookupError, AttributeError):
+        return None
+
+
 def _extract_observation_cost(
     obs: dict[str, Any],
     usage: dict[str, Any],
@@ -50,46 +102,13 @@ def _extract_observation_cost(
     Returns ``(cost, estimated)`` where ``estimated`` is True when cost was
     computed from token counts rather than supplied on the event.
     """
-    cost = obs.get("calculatedTotalCost")
-    if cost is not None:
-        return cost or 0, False
+    explicit = explicit_observation_cost(obs, usage)
+    if explicit is not None:
+        return explicit, False
 
-    cost_details = obs.get("costDetails")
-    if isinstance(cost_details, dict) and cost_details:
-        if cost_details.get("total") is not None:
-            return cost_details["total"] or 0, False
-        parts = [
-            num
-            for val in cost_details.values()
-            if (num := _finite_number(val)) is not None
-        ]
-        if parts:
-            return sum(parts), False
-
-    for usage_source in (obs.get("usage"), usage):
-        if not isinstance(usage_source, dict):
-            continue
-        total_cost = _finite_number(usage_source.get("totalCost"))
-        if total_cost is not None:
-            return total_cost, False
-        input_cost = _finite_number(usage_source.get("inputCost"))
-        output_cost = _finite_number(usage_source.get("outputCost"))
-        if input_cost is not None or output_cost is not None:
-            return (input_cost or 0.0) + (output_cost or 0.0), False
-
-    if model_name and (prompt_tokens or completion_tokens):
-        try:
-            estimated = calculate_cost_from_tokens(
-                prompt_tokens,
-                completion_tokens,
-                model_name,
-                project_type="observe",
-                unavailable=None,
-            )
-        except (TypeError, ValueError, LookupError, AttributeError):
-            estimated = None
-        if estimated is not None:
-            return estimated, True
+    estimated = estimated_observation_cost(model_name, prompt_tokens, completion_tokens)
+    if estimated is not None:
+        return estimated, True
 
     return 0, False
 
@@ -122,6 +141,11 @@ SPAN_KIND_MAP = {
     "EVENT": "UNKNOWN",
 }
 
+# Attribute set when the cost was priced from token counts.
+COST_KIND_KEY = "fi.cost.kind"
+# Raw observation keys the cost is derived from: explicit cost fields, or the
+# model and the token counts it is priced from.
+COST_SOURCES = ("calculatedTotalCost", "costDetails", "usage", "usageDetails", "model")
 # Each span column ``transform_observations`` emits and the raw observation keys
 # it is derived from.
 OBS_COLUMN_SOURCES: dict[str, tuple[str, ...]] = {
@@ -140,7 +164,7 @@ OBS_COLUMN_SOURCES: dict[str, tuple[str, ...]] = {
     "prompt_tokens": ("usageDetails",),
     "completion_tokens": ("usageDetails",),
     "total_tokens": ("usageDetails",),
-    "cost": ("calculatedTotalCost", "costDetails", "usage"),
+    "cost": COST_SOURCES,
 }
 # Each span attribute family ``transform_observations`` emits: the raw
 # observation keys and raw trace keys it is derived from, its attribute keys and
@@ -192,6 +216,7 @@ SPAN_ATTRIBUTE_FAMILIES: tuple[
         ),
         (),
     ),
+    (COST_SOURCES, (), (COST_KIND_KEY,), ()),
     ((), ("tags",), (SpanAttributes.TAG_TAGS,), ()),
     ((), ("metadata",), (SpanAttributes.METADATA,), ()),
     ((), ("sessionId",), (SpanAttributes.SESSION_ID,), ()),
@@ -350,7 +375,7 @@ class LangfuseTransformer(BaseTraceTransformer):
                 trace_session_id=raw_trace.get("sessionId"),
             )
             if cost_estimated:
-                eval_attrs["fi.cost.kind"] = "estimated"
+                eval_attrs[COST_KIND_KEY] = "estimated"
 
             # Langfuse environment / release become the hot ``environment`` /
             # ``release`` span columns (the CH adapter reads these keys first).
