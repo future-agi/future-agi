@@ -34,8 +34,10 @@ from tracer.services.clickhouse.graph_dispatch import (
     _pending_graph_payload,
     _refuse_large_topic,
     _require_rollup_result_shape,
+    _snapshot_has_current_version,
     _snapshot_keeps_coarse_interval,
     _without_exact_bucket_interval,
+    _without_graph_payload_version,
     degraded_graph_response,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
@@ -391,7 +393,7 @@ def _fetch_rollup_system_metric_graph(
         )
         query_count = exclusion_query_count + 1
     response = format_system_metric_graph(
-        builder.format_result(rows, columns),
+        builder.format_result(rows, columns, gaps=True),
         metric_id,
     )
     response.update(
@@ -732,6 +734,7 @@ def _aggregate_session_candidates(
         if index >= 10_000:
             raise BoundedGraphReadError("sample_limit")
         values = buckets.get(timestamp, [])
+        value: float | None
         if metric_id in {
             "tokens",
             "total_tokens",
@@ -745,11 +748,12 @@ def _aggregate_session_candidates(
         }:
             value = sum(values)
         else:
-            value = sum(values) / max(len(values), 1)
+            # The average of no session is no value.
+            value = sum(values) / len(values) if values else None
         points.append(
             {
                 "timestamp": _utc_isoformat(timestamp),
-                "value": round(value, 9),
+                "value": None if value is None else round(value, 9),
                 "primary_traffic": traffic.get(timestamp, 0),
             }
         )
@@ -1203,16 +1207,23 @@ def fetch_session_graph_ch(
             _refuse_large_topic(str(project_id), filters)
 
         def accept_snapshot(payload: Any) -> bool:
-            # A latency snapshot not marked as the mean is a miss, and a
-            # month/year snapshot must carry the coarse-interval stamp.
-            return snapshot_names_its_statistic(
-                _SESSION_GRAPH_NAMESPACE, metric_id, payload
-            ) and _snapshot_keeps_coarse_interval(
-                _SESSION_GRAPH_NAMESPACE, identity, payload
+            # A latency snapshot not marked as the mean is a miss, as is one an
+            # older worker computed, and a month/year snapshot must carry the
+            # coarse-interval stamp.
+            return (
+                snapshot_names_its_statistic(
+                    _SESSION_GRAPH_NAMESPACE, metric_id, payload
+                )
+                and _snapshot_keeps_coarse_interval(
+                    _SESSION_GRAPH_NAMESPACE, identity, payload
+                )
+                and _snapshot_has_current_version(_SESSION_GRAPH_NAMESPACE, payload)
             )
 
-        def _strip_bucket_interval(payload: Any) -> dict[str, Any]:
-            cleaned = _without_exact_bucket_interval(payload)
+        def _strip_markers(payload: Any) -> dict[str, Any]:
+            cleaned = _without_graph_payload_version(
+                _without_exact_bucket_interval(payload)
+            )
             if isinstance(cleaned, dict):
                 return cleaned
             return {}
@@ -1245,9 +1256,9 @@ def fetch_session_graph_ch(
                 and graph_payload_is_publishable(cached, allow_sampled=False)
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
-                return _strip_bucket_interval(cached)
+                return _strip_markers(cached)
             if hit and not refresh and isinstance(cached, dict):
-                return _strip_bucket_interval(cached)
+                return _strip_markers(cached)
             if not hit:
                 inline = _inline_session_latency_graph(
                     analytics=analytics,
@@ -1265,7 +1276,7 @@ def fetch_session_graph_ch(
             # and the statement is not run inline; retrying cannot change the
             # missing workspace.
             raise BoundedGraphReadError("workspace_required", retryable=False)
-        return _strip_bucket_interval(
+        return _strip_markers(
             read_or_schedule_exact_snapshot(
                 _SESSION_GRAPH_NAMESPACE,
                 identity,

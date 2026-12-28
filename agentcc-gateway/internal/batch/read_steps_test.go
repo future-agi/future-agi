@@ -304,3 +304,76 @@ func TestAnEndedKeyedBatchTellsItsStatusWithoutItsResults(t *testing.T) {
 		t.Errorf("without counts the same submit = %v, %v; want the failed batch", again, err)
 	}
 }
+
+func TestLegacyBatchLargeValuesAndListing(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR is not set")
+	}
+	store, runner := newRedisTestStore(t, addr)
+	ctx, id := t.Context(), "batch-legacy"
+	req := []*models.ChatCompletionRequest{{Model: strings.Repeat("r", 1536<<10)}}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := json.Marshal(&Result{Status: "success", RequestID: strings.Repeat("x", 1536<<10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.rdb.Set(ctx, store.key(id, "req"), body, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.rdb.HSet(ctx, store.key(id, "meta"), "owner", testOwner, "total", 3, "accepted", "1", "status", "completed").Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.rdb.HSet(ctx, store.key(id, "res"), 0, result, 2, `{"status":"error"}`).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.rdb.SAdd(ctx, store.indexAllKey(), id).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Requests(ctx, id); err != nil || len(got) != 1 || got[0].Model != req[0].Model {
+		t.Fatalf("legacy request read failed, %v", err)
+	}
+	if got, next, err := store.Results(ctx, id, 0, 3); err != nil || next != 1 || !bytes.Equal(got[0], result) {
+		t.Fatalf("legacy result read %d bytes to %d, %v", len(got[0]), next, err)
+	}
+	if rows, err := store.List(ctx, ""); err != nil || len(rows) != 1 || rows[0].Counts.Completed != 1 || rows[0].Counts.Failed != 1 {
+		t.Fatalf("legacy listing = %+v, %v", rows, err)
+	}
+}
+
+func TestMissingBatchPieceFailsTheRead(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR is not set")
+	}
+	store, runner := newRedisTestStore(t, addr)
+	ctx, id := t.Context(), "batch-missing-part"
+	m := Meta{ID: id, Owner: testOwner, Status: "processing", Total: 1, CreatedAt: time.Now()}
+	if err := store.Create(ctx, m, namedRequests(1), time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Confirm(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := store.Claim(ctx, id, "a", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetResult(ctx, lease, 0, &Result{Status: "success", RequestID: strings.Repeat("x", 1536<<10)}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	fields, err := runner.rdb.HKeys(ctx, store.key(id, "res:parts")).Result()
+	if err != nil || len(fields) != 2 {
+		t.Fatalf("stored %d pieces, %v", len(fields), err)
+	}
+	if err := runner.rdb.HDel(ctx, store.key(id, "res:parts"), fields[1]).Err(); err != nil {
+		t.Fatal(err)
+	}
+	var failure *StoreError
+	if got, _, err := store.Results(ctx, id, 0, 1); !errors.As(err, &failure) || len(got) != 0 {
+		t.Fatalf("incomplete read returned %d items, %v", len(got), err)
+	}
+}

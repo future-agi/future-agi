@@ -121503,21 +121503,6 @@
                 "description": "Runs of every environment of the workspace, for the RL training page.",
                 "parameters": [
                     {
-                        "name": "page",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "minimum": 1
-                    },
-                    {
-                        "name": "page_size",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "maximum": 200,
-                        "minimum": 1
-                    },
-                    {
                         "name": "search",
                         "in": "query",
                         "description": "Part of the run's name or the environment's name, any case.",
@@ -121578,6 +121563,42 @@
                         "required": false,
                         "type": "string",
                         "format": "date-time"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 200,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "description": "Runs with no value come last either way, then environments with no run. held_out is the score the row shows. Without it, newest first.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "name",
+                            "-name",
+                            "started_at",
+                            "-started_at",
+                            "attempts",
+                            "-attempts",
+                            "training_pass_rate",
+                            "-training_pass_rate",
+                            "held_out",
+                            "-held_out",
+                            "status",
+                            "-status"
+                        ]
                     }
                 ],
                 "responses": {
@@ -121585,6 +121606,48 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/RlUiWorkspaceRunList"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/rl-ui/workspace/runs/delete/": {
+            "post": {
+                "operationId": "simulate_api_rl-ui_workspace_runs_delete_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RlUiWorkspaceRunsDeleteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RlUiWorkspaceRunsDeleteResponse"
                         }
                     },
                     "default": {
@@ -152416,7 +152479,7 @@
         "/tracer/topics/alerts/level/": {
             "get": {
                 "operationId": "tracer_topics_alerts_level_list",
-                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days and how far from\nits line it must be, or that the topic holds too few sessions to judge.\nWithout a line, also the goal to start one from.",
+                "description": "What an alert on the topic would judge if it was saved now: the\nmeasure as the hourly check reads it, on how many days and how far from\nits line it must be, or that the topic holds too few sessions to judge.\nFor a count, and for a rate without a line, also the goal to start one\nfrom.",
                 "parameters": [
                     {
                         "name": "project_id",
@@ -219710,7 +219773,9 @@
                 "dataset_id",
                 "dataset_name",
                 "rows_created",
-                "columns"
+                "columns",
+                "rows_refused",
+                "refused_item_ids"
             ],
             "type": "object",
             "properties": {
@@ -219733,6 +219798,18 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
+                    }
+                },
+                "rows_refused": {
+                    "title": "Rows refused",
+                    "description": "Items not written because their full input or output is unavailable (only a preview is stored).",
+                    "type": "integer"
+                },
+                "refused_item_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
                     }
                 }
             }
@@ -221901,17 +221978,35 @@
                         "format": "uuid"
                     },
                     "minItems": 1
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "description": "Only count the items and answers a removal takes; remove nothing.",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
         "QueueBulkRemoveItemsResult": {
             "required": [
-                "removed"
+                "removed",
+                "answers_removed",
+                "answers_kept"
             ],
             "type": "object",
             "properties": {
                 "removed": {
                     "title": "Removed",
+                    "type": "integer"
+                },
+                "answers_removed": {
+                    "title": "Answers removed",
+                    "description": "Answers given in this queue, which go with their items.",
+                    "type": "integer"
+                },
+                "answers_kept": {
+                    "title": "Answers kept",
+                    "description": "Answers that stay on their trace, session or row.",
                     "type": "integer"
                 }
             }
@@ -226503,6 +226598,11 @@
                     "title": "Source",
                     "type": "string",
                     "x-nullable": true
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -242419,6 +242519,11 @@
                     "title": "Total rows",
                     "type": "integer"
                 },
+                "expected_rows": {
+                    "title": "Expected rows",
+                    "description": "How many rows there will be, only while more are on their way.",
+                    "type": "integer"
+                },
                 "total_pages": {
                     "title": "Total pages",
                     "type": "integer"
@@ -243872,8 +243977,10 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "string",
-                            "x-nullable": true
+                            "type": "object",
+                            "x-nullable": true,
+                            "x-json-value": true,
+                            "description": "Any valid JSON value."
                         }
                     },
                     "x-nullable": true
@@ -344684,7 +344791,8 @@
             "required": [
                 "environment_id",
                 "suite_release_id",
-                "name"
+                "name",
+                "run_count"
             ],
             "type": "object",
             "properties": {
@@ -344704,6 +344812,34 @@
                     "title": "Name",
                     "type": "string",
                     "minLength": 1
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "description": "All its named runs, whatever the filters.",
+                    "type": "integer"
+                }
+            }
+        },
+        "RlUiWorkspaceRunStatusCounts": {
+            "description": "Every named run of the workspace by state, whatever the filters.",
+            "required": [
+                "running",
+                "finished",
+                "cancelled"
+            ],
+            "type": "object",
+            "properties": {
+                "running": {
+                    "title": "Running",
+                    "type": "integer"
+                },
+                "finished": {
+                    "title": "Finished",
+                    "type": "integer"
+                },
+                "cancelled": {
+                    "title": "Cancelled",
+                    "type": "integer"
                 }
             }
         },
@@ -344712,7 +344848,8 @@
                 "environment_id",
                 "environment_name",
                 "active_lock",
-                "run"
+                "run",
+                "environment_run_count"
             ],
             "type": "object",
             "properties": {
@@ -344738,6 +344875,11 @@
                 },
                 "run": {
                     "$ref": "#/definitions/RlUiRunRow"
+                },
+                "environment_run_count": {
+                    "title": "Environment run count",
+                    "description": "Named runs of this environment that match the filters, on every page.",
+                    "type": "integer"
                 }
             }
         },
@@ -344747,6 +344889,9 @@
                 "page",
                 "page_size",
                 "environments",
+                "status_counts",
+                "named_count",
+                "deletable_count",
                 "results"
             ],
             "type": "object",
@@ -344770,11 +344915,118 @@
                         "$ref": "#/definitions/RlUiWorkspaceEnvironment"
                     }
                 },
+                "status_counts": {
+                    "$ref": "#/definitions/RlUiWorkspaceRunStatusCounts"
+                },
+                "named_count": {
+                    "title": "Named count",
+                    "description": "Named runs that match the filters, on every page.",
+                    "type": "integer"
+                },
+                "deletable_count": {
+                    "title": "Deletable count",
+                    "description": "Runs that match the filters and can be deleted, on every page.",
+                    "type": "integer"
+                },
                 "results": {
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/RlUiWorkspaceRunRow"
                     }
+                }
+            }
+        },
+        "RlUiWorkspaceRunsDeleteRequest": {
+            "type": "object",
+            "properties": {
+                "search": {
+                    "title": "Search",
+                    "description": "Part of the run's name or the environment's name, any case.",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "description": "One built environment.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "suite_release_id": {
+                    "title": "Suite release id",
+                    "description": "One ready-made environment; not together with environment_id.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "description": "The run's state.",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "finished",
+                        "cancelled"
+                    ]
+                },
+                "trains": {
+                    "title": "Trains",
+                    "type": "string",
+                    "enum": [
+                        "model",
+                        "agent"
+                    ]
+                },
+                "started_after": {
+                    "title": "Started after",
+                    "description": "Runs started at or after this time.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "started_before": {
+                    "title": "Started before",
+                    "description": "Runs started before this time.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "run_refs": {
+                    "description": "The runs to delete; with select_all, the runs to keep.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 1000
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "description": "Delete every run that matches the filters, except run_refs.",
+                    "type": "boolean",
+                    "default": false
+                },
+                "expected_count": {
+                    "title": "Expected count",
+                    "description": "Required with select_all: how many runs the caller agreed to delete. Any other number now matching is refused with runs_changed, deleting none.",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "RlUiWorkspaceRunsDeleteResponse": {
+            "required": [
+                "deleted",
+                "skipped"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "integer"
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "description": "Asked for and kept: running, hosted, untagged or no longer listed.",
+                    "type": "integer"
                 }
             }
         },
@@ -360455,6 +360707,10 @@
                     "items": {
                         "$ref": "#/definitions/InsightRunSummary"
                     }
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -360776,6 +361032,8 @@
                 "finished_at",
                 "previous_run_id",
                 "next_run_id",
+                "run_number",
+                "run_count",
                 "unread_count"
             ],
             "type": "object",
@@ -360899,6 +361157,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 },
                 "unread_count": {
                     "title": "Unread count",
@@ -367005,7 +367271,7 @@
                 },
                 "chart_config": {
                     "title": "Chart config",
-                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
+                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, distribution (a score histogram for a query_config with query_mode distribution), or topics (for a query_config with source topics).",
                     "type": "object"
                 },
                 "created_by": {
@@ -371016,6 +371282,72 @@
             },
             "x-nullable": true
         },
+        "RunCondition": {
+            "required": [
+                "eval_config_id",
+                "operator",
+                "task_id"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "task_id": {
+                    "title": "Task id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            },
+            "x-nullable": true
+        },
+        "WebhookCondition": {
+            "required": [
+                "eval_config_id",
+                "operator"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "operator": {
+                    "title": "Operator",
+                    "type": "string",
+                    "enum": [
+                        "gt",
+                        "lt",
+                        "eq",
+                        "fail"
+                    ]
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "EvalTask": {
             "required": [
                 "project",
@@ -371388,6 +371720,23 @@
                 "reuse_existing": {
                     "title": "Reuse existing",
                     "type": "boolean"
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
+                },
+                "webhook_configured": {
+                    "title": "Webhook configured",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -371710,7 +372059,10 @@
                 "sampling_policy",
                 "last_run",
                 "run_type",
-                "row_type"
+                "row_type",
+                "run_condition",
+                "webhook_configured",
+                "webhook_condition"
             ],
             "type": "object",
             "properties": {
@@ -372027,6 +372379,20 @@
                         "sessions",
                         "voiceCalls"
                     ]
+                },
+                "run_condition": {
+                    "title": "Run condition",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "webhook_configured": {
+                    "title": "Webhook configured",
+                    "type": "boolean"
+                },
+                "webhook_condition": {
+                    "title": "Webhook condition",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -374187,6 +374553,18 @@
                     "items": {
                         "$ref": "#/definitions/EvalConfigUpdateItem"
                     }
+                },
+                "run_condition": {
+                    "$ref": "#/definitions/RunCondition"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048
+                },
+                "webhook_condition": {
+                    "$ref": "#/definitions/WebhookCondition"
                 },
                 "edit_type": {
                     "title": "Edit type",
@@ -377731,7 +378109,9 @@
                 "started_at",
                 "finished_at",
                 "previous_run_id",
-                "next_run_id"
+                "next_run_id",
+                "run_number",
+                "run_count"
             ],
             "type": "object",
             "properties": {
@@ -377854,6 +378234,14 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "run_number": {
+                    "title": "Run number",
+                    "type": "integer"
+                },
+                "run_count": {
+                    "title": "Run count",
+                    "type": "integer"
                 }
             }
         },
@@ -394069,6 +394457,27 @@
                 },
                 "top": {
                     "$ref": "#/definitions/ScoreWhereTop"
+                },
+                "traces": {
+                    "title": "Traces",
+                    "description": "How many scored traces were sorted.",
+                    "type": "integer"
+                },
+                "scored_traces": {
+                    "title": "Scored traces",
+                    "description": "How many the range holds. More than ``traces`` where there are too many to read: the newest are sorted then.",
+                    "type": "integer"
+                },
+                "counted_from": {
+                    "title": "Counted from",
+                    "description": "Since when the sorted ones were scored, where those are not all.",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "before_left_out": {
+                    "title": "Before left out",
+                    "description": "Whether the period before is not compared because both together are too many to read.",
+                    "type": "boolean"
                 }
             }
         },
@@ -400076,6 +400485,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicMapSubtopic"
                     }
+                },
+                "quiet": {
+                    "title": "Quiet",
+                    "type": "integer"
                 }
             }
         },

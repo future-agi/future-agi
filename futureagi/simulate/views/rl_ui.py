@@ -31,6 +31,8 @@ from simulate.serializers.rl_ui import (
     RlUiScenariosQuerySerializer,
     RlUiSupportSerializer,
     RlUiWorkspaceRunListSerializer,
+    RlUiWorkspaceRunsDeleteRequestSerializer,
+    RlUiWorkspaceRunsDeleteResponseSerializer,
     RlUiWorkspaceRunsQuerySerializer,
 )
 from simulate.services import rl_ui, rl_ui_runs
@@ -210,6 +212,26 @@ class RlUiWorkspaceRunsView(_RlUiView):
                 page=page,
                 page_size=page_size,
                 query=request.validated_query_data,
+            )
+        )
+
+
+class RlUiWorkspaceRunsDeleteView(_RlUiView):
+    @viewer_denied("delete training runs")
+    @validated_request(
+        request_serializer=RlUiWorkspaceRunsDeleteRequestSerializer,
+        responses={200: RlUiWorkspaceRunsDeleteResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        filters = dict(request.validated_data)
+        return Response(
+            rl_ui_runs.delete_workspace_runs(
+                request,
+                run_refs=filters.pop("run_refs"),
+                select_all=filters.pop("select_all"),
+                expected_count=filters.pop("expected_count", None),
+                filters=filters,
             )
         )
 

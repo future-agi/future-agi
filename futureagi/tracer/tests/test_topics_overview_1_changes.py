@@ -443,6 +443,21 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert result["hero_id"] == card["id"]
 
 
+@pytest.mark.parametrize(
+    ("label", "group", "words"),
+    [
+        ("Language", "Language = English", "worst on English"),
+        ("Turn number", "Turn number ≥ 4", "worst where Turn number is 4 or more"),
+        ("Turn number", "Turn number < 2", "worst where Turn number is under 2"),
+        ("Turn number", "Turn number 2–4", "worst where Turn number is 2–4"),
+        ("English", "", "worst on English"),
+    ],
+)
+def test_a_concentrated_card_names_its_group_in_words(label, group, words):
+    why = f"{group} is 20 points lower on Math" if group else ""
+    assert changes._worst_group({"label": label, "why": why}) == words
+
+
 def test_a_concentrated_card_draws_the_group_against_the_rest(
     observe_project, monkeypatch
 ):

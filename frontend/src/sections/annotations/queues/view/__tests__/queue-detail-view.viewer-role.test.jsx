@@ -120,6 +120,7 @@ vi.mock("../queue-analytics-tab", () => ({ default: () => null }));
 vi.mock("../queue-agreement-tab", () => ({ default: () => null }));
 vi.mock("../automation-rules-tab", () => ({ default: () => null }));
 vi.mock("../../items/add-items-dialog", () => ({ default: () => null }));
+vi.mock("../../items/remove-items-dialog", () => ({ default: () => null }));
 vi.mock("../export-to-dataset-dialog", () => ({ default: () => null }));
 vi.mock("../../items/queue-items-empty", () => ({ default: () => null }));
 

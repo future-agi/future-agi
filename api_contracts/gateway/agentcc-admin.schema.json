@@ -4468,6 +4468,10 @@
       "additionalProperties": false,
       "required": ["name"],
       "properties": {
+        "key_type": {
+          "type": "string",
+          "enum": ["platform_sandbox"]
+        },
         "metadata_enforcement": {
           "type": "string",
           "enum": ["off", "log_only", "reject"]

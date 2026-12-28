@@ -186,6 +186,9 @@ export function CitationChip({ n, unitId }) {
   const target = unitId || report?.refIndex?.get(n)?.unitId;
   const [anchor, setAnchor] = useState(null);
   const timers = useRef({});
+  // Whether the example was opened with the focus here: closing it gives the
+  // focus back, which is no request for the card.
+  const returning = useRef(false);
   const cardId = useId();
 
   useEffect(() => {
@@ -216,11 +219,16 @@ export function CitationChip({ n, unitId }) {
         onClick={(event) => {
           event.stopPropagation();
           setAnchor(null);
-          if (target) report?.openExample?.(target);
+          if (!target) return;
+          returning.current = document.activeElement === event.currentTarget;
+          report?.openExample?.(target);
         }}
         onMouseEnter={(event) => target && scheduleOpen(event.currentTarget)}
         onMouseLeave={scheduleClose}
-        onFocus={(event) => target && setAnchor(event.currentTarget)}
+        onFocus={(event) => {
+          if (target && !returning.current) setAnchor(event.currentTarget);
+          returning.current = false;
+        }}
         onBlur={scheduleClose}
         onKeyDown={(event) => {
           if (event.key === "Escape") setAnchor(null);
