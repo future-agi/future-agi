@@ -249,6 +249,26 @@ def test_the_answer_names_the_signal_as_the_menu_does():
     assert calls["scope_tag"] == "What users want · Left mid-call"
 
 
+@pytest.mark.parametrize(
+    ("row", "errors", "text"),
+    [
+        (_row(400, err=1, reasked=160), 1, "A · 40% re-asked · 1 error"),
+        (_row(1000, err=3, reasked=400), 3, "A · 40% re-asked · 3 errors"),
+    ],
+)
+def test_the_answer_counts_the_lead_topics_errors(row, errors, text):
+    # Quiet is under 0.5% errors, so a lead can have a few; the answer says
+    # the same count as its item.
+    stats = {"want": {"a": row}, "short": {}}
+    out = _shape(stats, {"want": {"a": {"name": "A"}}, "short": {}}, signal="reasked")
+    lead = out["items"][0]
+    assert lead["silent"] is True
+    assert lead["errors"] == errors
+    assert out["answer"]["text"] == text
+    count = int(out["answer"]["text"].rsplit(" · ", 1)[1].split()[0])
+    assert count == lead["errors"]
+
+
 def test_basic_reading_notes_behaviour_is_not_read():
     averages = dict(AVG, basic=900)
     stats = {"want": {"a": _row(100)}, "short": {}}
