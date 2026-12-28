@@ -313,9 +313,7 @@ def topic_eval(project, ids: list[str]) -> dict | None:
         "status": task.status,
         "question": _question(config),
         "sampling_rate": _answered_share(task),
-        "run_id": str(made_with["id"])
-        if made_with is not None and answering
-        else None,
+        "run_id": str(made_with["id"]) if made_with is not None and answering else None,
         "answers_id": str(made_with["id"])
         if made_with is not None and not made_with["deleted"]
         else None,
