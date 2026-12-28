@@ -447,6 +447,28 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
     close();
   });
 
+  it("asks every 30 seconds while that page is open, however long an answer takes", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const at = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        at.push(Date.now() - start);
+        return new Promise((resolve) => {
+          setTimeout(() => resolve(uiNoGateway()), 400);
+        });
+      }),
+    );
+    settleOmegaConsoleSwitch();
+    await vi.advanceTimersByTimeAsync(1000);
+    // Opened right after the answer: nothing to ask yet.
+    const close = watchGateway();
+    await vi.advanceTimersByTimeAsync(GATEWAY_PROBE_WATCH_MS * 4);
+    expect(at).toEqual([0, 31_000, 61_000, 91_000, 121_000]);
+    close();
+  });
+
   it("asks nothing for that page when the switch is set", async () => {
     vi.useFakeTimers();
     vi.stubEnv("VITE_OMEGA_CONSOLE", "0");
@@ -557,6 +579,64 @@ describe("the switch with VITE_OMEGA_CONSOLE unset", () => {
       }),
     ).resolves.toBe(GATEWAY_STATE.SIGN_IN_EXPIRED);
   });
+
+  // Holds every question asked before `wellAt` until its time is over, and
+  // answers the later ones after `takes`.
+  const hangsUntil = (wellAt, takes = 0) => {
+    const start = Date.now();
+    return vi.fn(
+      (_url, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+          if (Date.now() - start >= wellAt) {
+            setTimeout(() => resolve(gatewayLive()), takes);
+          }
+        }),
+    );
+  };
+
+  // The person presses "Try again" whenever the button lets them.
+  const opensAt = async (limit) => {
+    let free = true;
+    for (let second = 1; second <= limit; second += 1) {
+      await vi.advanceTimersByTimeAsync(1000);
+      if (gatewayProbeState() === GATEWAY_STATE.UP) return second;
+      if (free) {
+        free = false;
+        askGatewayNow().then(() => {
+          free = true;
+        });
+      }
+    }
+    return Infinity;
+  };
+
+  it.each([[20], [45], [80]])(
+    "opens soon after a hang of %s seconds when the person tries again",
+    async (seconds) => {
+      vi.useFakeTimers();
+      const fetchMock = hangsUntil(seconds * 1000);
+      vi.stubGlobal("fetch", fetchMock);
+      settleOmegaConsoleSwitch();
+      expect(await opensAt(200)).toBeLessThanOrEqual(seconds + 12);
+      const asked = fetchMock.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(gatewayProbeState()).toBe(GATEWAY_STATE.UP);
+      expect(fetchMock).toHaveBeenCalledTimes(asked);
+    },
+  );
+
+  it.each([[12], [25], [45]])(
+    "opens for a server that always needs %s seconds, however often the person tries again",
+    async (seconds) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", hangsUntil(0, seconds * 1000));
+      settleOmegaConsoleSwitch();
+      expect(await opensAt(200)).toBeLessThanOrEqual(150);
+    },
+  );
 
   it("settles off with no fetch at all", async () => {
     vi.stubGlobal("fetch", undefined);

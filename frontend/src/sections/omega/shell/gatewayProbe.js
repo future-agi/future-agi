@@ -73,6 +73,9 @@ let settling = null;
 // The timer of the next question, and the question that is out.
 let nextQuestion = null;
 let asking = null;
+let askedAt = 0;
+// The person's own question beside that one (askGatewayNow).
+let beside = null;
 // Odd answers so far, later questions that timed out, and the last answer's time.
 let oddAnswers = 0;
 let timeouts = 0;
@@ -246,9 +249,12 @@ export function useGatewayProbeState() {
 function ask(options, turn) {
   const asked = generation;
   clearTimeout(nextQuestion);
+  askedAt = Date.now();
   asking = question(options).then((answer) => {
     if (asked !== generation) return state;
     asking = null;
+    // The person's own question was faster.
+    if (state === GATEWAY_STATE.UP) return state;
     answeredAt = Date.now();
     if (answer === TIMED_OUT && options?.later) timeouts += 1;
     const next = stateAfter(answer);
@@ -304,11 +310,33 @@ export function settleGatewayProbe(options) {
   return settling;
 }
 
-/** The person's own "Try again" while the state is SILENT or SIGN_IN_EXPIRED: ask now. */
+/**
+ * The person's own "Try again" while the state is SILENT or SIGN_IN_EXPIRED: ask
+ * now. A patient question that is out may hang although the server is well again,
+ * so a short one is asked beside it; only its yes counts. Resolves to the state after
+ * GATEWAY_PROBE_LATER_TIMEOUT_MS at the latest, so the person can try again
+ * while the patient question still waits.
+ */
 export function askGatewayNow() {
   if (state !== GATEWAY_STATE.SILENT && state !== GATEWAY_STATE.SIGN_IN_EXPIRED)
     return Promise.resolve(state);
-  return asking ?? askPatiently(0);
+  if (!asking) askPatiently(0);
+  else if (!beside && Date.now() - askedAt >= GATEWAY_PROBE_TIMEOUT_MS) {
+    const asked = generation;
+    beside = question({ timeoutMs: GATEWAY_PROBE_LATER_TIMEOUT_MS }).then(
+      (answer) => {
+        if (asked !== generation) return;
+        beside = null;
+        if (answer !== GATEWAY_STATE.UP) return;
+        clearTimeout(nextQuestion);
+        setState(GATEWAY_STATE.UP);
+      },
+    );
+  }
+  const longEnough = new Promise((resolve) => {
+    setTimeout(resolve, GATEWAY_PROBE_LATER_TIMEOUT_MS);
+  });
+  return Promise.race([asking, beside ?? longEnough]).then(() => state);
 }
 
 /**
@@ -321,9 +349,9 @@ export function watchGateway() {
   const look = () => {
     if (state !== GATEWAY_STATE.DOWN || asking) return;
     if (document.visibilityState === "hidden") return;
-    if (Date.now() - answeredAt >= GATEWAY_PROBE_WATCH_MS) askPatiently(0);
+    askPatiently(0);
   };
-  look();
+  if (Date.now() - answeredAt >= GATEWAY_PROBE_WATCH_MS) look();
   const timer = setInterval(look, GATEWAY_PROBE_WATCH_MS);
   return () => clearInterval(timer);
 }
@@ -333,6 +361,7 @@ export function resetGatewayProbe() {
   generation += 1;
   clearTimeout(nextQuestion);
   asking = null;
+  beside = null;
   oddAnswers = 0;
   timeouts = 0;
   answeredAt = 0;
