@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import StatusBadge from "src/components/status-badge";
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import { formatLatency, formatTokens } from "../../utils/formatters";
-import { formatLogCost } from "../logCost";
+import { formatLogCost, isAttemptBilled } from "../logCost";
 import {
   ATTEMPT_KINDS,
   ATTEMPT_OUTCOMES,
@@ -106,7 +106,7 @@ function BillingMark({ attempt }) {
   const label =
     attempt.outcome === "skipped"
       ? "Not sent"
-      : attempt.billable
+      : isAttemptBilled(attempt)
         ? "Billed"
         : "Not billed";
   return (

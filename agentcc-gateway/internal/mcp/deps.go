@@ -40,6 +40,11 @@ type Deps struct {
 	// key-limit check and the all-level hold]
 	KeyLimits Holder
 
+	// SpendPause refuses a call that is not managed while everything its org
+	// spends is paused. A managed call meets that pause in SpendGuard. [nil: no
+	// pause is read; MCP billing installs it with redis.quota_url]
+	SpendPause func(cc *CallContext) *Denial
+
 	BearerVerifier      BearerVerifier    // [reject JWTs]
 	ResourceMetadataURL string            // [""]
 	SessionStore        SessionStore      // [memory]

@@ -270,7 +270,7 @@ class TestGetCompletionNonRetryableRefusalsAndFallbackPricing:
 
         priced_models = []
 
-        def fake_calc_cost(model_name, _usage):
+        def fake_calc_cost(model_name, _usage, **_when):
             priced_models.append(model_name)
             return {
                 "prompt_cost": 0.001,

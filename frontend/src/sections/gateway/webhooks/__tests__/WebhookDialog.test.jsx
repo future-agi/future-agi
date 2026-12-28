@@ -22,9 +22,9 @@ function renderDialog(props = {}) {
 
 describe("Create webhook dialog", () => {
   // The gateway sends every event the console offers: request logging sends
-  // budget.exceeded, and a finished batch job sends batch.completed once. A
-  // new webhook offers all five, and an edited one shows each stored event
-  // as a chosen option.
+  // budget.exceeded and budget.warning, and a finished batch job sends
+  // batch.completed once. A new webhook offers all six, and an edited one
+  // shows each stored event as a chosen option.
   it("offers every event this gateway sends on a new webhook", () => {
     renderDialog();
     expect(
@@ -37,10 +37,14 @@ describe("Create webhook dialog", () => {
       expect.stringContaining("Error occurred"),
       expect.stringContaining("Guardrail triggered"),
       expect.stringContaining("Budget exceeded"),
+      expect.stringContaining("Budget warning"),
       expect.stringContaining("Batch completed"),
     ]);
     expect(
       screen.getByRole("checkbox", { name: /Budget exceeded/ }),
+    ).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: /Budget warning/ }),
     ).not.toBeChecked();
     expect(
       screen.getByRole("checkbox", { name: /Batch completed/ }),

@@ -66,6 +66,8 @@ export const useScoresForSource = (
 ) => {
   return useQuery({
     queryKey: scoreKeys.forSource(sourceType, sourceId, projectId),
+    // Without its signal: taken back when a drawer closes, the read after an
+    // answer was saved would leave the one before in its place.
     queryFn: () =>
       modelHubScoresForSource({
         source_type: sourceType,
@@ -108,7 +110,8 @@ export const useSpanNotes = (spanId, { projectId, ...options } = {}) => {
 };
 
 /**
- * Create a single score.
+ * Create a single score. `projectId` pins the write to the copy of the trace
+ * or span that was shown.
  */
 export const useCreateScore = () => {
   const queryClient = useQueryClient();
@@ -121,6 +124,7 @@ export const useCreateScore = () => {
       value,
       notes,
       scoreSource,
+      projectId,
     }) =>
       modelHubScoresCreate({
         source_type: sourceType,
@@ -132,6 +136,7 @@ export const useCreateScore = () => {
         // queue_item_id pins the score to a specific queue review context;
         // see useBulkCreateScores for rationale.
         ...(queueItemId ? { queue_item_id: queueItemId } : {}),
+        ...(projectId ? { project_id: projectId } : {}),
       }),
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({

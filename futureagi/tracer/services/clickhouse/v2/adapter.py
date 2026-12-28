@@ -385,6 +385,14 @@ def _to_json_text(v: Any) -> str:
     return json.dumps(v, default=str, ensure_ascii=False)
 
 
+def _metadata_json_object(raw: Any) -> dict[str, Any]:
+    """Normalize span metadata to a JSON-object dict for ClickHouse JSON."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", errors="replace")
+    obj = nonspan_attributes(raw)
+    return obj if isinstance(obj, dict) else {}
+
+
 def _value_or_empty_json(v: Any) -> str:
     """For input/output: PG stores these as JSONField, can be dict/list/str/None."""
     if v is None:
@@ -563,7 +571,7 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
         attrs_bool=b_map,
         attributes_extra=_to_json_text(overflow),
         resource_attrs=_to_json_text(resource_attrs),
-        metadata=_to_json_text(pg_row.get("metadata") or {}),
+        metadata=_to_json_text(_metadata_json_object(pg_row.get("metadata"))),
         input=_value_or_empty_json(pg_row.get("input")),
         output=_value_or_empty_json(pg_row.get("output")),
         input_gcs_url=None,

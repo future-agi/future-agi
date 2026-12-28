@@ -556,7 +556,7 @@ describe("PricingPage", () => {
     );
   });
 
-  it("shows additional-organization copy on Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
+  it("promises no sign-up credit on the Developer/Free card when signup_credit_eligible is false and omits unimplemented SCIM", async () => {
     mockGet.mockResolvedValue({
       data: {
         result: {
@@ -572,9 +572,12 @@ describe("PricingPage", () => {
 
     expect(
       await screen.findByText(
-        /Additional organization — one-time sign-up credits/i,
+        /One-time sign-up credits are for a new customer's first organization only/i,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/\$\d+ sign-up \+ \$\d+ card-verification/i),
+    ).not.toBeInTheDocument();
     expect(screen.queryByText(/SCIM Provisioning/i)).not.toBeInTheDocument();
   });
 

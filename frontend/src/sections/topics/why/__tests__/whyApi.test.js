@@ -896,6 +896,43 @@ describe("A topic's explanation asked again", () => {
     });
   });
 
+  it("keeps the two stretches of days a topic's page set against each other", () => {
+    // Yesterday against the same day last week; a month against the last.
+    const day = {
+      start: "2026-12-11T00:00:00+00:00",
+      before_end: "2026-12-12T00:00:00+00:00",
+      split_at: "2026-12-18T00:00:00+00:00",
+      end: "2026-12-19T00:00:00+00:00",
+      bucket: "hour",
+    };
+    const month = {
+      start: "2026-10-20T00:00:00+00:00",
+      split_at: "2026-11-19T00:00:00+00:00",
+      end: "2026-12-19T00:00:00+00:00",
+      bucket: "day",
+    };
+    for (const asked of [day, month]) {
+      const { start, end, bucket, ...days } = asked;
+      const saved = topicExplanation();
+      Object.assign(saved.request, days, { window: { start, end, bucket } });
+      for (const other of [
+        { measureId: "escalation_rate" },
+        { topicId: "a" },
+        { allTopics: true },
+      ]) {
+        const body = topicExplanationRequest(saved, other);
+        expect(body).toMatchObject(asked);
+        expect("before_end" in body).toBe("before_end" in asked);
+      }
+      // "When it started", or around a release: a question of its own.
+      for (const other of [{ auto: true }, { markerId: "m1" }]) {
+        const body = topicExplanationRequest(saved, other);
+        expect(body).not.toHaveProperty("split_at");
+        expect(body).not.toHaveProperty("before_end");
+      }
+    }
+  });
+
   it("asks the same measure of another topic, and keeps a report's run", () => {
     const body = topicExplanationRequest(
       topicExplanation({ metric: { run_id: "r1" } }),
@@ -1581,6 +1618,36 @@ describe("numbers and words", () => {
     expect(questionOf(null)).toBe("Why did this number change?");
   });
 
+  it("says what a cost or a count is per", () => {
+    // The series adds up each bucket, so its levels are amounts per bucket.
+    const total = (id, label, bucket) => ({
+      request: {
+        metric: { type: "system_metric", id },
+        label,
+        window: { bucket },
+      },
+      result: {
+        series: { unit: id === "cost" ? "USD" : "" },
+        change: {
+          onset: { t: "2026-12-09T19:00:00Z", delta: 0.055 },
+          segments: [{ mean: 0.013 }, { mean: 0.068 }],
+        },
+      },
+    });
+    expect(questionOf(total("cost", "cost", "hour"))).toMatch(
+      /^Why did cost per hour rise from \$0\.013 to \$0\.068\?$/,
+    );
+    expect(metricLabel(total("cost", "cost", "day"))).toBe("cost per day");
+    expect(metricLabel(total("span_count", "span count", "hour"))).toBe(
+      "span count per hour",
+    );
+    expect(metricLabel(total("cost", "cost"))).toBe("cost");
+    // A rate of the same bucket is no amount per hour.
+    expect(metricLabel(total("error_rate", "error rate", "hour"))).toBe(
+      "error rate",
+    );
+  });
+
   it("names a hand-off's explanation by its question without the levels", () => {
     expect(shortQuestionOf(explanation())).toBe(
       "Why did Task completion drop?",
@@ -2118,6 +2185,16 @@ describe("the headline", () => {
     expect(unsure([sameDay], "day")).toBe(
       "Not sure yet · 1 change fits by timing",
     );
+    // Two stretches of days have no start to fit: their levels count rows.
+    const [was, now] = base.change.segments;
+    const segments = [
+      { ...was, n: 90 },
+      { ...now, n: 80 },
+    ];
+    const change = { ...base.change, segments };
+    const verdict = { kind: "timing", headline: "Not sure yet" };
+    const across = { ...base, change, comparisons: {}, verdict };
+    expect(headlineOf(across, "day").text).toBe("Not sure yet");
     // A change a same-days comparison read is not one that fits by timing
     // only.
     expect(unsure(base.events, null, base.comparisons)).toBe("Not sure yet");

@@ -283,4 +283,46 @@ describe("the scope bar", () => {
     renderBar("sessions");
     expect(screen.queryByRole("textbox", { name: "Search users" })).toBeNull();
   });
+
+  it("removes all filters of a multi-field skill chip in a single onChange call", () => {
+    const skillId = {
+      column_id: "skill.id",
+      group: 0,
+      filter_config: {
+        col_type: "SKILL",
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "11111111-1111-4111-8111-111111111111",
+      },
+    };
+    const skillVersion = {
+      column_id: "skill.version_id",
+      group: 0,
+      filter_config: {
+        col_type: "SKILL",
+        filter_type: "text",
+        filter_op: "equals",
+        filter_value: "22222222-2222-4222-8222-222222222222",
+      },
+    };
+    const initial = withFilters(defaultScope("traces"), [
+      skillId,
+      STATUS,
+      skillVersion,
+    ]);
+    const onChange = renderBar("traces", initial);
+
+    // Open the panel anchored on a chip so we also verify removal closes it.
+    fireEvent.click(screen.getByText("Status"));
+    expect(screen.getByTestId("filter-panel")).toBeInTheDocument();
+
+    const skillChip = document.querySelector('[data-filter-chip-kind="skill"]');
+    expect(skillChip).not.toBeNull();
+    fireEvent.click(within(skillChip).getByTestId("CancelIcon"));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.lastCall[0].filters).toEqual([STATUS]);
+    expect(screen.queryByTestId("filter-panel")).toBeNull();
+    expect(screen.getByTestId("label")).toHaveTextContent("Past 7D · 1 filter");
+  });
 });

@@ -116,6 +116,7 @@ describe("evalsMissedParams", () => {
     ["every topic", explanation({}, { topic_id: undefined })],
     ["a report sample", explanation({}, { run_id: "r1" })],
     ["no change", explanation({ change: { onset: null } })],
+    ["a topic no longer there", { ...explanation(), topic_gone: true }],
   ])("reads nothing for %s", (_, saved) => {
     expect(evalsMissedParams(saved)).toBeNull();
   });

@@ -8,6 +8,11 @@
 // already holds, so a viewer sees "Ask an admin for access" on the product
 // switcher and no frame on the Console page, without a sign-in attempt.
 //
+// An operator (2, as the organization or the workspace role) gets a key from
+// the exchange, and the Omega gateway lets no operator through
+// (services/omega-gateway/src/assertion.mjs, CUSTOMER_ROLES). So the page
+// treats the role as closed too, and calls it by its own name.
+//
 // The exchange stays the authority: a 403 viewer refusal is remembered for
 // the workspace (in memory only) and overrides the levels, and a levels-based
 // "viewer" is only a prediction the page can check again. Unknown levels
@@ -21,12 +26,22 @@ export const CONSOLE_ACCESS = Object.freeze({
   UNKNOWN: "unknown",
   ALLOWED: "allowed",
   VIEWER: "viewer",
+  OPERATOR: "operator",
 });
 
-/** What the product switcher says under Omega Console for a viewer. */
+/** Whether this access is known to be none: a viewer or an operator. */
+export const isConsoleClosed = (access) =>
+  access === CONSOLE_ACCESS.VIEWER || access === CONSOLE_ACCESS.OPERATOR;
+
+/** What the product switcher says under Omega Console for whoever may not open it. */
 export const VIEWER_SWITCHER_DETAIL = "Ask an admin for access";
 
-const LEVEL = Object.freeze({ OWNER: 15, ADMIN: 8, MEMBER: 3 });
+const LEVEL = Object.freeze({
+  OWNER: 15,
+  ADMIN: 8,
+  MEMBER: 3,
+  OPERATOR: 2,
+});
 const WORKSPACE_GRANTS = new Set([LEVEL.MEMBER, LEVEL.ADMIN]);
 
 const toLevel = (value) => {
@@ -43,15 +58,23 @@ export function consoleAccessFor(orgLevel, wsLevel) {
   if (org === LEVEL.MEMBER) {
     const ws = toLevel(wsLevel);
     if (ws === null) return CONSOLE_ACCESS.UNKNOWN;
-    return WORKSPACE_GRANTS.has(ws)
-      ? CONSOLE_ACCESS.ALLOWED
+    if (WORKSPACE_GRANTS.has(ws)) return CONSOLE_ACCESS.ALLOWED;
+    return ws === LEVEL.OPERATOR
+      ? CONSOLE_ACCESS.OPERATOR
+      : CONSOLE_ACCESS.VIEWER;
+  }
+  if (org === LEVEL.OPERATOR) {
+    // Without a workspace role yet, the organization role names the person.
+    const ws = toLevel(wsLevel);
+    return ws === null || ws === LEVEL.OPERATOR || WORKSPACE_GRANTS.has(ws)
+      ? CONSOLE_ACCESS.OPERATOR
       : CONSOLE_ACCESS.VIEWER;
   }
   return CONSOLE_ACCESS.VIEWER;
 }
 
-// Workspaces whose exchange refused this user as a viewer, this tab only.
-const refused = new Set();
+// Workspaces that turned this user away, and as what, this tab only.
+const refused = new Map();
 const listeners = new Set();
 let version = 0;
 const notify = () => {
@@ -60,10 +83,13 @@ const notify = () => {
 };
 const keyOf = (workspaceId) => String(workspaceId ?? "");
 
-export function rememberViewerRefusal(workspaceId) {
+export function rememberViewerRefusal(
+  workspaceId,
+  access = CONSOLE_ACCESS.VIEWER,
+) {
   const key = keyOf(workspaceId);
-  if (refused.has(key)) return;
-  refused.add(key);
+  if (refused.get(key) === access) return;
+  refused.set(key, access);
   notify();
 }
 
@@ -92,7 +118,7 @@ export function useConsoleAccess() {
   const refusedByExchange = refused.has(keyOf(currentWorkspaceId));
   return {
     access: refusedByExchange
-      ? CONSOLE_ACCESS.VIEWER
+      ? refused.get(keyOf(currentWorkspaceId))
       : consoleAccessFor(orgLevel, wsLevel),
     refusedByExchange,
     workspaceId: currentWorkspaceId ?? null,

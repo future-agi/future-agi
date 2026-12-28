@@ -173,6 +173,27 @@ def test_lens_previews_are_bounded_at_30_an_hour(
     assert set(calls) == {"sessions"}
 
 
+def test_a_lens_preview_reads_with_what_the_agent_does(
+    auth_client, observe_project, monkeypatch
+):
+    """As the sort of the grouping will read its sessions."""
+    said = []
+
+    def preview(project_id, *, agent_description="", **kwargs):
+        said.append(agent_description)
+        return []
+
+    monkeypatch.setattr(lens_preview, "preview", preview)
+    body = {"project_id": str(observe_project.id), "question": QUESTION}
+    assert auth_client.post(PREVIEW, body, format="json").status_code == 200
+    live(observe_project)
+    config = TopicConfig.objects.get(project=observe_project)
+    config.agent_description = "Answers questions about parcels."
+    config.save()
+    assert auth_client.post(PREVIEW, body, format="json").status_code == 200
+    assert said == ["", "Answers questions about parcels."]
+
+
 def test_a_lens_preview_reads_traces_for_a_project_without_sessions(
     observe_project, monkeypatch
 ):

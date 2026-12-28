@@ -138,10 +138,7 @@ describe("ConnectedAccountTestDialog", () => {
   });
 });
 
-// Skipped: AccountPoolsPanel has no per-account or per-provider Test button
-// (no pool-test-btn-* or pool-provider-test-btn-*), on this branch or in the
-// Omega 1.0 snapshot, where these two cases fail too. Unskip with that button.
-describe.skip("AccountPoolsPanel Test actions", () => {
+describe("AccountPoolsPanel Test actions", () => {
   beforeEach(() => vi.clearAllMocks());
 
   function setup() {
@@ -171,6 +168,15 @@ describe.skip("AccountPoolsPanel Test actions", () => {
                   models: ["gpt-5"],
                   quota: {},
                 },
+                {
+                  id: "a4",
+                  provider: "openai",
+                  label: "Signed-out OpenAI",
+                  scope: "personal",
+                  status: "reauth_required",
+                  models: ["gpt-5"],
+                  quota: {},
+                },
               ],
               policy: { strategy: "cache_sticky_balanced" },
               health: { total_accounts: 2 },
@@ -193,6 +199,7 @@ describe.skip("AccountPoolsPanel Test actions", () => {
     setup();
     await screen.findByText("Prod OpenAI");
     expect(screen.getByTestId("pool-test-btn-a3")).toBeDisabled();
+    expect(screen.getByTestId("pool-test-btn-a4")).toBeDisabled();
     const user = userEvent.setup();
     await user.click(screen.getByTestId("pool-test-btn-a1"));
     const dialog = await screen.findByTestId("connected-account-test-dialog");
@@ -209,22 +216,23 @@ describe.skip("AccountPoolsPanel Test actions", () => {
     });
   });
 
-  it("tests a provider's pool (unpinned) from its Quick Connect card", async () => {
-    setup();
-    await screen.findByText("Prod OpenAI");
-    await userEvent
-      .setup()
-      .click(screen.getByTestId("pool-provider-test-btn-openai"));
-    const dialog = await screen.findByTestId("connected-account-test-dialog");
-    expect(
-      within(dialog).getByText("Test a Connected Account"),
-    ).toBeInTheDocument();
-    // The connect dialog did not open from the same click.
-    expect(
-      screen.queryByText(/Connect .* account/i, { selector: "h2" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("pool-provider-test-btn-anthropic"),
-    ).not.toBeInTheDocument();
+  describe.skip("once the panel has a Test button per provider", () => {
+    it("tests a provider's pool (unpinned) from its Quick Connect card", async () => {
+      setup();
+      await screen.findByText("Prod OpenAI");
+      await userEvent
+        .setup()
+        .click(screen.getByTestId("pool-provider-test-btn-openai"));
+      const dialog = await screen.findByTestId("connected-account-test-dialog");
+      expect(
+        within(dialog).getByText("Test a Connected Account"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Connect .* account/i, { selector: "h2" }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("pool-provider-test-btn-anthropic"),
+      ).not.toBeInTheDocument();
+    });
   });
 });

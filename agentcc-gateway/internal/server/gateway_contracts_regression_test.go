@@ -136,7 +136,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		BaseURL:   "https://api.openai.com/v1",
 		APIKey:    "sk-test-placeholder",
 		APIFormat: "openai",
-		Models:    []string{"gpt-5-mini", "gpt-4o"},
+		Models:    []string{"gpt-5-mini", "gpt-6.1-terra"},
 	}
 	reg, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -158,7 +158,7 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 				APIKey:    "sk-org-placeholder",
 				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
-				Models:    []string{"gpt-5-mini", "gpt-4o"},
+				Models:    []string{"gpt-5-mini", "gpt-6.1-terra"},
 			},
 		},
 	})
@@ -201,8 +201,8 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		if ids["gpt-5-mini"] {
 			t.Fatalf("shut-down gpt-5-mini appeared in scoped GET /v1/models: %v", ids)
 		}
-		if !ids["gpt-4o"] {
-			t.Fatalf("active gpt-4o missing from scoped GET /v1/models: %v", ids)
+		if !ids["gpt-6.1-terra"] {
+			t.Fatalf("active gpt-6.1-terra missing from scoped GET /v1/models: %v", ids)
 		}
 		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", byokRaw, nil)
 		if w.Code != http.StatusNotFound {
@@ -222,8 +222,8 @@ func TestListAndGetModelsFilterShutDownModels(t *testing.T) {
 		if ids["gpt-5-mini"] {
 			t.Fatalf("shut-down gpt-5-mini appeared in unscoped GET /v1/models: %v", ids)
 		}
-		if !ids["gpt-4o"] {
-			t.Fatalf("active gpt-4o missing from unscoped GET /v1/models: %v", ids)
+		if !ids["gpt-6.1-terra"] {
+			t.Fatalf("active gpt-6.1-terra missing from unscoped GET /v1/models: %v", ids)
 		}
 		w := callerAPIReq(t, srv, http.MethodGet, "/v1/models/gpt-5-mini", internalRaw, nil)
 		if w.Code != http.StatusNotFound {

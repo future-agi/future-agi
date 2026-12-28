@@ -17,8 +17,8 @@ const (
 )
 
 // LimitCheck is one counter a request must fit under.
-// Key, Limit, Cost and WindowSeconds are inputs; Remaining and ResetSeconds
-// are written by AllowN.
+// Key, Limit, Cost and WindowSeconds are inputs; Remaining, Used and
+// ResetSeconds are written by AllowN.
 type LimitCheck struct {
 	// Key names the counter, without the limiter's prefix or window. The
 	// per-key RPM counter is the key id, as Allow keys it, so the two paths
@@ -40,6 +40,8 @@ type LimitCheck struct {
 	// Remaining is what is left under Limit once the request is counted (or,
 	// for the check that refused, before it), never below 0.
 	Remaining int64
+	// Used is the count of an admitted request with its Cost, above Limit too.
+	Used int64
 	// ResetSeconds is when the counter's window rolls, at least 1.
 	ResetSeconds int
 }
@@ -65,6 +67,9 @@ type LimitDecision struct {
 	Window int64
 	// Local is true when the local fallback decided, so Settle goes there.
 	Local bool
+	// Mirror is what the local fallback decided when it counted the same request
+	// for itself, by its own windows; nil when it did not.
+	Mirror *LimitDecision
 }
 
 // MultiLimiter admits a request only when it fits under every check, and
@@ -73,9 +78,9 @@ type LimitDecision struct {
 type MultiLimiter interface {
 	AllowN(checks []LimitCheck) LimitDecision
 	// Settle adds delta (negative to give back) to the counters keys in the
-	// window AllowN reported, never taking one below 0. A window that has
-	// already expired is left alone.
-	Settle(keys []string, window int64, delta int64, local bool)
+	// window that AllowN decided d in, never taking one below 0. A window that
+	// has already expired is left alone.
+	Settle(keys []string, d LimitDecision, delta int64)
 }
 
 // multiWindowScript evaluates heterogeneous sliding windows (for example 60s
@@ -136,6 +141,20 @@ var rateSettleScript = redis.NewScript(`
 for i = 1, #KEYS do
     if redis.call('EXISTS', KEYS[i]) == 1 then
         local v = redis.call('INCRBY', KEYS[i], ARGV[1])
+        if v < 0 then
+            redis.call('INCRBY', KEYS[i], -v)
+        end
+    end
+end
+return 1
+`)
+
+// rateGiveBackScript is rateSettleScript for a negative delta, ARGV[2], and runs once
+// for its marker.
+var rateGiveBackScript = redis.NewScript(giveBackMarkerLua + `
+for i = 2, #KEYS do
+    if redis.call('EXISTS', KEYS[i]) == 1 then
+        local v = redis.call('INCRBY', KEYS[i], ARGV[2])
         if v < 0 then
             redis.call('INCRBY', KEYS[i], -v)
         end
@@ -220,11 +239,11 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 		return LimitDecision{Refused: i, Window: minuteWindowStart}
 	case len(result) == 2+len(checks) && result[0] == 1:
 		for i := range checks {
-			checks[i].Remaining = nonNegative(checks[i].Limit - result[2+i])
+			checks[i].Used = result[2+i]
+			checks[i].Remaining = nonNegative(checks[i].Limit - checks[i].Used)
 			checks[i].ResetSeconds = resetSecondsFor(nowMs, checks[i].EffectiveWindowSeconds())
 		}
-		r.mirrorLocal(checks)
-		return LimitDecision{Allowed: true, Refused: -1, Window: minuteWindowStart}
+		return LimitDecision{Allowed: true, Refused: -1, Window: minuteWindowStart, Mirror: r.mirrorLocal(checks)}
 	}
 	slog.Debug("redis rate limit: unexpected script reply, fallback to local", "reply", result)
 	return r.localAllowN(checks)
@@ -232,35 +251,47 @@ func (r *RateLimiter) AllowN(checks []LimitCheck) LimitDecision {
 
 // Settle adjusts the counters a reservation was added to, on the store that
 // took it: Redis for a decision AllowN made there, the local limiter for one
-// it made locally. A Redis decision's local mirror is adjusted too.
-func (r *RateLimiter) Settle(keys []string, window int64, delta int64, local bool) {
+// it made locally. A Redis decision's local mirror is adjusted too, in the
+// mirror's own window.
+//
+// What is given back has a marker (giveBackMarker), so that the client can send it
+// again after a fault and it is still taken out once.
+func (r *RateLimiter) Settle(keys []string, d LimitDecision, delta int64) {
 	if delta == 0 || len(keys) == 0 {
 		return
 	}
-	if local {
-		if m, ok := r.local.(MultiLimiter); ok {
-			m.Settle(keys, window, delta, true)
+	local, _ := r.local.(MultiLimiter)
+	if d.Local {
+		if local != nil {
+			local.Settle(keys, d, delta)
 		}
 		return
 	}
-	if m, ok := r.local.(MultiLimiter); ok {
-		// mirrorLocal added the reservation in a local window that began
-		// before this Redis window ended.
-		m.Settle(keys, time.Unix(window+windowSeconds, 0).UnixNano()-1, delta, true)
+	// A mirror that refused the request has nothing of it to give back.
+	if local != nil && d.Mirror != nil && (d.Mirror.Allowed || delta > 0) {
+		local.Settle(keys, *d.Mirror, delta)
 	}
 	if r.client == nil {
 		return
 	}
-	suffix := ":" + strconv.FormatInt(window, 10)
+	suffix := ":" + strconv.FormatInt(d.Window, 10)
 	full := make([]string, len(keys))
 	for i, k := range keys {
 		full[i] = r.prefix + k + suffix
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	err := r.client.Do(func(rdb redis.UniversalClient) error {
-		return rateSettleScript.Run(ctx, rdb, full, delta).Err()
-	})
+	var err error
+	if delta < 0 {
+		marked := append([]string{giveBackMarker(full[0])}, full...)
+		err = r.client.DoAside(func(rdb redis.UniversalClient) error {
+			return rateGiveBackScript.Run(ctx, rdb, marked, giveBackLife, delta).Err()
+		})
+	} else {
+		err = r.client.Do(func(rdb redis.UniversalClient) error {
+			return rateSettleScript.Run(ctx, rdb, full, delta).Err()
+		})
+	}
 	if err != nil {
 		// The reservation stays counted until its window expires.
 		slog.Debug("redis rate limit settle failed", "keys", len(keys), "delta", delta, "error", err)
@@ -271,11 +302,15 @@ func (r *RateLimiter) Settle(keys []string, window int64, delta int64, local boo
 // too, so the fallback is warm when Redis stops taking writes (OME-1159: a
 // noeviction Redis at its memory cap refuses the counter INCR while reads
 // still answer) and admits only what is left of the minute, not a fresh
-// limit's burst. The local answer is not used: Redis decided.
-func (r *RateLimiter) mirrorLocal(checks []LimitCheck) {
-	if m, ok := r.local.(MultiLimiter); ok {
-		m.AllowN(append([]LimitCheck(nil), checks...))
+// limit's burst. The local answer is only kept for Settle: Redis decided.
+func (r *RateLimiter) mirrorLocal(checks []LimitCheck) *LimitDecision {
+	m, ok := r.local.(MultiLimiter)
+	if !ok {
+		return nil
 	}
+	d := m.AllowN(append([]LimitCheck(nil), checks...))
+	d.Local = true
+	return &d
 }
 
 // localAllowN is AllowN on the local fallback. A local limiter that cannot
@@ -288,7 +323,7 @@ func (r *RateLimiter) localAllowN(checks []LimitCheck) LimitDecision {
 	}
 	for i := range checks {
 		allowed, remaining, reset := r.local.Allow(checks[i].Key, int(checks[i].Limit))
-		checks[i].Remaining, checks[i].ResetSeconds = int64(remaining), reset
+		checks[i].Used, checks[i].Remaining, checks[i].ResetSeconds = checks[i].Limit-int64(remaining), int64(remaining), reset
 		if !allowed {
 			return LimitDecision{Refused: i, Local: true}
 		}

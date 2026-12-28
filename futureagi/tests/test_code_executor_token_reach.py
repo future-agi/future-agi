@@ -26,10 +26,12 @@ What is proven where:
   as fa-code-executor.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -304,12 +306,128 @@ class ReadyWithoutATokenTests(unittest.TestCase):
         self.assertEqual(resp.media["status"], "executor_token_unconfigured")
         self.assertFalse(resp.media["token_configured"])
 
-    def test_ready_with_token_answers_200_when_egress_policy_ok(self):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.mark = os.path.join(folder.name, "a-run-has-worked")
+
+    def ready(self, server, *runs):
+        """The answers to three readiness questions in a new container, and how many ran."""
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(self.mark)
+        return self.ask(server, *runs)
+
+    def ask(self, server, *runs):
+        with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(
+                server, "_execute_python_nsjail", side_effect=runs
+            ) as ran,
+        ):
+            answers = [
+                answer(server.ReadyResource(), "on_get", request()) for _ in range(3)
+            ]
+        return [(a.status[:3], a.media["status"]) for a in answers], ran.call_count
+
+    def test_ready_only_once_a_run_has_worked(self):
+        """A host where no run can start takes no traffic: a rolling update would
+        otherwise replace an executor that works."""
+        good, bad = {"status": "success"}, {"status": "error", "data": "no namespaces"}
+        self.assertEqual(self.ready(load_server(), good), ([("200", "ok")] * 3, 1))
+        self.assertEqual(
+            self.ready(load_server(), bad, good),
+            ([("503", "sandbox_unavailable"), ("200", "ok"), ("200", "ok")], 2),
+        )
+        self.assertEqual(
+            self.ready(load_server(), bad, bad, bad),
+            ([("503", "sandbox_unavailable")] * 3, 3),
+        )
+
+    def test_a_server_process_that_takes_the_place_of_another_asks_no_run(self):
+        """Under full load its run would be ended by the time limit, and three misses take
+        the container out of traffic."""
+        self.ready(load_server(), {"status": "success"})
+        self.assertEqual(self.ask(load_server()), ([("200", "ok")] * 3, 0))
+
+    def start(self, mark):
+        """The server as init starts it: with a mark of this start only."""
+        with mock.patch.dict(os.environ, {"CODE_EXECUTOR_START": mark}):
+            return load_server()
+
+    def test_a_new_start_finds_out_anew(self):
+        good = {"status": "success"}
+        ready = [("200", "ok")] * 3
+        self.assertEqual(self.ready(self.start("first"), good), (ready, 1))
+        self.assertEqual(self.ask(self.start("first")), (ready, 0))
+        self.assertEqual(self.ask(self.start("second"), good), (ready, 1))
+
+    def test_what_somebody_else_left_at_the_place_of_the_note_does_no_harm(self):
+        """Only an administrator inside the container could: it does not count, and the
+        server process that saw a run work remembers it by itself."""
+        elsewhere = self.mark + "-elsewhere"
+        Path(elsewhere).write_text("theirs")
+        for put in (
+            lambda: Path(self.mark).write_text("theirs"),
+            lambda: Path(self.mark).write_bytes(b"\xff"),
+            lambda: os.symlink(elsewhere, self.mark),
+            lambda: os.mkdir(self.mark),
+        ):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self.mark)
+            put()
+            self.assertEqual(
+                self.ask(self.start("mine"), {"status": "success"}),
+                ([("200", "ok")] * 3, 1),
+            )
+        self.assertEqual(Path(elsewhere).read_text(), "theirs")
+
+    def test_a_missing_module_is_no_cause_to_be_unready_or_to_start_again(self):
+        """The other evals run. /health and the log name the module."""
         server = load_server()
-        with mock.patch.object(server, "_prepare_network", return_value=None):
+        with (
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "_sandbox_works", return_value=True),
+            mock.patch.object(server, "_MISSING_EXTRA_MODULES", ["yaml"]),
+        ):
+            said = {
+                path: answer(server.app.routes[path], "on_get", request())
+                for path in ("/health", "/healthz", "/readyz")
+            }
+        self.assertEqual(said["/health"].status[:3], "503")
+        self.assertEqual(said["/health"].media["missing_extra_modules"], ["yaml"])
+        self.assertEqual(said["/healthz"].media["status"], "ok")
+        self.assertEqual(said["/readyz"].media["status"], "ok")
+
+    def test_the_cause_is_in_the_log_and_not_in_the_answer(self):
+        server = load_server()
+        with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", True),
+            mock.patch.object(
+                server,
+                "_execute_python_nsjail",
+                return_value={"status": "error", "data": "the cause"},
+            ),
+            self.assertLogs("gunicorn.error", "ERROR") as logged,
+        ):
             resp = answer(server.ReadyResource(), "on_get", request())
-        self.assertEqual(resp.status, "200 OK")
-        self.assertEqual(resp.media, {"status": "ok", "token_configured": True})
+        self.assertEqual(
+            resp.media, {"status": "sandbox_unavailable", "token_configured": True}
+        )
+        self.assertIn("the cause", logged.output[0])
+
+    def test_never_ready_without_a_sandbox(self):
+        server = load_server()
+        with (
+            mock.patch.object(server, "A_RUN_HAS_WORKED", self.mark),
+            mock.patch.object(server, "_prepare_network", return_value=None),
+            mock.patch.object(server, "NSJAIL_AVAILABLE", False),
+        ):
+            resp = answer(server.ReadyResource(), "on_get", request())
+        self.assertEqual(resp.status[:3], "503")
 
 
 class ReplyRuleTests(unittest.TestCase):

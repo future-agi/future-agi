@@ -35,6 +35,7 @@ from simulate.services.hosted_harness_gateway import (
     _relative_source_path,
     _source_texts,
 )
+from simulate.services.prebuild_gate import holds_set_aside_source
 
 if TYPE_CHECKING:
     from simulate.services.hosted_harness import HostedHarnessError
@@ -1248,6 +1249,9 @@ def inspect_source(
         archive_corrupt = True
 
     truncated = bool(truncated_flags)
+    if not archive_corrupt and not truncated and not detected_languages:
+        # Code the scan only set aside is not missing: the sandbox reads it.
+        truncated = holds_set_aside_source(archive, folder)
     findings: list[SourceFinding] = []
 
     # Check 1: source.subfolder — never emit an absence blocker if the scan was truncated.

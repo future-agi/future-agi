@@ -684,6 +684,22 @@ def upsert_langfuse_trace(
             .order_by("created_at")
             .first()
         )
+        if trace is None and (
+            Trace.all_objects.using("default")
+            .filter(
+                project_id=project_id,
+                external_id=trace_data["external_id"],
+                deleted=True,
+            )
+            .exists()
+        ):
+            # The trace was deleted in this project. Its span ids still hold
+            # their primary keys, and a late event must not bring it back.
+            logger.info(
+                "langfuse_event_for_deleted_trace_skipped",
+                project_id=str(project_id),
+            )
+            return None, 0, 0
         if (
             trace is None
             and not write_root_span
@@ -774,6 +790,17 @@ def upsert_langfuse_trace(
         # absorbs the root span into the trace record, leaving child spans
         # pointing to a parent that doesn't exist in the observation set.
         obs_ids = {obs["id"] for obs in obs_dicts}
+        missing_parents = {
+            obs["parent_span_id"]
+            for obs in obs_dicts
+            if obs.get("parent_span_id") and obs["parent_span_id"] not in obs_ids
+        }
+        if missing_parents:
+            obs_ids |= set(
+                ObservationSpan.no_workspace_objects.using("default")
+                .filter(project_id=project_id, trace=trace, id__in=missing_parents)
+                .values_list("id", flat=True)
+            )
         promoted_root_name = None
         for obs_data in obs_dicts:
             if (

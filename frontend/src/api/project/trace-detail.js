@@ -1,5 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
+import {
+  isSpanLimitTraceError,
+  shouldRetryTraceDetail,
+} from "./trace-detail-error";
 
 /**
  * Fetch full trace detail — trace + span tree + evals + annotations + summary + graph.
@@ -16,6 +20,8 @@ export const useGetTraceDetail = (
   traceId,
   { projectId, testExecutionId, clusterId } = {},
 ) => {
+  const queryClient = useQueryClient();
+  const defaultRetry = queryClient.getDefaultOptions()?.queries?.retry;
   const params = {
     ...(projectId ? { project_id: projectId } : {}),
     ...(testExecutionId ? { test_execution_id: testExecutionId } : {}),
@@ -40,5 +46,16 @@ export const useGetTraceDetail = (
       prevQuery?.queryKey?.[1] === traceId ? prev : undefined,
     enabled: !!traceId,
     staleTime: 30_000,
+    retry: (failureCount, error) => {
+      if (isSpanLimitTraceError(error)) return false;
+      if (defaultRetry === false) return false;
+      if (typeof defaultRetry === "function") {
+        return defaultRetry(failureCount, error);
+      }
+      if (typeof defaultRetry === "number") {
+        return failureCount < defaultRetry;
+      }
+      return shouldRetryTraceDetail(failureCount, error);
+    },
   });
 };
